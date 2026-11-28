@@ -88,7 +88,7 @@ const FIELDS = `organization_id, block_id, athlete_id, title, training_emphasis,
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** True only for a real calendar day written as YYYY-MM-DD. */
-function isCalendarDate(value: string): boolean {
+export function isCalendarDate(value: string): boolean {
   if (!ISO_DATE.test(value)) return false;
   // Round-tripping catches the days that match the shape and do not exist --
   // 2026-02-30, 2026-13-01 -- which Postgres would reject anyway, later and

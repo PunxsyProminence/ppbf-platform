@@ -1,0 +1,291 @@
+import { randomUUID } from 'node:crypto';
+
+import { isMinor } from '@/src/lib/minorAge';
+
+import { type ActorIdentity, assertActorCanAccessAthlete } from './access';
+import { writePilotAuditEvent } from './audit';
+import {
+  developmentBlockShapeError,
+  hasBlockWriteMembership,
+  isCalendarDate,
+} from './athleteDevelopmentBlocks';
+import { withTransaction } from './db';
+import { ForbiddenError, ValidationError } from './errors';
+import { startableTrackFor } from './startableTracks';
+
+// Starting an athlete on a training track (lane W6-TRK, TRK-2): one DRAFT
+// development block per track block, written together, each carrying the track
+// block it came from (source_track_block_id, TRK-1).
+//
+// A COACH'S PLAN FOR THE COACH TO EDIT, COMPUTING NOTHING: no progress,
+// adherence or readiness. A family sees a block only once the coach sets it
+// active (the family read shows active and completed only, OD-2026-10-08-006,
+// A-Q20). The athlete's place in the plan and done marks are TRK-4 to TRK-7.
+//
+// WHO: an active membership in a DEVELOPMENT_BLOCK_WRITE_ROLES role in this
+// organization (hasBlockWriteMembership) and an athlete the actor can reach
+// (assertActorCanAccessAthlete, the same chokepoint the block write uses; an
+// athlete it will not reach answers null, a hidden not-found).
+//
+// WHICH TRACKS: startableTracks.ts, one list. The track named must be the
+// CURRENT version of a listed lineage and every block needs a week count.
+//
+// DATES ARE TARGETS: block one starts on the coach's date, each next block the
+// day after the previous one's last day, a block of w weeks runs 7*w days.
+// Order inside the plan is by position, not calendar date (Jason, 2026-11-28);
+// nothing here moves a date when the athlete falls behind.
+//
+// THE TEXT: title is the track block's title. training_emphasis is required and
+// is meant to be the coach's own words, so it starts as the track block's
+// description, a draft the coach edits before activating (OVERWATCH, PR 2268);
+// with no description it falls back to the title, the plan's own text.
+//
+// THE TICK: a listed track flagged carriesLoadOrTaper needs the coach's
+// per-athlete tick for an athlete under 18 or with no date of birth (a missing
+// date counts as under 18). It is a request field and is never stored.
+//
+// ONE START PER (ATHLETE, TRACK, START DATE): an identical second request
+// returns the blocks already written and writes nothing; a different start date
+// is a new start. Overlapping blocks are the coach's call.
+//
+// MEDICAL HOLDS: a plan is not an entry. The contact gate (OD-2026-11-10-002)
+// stays on the sessions issued from the plan; this module adds no refusal and
+// reads and stores nothing medical.
+
+const DAY_MS = 86_400_000;
+
+export interface StartAthleteOnTrackInput {
+  actor: ActorIdentity;
+  athleteId: string;
+  /** The track's id as Class plans shows it (the current version's track_id). */
+  trackId: string;
+  /** First day of block one, YYYY-MM-DD. */
+  startsOn: string;
+  /** The coach's per-athlete tick; only read for a flagged track and an athlete under 18 or with no date of birth. */
+  loadTickAcknowledged?: boolean;
+}
+
+export interface StartedTrackBlock {
+  block_id: string;
+  source_track_block_id: string;
+  block_order: number;
+  title: string;
+  training_emphasis: string;
+  starts_on: string;
+  ends_on: string;
+  status: string;
+}
+
+export interface StartAthleteOnTrackResult {
+  /** False when the same start already existed and nothing was written. */
+  created: boolean;
+  track_id: string;
+  track_name: string;
+  blocks: StartedTrackBlock[];
+}
+
+export interface TrackBlockForDates {
+  block_order: number;
+  weeks: number | null;
+}
+
+export interface PlannedBlockDates {
+  block_order: number;
+  starts_on: string;
+  ends_on: string;
+}
+
+function dayString(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/**
+ * Pure: the target window of each block, in block order. Block one starts on
+ * startsOn; a block of w weeks covers 7*w days; the next starts the day after.
+ * Refuses, by block, a block with no week count, and refuses a bad start date.
+ */
+export function planBlockDates(startsOn: string, blocks: readonly TrackBlockForDates[]): PlannedBlockDates[] {
+  if (!isCalendarDate(startsOn)) {
+    throw new ValidationError('starts_on must be a calendar date written as YYYY-MM-DD.', 'TRACK_START_INVALID');
+  }
+  const ordered = [...blocks].sort((a, b) => a.block_order - b.block_order);
+  let cursor = Date.parse(`${startsOn}T00:00:00Z`);
+  return ordered.map((block) => {
+    if (block.weeks === null || !Number.isInteger(block.weeks) || block.weeks <= 0) {
+      throw new ValidationError(
+        `Block ${block.block_order} of this plan has no week count yet, so it cannot be dated. Add its weeks first.`,
+        'TRACK_BLOCK_WITHOUT_WEEKS',
+      );
+    }
+    const start = cursor;
+    const end = start + (block.weeks * 7 - 1) * DAY_MS;
+    cursor = end + DAY_MS;
+    return { block_order: block.block_order, starts_on: dayString(start), ends_on: dayString(end) };
+  });
+}
+
+interface TrackRow {
+  track_id: string;
+  lineage_id: string;
+  name: string;
+}
+
+interface TrackBlockRow {
+  track_block_id: string;
+  block_order: number;
+  title: string | null;
+  weeks: number | null;
+  description: string | null;
+}
+
+const BLOCK_RETURNING = `block_id, source_track_block_id, title, training_emphasis,
+  starts_on::text as starts_on, ends_on::text as ends_on, status`;
+
+export async function startAthleteOnTrack(
+  input: StartAthleteOnTrackInput,
+): Promise<StartAthleteOnTrackResult | null> {
+  // Cheap refusals first, before anything is read about the roster.
+  if (!isCalendarDate(input.startsOn ?? '')) {
+    throw new ValidationError('starts_on must be a calendar date written as YYYY-MM-DD.', 'TRACK_START_INVALID');
+  }
+  if (!input.trackId?.trim()) {
+    throw new ValidationError('Choose a class plan to start the athlete on.', 'TRACK_START_INVALID');
+  }
+  if (!(await hasBlockWriteMembership(input.actor.accountId, input.actor.organizationId))) {
+    // One message for every denial reason, as the block write gives.
+    throw new ForbiddenError(
+      'This account may not author development blocks in this organization.',
+      'DEVELOPMENT_BLOCK_CREATOR_NOT_PERMITTED',
+    );
+  }
+  try {
+    await assertActorCanAccessAthlete(input.actor, input.athleteId);
+  } catch {
+    return null;
+  }
+
+  const organizationId = input.actor.organizationId;
+
+  return withTransaction(async (client) => {
+    // dob read only to decide adult or not; never returned. Text in SQL so a
+    // driver Date cannot shift a birthday by a day.
+    const athlete = await client.query<{ dob: string | null }>(
+      `select to_char(dob, 'YYYY-MM-DD') as dob from pilot.athletes
+        where organization_id = $1 and athlete_id = $2`,
+      [organizationId, input.athleteId],
+    );
+    if (athlete.rowCount === 0) return null;
+    const dob = athlete.rows[0].dob;
+    const athleteIsAdult = dob !== null && !isMinor(dob, new Date());
+
+    const trackResult = await client.query<TrackRow>(
+      `select track_id, lineage_id, name from pilot.training_tracks
+        where organization_id = $1 and track_id = $2 and superseded_at is null and active`,
+      [organizationId, input.trackId],
+    );
+    const track = trackResult.rows[0];
+    const startable = track ? startableTrackFor(track.lineage_id) : null;
+    if (!track || !startable) {
+      throw new ValidationError('This class plan cannot be started on an athlete.', 'TRACK_NOT_STARTABLE');
+    }
+    if (startable.carriesLoadOrTaper && !athleteIsAdult && input.loadTickAcknowledged !== true) {
+      throw new ValidationError(
+        'This plan carries load or taper percentages. For an athlete under 18, or with no date of birth on file, tick the box to confirm.',
+        'TRACK_NEEDS_LOAD_TICK',
+      );
+    }
+
+    const blockResult = await client.query<TrackBlockRow>(
+      `select track_block_id, block_order, title, weeks, details->>'description' as description
+         from pilot.track_blocks
+        where organization_id = $1 and track_id = $2
+        order by block_order`,
+      [organizationId, track.track_id],
+    );
+    if (blockResult.rows.length === 0) {
+      throw new ValidationError('This class plan has no blocks to start.', 'TRACK_HAS_NO_BLOCKS');
+    }
+    const dates = planBlockDates(input.startsOn, blockResult.rows);
+
+    // The same athlete started twice on the same plan on the same day at once
+    // must not write twice: serialize on that triple, then look.
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+      `track-start:${organizationId}:${input.athleteId}:${track.lineage_id}:${input.startsOn}`,
+    ]);
+
+    const blocks: StartedTrackBlock[] = [];
+    let wrote = 0;
+    for (const [index, trackBlock] of blockResult.rows.entries()) {
+      const window = dates[index];
+      const existing = await client.query<Omit<StartedTrackBlock, 'block_order'>>(
+        `select ${BLOCK_RETURNING} from pilot.athlete_development_blocks
+          where organization_id = $1 and athlete_id = $2 and source_track_block_id = $3
+            and starts_on = $4::date
+          order by created_at limit 1`,
+        [organizationId, input.athleteId, trackBlock.track_block_id, window.starts_on],
+      );
+      if (existing.rows[0]) {
+        blocks.push({ ...existing.rows[0], block_order: trackBlock.block_order });
+        continue;
+      }
+
+      const title = trackBlock.title?.trim() || `Block ${trackBlock.block_order}`;
+      const emphasis = trackBlock.description?.trim() || title;
+      const shapeError = developmentBlockShapeError({
+        title,
+        trainingEmphasis: emphasis,
+        startsOn: window.starts_on,
+        endsOn: window.ends_on,
+        status: 'draft',
+      });
+      if (shapeError) {
+        throw new ValidationError(shapeError, 'DEVELOPMENT_BLOCK_INVALID');
+      }
+      const inserted = await client.query<Omit<StartedTrackBlock, 'block_order'>>(
+        `insert into pilot.athlete_development_blocks
+           (organization_id, block_id, athlete_id, title, training_emphasis,
+            starts_on, ends_on, status, created_by_account_id, source_track_block_id)
+         values ($1, $2, $3, $4, $5, $6::date, $7::date, 'draft', $8, $9)
+         returning ${BLOCK_RETURNING}`,
+        [
+          organizationId,
+          randomUUID(),
+          input.athleteId,
+          title,
+          emphasis,
+          window.starts_on,
+          window.ends_on,
+          input.actor.accountId,
+          trackBlock.track_block_id,
+        ],
+      );
+      blocks.push({ ...inserted.rows[0], block_order: trackBlock.block_order });
+      wrote += 1;
+    }
+
+    if (wrote > 0) {
+      // Field names and counts only: no title, emphasis or date of birth.
+      await writePilotAuditEvent(
+        {
+          event_type: 'create',
+          actor_account_id: input.actor.accountId,
+          actor_role: input.actor.role,
+          organization_id: organizationId,
+          entity_type: 'athlete_development_block',
+          entity_id: blocks[0].block_id,
+          details: {
+            athlete_id: input.athleteId,
+            action: 'start_on_track',
+            track_id: track.track_id,
+            blocks_written: wrote,
+            fields: ['title', 'training_emphasis', 'starts_on', 'ends_on', 'status', 'source_track_block_id'],
+          },
+          shadow_mirror: false,
+        },
+        client,
+      );
+    }
+
+    return { created: wrote > 0, track_id: track.track_id, track_name: track.name, blocks };
+  });
+}

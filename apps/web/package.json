@@ -334,6 +334,7 @@
     "test:migrations:pathway-catalog": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/pathwayCatalog.pg.test.ts --testTimeout=300000",
     "test:migrations:training-tracks": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/trainingTracks.pg.test.ts --testTimeout=300000",
     "test:migrations:athlete-development-block-source-track": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteDevelopmentBlockSourceTrack.pg.test.ts --testTimeout=180000",
+    "test:migrations:athlete-track-start": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athleteTrackStart.pg.test.ts --testTimeout=180000",
     "test:migrations:medical-restrictions": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/medicalRestrictions.pg.test.ts --testTimeout=300000",
     "test:migrations:assessment-catalog": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentCatalog.pg.test.ts --testTimeout=300000",
     "test:migrations:assessment-catalog-dataset": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentCatalogDataset.pg.test.ts --testTimeout=300000",
