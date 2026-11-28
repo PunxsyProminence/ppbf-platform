@@ -4,6 +4,8 @@ STATUS: WAITING-FOR-OVERWATCH
 
 Plan only, no code. Main read at `a54dcfe7a574edf12400a45f778adff6227f15b3` (2026-11-28). Labels: OBSERVED (read in code or file, with file:line), INFERRED, UNVERIFIED. Nothing here is built until "OVERWATCH: GO".
 
+**Revision 2 (2026-11-28, after the first OVERWATCH answers and Jason's "all six, ... sequential" answer): section 9 changes sections 2, 3, 4 and 6. Where section 9 and an earlier section disagree, section 9 wins.** TRK-1 (the `source_track_block_id` migration) is unchanged by the sequential design (section 9.1).
+
 Work item source: Jason 2026-11-28 "start lanes to finish what we need to do from abouve", relayed by Backbone note 47 (item: starting an athlete on a track). The note is not in this repo, so the relay itself is REPORTED by the brief, not read.
 
 ## 0. Sizing file
@@ -117,6 +119,78 @@ OFFICIAL: it is required and defined as the coach's own words. Options: **A (Rec
 PLAIN: the app needs a sentence for each block; do we copy the plan's own text for the coach to adjust, or make the coach write it?
 Checked, not answered in: OWNER_DECISIONS.md searched for "training emphasis", "block template"; OD-2026-10-04-014 (templates pre-fill the form for the coach to edit, precedent not ruling for tracks); `athleteDevelopmentBlocks.ts:13-16`; W4_SIZING.md.
 
-## 8. Done when (this lane)
+## 8. Done when (this lane) (first plan)
 
 This PR posted as a draft with STATUS: WAITING-FOR-OVERWATCH, "plan ready" comment, a 30-minute check scheduled. No code until "OVERWATCH: GO".
+
+## 9. Revision 2: all six tracks, and a sequential plan
+
+Sources: OVERWATCH comment of 2026-11-28 (first, answers to the five questions: no TRK-4, overlap allowed, one draft block per track block, emphasis pre-filled, FT1 first) and the second, quoting Jason (App Overwatch question dialog, 2026-11-28): "all six, also the plans can be sequential not tied directly to specific days if they dont make every practice". Overwatch's reading, which this revision follows: all six tracks are startable where their blocks have week counts; an athlete moves through a started plan in order, so after a missed practice the next session is the next one not yet done, not the one the date points to; dates on blocks are targets, not locks; the under-18 or unknown-date-of-birth tick applies on any track that carries load or taper percentages.
+
+### 9.0 What the repo shows about the six (OBSERVED in `apps/web/seed-data/training-tracks/*.csv`; UNVERIFIED against the live database)
+
+| Track | Blocks (weeks) | Listed sessions | Notes |
+|---|---|---|---|
+| FT1 8-Week Non-Contact | 8 (1 each) | 40 sessions over 33 distinct template lineages | lineages repeat across days |
+| Eight-week camp | 8 (1 each) | 1 session row in total | most blocks list no sessions; titles carry taper percentages |
+| 48-Session Youth | 3 (4 each) | 48 | |
+| First 90 Days | 3 (4 each) | 28 | |
+| Phase 1 Foundation / Novice | 3 (13, 26, 39) | 455 | 78 weeks |
+| Block Templates | 2 (weeks blank) | 14 | cannot be dated: not startable until `weeks` is filled |
+
+Consequences: (a) five of six are startable on today's seed, not six, until Block Templates gets week counts (the refusal names the block); (b) a block with no listed session is skipped by the next-session rule and the screen says "this block lists no sessions"; (c) because FT1 repeats a template lineage (40 days, 33 lineages), "done" cannot be read off workout issues by template (the 2nd issue of a lineage would need matching to the 2nd occurrence); (d) "carries load or taper percentages" cannot be read off by pattern: percent signs occur in the text of 5 of 6 tracks, while load, taper, RPE and 1RM words occur most in Eight-week camp (128 matches), Phase 1 (53) and Block Templates (14), and least in FT1 (0), so the tick list needs a hand-kept flag per track (question O-TICK).
+
+### 9.1 TRK-1 is unchanged
+
+The sequential design needs a place for an athlete's position and for done marks; `source_track_block_id` only says which track block a development block came from. It still names the exact version row, and the position design below keys off it. So TRK-1 may proceed as built (local commit `2bceb793`, tests in section 9.6). The position is stored in a second migration (TRK-4 below), not in this one, so each migration stays in its own PR.
+
+### 9.2 How "next session" is worked out (design, INFERRED; all options are in the questions)
+
+- **The ordered list.** For one started plan instance (the development blocks written by one start, found by `source_track_block_id`), the sessions are the track's `track_block_sessions` in `(block_order, ordinal)` order (`ordinal` is unique per block by `pilot_track_block_sessions_ordinal_uq` in the training-tracks migration). The `week` and `day` columns are shown as the plan's suggested place and are not used for ordering.
+- **What marks a session done.** Recommended: a coach's own statement, one row per (athlete's development block, track block session): `done` or `skipped`, with the date, who marked it, and optionally the issued workout it came from. No free text. This follows the repo's own doctrine for plan records: a human states what happened and nothing is inferred or counted (`sessionBlockLinks.ts:6-20`, `athleteDevelopmentBlocks.ts:7-19`). Reading it off issued workouts is ruled out by 9.0(c); a self-mark by the athlete is not recommended because an athlete does not write development-block records (`athleteDevelopmentBlocks.ts:142-160`).
+- **Where the athlete's place is kept.** Nowhere as its own column: the place is derived, "the first session in order with no mark", from the marks table. No stored pointer to drift out of step. Skipped counts as passed (a coach statement that this one is not coming back).
+- **What the coach sees.** On Class plans, an "Athletes on this plan" panel (athletes with a started instance) and a per-athlete plan view: each block with its sessions in order marked done, skipped, or next; the date last marked; the block's target dates as stated; buttons Mark done, Skip, Undo, Issue this session (the existing issue path, unchanged, so the P22 gate still refuses a sparring-level day for a restricted athlete; the coach may then Skip it, and no reason or medical field is stored in the mark).
+- **What the athlete and parent see.** Unchanged from Jason's ruling on the first question (A, nothing new): the started blocks show like any block once the coach makes them active. The athlete sees the sessions the coach issues; no new athlete or parent screen, and no progress or "behind" figure to them.
+- **What happens to a block's end date when the athlete falls behind.** Recommended: nothing, on its own. `ends_on` stays as the target the coach started with (`athleteDevelopmentBlocks.ts`: no status advances itself because a date passed, route comment `coach/development-blocks/route.ts:56`). A coach's one click, "Re-date the rest from today", shifts the remaining blocks' targets by the same number of days. A block stays `active` past its `ends_on` until the coach completes it.
+- **Moving to the next block.** Recommended: when the last session of a block is marked, the plan view offers one button, "Complete this block and open the next", which sets the block `completed` and the next `active` (the existing status path, `setDevelopmentBlockStatus`, `athleteDevelopmentBlocks.ts:353`). It never happens on its own, because a status change is what the family sees (OD-2026-10-08-006 A-Q20).
+
+### 9.3 New risks
+
+- **A record about a minor's training progress.** Marks are athlete-record data: reads and writes go through the same athlete-reach check as blocks; `privacyTiers.ts` gets an entry; no family route reads them; the audit row carries field names only.
+- **A compliance figure by the back door.** `sessionBlockLinks.ts` and `athleteDevelopmentBlocks.ts` refuse counts, percentages and "on track" judgements about a coach's work with a child. The plan view shows facts only (done, skipped, next, the date last marked, the targets). No percent complete, no "behind by N", no colour for lateness. Question J-PACE asks Jason before anything beyond facts.
+- **Mark and issue are two writes.** Issuing a session and marking it done are separate calls; a coach can issue and not mark, or mark and not issue. The plan view marks only on the coach's click and never infers from an issue. The optional issue id on a mark is for the coach's reference.
+- **Medical hold.** Unchanged: the gate refuses sparring-level issues (`coachCards.ts:146`); the plan adds no refusal and stores no medical word. Skip is available.
+- **Repeated starts.** Overlap is allowed (Overwatch). Marks are keyed by the development block, so two started instances of the same track never share marks.
+- **Phase 1 is 455 sessions over 78 weeks.** The per-athlete view must page by block, not render all at once (design note for TRK-7).
+
+### 9.4 PR split (replaces section 3's table; TRK-4 of the first plan, the family view, is dropped by Overwatch)
+
+| PR | Content | Non-test size (INFERRED) | MIGRATIONS |
+|---|---|---|---|
+| TRK-1 | `source_track_block_id` migration (built locally, section 9.6) | about 255 | `athlete-development-block-source-track` |
+| TRK-2 | `startAthleteOnTrack` + route (one draft block per track block, emphasis pre-filled, dates from week counts, refuses a block with no week count, tick for under-18 or unknown date of birth on flagged tracks, idempotent) | about 330 | NONE |
+| TRK-3 | Class plans "Start an athlete on this plan" control (athlete picker, dated preview, the tick, startable-track list kept in one file) | about 330 | NONE |
+| TRK-4 | progress migration: `pilot.athlete_track_session_progress` (organization, development block id, block session id, state done or skipped, marked on, marked by, optional issue id; composite keys to the development block and to `track_block_sessions`; no cascade surprises) with runner and test | about 290 | the progress slug, e.g. `athlete-track-session-progress` |
+| TRK-5 | marks and next-session: mark done, skip, undo, and the next-session read; route; audit; `privacyTiers.ts` entry | about 330 | NONE |
+| TRK-6 | block advance and re-date: "complete this block and open the next", "re-date the rest from today"; route | about 250 | NONE |
+| TRK-7 | plan view on Class plans: "Athletes on this plan" panel and the per-athlete plan view | about 380 | NONE |
+
+Seven PRs, about 2,160 non-test lines, one migration per PR (TRK-1, TRK-4), each under the 400-line cap on the estimates. Order: TRK-1, TRK-2, TRK-3, then TRK-4, TRK-5, TRK-6, TRK-7. TRK-2 waits on TRK-1 merged and applied; TRK-5 on TRK-4. Overwatch's GO so far covers TRK-1 to TRK-3; TRK-4 to TRK-7 wait for a new GO. File collision: none of TRK-4 to TRK-7 touches a file in TRK-1 to TRK-3 other than the registration files and `apiRouteInventory.json`, and `app/coach/class-plans/page.tsx` (TRK-3, then TRK-7: TRK-7 waits for TRK-3 to merge).
+
+### 9.5 Permission, role and gate statement (unchanged in kind)
+
+Every new route copies `AUTHOR_ROLES = ['coach', 'organization_admin', 'admin']` from the development-blocks route (`route.ts:69`) and the existing athlete-reach check; the plan view sits inside the existing Class plans gate `['coach', 'admin']`. No `requireRole`, `requirePageRole`, `RoleSessionGate`, `allowedRoles` or app/api permission line is changed.
+
+### 9.6 TRK-1 evidence (local, not pushed; this session may push only to this plan's branch)
+
+Local commit `2bceb793368f5612235fc99ec1e5a1bb3a0cb315a`, branch `claude/w6-trk-1-source-track-migration`: migration SQL 91 lines, runner 157, a 9-test real-database suite, registrations. On a local Postgres 16 (a temporary test-server shim, not committed): the new suite 9 of 9; the readiness-gate and unexercised-runner suites pass including the all-chain run twice; dispatch, runner-coverage and declaration suites 259 passed; `tsc --noEmit` and eslint clean on the changed files. Not run: full `npm test`, CI, reviewers. How it gets to GitHub is the open branch question on this PR.
+
+### 9.7 Questions raised by the sequential design
+
+Each is also posted as its own comment. Searched first (OD-2026-11-28-007): `OWNER_DECISIONS.md` for "sequential", "next session", "missed practice", "behind", "catch up", "not tied to", "in order", "skipped", "dates are targets", "adherence": no ruling on any of them (the only hit for the quoted words is Jason's own answer to this lane's "which tracks" question, relayed in OVERWATCH's comment, which is the source of this revision).
+
+- **QUESTION FOR Jason: J-PACE.** May the coach's plan view show how far behind an athlete is? A (Rec.): facts only: next session, date last marked, target dates; no "behind" label, count or percent. B: also a plain "N sessions behind the targets" line for the coach only. C: also a percent complete. 
+- **QUESTION FOR App Overwatch: O-DONE.** What marks a session done? A (Rec.): the coach's mark (done or skipped), no inference. B: read from issued workouts (ambiguous: FT1 repeats a template across days). C: the athlete marks it.
+- **QUESTION FOR App Overwatch: O-ADVANCE.** When the last session of a block is marked, does the block advance? A (Rec.): the coach clicks "complete this block and open the next". B: it advances automatically. C: the coach changes block status by hand as today.
+- **QUESTION FOR App Overwatch: O-REDATE.** What happens to block targets when an athlete falls behind? A (Rec.): nothing on its own; the coach may click "re-date the rest from today". B: targets slide automatically as sessions are marked. C: no re-date, the coach edits each block.
+- **QUESTION FOR App Overwatch: O-TICK.** Which tracks carry load or taper percentages and so get the under-18 or unknown-date-of-birth tick? A (Rec.): a hand-kept flag in the startable-track file, set on Eight-week camp, Phase 1 and Block Templates and not on FT1, 48-Session Youth, First 90 Days. B: tick on every track for those athletes. C: tick on none.
