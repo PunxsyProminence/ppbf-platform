@@ -324,6 +324,14 @@ describe('every migration is dispatchable and in the rebuild path', () => {
       .toBeGreaterThan(at('external-competition'));
     expect(at('athlete-development-block-competition-target'))
       .toBeGreaterThan(at('wrestling-league'));
+    /* athlete-development-block-source-track ALTERs
+       pilot.athlete_development_blocks and points it at pilot.track_blocks,
+       which training-tracks creates. Applied before either, a rebuild dies on
+       the ALTER or on the foreign key. */
+    expect(at('athlete-development-block-source-track'))
+      .toBeGreaterThan(at('athlete-development-blocks'));
+    expect(at('athlete-development-block-source-track'))
+      .toBeGreaterThan(at('training-tracks'));
     /* coach-development hangs both of its tables off
        pilot.organization_memberships with a composite FK, and multiorg is the
        migration that creates that table. Applied before it, a rebuild dies on
