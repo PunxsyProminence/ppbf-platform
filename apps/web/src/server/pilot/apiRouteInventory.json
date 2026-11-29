@@ -15690,6 +15690,35 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/class-plans/advance/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/class-plans/advance",
+    "gate": "requirePrincipal + requireRole(AUTHOR_ROLES); completeBlockAndOpenNext repeats the membership floor (hasBlockWriteMembership) and assertActorCanAccessAthlete on the block's athlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Completes one block of an athlete's started class plan and opens the next block when it is still a draft (lane W6-TRK, TRK-6b). A coach's click, never automatic (O-ADVANCE A); goes through setDevelopmentBlockStatus, so a status change stays the coach's act. Same author roles as development-blocks POST; membership floor and athlete reach checked in athletePlanAdvance.ts; an unreachable block is a hidden 404. One audit row, field name only.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/class-plans/progress/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/class-plans/progress",
@@ -15764,6 +15793,35 @@
     "looksWrong": "",
     "confidence": "high",
     "notes": "Marks one session of an athlete's started class plan done or skipped, or changes the mark (lane W6-TRK, TRK-5). A coach's statement, nothing inferred, no free text; marked_on cannot be after today; the session must belong to the block's own plan block, and an optional issued workout must be this athlete's. Same author roles as development-blocks POST; membership floor and athlete reach checked in athleteTrackProgress.ts; an unreachable block is a hidden 404. One audit row, field names only.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/class-plans/redate/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/class-plans/redate",
+    "gate": "requirePrincipal + requireRole(AUTHOR_ROLES); redateRestFromToday repeats the membership floor (hasBlockWriteMembership) and assertActorCanAccessAthlete on the block's athlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Moves the remaining draft and active blocks of an athlete's started class plan later by the same number of days so the first starts today (lane W6-TRK, TRK-6b). Nothing moves on its own (O-REDATE A); refused when nothing would move; the answer carries the new dates and no number of days. Same author roles as development-blocks POST; membership floor and athlete reach checked in athletePlanAdvance.ts; an unreachable block is a hidden 404. One audit row, field names only.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
