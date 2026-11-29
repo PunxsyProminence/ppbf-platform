@@ -439,6 +439,43 @@ describe('what the keys hold', () => {
       await client.end();
     }
   });
+
+  test('deleting an athlete whose mark names a real issued workout succeeds: both cascades remove the issue and the mark', async () => {
+    // The issue foreign key stays NO ACTION on purpose (OVERWATCH review of the
+    // two migrations, 2026-11-29): making it RESTRICT would stop the retention
+    // purge. The athlete's delete reaches the issue (workout_issues cascades from
+    // the athlete) and the mark (through the block) in one statement, and the
+    // no-action check runs after both are gone.
+    const client = await freshDatabase('atp_athlete_issue');
+    try {
+      await client.query(migrationSql);
+      await client.query(
+        `insert into pilot.workout_templates
+           (organization_id, template_id, lineage_id, version, name, session_type, difficulty, age_band, active,
+            duration_minutes, intent)
+         values ($1, 'wtp_progress', 'wtp_progress', 1, 'Progress Fixture', 'technical', 'intermediate', 'any', true, 30, 'Test intent')`,
+        [ORG_ID],
+      );
+      const issueId = '00000000-0000-4000-8000-0000000000aa';
+      await client.query(
+        `insert into pilot.workout_issues
+           (organization_id, issue_id, athlete_id, template_id, template_name, template_version, issued_by_account_id)
+         values ($1, $2, $3, 'wtp_progress', 'Progress Fixture', 1, $4)`,
+        [ORG_ID, issueId, ATHLETE_ID, COACH_ID],
+      );
+      await insertMark(client, { block: BLOCK_A, issue: issueId });
+      await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG_ID, ATHLETE_ID]);
+      const left = await client.query(
+        `select (select count(*)::int from pilot.athlete_track_session_progress) as marks,
+                (select count(*)::int from pilot.workout_issues where athlete_id = $1) as issues,
+                (select count(*)::int from pilot.athlete_development_blocks where athlete_id = $1) as blocks`,
+        [ATHLETE_ID],
+      );
+      expect(left.rows[0]).toEqual({ marks: 0, issues: 0, blocks: 0 });
+    } finally {
+      await client.end();
+    }
+  });
 });
 
 describe('the runner readiness gate', () => {

@@ -100,6 +100,13 @@ function assertReadiness(row) {
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
+    // The alter table that adds the column takes an ACCESS EXCLUSIVE lock on
+    // pilot.athlete_development_blocks, and every read of development blocks
+    // queues behind it. If a stuck transaction already holds a lock on that table,
+    // give up after 10 seconds instead of waiting (and holding every read up
+    // behind this one): the transaction rolls back cleanly and the operator re-runs
+    // it in a quieter moment, as the newer apply scripts do. Nothing is half-applied.
+    await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);
     assertReadiness(readiness.rows[0]);
