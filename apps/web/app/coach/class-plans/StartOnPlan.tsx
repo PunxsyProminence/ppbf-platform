@@ -124,7 +124,7 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
   if (!open) {
     return (
       <div className="mt-[var(--s4)]">
-        <button type="button" className="btn btn--primary" onClick={() => setOpen(true)}>
+        <button type="button" className="btn" onClick={() => setOpen(true)}>
           Start an athlete on this plan
         </button>
       </div>
@@ -200,7 +200,12 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
       )}
 
       <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
-        <button type="button" className="btn btn--primary" disabled={!canStart} onClick={() => void start()}>
+        <button
+          type="button"
+          className="btn disabled:cursor-not-allowed disabled:opacity-60"
+          disabled={!canStart}
+          onClick={() => void start()}
+        >
           {busy ? 'Starting...' : 'Start on this plan'}
         </button>
         <button type="button" className="btn btn--ghost" onClick={() => setOpen(false)}>Close</button>
