@@ -29,6 +29,10 @@ interface AuthorizedAthlete {
   full_name: string;
 }
 
+interface AthleteOnPlan extends AuthorizedAthlete {
+  last_marked_on: string | null;
+}
+
 const STATE_TEXT = { done: 'Done', skipped: 'Skipped' } as const;
 
 async function send(url: string, method: 'POST' | 'DELETE', body: unknown) {
@@ -83,6 +87,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
   const [rosterState, setRosterState] = useState<'idle' | 'loaded' | 'unavailable'>('idle');
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [athleteId, setAthleteId] = useState('');
+  const [onPlan, setOnPlan] = useState<AthleteOnPlan[] | 'unavailable' | null>(null);
   const [plans, setPlans] = useState<StartedPlan[] | null>(null);
   const [shown, setShown] = useState<Record<number, string>>({});
   const [markedOn, setMarkedOn] = useState(todayLocal);
@@ -108,6 +113,27 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
     })();
     return () => controller.abort();
   }, [open, rosterState]);
+
+  useEffect(() => {
+    if (!open) return;
+    // Read when opened; closing aborts it, and reopening reads again.
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch(`${apiBase()}/api/pilot/coach/class-plans/athletes?track_id=${encodeURIComponent(trackId)}`, {
+          credentials: 'include',
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('athletes');
+        const payload = (await response.json()) as { athletes?: AthleteOnPlan[] };
+        setOnPlan(payload.athletes ?? []);
+      } catch (caught) {
+        if ((caught as { name?: string }).name === 'AbortError') return;
+        setOnPlan('unavailable');
+      }
+    })();
+    return () => controller.abort();
+  }, [open, trackId]);
 
   async function load(id: string) {
     setPlans(null);
@@ -185,6 +211,38 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
       <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
         You mark each session done or skipped, and the athlete&apos;s next session is the first one with no mark. The days on a block are targets, not locks.
       </p>
+
+      <div className="mt-[var(--s3)]">
+        <h4 className="t-label">Athletes on this plan</h4>
+        {onPlan === 'unavailable' && (
+          <p role="alert" className="t-body font-semibold text-[color:var(--bone-100)]">
+            The athletes on this plan could not be loaded. This is a failure to load, not an empty list.
+          </p>
+        )}
+        {Array.isArray(onPlan) && onPlan.length === 0 && (
+          <p className="t-body text-[color:var(--bone-300)]">No athlete has been started on this plan yet.</p>
+        )}
+        {Array.isArray(onPlan) && onPlan.length > 0 && (
+          <ul className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
+            {onPlan.map((entry) => (
+              <li key={entry.athlete_id}>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  aria-pressed={entry.athlete_id === athleteId}
+                  onClick={() => {
+                    setAthleteId(entry.athlete_id);
+                    setMessage('');
+                    void load(entry.athlete_id);
+                  }}
+                >
+                  {`${entry.full_name} · ${entry.last_marked_on ? `last marked ${entry.last_marked_on}` : 'nothing marked yet'}`}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       <div className="field mt-[var(--s3)]">
         <label htmlFor="planAthlete" className="t-label">Which athlete</label>
