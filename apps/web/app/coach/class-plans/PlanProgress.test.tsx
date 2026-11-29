@@ -12,6 +12,7 @@ jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
 const json = (body: unknown, ok = true) => ({ ok, json: async () => body }) as Response;
 
 const ROSTER = { items: [{ athlete_id: 'ath-1', full_name: 'Test Athlete One' }] };
+const ON_PLAN = [{ athlete_id: 'ath-1', full_name: 'Test Athlete One', last_marked_on: '2026-12-02' }];
 const TEMPLATE = { template_id: 'wt-1', name: 'Hold Position' };
 function session(id: string, week: number, state: 'done' | 'skipped' | null, template: typeof TEMPLATE | null = TEMPLATE) {
   return { block_session_id: id, ordinal: week, week, day: 'Monday', template, state, marked_on: state ? '2026-12-02' : null, issue_id: null };
@@ -40,6 +41,7 @@ function mockServer(plans: unknown[], extra: (url: string, init?: RequestInit) =
     const custom = extra(url, init);
     if (custom) return custom;
     if (url.endsWith('/coach/athletes')) return json(ROSTER);
+    if (url.includes('/class-plans/athletes?')) return json({ ok: true, track_id: 'trk_1', athletes: ON_PLAN });
     if (url.includes('/class-plans/progress?')) return json({ ok: true, athlete_id: 'ath-1', plans });
     return json({ ok: true });
   }) as unknown as typeof fetch;
@@ -70,8 +72,9 @@ describe('Where an athlete is on this plan', () => {
     // No figure and no lateness anywhere on the screen.
     const text = document.body.textContent ?? '';
     expect(text).not.toMatch(/\b(behind|late|overdue|percent|remaining|ratio|pace)\b|%|\d+ of \d+/i);
-    expect(calls().map(([url]) => url)).toEqual([
+    expect(calls().map(([url]) => url).sort()).toEqual([
       '/api/pilot/coach/athletes',
+      '/api/pilot/coach/class-plans/athletes?track_id=trk_1',
       '/api/pilot/coach/class-plans/progress?athlete_id=ath-1',
     ]);
   });
@@ -169,5 +172,34 @@ describe('Where an athlete is on this plan', () => {
     await openFor();
     expect(await screen.findByText(/failure to load, not an empty plan/)).toBeInTheDocument();
     expect(screen.queryByText('This athlete has not been started on this plan.')).toBeNull();
+  });
+  it('lists the athletes started on this plan with the day last marked, and opens one with a click, no picker needed', async () => {
+    mockServer([plan()]);
+    render(<PlanProgress trackId="trk_1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'See where an athlete is on this plan' }));
+    const entry = await screen.findByRole('button', { name: 'Test Athlete One · last marked 2026-12-02' });
+    expect(screen.getByText('Athletes on this plan')).toBeInTheDocument();
+    fireEvent.click(entry);
+    expect(await screen.findByText('Next session: week 3, Monday, Hold Position')).toBeInTheDocument();
+    expect(calls().some(([url]) => url === '/api/pilot/coach/class-plans/progress?athlete_id=ath-1')).toBe(true);
+    // Facts only: no count of the athletes and nothing about how far along anyone is.
+    expect(document.body.textContent ?? '').not.toMatch(/\b(behind|late|overdue|percent|remaining)\b|%|\d+ athletes?/i);
+  });
+
+  it('says so when nobody has been started on the plan, and says a failed list is a failure', async () => {
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.includes('/class-plans/athletes?')) return json({ ok: true, athletes: [] });
+      return json(ROSTER);
+    }) as unknown as typeof fetch;
+    const { unmount } = render(<PlanProgress trackId="trk_1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'See where an athlete is on this plan' }));
+    expect(await screen.findByText('No athlete has been started on this plan yet.')).toBeInTheDocument();
+    unmount();
+
+    global.fetch = jest.fn(async (url: string) => (url.includes('/class-plans/athletes?') ? json({ error: 'x' }, false) : json(ROSTER))) as unknown as typeof fetch;
+    render(<PlanProgress trackId="trk_1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'See where an athlete is on this plan' }));
+    expect(await screen.findByText(/failure to load, not an empty list/)).toBeInTheDocument();
+    expect(screen.queryByText('No athlete has been started on this plan yet.')).toBeNull();
   });
 });
