@@ -42,7 +42,7 @@ interface StartResult {
 }
 
 /** Today as YYYY-MM-DD in the browser's own calendar, not UTC (a late evening must not read as tomorrow). */
-function todayLocal(): string {
+export function todayLocal(): string {
   const now = new Date();
   const month = String(now.getMonth() + 1).padStart(2, '0');
   const day = String(now.getDate()).padStart(2, '0');

@@ -1,0 +1,303 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+
+import { apiBase } from '@/lib/apiBase';
+import type { PlanBlock, PlanSession, StartedPlan } from '@/src/server/pilot/athletePlanProgress';
+import { todayLocal } from './StartOnPlan';
+
+// "Where an athlete is on this plan" (lane W6-TRK, TRK-7): the coach's view of
+// one athlete's started plan, with the marks and the two block clicks.
+//
+// FACTS ONLY (Jason, 2026-11-28, "A: Facts only"). It shows each session done,
+// skipped or next, the day it was marked, and each block's target days. It shows
+// no count, no percent, no "behind" and no colour for lateness, and nothing here
+// is added up. The server (TRK-6a) sends nothing to add up.
+//
+// EVERY WRITE IS A CLICK. Mark done, Skip and Undo are the coach's statement
+// (TRK-5); "Complete this block and open the next" and "Re-date the rest from
+// today" are the coach's act (TRK-6b). Nothing is marked because a workout was
+// issued: Issue this session uses the existing issue route, and the issued
+// workout is only named on the next Mark done as a reference.
+//
+// ONE BLOCK AT A TIME. A plan can list hundreds of sessions, so the sessions of
+// the one block chosen are shown, starting with the block that holds the next
+// session. The roster is read only when the coach opens this control.
+
+interface AuthorizedAthlete {
+  athlete_id: string;
+  full_name: string;
+}
+
+const STATE_TEXT = { done: 'Done', skipped: 'Skipped' } as const;
+
+async function send(url: string, method: 'POST' | 'DELETE', body: unknown) {
+  const response = await fetch(`${apiBase()}${url}`, {
+    method,
+    credentials: 'include',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const payload = (await response.json().catch(() => ({}))) as { error?: string; issue_id?: string };
+  return { ok: response.ok, payload };
+}
+
+function SessionRow(props: {
+  readonly session: PlanSession;
+  readonly isNext: boolean;
+  readonly issued: string | undefined;
+  readonly busy: boolean;
+  readonly onMark: (state: 'done' | 'skipped') => void;
+  readonly onUndo: () => void;
+  readonly onIssue: () => void;
+}) {
+  const { session } = props;
+  return (
+    <li className="border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] py-[var(--s3)]">
+      <p className="t-body text-[color:var(--bone-100)]">
+        {`Week ${session.week}, ${session.day}: ${session.template?.name ?? 'no workout template named'}`}
+        {props.isNext && <strong className="ml-[var(--s2)]">Next</strong>}
+      </p>
+      <p className="t-body text-[color:var(--bone-300)]">
+        {session.state
+          ? `${STATE_TEXT[session.state]} on ${session.marked_on}`
+          : 'Not marked'}
+        {props.issued && ' · Issued from here'}
+      </p>
+      <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
+        <button type="button" className="btn" disabled={props.busy} onClick={() => props.onMark('done')}>Mark done</button>
+        <button type="button" className="btn btn--ghost" disabled={props.busy} onClick={() => props.onMark('skipped')}>Skip</button>
+        {session.state && (
+          <button type="button" className="btn btn--ghost" disabled={props.busy} onClick={props.onUndo}>Undo</button>
+        )}
+        {session.template && (
+          <button type="button" className="btn btn--ghost" disabled={props.busy} onClick={props.onIssue}>Issue this session</button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+export default function PlanProgress({ trackId }: { readonly trackId: string }) {
+  const [open, setOpen] = useState(false);
+  const [rosterState, setRosterState] = useState<'idle' | 'loaded' | 'unavailable'>('idle');
+  const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
+  const [athleteId, setAthleteId] = useState('');
+  const [plans, setPlans] = useState<StartedPlan[] | null>(null);
+  const [shown, setShown] = useState<Record<number, string>>({});
+  const [markedOn, setMarkedOn] = useState(todayLocal);
+  const [issued, setIssued] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const issueKeys = useRef<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!open || rosterState !== 'idle') return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch(`${apiBase()}/api/pilot/coach/athletes`, { credentials: 'include', signal: controller.signal });
+        if (!response.ok) throw new Error('roster');
+        const payload = (await response.json()) as { items?: AuthorizedAthlete[] };
+        setAthletes(payload.items ?? []);
+        setRosterState('loaded');
+      } catch (caught) {
+        if ((caught as { name?: string }).name === 'AbortError') return;
+        setRosterState('unavailable');
+      }
+    })();
+    return () => controller.abort();
+  }, [open, rosterState]);
+
+  async function load(id: string) {
+    setPlans(null);
+    if (!id) return;
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/coach/class-plans/progress?athlete_id=${encodeURIComponent(id)}`, { credentials: 'include' });
+      if (!response.ok) throw new Error('progress');
+      const payload = (await response.json()) as { plans?: StartedPlan[] };
+      setPlans((payload.plans ?? []).filter((plan) => plan.track_id === trackId));
+    } catch {
+      setMessage('Where this athlete is on the plan could not be loaded. This is a failure to load, not an empty plan.');
+    }
+  }
+
+  async function act(run: () => Promise<{ ok: boolean; payload: { error?: string } }>, done: string) {
+    setBusy(true);
+    setMessage('');
+    try {
+      const { ok, payload } = await run();
+      if (!ok) {
+        setMessage(payload.error ?? 'That did not go through. Nothing was confirmed; reload before trying again.');
+        return;
+      }
+      setMessage(done);
+      await load(athleteId);
+    } catch {
+      setMessage('That did not go through. Nothing was confirmed; reload before trying again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const mark = (block: PlanBlock, session: PlanSession, state: 'done' | 'skipped') =>
+    act(
+      () => send('/api/pilot/coach/class-plans/progress', 'POST', {
+        block_id: block.block_id,
+        block_session_id: session.block_session_id,
+        state,
+        marked_on: markedOn,
+        issue_id: state === 'done' ? issued[session.block_session_id] ?? '' : '',
+      }),
+      state === 'done' ? 'Marked done.' : 'Marked skipped.',
+    );
+
+  const undo = (block: PlanBlock, session: PlanSession) =>
+    act(() => send('/api/pilot/coach/class-plans/progress', 'DELETE', { block_id: block.block_id, block_session_id: session.block_session_id }), 'Mark taken back.');
+
+  const issue = (session: PlanSession) =>
+    act(async () => {
+      // One key per press, kept until an answer comes, so a retry cannot issue twice.
+      const key = (issueKeys.current[session.block_session_id] ??= crypto.randomUUID());
+      const result = await send('/api/pilot/workout-templates/issue', 'POST', {
+        template_id: session.template?.template_id,
+        athlete_id: athleteId,
+        request_key: key,
+      });
+      delete issueKeys.current[session.block_session_id];
+      if (result.ok && result.payload.issue_id) {
+        setIssued((current) => ({ ...current, [session.block_session_id]: result.payload.issue_id as string }));
+      }
+      return result;
+    }, 'Issued. It is not marked: mark it yourself when it is done.');
+
+  if (!open) {
+    return (
+      <div className="mt-[var(--s3)]">
+        <button type="button" className="btn btn--ghost" onClick={() => setOpen(true)}>See where an athlete is on this plan</button>
+      </div>
+    );
+  }
+
+  return (
+    <section className="mt-[var(--s3)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
+      <h3 className="t-command text-[length:var(--t-md)]">Where an athlete is on this plan</h3>
+      <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
+        You mark each session done or skipped, and the athlete&apos;s next session is the first one with no mark. The days on a block are targets, not locks.
+      </p>
+
+      <div className="field mt-[var(--s3)]">
+        <label htmlFor="planAthlete" className="t-label">Which athlete</label>
+        <select
+          id="planAthlete"
+          className="select"
+          value={athleteId}
+          disabled={rosterState !== 'loaded' || athletes.length === 0}
+          onChange={(event) => {
+            setAthleteId(event.target.value);
+            setMessage('');
+            void load(event.target.value);
+          }}
+        >
+          <option value="">{rosterState === 'idle' ? 'Loading your athletes...' : 'Choose an athlete'}</option>
+          {athletes.map((athlete) => (
+            <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
+          ))}
+        </select>
+        {rosterState === 'unavailable' && (
+          <p role="alert" className="t-body mt-[var(--s2)] font-semibold text-[color:var(--bone-100)]">
+            Your athletes could not be loaded. This is a failure to load, not an empty roster.
+          </p>
+        )}
+      </div>
+
+      {message && <p role="status" className="t-body mt-[var(--s3)] font-semibold text-[color:var(--bone-100)]">{message}</p>}
+      {plans !== null && plans.length === 0 && (
+        <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">This athlete has not been started on this plan.</p>
+      )}
+
+      {plans?.map((plan) => {
+        const pick = shown[plan.start_number] ?? plan.next?.block_id ?? plan.blocks[0]?.block_id;
+        const block = plan.blocks.find((candidate) => candidate.block_id === pick);
+        return (
+          <div key={plan.start_number} className="mt-[var(--s4)]">
+            {plans.length > 1 && <h4 className="t-label">{`Start ${plan.start_number}`}</h4>}
+            <p className="t-body text-[color:var(--bone-100)]">
+              {plan.next
+                ? `Next session: week ${plan.next.week}, ${plan.next.day}${plan.next.template ? `, ${plan.next.template.name}` : ''}`
+                : 'No session without a mark is left in this plan.'}
+            </p>
+            <p className="t-body text-[color:var(--bone-300)]">
+              {plan.last_marked_on ? `Last marked on ${plan.last_marked_on}` : 'Nothing has been marked yet.'}
+            </p>
+
+            <div className="field mt-[var(--s3)]">
+              <label htmlFor={`block-${plan.start_number}`} className="t-label">Show block</label>
+              <select
+                id={`block-${plan.start_number}`}
+                className="select"
+                value={pick}
+                onChange={(event) => setShown((current) => ({ ...current, [plan.start_number]: event.target.value }))}
+              >
+                {plan.blocks.map((candidate) => (
+                  <option key={candidate.block_id} value={candidate.block_id}>{`${candidate.title} (${candidate.status})`}</option>
+                ))}
+              </select>
+            </div>
+            <div className="field mt-[var(--s3)]">
+              <label htmlFor="markedOn" className="t-label">Marked on</label>
+              <input id="markedOn" type="date" className="input" value={markedOn} onChange={(event) => setMarkedOn(event.target.value)} />
+            </div>
+
+            {block && (
+              <>
+                <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
+                  {`Target: ${block.starts_on} to ${block.ends_on}. `}
+                  {block.sessions.length === 0 && 'This block lists no sessions.'}
+                </p>
+                <ul>
+                  {block.sessions.map((session) => (
+                    <SessionRow
+                      key={session.block_session_id}
+                      session={session}
+                      isNext={plan.next?.block_session_id === session.block_session_id}
+                      issued={issued[session.block_session_id]}
+                      busy={busy}
+                      onMark={(state) => void mark(block, session, state)}
+                      onUndo={() => void undo(block, session)}
+                      onIssue={() => void issue(session)}
+                    />
+                  ))}
+                </ul>
+                <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
+                  {(block.status === 'active' || block.status === 'draft') && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => void act(() => send('/api/pilot/coach/class-plans/advance', 'POST', { block_id: block.block_id }), 'Block completed, and the next block opened if it was a draft.')}
+                    >
+                      Complete this block and open the next
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    disabled={busy}
+                    onClick={() => void act(() => send('/api/pilot/coach/class-plans/redate', 'POST', { block_id: block.block_id }), 'The remaining blocks now start from today.')}
+                  >
+                    Re-date the rest from today
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
+
+      <div className="mt-[var(--s4)]">
+        <button type="button" className="btn btn--ghost" onClick={() => setOpen(false)}>Close</button>
+      </div>
+    </section>
+  );
+}
