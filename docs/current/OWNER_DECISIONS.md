@@ -20,6 +20,13 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-11-29-002 | 2026-11-29 | The 14 research questions from R7, PL2, R8 and PL1 are settled on Jason's "go with your recomendations and send note 50", and the excerpt loader's one-time Azure setup is run | RECONSTRUCTED |  | yes |
+| OD-2026-11-29-001 | 2026-11-29 | Training holds, a medical reason included, warn and do not block | RECONSTRUCTED |  |  |
+| OD-2026-11-28-012 | 2026-11-28 | W6-TRK: every listed plan can be started, a plan advances in order rather than by date, and the coach's plan screen shows facts only | PRIMARY |  |  |
+| OD-2026-11-28-011 | 2026-11-28 | Backbone Overwatch 35 notes 47 and 48: lanes for what is left from the frozen Backbone, and AI-drafted drills marked REQUIRES FLOOR VALIDATION stay usable and editable | RECONSTRUCTED |  |  |
+| OD-2026-11-28-010 | 2026-11-28 | Overwatch's application of OD-2026-10-01-008 and OD-2026-11-20-001, NOT a new ruling of Jason's: a parent is not alerted by the app when a safety escalation concerns their child (D-ESC01) | PRIMARY |  |  |
+| OD-2026-11-28-009 | 2026-11-28 | Pilot blockers B6 to B9: the clean-up dry run runs on production, the walk is done in Chrome, the sign-in test uses an account already in the app, people are added to the roster by hand; the email sign-in link is proven | PRIMARY |  |  |
+| OD-2026-11-28-008 | 2026-11-28 | Release of main `a54dcfe7` to production: AS-13's word changes; AS-9's permission card cleared | PRIMARY |  |  |
 | OD-2026-11-28-007 | 2026-11-28 | Before a question goes to Jason, check it against his earlier answers in any wording | PRIMARY |  |  |
 | OD-2026-11-28-006 | 2026-11-28 | AS-13's last word questions: "research library" stays, the Medical Restrictions page says "athlete", "LBC" stays | PRIMARY |  |  |
 | OD-2026-11-28-005 | 2026-11-28 | Web push turned on in production, and the first email alert and pop-up proven end to end | PRIMARY |  |  |
@@ -682,6 +689,171 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-11-29-002 -- The 14 research questions from R7, PL2, R8 and PL1 are settled on Jason's "go with your recomendations and send note 50", and the excerpt loader's one-time Azure setup is run
+
+**Provenance: RECONSTRUCTED** for the first answer, **PRIMARY** for the second. The first was typed in the Backbone Overwatch 36 thread (Claude Science on Jason's PC). That transcript is not readable from this repo's sessions; the words are copied from the record that thread wrote: OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\CARDS_OW36.md`, card OW36-02 (file sha256[:16] `8bb350463f6124a6` when read), and note 50 in `TO_APP_OVERWATCH.md` in the same folder (sha256[:16] `22128a8d17b9dead` when read). The second was typed in the App Overwatch session on Jason's PC (Claude Code desktop app); the UTC time is from that session's transcript. New; edits no earlier entry.
+
+**What was put to him (OW36-02, as the Backbone record gives it):** four items. (1) Send `QUESTIONS_14_VALIDATION_2026-11-29.md` (sha256[:16] `33ff88fd6c1128ad`) to App Overwatch as note 50, so that App Overwatch applies the questions already answered and decides the legal ones; "A: Send note 50 (Recommended)". (2) R8 Q1, the excerpt loader's one-time Azure setup: run all of it now (recommended), give production read access only on the day of the first load, or not now. (3) R7 Q4, the drill screen labels: "Move on when" and "If it breaks" (recommended), or keep "Exit condition" and "Correction path". (4) PL2 J4, the misnamed "6 days" file that is a fight-day warm-up: its own DOC number at the next inventory pass (recommended).
+
+**Jason (2026-11-29, between 00:57 and 01:13 US Eastern by the Backbone thread's clock reads, RECONSTRUCTED):** *"go with your recomendations and send note 50"*
+
+**Jason, after running the setup commands in his terminal (2026-11-29 06:23:52 UTC, PRIMARY):** *"Ran them"*
+
+**Rulings (the recommended option of each item, as the Backbone record reads his words):**
+1. Note 50 goes to App Overwatch, which applies the answered questions and decides the legal ones.
+2. R8 Q1: the one-time setup in `docs/LICENSED_EXCERPTS_LOADER_RUNBOOK.md` ("One-time setup", #1257) is run now, in full.
+3. R7 Q4: the drill screen labels the two fields "Move on when" and "If it breaks". The stored names stay `exit_condition` and `correction_path`.
+4. PL2 J4: the misnamed file gets its own DOC number at the next inventory pass. It is not loaded by the PL2 lane.
+
+**Applied as already answered (Overwatch, not his words; OD-2026-11-28-007):**
+- R7 Q1: a content lane AI-drafts the empty `exit_condition` and `correction_path` cells; coaches use and edit them (OD-2026-11-15-002 card (b) "A: AI drafts, you OK (Rec.)"; OD-2026-11-15-011; OD-2026-11-28-011 item 2).
+- R7 Q2: athletes and parents see drafted text with no AI-draft line; coaches and admins see the per-field mark (OD-2026-11-19-012).
+- PL2 J1: the 5-days and 6-days sheets load verbatim as sheets 3 and 4 of the DOC-154 library track (OD-2026-11-16-002; Q-195 A).
+- PL2 J2: the lane makes one Microsoft 365 read of the 5-days sheet that Jason approves, as in OD-2026-11-16-002. admin@'s claude.ai account has Microsoft 365 connected (OBSERVED on its connectors page, 2026-11-29). Fallback: PL2's option C.
+- PL1 J-PL1-1: training holds with a medical reason follow OD-2026-11-29-001.
+
+**Decided by App Overwatch under OD-2026-10-10-007 ruling 3 (legal; Overwatch's calls, not his words):**
+- PL2 J3: the ACSM minors note is one short line in PPBF's own words, AI-drafted and labelled. No ACSM sentence goes into the repository (OD-2026-10-02-013 answer 2A).
+- R8 Q2: sources under CC BY-NC, BY-NC-SA or BY-NC-ND are marked `licensed_excerpt_only`. Reason: the app is planned to charge (OD-2026-11-09-001, "will add run in the free + subscription"), so a non-commercial reading would not hold.
+- R8 Q3: a US federal government work is marked `open_licence` one source at a time, after checking that a federal employee wrote it as part of their job and that the passage is not someone else's material inside it.
+- R8 Q4: CC BY on the version of record is `open_licence`; NC and federal sources as above; seed rows flagged MISRESOLVED are treated as a wrong title only (R8 section 3d); each production copy of a source takes its original's class; a dry run comes first. The go for the production apply run stays Jason's.
+- A-Q11 ("within the rights rule") is read as built: owned or open material only (`shadowEvidence.ts`). Nothing goes to Jason.
+
+**The lane's calls, adopted by App Overwatch (OD-2026-11-15-011):** R7 Q3 A (a "done when" line for the 22 warm-up, cool-down and mobility drills); R7 Q5 A (drafts carry a suggested count, stated as the coach's to change). PL2 O1 A (a new version of the DOC-154 track), O2 A (notes paired as the ruling text says, 10 in all), O3 A (a repo-side load; the frozen exporter is not changed).
+
+**The setup, as run and checked (OBSERVED by App Overwatch with `az` and `gh`, 2026-11-29 06:24 UTC):** private container `ppbf-licensed-excerpts` in storage account `ppbfstor569749` (public access none; the account's `allowBlobPublicAccess` is false). Storage Blob Data Reader on that container only for `sp-ppbf-autopilot` (production identity) and `sp-ppbf-staging`; Storage Blob Data Contributor on it only for Admin@. GitHub environment variables `PPBF_EXCERPT_STORAGE_ACCOUNT` and `PPBF_EXCERPT_CONTAINER` set in staging and production. No secret or storage key was created or printed. The loader has not run.
+
+**Not ruled here:** when the lanes for R7, PL2 and R8 start (App Overwatch holds them for admin@'s weekly reset, 2026-12-03); the go for R8's production rights apply run and for the production excerpt load.
+
+**Status:** recorded 2026-11-29 by PR.
+
+---
+
+## OD-2026-11-29-001 -- Training holds, a medical reason included, warn and do not block: "A: Warn only stands; note 49 fixes the record (Recommended)"
+
+**Provenance: RECONSTRUCTED.** Jason answered card OW36-01 in the Backbone Overwatch 36 thread (Claude Science on Jason's PC). That transcript is not readable from this repo's sessions; the card and his answer are copied from `CARDS_OW36.md` (sha256[:16] `8bb350463f6124a6` when read) and note 49 in `TO_APP_OVERWATCH.md` (sha256[:16] `22128a8d17b9dead` when read), both in OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\`. New; edits no earlier entry.
+
+**What was put to him (OW36-01, as recorded):** which governs a training hold with a medical reason that is not a USA Boxing restriction. OD-2026-11-10-002 settles its conflict "for P22 records only", and its "Not ruled here" lists "anything about medical holds that are not P22 records". OD-2026-10-06-024 Q1 asked where a training hold "(e.g. medical, admin hold)" must block, and he chose "Warn only, both places". `AGENT_KERNEL.md` line 347 (owner decision 2026-08-20) says the coach may not override "a medical hold or return-to-play restriction". Options: "A: Warn only stands; note 49 fixes the record (Recommended)"; "B: Medical training holds gate contact, like P22"; "C: No note; leave App Overwatch's reading".
+
+**Jason (2026-11-29, between 00:04 and 00:15 US Eastern by the Backbone thread's clock reads, RECONSTRUCTED):** *"A: Warn only stands; note 49 fixes the record (Recommended)"*
+
+**Ruling:** OD-2026-10-06-024 "Warn only, both places" governs training holds, a medical reason included: at check-in and drill assignment the app warns and blocks nothing. OD-2026-11-10-002's contact hard gate covers USA Boxing medical restrictions (P22 records) only.
+
+**Applied (Overwatch, not his words):**
+- This corrects App Overwatch's reply of 2026-11-28 22:30 UTC in `TO_BACKBONE.md`, which read Q-209 as ruled by OD-2026-11-10-002. That entry's own text limits it to P22 records.
+- W6-TRK is unchanged: its plan adds no hold check, and TRK-7's "Issue this session" reuses the existing issue path. Told to the lane on #2275.
+- `AGENT_KERNEL.md` line 347 still reads that a coach may not override "a medical hold or return-to-play restriction". It disagrees with this ruling for training holds with a medical reason, and is not edited by this entry.
+
+**Status:** recorded 2026-11-29 by PR.
+
+---
+
+## OD-2026-11-28-012 -- W6-TRK: every listed plan can be started, a plan advances in order rather than by date, and the coach's plan screen shows facts only
+
+**Provenance: PRIMARY.** Jason picked or typed these in the App Overwatch session on Jason's PC (Claude Code desktop app); the UTC times are from that session's transcript. New; edits no earlier entry.
+
+**Question 1, as put to him:** "Class plans "Start an athlete on this plan": which plans should the Start button work for? (Your Oct 4 ruling already makes a coach tick a box before putting an athlete under 18 on any plan with load or taper percentages.)" Options: "FT1 only for now (Recommended)"; "All 6 plans".
+
+**Jason (2026-11-28 22:21:01 UTC, PRIMARY):** *"all six, also the plans can be sequential not tied directly to specific days if they dont make every practice"*
+
+**Question 2, as put to him:** "Sequential plans (W6-TRK): may the coach's plan screen show how far behind an athlete is? Today the app deliberately shows no counts, percentages or "on track" judgements about a coach's work with a child." Options included "A: Facts only (Recommended)".
+
+**Jason (2026-11-28 22:29:39 UTC, PRIMARY):** *"A: Facts only (Recommended)"*
+
+**Rulings:**
+1. The Start button works for all six plans on Class plans (FT1, Eight-week camp, 48-Session Youth, First 90 Days, Phase 1, Block Templates). He picked against the recommendation.
+2. A started plan is sequential: when an athlete misses practices, the next session is the next one not yet done, not the one dated for today.
+3. The coach's plan screen shows where the athlete is (done, skipped, next, target dates) and no count, percent or "behind".
+
+**Applied (Overwatch, not his words):** the under-18 tick of OD-2026-10-04-014 applies on the plans that carry loads or taper percentages (Eight-week camp, Phase 1, Block Templates). Built by lane W6-TRK: plan #2268, TRK-1 #2270 and TRK-4 #2273 (migrations, not yet applied in production), TRK-2 #2271, TRK-3 #2272, TRK-5 #2274, TRK-6a #2275, TRK-6b #2276; TRK-7 (the coach's view) in progress.
+
+**Status:** recorded 2026-11-29 by PR.
+
+---
+
+## OD-2026-11-28-011 -- Backbone Overwatch 35 notes 47 and 48: lanes for what is left from the frozen Backbone, and AI-drafted drills marked REQUIRES FLOOR VALIDATION stay usable and editable
+
+**Provenance: RECONSTRUCTED.** Jason typed these in the Backbone Overwatch 35 thread (Claude Science on Jason's PC). That transcript is not readable from this repo's sessions; the words are copied from notes 47 and 48 in OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\TO_APP_OVERWATCH.md` (sha256[:16] `22128a8d17b9dead` when read). New; edits no earlier entry.
+
+**Note 47 (2026-11-28 11:40 US Eastern). Jason, word for word as recorded:** *"overwatch, list what still need done frome the frozen backboan and after that"*, then *"start lanes to finish what we need to do from abouve"*. The list is `BACKBONE_REMAINING_2026-11-28.md` in the same folder.
+
+**Note 48 (2026-11-28 17:25 US Eastern), answering items 1 to 6 of that list. Jason, word for word as recorded:** *"1 yes 2 but they can still use them and edit 3 research  whats needed 4 build it 5 do it 6 what can we do to work on it , and by lanes you can give me copy paste to run the research and plan lanes here in claude science"*
+
+**Rulings (the Backbone thread's reading of each item, INFERRED there; App Overwatch applies them as read):**
+1. "1 yes": Q-209 (may a coach override a medical hold or return-to-play restriction) goes to him as a card. Settled for training holds by OD-2026-11-29-001.
+2. "2 but they can still use them and edit": the AI-drafted drills marked REQUIRES FLOOR VALIDATION can be used as they are and edited by coaches. This answers the older owner question "Are the 114 drafts marked REQUIRES FLOOR VALIDATION adoptable as they are?".
+3. "3 research whats needed": exit conditions and correction paths go to research lane R7 in Claude Science.
+4. "4 build it": starting an athlete on a track is built (lane W6-TRK, OD-2026-11-28-012); plan lane PL1 writes input.
+5. "5 do it": the youth 5-day and 6-day weigh-in sheets are loaded; plan lane PL2 writes the load plan.
+6. "6 what can we do to work on it": the private research-excerpt path goes to research lane R8.
+
+**Applied (Overwatch, not his words):** note 47's request started three admin@ lanes on 2026-11-28 16:49 UTC: W5-DEP (dependency updates; #2226, #2225, #2267 merged), W5-BUG (#2269 merged; see the ACTIVE_WORK rows it closed) and W6-TRK. The findings of R7, PL1, PL2 and R8 are settled by OD-2026-11-29-002.
+
+**Status:** recorded 2026-11-29 by PR.
+
+---
+
+## OD-2026-11-28-010 -- Overwatch's application of OD-2026-10-01-008 and OD-2026-11-20-001, NOT a new ruling of Jason's: a parent is not alerted by the app when a safety escalation concerns their child (D-ESC01)
+
+**Provenance: PRIMARY** for his words. Jason answered in a dialog in the App Overwatch session on Jason's PC (Claude Code desktop app); the UTC time is from that session's transcript. New; edits no earlier entry.
+
+**Question as put to him:** "Safety escalations and parents (D-ESC01): when a safety escalation is about a minor, should the parent be told by the app? Today they are never told, on purpose, because a child's own report may be about that parent."
+
+**Jason (2026-11-28 16:50:41 UTC, PRIMARY):** *"I already answered that validate the questions before asking"*
+
+**Applied (Overwatch, not his words):** the question was already covered and should not have been asked (OD-2026-11-28-007). OD-2026-10-01-008 rules who a high-risk SHADOW alert reaches (the coach, the covering coach and admins, in the app), and OD-2026-11-20-001 (OW27-01) makes which events email whom a setting for the gym. Parents are not alerted on escalations, and nothing is built for D-ESC01. The miss: App Overwatch searched for the parent wording, not for who is told.
+
+**Status:** recorded 2026-11-29 by PR.
+
+---
+
+## OD-2026-11-28-009 -- Pilot blockers B6 to B9: the clean-up dry run runs on production, the walk is done in Chrome, the sign-in test uses an account already in the app, people are added to the roster by hand; the email sign-in link is proven
+
+**Provenance: PRIMARY.** Jason picked or typed these in the App Overwatch sessions on Jason's PC (Claude Code desktop app); the UTC times are from those sessions' transcripts. New; edits no earlier entry.
+
+**Four questions in one dialog, answered 2026-11-28 15:59:01 UTC (PRIMARY):**
+- "B6 test-record clean-up: run the read-only DRY RUN against production now (cleanup-audit-test-records, mode dry-run, gym punxsy_prominence)?" **Jason: *"Run it now (Recommended)"***.
+- "B9 pilot-day walkthrough: sign in as ppbf@ (gym admin) in the in-app browser so I walk every pilot screen on production READ-ONLY". **Jason: *"you do it in chrome browser"***.
+- "B8 first real invites: during that walk, will you invite 1 real coach and 1 real parent and issue 1 athlete PIN yourself". **Jason: *"use the ones in the app"***.
+- "B7 real roster: how should the gym's real people get into the app (roster import at /admin/import, then PINs, waivers and consents)?" **Jason: *"manually bring people to add to roster"***.
+
+**Then:** "B8 sign-in email test with an account already in the app: which one gets the email sign-in link?" **Jason (2026-11-28 16:50:41 UTC): *"Active coach account (Recommended)"***. Asked whether it signed him in: **Jason (22:21:01 UTC): *"Haven't checked yet"***.
+
+**The next day, in the new App Overwatch session (PRIMARY):** **Jason (2026-11-29 05:02:17 UTC): *"lets test sign in link again"***; after the link was sent, **Jason (05:05:14 UTC): *"It signed me in"***.
+
+**Rulings:**
+1. B6: the clean-up tool's dry run runs against production. The delete waits on his word.
+2. B9: the read-only walk is done in his Chrome, signed in as ppbf@.
+3. B8: the sign-in test uses an account already in the app (the active coach account), not new invites.
+4. B7: people are added to the roster by hand as they come in; there is no roster import.
+
+**Applied (Overwatch, not his words):**
+- **B6:** cleanup-audit-test-records run 46162719015 (mode dry-run; attempts 1 and 2 timed out on the runner, attempt 3 succeeded; gates approved under the 60-second rule, OD-2026-11-24-004). It listed 3 test classes (with 2 registrations and 2 attendance rows), 1 marked test TV (already revoked), 0 test gyms, no "hiit fit", and 72 other marked rows (report only, never deleted). Plan fingerprint `sha256:3f930f99bd25dc9fc64490688b2708f13460fb80026eacbdd646c13a9b486464`. Nothing was deleted.
+- **B9:** 87 gym-admin pages opened on production, read only: no page had a failed data load or an error text; the board and staff floor line shows on Gym Office. Not walked: the coach, parent and athlete views, and any button.
+- **B8:** a sign-in link was requested for the active coach account from production `/login`, signed out, on 2026-11-28 16:51 UTC and again on 2026-11-29 05:03 UTC. Each time the app answered "If that address has an account, a sign-in link is on its way. It works once and expires in 15 minutes." and no request failed. **What "It signed me in" proves (REPORTED by Jason):** on production, an email sign-in link reaches a real inbox and signs that account in. **Not proven:** the invite email, which B8 no longer uses.
+
+**Status:** recorded 2026-11-29 by PR.
+
+---
+
+## OD-2026-11-28-008 -- Release of main `a54dcfe7` to production: AS-13's word changes; AS-9's permission card cleared
+
+**Provenance: PRIMARY.** Jason picked or typed these in the App Overwatch session on Jason's PC (Claude Code desktop app); the UTC times are from that session's transcript. New; edits no earlier entry.
+
+**Question as App Overwatch put it (2026-11-28 about 14:09 UTC):** "Release main a54dcfe7 now?", with "A (recommended): Release now. It's words only, with no migration" and "B: Not now".
+
+**Jason (2026-11-28 14:10:50 UTC, PRIMARY):** *"Release now"*
+
+**Then, from App Overwatch's list of what was next:** **Jason (14:11:48 UTC): *"AS-9's "Allow once" permission"***, and after he clicked it in that lane's session, **Jason (14:12:50 UTC): *"Allowed it"***.
+
+**Rulings:** main `a54dcfe7` goes to production now. Jason clears AS-9's permission card himself.
+
+**Applied (Overwatch, not his words):** deploy-staging run 46153343339 (success, revision `app-ppbf-staging--0000330`); deploy-production run 46153939981 (success; its gate was approved by PunxsyProminence under the 60-second rule, OD-2026-11-24-004); revision `app-ppbf-production--0000226`, image `sha256:6a8ec47348a673174a4aab636206045e5e304fb80cb3d4e75806bf59e00df9e1`, at 100% traffic, web push still on; www returned 200. Contains #2265 (AS-13: "credential types", and "athlete" on the Medical Restrictions page; OD-2026-11-28-006) and #2266 (records). No migration. AS-9's stale scheduled check-in was deleted, and its session was archived in the clean-up of 2026-11-29.
+
+**Status:** recorded 2026-11-29 by PR.
 
 ---
 
