@@ -6,6 +6,7 @@ import Link from 'next/link';
 import ClusterNav from '@/components/ClusterNav';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
+import StartOnPlan from './StartOnPlan';
 import {
   readinessLine,
   type ClassPlanDay,
@@ -16,7 +17,9 @@ import {
 // Class plans: the gym's training tracks, read-only (OD-2026-11-12-005). A
 // track opens as its weeks, each week as its days, each day naming its workout
 // template and opening it on the Workout Templates page, where templates are
-// issued. This page assigns, issues and changes nothing, and it never hides a
+// issued. This page issues nothing and never changes a plan. The one thing it
+// writes is StartOnPlan (lane W6-TRK, TRK-3): starting an athlete on a plan
+// writes draft development blocks for the coach to review. It never hides a
 // day whose template is missing or withdrawn, or whose drills are not ready:
 // it says so, and the template page names what is missing.
 
@@ -153,7 +156,7 @@ function ClassPlans() {
         <ClusterNav cluster="planning" />
         <p className="t-body mt-[var(--s3)] max-w-3xl text-[color:var(--bone-300)]">
           What the gym runs, class by class: each plan is a run of weeks, each week a set of days, each day
-          one workout template. Open a day to see its template and issue it from there. This page only reads.
+          one workout template. Open a day to see its template and issue it from there. You can also start an athlete on a plan, which writes draft blocks for you to review; nothing is issued from this page.
         </p>
         <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
           <Link href="/coach/workout-templates" className="btn btn--ghost">Workout Templates</Link>
@@ -207,6 +210,7 @@ function ClassPlans() {
           )}
           {!detailLoading && !detailError && detail && (
             <>
+              <StartOnPlan key={detail.track_id} trackId={detail.track_id} />
               {detail.weeks.length === 0 && (
                 <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">This plan has no weeks yet.</p>
               )}
