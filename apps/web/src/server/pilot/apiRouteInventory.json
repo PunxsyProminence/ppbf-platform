@@ -15690,6 +15690,35 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/class-plans/start/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/class-plans/start",
+    "gate": "requirePrincipal + requireRole(AUTHOR_ROLES); startAthleteOnTrack repeats the membership floor (hasBlockWriteMembership) and assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Starts an athlete on a class plan (lane W6-TRK, TRK-2): writes one DRAFT development block per plan block with source_track_block_id, dated from the coach's start day, in one transaction with one audit row (field names only). Same author roles as development-blocks POST. Athlete reach and the membership floor are checked inside startAthleteOnTrack (athleteTrackStart.ts) before anything is read about the plan; an unreachable athlete is a hidden 404. Only plans in startableTracks.ts; a plan flagged for load or taper needs the coach's tick for an athlete under 18 or with no date of birth. A family sees nothing until the coach activates a block.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/training-tracks/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/training-tracks",
