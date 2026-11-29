@@ -89,12 +89,13 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
   const [athleteId, setAthleteId] = useState('');
   const [onPlan, setOnPlan] = useState<AthleteOnPlan[] | 'unavailable' | null>(null);
   const [plans, setPlans] = useState<StartedPlan[] | null>(null);
-  const [shown, setShown] = useState<Record<number, string>>({});
+  const [shown, setShown] = useState<Record<string, string>>({});
   const [markedOn, setMarkedOn] = useState(todayLocal);
   const [issued, setIssued] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const issueKeys = useRef<Record<string, string>>({});
+  const planRead = useRef(0);
 
   useEffect(() => {
     if (!open || rosterState !== 'idle') return;
@@ -136,16 +137,35 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
   }, [open, trackId]);
 
   async function load(id: string) {
+    planRead.current += 1;
+    const thisRead = planRead.current;
     setPlans(null);
     if (!id) return;
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/coach/class-plans/progress?athlete_id=${encodeURIComponent(id)}`, { credentials: 'include' });
+      // The server keeps only this plan's starts, whichever version of the plan each was started on.
+      const response = await fetch(
+        `${apiBase()}/api/pilot/coach/class-plans/progress?athlete_id=${encodeURIComponent(id)}&track_id=${encodeURIComponent(trackId)}`,
+        { credentials: 'include' },
+      );
       if (!response.ok) throw new Error('progress');
       const payload = (await response.json()) as { plans?: StartedPlan[] };
-      setPlans((payload.plans ?? []).filter((plan) => plan.track_id === trackId));
+      // An answer for an athlete the coach has since moved off must not show under the new one.
+      if (planRead.current === thisRead) setPlans(payload.plans ?? []);
     } catch {
-      setMessage('Where this athlete is on the plan could not be loaded. This is a failure to load, not an empty plan.');
+      if (planRead.current === thisRead) {
+        setMessage('Where this athlete is on the plan could not be loaded. This is a failure to load, not an empty plan.');
+      }
     }
+  }
+
+  /** Choosing an athlete starts clean: what was issued, shown or keyed for the last one belongs to them, not this one. */
+  function chooseAthlete(id: string) {
+    setAthleteId(id);
+    setMessage('');
+    setShown({});
+    setIssued({});
+    issueKeys.current = {};
+    void load(id);
   }
 
   async function act(run: () => Promise<{ ok: boolean; payload: { error?: string } }>, done: string) {
@@ -230,11 +250,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
                   type="button"
                   className="btn btn--ghost"
                   aria-pressed={entry.athlete_id === athleteId}
-                  onClick={() => {
-                    setAthleteId(entry.athlete_id);
-                    setMessage('');
-                    void load(entry.athlete_id);
-                  }}
+                  onClick={() => chooseAthlete(entry.athlete_id)}
                 >
                   {`${entry.full_name} · ${entry.last_marked_on ? `last marked ${entry.last_marked_on}` : 'nothing marked yet'}`}
                 </button>
@@ -251,11 +267,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
           className="select"
           value={athleteId}
           disabled={rosterState !== 'loaded' || athletes.length === 0}
-          onChange={(event) => {
-            setAthleteId(event.target.value);
-            setMessage('');
-            void load(event.target.value);
-          }}
+          onChange={(event) => chooseAthlete(event.target.value)}
         >
           <option value="">{rosterState === 'idle' ? 'Loading your athletes...' : 'Choose an athlete'}</option>
           {athletes.map((athlete) => (
@@ -274,12 +286,14 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
         <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">This athlete has not been started on this plan.</p>
       )}
 
-      {plans?.map((plan) => {
-        const pick = shown[plan.start_number] ?? plan.next?.block_id ?? plan.blocks[0]?.block_id;
+      {plans?.map((plan, index) => {
+        // A plan re-imported as a new version can leave starts on both versions, each numbered from 1, so key and label by position.
+        const planKey = `${plan.track_id}-${plan.start_number}`;
+        const pick = shown[planKey] ?? plan.next?.block_id ?? plan.blocks[0]?.block_id;
         const block = plan.blocks.find((candidate) => candidate.block_id === pick);
         return (
-          <div key={plan.start_number} className="mt-[var(--s4)]">
-            {plans.length > 1 && <h4 className="t-label">{`Start ${plan.start_number}`}</h4>}
+          <div key={planKey} className="mt-[var(--s4)]">
+            {plans.length > 1 && <h4 className="t-label">{`Start ${index + 1}`}</h4>}
             <p className="t-body text-[color:var(--bone-100)]">
               {plan.next
                 ? `Next session: week ${plan.next.week}, ${plan.next.day}${plan.next.template ? `, ${plan.next.template.name}` : ''}`
@@ -290,12 +304,12 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
             </p>
 
             <div className="field mt-[var(--s3)]">
-              <label htmlFor={`block-${plan.start_number}`} className="t-label">Show block</label>
+              <label htmlFor={`block-${planKey}`} className="t-label">Show block</label>
               <select
-                id={`block-${plan.start_number}`}
+                id={`block-${planKey}`}
                 className="select"
                 value={pick}
-                onChange={(event) => setShown((current) => ({ ...current, [plan.start_number]: event.target.value }))}
+                onChange={(event) => setShown((current) => ({ ...current, [planKey]: event.target.value }))}
               >
                 {plan.blocks.map((candidate) => (
                   <option key={candidate.block_id} value={candidate.block_id}>{`${candidate.title} (${candidate.status})`}</option>

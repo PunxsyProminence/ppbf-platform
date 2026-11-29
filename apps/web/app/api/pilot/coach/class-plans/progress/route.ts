@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 // The coach's marks on a started class plan (lane W6-TRK, TRK-5) and where an
 // athlete is in each plan they were started on (TRK-6a).
 //
-// GET    ?athlete_id=
+// GET    ?athlete_id=[&track_id=]
 //        the athlete's started plans: each plan's blocks in order, each block's
 //        sessions in order with the coach's mark, the next session (the first
 //        with no mark), the last day a mark was made, and the block targets.
@@ -64,7 +64,9 @@ export async function GET(request: NextRequest) {
     if (!athleteId) {
       throw new ValidationError('Choose an athlete to see their plans for.', 'TRACK_MARK_INVALID');
     }
-    const progress = await getAthletePlanProgress(principal, athleteId);
+    // Optional: only the starts of this plan, whichever version of it each was started on.
+    const trackId = request.nextUrl.searchParams.get('track_id')?.trim() || null;
+    const progress = await getAthletePlanProgress(principal, athleteId, trackId);
     // Null: the athlete is not in this organization or not one this caller can reach.
     if (!progress) return NextResponse.json({ error: 'Athlete not found in this organization.' }, { status: 404 });
     return NextResponse.json({ ok: true, ...progress }, { headers: { 'Cache-Control': 'no-store' } });

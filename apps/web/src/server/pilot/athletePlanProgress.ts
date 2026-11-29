@@ -68,6 +68,8 @@ export interface PlanNextSession {
 
 export interface StartedPlan {
   track_id: string;
+  /** The id the plan keeps in every version, so a start made on an older version of the plan is still this plan. */
+  track_lineage_id: string;
   track_name: string;
   /** 1 for the first start of this plan for this athlete, 2 for the next, and so on. */
   start_number: number;
@@ -90,6 +92,7 @@ interface BlockRow {
   starts_on: string;
   ends_on: string;
   track_id: string;
+  track_lineage_id: string;
   track_name: string;
   block_order: number;
   start_number: string;
@@ -118,6 +121,8 @@ interface MarkRow {
 export async function getAthletePlanProgress(
   actor: ActorIdentity,
   athleteId: string,
+  /** Optional: keep only the starts of the plan this track id belongs to, whichever version each was started on. */
+  trackId: string | null = null,
 ): Promise<AthletePlanProgress | null> {
   if (!(await hasBlockWriteMembership(actor.accountId, actor.organizationId))) {
     throw new ForbiddenError(
@@ -134,7 +139,7 @@ export async function getAthletePlanProgress(
   const organizationId = actor.organizationId;
   const blocks = await query<BlockRow>(
     `select d.block_id, d.title, d.status, d.starts_on::text as starts_on, d.ends_on::text as ends_on,
-            b.track_id, t.name as track_name, b.block_order,
+            b.track_id, t.lineage_id as track_lineage_id, t.name as track_name, b.block_order,
             row_number() over (partition by d.source_track_block_id order by d.created_at, d.block_id)::text as start_number
        from pilot.athlete_development_blocks d
        join pilot.track_blocks b
@@ -142,8 +147,10 @@ export async function getAthletePlanProgress(
        join pilot.training_tracks t
          on t.organization_id = b.organization_id and t.track_id = b.track_id
       where d.organization_id = $1 and d.athlete_id = $2 and d.source_track_block_id is not null
+        and ($3::text is null or t.lineage_id = (
+          select lineage_id from pilot.training_tracks where organization_id = $1 and track_id = $3))
       order by t.name, b.track_id, start_number, b.block_order`,
-    [organizationId, athleteId],
+    [organizationId, athleteId, trackId],
   );
   if (blocks.length === 0) return { athlete_id: athleteId, plans: [] };
 
@@ -173,6 +180,7 @@ export async function getAthletePlanProgress(
     if (!plan) {
       plan = {
         track_id: block.track_id,
+        track_lineage_id: block.track_lineage_id,
         track_name: block.track_name,
         start_number: Number(block.start_number),
         blocks: [],

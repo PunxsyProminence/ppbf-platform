@@ -359,6 +359,24 @@ describe('Athletes on this plan', () => {
     }
   });
 
+  test('a plan re-imported as a new version still lists the athletes started on the older version', async () => {
+    const client = await database('pp_onplan_version');
+    try {
+      await insertBlock(client, 'b-1', { source: TB[0], status: 'active' });
+      await client.query(`update pilot.training_tracks set superseded_at = now(), active = false where organization_id = $1 and track_id = $2`, [ORG_ID, PLAN]);
+      await client.query(
+        `insert into pilot.training_tracks (organization_id, track_id, lineage_id, name, lane, status, version)
+         values ($1, 'trk_00000000000011', $2, 'Test plan', 'standard', 'OBSERVED', 2)`,
+        [ORG_ID, PLAN],
+      );
+      // The Class plans screen names the current version; the start was made on the first.
+      expect((await listAthletesOnPlan(COACH, 'trk_00000000000011')).map((a) => a.athlete_id)).toEqual([ATHLETE_ID]);
+      expect((await listAthletesOnPlan(COACH, PLAN)).map((a) => a.athlete_id)).toEqual([ATHLETE_ID]);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('only block authors with an active membership may read it', async () => {
     const client = await database('pp_onplan_who');
     try {

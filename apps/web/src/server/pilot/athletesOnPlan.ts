@@ -4,7 +4,8 @@ import { query } from './db';
 import { ForbiddenError } from './errors';
 
 // "Athletes on this plan" (lane W6-TRK, TRK-7b): the athletes this coach may reach
-// who have been started on one training plan, for the list on Class plans. Read
+// who have been started on one training plan (on any version of it: a start made
+// before the plan was re-imported still counts), for the list on Class plans. Read
 // only.
 //
 // FACTS ONLY (Jason, 2026-11-28, "A: Facts only (Recommended)"). Each entry is the
@@ -37,11 +38,14 @@ export async function listAthletesOnPlan(actor: ActorIdentity, trackId: string):
        from pilot.athlete_development_blocks d
        join pilot.track_blocks b
          on b.organization_id = d.organization_id and b.track_block_id = d.source_track_block_id
+       join pilot.training_tracks t
+         on t.organization_id = b.organization_id and t.track_id = b.track_id
        join pilot.athletes a
          on a.organization_id = d.organization_id and a.athlete_id = d.athlete_id and a.deleted_at is null
        left join pilot.athlete_track_session_progress p
          on p.organization_id = d.organization_id and p.block_id = d.block_id
-      where d.organization_id = $1 and b.track_id = $2
+      where d.organization_id = $1
+        and t.lineage_id = (select lineage_id from pilot.training_tracks where organization_id = $1 and track_id = $2)
       group by a.athlete_id, a.full_name
       order by a.full_name, a.athlete_id`,
     [actor.organizationId, trackId],

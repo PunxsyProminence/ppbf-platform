@@ -468,6 +468,32 @@ describe('where an athlete is in the plans they were started on', () => {
     }
   });
 
+  test('a plan re-imported as a new version still shows the starts made on the older version, and the filter names one plan', async () => {
+    const client = await database('pp_version');
+    try {
+      // PLAN_A becomes superseded by a second version of the same lineage; the athlete was started on the first.
+      await client.query(`update pilot.training_tracks set superseded_at = now(), active = false where organization_id = $1 and track_id = $2`, [ORG_ID, PLAN_A]);
+      await client.query(
+        `insert into pilot.training_tracks (organization_id, track_id, lineage_id, name, lane, status, version)
+         values ($1, 'trk_00000000000011', $2, 'Test plan', 'standard', 'OBSERVED', 2)`,
+        [ORG_ID, PLAN_A],
+      );
+      const named = await getAthletePlanProgress(COACH, ATHLETE_ID, 'trk_00000000000011');
+      expect(named?.plans.length).toBeGreaterThan(0);
+      for (const plan of named!.plans) {
+        expect(plan.track_id).toBe(PLAN_A);
+        expect(plan.track_lineage_id).toBe(PLAN_A);
+      }
+      // Naming the current version finds the same starts as naming the old one, and another plan finds none of them.
+      expect(await getAthletePlanProgress(COACH, ATHLETE_ID, PLAN_A)).toEqual(named);
+      expect((await getAthletePlanProgress(COACH, ATHLETE_ID, PLAN_B))?.plans).toEqual([]);
+      expect((await getAthletePlanProgress(COACH, ATHLETE_ID, 'trk_unknown'))?.plans).toEqual([]);
+      expect((await getAthletePlanProgress(COACH, ATHLETE_ID))!.plans.length).toBe(named!.plans.length);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('an athlete with no started plan has none, and a manual block is not a plan', async () => {
     const client = await database('pp_none');
     try {
@@ -484,7 +510,7 @@ describe('where an athlete is in the plans they were started on', () => {
       const progress = (await getAthletePlanProgress(COACH, ATHLETE_ID))!;
       const plan = progress.plans[0];
       expect(Object.keys(progress).sort()).toEqual(['athlete_id', 'plans']);
-      expect(Object.keys(plan).sort()).toEqual(['blocks', 'last_marked_on', 'next', 'start_number', 'track_id', 'track_name']);
+      expect(Object.keys(plan).sort()).toEqual(['blocks', 'last_marked_on', 'next', 'start_number', 'track_id', 'track_lineage_id', 'track_name']);
       expect(Object.keys(plan.blocks[0]).sort()).toEqual(['block_id', 'block_order', 'ends_on', 'sessions', 'starts_on', 'status', 'title']);
       expect(Object.keys(plan.blocks[0].sessions[0]).sort()).toEqual([
         'block_session_id', 'day', 'issue_id', 'marked_on', 'ordinal', 'state', 'template', 'week',

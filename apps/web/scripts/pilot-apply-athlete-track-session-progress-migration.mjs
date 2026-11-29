@@ -96,6 +96,7 @@ const READINESS_QUERY = `
         and contype = 'f'
         and conname = 'pilot_athlete_track_session_progress_block_fk'
         and confrelid = to_regclass('pilot.athlete_development_blocks')
+        and confdeltype = 'c'
     ) as block_fk_ready,
     exists (
       select 1 from pg_constraint
@@ -127,6 +128,13 @@ function assertReadiness(row) {
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
+    // Creating the foreign keys takes a SHARE ROW EXCLUSIVE lock on the tables
+    // they point at (pilot.athlete_development_blocks, pilot.track_block_sessions,
+    // pilot.workout_issues): reads go on, writes wait. Rather than queue behind a
+    // long transaction already holding one, and hold every write to those tables
+    // up behind it, give up after 10 seconds and let the operator re-run in a
+    // quieter moment, as the newer apply scripts do. Nothing is half-applied.
+    await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);
     assertReadiness(readiness.rows[0]);
