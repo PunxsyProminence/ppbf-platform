@@ -75,7 +75,7 @@ describe('Where an athlete is on this plan', () => {
     expect(calls().map(([url]) => url).sort()).toEqual([
       '/api/pilot/coach/athletes',
       '/api/pilot/coach/class-plans/athletes?track_id=trk_1',
-      '/api/pilot/coach/class-plans/progress?athlete_id=ath-1',
+      '/api/pilot/coach/class-plans/progress?athlete_id=ath-1&track_id=trk_1',
     ]);
   });
 
@@ -88,10 +88,11 @@ describe('Where an athlete is on this plan', () => {
     expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(2);
   });
 
-  it('says plainly when the athlete has no start of this plan, and ignores another plan\'s start', async () => {
-    mockServer([plan({ track_id: 'trk_other' })]);
+  it('says plainly when the athlete has no start of this plan, and asks the server for this plan only', async () => {
+    mockServer([]);
     await openFor();
     expect(await screen.findByText('This athlete has not been started on this plan.')).toBeInTheDocument();
+    expect(calls().some(([url]) => url === '/api/pilot/coach/class-plans/progress?athlete_id=ath-1&track_id=trk_1')).toBe(true);
   });
 
   it('marks done with the stated day, skips, undoes, and reloads after each', async () => {
@@ -181,7 +182,7 @@ describe('Where an athlete is on this plan', () => {
     expect(screen.getByText('Athletes on this plan')).toBeInTheDocument();
     fireEvent.click(entry);
     expect(await screen.findByText('Next session: week 3, Monday, Hold Position')).toBeInTheDocument();
-    expect(calls().some(([url]) => url === '/api/pilot/coach/class-plans/progress?athlete_id=ath-1')).toBe(true);
+    expect(calls().some(([url]) => url === '/api/pilot/coach/class-plans/progress?athlete_id=ath-1&track_id=trk_1')).toBe(true);
     // Facts only: no count of the athletes and nothing about how far along anyone is.
     expect(document.body.textContent ?? '').not.toMatch(/\b(behind|late|overdue|percent|remaining)\b|%|\d+ athletes?/i);
   });
@@ -201,5 +202,37 @@ describe('Where an athlete is on this plan', () => {
     fireEvent.click(screen.getByRole('button', { name: 'See where an athlete is on this plan' }));
     expect(await screen.findByText(/failure to load, not an empty list/)).toBeInTheDocument();
     expect(screen.queryByText('No athlete has been started on this plan yet.')).toBeNull();
+  });
+  it('starts clean for the next athlete: nothing issued, no block chosen and no issue id carries over from the last one', async () => {
+    const TWO = { items: [{ athlete_id: 'ath-1', full_name: 'Test Athlete One' }, { athlete_id: 'ath-2', full_name: 'Test Athlete Two' }] };
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.endsWith('/coach/athletes')) return json(TWO);
+      if (url.includes('/class-plans/athletes?')) return json({ ok: true, athletes: [] });
+      if (url.includes('/class-plans/progress?')) return json({ ok: true, plans: [plan()] });
+      if (url === '/api/pilot/workout-templates/issue') return json({ ok: true, issue_id: '00000000-0000-4000-8000-000000000001' });
+      return json({ ok: true });
+    }) as unknown as typeof fetch;
+    render(<PlanProgress trackId="trk_1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'See where an athlete is on this plan' }));
+    const picker = await screen.findByLabelText('Which athlete');
+    await waitFor(() => expect(picker).not.toBeDisabled());
+    fireEvent.change(picker, { target: { value: 'ath-1' } });
+    await screen.findByText(/Next session/);
+    fireEvent.change(screen.getByLabelText('Show block'), { target: { value: 'b1' } });
+    fireEvent.change(screen.getByLabelText('Show block'), { target: { value: 'b2' } });
+    const row = screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: 'Issue this session' }));
+    expect(await screen.findByText('Issued from here', { exact: false })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show block'), { target: { value: 'b1' } });
+
+    // The next athlete: the block shown goes back to the one holding their next session, and nothing reads as issued.
+    fireEvent.change(picker, { target: { value: 'ath-2' } });
+    await waitFor(() => expect(screen.getByLabelText('Show block')).toHaveValue('b2'));
+    expect(screen.queryByText('Issued from here', { exact: false })).toBeNull();
+    const nextRow = screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement;
+    fireEvent.click(within(nextRow).getByRole('button', { name: 'Mark done' }));
+    await screen.findByText('Marked done.');
+    const mark = calls().filter(([url, init]) => url === '/api/pilot/coach/class-plans/progress' && init?.method === 'POST').at(-1)!;
+    expect(JSON.parse(mark[1]!.body as string)).toMatchObject({ block_id: 'b2', issue_id: '' });
   });
 });

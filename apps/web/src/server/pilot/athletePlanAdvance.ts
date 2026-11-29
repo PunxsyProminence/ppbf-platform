@@ -159,11 +159,22 @@ export async function redateRestFromToday(
   await assertMayWrite(actor);
 
   return withTransaction(async (client) => {
-    const plan = await loadPlan(
-      actor,
-      blockId,
-      async (text, params) => (await client.query(text, params)).rows,
+    const read: Run = async (text, params) => (await client.query(text, params)).rows;
+    const found = await loadPlan(actor, blockId, read);
+    if (!found) return null;
+    // LOCK THE PLAN'S BLOCKS, THEN READ AGAIN. Two near-simultaneous clicks (two
+    // coaches, two tabs, a retried request) would each read the same dates and
+    // each apply the same shift, moving the plan twice. The row locks (taken in a
+    // fixed order, so two clicks cannot deadlock) make the second wait for the
+    // first to commit; reading the plan again under the lock means the second sees
+    // the moved dates, finds its first block already starts today, and is refused.
+    await client.query(
+      `select block_id from pilot.athlete_development_blocks
+        where organization_id = $1 and block_id = any($2::text[])
+        order by block_id for update`,
+      [actor.organizationId, found.blocks.map((block) => block.block_id)],
     );
+    const plan = await loadPlan(actor, blockId, read);
     if (!plan) return null;
     const remaining = plan.blocks.filter((block) => block.status === 'draft' || block.status === 'active');
     if (remaining.length === 0) {

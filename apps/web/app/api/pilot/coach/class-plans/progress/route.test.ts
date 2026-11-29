@@ -167,9 +167,17 @@ describe('GET: where an athlete is in their plans', () => {
     const progress = { athlete_id: 'ath-1', plans: [{ track_id: 'trk_1', next: null }] };
     mockProgress.mockResolvedValue(progress);
     const response = await GET(get('?athlete_id=%20ath-1%20&organization_id=other-org'));
-    expect(mockProgress).toHaveBeenCalledWith(coach, 'ath-1');
+    expect(mockProgress).toHaveBeenCalledWith(coach, 'ath-1', null);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
     expect(await response.json()).toEqual({ ok: true, ...progress });
+  });
+
+  it('forwards a trimmed track_id so only that plan\'s starts are read, whichever version each was started on', async () => {
+    const coach = principal('coach', 'org-7');
+    mockRequirePrincipal.mockResolvedValue(coach);
+    mockProgress.mockResolvedValue({ athlete_id: 'ath-1', plans: [] });
+    await GET(get('?athlete_id=ath-1&track_id=%20trk_1%20'));
+    expect(mockProgress).toHaveBeenCalledWith(coach, 'ath-1', 'trk_1');
   });
 
   it('asks for an athlete when none is named, before the module', async () => {

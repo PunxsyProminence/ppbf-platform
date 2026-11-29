@@ -507,6 +507,39 @@ describe('Re-date the rest from today', () => {
     }
   });
 
+  test('a second re-date that arrives while the first is still open waits for it, reads the moved dates, and is refused: the plan moves once', async () => {
+    const client = await database('pp_redate_lock');
+    const holder = new Client({ connectionString: connectionStringFor('pp_redate_lock') });
+    try {
+      await plan(client, ['active', 'draft'], [
+        [day(-14), day(-8)],
+        [day(-7), day(-1)],
+      ]);
+      // The first click, held open: it has shifted both blocks by 14 days and not yet committed.
+      await holder.connect();
+      await holder.query('begin');
+      await holder.query(
+        `update pilot.athlete_development_blocks set starts_on = starts_on + 14, ends_on = ends_on + 14
+          where organization_id = $1 and block_id in ('b1', 'b2')`,
+        [ORG_ID],
+      );
+      // The second click reads the old dates first, then must wait on the first click's row locks.
+      const second = redateRestFromToday(COACH, 'b1');
+      let settled = false;
+      void second.then(() => { settled = true; }, () => { settled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(settled).toBe(false);
+      await holder.query('commit');
+      // Without the lock it would have applied 14 more days on top: the plan moving twice.
+      await expect(second).rejects.toMatchObject({ code: 'REDATE_NOTHING_TO_MOVE' });
+      expect(await windows(client, 'b1', 'b2')).toEqual({ b1: [day(0), day(6)], b2: [day(7), day(13)] });
+      expect(await auditRows(client)).toHaveLength(0);
+    } finally {
+      await holder.end().catch(() => {});
+      await client.end();
+    }
+  });
+
   test('refusals and hidden blocks change nothing', async () => {
     const client = await database('pp_redate_refuse');
     try {
