@@ -332,6 +332,16 @@ describe('every migration is dispatchable and in the rebuild path', () => {
       .toBeGreaterThan(at('athlete-development-blocks'));
     expect(at('athlete-development-block-source-track'))
       .toBeGreaterThan(at('training-tracks'));
+    /* athlete-track-session-progress points at three tables: the development
+       blocks, the training-track block sessions (training-tracks) and the
+       issued workouts (workout-issues). Applied before any of them, a rebuild
+       dies on a foreign key. */
+    expect(at('athlete-track-session-progress'))
+      .toBeGreaterThan(at('athlete-development-blocks'));
+    expect(at('athlete-track-session-progress'))
+      .toBeGreaterThan(at('training-tracks'));
+    expect(at('athlete-track-session-progress'))
+      .toBeGreaterThan(at('workout-issues'));
     /* coach-development hangs both of its tables off
        pilot.organization_memberships with a composite FK, and multiorg is the
        migration that creates that table. Applied before it, a rebuild dies on
