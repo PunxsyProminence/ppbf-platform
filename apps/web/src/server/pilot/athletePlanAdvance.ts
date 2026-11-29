@@ -1,0 +1,202 @@
+import type { QueryResultRow } from 'pg';
+
+import { gymDayIso } from '@/src/lib/gymTime';
+
+import { type ActorIdentity, assertActorCanAccessAthlete } from './access';
+import { writePilotAuditEvent } from './audit';
+import { type AthleteDevelopmentBlockRow, hasBlockWriteMembership, setDevelopmentBlockStatus } from './athleteDevelopmentBlocks';
+import { query, withTransaction } from './db';
+import { ForbiddenError, ValidationError } from './errors';
+
+// The coach's two clicks on a started class plan (lane W6-TRK, TRK-6b):
+//   * "Complete this block and open the next", and
+//   * "Re-date the rest from today".
+// Both are the coach's act and nothing here ever runs on its own (OVERWATCH,
+// PR 2268, O-ADVANCE A and O-REDATE A): no mark, no date and no gap in the
+// calendar completes a block or moves a target. A status change is what the
+// family sees (OD-2026-10-08-006 A-Q20), so it is a click.
+//
+// THE PLAN'S BLOCKS. A started plan is the set of development blocks one start
+// wrote, found as in athletePlanProgress.ts: the blocks that share a plan and a
+// start number (the k-th block the athlete holds for a plan block, oldest first),
+// in plan order. Either click names any block of the plan.
+//
+// COMPLETE AND OPEN THE NEXT goes through the existing status path
+// (setDevelopmentBlockStatus), so its membership floor and athlete reach apply
+// unchanged. It does not require every session to be marked: marks are the
+// coach's statement and the coach may close a block early. The next block is the
+// first block after this one in plan order that is not cancelled; it is opened
+// only when it is still a draft, and an already active or completed block is left
+// as it is. The next block is opened FIRST and this one completed second, so a
+// failure between the two leaves two active blocks (overlap is allowed) rather
+// than a plan with nothing active; running it again finishes the job.
+//
+// RE-DATE THE REST FROM TODAY shifts the first block that is still a draft or
+// active, and every later draft or active block, by the same number of days, so
+// the first of them starts today and the gaps between blocks stay as they were.
+// Completed and cancelled blocks keep their dates. It only moves targets
+// LATER: when the first remaining block already starts today or later there is
+// nothing to move and the call is refused. The answer carries the new dates and
+// no number of days, because how far a plan moved is a count about the athlete
+// that "facts only" (Jason, 2026-11-28) does not offer.
+//
+// WHO. Block authors only (the membership floor), an athlete the actor can reach,
+// and a plan that was started from a class plan. A block the actor cannot reach
+// answers null, the hidden not-found.
+
+interface PlanBlockRow {
+  block_id: string;
+  athlete_id: string;
+  status: string;
+  starts_on: string;
+  ends_on: string;
+  block_order: number;
+  track_id: string;
+  start_number: string;
+}
+
+export interface RedatedBlock {
+  block_id: string;
+  block_order: number;
+  starts_on: string;
+  ends_on: string;
+}
+
+async function assertMayWrite(actor: ActorIdentity): Promise<void> {
+  if (!(await hasBlockWriteMembership(actor.accountId, actor.organizationId))) {
+    throw new ForbiddenError(
+      'This account may not author development blocks in this organization.',
+      'DEVELOPMENT_BLOCK_CREATOR_NOT_PERMITTED',
+    );
+  }
+}
+
+/** The plan the named block belongs to, in plan order, with the named block's own row. Null when it is not reachable. */
+type Run = <T extends QueryResultRow>(text: string, params: unknown[]) => Promise<T[]>;
+
+async function loadPlan(
+  actor: ActorIdentity,
+  blockId: string,
+  run: Run,
+): Promise<{ named: PlanBlockRow; blocks: PlanBlockRow[] } | null> {
+  const athlete = await run<{ athlete_id: string }>(
+    `select athlete_id from pilot.athlete_development_blocks where organization_id = $1 and block_id = $2`,
+    [actor.organizationId, blockId],
+  );
+  if (athlete.length === 0) return null;
+  try {
+    await assertActorCanAccessAthlete(actor, athlete[0].athlete_id);
+  } catch {
+    return null;
+  }
+  const rows = await run<PlanBlockRow>(
+    `select d.block_id, d.athlete_id, d.status, d.starts_on::text as starts_on, d.ends_on::text as ends_on,
+            b.block_order, b.track_id,
+            row_number() over (partition by d.source_track_block_id order by d.created_at, d.block_id)::text as start_number
+       from pilot.athlete_development_blocks d
+       join pilot.track_blocks b
+         on b.organization_id = d.organization_id and b.track_block_id = d.source_track_block_id
+      where d.organization_id = $1 and d.athlete_id = $2 and d.source_track_block_id is not null`,
+    [actor.organizationId, athlete[0].athlete_id],
+  );
+  const named = rows.find((row) => row.block_id === blockId);
+  if (!named) {
+    throw new ValidationError('This block was not started from a class plan.', 'BLOCK_NOT_FROM_PLAN');
+  }
+  const blocks = rows
+    .filter((row) => row.track_id === named.track_id && row.start_number === named.start_number)
+    .sort((a, b) => a.block_order - b.block_order);
+  return { named, blocks };
+}
+
+const readPlan: Run = (text, params) => query(text, params);
+
+/** Completes the named block and opens the next one in the plan. Null for an unreachable block. */
+export async function completeBlockAndOpenNext(
+  actor: ActorIdentity,
+  blockId: string,
+): Promise<{ completed: AthleteDevelopmentBlockRow; opened: AthleteDevelopmentBlockRow | null } | null> {
+  if (!blockId?.trim()) throw new ValidationError('Name the block to complete.', 'PLAN_ADVANCE_INVALID');
+  await assertMayWrite(actor);
+  const plan = await loadPlan(actor, blockId, readPlan);
+  if (!plan) return null;
+  if (plan.named.status === 'cancelled') {
+    throw new ValidationError('A cancelled block cannot be completed.', 'BLOCK_CANCELLED');
+  }
+
+  const next = plan.blocks.find((block) => block.block_order > plan.named.block_order && block.status !== 'cancelled');
+  let opened: AthleteDevelopmentBlockRow | null = null;
+  if (next && next.status === 'draft') {
+    opened = await setDevelopmentBlockStatus(actor, next.block_id, 'active');
+  }
+  const completed = await setDevelopmentBlockStatus(actor, blockId, 'completed');
+  if (!completed) return null;
+
+  // Field name only: no status value, date or title in the audit row.
+  await writePilotAuditEvent({
+    event_type: 'update',
+    actor_account_id: actor.accountId,
+    actor_role: actor.role,
+    organization_id: actor.organizationId,
+    entity_type: 'athlete_development_block',
+    entity_id: blockId,
+    details: { athlete_id: plan.named.athlete_id, action: 'complete_block_open_next', fields: ['status'] },
+    shadow_mirror: false,
+  });
+  return { completed, opened };
+}
+
+/** Shifts the remaining blocks of the plan so the first starts today. Null for an unreachable block. */
+export async function redateRestFromToday(
+  actor: ActorIdentity,
+  blockId: string,
+): Promise<{ blocks: RedatedBlock[] } | null> {
+  if (!blockId?.trim()) throw new ValidationError('Name a block of the plan to re-date.', 'PLAN_ADVANCE_INVALID');
+  const today = gymDayIso();
+  if (today === null) {
+    throw new ValidationError('Today\'s date could not be worked out.', 'PLAN_ADVANCE_INVALID');
+  }
+  await assertMayWrite(actor);
+
+  return withTransaction(async (client) => {
+    const plan = await loadPlan(
+      actor,
+      blockId,
+      async (text, params) => (await client.query(text, params)).rows,
+    );
+    if (!plan) return null;
+    const remaining = plan.blocks.filter((block) => block.status === 'draft' || block.status === 'active');
+    if (remaining.length === 0) {
+      throw new ValidationError('This plan has no draft or active block left to re-date.', 'REDATE_NOTHING_TO_MOVE');
+    }
+    const shift = await client.query<{ days: number }>(`select ($1::date - $2::date)::int as days`, [today, remaining[0].starts_on]);
+    const days = shift.rows[0].days;
+    if (days <= 0) {
+      throw new ValidationError('The next block already starts today or later, so there is nothing to move.', 'REDATE_NOTHING_TO_MOVE');
+    }
+
+    const moved = await client.query<RedatedBlock>(
+      `update pilot.athlete_development_blocks d
+          set starts_on = d.starts_on + $3::int, ends_on = d.ends_on + $3::int, updated_at = now()
+         from pilot.track_blocks b
+        where d.organization_id = $1 and d.block_id = any($2::text[]) and d.status in ('draft', 'active')
+          and b.organization_id = d.organization_id and b.track_block_id = d.source_track_block_id
+        returning d.block_id, b.block_order, d.starts_on::text as starts_on, d.ends_on::text as ends_on`,
+      [actor.organizationId, remaining.map((block) => block.block_id), days],
+    );
+    await writePilotAuditEvent(
+      {
+        event_type: 'update',
+        actor_account_id: actor.accountId,
+        actor_role: actor.role,
+        organization_id: actor.organizationId,
+        entity_type: 'athlete_development_block',
+        entity_id: blockId,
+        details: { athlete_id: plan.named.athlete_id, action: 'redate_rest_of_plan', fields: ['starts_on', 'ends_on'] },
+        shadow_mirror: false,
+      },
+      client,
+    );
+    return { blocks: moved.rows.sort((a, b) => a.block_order - b.block_order) };
+  });
+}
