@@ -81,14 +81,15 @@ describe('Class plans page', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
-  it('offers to start an athlete on the open plan, says the page writes only drafts, and reads no roster until asked', async () => {
+  it('offers to start an athlete and to see where one is on the open plan, says a workout is issued only on Issue this session, and reads no roster until asked', async () => {
     global.fetch = jest.fn(async (url: string) =>
       url.includes('?track=') ? json({ track: DETAIL }) : json({ tracks: [SUMMARY] })) as unknown as typeof fetch;
     render(<ClassPlansPage />);
-    expect(await screen.findByText(/writes draft blocks for you to review; nothing is issued from this page/)).toBeInTheDocument();
+    expect(await screen.findByText(/A workout is issued from this page only when you press Issue this session/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Start an athlete on this plan' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'Open plan' }));
     expect(await screen.findByRole('button', { name: 'Start an athlete on this plan' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'See where an athlete is on this plan' })).toBeInTheDocument();
     expect((global.fetch as jest.Mock).mock.calls.map(([url]) => url as string)).toEqual([
       '/api/pilot/training-tracks',
       '/api/pilot/training-tracks?track=trk_1',
