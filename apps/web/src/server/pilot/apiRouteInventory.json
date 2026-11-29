@@ -15690,6 +15690,64 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/class-plans/progress/route.ts#DELETE",
+    "method": "DELETE",
+    "path": "/api/pilot/coach/class-plans/progress",
+    "gate": "requirePrincipal + requireRole(AUTHOR_ROLES); the module repeats the membership floor (hasBlockWriteMembership) and assertActorCanAccessAthlete on the block's athlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Takes back the coach's done or skipped mark on one session of an athlete's started class plan (lane W6-TRK, TRK-5). Same author roles as development-blocks POST. markTrackSession and unmarkTrackSession (athleteTrackProgress.ts) check the membership floor and the actor's reach to the block's athlete; an unreachable block is a hidden 404. One audit row, field names only.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/class-plans/progress/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/class-plans/progress",
+    "gate": "requirePrincipal + requireRole(AUTHOR_ROLES); the module repeats the membership floor (hasBlockWriteMembership) and assertActorCanAccessAthlete on the block's athlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Marks one session of an athlete's started class plan done or skipped, or changes the mark (lane W6-TRK, TRK-5). A coach's statement, nothing inferred, no free text; marked_on cannot be after today; the session must belong to the block's own plan block, and an optional issued workout must be this athlete's. Same author roles as development-blocks POST; membership floor and athlete reach checked in athleteTrackProgress.ts; an unreachable block is a hidden 404. One audit row, field names only.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/class-plans/start/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/coach/class-plans/start",

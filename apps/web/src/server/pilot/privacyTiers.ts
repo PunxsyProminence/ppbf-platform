@@ -354,6 +354,21 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'all, which is why the audience widening of 2026-08-28 did not widen the author set the '
       + 'sentence above records.',
   },
+  'athlete_track_session_progress.state': {
+    tier: 'athlete_record',
+    enforcedBy: [
+      'athleteTrackProgress.ts#markTrackSession',
+      'athleteTrackProgress.ts#unmarkTrackSession',
+    ],
+    note:
+      'The coach\'s done or skipped mark on one session of a child\'s started class plan (lane '
+      + 'W6-TRK). A coach\'s statement, nothing inferred from issued workouts, attendance or logs, '
+      + 'and nothing counted: no percent, no "behind". There is no free-text column, so no reason '
+      + 'for a skip (an injury, a hold, a family matter) can be stored. Written only through the '
+      + 'two functions above: an active membership in a development-block writing role, and an '
+      + 'athlete the actor reaches; a block it will not reach is a hidden not-found. No family '
+      + 'route reads these rows.',
+  },
   'goals.category': {
     tier: 'athlete_record',
     enforcedBy: ['contracts.ts#GOAL_CATEGORIES'],
