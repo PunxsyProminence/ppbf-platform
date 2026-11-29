@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 
-import { DELETE, POST } from './route';
+import { DELETE, GET, POST } from './route';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { getAthletePlanProgress } from '@/src/server/pilot/athletePlanProgress';
 import { markTrackSession, unmarkTrackSession } from '@/src/server/pilot/athleteTrackProgress';
 import { ValidationError } from '@/src/server/pilot/errors';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -17,6 +18,7 @@ jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
   return { ...actual, requirePrincipal: jest.fn() };
 });
+jest.mock('@/src/server/pilot/athletePlanProgress', () => ({ getAthletePlanProgress: jest.fn() }));
 jest.mock('@/src/server/pilot/athleteTrackProgress', () => ({
   markTrackSession: jest.fn(),
   unmarkTrackSession: jest.fn(),
@@ -25,6 +27,7 @@ jest.mock('@/src/server/pilot/athleteTrackProgress', () => ({
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockMark = markTrackSession as jest.Mock;
 const mockUnmark = unmarkTrackSession as jest.Mock;
+const mockProgress = getAthletePlanProgress as jest.Mock;
 
 afterEach(() => jest.clearAllMocks());
 
@@ -135,5 +138,52 @@ describe('DELETE: taking a mark back', () => {
     mockRequirePrincipal.mockResolvedValue(principal('coach'));
     expect((await DELETE(request('DELETE', 'nope'))).status).toBe(400);
     expect(mockUnmark).not.toHaveBeenCalled();
+  });
+});
+
+function get(query: string): NextRequest {
+  return new NextRequest(`http://localhost/api/pilot/coach/class-plans/progress${query}`);
+}
+
+describe('GET: where an athlete is in their plans', () => {
+  it.each(['coach', 'organization_admin', 'admin'] as PilotRole[])('admits %s', async (role) => {
+    mockRequirePrincipal.mockResolvedValue(principal(role));
+    mockProgress.mockResolvedValue({ athlete_id: 'ath-1', plans: [] });
+    expect((await GET(get('?athlete_id=ath-1'))).status).toBe(200);
+  });
+
+  it.each(['athlete', 'parent', 'volunteer', 'staff', 'platform_owner', 'board'] as PilotRole[])(
+    'refuses %s before reading anything',
+    async (role) => {
+      mockRequirePrincipal.mockResolvedValue(principal(role));
+      expect((await GET(get('?athlete_id=ath-1'))).status).toBe(403);
+      expect(mockProgress).not.toHaveBeenCalled();
+    },
+  );
+
+  it('passes the principal as the actor with the trimmed athlete id, and returns the read as it is, uncached', async () => {
+    const coach = principal('coach', 'org-7');
+    mockRequirePrincipal.mockResolvedValue(coach);
+    const progress = { athlete_id: 'ath-1', plans: [{ track_id: 'trk_1', next: null }] };
+    mockProgress.mockResolvedValue(progress);
+    const response = await GET(get('?athlete_id=%20ath-1%20&organization_id=other-org'));
+    expect(mockProgress).toHaveBeenCalledWith(coach, 'ath-1');
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(await response.json()).toEqual({ ok: true, ...progress });
+  });
+
+  it('asks for an athlete when none is named, before the module', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    expect((await GET(get(''))).status).toBe(400);
+    expect((await GET(get('?athlete_id=%20'))).status).toBe(400);
+    expect(mockProgress).not.toHaveBeenCalled();
+  });
+
+  it('answers a hidden 404 when the module will not reach the athlete', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    mockProgress.mockResolvedValue(null);
+    const response = await GET(get('?athlete_id=ath-9'));
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: 'Athlete not found in this organization.' });
   });
 });

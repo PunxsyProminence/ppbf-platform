@@ -359,15 +359,17 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     enforcedBy: [
       'athleteTrackProgress.ts#markTrackSession',
       'athleteTrackProgress.ts#unmarkTrackSession',
+      'athletePlanProgress.ts#getAthletePlanProgress',
     ],
     note:
       'The coach\'s done or skipped mark on one session of a child\'s started class plan (lane '
       + 'W6-TRK). A coach\'s statement, nothing inferred from issued workouts, attendance or logs, '
       + 'and nothing counted: no percent, no "behind". There is no free-text column, so no reason '
       + 'for a skip (an injury, a hold, a family matter) can be stored. Written only through the '
-      + 'two functions above: an active membership in a development-block writing role, and an '
-      + 'athlete the actor reaches; a block it will not reach is a hidden not-found. No family '
-      + 'route reads these rows.',
+      + 'first two functions above and read only through the third: an active membership in a '
+      + 'development-block writing role, and an athlete the actor reaches; one it will not reach is '
+      + 'a hidden not-found. The read returns facts only (no count, percent or "behind"). No '
+      + 'family route reads these rows.',
   },
   'goals.category': {
     tier: 'athlete_record',

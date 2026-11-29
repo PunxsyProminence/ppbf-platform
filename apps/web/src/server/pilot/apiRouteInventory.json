@@ -15690,6 +15690,35 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/class-plans/progress/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/class-plans/progress",
+    "gate": "requirePrincipal + requireRole(AUTHOR_ROLES); getAthletePlanProgress repeats the membership floor (hasBlockWriteMembership) and assertActorCanAccessAthlete on the athlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Where one athlete is in each class plan they were started on (lane W6-TRK, TRK-6a): each plan's blocks and sessions in order with the coach's marks, the next session (the first with no mark), the last marked day and the block targets. Facts only: no count, percent or behind figure is returned (Jason, 2026-11-28). Same author roles as development-blocks GET; membership floor and athlete reach checked in athletePlanProgress.ts; an unreachable athlete is a hidden 404. Read only; no family route reads this.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/class-plans/progress/route.ts#DELETE",
     "method": "DELETE",
     "path": "/api/pilot/coach/class-plans/progress",
