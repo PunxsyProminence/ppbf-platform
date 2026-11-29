@@ -613,7 +613,11 @@ describe('readiness: every clause it asserts is one a broken environment fails',
   const breakages: [string, string][] = [
     ['a named check', 'alter table pilot.track_blocks drop constraint pilot_track_blocks_weeks_check'],
     ['a session check', 'alter table pilot.track_block_sessions drop constraint pilot_track_block_sessions_week_check'],
-    ['a primary key', 'alter table pilot.track_block_sessions drop constraint pilot_track_block_sessions_pkey'],
+    /* CASCADE: pilot.athlete_track_session_progress (W6-TRK TRK-4) points a foreign
+       key at this primary key, so the plain drop is refused. The breakage under
+       test is still a track_block_sessions table with no primary key; the
+       dependent key goes with it, inside this test's own rolled-back transaction. */
+    ['a primary key', 'alter table pilot.track_block_sessions drop constraint pilot_track_block_sessions_pkey cascade'],
     [
       "one table's organization cascade",
       `alter table pilot.track_blocks drop constraint track_blocks_organization_id_fkey;
