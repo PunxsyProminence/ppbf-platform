@@ -1,0 +1,142 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import type { ReactNode } from 'react';
+import '@testing-library/jest-dom';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+import StartOnPlan from './StartOnPlan';
+
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({ children, href }: { readonly children: ReactNode; readonly href: string }) => <a href={href}>{children}</a>,
+}));
+jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
+
+const json = (body: unknown, ok = true) => ({ ok, json: async () => body }) as Response;
+
+const ROSTER = { items: [{ athlete_id: 'ath-1', full_name: 'Test Athlete One' }, { athlete_id: 'ath-2', full_name: 'Test Athlete Two' }] };
+const BLOCKS = [
+  { block_id: 'b1', block_order: 1, title: 'Week 1: Hold Position', starts_on: '2026-12-01', ends_on: '2026-12-07' },
+  { block_id: 'b2', block_order: 2, title: 'Week 2: Move and Stop', starts_on: '2026-12-08', ends_on: '2026-12-14' },
+];
+const STARTED = { ok: true, created: true, track_id: 'trk_1', track_name: 'Plan', blocks: BLOCKS };
+
+function calls(): Array<[string, RequestInit | undefined]> {
+  return (global.fetch as jest.Mock).mock.calls as Array<[string, RequestInit | undefined]>;
+}
+function startCalls() {
+  return calls().filter(([url]) => url.endsWith('/api/pilot/coach/class-plans/start'));
+}
+
+async function openAndChoose(athlete = 'ath-1') {
+  fireEvent.click(screen.getByRole('button', { name: 'Start an athlete on this plan' }));
+  const picker = await screen.findByLabelText('Which athlete');
+  await waitFor(() => expect(picker).not.toBeDisabled());
+  fireEvent.change(picker, { target: { value: athlete } });
+  fireEvent.change(screen.getByLabelText('First day of the first block'), { target: { value: '2026-12-01' } });
+}
+
+describe('Start an athlete on this plan', () => {
+  it('is closed at first and reads no roster until the coach opens it', () => {
+    global.fetch = jest.fn(async () => json(ROSTER)) as unknown as typeof fetch;
+    render(<StartOnPlan trackId="trk_1" />);
+    expect(screen.getByRole('button', { name: 'Start an athlete on this plan' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Which athlete')).toBeNull();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('loads the coach\'s own roster, will not start without an athlete, and posts exactly what was chosen', async () => {
+    global.fetch = jest.fn(async (url: string) => (url.endsWith('/coach/athletes') ? json(ROSTER) : json(STARTED, true))) as unknown as typeof fetch;
+    render(<StartOnPlan trackId="trk_1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start an athlete on this plan' }));
+    const picker = await screen.findByLabelText('Which athlete');
+    await waitFor(() => expect(picker).not.toBeDisabled());
+    expect(calls()[0][0]).toBe('/api/pilot/coach/athletes');
+    expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeDisabled();
+
+    fireEvent.change(picker, { target: { value: 'ath-2' } });
+    fireEvent.change(screen.getByLabelText('First day of the first block'), { target: { value: '2026-12-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+
+    expect(await screen.findByText('Test Athlete Two is started: 2 draft blocks written.')).toBeInTheDocument();
+    expect(startCalls()).toHaveLength(1);
+    expect(startCalls()[0][1]?.method).toBe('POST');
+    expect(JSON.parse(String(startCalls()[0][1]?.body))).toEqual({
+      athlete_id: 'ath-2',
+      track_id: 'trk_1',
+      starts_on: '2026-12-01',
+      load_tick: false,
+    });
+    expect(screen.getByText('Week 1: Hold Position: 2026-12-01 to 2026-12-07')).toBeInTheDocument();
+    expect(screen.getByText('Week 2: Move and Stop: 2026-12-08 to 2026-12-14')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review them on Development blocks' })).toHaveAttribute('href', '/coach/development-blocks');
+  });
+
+  it('shows the tick only when the server asks for it, and sends it only once it is ticked', async () => {
+    let first = true;
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.endsWith('/coach/athletes')) return json(ROSTER);
+      if (first) {
+        first = false;
+        return json({ error: 'This plan carries load or taper percentages. Tick the box to confirm.', code: 'TRACK_NEEDS_LOAD_TICK' }, false);
+      }
+      return json(STARTED);
+    }) as unknown as typeof fetch;
+    render(<StartOnPlan trackId="trk_9" />);
+    await openAndChoose();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Tick the box to confirm.');
+    const tick = await screen.findByRole('checkbox');
+    expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeDisabled();
+    expect(screen.queryByText(/draft blocks written/)).toBeNull();
+
+    fireEvent.click(tick);
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    expect(await screen.findByText(/is started: 2 draft blocks written/)).toBeInTheDocument();
+    expect(startCalls().map(([, init]) => JSON.parse(String(init?.body)).load_tick)).toEqual([false, true]);
+  });
+
+  it('says so when the same start already existed, without claiming it wrote anything', async () => {
+    global.fetch = jest.fn(async (url: string) => (url.endsWith('/coach/athletes') ? json(ROSTER) : json({ ...STARTED, created: false }))) as unknown as typeof fetch;
+    render(<StartOnPlan trackId="trk_1" />);
+    await openAndChoose();
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    expect(await screen.findByText('Test Athlete One was already started on this plan from this day. Nothing new was written.')).toBeInTheDocument();
+    expect(screen.queryByText(/draft blocks written/)).toBeNull();
+  });
+
+  it('shows the server\'s refusal as it is and reports no start', async () => {
+    global.fetch = jest.fn(async (url: string) =>
+      url.endsWith('/coach/athletes') ? json(ROSTER) : json({ error: 'Block 2 of this plan has no week count yet, so it cannot be dated. Add its weeks first.' }, false)) as unknown as typeof fetch;
+    render(<StartOnPlan trackId="trk_1" />);
+    await openAndChoose();
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Block 2 of this plan has no week count yet');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('says a failed start was not confirmed when the request itself fails', async () => {
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.endsWith('/coach/athletes')) return json(ROSTER);
+      throw new Error('network');
+    }) as unknown as typeof fetch;
+    render(<StartOnPlan trackId="trk_1" />);
+    await openAndChoose();
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was confirmed');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('says a failed roster read is a failure, not an empty roster, and keeps the picker shut', async () => {
+    global.fetch = jest.fn(async () => json({}, false)) as unknown as typeof fetch;
+    render(<StartOnPlan trackId="trk_1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start an athlete on this plan' }));
+    expect(await screen.findByText(/failure to load, not an empty roster/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Which athlete')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeDisabled();
+  });
+});
