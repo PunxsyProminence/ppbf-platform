@@ -1,0 +1,522 @@
+// Real PostgreSQL-backed test for where an athlete is in each plan the coach
+// started them on (lane W6-TRK, TRK-6a): the real getAthletePlanProgress and the
+// real access.ts executing their real SQL against a database built from the
+// whole schema (scripts/lib/full-schema.mjs), with './db' routed into the
+// embedded server.
+//
+// WHAT NEEDS REAL ROWS HERE.
+//   * each start of a plan is its own entry, with its blocks in plan order and
+//     each block's sessions in order with the coach's mark on them;
+//   * the next session is the first session in plan order with no mark; a
+//     skipped session counts as passed; a cancelled block offers nothing;
+//   * a start never reads another start's marks, nor another athlete's;
+//   * the shape carries NO count, percent or "behind" (Jason, 2026-11-28): the
+//     exact keys are pinned;
+//   * the same people who may mark may read, and an athlete the actor does not
+//     reach answers null.
+//
+// Spins up the same disposable, local-only embedded Postgres the other
+// migration suites use. It NEVER connects to production or staging.
+
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+
+import { Client } from 'pg';
+
+let activeClient: Client | null = null;
+let activeDatabase = '';
+let PG_PORT: number;
+
+jest.mock('./db', () => ({
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    const result = await activeClient.query(text, params);
+    return result.rows;
+  }),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    const result = await activeClient.query(text, params);
+    return result.rows[0] ?? null;
+  }),
+  // A real, separate connection per transaction.
+  withTransaction: jest.fn(async (fn: (client: Client) => Promise<unknown>) => {
+    const tx = new Client({
+      connectionString: `postgres://postgres:postgres@localhost:${PG_PORT}/${activeDatabase}`,
+    });
+    await tx.connect();
+    try {
+      await tx.query('BEGIN');
+      const value = await fn(tx);
+      await tx.query('COMMIT');
+      return value;
+    } catch (error) {
+      await tx.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally {
+      await tx.end();
+    }
+  }),
+}));
+
+import type { ActorIdentity } from './access';
+import { getAthletePlanProgress } from './athletePlanProgress';
+import type { PilotRole } from './contracts';
+import { ForbiddenError } from './errors';
+
+jest.setTimeout(180_000);
+
+const PG_USER = 'postgres';
+const PG_PASSWORD = 'postgres';
+const DATA_DIR = path.join(os.tmpdir(), `ppbf-plan-progress-read-pg-test-${Date.now()}`);
+const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
+const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
+const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
+
+const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<Record<string, unknown>>;
+
+const ORG_ID = 'org-marks';
+const OTHER_ORG_ID = 'org-marks-elsewhere';
+const ADMIN_ID = 'acct-mk-admin';
+const COACH_ID = 'acct-mk-coach';
+const LAPSED_COACH_ID = 'acct-mk-lapsed';
+const OTHER_COACH_ID = 'acct-mk-other-coach';
+const ATHLETE_ACCOUNT_ID = 'acct-mk-athlete';
+const ATHLETE_ID = 'ath-mk-1';
+const ATHLETE_2_ID = 'ath-mk-2';
+const OTHER_ORG_ATHLETE_ID = 'ath-mk-other';
+
+const PLAN_A = 'trk_00000000000001';
+const PLAN_A_BLOCK_1 = 'trb_00000000000001';
+const PLAN_A_BLOCK_2 = 'trb_00000000000002';
+const PLAN_B = 'trk_00000000000002';
+const PLAN_B_BLOCK_1 = 'trb_00000000000003';
+const S_1A = 'tbs_00000000000001';
+const S_1B = 'tbs_00000000000002';
+const S_2A = 'tbs_00000000000003';
+const S_PLAN_B = 'tbs_00000000000004';
+const BLOCK_1 = 'blk-mk-1';
+const BLOCK_1_SECOND_START = 'blk-mk-1b';
+const BLOCK_2 = 'blk-mk-2';
+const BLOCK_CANCELLED = 'blk-mk-cancelled';
+const BLOCK_MANUAL = 'blk-mk-manual';
+const OTHER_ORG_BLOCK = 'blk-mk-other';
+const BLOCK_ATHLETE_2 = 'blk-mk-a2';
+const OTHER_ORG_PLAN = 'trk_00000000000009';
+const OTHER_ORG_PLAN_BLOCK = 'trb_00000000000009';
+const OTHER_ORG_SESSION = 'tbs_00000000000009';
+const ISSUE_OF_ATHLETE_1 = '00000000-0000-4000-8000-000000000001';
+const ISSUE_OF_ATHLETE_2 = '00000000-0000-4000-8000-000000000002';
+const EMPHASIS = 'Foundation build, stance and balance.';
+
+function actorFor(accountId: string, role: PilotRole, organizationId = ORG_ID, athleteId: string | null = null): ActorIdentity {
+  return { accountId, role, organizationId, athleteId };
+}
+
+const ADMIN = actorFor(ADMIN_ID, 'organization_admin');
+const COACH = actorFor(COACH_ID, 'coach');
+const LAPSED_COACH = actorFor(LAPSED_COACH_ID, 'coach');
+const ATHLETE = actorFor(ATHLETE_ACCOUNT_ID, 'athlete', ORG_ID, ATHLETE_ID);
+
+let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
+let applyFullSchema: (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
+
+function connectionStringFor(database: string): string {
+  return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
+}
+
+async function findFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address && typeof address === 'object') {
+        const { port } = address;
+        server.close(() => resolve(port));
+      } else {
+        server.close(() => reject(new Error('Could not determine a free port')));
+      }
+    });
+  });
+}
+
+async function insertPlan(
+  client: Client,
+  organizationId: string,
+  trackId: string,
+  blocks: Array<{ trackBlockId: string; order: number; sessions: string[] }>,
+) {
+  await client.query(
+    `insert into pilot.training_tracks (organization_id, track_id, lineage_id, name, lane, status)
+     values ($1, $2, $2, 'Test plan', 'standard', 'OBSERVED')`,
+    [organizationId, trackId],
+  );
+  for (const block of blocks) {
+    await client.query(
+      `insert into pilot.track_blocks
+         (organization_id, track_block_id, block_lineage_id, track_id, block_order, title, weeks, status)
+       values ($1, $2, $2, $3, $4, $5, 1, 'OBSERVED')`,
+      [organizationId, block.trackBlockId, trackId, block.order, `Week ${block.order}`],
+    );
+    for (const [index, sessionId] of block.sessions.entries()) {
+      await client.query(
+        `insert into pilot.track_block_sessions
+           (organization_id, block_session_id, track_id, block_order, ordinal, week, day, template_lineage_id)
+         values ($1, $2, $3, $4, $5, $4, 'Monday', 'wtp_00000000000001')`,
+        [organizationId, sessionId, trackId, block.order, index + 1],
+      );
+    }
+  }
+}
+
+async function insertBlock(
+  client: Client,
+  blockId: string,
+  options: { organizationId?: string; athleteId?: string; source?: string | null; status?: string } = {},
+) {
+  const organizationId = options.organizationId ?? ORG_ID;
+  await client.query(
+    `insert into pilot.athlete_development_blocks
+       (organization_id, block_id, athlete_id, title, training_emphasis, starts_on, ends_on, status,
+        created_by_account_id, source_track_block_id)
+     values ($1, $2, $3, 'Week', $4, '2026-01-12'::date, '2026-01-18'::date, $5, $6, $7)`,
+    [
+      organizationId,
+      blockId,
+      options.athleteId ?? ATHLETE_ID,
+      EMPHASIS,
+      options.status ?? 'active',
+      organizationId === ORG_ID ? COACH_ID : OTHER_COACH_ID,
+      options.source === undefined ? PLAN_A_BLOCK_1 : options.source,
+    ],
+  );
+}
+
+async function freshDatabase(name: string): Promise<Client> {
+  const admin = new Client({ connectionString: connectionStringFor('postgres') });
+  await admin.connect();
+  await admin.query(`drop database if exists ${name}`);
+  await admin.query(`create database ${name}`);
+  await admin.end();
+
+  const client = new Client({ connectionString: connectionStringFor(name) });
+  await client.connect();
+  await applyFullSchema(client, { infraDir: INFRA_DIR });
+
+  for (const org of [ORG_ID, OTHER_ORG_ID]) {
+    await client.query(
+      `insert into pilot.organizations (organization_id, organization_name, status)
+       values ($1, $1, 'active') on conflict do nothing`,
+      [org],
+    );
+  }
+  await client.query(
+    `insert into pilot.accounts (account_id, role, organization_id, auth_provider, athlete_id)
+     values ($1, 'organization_admin', $6, 'microsoft', null),
+            ($2, 'coach',              $6, 'microsoft', null),
+            ($3, 'coach',              $6, 'microsoft', null),
+            ($4, 'coach',              $7, 'microsoft', null),
+            ($5, 'athlete',            $6, 'microsoft', $8)
+     on conflict do nothing`,
+    [ADMIN_ID, COACH_ID, LAPSED_COACH_ID, OTHER_COACH_ID, ATHLETE_ACCOUNT_ID, ORG_ID, OTHER_ORG_ID, ATHLETE_ID],
+  );
+  await client.query(
+    `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+     values ($1, $6, 'organization_admin', true),
+            ($2, $6, 'coach', true),
+            ($3, $6, 'coach', false),
+            ($4, $7, 'coach', true),
+            ($5, $6, 'athlete', true)
+     on conflict do nothing`,
+    [ADMIN_ID, COACH_ID, LAPSED_COACH_ID, OTHER_COACH_ID, ATHLETE_ACCOUNT_ID, ORG_ID, OTHER_ORG_ID],
+  );
+  for (const [org, athleteId, coachId] of [
+    [ORG_ID, ATHLETE_ID, COACH_ID],
+    [ORG_ID, ATHLETE_2_ID, COACH_ID],
+    [OTHER_ORG_ID, OTHER_ORG_ATHLETE_ID, OTHER_COACH_ID],
+  ] as const) {
+    await client.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+          emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Marks Athlete', '2012-01-01', '100', 'active', 'contact', true, $3, now(), now())
+       on conflict do nothing`,
+      [org, athleteId, coachId],
+    );
+  }
+
+  await insertPlan(client, ORG_ID, PLAN_A, [
+    { trackBlockId: PLAN_A_BLOCK_1, order: 1, sessions: [S_1A, S_1B] },
+    { trackBlockId: PLAN_A_BLOCK_2, order: 2, sessions: [S_2A] },
+  ]);
+  await insertPlan(client, ORG_ID, PLAN_B, [{ trackBlockId: PLAN_B_BLOCK_1, order: 1, sessions: [S_PLAN_B] }]);
+  await insertPlan(client, OTHER_ORG_ID, OTHER_ORG_PLAN, [{ trackBlockId: OTHER_ORG_PLAN_BLOCK, order: 1, sessions: [OTHER_ORG_SESSION] }]);
+
+  await insertBlock(client, BLOCK_1);
+  await insertBlock(client, BLOCK_1_SECOND_START);
+  await insertBlock(client, BLOCK_2, { source: PLAN_A_BLOCK_2 });
+  await insertBlock(client, BLOCK_CANCELLED, { status: 'cancelled' });
+  await insertBlock(client, BLOCK_MANUAL, { source: null });
+  await insertBlock(client, OTHER_ORG_BLOCK, { organizationId: OTHER_ORG_ID, athleteId: OTHER_ORG_ATHLETE_ID, source: OTHER_ORG_PLAN_BLOCK });
+
+  // One issued workout for each of two athletes, to prove the reference must be this athlete's.
+  await client.query(
+    `insert into pilot.workout_templates
+       (organization_id, template_id, lineage_id, version, name, session_type, difficulty, age_band, active,
+        duration_minutes, intent)
+     values ($1, 'wtp_marks', 'wtp_marks', 1, 'Marks Fixture', 'technical', 'intermediate', 'any', true, 30, 'Test intent')`,
+    [ORG_ID],
+  );
+  for (const [issueId, athleteId] of [
+    [ISSUE_OF_ATHLETE_1, ATHLETE_ID],
+    [ISSUE_OF_ATHLETE_2, ATHLETE_2_ID],
+  ] as const) {
+    await client.query(
+      `insert into pilot.workout_issues
+         (organization_id, issue_id, athlete_id, template_id, template_name, template_version, issued_by_account_id)
+       values ($1, $2, $3, 'wtp_marks', 'Marks Fixture', 1, $4)`,
+      [ORG_ID, issueId, athleteId, COACH_ID],
+    );
+  }
+  // A third athlete with no started plan, a block for the second athlete on plan A, and the template the sessions name.
+  await client.query(
+    `insert into pilot.athletes
+       (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+        emergency_contact, active_flag, coach_id, created_at, updated_at)
+     values ($1, 'ath-mk-3', 'Marks Athlete', '2012-01-01', '100', 'active', 'contact', true, $2, now(), now())`,
+    [ORG_ID, COACH_ID],
+  );
+  await insertBlock(client, BLOCK_ATHLETE_2, { athleteId: ATHLETE_2_ID });
+  await client.query(
+    `insert into pilot.workout_templates
+       (organization_id, template_id, lineage_id, version, name, session_type, difficulty, age_band, active,
+        duration_minutes, intent)
+     values ($1, 'wtp_plan_template', 'wtp_00000000000001', 1, 'Plan Template', 'technical', 'intermediate', 'any', true, 30, 'Test intent')`,
+    [ORG_ID],
+  );
+  return client;
+}
+
+async function database(name: string): Promise<Client> {
+  const client = await freshDatabase(name);
+  activeClient = client;
+  activeDatabase = name;
+  return client;
+}
+
+
+async function mark(client: Client, blockId: string, sessionId: string, state: 'done' | 'skipped', day: string) {
+  await client.query(
+    `insert into pilot.athlete_track_session_progress
+       (organization_id, block_id, block_session_id, state, marked_on, marked_by_account_id)
+     values ($1, $2, $3, $4, $5::date, $6)`,
+    [ORG_ID, blockId, sessionId, state, day, COACH_ID],
+  );
+}
+
+beforeAll(async () => {
+  PG_PORT = await findFreePort();
+  serverProcess = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(PG_PORT)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderrOutput = '';
+  serverProcess.stderr.on('data', (chunk) => {
+    stderrOutput += chunk.toString();
+  });
+  await new Promise<void>((resolve, reject) => {
+    const rl = readline.createInterface({ input: serverProcess.stdout });
+    const timeout = setTimeout(() => {
+      rl.close();
+      reject(new Error(`Embedded Postgres did not become ready in time. stderr:\n${stderrOutput}`));
+    }, 120_000);
+    rl.on('line', (line) => {
+      if (line.includes('EMBEDDED_PG_READY')) {
+        clearTimeout(timeout);
+        rl.close();
+        resolve();
+      }
+    });
+    serverProcess.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Embedded Postgres process exited early (code ${code}). stderr:\n${stderrOutput}`));
+    });
+  });
+  const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+  applyFullSchema = fullSchema.applyFullSchema as typeof applyFullSchema;
+});
+
+afterEach(() => {
+  activeClient = null;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(safetyTimer);
+      resolve();
+    };
+    const safetyTimer = setTimeout(finish, 15_000);
+    safetyTimer.unref();
+    serverProcess.once('exit', finish);
+    serverProcess.kill('SIGTERM');
+  });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
+});
+
+describe('where an athlete is in the plans they were started on', () => {
+  test('each start is its own entry, blocks and sessions in plan order, the template named by its current version', async () => {
+    const client = await database('pp_shape');
+    try {
+      const progress = await getAthletePlanProgress(COACH, ATHLETE_ID);
+      expect(progress?.athlete_id).toBe(ATHLETE_ID);
+      // Plan A started three times: the first with both blocks, the second with block one, the third a cancelled block one.
+      expect(progress?.plans.map((p) => [p.track_id, p.start_number, p.blocks.map((b) => b.block_id)])).toEqual([
+        [PLAN_A, 1, [BLOCK_1, BLOCK_2]],
+        [PLAN_A, 2, [BLOCK_1_SECOND_START]],
+        [PLAN_A, 3, [BLOCK_CANCELLED]],
+      ]);
+      const first = progress!.plans[0];
+      expect(first.track_name).toBe('Test plan');
+      expect(first.blocks[0]).toMatchObject({ block_order: 1, title: 'Week', status: 'active', starts_on: '2026-01-12', ends_on: '2026-01-18' });
+      expect(first.blocks[0].sessions.map((s) => [s.block_session_id, s.ordinal, s.state])).toEqual([
+        [S_1A, 1, null],
+        [S_1B, 2, null],
+      ]);
+      expect(first.blocks[1].sessions.map((s) => s.block_session_id)).toEqual([S_2A]);
+      expect(first.blocks[0].sessions[0].template).toEqual({ template_id: 'wtp_plan_template', name: 'Plan Template' });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the next session is the first with no mark, a skipped one counts as passed, and the last marked day is the latest', async () => {
+    const client = await database('pp_next');
+    try {
+      const next = async () => (await getAthletePlanProgress(COACH, ATHLETE_ID))!.plans[0];
+
+      expect((await next()).next).toMatchObject({ block_id: BLOCK_1, block_session_id: S_1A, ordinal: 1 });
+      expect((await next()).last_marked_on).toBeNull();
+
+      await mark(client, BLOCK_1, S_1A, 'done', '2026-01-13');
+      expect((await next()).next).toMatchObject({ block_id: BLOCK_1, block_session_id: S_1B });
+
+      await mark(client, BLOCK_1, S_1B, 'skipped', '2026-01-16');
+      const afterSkip = await next();
+      expect(afterSkip.next).toMatchObject({ block_id: BLOCK_2, block_order: 2, block_session_id: S_2A });
+      expect(afterSkip.last_marked_on).toBe('2026-01-16');
+
+      await mark(client, BLOCK_2, S_2A, 'done', '2026-01-14');
+      const finished = await next();
+      expect(finished.next).toBeNull();
+      // The latest day, not the last one written.
+      expect(finished.last_marked_on).toBe('2026-01-16');
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a start never reads another start\'s marks, another athlete\'s, and a cancelled block offers nothing', async () => {
+    const client = await database('pp_isolation');
+    try {
+      await mark(client, BLOCK_1, S_1A, 'done', '2026-01-13');
+      const mine = (await getAthletePlanProgress(COACH, ATHLETE_ID))!;
+      expect(mine.plans[0].blocks[0].sessions[0].state).toBe('done');
+      expect(mine.plans[1].blocks[0].sessions[0].state).toBeNull();
+      expect(mine.plans[1].next).toMatchObject({ block_id: BLOCK_1_SECOND_START, block_session_id: S_1A });
+      // The third start is a cancelled block: its sessions are listed, none is offered as next.
+      expect(mine.plans[2].blocks[0].status).toBe('cancelled');
+      expect(mine.plans[2].next).toBeNull();
+
+      const theirs = (await getAthletePlanProgress(COACH, ATHLETE_2_ID))!;
+      expect(theirs.plans.map((p) => [p.track_id, p.start_number])).toEqual([[PLAN_A, 1]]);
+      expect(theirs.plans[0].blocks[0].sessions[0].state).toBeNull();
+      expect(theirs.plans[0].next).toMatchObject({ block_id: BLOCK_ATHLETE_2, block_session_id: S_1A });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a block that lists no session has nothing to offer, and a missing template reads as none', async () => {
+    const client = await database('pp_empty');
+    try {
+      await client.query(
+        `update pilot.workout_templates set superseded_at = now() where organization_id = $1 and template_id = 'wtp_plan_template'`,
+        [ORG_ID],
+      );
+      await client.query(
+        `delete from pilot.track_block_sessions where organization_id = $1 and block_session_id in ($2, $3)`,
+        [ORG_ID, S_1A, S_1B],
+      );
+      const first = (await getAthletePlanProgress(COACH, ATHLETE_ID))!.plans[0];
+      expect(first.blocks[0].sessions).toEqual([]);
+      expect(first.next).toMatchObject({ block_id: BLOCK_2, block_session_id: S_2A });
+      expect(first.next?.template).toBeNull();
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('an athlete with no started plan has none, and a manual block is not a plan', async () => {
+    const client = await database('pp_none');
+    try {
+      expect(await getAthletePlanProgress(COACH, 'ath-mk-3')).toEqual({ athlete_id: 'ath-mk-3', plans: [] });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('carries no count, percent or behind figure: the exact keys are pinned', async () => {
+    const client = await database('pp_keys');
+    try {
+      await mark(client, BLOCK_1, S_1A, 'done', '2026-01-13');
+      const progress = (await getAthletePlanProgress(COACH, ATHLETE_ID))!;
+      const plan = progress.plans[0];
+      expect(Object.keys(progress).sort()).toEqual(['athlete_id', 'plans']);
+      expect(Object.keys(plan).sort()).toEqual(['blocks', 'last_marked_on', 'next', 'start_number', 'track_id', 'track_name']);
+      expect(Object.keys(plan.blocks[0]).sort()).toEqual(['block_id', 'block_order', 'ends_on', 'sessions', 'starts_on', 'status', 'title']);
+      expect(Object.keys(plan.blocks[0].sessions[0]).sort()).toEqual([
+        'block_session_id', 'day', 'issue_id', 'marked_on', 'ordinal', 'state', 'template', 'week',
+      ]);
+      expect(Object.keys(plan.next!).sort()).toEqual(['block_id', 'block_order', 'block_session_id', 'day', 'ordinal', 'template', 'week']);
+      // Keys, not values: a template may be named anything. No field anywhere may be a figure or a lateness.
+      const keysOf = (value: unknown): string[] =>
+        Array.isArray(value)
+          ? value.flatMap(keysOf)
+          : value !== null && typeof value === 'object'
+            ? Object.entries(value).flatMap(([key, inner]) => [key, ...keysOf(inner)])
+            : [];
+      // Whole words of each key ("template" is not "late"): no count, percent, ratio or lateness anywhere.
+      const figures = new Set(['count', 'counts', 'percent', 'percentage', 'behind', 'late', 'overdue', 'remaining', 'total', 'complete', 'completed', 'ratio', 'pace']);
+      expect(keysOf(progress).filter((key) => key.toLowerCase().split('_').some((word) => figures.has(word)))).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('who may read', () => {
+  test('block authors only: an athlete and a lapsed coach are refused; another gym\'s and a missing athlete answer null', async () => {
+    const client = await database('pp_who');
+    try {
+      await expect(getAthletePlanProgress(ATHLETE, ATHLETE_ID)).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(getAthletePlanProgress(LAPSED_COACH, ATHLETE_ID)).rejects.toBeInstanceOf(ForbiddenError);
+      expect((await getAthletePlanProgress(ADMIN, ATHLETE_ID))?.plans.length).toBe(3);
+      expect(await getAthletePlanProgress(COACH, OTHER_ORG_ATHLETE_ID)).toBeNull();
+      expect(await getAthletePlanProgress(COACH, 'ath-mk-missing')).toBeNull();
+    } finally {
+      await client.end();
+    }
+  });
+});

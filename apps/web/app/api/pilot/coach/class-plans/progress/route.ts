@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
+import { getAthletePlanProgress } from '@/src/server/pilot/athletePlanProgress';
 import { markTrackSession, unmarkTrackSession } from '@/src/server/pilot/athleteTrackProgress';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
@@ -8,8 +9,15 @@ import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-// The coach's marks on a started class plan (lane W6-TRK, TRK-5).
+// The coach's marks on a started class plan (lane W6-TRK, TRK-5) and where an
+// athlete is in each plan they were started on (TRK-6a).
 //
+// GET    ?athlete_id=
+//        the athlete's started plans: each plan's blocks in order, each block's
+//        sessions in order with the coach's mark, the next session (the first
+//        with no mark), the last day a mark was made, and the block targets.
+//        Facts only (Jason, 2026-11-28): no count, percent or "behind" is
+//        returned. Read only.
 // POST   { block_id, block_session_id, state, marked_on, issue_id? }
 //        marks one session of an athlete's plan block 'done' or 'skipped', or
 //        changes the mark it has. marked_on is the day the coach states
@@ -46,6 +54,24 @@ async function readBody(request: NextRequest): Promise<Record<string, unknown>> 
 }
 
 const NOT_FOUND = { error: 'Block not found in this organization.' };
+
+export async function GET(request: NextRequest) {
+  try {
+    const principal = await requirePrincipal(request);
+    requireRole(principal, [...AUTHOR_ROLES]);
+
+    const athleteId = request.nextUrl.searchParams.get('athlete_id')?.trim();
+    if (!athleteId) {
+      throw new ValidationError('Choose an athlete to see their plans for.', 'TRACK_MARK_INVALID');
+    }
+    const progress = await getAthletePlanProgress(principal, athleteId);
+    // Null: the athlete is not in this organization or not one this caller can reach.
+    if (!progress) return NextResponse.json({ error: 'Athlete not found in this organization.' }, { status: 404 });
+    return NextResponse.json({ ok: true, ...progress }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (error) {
+    return jsonError(error);
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {
