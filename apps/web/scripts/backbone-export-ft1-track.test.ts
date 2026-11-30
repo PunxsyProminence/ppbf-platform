@@ -414,7 +414,10 @@ describe('the committed FT1 rows', () => {
         // The one existing drill lane HW gave a cue, and the three lane RS did, keep blank evidence and stage keys; their
         // labels hold only that cue's label.
         const laneCue = row.field_labels.includes(HW) || (row.field_labels.includes(RS) && LANE_RS_CUE_DRILLS.includes(row.drill_id));
-        const labels = laneCue && Object.keys(JSON.parse(row.field_labels)).join() === 'cues' ? '' : row.field_labels;
+        // Lane R7 (OD-2026-11-29-002; App Overwatch's answer A on #2295): a label cell holding only R7-marked exit_condition / correction_path counts as blank.
+        const r7Only = row.field_labels !== '' && Object.entries(JSON.parse(row.field_labels) as Record<string, { draft?: unknown }>)
+          .every(([field, label]) => (field === 'exit_condition' || field === 'correction_path') && String(label?.draft ?? '').startsWith('AI draft, lane R7, 2026-11-30'));
+        const labels = (laneCue && Object.keys(JSON.parse(row.field_labels)).join() === 'cues') || r7Only ? '' : row.field_labels;
         expect([key, labels, row.evidence, row.stage_keys]).toEqual([key, '', '', '']);
       }
     }

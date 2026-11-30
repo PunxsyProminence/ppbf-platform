@@ -349,6 +349,8 @@ const backboneTemplateIds = new Set(rowsOf(committed[TEMPLATES_CSV]).filter((row
 const backboneDrillIds = new Set(rowsOf(committed[DRILLS_CSV]).filter((row) => row.stage_keys !== '').map((row) => row.drill_id));
 const existingDrills = rowsOf(committed[DRILLS_CSV]).filter((row) => !backboneDrillIds.has(row.drill_id));
 const existingTemplates = rowsOf(committed[TEMPLATES_CSV]).filter((row) => !backboneTemplateIds.has(row.template_id));
+/** The pre-Backbone drills lane R7 drafted (their labels carry its marker): the only existing drills that plan as new versions. */
+const R7_EXISTING_DRILLS = existingDrills.filter((row) => row.field_labels.includes('AI draft, lane R7, 2026-11-30')).map((row) => row.drill_id).sort();
 // Every committed track, block and block session: FT1's and lane YR's (counted from the files, never pinned).
 const committedTracks = rowsOf(committed[TRACKS_CSV]);
 
@@ -398,7 +400,10 @@ describe('FT1 content added to a loaded library', () => {
 
   it('plans the whole committed set with every existing drill and template unchanged and only the FT1 rows new', async () => {
     const result = await plan(ORG, admin, committed);
-    expect(result.counts['drill-library']).toEqual({ new: 387, new_version: 0, unchanged: 119, absent: 0, reject: 0 });
+    // Lane R7 (OD-2026-11-29-002) drafts exit_condition and correction_path on pre-Backbone drills too; each such drill carries the R7 marker
+    // in its labels, which the "before" files leave out, so it plans as a new version (App Overwatch's answer A on #2295). Counted from the CSV.
+    expect(result.counts['drill-library']).toEqual({ new: 387, new_version: R7_EXISTING_DRILLS.length, unchanged: 119 - R7_EXISTING_DRILLS.length, absent: 0, reject: 0 });
+    expect(result.units.filter((unit) => unit.dataset === 'drill-library' && unit.outcome === 'new_version').map((unit) => unit.key).sort()).toEqual(R7_EXISTING_DRILLS);
     expect(backboneDrillIds.size).toBe(387);
     expect(existingDrills).toHaveLength(119);
     expect(result.counts['workout-templates']).toEqual({ new: backboneTemplateIds.size, new_version: 0, unchanged: existingTemplates.length, absent: 0, reject: 0 });
@@ -409,9 +414,10 @@ describe('FT1 content added to a loaded library', () => {
     expect(result.blocking).toEqual([]);
     // With lane RS's rows on top, its three drills, and only they, plan as new versions of drills already loaded.
     const withLaneRs = await plan(ORG, admin, committedWithLaneRs);
-    expect(withLaneRs.counts['drill-library']).toEqual({ new: 387, new_version: 3, unchanged: 116, absent: 0, reject: 0 });
+    const withRsExpected = [...new Set([...LANE_RS_DRILLS, ...R7_EXISTING_DRILLS])].sort();
+    expect(withLaneRs.counts['drill-library']).toEqual({ new: 387, new_version: withRsExpected.length, unchanged: 119 - withRsExpected.length, absent: 0, reject: 0 });
     expect(withLaneRs.units.filter((unit) => unit.dataset === 'drill-library' && unit.outcome === 'new_version').map((unit) => unit.key).sort())
-      .toEqual(LANE_RS_DRILLS);
+      .toEqual(withRsExpected);
     expect(withLaneRs.blocking).toEqual([]);
   });
 
