@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { REGISTER_CONFIRM_PHRASE } from './libraryR8Registration';
 import { CONFIRM_PHRASE } from './libraryRightsApply';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../..');
@@ -92,14 +93,14 @@ function bash(script: string, values: Record<string, string>, flags: string[] = 
 
 function guard(values: Record<string, string>) {
   return bash(runScript(GUARD_STEP), {
-    TARGET: 'production', CONFIRM_TARGET: 'production', ACTOR: 'acct-owner',
+    TARGET: 'production', CONFIRM_TARGET: 'production', OPERATION: 'rights', ACTOR: 'acct-owner',
     MODE: 'dry-run', CONFIRM_APPLY: '', EXPECTED_FINGERPRINT: '', ...values,
   });
 }
 const APPLY = { MODE: 'apply', CONFIRM_APPLY: CONFIRM_PHRASE, EXPECTED_FINGERPRINT: FINGERPRINT };
 
 describe(`${FILE}: what a dispatch can ask for`, () => {
-  test('dispatch only, with exactly six inputs; mode defaults to dry-run', () => {
+  test('dispatch only, with exactly seven inputs; operation defaults to rights and mode to dry-run', () => {
     expect(TEXT).toMatch(/^on:\n {2}workflow_dispatch:\n {4}inputs:\n/m);
     expect(TEXT).not.toMatch(/^\s+(schedule|push|pull_request|workflow_run):/m);
     const inputs: string[] = [];
@@ -109,7 +110,9 @@ describe(`${FILE}: what a dispatch can ask for`, () => {
       const key = /^ {6}([^ :#][^:]*):/.exec(line);
       if (key) inputs.push(key[1]);
     }
-    expect(inputs).toEqual(['target', 'confirm_target', 'actor_account_id', 'mode', 'confirm_apply', 'expected_fingerprint']);
+    expect(inputs).toEqual(['target', 'confirm_target', 'operation', 'actor_account_id', 'mode', 'confirm_apply', 'expected_fingerprint']);
+    expect(TEXT).toContain('      operation:\n        description: Apply the R8P rights classes (rights), or register the 85 sources (register)\n        required: true\n'
+      + '        default: rights\n        type: choice\n        options:\n          - rights\n          - register\n');
     expect(TEXT).toContain('      target:\n        description: Database environment\n        required: true\n        type: choice\n        options:\n          - staging\n          - production\n');
     expect(TEXT).toContain('      mode:\n        description: Report the plan (dry run), or act on the reviewed plan\n        required: true\n'
       + '        default: dry-run\n        type: choice\n        options:\n          - dry-run\n          - apply\n');
@@ -121,12 +124,12 @@ describe(`${FILE}: what a dispatch can ask for`, () => {
     expect(settings('PPBF_RIGHTS_ALLOW_MISSING')).toEqual(['          PPBF_RIGHTS_ALLOW_MISSING: ${{ inputs.target == \'staging\' }}']);
     expect(stepText(TOOL_STEP)).toContain('PPBF_RIGHTS_APPLY: ${{ inputs.mode == \'apply\' }}\n');
     expect(stepText(TOOL_STEP)).toContain('PPBF_RIGHTS_ALLOW_MISSING: ${{ inputs.target == \'staging\' }}\n');
-    for (const [name, input] of [['PPBF_RIGHTS_CONFIRM', 'confirm_apply'], ['PPBF_RIGHTS_EXPECT_FINGERPRINT', 'expected_fingerprint'], ['PPBF_RIGHTS_ACTOR_ID', 'actor_account_id']]) {
+    for (const [name, input] of [['PPBF_RIGHTS_CONFIRM', 'confirm_apply'], ['PPBF_RIGHTS_EXPECT_FINGERPRINT', 'expected_fingerprint'], ['PPBF_RIGHTS_ACTOR_ID', 'actor_account_id'], ['PPBF_RIGHTS_OPERATION', 'operation']]) {
       expect(settings(name)).toEqual([`          ${name}: \${{ inputs.${input} }}`]);
     }
     // The script reads the same names.
     const script = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/scripts/pilot-library-rights.ts'), 'utf8');
-    for (const name of ['PPBF_RIGHTS_APPLY', 'PPBF_RIGHTS_ALLOW_MISSING', 'PPBF_RIGHTS_CONFIRM', 'PPBF_RIGHTS_EXPECT_FINGERPRINT', 'PPBF_RIGHTS_ACTOR_ID']) {
+    for (const name of ['PPBF_RIGHTS_APPLY', 'PPBF_RIGHTS_ALLOW_MISSING', 'PPBF_RIGHTS_CONFIRM', 'PPBF_RIGHTS_EXPECT_FINGERPRINT', 'PPBF_RIGHTS_ACTOR_ID', 'PPBF_RIGHTS_OPERATION']) {
       expect(script).toContain(`process.env.${name}`);
     }
   });
@@ -185,6 +188,17 @@ describe(`${FILE}: the guard, run by bash`, () => {
     }
   });
 
+  test('each operation takes its own tool\'s phrase, and only its own; an unknown operation is refused', () => {
+    expect(runScript(GUARD_STEP)).toContain(`PHRASE="${REGISTER_CONFIRM_PHRASE}"`);
+    expect(guard({ ...APPLY, OPERATION: 'register', CONFIRM_APPLY: REGISTER_CONFIRM_PHRASE }).status).toBe(0);
+    const crossed = guard({ ...APPLY, OPERATION: 'register', CONFIRM_APPLY: CONFIRM_PHRASE });
+    expect([crossed.status, crossed.output.includes('REGISTER LIBRARY SOURCES exactly (operation register)')]).toEqual([1, true]);
+    const crossedBack = guard({ ...APPLY, OPERATION: 'rights', CONFIRM_APPLY: REGISTER_CONFIRM_PHRASE });
+    expect(crossedBack.status).toBe(1);
+    const unknown = guard({ OPERATION: 'delete' });
+    expect([unknown.status, unknown.output.includes('operation must be rights or register')]).toEqual([1, true]);
+  });
+
   test('a dry run carrying the phrase or a fingerprint is refused', () => {
     const dryRunsWithApplyInputs: Array<Record<string, string>> = [{ CONFIRM_APPLY: CONFIRM_PHRASE }, { EXPECTED_FINGERPRINT: FINGERPRINT }];
     for (const values of dryRunsWithApplyInputs) {
@@ -196,7 +210,7 @@ describe(`${FILE}: the guard, run by bash`, () => {
 
   test('an apply needs the exact phrase (the tool\'s) and a well-formed fingerprint', () => {
     expect(guard(APPLY).status).toBe(0);
-    expect(runScript(GUARD_STEP)).toContain(`[ "$CONFIRM_APPLY" != "${CONFIRM_PHRASE}" ]`);
+    expect(runScript(GUARD_STEP)).toContain(`PHRASE="${CONFIRM_PHRASE}"`);
     expect(guard({ ...APPLY, CONFIRM_APPLY: CONFIRM_PHRASE.toLowerCase() }).output).toContain('APPLY LIBRARY RIGHTS exactly');
     expect(guard({ ...APPLY, EXPECTED_FINGERPRINT: 'sha256:abc' }).output).toContain('expected_fingerprint set to the plan_fingerprint');
     expect(guard({ MODE: 'other' }).output).toContain('mode must be dry-run or apply');
@@ -226,13 +240,22 @@ describe(`${FILE}: the tool and record steps, run by bash`, () => {
       ].join('\n'));
       const summary = path.join(temp, 'summary.md');
       const run = bash(runScript(RECORD_STEP), {
-        RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, TARGET: 'staging', MODE: 'dry-run', EXPECTED_FINGERPRINT: '', JOB_STATUS: 'success',
+        RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, TARGET: 'staging', OPERATION: 'rights', MODE: 'dry-run', EXPECTED_FINGERPRINT: '', JOB_STATUS: 'success',
       });
       expect(run.status).toBe(0);
       const text = fs.readFileSync(summary, 'utf8');
+      expect(text).toContain('### Library rights apply: rights (dry-run)');
       expect(text).toContain('"event":"library_rights.dry-run"');
       expect(text).toContain('Dry run: nothing was written.');
       expect(text).not.toContain('src_0000000000000000');
+
+      // The register operation's result line reaches the summary too.
+      fs.writeFileSync(path.join(temp, 'tool-output.txt'), '{"event":"library_register.applied","plan_fingerprint":"sha256:abc","written":85}\n');
+      fs.writeFileSync(summary, '');
+      bash(runScript(RECORD_STEP), {
+        RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, TARGET: 'production', OPERATION: 'register', MODE: 'apply', EXPECTED_FINGERPRINT: 'sha256:abc', JOB_STATUS: 'success',
+      });
+      expect(fs.readFileSync(summary, 'utf8')).toContain('"event":"library_register.applied"');
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }

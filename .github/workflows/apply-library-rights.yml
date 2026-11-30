@@ -31,6 +31,12 @@ name: apply-library-rights
 # PROBE_TIMEOUT on a runner the database firewall does not admit is re-run.
 # Dispatch-only for the reason in scripts/lib/postgres-write-target.mjs.
 #
+# operation register (lane R8, R8-2) registers on the platform shelf the 85
+# sources R8P table 4 lists (ACSM 2021 once; the USA Boxing 2026 rule book is
+# its seed source, Q-R8-8 A), with fixed ids, the same way:
+# dry run first, apply only with REGISTER LIBRARY SOURCES and the reviewed
+# fingerprint (apps/web/src/server/pilot/libraryR8Registration.ts).
+#
 # Run order and how to read the plan: docs/LICENSED_EXCERPTS_LOADER_RUNBOOK.md,
 # "Before the first load: the rights apply run (lane R8)".
 
@@ -48,6 +54,14 @@ on:
         description: Retype the target exactly
         required: true
         type: string
+      operation:
+        description: Apply the R8P rights classes (rights), or register the 85 sources (register)
+        required: true
+        default: rights
+        type: choice
+        options:
+          - rights
+          - register
       actor_account_id:
         description: The platform owner's exact account_id (case-sensitive)
         required: true
@@ -61,7 +75,7 @@ on:
           - dry-run
           - apply
       confirm_apply:
-        description: For apply mode, type APPLY LIBRARY RIGHTS exactly
+        description: For apply mode, type APPLY LIBRARY RIGHTS (rights) or REGISTER LIBRARY SOURCES (register) exactly
         required: false
         type: string
       expected_fingerprint:
@@ -96,6 +110,7 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           CONFIRM_TARGET: ${{ inputs.confirm_target }}
+          OPERATION: ${{ inputs.operation }}
           ACTOR: ${{ inputs.actor_account_id }}
           MODE: ${{ inputs.mode }}
           CONFIRM_APPLY: ${{ inputs.confirm_apply }}
@@ -104,6 +119,14 @@ jobs:
           set -euo pipefail
           if [ "$TARGET" != "staging" ] && [ "$TARGET" != "production" ]; then
             echo "::error::target must be staging or production."
+            exit 1
+          fi
+          if [ "$OPERATION" = "rights" ]; then
+            PHRASE="APPLY LIBRARY RIGHTS"
+          elif [ "$OPERATION" = "register" ]; then
+            PHRASE="REGISTER LIBRARY SOURCES"
+          else
+            echo "::error::operation must be rights or register."
             exit 1
           fi
           if [ "$TARGET" != "$CONFIRM_TARGET" ]; then
@@ -126,8 +149,8 @@ jobs:
               exit 1
             fi
           elif [ "$MODE" = "apply" ]; then
-            if [ "$CONFIRM_APPLY" != "APPLY LIBRARY RIGHTS" ]; then
-              echo "::error::apply mode needs confirm_apply set to APPLY LIBRARY RIGHTS exactly."
+            if [ "$CONFIRM_APPLY" != "$PHRASE" ]; then
+              echo "::error::apply mode needs confirm_apply set to $PHRASE exactly (operation $OPERATION)."
               exit 1
             fi
             if [[ ! "$EXPECTED_FINGERPRINT" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -214,6 +237,7 @@ jobs:
       - name: Run The Rights Apply
         working-directory: apps/web
         env:
+          PPBF_RIGHTS_OPERATION: ${{ inputs.operation }}
           PPBF_RIGHTS_ACTOR_ID: ${{ inputs.actor_account_id }}
           PPBF_RIGHTS_APPLY: ${{ inputs.mode == 'apply' }}
           PPBF_RIGHTS_CONFIRM: ${{ inputs.confirm_apply }}
@@ -232,14 +256,15 @@ jobs:
         if: always() && steps.guard.outcome == 'success'
         env:
           TARGET: ${{ inputs.target }}
+          OPERATION: ${{ inputs.operation }}
           MODE: ${{ inputs.mode }}
           EXPECTED_FINGERPRINT: ${{ inputs.expected_fingerprint }}
           JOB_STATUS: ${{ job.status }}
         run: |
-          RESULT="$(grep -m1 -E '"event":"library_rights.(dry-run|applied)"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
-          REFUSED="$(grep -m1 -E '"event":"library_rights.refused"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
+          RESULT="$(grep -m1 -E '"event":"library_(rights|register)\.(dry-run|applied)"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
+          REFUSED="$(grep -m1 -E '"event":"library_rights\.refused"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
           {
-            echo "### Library rights apply ($MODE)"
+            echo "### Library rights apply: $OPERATION ($MODE)"
             echo ''
             echo "- target: \`$TARGET\`"
             echo "- expected fingerprint: \`${EXPECTED_FINGERPRINT:-none}\`"
