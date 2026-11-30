@@ -311,11 +311,16 @@ export interface RightsApplyResult { plan: RightsPlan; written: number }
 export async function withReadOnly<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
   return withPoolClient(async (client) => {
     await client.query('begin read only');
+    let result: T;
     try {
-      return await fn(client);
-    } finally {
-      await client.query('rollback');
+      result = await fn(client);
+    } catch (error) {
+      // Keep the reason the read failed, not a failed rollback's.
+      await client.query('rollback').catch(() => undefined);
+      throw error;
     }
+    await client.query('rollback');
+    return result;
   });
 }
 

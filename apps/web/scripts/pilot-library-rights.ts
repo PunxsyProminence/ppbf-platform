@@ -76,12 +76,12 @@ main()
     const fields = error && typeof error === 'object' ? (error as { code?: unknown; constraint?: unknown }) : {};
     const reason = refusal
       ? (/^([A-Z_]+)/.exec((error as Error).message)?.[1] ?? name)
-      : fields.code != null ? 'DATABASE_ERROR' : name;
+      : typeof fields.code === 'string' && /^[0-9A-Z]{5}$/.test(fields.code) ? 'DATABASE_ERROR' : name;
     if (refusal) console.error(`apply-library-rights: ${(error as Error).message}`);
     console.error(JSON.stringify({
       event: 'library_rights.refused',
       reason,
-      code: !refusal && fields.code != null ? String(fields.code) : undefined,
+      code: !refusal && typeof fields.code === 'string' ? fields.code : undefined,
       constraint: !refusal && fields.constraint != null ? String(fields.constraint) : undefined,
     }));
     process.exitCode = 1;

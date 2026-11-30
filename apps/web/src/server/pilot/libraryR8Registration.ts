@@ -10,13 +10,16 @@
  * gives them, with Q-R8P-1 A for an NC licence on an unspecified version
  * (-> licensed_excerpt_only): 27 / 9 / 50, or nothing is read from the database.
  * Type and tier (Q-R8-4 A on #2285): ACSM 2021 clinical_guideline 1; the USA
- * Boxing 2026 rule book and 58 Pa. Code ch. 21 governing_body 1; the two Boxing
- * Canada documents governing_body 3 and the 83 papers peer_reviewed 3, each
- * with metadata.tier_basis "registration default".
+ * Boxing 2026 rule book and 58 Pa. Code ch. 21 governing_body 1; of the 83
+ * record sources, the two Boxing Canada documents governing_body 3 and the 81
+ * papers peer_reviewed 3, each with metadata.tier_basis "registration default".
  *
- * IDS ARE FIXED: `src_r8_` + sha256("r8-registration:" + key)[:16]. The excerpt
+ * IDS ARE FIXED: `source_r8_` + sha256("r8-registration:" + key)[:16]. The excerpt
  * converter runs offline and one container serves staging and production, so a
  * source's id must be the same on both; the screen's `source_<uuid>` would not be.
+ * Not `src_`: that prefix marks the seed research corpus to
+ * pilot-approve-library-baseline.mjs and pilot-check-library-scope.mjs, and the
+ * evidence review route accepts `source_` as it does the screen's own sources.
  *
  * WHAT IT WRITES. New sources only, with the screen's columns, review states at
  * their defaults (pending review, as a screen registration) and the screen's
@@ -24,7 +27,8 @@
  * other fields, or whose DOI, PMID or URL another source on the shelf already
  * carries (the screen's own duplicate check), is a CONFLICT and blocks. DOI and
  * PMID are both kept in metadata, so either one finds a duplicate (Codex
- * finding 3 on #2285).
+ * finding 3 on #2285). A source with no DOI or PMID cannot be checked by code:
+ * the plan marks it "no identifier", and a person checks it by title.
  *
  * WHICH SHELF: as libraryRightsApply.ts, the caller names it and the actor must
  * be the platform owner (resolvePlatformReviewer).
@@ -43,6 +47,7 @@ import { RightsApplyRefusal, resolvePlatformReviewer, withReadOnly } from './lib
 import { emitShadowEvent } from './shadowEvents';
 import { findShadowLibrarySourceByPublication } from './shadowLibrary';
 import { publicationIdentifiers } from './shadowPublicationKey';
+import { writeShadowTelemetryEvent } from './shadowTelemetry';
 
 export const REGISTER_LIST_FILE = 'docs/research/claude-science/2026-11-29-r8p-rights-list-and-crosswalk-4-sources-to-register.csv';
 export const REGISTER_LIST_SHA256_16 = 'db9877b40470a057';
@@ -75,7 +80,7 @@ export interface Registration {
 }
 
 export function registrationSourceId(sourceKey: string): string {
-  return `src_r8_${crypto.createHash('sha256').update(`r8-registration:${sourceKey}`, 'utf8').digest('hex').slice(0, 16)}`;
+  return `source_r8_${crypto.createHash('sha256').update(`r8-registration:${sourceKey}`, 'utf8').digest('hex').slice(0, 16)}`;
 }
 
 const isClass = (value: string): value is RegisterClass => Object.hasOwn(REGISTER_COUNTS, value);
@@ -177,6 +182,8 @@ export interface RegistrationPlanRow {
   status: RegistrationStatus;
   /** The held source this one collides with, or why it conflicts. */
   conflict: string | null;
+  /** No DOI or PMID: the duplicate check cannot run, so a person checks it by title. */
+  noIdentifier: boolean;
 }
 export interface RegistrationPlan {
   target: string;
@@ -188,7 +195,7 @@ export interface RegistrationPlan {
 }
 
 export function registrationPlanFingerprint(plan: Omit<RegistrationPlan, 'fingerprint'>): string {
-  const rows = plan.rows.map((row) => [row.sourceKey, row.sourceId, row.rightsStatus, row.sourceType, row.authorityTier, row.status, row.conflict]);
+  const rows = plan.rows.map((row) => [row.sourceKey, row.sourceId, row.rightsStatus, row.sourceType, row.authorityTier, row.status, row.conflict, row.noIdentifier]);
   const fields = [plan.target, plan.organizationId, plan.actorAccountId, 'register', REGISTER_LIST_SHA256_16, rows];
   return `sha256:${crypto.createHash('sha256').update(JSON.stringify(fields), 'utf8').digest('hex')}`;
 }
@@ -225,7 +232,11 @@ export async function buildRegistrationPlan(client: PoolClient, input: {
 
   const rows: RegistrationPlanRow[] = [];
   for (const entry of input.registrations) {
-    const base = { sourceKey: entry.sourceKey, sourceId: entry.sourceId, rightsStatus: entry.rightsStatus, sourceType: entry.sourceType, authorityTier: entry.authorityTier };
+    const identifiers = identifiersOf(entry);
+    const base = {
+      sourceKey: entry.sourceKey, sourceId: entry.sourceId, rightsStatus: entry.rightsStatus,
+      sourceType: entry.sourceType, authorityTier: entry.authorityTier, noIdentifier: identifiers.length === 0,
+    };
     const existing = byId.get(entry.sourceId);
     if (existing) {
       const same = existing.organization_id === organizationId && existing.title === entry.title
@@ -234,12 +245,10 @@ export async function buildRegistrationPlan(client: PoolClient, input: {
       rows.push({ ...base, status: same ? 'complete' : 'conflict', conflict: same ? null : 'this id is held with other fields' });
       continue;
     }
-    const taken = await findShadowLibrarySourceByPublication(client, organizationId, identifiersOf(entry));
-    const urlTaken = entry.url === null ? null : (await client.query<{ source_id: string }>(
-      'select source_id from pilot.shadow_library_sources where organization_id = $1 and url = $2 limit 1',
-      [organizationId, entry.url],
-    )).rows[0] ?? null;
-    const collision = taken?.source_id ?? urlTaken?.source_id ?? null;
+    // Every URL here is a doi.org or PubMed URL of the source's own identifier,
+    // so the identifier check covers it; the (organization_id, url) key backs it.
+    const taken = await findShadowLibrarySourceByPublication(client, organizationId, identifiers);
+    const collision = taken?.source_id ?? null;
     rows.push({ ...base, status: collision ? 'conflict' : 'new', conflict: collision ? `the shelf already holds this publication as ${collision}` : null });
   }
   const withoutFingerprint = {
@@ -261,6 +270,7 @@ export function countRegistrationPlan(plan: RegistrationPlan): Record<string, nu
     new_unknown: count((row) => row.status === 'new' && row.rightsStatus === 'unknown'),
     complete: count((row) => row.status === 'complete'),
     conflict: count((row) => row.status === 'conflict'),
+    no_identifier_checked_by_a_person: count((row) => row.noIdentifier),
   };
 }
 
@@ -274,7 +284,7 @@ export function describeRegistrationPlan(plan: RegistrationPlan): string[] {
   ];
   for (const [key, value] of Object.entries(countRegistrationPlan(plan))) lines.push(`${key}: ${value}`);
   for (const row of plan.rows) {
-    const why = row.conflict ? ` (${row.conflict})` : '';
+    const why = row.conflict ? ` (${row.conflict})` : row.noIdentifier ? ' (no identifier: checked by a person)' : '';
     lines.push(`- ${row.sourceId} ${JSON.stringify(row.sourceKey)}: ${row.status} ${row.sourceType} tier ${row.authorityTier} ${row.rightsStatus}${why}`);
   }
   lines.push(`blocked: ${plan.blocked}`);
@@ -359,6 +369,13 @@ export async function runRegistration(options: RegistrationOptions): Promise<{ p
           source_type: entry.sourceType, authority_tier: entry.authorityTier, status: 'active', rights_status: entry.rightsStatus,
           title: entry.title, via: 'library_r8_registration', basis: entry.basis,
         },
+      }, client);
+      await writeShadowTelemetryEvent({
+        organizationId,
+        metricName: 'shadow.library.source.create',
+        actorAccountId: actor.accountId,
+        actorRole: actor.role,
+        dimensions: { source_type: entry.sourceType, authority_tier: entry.authorityTier, status: 'active' },
       }, client);
       written += 1;
     }

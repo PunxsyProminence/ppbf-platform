@@ -61,7 +61,9 @@ describe('loadRegistrations on R8P table 4', () => {
   });
 
   test('ids are fixed and distinct, and never a seed id', () => {
-    expect(registrationSourceId('EXT-ACSM-2021')).toMatch(/^src_r8_[0-9a-f]{16}$/);
+    expect(registrationSourceId('EXT-ACSM-2021')).toMatch(/^source_r8_[0-9a-f]{16}$/);
+    // Not the seed corpus's prefix, which pilot-approve-library-baseline.mjs and pilot-check-library-scope.mjs read.
+    expect(registrationSourceId('EXT-ACSM-2021').startsWith('src_')).toBe(false);
     expect(registrationSourceId('EXT-ACSM-2021')).toBe(registrationSourceId('EXT-ACSM-2021'));
     expect(new Set(rows.map((row) => row.sourceId)).size).toBe(86);
     for (const row of rows) expect(row.sourceId).toBe(registrationSourceId(row.sourceKey));
@@ -95,6 +97,18 @@ describe('the pin and the refusals', () => {
     expect(() => loadRegistrations(file, sha16(file))).toThrow(/^RULED_COUNTS_MISMATCH: open_licence: 26, expected 27$/);
   });
 
+  test('Q-R8P-1 A\'s other half: CC BY on an unspecified version stays unknown', () => {
+    // No table 4 row reaches this branch, so one CC BY version-of-record row is re-ruled as
+    // "unspecified": it must land in unknown (open 26, unknown 51), which the count check then names.
+    const lines = fs.readFileSync(LIST, 'utf8').split('\n');
+    const at = lines.findIndex((line) => line.includes(',open_licence,CC BY on version of record,CC BY,'));
+    expect(at).toBeGreaterThan(0);
+    lines[at] = lines[at].replace(',open_licence,CC BY on version of record,CC BY,', ',open_licence,not covered: licence on unspecified version (App Overwatch to decide),CC BY,');
+    const file = path.join(tmp, 'unspecified.csv');
+    fs.writeFileSync(file, lines.join('\n'));
+    expect(() => loadRegistrations(file, sha16(file))).toThrow(/^RULED_COUNTS_MISMATCH: open_licence: 26, expected 27$/);
+  });
+
   test('an ACSM record row that is not the same work is refused', () => {
     const text = fs.readFileSync(LIST, 'utf8').replace('doi:10.1249/jsr.0000000000000831,record,T6-S07,10.1249/jsr.0000000000000831,33790193',
       'doi:10.1249/jsr.0000000000000831,record,T6-S07,10.1249/jsr.0000000000000831,33790194');
@@ -107,7 +121,7 @@ describe('the pin and the refusals', () => {
   test('the fingerprint changes with each field that decides a write', () => {
     const base = {
       target: 'host/db', organizationId: '__platform__', actorAccountId: 'acct', blocked: false,
-      rows: [{ sourceKey: 'k', sourceId: 'src_r8_0000000000000000', rightsStatus: 'unknown', sourceType: 'peer_reviewed', authorityTier: 3, status: 'new' as const, conflict: null }],
+      rows: [{ sourceKey: 'k', sourceId: 'source_r8_0000000000000000', rightsStatus: 'unknown', sourceType: 'peer_reviewed', authorityTier: 3, status: 'new' as const, conflict: null as string | null, noIdentifier: false }],
     };
     const fingerprint = registrationPlanFingerprint(base);
     for (const variant of [
@@ -115,6 +129,12 @@ describe('the pin and the refusals', () => {
       { ...base, rows: [{ ...base.rows[0], status: 'complete' as const }] },
       { ...base, rows: [{ ...base.rows[0], authorityTier: 1 }] },
       { ...base, rows: [{ ...base.rows[0], rightsStatus: 'open_licence' }] },
+      { ...base, rows: [{ ...base.rows[0], sourceType: 'governing_body' }] },
+      { ...base, rows: [{ ...base.rows[0], sourceKey: 'other' }] },
+      { ...base, rows: [{ ...base.rows[0], sourceId: 'source_r8_1111111111111111' }] },
+      { ...base, rows: [{ ...base.rows[0], status: 'conflict' as const, conflict: 'held' }] },
+      { ...base, rows: [{ ...base.rows[0], noIdentifier: true }] },
+      { ...base, organizationId: 'other' },
       { ...base, rows: [] },
     ]) expect(registrationPlanFingerprint(variant)).not.toBe(fingerprint);
   });

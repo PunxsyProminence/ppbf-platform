@@ -97,12 +97,12 @@ async function insertSource(sourceId: string, organizationId: string, extra: { u
 }
 
 async function registeredCount(): Promise<number> {
-  const [row] = await rawQuery<{ n: string }>(`select count(*)::text as n from pilot.shadow_library_sources where source_id like 'src_r8_%'`);
+  const [row] = await rawQuery<{ n: string }>(`select count(*)::text as n from pilot.shadow_library_sources where source_id like 'source\\_r8\\_%'`);
   return Number(row.n);
 }
 
 async function createdEvents(): Promise<Array<{ entity_id: string; payload: Record<string, unknown> }>> {
-  return rawQuery(`select entity_id, payload from pilot.shadow_events where event_name = 'SHADOW_LIBRARY_SOURCE_CREATED' and entity_id like 'src_r8_%'`);
+  return rawQuery(`select entity_id, payload from pilot.shadow_events where event_name = 'SHADOW_LIBRARY_SOURCE_CREATED' and entity_id like 'source\\_r8\\_%'`);
 }
 
 async function run(options: { apply?: boolean; confirm?: string; expectedFingerprint?: string; organizationId?: string } = {}) {
@@ -210,7 +210,9 @@ describe('R8 source registration (real database)', () => {
     expect(result!.plan.blocked).toBe(false);
     expect(reg.countRegistrationPlan(result!.plan)).toEqual({
       listed: 86, new_open_licence: 27, new_licensed_excerpt_only: 9, new_unknown: 50, complete: 0, conflict: 0,
+      no_identifier_checked_by_a_person: 4,
     });
+    expect(log).toContain('(no identifier: checked by a person)');
     expect(log).toContain('"event":"library_register.dry-run"');
     for (const registration of list) expect(log).not.toContain(registration.title);
     expect(await registeredCount()).toBe(0);
@@ -231,7 +233,7 @@ describe('R8 source registration (real database)', () => {
     }
   });
 
-  test('a shelf source at the same URL, or a source holding a fixed id with other fields, is a conflict', async () => {
+  test('a shelf source holding the paper\'s DOI only in its URL, or a source holding a fixed id with other fields, is a conflict', async () => {
     const paper = list.find((candidate) => candidate.url !== null) as Registration;
     await insertSource('src_held_url', PLATFORM, { url: paper.url as string });
     const other = entry('EXT-USAB-RB2026');
@@ -298,7 +300,7 @@ describe('R8 source registration (real database)', () => {
     const rows = await rawQuery<{ source_id: string; organization_id: string; title: string; source_type: string; authority_tier: number;
       url: string | null; rights_status: string; status: string; approval_state: string; verification_state: string; metadata: Record<string, string>; created_by_account_id: string }>(
       `select source_id, organization_id, title, source_type, authority_tier, url, rights_status, status, approval_state, verification_state, metadata, created_by_account_id
-         from pilot.shadow_library_sources where source_id like 'src_r8_%'`,
+         from pilot.shadow_library_sources where source_id like 'source\\_r8\\_%'`,
     );
     const byId = new Map(rows.map((row) => [row.source_id, row]));
     for (const registration of list) {
@@ -315,6 +317,10 @@ describe('R8 source registration (real database)', () => {
     }
     const events = await createdEvents();
     expect(events).toHaveLength(86);
+    // The screen's telemetry too, on the same transaction.
+    const [telemetry] = await rawQuery<{ n: string }>(
+      `select count(*)::text as n from pilot.shadow_telemetry_events where metric_name = 'shadow.library.source.create' and organization_id = $1`, [PLATFORM]);
+    expect(Number(telemetry.n)).toBe(86);
     expect(events.find((event) => event.entity_id === entry('EXT-ACSM-2021').sourceId)!.payload).toMatchObject({
       source_type: 'clinical_guideline', authority_tier: 1, rights_status: 'unknown', via: 'library_r8_registration',
     });
