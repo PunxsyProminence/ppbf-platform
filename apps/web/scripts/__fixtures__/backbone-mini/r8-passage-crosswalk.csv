@@ -1,0 +1,6 @@
+passage_id,kind,backbone_source_key,doi,pmid,first_file,first_json_pointer,instances,files,passage_sha256_16,chars,seed_source_id,match_basis,proposed_class,shadow_can_show
+P001,catalog,FIX-2,,,working/design-2026-10-25/design_catalogs.json,/default_rules/0/evidence/1/quotes/0,1,1,1fc5a4233962e644,19,src_aaaaaaaaaaaaaaaa,fixture,unknown,no
+P002,catalog,FIX-3,,,working/design-2026-10-25/design_catalogs.json,/default_rules/0/evidence/1/beside/0/quotes/0,1,1,4b855bc71b851521,19,src_aaaaaaaaaaaaaaaa,fixture,unknown,no
+P003,record,doi:10.0000/fix.1,,,data/content/records/r8-fixture-record.json,/record/evidence/0,1,1,58d6a7e45a7c9427,64,src_bbbbbbbbbbbbbbbb,fixture,unknown,no
+P004,record,doi:10.1249/jsr.0000000000000831,,,data/content/records/r8-fixture-record.json,/record/evidence/1,1,1,a9f38e9a2d4b25ca,48,MISSING,fixture,unknown,no
+P005,record,doi:10.0000/fix.3,,,data/content/records/r8-fixture-record.json,/record/evidence/2,1,1,4b855bc71b851521,19,src_aaaaaaaaaaaaaaaa,fixture,unknown,no

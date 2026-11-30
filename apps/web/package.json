@@ -135,6 +135,7 @@
     "pilot:move-policy-shelf": "node scripts/pilot-move-policy-shelf.mjs",
     "pilot:load-licensed-excerpts": "tsx scripts/pilot-load-licensed-excerpts.ts",
     "pilot:library-rights": "tsx scripts/pilot-library-rights.ts",
+    "r8:convert-excerpts": "tsx scripts/r8-convert-backbone-excerpts.ts",
     "pilot:repair-research-baseline": "node scripts/pilot-repair-research-baseline.mjs",
     "seed:shadow:library": "node scripts/seed-shadow-library.mjs",
     "seed:shadow:research": "node scripts/import-shadow-research.mjs",
