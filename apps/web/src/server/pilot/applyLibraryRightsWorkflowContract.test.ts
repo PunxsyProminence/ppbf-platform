@@ -186,7 +186,8 @@ describe(`${FILE}: the guard, run by bash`, () => {
   });
 
   test('a dry run carrying the phrase or a fingerprint is refused', () => {
-    for (const values of [{ CONFIRM_APPLY: CONFIRM_PHRASE }, { EXPECTED_FINGERPRINT: FINGERPRINT }]) {
+    const dryRunsWithApplyInputs: Array<Record<string, string>> = [{ CONFIRM_APPLY: CONFIRM_PHRASE }, { EXPECTED_FINGERPRINT: FINGERPRINT }];
+    for (const values of dryRunsWithApplyInputs) {
       const run = guard(values);
       expect(run.output).toContain('for apply mode only');
       expect(run.status).toBe(1);
