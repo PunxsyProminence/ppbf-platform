@@ -229,11 +229,15 @@ describe('R7 drafted exit conditions and correction paths', () => {
       const cited = new Set([...row.correction_path.matchAll(/stop rules? ([\d, and]+)/gi)].flatMap(([, numbers]) => numbers.match(/\d+/g) ?? []));
       if (!isWarmCoolMobility(row)) for (const number of ownRules) expect({ id, number, cited: cited.has(number) }).toEqual({ id, number, cited: true });
       // Stop rules that stop the work at once (no "one cue first" condition) are quoted on line 1; conditional ones may follow a fix.
-      const conditional = /one (?:cue|reminder|brief|short|correction)|does not (?:fix|change|bring)|not fix/i;
+      const conditional = /one (?:cue|reminder|brief|short|correction)|does not (?:fix|change|bring|stop|settle)|not fix|reset does not/i;
       if (!isWarmCoolMobility(row) && lines[0].startsWith('1. Stop first:')) {
         for (const rule of stopRulesOf.get(id) ?? []) {
           if (!conditional.test(rule.condition_text)) expect({ id, rule: rule.ordinal, onLine1: lines[0].includes(`(stop rule ${rule.ordinal})`) }).toEqual({ id, rule: rule.ordinal, onLine1: true });
         }
+      }
+      // From R7-3 on, a contact drill (any contact level above none; the 14 light-technical FT1 drills of R7-2 predate this rule) quotes every one of its stop rules on line 1, conditions kept (3.7 point 6).
+      if (!isWarmCoolMobility(row) && row.contact_level !== 'none' && !isFt1(row)) {
+        for (const rule of stopRulesOf.get(id) ?? []) expect({ id, rule: rule.ordinal, onLine1: lines[0].includes(`(stop rule ${rule.ordinal})`) }).toEqual({ id, rule: rule.ordinal, onLine1: true });
       }
       for (const [, quoted] of row.correction_path.matchAll(/"([^"]+)"/g)) {
         const bare = (text: string) => text.replace(/^"|"$/g, '').replace(/[.]$/, '');
