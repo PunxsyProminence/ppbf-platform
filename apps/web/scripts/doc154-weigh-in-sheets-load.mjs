@@ -95,10 +95,12 @@ export const SODIUM = {
   line_key: 'hydration_monitoring_and_replacement',
   line_text: 'Sodium matters. Boxers train hot, in long sleeves, and sweat heavily. Plain water in large volumes without sodium can cause problems',
   sources: ['LR-157'],
-  status: 'OBSERVED',
+  // The default row's own status (REPORTED; its evidence: UNTIERED, Long Road practice).
+  status: 'REPORTED',
 };
 /** The minors line: PPBF's own words, AI-drafted and labelled (J3 A); no ACSM sentence (OD-2026-10-02-013 2A). */
-export const MINORS_DRAFT = 'AI draft, lane PL2, 2026-11-30 (OD-2026-11-29-002 PL2 J3 A)';
+// Drafted in the PL2 finding (2026-11-28, section 2, J3 option A, "INFERRED paraphrase, for review"); adopted unchanged.
+export const MINORS_DRAFT = 'AI draft (PL2 finding 2026-11-28, J3 A example; adopted by lane PL2, 2026-11-30; OD-2026-11-29-002 PL2 J3 A)';
 export const MINORS = {
   line_key: 'youth_weight_making_information',
   line_text: 'For under-18s, the ACSM 2021 consensus discourages any weight making (all weight-category sports, partly boxing).',
@@ -108,7 +110,7 @@ export const MINORS = {
   status: 'INFERRED',
 };
 /** The USA Boxing day-of weigh-in line, as lane YR placed it beside sheets 1 and 2 (ruling 1). */
-export const USAB = { line_key: BESIDE_LINE.line_key, line_text: BESIDE_LINE.line_text, sources: BESIDE_LINE.sources, caveat: BESIDE_LINE.caveat, status: 'OBSERVED' };
+export const USAB = { line_key: BESIDE_LINE.line_key, line_text: BESIDE_LINE.line_text, sources: BESIDE_LINE.sources, caveat: BESIDE_LINE.caveat };
 /** Which sheet line takes which notes, by the ruling's own words for the line. */
 export const PAIRINGS = [
   { line: 'the "excess salt" line', match: (text) => text.includes('excess salt'), notes: [SODIUM, MINORS] },
@@ -116,7 +118,9 @@ export const PAIRINGS = [
   { line: '"No extreme weight cutting"', match: (text) => text === 'No extreme weight cutting', notes: [MINORS] },
   { line: 'the Day -1 "REST / WEIGH-IN" line', match: (text) => text.startsWith('DAY -1 REST / WEIGH-IN'), notes: [USAB] },
 ];
-/** Added to field_labels.beside_lines.sources; each note carries its own status (the minors line INFERRED, with its draft marker). */
+/** The beside_lines label says it is in part an AI draft; each note carries its own status where it has one. */
+export const NOTE_LABEL_DRAFT = 'in part: the youth_weight_making_information lines on DOC-154 sheets 3 and 4 are an AI draft, status INFERRED (OD-2026-11-29-002 PL2 J3 A)';
+/** Added to field_labels.beside_lines.sources. */
 export const NOTE_LABEL_SOURCES = [
   'Jason 2026-11-16 (OD-2026-11-16-004 ruling 2)',
   `${RULING} (PL2 O2 A, J3 A)`,
@@ -182,6 +186,7 @@ export function buildGroups(sourceText, expectedSha = SOURCE_SHA256) {
 export function buildNotes(groups, defaultsText) {
   const defaults = readCsv(defaultsText);
   const at = (name) => defaults.header.indexOf(name);
+  if (['default_key', 'scope', 'display_text'].some((name) => at(name) < 0)) throw new ExportError(`${DEFAULTS_FILE} lacks default_key, scope or display_text`);
   const hydration = defaults.rows.filter((cells) => cells[at('default_key')] === SODIUM.line_key && cells[at('scope')] === 'Y2');
   if (hydration.length !== 1 || !hydration[0][at('display_text')].includes(SODIUM.line_text)) {
     throw new ExportError(`the "Sodium matters" line is not word for word in the Y2 ${SODIUM.line_key} default of ${DEFAULTS_FILE}`);
@@ -203,7 +208,9 @@ export function withoutSheets(row) {
   details.groups = details.groups.filter((group) => !SECTIONS.includes(group.section));
   details.beside_lines = details.beside_lines.filter((line) => !SECTIONS.includes(line.group_section));
   labels.groups.sources = labels.groups.sources.filter((source) => !GROUP_LABEL_SOURCES.includes(source));
+  if (!labels.beside_lines || !Array.isArray(labels.beside_lines.sources)) throw new ExportError('the DOC-154 row has no field_labels.beside_lines sources');
   labels.beside_lines.sources = labels.beside_lines.sources.filter((source) => !NOTE_LABEL_SOURCES.includes(source));
+  if (labels.beside_lines.draft === NOTE_LABEL_DRAFT) delete labels.beside_lines.draft;
   return { ...row, details: sortedJson(details), field_labels: sortedJson(labels) };
 }
 
@@ -215,6 +222,7 @@ export function withSheets(row, groups, notes) {
   details.beside_lines = [...details.beside_lines, ...notes];
   labels.groups.sources = [...labels.groups.sources, ...GROUP_LABEL_SOURCES];
   labels.beside_lines.sources = [...labels.beside_lines.sources, ...NOTE_LABEL_SOURCES];
+  labels.beside_lines.draft = NOTE_LABEL_DRAFT;
   return { ...row, details: sortedJson(details), field_labels: sortedJson(labels) };
 }
 

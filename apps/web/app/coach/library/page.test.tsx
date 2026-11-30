@@ -241,7 +241,7 @@ describe('Library page', () => {
     expect(screen.queryByText('Shown beside this sheet')).toBeNull();
     expect(screen.queryByText('Shown beside the sheets')).toBeNull();
     // The AI-draft label shows with each minors line (J3 A).
-    expect(screen.getAllByText(/^AI draft, lane PL2, 2026-11-30 \(OD-2026-11-29-002 PL2 J3 A\): in PPBF's own words, not the ACSM text\./)).toHaveLength(6);
+    expect(screen.getAllByText(/^AI draft \(PL2 finding 2026-11-28, J3 A example; adopted by lane PL2, 2026-11-30; OD-2026-11-29-002 PL2 J3 A\): in PPBF's own words, not the ACSM text\./)).toHaveLength(6);
     // The sheet text is unchanged and the checklists stay glyphs: no input, no alert.
     const day5 = screen.getByText('DAY -5 Sharp technical session only (no hard conditioning). Hydrate normally.');
     expect(day5.closest('li')!.textContent).toBe('☐ DAY -5 Sharp technical session only (no hard conditioning). Hydrate normally.');

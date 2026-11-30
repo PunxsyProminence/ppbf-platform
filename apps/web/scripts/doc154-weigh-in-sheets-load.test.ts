@@ -207,26 +207,45 @@ describe('DOC-154 sheets 3 and 4 on the committed DOC-154 track', () => {
     // The USA Boxing line is lane YR's own, word for word; the Sodium line the Y2 hydration default's.
     const yrLine = (details.beside_lines as Json[])[0];
     for (const note of notes.filter((candidate) => candidate.line_key === USAB)) {
-      expect([note.line_text, note.caveat, note.sources]).toEqual([yrLine.line_text, yrLine.caveat, yrLine.sources]);
+      expect([note.line_text, note.caveat, note.sources, note.status]).toEqual([yrLine.line_text, yrLine.caveat, yrLine.sources, undefined]);
     }
     const defaults = fs.readFileSync(path.join(WEB, 'seed-data/pathway-catalog/seed_pathway_stage_defaults.csv'), 'utf8');
     for (const note of notes.filter((candidate) => candidate.line_key === SODIUM)) {
       expect(note.line_text.startsWith('Sodium matters.')).toBe(true);
       expect(defaults.includes(note.line_text)).toBe(true);
-      expect(note.status).toBe('OBSERVED');
+      expect(note.status).toBe('REPORTED');
     }
     // The minors line is the one AI-drafted text: labelled on the record and on screen (its caveat), INFERRED.
     const minors = notes.filter((candidate) => candidate.line_key === MINORS);
     expect(minors).toHaveLength(6);
     for (const note of minors) {
       expect(note.status).toBe('INFERRED');
-      expect(note.draft).toBe('AI draft, lane PL2, 2026-11-30 (OD-2026-11-29-002 PL2 J3 A)');
+      expect(note.draft).toBe('AI draft (PL2 finding 2026-11-28, J3 A example; adopted by lane PL2, 2026-11-30; OD-2026-11-29-002 PL2 J3 A)');
       expect(note.caveat.startsWith(note.draft)).toBe(true);
       expect(note.line_text).toContain('(all weight-category sports, partly boxing)');
     }
     expect(new Set(minors.map((note) => note.line_text)).size).toBe(1);
     const labels = JSON.parse(doc154.field_labels) as Json;
     expect(labels.beside_lines.sources).toEqual(expect.arrayContaining(['Jason 2026-11-16 (OD-2026-11-16-004 ruling 2)', 'OD-2026-11-29-002 (PL2 O2 A, J3 A)']));
+    // The field's own label says it is in part an AI draft, not only the notes.
+    expect(labels.beside_lines.draft).toContain('AI draft, status INFERRED (OD-2026-11-29-002 PL2 J3 A)');
+  });
+
+  it('test 3: a paired line found twice, or a Sodium line no longer word for word in the Y2 default, stops the load', () => {
+    const result = evaluate<{ twice: string; sodium: string }>(`
+      const fs = await import('node:fs');
+      const source = fs.readFileSync(${JSON.stringify(SOURCE)}, 'utf8');
+      const defaults = fs.readFileSync(${JSON.stringify(path.join(WEB, 'seed-data/pathway-catalog/seed_pathway_stage_defaults.csv'))}, 'utf8');
+      const stop = (fn) => { try { fn(); return 'no stop'; } catch (error) { return error.message; } };
+      const groups = m.buildGroups(source);
+      groups[0].blocks.push({ text: 'No extreme weight cutting', type: 'bullet' });
+      return {
+        twice: stop(() => m.buildNotes(groups, defaults)),
+        sodium: stop(() => m.buildNotes(m.buildGroups(source), defaults.split('Sodium matters. Boxers train hot').join('Sodium counts. Boxers train hot'))),
+      };
+    `);
+    expect(result.twice).toBe('DOC-154 sheet 3: "No extreme weight cutting" is found 2 times, not once');
+    expect(result.sodium).toContain('the "Sodium matters" line is not word for word in the Y2 hydration_monitoring_and_replacement default');
   });
 
   it('test 2: the load changes the DOC-154 line and no other, and the committed file is what it writes (--check)', () => {

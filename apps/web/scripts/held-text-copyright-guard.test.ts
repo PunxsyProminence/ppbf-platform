@@ -9,9 +9,12 @@ import path from 'node:path';
 //
 // The sentence itself is never in this repository, so it is held here as hashes only, as
 // lib/backbone-export-guards.mjs holds the DOC-136 ids: the sha256 (first 16 hex) of every run of 8 words of
-// the frozen sentence (data/spine/spine.json), worked out by App Overwatch on Jason's PC with RUNS_OF below.
-// Every committed text file is read the same way; a run of 8 words whose hash is held fails the test and names
-// the file. Hashes of 8-word runs cannot be read back into words.
+// the frozen sentence (data/spine/spine.json), worked out by App Overwatch on Jason's PC with the one-liner on
+// #2290 (the same steps as wordsOf and runsOf below). Every tracked file that is not binary is read the same way,
+// after its escapes are decoded (decodedText); a run of 8 words whose hash is held fails the test and names the
+// file. The list does not hold the sentence, though anyone who has the paper can check a run against it.
+// It checks the files as they are now, not git history. A short paraphrase shares no 8-word run with the
+// sentence, so a paraphrase's closeness is a reviewer's call, not this guard's.
 
 const REPO = path.resolve(__dirname, '../../..');
 
@@ -30,7 +33,23 @@ export function runsOf(text: string): string[] {
   return runs.map((run) => createHash('sha256').update(run).digest('hex').slice(0, 16));
 }
 
-const TEXT = /\.(csv|md|json|jsonl|ts|tsx|mjs|cjs|js|sql|txt|ya?ml|html|css|bicep|sh|ps1|py)$/i;
+/**
+ * File text as words would be read from it: JSON / JS string escapes (\\n, \\t, \\uXXXX) and the usual HTML
+ * entities decoded, soft hyphens and zero-width characters dropped, and other apostrophe marks made straight.
+ */
+export function decodedText(text: string): string {
+  return text
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\[nrt]/g, ' ')
+    .replace(/&(rsquo|lsquo|apos|#39|#x27);/gi, "'")
+    .replace(/&(nbsp|#160);/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, '')
+    .replace(/[\u02BC\u2032`]/g, "'");
+}
+
+/** Binary when its first 8 KB holds a NUL byte (as git decides). */
+const isBinary = (bytes: Buffer) => bytes.subarray(0, 8192).includes(0);
 
 describe('held outside text: the ACSM 2021 minors sentence', () => {
   it('is held as 8-word run hashes, from App Overwatch', () => {
@@ -38,19 +57,23 @@ describe('held outside text: the ACSM 2021 minors sentence', () => {
     for (const hash of ACSM_MINORS_RUNS) expect(hash).toMatch(/^[0-9a-f]{16}$/);
   });
 
-  it('reads words and runs the way the held hashes were made', () => {
+  it('reads words and runs the way the held hashes were made, and reads escaped file text as plain words', () => {
     expect(wordsOf('For Under-18s, don’t “cut”.')).toEqual(['for', 'under', '18s', "don't", 'cut']);
+    expect(wordsOf(decodedText('one\\ntwo don\\u2019t thr\u00ADee four&rsquo;s'))).toEqual(['one', 'two', "don't", 'three', "four's"]);
     expect(runsOf('one two three')).toEqual([createHash('sha256').update('one two three').digest('hex').slice(0, 16)]);
     expect(runsOf('a b c d e f g h i')).toHaveLength(2);
   });
 
-  it('is in no committed text file, the app\'s PPBF-worded minors line included', () => {
+  it('is in no tracked file that is not binary', () => {
     const held = new Set(ACSM_MINORS_RUNS);
-    const files = execFileSync('git', ['ls-files', '-z'], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter((file) => TEXT.test(file));
+    expect(held.size).toBeGreaterThan(0); // never a pass over an empty list
+    const files = execFileSync('git', ['ls-files', '-z'], { cwd: REPO, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
     expect(files.length).toBeGreaterThan(1000);
     const found = files.filter((file) => {
       const full = path.join(REPO, file);
-      return fs.existsSync(full) && runsOf(fs.readFileSync(full, 'utf8')).some((hash) => held.has(hash));
+      if (!fs.existsSync(full) || !fs.statSync(full).isFile()) return false;
+      const bytes = fs.readFileSync(full);
+      return !isBinary(bytes) && runsOf(decodedText(bytes.toString('utf8'))).some((hash) => held.has(hash));
     });
     expect(found).toEqual([]);
   }, 300_000);
