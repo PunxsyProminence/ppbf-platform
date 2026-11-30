@@ -380,6 +380,52 @@ describe('R8 rights apply (real database)', () => {
     expect(await rightsEvents()).toEqual([]);
   });
 
+  test('a copy written from another connection during the apply waits for its commit, so it takes the class written (Codex P2 on #2287)', async () => {
+    const dry = await run();
+    // Hold the apply open after its last write, so the copy is certainly sent while it runs.
+    await rawQuery(`create or replace function pg_temp_r8_hold() returns trigger language plpgsql as $f$
+      begin perform pg_sleep(1); return new; end $f$`);
+    await rawQuery(`create trigger r8_test_hold after update on pilot.shadow_library_sources
+      for each row when (new.source_id = 'src_copy_on_platform') execute function pg_temp_r8_hold()`);
+    const copier = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await copier.connect();
+    const order: string[] = [];
+    const pending: { copy?: Promise<unknown> } = {};
+    try {
+      const applied = await rights.runRightsApply({
+        target: TARGET, organizationId: PLATFORM, actorAccountId: OWNER_ACCOUNT, inputs: INPUTS(), allowMissing: true,
+        apply: true, confirm: rights.CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint,
+        log: (line) => {
+          // Inside the apply's transaction, once its plan is read: a copy of openId, made the way
+          // pilot-rescope-library-baseline.mjs makes one (its class read from the original, no lock taken).
+          if (pending.copy || !line.startsWith('plan_fingerprint:')) return;
+          pending.copy = copier.query(
+            `insert into pilot.shadow_library_sources (source_id, organization_id, title, source_type, authority_tier, metadata, rights_status)
+             select 'src_copy_racing', organization_id, title, source_type, authority_tier,
+                    jsonb_build_object('copied_from_source_id', source_id), rights_status
+               from pilot.shadow_library_sources where source_id = $1`,
+            [openId],
+          ).then(() => order.push('copy'));
+        },
+      }).then(() => order.push('apply'));
+      expect(applied).toBeTruthy();
+      await pending.copy;
+      // The copy waited for the apply's commit, and so read the class it wrote.
+      expect(order).toEqual(['apply', 'copy']);
+      expect(await rightsOf('src_copy_racing')).toBe('open_licence');
+      expect(await rightsOf(openId)).toBe('open_licence');
+    } finally {
+      await pending.copy?.catch(() => undefined);
+      await copier.end();
+      await rawQuery('drop trigger r8_test_hold on pilot.shadow_library_sources');
+      await rawQuery('drop function pg_temp_r8_hold()');
+      // Back to the shelf the next test starts from.
+      await rawQuery(`delete from pilot.shadow_library_sources where source_id = 'src_copy_racing'`);
+      await rawQuery(`update pilot.shadow_library_sources set rights_status = 'unknown' where source_id = any($1)`, [[openId, excerptId, archivedId, 'src_copy_on_platform']]);
+      await rawQuery(`delete from pilot.shadow_events where event_name = 'SHADOW_LIBRARY_SOURCE_RIGHTS_SET'`);
+    }
+  }, 60_000);
+
   test('an apply on the reviewed fingerprint sets exactly the planned rows, with one event each; a rerun reads complete', async () => {
     const dry = await run();
     const applied = await run({ apply: true, confirm: rights.CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });

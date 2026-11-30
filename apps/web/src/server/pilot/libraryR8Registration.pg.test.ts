@@ -241,7 +241,7 @@ describe('R8 source registration (real database)', () => {
     try {
       const dry = await run();
       expect(byKey(dry.result!.plan, paper.sourceKey)).toMatchObject({ status: 'conflict', conflict: expect.stringContaining('src_held_url') });
-      expect(byKey(dry.result!.plan, other.sourceKey)).toMatchObject({ status: 'conflict', conflict: 'this id is held with other fields' });
+      expect(byKey(dry.result!.plan, other.sourceKey)).toMatchObject({ status: 'conflict', conflict: expect.stringMatching(/^this id is held with other title, source_type, authority_tier, .*metadata\.registered_by/) });
       expect(reg.countRegistrationPlan(dry.result!.plan).conflict).toBe(2);
     } finally {
       await rawQuery('delete from pilot.shadow_library_sources where source_id = any($1)', [['src_held_url', other.sourceId]]);
@@ -336,7 +336,32 @@ describe('R8 source registration (real database)', () => {
     const acsm = entry('EXT-ACSM-2021');
     await rawQuery(`update pilot.shadow_library_sources set authority_tier = 2 where source_id = $1`, [acsm.sourceId]);
     const dry = await run();
-    expect(byKey(dry.result!.plan, acsm.sourceKey)).toMatchObject({ status: 'conflict' });
+    expect(byKey(dry.result!.plan, acsm.sourceKey)).toMatchObject({ status: 'conflict', conflict: 'this id is held with other authority_tier' });
     expect(dry.result!.plan.blocked).toBe(true);
+  });
+
+  test('a registered source archived, or with an identifier it wrote removed or changed, is a conflict, not complete; review-state fields are not compared (Codex P2 on #2294)', async () => {
+    const papers = list.filter((candidate) => candidate.metadata.doi && candidate.metadata.pmid && candidate.metadata.tier_basis);
+    const [archived, noPmid, otherIdentifier, reviewed] = papers;
+    await rawQuery(`update pilot.shadow_library_sources set status = 'archived' where source_id = $1`, [archived.sourceId]);
+    await rawQuery(`update pilot.shadow_library_sources set metadata = metadata - 'pmid' where source_id = $1`, [noPmid.sourceId]);
+    await rawQuery(`update pilot.shadow_library_sources set metadata = metadata || '{"identifier": "10.0000/other"}'::jsonb where source_id = $1`, [otherIdentifier.sourceId]);
+    // A reviewer's call and a note of their own: review state, which the registration leaves alone.
+    await rawQuery(`update pilot.shadow_library_sources set approval_state = 'approved', verification_state = 'verified',
+      approved_by_account_id = $2, approved_at = now(), verified_by_account_id = $2, verified_at = now(),
+      metadata = metadata || '{"reviewer_note": "checked"}'::jsonb where source_id = $1`, [reviewed.sourceId, OWNER_ACCOUNT]);
+    const dry = await run();
+    expect(byKey(dry.result!.plan, archived.sourceKey)).toMatchObject({ status: 'conflict', conflict: 'this id is held with other status' });
+    expect(byKey(dry.result!.plan, noPmid.sourceKey)).toMatchObject({ status: 'conflict', conflict: 'this id is held with other metadata.pmid' });
+    expect(byKey(dry.result!.plan, otherIdentifier.sourceKey)).toMatchObject({ status: 'conflict', conflict: 'this id is held with other metadata.identifier' });
+    expect(byKey(dry.result!.plan, reviewed.sourceKey)).toMatchObject({ status: 'complete', conflict: null });
+    // ACSM (changed in the test above) and these three.
+    expect(reg.countRegistrationPlan(dry.result!.plan)).toMatchObject({ complete: 81, conflict: 4 });
+    // The log names fields only, never a value.
+    expect(dry.log).not.toContain('10.0000/other');
+    const refused = await run({ apply: true, confirm: reg.REGISTER_CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });
+    expect(refused.error?.message).toMatch(/^PLAN_BLOCKED/);
+    const [still] = await rawQuery<{ status: string }>('select status from pilot.shadow_library_sources where source_id = $1', [archived.sourceId]);
+    expect(still.status).toBe('archived');
   });
 });

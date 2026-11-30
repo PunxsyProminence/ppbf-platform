@@ -25,10 +25,11 @@
  * rows (`allowMissing`: staging, which may lack rows production holds).
  *
  * HOW. A dry run prints the plan and its fingerprint. An apply needs the
- * phrase and that fingerprint; in one transaction it locks every planned row,
- * re-plans, refuses on any difference before its first write, writes, emits
- * the screen's own SHADOW_LIBRARY_SOURCE_RIGHTS_SET event per change, re-plans
- * again and rolls back unless every row now reads complete.
+ * phrase and that fingerprint; in one transaction it locks the sources table
+ * against other writers, locks every planned row, re-plans, refuses on any
+ * difference before its first write, writes, emits the screen's own
+ * SHADOW_LIBRARY_SOURCE_RIGHTS_SET event per change, re-plans again and rolls
+ * back unless every row now reads complete.
  *
  * WHICH SHELF. The caller names the organization (the script passes the
  * platform shelf, `__platform__`; scripts sit outside the in-app sweep of
@@ -368,6 +369,15 @@ export async function runRightsApply(options: RightsApplyOptions): Promise<Right
 
   const outcome = await withTransaction(async (client) => {
     await client.query(`set local lock_timeout = '10s'`);
+    // No other transaction writes a Library source until this one commits
+    // (Codex P2 on #2287). Row locks cannot stop a platform copy appearing, or a
+    // row's copied_from_source_id changing, after the final check's snapshot,
+    // and the copy writers (import-shadow-research.mjs,
+    // pilot-rescope-library-baseline.mjs) take no lock on the original. SHARE ROW
+    // EXCLUSIVE lets reads through and makes every insert, update and delete
+    // wait for this commit, so a copy written meanwhile reads the class written
+    // here. Held for the apply's seconds only; lock_timeout bounds the wait for it.
+    await client.query('lock table pilot.shadow_library_sources in share row exclusive mode');
     const actor = await resolvePlatformReviewer(client, organizationId, actorAccountId);
     const plan = await buildRightsPlan(client, { target: options.target, organizationId, actorAccountId, list, allowMissing, lock: true });
     options.log(`actor_role: ${actor.role}`);

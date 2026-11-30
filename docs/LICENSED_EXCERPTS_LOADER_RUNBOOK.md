@@ -123,7 +123,8 @@ section 4).
    Copy the `plan_fingerprint`.
 3. Run again with `mode` apply, `confirm_apply` set to `APPLY LIBRARY RIGHTS` and
    `expected_fingerprint` set to the fingerprint you copied. The apply re-plans under lock and
-   refuses before any write if anything changed. A dry run afterwards should read
+   refuses before any write if anything changed. While it runs (seconds), any other write to a
+   Library source waits for it, so a copy made meanwhile takes the class it wrote. A dry run afterwards should read
    `set_open_licence: 0` and `set_licensed_excerpt_only: 0`, with every changed source counted
    under `complete`.
 4. Production: the same three steps. Every production run waits for the approval click, and the apply needs
@@ -179,7 +180,8 @@ DOI and PMID (where it has them) and its Backbone key in metadata.
 
    Each row prints the fixed id, the Backbone key, its status, type, tier and class. Titles go to the
    database, not the log.
-   - A **`conflict`** is a source whose fixed id is already held with other fields, or whose DOI,
+   - A **`conflict`** is a source whose fixed id is already held with other fields (the row names
+     them: archived, or an identifier changed or removed, counts; review state does not), or whose DOI,
      PMID or URL another source on the shelf already carries (the screen's own duplicate check).
      It blocks the run. Stop and post the ids to App Overwatch: a source already on the shelf
      means the crosswalk should point at it instead.
