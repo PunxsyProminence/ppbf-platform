@@ -576,7 +576,13 @@ describe('the committed youth + recreational rows', () => {
     // Lane HW (OD-2026-11-19-005; Overwatch R1): the Personal and Home Training track names the six PPBF
     // home sessions in days 1-6 in place of the held six, so its details, sources and field_labels differ
     // from the frozen Backbone, and the guard refuses to write the frozen row back over them.
-    expect(named.filter(([file]) => file !== TEMPLATES && file !== ITEMS)).toEqual([[TRACKS, HW_TRACK, HW_TRACK_COLUMNS.join(', ')]]);
+    // Lane PL2 (OD-2026-11-29-002 PL2 J1 A, O1 A): DOC-154 sheets 3 and 4 are on the DOC-154 track's details and
+    // their sources on its field_labels (scripts/doc154-weigh-in-sheets-load.mjs), so the guard names that row too,
+    // after lane HW's in the committed file's order. UNVERIFIED where written (no frozen folder).
+    expect(named.filter(([file]) => file !== TEMPLATES && file !== ITEMS)).toEqual([
+      [TRACKS, HW_TRACK, HW_TRACK_COLUMNS.join(', ')],
+      [TRACKS, 'trk_98f1b755dce913', 'details, field_labels'],
+    ]);
     // Lane W4-8 (OD-2026-11-19-030, OW26-05 B; OD-2026-11-20-001, OW27-09 B; plan and GO on #2162): each typed step in
     // LANE_W48_STEPS now links the drill the lane wrote for its line, and its template's 'items' label gains the
     // lane's 'drill_id' part. The frozen Backbone keeps the typed lines, so the guard names exactly those

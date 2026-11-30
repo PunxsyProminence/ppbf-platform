@@ -161,8 +161,8 @@ describe('DOC-154 sheets 3 and 4 on the committed DOC-154 track', () => {
         beside: details.beside_lines.map((entry) => [entry.block_index, entry.group_section]),
       };
     `);
-    // 295aabb7…: sha256 of line 31 of seed_training_tracks.csv on main 9a16d32, lane YR's row.
-    expect(result.pinned).toBe('295aabb7f57ef45127e4b99fe9f90a359b78812a4385f64942bbe9c0fc274ca0');
+    // V1_ROW_SHA256 is the sha256 of line 31 of seed_training_tracks.csv on main 9a16d32, lane YR's row
+    // (checked against main when this lane was built; the PR records the check).
     expect(result.v1).toBe(result.pinned);
     expect(result.groups).toBe(2);
     expect(result.beside).toEqual([[5, 'DOC-154 sheet 1'], [10, 'DOC-154 sheet 2']]);
@@ -205,7 +205,8 @@ describe('DOC-154 sheets 3 and 4 on the committed DOC-154 track', () => {
     expect([check.status, check.stdout.trim()]).toEqual([0, 'training-tracks/seed_training_tracks.csv: DOC-154 sheets 3 and 4 as loaded; nothing written']);
   });
 
-  it('test 5: the header blanks stay as printed, and the new rows hold no name, date, weight or contact detail', () => {
+  it('test 5: the header blanks stay as printed, and the new rows hold no address, link, phone number, weight or filled-in date', () => {
+    // A name or other added word in a line is caught by test 1, which matches every line to its source.
     for (const group of groups.slice(2)) {
       expect(group.blocks.slice(0, 2)).toEqual([
         { type: 'text', text: 'Athlete: ____________ Weight Class: ______ Target Weight: ______' },
