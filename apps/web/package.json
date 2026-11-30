@@ -206,6 +206,7 @@
     "test:migrations:move-policy-shelf": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/movePolicyShelf.pg.test.ts --testTimeout=600000",
     "test:migrations:licensed-excerpts": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/licensedExcerptLoader.pg.test.ts --testTimeout=600000",
     "test:migrations:library-rights-apply": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/libraryRightsApply.pg.test.ts --testTimeout=600000",
+    "test:migrations:library-r8-registration": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/libraryR8Registration.pg.test.ts --testTimeout=600000",
     "test:migrations:repair-research-baseline": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/repairResearchBaseline.pg.test.ts --testTimeout=600000",
     "test:migrations:cleanup-intake-research-requirements": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/cleanupIntakeResearchRequirements.pg.test.ts --testTimeout=600000",
     "test:migrations:cleanup-audit-test-records": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/cleanupAuditTestRecords.pg.test.ts --testTimeout=600000",

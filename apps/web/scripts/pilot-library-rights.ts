@@ -1,7 +1,8 @@
 import path from 'node:path';
 
 import { closePool } from '../src/server/pilot/db';
-import { FEDERAL_WORKS_FILE, RIGHTS_LIST_FILE, runRightsApply } from '../src/server/pilot/libraryRightsApply';
+import { REGISTER_LIST_FILE, runRegistration } from '../src/server/pilot/libraryR8Registration';
+import { FEDERAL_WORKS_FILE, RIGHTS_LIST_FILE, RightsApplyRefusal, runRightsApply } from '../src/server/pilot/libraryRightsApply';
 import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mjs';
 
 // R8 rights apply (OD-2026-11-29-002 Q4; OD-2026-11-29-004; plan
@@ -9,9 +10,12 @@ import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mj
 // src/server/pilot/libraryRightsApply.ts, where the tests reach it; this is the
 // thin shell. Always the platform shelf (__platform__).
 //
+//   PPBF_RIGHTS_OPERATION              'rights' (the default) or 'register' (R8-2:
+//                                      the 86 sources, libraryR8Registration.ts)
 //   PPBF_RIGHTS_ACTOR_ID               the platform owner's exact account_id
 //   PPBF_RIGHTS_APPLY                  'true' to write; anything else is a dry run
-//   PPBF_RIGHTS_CONFIRM                apply only: APPLY LIBRARY RIGHTS
+//   PPBF_RIGHTS_CONFIRM                apply only: APPLY LIBRARY RIGHTS (rights) or
+//                                      REGISTER LIBRARY SOURCES (register)
 //   PPBF_RIGHTS_EXPECT_FINGERPRINT     apply only: the dry run's plan_fingerprint
 //   PPBF_RIGHTS_ALLOW_MISSING          'true' lets listed ids the shelf lacks pass
 //                                      (staging); otherwise a missing row blocks
@@ -34,20 +38,31 @@ async function main(): Promise<void> {
   console.log(`target_hostname: ${target.hostname}`);
   console.log(`target_database: ${target.database}`);
 
-  await runRightsApply({
+  const operation = process.env.PPBF_RIGHTS_OPERATION?.trim() || 'rights';
+  const common = {
     target: `${target.hostname}/${target.database}`,
     organizationId: PLATFORM_SHELF,
     actorAccountId: process.env.PPBF_RIGHTS_ACTOR_ID ?? '',
-    inputs: {
-      rightsListFile: path.join(REPO_ROOT, RIGHTS_LIST_FILE),
-      federalWorksFile: path.join(REPO_ROOT, FEDERAL_WORKS_FILE),
-    },
-    allowMissing: process.env.PPBF_RIGHTS_ALLOW_MISSING === 'true',
     apply: process.env.PPBF_RIGHTS_APPLY === 'true',
     confirm: process.env.PPBF_RIGHTS_CONFIRM,
     expectedFingerprint: process.env.PPBF_RIGHTS_EXPECT_FINGERPRINT?.trim(),
-    log: (line) => console.log(line),
-  });
+    log: (line: string) => console.log(line),
+  };
+  console.log(`operation: ${operation}`);
+  if (operation === 'rights') {
+    await runRightsApply({
+      ...common,
+      inputs: {
+        rightsListFile: path.join(REPO_ROOT, RIGHTS_LIST_FILE),
+        federalWorksFile: path.join(REPO_ROOT, FEDERAL_WORKS_FILE),
+      },
+      allowMissing: process.env.PPBF_RIGHTS_ALLOW_MISSING === 'true',
+    });
+  } else if (operation === 'register') {
+    await runRegistration({ ...common, registerListFile: path.join(REPO_ROOT, REGISTER_LIST_FILE) });
+  } else {
+    throw new RightsApplyRefusal('UNKNOWN_OPERATION', 'PPBF_RIGHTS_OPERATION must be rights or register');
+  }
 }
 
 main()

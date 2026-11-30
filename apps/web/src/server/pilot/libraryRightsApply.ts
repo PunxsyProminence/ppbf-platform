@@ -303,7 +303,24 @@ export interface RightsApplyOptions {
 
 export interface RightsApplyResult { plan: RightsPlan; written: number }
 
-async function resolveReviewer(client: PoolClient, organizationId: string, accountId: string): Promise<ImportActor> {
+/**
+ * A dry run's reads, in one READ ONLY transaction that is always rolled back,
+ * so Postgres itself refuses any write a dry run could attempt. Also used by
+ * libraryR8Registration.ts.
+ */
+export async function withReadOnly<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  return withPoolClient(async (client) => {
+    await client.query('begin read only');
+    try {
+      return await fn(client);
+    } finally {
+      await client.query('rollback');
+    }
+  });
+}
+
+/** The platform owner, holding a reviewer role, on the shelf named; anything else refuses. Also used by libraryR8Registration.ts. */
+export async function resolvePlatformReviewer(client: PoolClient, organizationId: string, accountId: string): Promise<ImportActor> {
   const actor = await assertImportActor(client, organizationId, accountId);
   if (!actor.isPlatformOwner) {
     throw new RightsApplyRefusal('NOT_PLATFORM_SHELF', `the rights apply runs on the platform shelf only, by the platform owner; '${organizationId}' is a gym's shelf`);
@@ -333,8 +350,8 @@ export async function runRightsApply(options: RightsApplyOptions): Promise<Right
   const { allowMissing } = options;
 
   if (!options.apply) {
-    const plan = await withPoolClient(async (client) => {
-      const actor = await resolveReviewer(client, organizationId, actorAccountId);
+    const plan = await withReadOnly(async (client) => {
+      const actor = await resolvePlatformReviewer(client, organizationId, actorAccountId);
       options.log(`actor_role: ${actor.role}`);
       return buildRightsPlan(client, { target: options.target, organizationId, actorAccountId, list, allowMissing });
     });
@@ -346,7 +363,7 @@ export async function runRightsApply(options: RightsApplyOptions): Promise<Right
 
   const outcome = await withTransaction(async (client) => {
     await client.query(`set local lock_timeout = '10s'`);
-    const actor = await resolveReviewer(client, organizationId, actorAccountId);
+    const actor = await resolvePlatformReviewer(client, organizationId, actorAccountId);
     const plan = await buildRightsPlan(client, { target: options.target, organizationId, actorAccountId, list, allowMissing, lock: true });
     options.log(`actor_role: ${actor.role}`);
     for (const line of describeRightsPlan(plan)) options.log(line);
