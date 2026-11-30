@@ -73,7 +73,57 @@ file. The next dry run therefore shows the file as `conflict` and blocks the run
 never loaded as a quiet second copy. To load the changed version, retract the old document on
 the screen, then upload the changed file under a new name, for example `chapter-4-v2.json`.
 
-## One-time setup (Jason runs these; nothing here has been run)
+## Before the first load: the rights apply run (lane R8)
+
+Each source's rights decide what the loader may write to it and what SHADOW may show from it.
+So the R8P classes go onto the platform shelf first, then the 86 missing sources are registered,
+and only then are the excerpts loaded (plan `docs/current/R8_LICENSED_EXCERPTS_PLAN.md`,
+section 4).
+
+| | |
+|---|---|
+| Rulings | OD-2026-11-29-002 Q2-Q4 (NC → `licensed_excerpt_only`; federal works one at a time; CC BY on the version of record → `open_licence`; each copy takes its original's class; dry run first; the production apply on Jason's go); OD-2026-11-29-004 (Q-R8P-1 A, Q-R8P-2 A, Q-R8P-3 A) |
+| Workflow | `.github/workflows/apply-library-rights.yml` (dispatch only; GitHub's runner with the database preflight) |
+| Script | `apps/web/scripts/pilot-library-rights.ts` → `apps/web/src/server/pilot/libraryRightsApply.ts` |
+| Inputs | R8P table 1 and table 2 in `docs/research/claude-science/`, pinned by hash; the script refuses a changed file |
+| Writes | Only `unknown` → `open_licence` or `licensed_excerpt_only`, on `__platform__`, in one transaction, with the screen's `SHADOW_LIBRARY_SOURCE_RIGHTS_SET` event for each change |
+
+1. Actions → **apply-library-rights** → Run workflow:
+   - `target` staging, with `confirm_target` retyped;
+   - `actor_account_id` set to the platform owner's exact account_id;
+   - `mode` dry-run.
+2. Read the plan in the log and the result line in the run summary. The counts to expect when
+   the shelf holds every listed source, still `unknown` (r8p-verification section 3d):
+
+   | Count | Expected |
+   |---|---:|
+   | `listed` | 980 |
+   | `set_open_licence` | 242 |
+   | `set_licensed_excerpt_only` | 75 |
+   | `stays_unknown` | 663 |
+   | `conflict` | 0 |
+   | `missing` | 0 on production |
+
+   Each row the run would change is listed by id, as `set unknown -> <class> (<basis>)`.
+   - A **`conflict`** is a source someone already marked with another value. It blocks the run
+     and is never overwritten (Q-R8-3 A on #2285). Resolve it on /research, then dry-run again.
+   - A **`missing`** source is listed but not on the shelf. On staging it is listed and counted
+     only; on production it blocks.
+   - **`copies_on_platform`** take their original's class. **`copies_elsewhere_counted_only`**
+     are copies in a gym's shelf, never changed.
+
+   Copy the `plan_fingerprint`.
+3. Run again with `mode` apply, `confirm_apply` set to `APPLY LIBRARY RIGHTS` and
+   `expected_fingerprint` set to the fingerprint you copied. The apply re-plans under lock and
+   refuses before any write if anything changed. A dry run afterwards should read
+   `set_open_licence: 0` and `set_licensed_excerpt_only: 0`, with every changed source counted
+   under `complete`.
+4. Production: the same three steps. Both runs wait for the approval click, and the apply needs
+   **Jason's go** once the production dry run has been read. If the database preflight times out
+   on a runner the firewall does not admit, dispatch the run again.
+5. Optional before and after: `pilot-check-library-rights.mjs` counts sources by rights value per shelf.
+
+## One-time setup (Jason ran these on 2026-11-29, OD-2026-11-29-002)
 
 OBSERVED 2026-10-05 (read-only `az` queries):
 

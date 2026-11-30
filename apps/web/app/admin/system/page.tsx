@@ -65,6 +65,7 @@ interface SystemJob {
 
 // One row per workflow file, in folder order. `purpose` is one line read from the file.
 const SYSTEM_JOBS: readonly SystemJob[] = [
+  { file: 'apply-library-rights.yml', name: 'apply-library-rights', purpose: "Applies the R8P rights classes to the platform shelf's Library sources, dry run first.", runsOn: ['manual'] },
   { file: 'apply-migrations.yml', name: 'apply-migrations', purpose: 'Applies database migrations.', runsOn: ['manual'] },
   { file: 'approve-library-baseline.yml', name: 'approve-library-baseline', purpose: "Clears the SHADOW evidence review gate for one organization's library.", runsOn: ['manual'] },
   { file: 'azure-static-web-apps-purple-bush-04c73e010.yml', name: 'legacy-static-web-apps-manual', purpose: 'Legacy Azure Static Web Apps deployment.', runsOn: ['manual'] },

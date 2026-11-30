@@ -1,0 +1,266 @@
+name: apply-library-rights
+
+# Applies the R8P rights classes to the platform shelf's Library sources
+# (lane R8, plan docs/current/R8_LICENSED_EXCERPTS_PLAN.md). The classes are
+# R8P table 1 with App Overwatch's three rulings, cross-checked against table 2,
+# both pinned by hash in apps/web/src/server/pilot/libraryRightsApply.ts
+# (OD-2026-11-29-002 Q4; OD-2026-11-29-004). Only `unknown` -> `open_licence`
+# or `licensed_excerpt_only` is ever written; a source someone already marked
+# otherwise is a conflict that blocks (Q-R8-3 A on #2285).
+#
+# mode dry-run (the default) only reports. mode apply acts only on the plan
+# that was reviewed: it needs confirm_apply set to the phrase and
+# expected_fingerprint set to the plan_fingerprint of a dry run of the same
+# target; the script locks the planned rows, re-plans and refuses on any
+# difference before its first write, all in one transaction. The production
+# apply needs Jason's word (OD-2026-11-29-002 Q4); a production dispatch, dry
+# run or apply, runs in the production environment, which holds it for that
+# environment's approval.
+#
+# A listed source the shelf does not hold blocks the plan on production; on
+# staging it is listed and counted only (staging may lack rows production
+# holds). The script reads that from PPBF_RIGHTS_ALLOW_MISSING, set below from
+# the target, and binds it into the fingerprint.
+#
+# The repository is public, so this log is too. The script prints source ids,
+# classes, statuses and counts, never a title; a database error prints its
+# name, code and constraint only.
+#
+# WHERE IT RUNS: GitHub's runner, with the db-preflight check, as
+# load-licensed-excerpts.yml (Q-R8-1 B on #2285). A production run that hits
+# PROBE_TIMEOUT on a runner the database firewall does not admit is re-run.
+# Dispatch-only for the reason in scripts/lib/postgres-write-target.mjs.
+#
+# Run order and how to read the plan: docs/LICENSED_EXCERPTS_LOADER_RUNBOOK.md,
+# "Rights apply run".
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Database environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      confirm_target:
+        description: Retype the target exactly
+        required: true
+        type: string
+      actor_account_id:
+        description: The platform owner's exact account_id (case-sensitive)
+        required: true
+        type: string
+      mode:
+        description: Report the plan (dry run), or act on the reviewed plan
+        required: true
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - apply
+      confirm_apply:
+        description: For apply mode, type APPLY LIBRARY RIGHTS exactly
+        required: false
+        type: string
+      expected_fingerprint:
+        description: For apply mode, the plan_fingerprint (sha256:...) printed by the dry run you reviewed
+        required: false
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: apply-library-rights-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    environment: ${{ inputs.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # RESOURCE_GROUP is resolved per target by the step below, never set
+      # here (workflowResourceGroupContract.test.ts).
+      CONTAINER_APP_NAME: ${{ inputs.target == 'production' && 'app-ppbf-production' || 'app-ppbf-staging' }}
+    steps:
+      # Free text reaches the shell through the environment, never by
+      # interpolation: `${{ ... }}` in a `run:` block is substituted before
+      # bash parses the line, so a value with a quote and a semicolon becomes
+      # commands.
+      - name: Confirm Explicit Target
+        id: guard
+        env:
+          TARGET: ${{ inputs.target }}
+          CONFIRM_TARGET: ${{ inputs.confirm_target }}
+          ACTOR: ${{ inputs.actor_account_id }}
+          MODE: ${{ inputs.mode }}
+          CONFIRM_APPLY: ${{ inputs.confirm_apply }}
+          EXPECTED_FINGERPRINT: ${{ inputs.expected_fingerprint }}
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" != "$CONFIRM_TARGET" ]; then
+            echo "::error::confirm_target does not match target."
+            exit 1
+          fi
+          if [ -z "$ACTOR" ] || [[ "$ACTOR" == -* ]]; then
+            echo "::error::actor_account_id must be the platform owner's account_id."
+            exit 1
+          fi
+          # A line break would let the rest of a value start a line of the
+          # public log, where GitHub reads it as a workflow command.
+          if [[ "$ACTOR$CONFIRM_APPLY$EXPECTED_FINGERPRINT" =~ [[:cntrl:]] ]]; then
+            echo "::error::actor_account_id, confirm_apply and expected_fingerprint must be one line, with no control characters."
+            exit 1
+          fi
+          if [ "$MODE" = "dry-run" ]; then
+            if [ -n "$CONFIRM_APPLY$EXPECTED_FINGERPRINT" ]; then
+              echo "::error::confirm_apply and expected_fingerprint are for apply mode only."
+              exit 1
+            fi
+          elif [ "$MODE" = "apply" ]; then
+            if [ "$CONFIRM_APPLY" != "APPLY LIBRARY RIGHTS" ]; then
+              echo "::error::apply mode needs confirm_apply set to APPLY LIBRARY RIGHTS exactly."
+              exit 1
+            fi
+            if [[ ! "$EXPECTED_FINGERPRINT" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::apply mode needs expected_fingerprint set to the plan_fingerprint printed by the dry run you reviewed."
+              exit 1
+            fi
+          else
+            echo "::error::mode must be dry-run or apply."
+            exit 1
+          fi
+
+      # A wrong-resource-group lookup that happens to resolve is worse than one
+      # that refuses, so an unset secret stops the run here, before the Azure
+      # login and long before anything touches a database.
+      - name: Resolve Target Resource Group
+        env:
+          TARGET: ${{ inputs.target }}
+          PRODUCTION_RESOURCE_GROUP: ${{ secrets.AZURE_PRODUCTION_RESOURCE_GROUP }}
+        run: |
+          if [ "$TARGET" = "production" ]; then
+            if [ -z "$PRODUCTION_RESOURCE_GROUP" ]; then
+              echo "::error::secrets.AZURE_PRODUCTION_RESOURCE_GROUP is empty or unset. Refusing to fall back to the staging resource group for a production operation."
+              exit 1
+            fi
+            echo "RESOURCE_GROUP=$PRODUCTION_RESOURCE_GROUP" >> "$GITHUB_ENV"
+          else
+            echo "RESOURCE_GROUP=rg-ppbf-enterprise-staging" >> "$GITHUB_ENV"
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Locked Dependencies
+        run: npm ci
+
+      - name: Authenticate via Azure OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve Declared Database Target
+        env:
+          OVERRIDE_HOST: ${{ vars.PPBF_EXPECTED_POSTGRES_HOSTNAME }}
+          OVERRIDE_DB: ${{ vars.PPBF_EXPECTED_POSTGRES_DATABASE }}
+        run: |
+          set -euo pipefail
+          CONN="$(az containerapp secret show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secret-name azure-postgres-connection-string \
+            --query value -o tsv)"
+          test -n "$CONN"
+          echo "::add-mask::$CONN"
+          echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"
+
+          DERIVED="$(CONN="$CONN" node -e '
+            const u = new URL(process.env.CONN);
+            const host = u.hostname.toLowerCase();
+            const db = decodeURIComponent(u.pathname.replace(/^\/+/, ""));
+            if (!host || !db) process.exit(2);
+            process.stdout.write(host + "\n" + db);
+          ')"
+          HOST="$(printf '%s' "$DERIVED" | sed -n 1p)"
+          DB="$(printf '%s' "$DERIVED" | sed -n 2p)"
+          echo "PPBF_EXPECTED_POSTGRES_HOSTNAME=${OVERRIDE_HOST:-$HOST}" >> "$GITHUB_ENV"
+          echo "PPBF_EXPECTED_POSTGRES_DATABASE=${OVERRIDE_DB:-$DB}" >> "$GITHUB_ENV"
+
+      - name: Check The Database Is Reachable From This Runner
+        uses: ./.github/actions/db-preflight
+
+      # A dry run opens no writable transaction. An apply happens only when
+      # PPBF_RIGHTS_APPLY is exactly 'true' (mode apply), with the phrase and
+      # the reviewed fingerprint; the script checks each again itself.
+      # PPBF_RIGHTS_ALLOW_MISSING is 'true' for staging only. Free text reaches
+      # the script through the environment only.
+      - name: Run The Rights Apply
+        working-directory: apps/web
+        env:
+          PPBF_RIGHTS_ACTOR_ID: ${{ inputs.actor_account_id }}
+          PPBF_RIGHTS_APPLY: ${{ inputs.mode == 'apply' }}
+          PPBF_RIGHTS_CONFIRM: ${{ inputs.confirm_apply }}
+          PPBF_RIGHTS_EXPECT_FINGERPRINT: ${{ inputs.expected_fingerprint }}
+          PPBF_RIGHTS_ALLOW_MISSING: ${{ inputs.target == 'staging' }}
+        # `shell: bash` for pipefail; GitHub's default `bash -e {0}` lacks it
+        # and `tee` would discard a refused run's exit code.
+        shell: bash
+        run: |
+          npm run pilot:library-rights 2>&1 | tee -a "$RUNNER_TEMP/tool-output.txt"
+
+      # The summary carries the run's settings and the tool's one-line result
+      # (fingerprint and counts, or what an apply wrote), never the plan: the
+      # plan is in the log above. It runs only once the guard has passed.
+      - name: Record The Report
+        if: always() && steps.guard.outcome == 'success'
+        env:
+          TARGET: ${{ inputs.target }}
+          MODE: ${{ inputs.mode }}
+          EXPECTED_FINGERPRINT: ${{ inputs.expected_fingerprint }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          RESULT="$(grep -m1 -E '"event":"library_rights.(dry-run|applied)"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
+          REFUSED="$(grep -m1 -E '"event":"library_rights.refused"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
+          {
+            echo "### Library rights apply ($MODE)"
+            echo ''
+            echo "- target: \`$TARGET\`"
+            echo "- expected fingerprint: \`${EXPECTED_FINGERPRINT:-none}\`"
+            echo "- result: \`$JOB_STATUS\`"
+            echo ''
+            if [ -n "$RESULT" ]; then
+              echo 'The tool'"'"'s result line (fingerprint and counts; for an apply, what it wrote):'
+              echo ''
+              echo '```json'
+              printf '%s\n' "$RESULT"
+              echo '```'
+            elif [ -n "$REFUSED" ]; then
+              echo 'The tool refused or failed:'
+              echo ''
+              echo '```json'
+              printf '%s\n' "$REFUSED"
+              echo '```'
+            else
+              echo 'No result line was captured; read the job log.'
+            fi
+            echo ''
+            if [ "$MODE" = "apply" ]; then
+              echo 'Apply mode: the applied or refused line above says what was written, if anything.'
+            else
+              echo 'Dry run: nothing was written. The full plan (each source that would be set, any conflict or'
+              echo 'missing source) is in the job log, as ids, classes and counts.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

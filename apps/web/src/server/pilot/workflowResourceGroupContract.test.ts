@@ -43,6 +43,7 @@ const WORKFLOW_DIR = path.resolve(__dirname, '../../../../../.github/workflows')
 
 /** Converted to the fail-closed model; held to the full contract below. */
 const COVERED = [
+  'apply-library-rights.yml',
   'apply-migrations.yml',
   'approve-library-baseline.yml',
   'backup.yml',

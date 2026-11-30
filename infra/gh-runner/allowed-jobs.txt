@@ -4,6 +4,7 @@
 # Every entry must be a job that reaches Postgres and runs only on
 # workflow_dispatch or schedule (ghRunnerImage.test.ts checks both ways).
 apply-migrations.yml:apply
+apply-library-rights.yml:apply
 approve-library-baseline.yml:approve
 backup.yml:dump
 check-database.yml:check
