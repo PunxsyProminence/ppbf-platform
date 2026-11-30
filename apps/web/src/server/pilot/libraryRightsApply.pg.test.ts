@@ -261,6 +261,17 @@ describe('R8 rights apply (real database)', () => {
     expect(await rightsOf('src_copy_in_gym')).toBe('unknown');
   });
 
+  test('a dry run reads inside a READ ONLY transaction: Postgres refuses a write there (25006)', async () => {
+    const attempt = rights.withReadOnly((client) => client.query(
+      `insert into pilot.shadow_library_sources (source_id, organization_id, title, source_type, authority_tier) values ('src_ro_probe', $1, 't', 'peer_reviewed', 3)`,
+      [PLATFORM],
+    ));
+    await expect(attempt).rejects.toMatchObject({ code: '25006' });
+    expect(await rawQuery(`select 1 from pilot.shadow_library_sources where source_id = 'src_ro_probe'`)).toEqual([]);
+    // The pooled connection is usable afterwards.
+    await expect(rights.withReadOnly((client) => client.query('select 1'))).resolves.toBeTruthy();
+  });
+
   test('a dry run plans every listed id, writes nothing, and prints ids but no title', async () => {
     const { result, error, log } = await run();
     expect(error).toBeNull();
