@@ -333,10 +333,23 @@ async function turnOffCoachMembership(client: Client) {
   );
 }
 
+/** Waits until some connection to this database is blocked on a row lock (the click, past its pre-check). */
+async function untilBlockedOnLock(client: Client): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const waiting = await client.query(
+      `select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()`,
+    );
+    if (waiting.rowCount) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error('test bug: the click never waited on the plan lock');
+}
+
 /**
- * Starts `click` while `holder` keeps a plan block locked, checks the click is
- * waiting on that lock (it has already passed the membership pre-check), turns
- * the coach's membership off, then lets the click go.
+ * Starts `click` while `holder` keeps a plan block locked, waits until the click
+ * is blocked on that lock (so its membership pre-check has already passed: it
+ * runs before the transaction), turns the coach's membership off, then lets
+ * the click go.
  */
 async function clickWhileMembershipTurnsOff<T>(client: Client, holder: Client, click: () => Promise<T>): Promise<{ waiting: Promise<T> }> {
   await holder.connect();
@@ -345,7 +358,7 @@ async function clickWhileMembershipTurnsOff<T>(client: Client, holder: Client, c
   const waiting = click();
   let settled = false;
   void waiting.then(() => { settled = true; }, () => { settled = true; });
-  await new Promise((resolve) => setTimeout(resolve, 800));
+  await untilBlockedOnLock(client);
   expect(settled).toBe(false);
   await turnOffCoachMembership(client);
   await holder.query('commit');
