@@ -26,6 +26,7 @@ import { readCsv } from './contentImport/csv';
 //      OW25-01 A: false on all 73 sparring drills).
 
 const DRAFT_MARK = 'AI draft, lane L2b, 2026-11-16 (OD-2026-11-15-002 ruling 2)';
+const R7_DRAFT_MARK = 'AI draft, lane R7, 2026-11-30 (OD-2026-11-29-002 R7 Q1; OD-2026-11-15-011)';
 const APPROVAL = /^Jason \d{4}-\d{2}-\d{2} \(OD-/;
 const LIBRARY_DIR = path.resolve(__dirname, '../../../seed-data/drill-library');
 const PER_PART = new Set(['scale_levels', 'stop_rules', 'stop_rules.rule_kind', 'cues']);
@@ -129,6 +130,12 @@ describe('lane-2 drill drafts (lane L2b)', () => {
       const labels = labelsOf(row);
       for (const [field, label] of Object.entries(labels)) {
         if (!label || typeof label !== 'object' || label.draft === undefined) continue;
+        // Lane R7 (OD-2026-11-29-002) drafts exit_condition and correction_path on these drills with its own marker
+        // (App Overwatch's answer A on #2293); r7DrillExitCorrection.test.ts pins those cells. Every other field needs the L2b marker.
+        if ((field === 'exit_condition' || field === 'correction_path') && label.draft === R7_DRAFT_MARK) {
+          checkLabel(`${row.drill_id} ${field}`, label, problems);
+          continue;
+        }
         if (label.draft !== DRAFT_MARK) problems.push(`${row.drill_id} ${field}: draft marker ${JSON.stringify(label.draft)}`);
         drafted[field] = (drafted[field] ?? 0) + 1;
         checkLabel(`${row.drill_id} ${field}`, label, problems);

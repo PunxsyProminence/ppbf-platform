@@ -1,0 +1,250 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { readCsv } from './contentImport/csv';
+
+// R7: the drafted "Move on when" (exit_condition) and "If it breaks" (correction_path) cells of the drill
+// library (OD-2026-11-29-002 R7 Q1 to Q5; OD-2026-11-15-011; plan docs/content-review/r7-drill-exit-correction/R7_PLAN.md).
+// Pinned from the committed CSV alone, one group per PR:
+//
+//   1. The 19 owner-written drills keep their 24 written cells byte for byte (hashes taken from main).
+//   2. Every drill in a merged group has both cells written; a cell that is not an owner cell is a draft and says so
+//      in field_labels (the R7 `draft` marker, status INFERRED with sources or UNVERIFIED with none, no approval source).
+//   3. Drafted "Move on when" text never unlocks contact, a round count, or an age or calendar gate; it names level B
+//      and says the count is the coach's to change (Q5 A); warm-up, cool-down and mobility drills open "Done when:" (Q3 A).
+//   4. Drafted "If it breaks" text for a drill at conditioned contact or above opens with the stop.
+//   5. Row count, names, contact levels and requires_coach_authorization are as on main.
+
+const DRAFT_MARK = 'AI draft, lane R7, 2026-11-30 (OD-2026-11-29-002 R7 Q1; OD-2026-11-15-011)';
+const APPROVAL = /^Jason \d{4}-\d{2}-\d{2} \(OD-/;
+const LIBRARY = path.resolve(__dirname, '../../../seed-data/drill-library/seed_drill_library.csv');
+const COACH_SENTENCE = "The count is a suggestion for the coach to change.";
+
+/** Groups merged so far (R7_PLAN.md section 2); each later PR adds its name. */
+const DONE_GROUPS = ['r7-2'] as const;
+
+/** The owner-written cells on main before R7: drill id -> column -> first 16 hex of sha256 of the cell. */
+const OWNER: Record<string, Record<string, string>> = {
+  "drl_094a6c7e0ee5f2": {
+    "exit_condition": "cd55b6f27306ee7a"
+  },
+  "drl_14eeed32358d0a": {
+    "exit_condition": "22d317206d5aeb25"
+  },
+  "drl_399d6a9854ebc4": {
+    "exit_condition": "f9dfb37ebffa503e"
+  },
+  "drl_3b1ec1fb7207bc": {
+    "exit_condition": "020e90e0361e5bcf",
+    "correction_path": "c22db639ce33007c"
+  },
+  "drl_4698397d9a30a6": {
+    "exit_condition": "3ec320421911fc74",
+    "correction_path": "9d00c750e8f9167f"
+  },
+  "drl_631ca619421980": {
+    "exit_condition": "23fbf594399b6a7a"
+  },
+  "drl_81950b7109357f": {
+    "exit_condition": "37d63177dd95d36f",
+    "correction_path": "ff334ac9a01c7f00"
+  },
+  "drl_81a64caa3bbf52": {
+    "exit_condition": "1f2b505e9ebbd30c"
+  },
+  "drl_9e2321080691bd": {
+    "exit_condition": "f13a8cda87811799"
+  },
+  "drl_cff7d38654e1ca": {
+    "exit_condition": "a9de2a61887602f6"
+  },
+  "drl_d19b5fad4e54b0": {
+    "exit_condition": "8f11c86823348d93"
+  },
+  "drl_d48de12ba7bd0c": {
+    "exit_condition": "9d057d6192c6a4bc",
+    "correction_path": "68599ecd0b30363f"
+  },
+  "drl_d6f7d5926df898": {
+    "correction_path": "b8df53de808dd5e4"
+  },
+  "drl_dcc881eb38f12e": {
+    "exit_condition": "e68245fdc9d0b7ce"
+  },
+  "drl_e6442ec28937a7": {
+    "exit_condition": "94f6a5eaa9558b2a"
+  },
+  "drl_e8f8769a5c0832": {
+    "correction_path": "b1bc90b50bc84575"
+  },
+  "drl_e90c6f58aa44eb": {
+    "exit_condition": "5a69f54dc6b7b860"
+  },
+  "drl_f842afc719f2c6": {
+    "exit_condition": "4d7d73d5d94b85f0"
+  },
+  "drl_ff0b0e297519b0": {
+    "exit_condition": "ab297cb946f8133f",
+    "correction_path": "9dc07fe38d7be882"
+  }
+};
+/** Owner drills with both cells written; they belong to no R7 group. */
+const COMPLETE = new Set(['drl_3b1ec1fb7207bc', 'drl_4698397d9a30a6', 'drl_81950b7109357f', 'drl_d48de12ba7bd0c', 'drl_ff0b0e297519b0']);
+/** sha256 (first 16 hex) of "id|name|contact_level|requires_coach_authorization" lines on main. */
+const IDENTITY_HASH = '7c20c5379a9347e8';
+
+type Row = Record<string, string>;
+type Label = { status?: unknown; sources?: unknown; draft?: unknown };
+
+const table = readCsv(fs.readFileSync(LIBRARY, 'utf8'));
+expect(table.problems).toEqual([]);
+const rows: Row[] = table.records.map(({ cells }) => Object.fromEntries(table.header.map((name, i) => [name, cells[i] ?? ''])));
+function childRows(file: string): Row[] {
+  const child = readCsv(fs.readFileSync(path.join(path.dirname(LIBRARY), file), 'utf8'));
+  expect(child.problems).toEqual([]);
+  return child.records.map(({ cells }) => Object.fromEntries(child.header.map((name, i) => [name, cells[i] ?? ''])));
+}
+const stopRulesOf = new Map<string, Row[]>();
+for (const rule of childRows('seed_drill_stop_rules.csv')) stopRulesOf.set(rule.drill_id, [...(stopRulesOf.get(rule.drill_id) ?? []), rule]);
+const cuesOf = new Map<string, string[]>();
+for (const cue of childRows('seed_drill_cues.csv')) cuesOf.set(cue.drill_id, [...(cuesOf.get(cue.drill_id) ?? []), cue.cue_text]);
+/** Everything the drill itself says at its three levels and in its stop rules: a word the draft quotes must be among it or be one of its cues. */
+const levelTextOf = new Map<string, string>();
+for (const level of childRows('seed_drill_scale_levels.csv')) {
+  levelTextOf.set(level.drill_id, `${levelTextOf.get(level.drill_id) ?? ''} ${level.demand_description} ${level.constraint_applied} ${level.coach_watch_point}`.toLowerCase());
+}
+/** The partner, feeder or contact drills: their path opens with the stop (3.7 point 6; reviewers' finding on R7-2). */
+const opensWithStop = (row: Row) =>
+  row.contact_level !== 'none' || (stopRulesOf.get(row.drill_id) ?? []).some((rule) => /\bpair\b|\bfeeder\b|\bpartner\b|\bfeeds?\b/i.test(rule.condition_text));
+const sha = (value: string) => crypto.createHash('sha256').update(value).digest('hex').slice(0, 16);
+
+const isFt1 = (row: Row) => row.stage_keys.split('|').includes('FT1');
+const isContactTier = (row: Row) => ['conditioned', 'controlled_sparring', 'open_sparring'].includes(row.contact_level);
+const isContactOrYouth = (row: Row) => isContactTier(row) || /\bY[1-5]\b/.test(row.stage_keys) || row.content_class.toLowerCase().includes('youth');
+const isWarmCoolMobility = (row: Row) => ['warmup', 'cooldown', 'mobility'].includes(row.category);
+
+function groupRows(name: (typeof DONE_GROUPS)[number]): Row[] {
+  const rest = rows.filter((row) => !isFt1(row) && !isContactOrYouth(row) && !COMPLETE.has(row.drill_id));
+  const boxing = rest.filter((row) => row.discipline === 'boxing');
+  const other = rest.filter((row) => row.discipline !== 'boxing');
+  switch (name) {
+    case 'r7-2': return rows.filter(isFt1);
+    default: return [...boxing, ...other];
+  }
+}
+
+const drafted = (row: Row, column: 'exit_condition' | 'correction_path') => !OWNER[row.drill_id]?.[column];
+const doneRows = DONE_GROUPS.flatMap((name) => groupRows(name));
+
+describe('R7 drafted exit conditions and correction paths', () => {
+  it('keeps the 19 owner-written drills\' 24 written cells byte for byte', () => {
+    const byId = new Map(rows.map((row) => [row.drill_id, row]));
+    let checked = 0;
+    for (const [id, cells] of Object.entries(OWNER)) {
+      for (const [column, hash] of Object.entries(cells)) {
+        expect(sha(byId.get(id)?.[column] ?? '')).toBe(hash);
+        checked += 1;
+      }
+    }
+    expect(checked).toBe(24);
+  });
+
+  it('leaves the row count, names, contact levels and coach-authorization flags as on main', () => {
+    expect(rows).toHaveLength(583);
+    const identity = rows.map((row) => `${row.drill_id}|${row.name}|${row.contact_level}|${row.requires_coach_authorization}`).join('\n');
+    expect(sha(identity)).toBe(IDENTITY_HASH);
+  });
+
+  it('writes both cells for every drill in the merged groups', () => {
+    expect(doneRows.length).toBeGreaterThan(0);
+    for (const row of doneRows) {
+      expect({ id: row.drill_id, exit: row.exit_condition.trim() !== '' }).toEqual({ id: row.drill_id, exit: true });
+      expect({ id: row.drill_id, fix: row.correction_path.trim() !== '' }).toEqual({ id: row.drill_id, fix: true });
+    }
+  });
+
+  it('labels every drafted cell as an AI draft: INFERRED with sources or UNVERIFIED with none, never an approval', () => {
+    for (const row of doneRows) {
+      const labels = JSON.parse(row.field_labels) as Record<string, Label>;
+      for (const column of ['exit_condition', 'correction_path'] as const) {
+        if (!drafted(row, column)) continue;
+        const label = labels[column];
+        expect({ id: row.drill_id, column, has: label !== undefined }).toEqual({ id: row.drill_id, column, has: true });
+        expect(label.draft).toBe(DRAFT_MARK);
+        expect(['INFERRED', 'UNVERIFIED']).toContain(label.status);
+        const sources = label.sources as string[];
+        if (label.status === 'INFERRED') expect(sources.length).toBeGreaterThan(0);
+        else expect(sources).toEqual([]);
+        for (const source of sources) expect(source).not.toMatch(APPROVAL);
+      }
+    }
+  });
+
+  it('never gives an owner-written cell a draft label', () => {
+    for (const row of doneRows) {
+      const labels = row.field_labels ? (JSON.parse(row.field_labels) as Record<string, Label>) : {};
+      for (const column of ['exit_condition', 'correction_path'] as const) {
+        if (drafted(row, column)) continue;
+        expect(labels[column]?.draft).toBeUndefined();
+      }
+    }
+  });
+
+  it('drafted "Move on when" text names level B, says the count is the coach\'s to change, and unlocks no contact, round count, age or calendar gate', () => {
+    for (const row of doneRows) {
+      if (!drafted(row, 'exit_condition')) continue;
+      const text = row.exit_condition;
+      const id = row.drill_id;
+      if (isWarmCoolMobility(row)) {
+        expect({ id, ok: text.startsWith('Done when:') }).toEqual({ id, ok: true });
+      } else {
+        expect({ id, ok: /\blevel B\b/.test(text) }).toEqual({ id, ok: true });
+        expect({ id, ok: text.includes(COACH_SENTENCE) }).toEqual({ id, ok: true });
+        expect({ id, ok: text.includes('Level C is a separate coach decision; it is not the next step after this count, and this count does not unlock it.') }).toEqual({ id, ok: true });
+      }
+      expect({ id, hit: /\b(spar|sparring|live work|more contact|heavier contact|harder contact)\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
+      expect({ id, hit: /\b(weeks?|months?|years?|age)\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
+      expect({ id, hit: /\b(\d+|one|two|three|four|five|six)\s+(full\s+)?rounds?\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
+      expect(text.length).toBeLessThanOrEqual(640);
+    }
+  });
+
+  it('drafted "If it breaks" text is numbered, each line ends with a full stop, cites only stop rules and cues the drill has, and opens with the stop on a contact, partner or feeder drill', () => {
+    for (const row of doneRows) {
+      if (!drafted(row, 'correction_path')) continue;
+      const lines = row.correction_path.split('\n');
+      const id = row.drill_id;
+      expect({ id, ok: lines.every((line, i) => line.startsWith(`${i + 1}. `)) }).toEqual({ id, ok: true });
+      expect({ id, ok: lines.every((line) => line.endsWith('.') || line.endsWith('."')) }).toEqual({ id, ok: true });
+      expect({ id, nested: /\([^()]*\(/.test(row.correction_path) }).toEqual({ id, nested: false });
+      if (opensWithStop(row)) expect({ id, ok: lines[0].startsWith('1. Stop first:') }).toEqual({ id, ok: true });
+      const ownRules = new Set((stopRulesOf.get(id) ?? []).map((rule) => rule.ordinal));
+      for (const [, numbers] of row.correction_path.matchAll(/stop rules? ([\d, and]+)/gi)) {
+        for (const number of numbers.match(/\d+/g) ?? []) expect({ id, number, exists: ownRules.has(number) }).toEqual({ id, number, exists: true });
+      }
+      const cited = new Set([...row.correction_path.matchAll(/stop rules? ([\d, and]+)/gi)].flatMap(([, numbers]) => numbers.match(/\d+/g) ?? []));
+      if (!isWarmCoolMobility(row)) for (const number of ownRules) expect({ id, number, cited: cited.has(number) }).toEqual({ id, number, cited: true });
+      // Stop rules that stop the work at once (no "one cue first" condition) are quoted on line 1; conditional ones may follow a fix.
+      const conditional = /one (?:cue|reminder|brief|short|correction)|does not (?:fix|change|bring)|not fix/i;
+      if (!isWarmCoolMobility(row) && lines[0].startsWith('1. Stop first:')) {
+        for (const rule of stopRulesOf.get(id) ?? []) {
+          if (!conditional.test(rule.condition_text)) expect({ id, rule: rule.ordinal, onLine1: lines[0].includes(`(stop rule ${rule.ordinal})`) }).toEqual({ id, rule: rule.ordinal, onLine1: true });
+        }
+      }
+      for (const [, quoted] of row.correction_path.matchAll(/"([^"]+)"/g)) {
+        const own = (cuesOf.get(id) ?? []).some((cue) => cue.replace(/[.]$/, '') === quoted.replace(/[.]$/, '')) || (levelTextOf.get(id) ?? '').includes(quoted.toLowerCase());
+        expect({ id, quoted, isCueOrOwnWord: own }).toEqual({ id, quoted, isCueOrOwnWord: true });
+      }
+      if (!isWarmCoolMobility(row)) expect(lines[lines.length - 1]).toBe(`${lines.length}. When the coach sees the Move on when points at level A on 3 in a row (the coach can change that count), the coach decides about going back to level B.`);
+      expect(row.correction_path.length).toBeLessThanOrEqual(1500);
+    }
+  });
+
+  it('a drafted "Move on when" for a contact, youth or partner drill says level C adds no contact', () => {
+    for (const row of doneRows) {
+      if (!drafted(row, 'exit_condition') || isWarmCoolMobility(row)) continue;
+      if (isContactOrYouth(row) || row.contact_level !== 'none') expect({ id: row.drill_id, ok: /\bno (extra effort or )?contact\b/i.test(row.exit_condition) }).toEqual({ id: row.drill_id, ok: true });
+    }
+  });
+});
