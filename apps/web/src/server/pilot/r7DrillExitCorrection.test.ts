@@ -116,7 +116,7 @@ for (const level of childRows('seed_drill_scale_levels.csv')) {
 }
 /** The partner, feeder or contact drills: their path opens with the stop (3.7 point 6; reviewers' finding on R7-2). */
 const opensWithStop = (row: Row) =>
-  row.contact_level !== 'none' || (stopRulesOf.get(row.drill_id) ?? []).some((rule) => /pair|feeder|partner|feed/i.test(rule.condition_text));
+  row.contact_level !== 'none' || (stopRulesOf.get(row.drill_id) ?? []).some((rule) => /\bpair\b|\bfeeder\b|\bpartner\b|\bfeeds?\b/i.test(rule.condition_text));
 const sha = (value: string) => crypto.createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 const isFt1 = (row: Row) => row.stage_keys.split('|').includes('FT1');
@@ -201,11 +201,12 @@ describe('R7 drafted exit conditions and correction paths', () => {
       } else {
         expect({ id, ok: /\blevel B\b/.test(text) }).toEqual({ id, ok: true });
         expect({ id, ok: text.includes(COACH_SENTENCE) }).toEqual({ id, ok: true });
+        expect({ id, ok: text.includes('Then the coach decides whether to try level C, which asks for more than level B; this count does not unlock it.') }).toEqual({ id, ok: true });
       }
       expect({ id, hit: /\b(spar|sparring|live work|more contact|heavier contact|harder contact)\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
       expect({ id, hit: /\b(weeks?|months?|years?|age)\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
       expect({ id, hit: /\b(\d+|one|two|three|four|five|six)\s+(full\s+)?rounds?\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
-      expect(text.length).toBeLessThanOrEqual(600);
+      expect(text.length).toBeLessThanOrEqual(640);
     }
   });
 
@@ -226,8 +227,8 @@ describe('R7 drafted exit conditions and correction paths', () => {
         const own = (cuesOf.get(id) ?? []).some((cue) => cue.replace(/[.]$/, '') === quoted.replace(/[.]$/, '')) || (levelTextOf.get(id) ?? '').includes(quoted.toLowerCase());
         expect({ id, quoted, isCueOrOwnWord: own }).toEqual({ id, quoted, isCueOrOwnWord: true });
       }
-      if (!isWarmCoolMobility(row)) expect(lines[lines.length - 1]).toBe(`${lines.length}. Back to level B after 3 in a row at level A that show the Move on when points.`);
-      expect(row.correction_path.length).toBeLessThanOrEqual(900);
+      if (!isWarmCoolMobility(row)) expect(lines[lines.length - 1]).toBe(`${lines.length}. When the coach sees the Move on when points at level A on 3 in a row (the coach can change that count), the coach decides about going back to level B.`);
+      expect(row.correction_path.length).toBeLessThanOrEqual(1500);
     }
   });
 
