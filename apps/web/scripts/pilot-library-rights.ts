@@ -22,6 +22,9 @@ import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mj
 // in dry-run as well, so the plan an operator reviews is the target's plan.
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
+// The platform shelf: the one organization this run may write (the module
+// refuses any other, by its actor check).
+const PLATFORM_SHELF = '__platform__';
 
 async function main(): Promise<void> {
   const connectionString = process.env.AZURE_POSTGRES_CONNECTION_STRING ?? '';
@@ -33,6 +36,7 @@ async function main(): Promise<void> {
 
   await runRightsApply({
     target: `${target.hostname}/${target.database}`,
+    organizationId: PLATFORM_SHELF,
     actorAccountId: process.env.PPBF_RIGHTS_ACTOR_ID ?? '',
     inputs: {
       rightsListFile: path.join(REPO_ROOT, RIGHTS_LIST_FILE),

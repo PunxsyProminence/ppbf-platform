@@ -40,6 +40,7 @@ const PLATFORM = '__platform__';
 const GYM_ID = 'org-rights-gym';
 const OWNER_ACCOUNT = 'acct-rights-owner';
 const FLAG_OWNER_ACCOUNT = 'acct-rights-flag-owner';
+const GYM_ADMIN_ACCOUNT = 'acct-rights-gym-admin';
 
 const SCHEMA_FILES = [
   'pilot_slice_postgres.sql',
@@ -120,11 +121,12 @@ async function rightsEvents(): Promise<Array<{ entity_id: string; payload: Recor
   );
 }
 
-async function run(options: { apply?: boolean; confirm?: string; expectedFingerprint?: string; actorAccountId?: string; allowMissing?: boolean } = {}) {
+async function run(options: { apply?: boolean; confirm?: string; expectedFingerprint?: string; actorAccountId?: string; allowMissing?: boolean; organizationId?: string } = {}) {
   const lines: string[] = [];
   const outcome = await rights
     .runRightsApply({
       target: TARGET,
+      organizationId: options.organizationId ?? PLATFORM,
       actorAccountId: options.actorAccountId ?? OWNER_ACCOUNT,
       inputs: INPUTS(),
       // The shelf here holds a handful of the 980 ids, as staging may; one test turns this off.
@@ -197,6 +199,14 @@ beforeAll(async () => {
     `insert into pilot.accounts (account_id, role, organization_id, auth_provider, is_platform_owner) values ($1, 'coach', $2, 'microsoft', true)`,
     [FLAG_OWNER_ACCOUNT, GYM_ID],
   );
+  await migrate.query(
+    `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'organization_admin', $2, 'microsoft')`,
+    [GYM_ADMIN_ACCOUNT, GYM_ID],
+  );
+  await migrate.query(
+    `insert into pilot.organization_memberships (account_id, organization_id, role) values ($1, $2, 'organization_admin')`,
+    [GYM_ADMIN_ACCOUNT, GYM_ID],
+  );
   await migrate.end();
 
   process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionStringFor(TEST_DB_NAME);
@@ -241,6 +251,14 @@ describe('R8 rights apply (real database)', () => {
   test('the platform owner by flag alone, with a non-reviewer role, is refused', async () => {
     const { error } = await run({ actorAccountId: FLAG_OWNER_ACCOUNT });
     expect(error?.message).toMatch(/^ACTOR_NOT_REVIEWER/);
+  });
+
+  test("a gym's shelf is refused: by the actor gate for the platform owner, and by the platform-owner rule for a gym admin", async () => {
+    const owner = await run({ organizationId: GYM_ID });
+    expect(owner.error?.message).toMatch(/^CONTENT_IMPORT_ACTOR_PLATFORM_OWNER/);
+    const gymAdmin = await run({ organizationId: GYM_ID, actorAccountId: GYM_ADMIN_ACCOUNT });
+    expect(gymAdmin.error?.message).toMatch(/^NOT_PLATFORM_SHELF/);
+    expect(await rightsOf('src_copy_in_gym')).toBe('unknown');
   });
 
   test('a dry run plans every listed id, writes nothing, and prints ids but no title', async () => {

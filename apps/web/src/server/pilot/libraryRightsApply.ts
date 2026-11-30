@@ -30,6 +30,13 @@
  * the screen's own SHADOW_LIBRARY_SOURCE_RIGHTS_SET event per change, re-plans
  * again and rolls back unless every row now reads complete.
  *
+ * WHICH SHELF. The caller names the organization (the script passes the
+ * platform shelf, `__platform__`; scripts sit outside the in-app sweep of
+ * platformLibraryWriteScope.convention.test.ts). This module never names it:
+ * it requires the actor to be the platform owner, and assertImportActor
+ * refuses the platform owner on every gym's shelf, so the platform shelf is the
+ * only one a run can reach.
+ *
  * NO FREE TEXT IN LOGS. Ids, classes, statuses and counts only.
  */
 
@@ -40,7 +47,6 @@ import type { PoolClient } from 'pg';
 import { assertImportActor, type ImportActor } from './contentImport/actor';
 import { readCsv } from './contentImport/csv';
 import { withPoolClient, withTransaction } from './db';
-import { PLATFORM_LIBRARY_ORGANIZATION_ID } from './platformLibraryScope';
 import { emitShadowEvent } from './shadowEvents';
 import { requireEvidenceReviewer } from './shadowLibrary';
 import type { PilotRole } from './contracts';
@@ -188,13 +194,14 @@ interface ShelfRow { source_id: string; rights_status: string; status: string; c
 
 export async function buildRightsPlan(client: PoolClient, input: {
   target: string;
+  organizationId: string;
   actorAccountId: string;
   list: RuledRight[];
   allowMissing: boolean;
   inputSha256_16?: string;
   lock?: boolean;
 }): Promise<RightsPlan> {
-  const organizationId = PLATFORM_LIBRARY_ORGANIZATION_ID;
+  const { organizationId } = input;
   const ids = input.list.map((row) => row.sourceId);
   const shelf = await client.query<ShelfRow>(
     `select source_id, rights_status, status, metadata->>'copied_from_source_id' as copied_from
@@ -282,6 +289,8 @@ export function describeRightsPlan(plan: RightsPlan): string[] {
 export interface RightsApplyOptions {
   /** hostname/database of the declared write target; part of the fingerprint. */
   target: string;
+  /** The platform shelf (__platform__); any other organization is refused. */
+  organizationId: string;
   actorAccountId: string;
   inputs: RightsInputs;
   /** Allow listed ids the shelf does not hold (staging). Off, a missing row blocks. */
@@ -294,8 +303,11 @@ export interface RightsApplyOptions {
 
 export interface RightsApplyResult { plan: RightsPlan; written: number }
 
-async function resolveReviewer(client: PoolClient, accountId: string): Promise<ImportActor> {
-  const actor = await assertImportActor(client, PLATFORM_LIBRARY_ORGANIZATION_ID, accountId);
+async function resolveReviewer(client: PoolClient, organizationId: string, accountId: string): Promise<ImportActor> {
+  const actor = await assertImportActor(client, organizationId, accountId);
+  if (!actor.isPlatformOwner) {
+    throw new RightsApplyRefusal('NOT_PLATFORM_SHELF', `the rights apply runs on the platform shelf only, by the platform owner; '${organizationId}' is a gym's shelf`);
+  }
   try {
     requireEvidenceReviewer(actor.role as PilotRole);
   } catch {
@@ -306,6 +318,8 @@ async function resolveReviewer(client: PoolClient, accountId: string): Promise<I
 
 export async function runRightsApply(options: RightsApplyOptions): Promise<RightsApplyResult> {
   const actorAccountId = options.actorAccountId.trim();
+  const organizationId = options.organizationId.trim();
+  if (!organizationId) throw new RightsApplyRefusal('MISSING_ORGANIZATION_ID', 'organization_id is required');
   if (!actorAccountId) throw new RightsApplyRefusal('MISSING_ACTOR_ACCOUNT_ID', 'actor account_id is required');
   if (options.apply) {
     if (options.confirm !== CONFIRM_PHRASE) {
@@ -320,9 +334,9 @@ export async function runRightsApply(options: RightsApplyOptions): Promise<Right
 
   if (!options.apply) {
     const plan = await withPoolClient(async (client) => {
-      const actor = await resolveReviewer(client, actorAccountId);
+      const actor = await resolveReviewer(client, organizationId, actorAccountId);
       options.log(`actor_role: ${actor.role}`);
-      return buildRightsPlan(client, { target: options.target, actorAccountId, list, allowMissing });
+      return buildRightsPlan(client, { target: options.target, organizationId, actorAccountId, list, allowMissing });
     });
     for (const line of describeRightsPlan(plan)) options.log(line);
     options.log('mode: dry-run (nothing written)');
@@ -332,8 +346,8 @@ export async function runRightsApply(options: RightsApplyOptions): Promise<Right
 
   const outcome = await withTransaction(async (client) => {
     await client.query(`set local lock_timeout = '10s'`);
-    const actor = await resolveReviewer(client, actorAccountId);
-    const plan = await buildRightsPlan(client, { target: options.target, actorAccountId, list, allowMissing, lock: true });
+    const actor = await resolveReviewer(client, organizationId, actorAccountId);
+    const plan = await buildRightsPlan(client, { target: options.target, organizationId, actorAccountId, list, allowMissing, lock: true });
     options.log(`actor_role: ${actor.role}`);
     for (const line of describeRightsPlan(plan)) options.log(line);
     if (plan.blocked) throw new RightsApplyRefusal('PLAN_BLOCKED', 'the plan has conflicts or missing sources; resolve them and dry-run again');
@@ -360,7 +374,7 @@ export async function runRightsApply(options: RightsApplyOptions): Promise<Right
       }, client);
       written += 1;
     }
-    const after = await buildRightsPlan(client, { target: options.target, actorAccountId, list, allowMissing });
+    const after = await buildRightsPlan(client, { target: options.target, organizationId, actorAccountId, list, allowMissing });
     const open = after.rows.filter((row) => row.status === 'set' || row.status === 'conflict');
     if (open.length > 0) throw new RightsApplyRefusal('POSTCONDITION_FAILED', `${open.length} row(s) did not read complete after the writes`);
     return { plan, written };

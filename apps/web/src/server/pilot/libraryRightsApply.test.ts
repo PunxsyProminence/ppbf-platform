@@ -147,7 +147,7 @@ describe('rightsPlanFingerprint', () => {
 });
 
 describe('runRightsApply refusals before any database read', () => {
-  const options = { target: 'host/db', inputs: INPUTS, allowMissing: false, log: () => undefined };
+  const options = { target: 'host/db', organizationId: '__platform__', inputs: INPUTS, allowMissing: false, log: () => undefined };
 
   test('no actor', async () => {
     await expect(runRightsApply({ ...options, actorAccountId: '  ', apply: false })).rejects.toThrow(/^MISSING_ACTOR_ACCOUNT_ID/);
