@@ -15,6 +15,8 @@
 //     nothing would move;
 //   * refusals change nothing; who may write is the block authors' list with an
 //     active membership; an unreachable block answers null;
+//   * W6-FIX-2: that membership is read again inside each click's transaction,
+//     after the plan locks, so one turned off while a click waits gets no write;
 //   * one audit row each, field names only.
 //
 // Spins up the same disposable, local-only embedded Postgres the other
@@ -323,6 +325,34 @@ async function plan(client: Client, states: string[], windowsOf: Array<[string, 
   }
 }
 
+/** Turns the coach's write membership off, as an admin would, on its own committed statement. */
+async function turnOffCoachMembership(client: Client) {
+  await client.query(
+    `update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2`,
+    [COACH_ID, ORG_ID],
+  );
+}
+
+/**
+ * Starts `click` while `holder` keeps a plan block locked, checks the click is
+ * waiting on that lock (it has already passed the membership pre-check), turns
+ * the coach's membership off, then lets the click go.
+ */
+async function clickWhileMembershipTurnsOff<T>(client: Client, holder: Client, click: () => Promise<T>): Promise<{ waiting: Promise<T> }> {
+  await holder.connect();
+  await holder.query('begin');
+  await holder.query(`select 1 from pilot.athlete_development_blocks where organization_id = $1 and block_id = 'b1' for update`, [ORG_ID]);
+  const waiting = click();
+  let settled = false;
+  void waiting.then(() => { settled = true; }, () => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  expect(settled).toBe(false);
+  await turnOffCoachMembership(client);
+  await holder.query('commit');
+  // Wrapped: an async function returning the promise itself would wait for it.
+  return { waiting };
+}
+
 beforeAll(async () => {
   PG_PORT = await findFreePort();
   serverProcess = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(PG_PORT)], {
@@ -558,6 +588,47 @@ describe('Complete this block and open the next', () => {
     }
   });
 
+  test('W6-FIX-2 #2292:186: a coach whose membership is turned off while the click waits on the plan lock is refused, and nothing changes', async () => {
+    const client = await database('pp_adv_lapse_wait');
+    const holder = new Client({ connectionString: connectionStringFor('pp_adv_lapse_wait') });
+    try {
+      await plan(client, ['active', 'draft', 'draft', 'draft']);
+      const { waiting } = await clickWhileMembershipTurnsOff(client, holder, () => completeBlockAndOpenNext(COACH, 'b1'));
+      await expect(waiting).rejects.toMatchObject({ code: 'DEVELOPMENT_BLOCK_CREATOR_NOT_PERMITTED' });
+      await expect(waiting).rejects.toBeInstanceOf(ForbiddenError);
+      expect(await statuses(client, 'b1', 'b2', 'b3', 'b4')).toEqual({ b1: 'active', b2: 'draft', b3: 'draft', b4: 'draft' });
+      expect(await auditRows(client)).toHaveLength(0);
+    } finally {
+      await holder.end().catch(() => {});
+      await client.end();
+    }
+  });
+
+  test('W6-FIX-2 #2292:186: a membership change still open when the click reads it makes the click wait, then refuses it', async () => {
+    const client = await database('pp_adv_lapse_open');
+    const deactivator = new Client({ connectionString: connectionStringFor('pp_adv_lapse_open') });
+    try {
+      await plan(client, ['active', 'draft', 'draft', 'draft']);
+      // An admin is turning the coach's membership off; that write is not yet committed,
+      // so the pre-check outside the transaction still reads it as active.
+      await deactivator.connect();
+      await deactivator.query('begin');
+      await turnOffCoachMembership(deactivator);
+      const waiting = completeBlockAndOpenNext(COACH, 'b1');
+      let settled = false;
+      void waiting.then(() => { settled = true; }, () => { settled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(settled).toBe(false);
+      await deactivator.query('commit');
+      await expect(waiting).rejects.toMatchObject({ code: 'DEVELOPMENT_BLOCK_CREATOR_NOT_PERMITTED' });
+      expect(await statuses(client, 'b1', 'b2')).toEqual({ b1: 'active', b2: 'draft' });
+      expect(await auditRows(client)).toHaveLength(0);
+    } finally {
+      await deactivator.end().catch(() => {});
+      await client.end();
+    }
+  });
+
   test('another gym\'s block and an unknown block answer null', async () => {
     const client = await database('pp_adv_hidden');
     try {
@@ -670,6 +741,25 @@ describe('Re-date the rest from today', () => {
       // Without the lock it would have applied 14 more days on top: the plan moving twice.
       await expect(second).rejects.toMatchObject({ code: 'REDATE_NOTHING_TO_MOVE' });
       expect(await windows(client, 'b1', 'b2')).toEqual({ b1: [day(0), day(6)], b2: [day(7), day(13)] });
+      expect(await auditRows(client)).toHaveLength(0);
+    } finally {
+      await holder.end().catch(() => {});
+      await client.end();
+    }
+  });
+
+  test('W6-FIX-2 #2292:186: a coach whose membership is turned off while the re-date waits on the plan lock is refused, and no date moves', async () => {
+    const client = await database('pp_redate_lapse_wait');
+    const holder = new Client({ connectionString: connectionStringFor('pp_redate_lapse_wait') });
+    try {
+      await plan(client, ['active', 'draft'], [
+        [day(-14), day(-8)],
+        [day(-7), day(-1)],
+      ]);
+      const { waiting } = await clickWhileMembershipTurnsOff(client, holder, () => redateRestFromToday(COACH, 'b1'));
+      await expect(waiting).rejects.toMatchObject({ code: 'DEVELOPMENT_BLOCK_CREATOR_NOT_PERMITTED' });
+      await expect(waiting).rejects.toBeInstanceOf(ForbiddenError);
+      expect(await windows(client, 'b1', 'b2')).toEqual({ b1: [day(-14), day(-8)], b2: [day(-7), day(-1)] });
       expect(await auditRows(client)).toHaveLength(0);
     } finally {
       await holder.end().catch(() => {});
