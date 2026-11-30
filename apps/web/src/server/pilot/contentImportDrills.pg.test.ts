@@ -567,7 +567,9 @@ describe('a revised drill becomes a new version', () => {
     const before = await rowVersions('gym_same_name');
     const result = await applyCommitted('gym_same_name', admin, revised, planned.planHash);
     const v2Id = MINT.drillVersion(FIRST, 2);
-    expect(result.written['drill-library']).toEqual({ inserted: [v2Id], updated: [FIRST], ledgerRows: 0 });
+    // Lane R7 (App Overwatch's answer A on #2298): FIRST carries R7 labels now, so its new version also writes a label row; leave `labels ` entries out, as the first-load count above does.
+    const writtenWithoutLabels = { ...result.written['drill-library'], inserted: (result.written['drill-library']?.inserted ?? []).filter((entry) => !entry.startsWith('labels ')) };
+    expect(writtenWithoutLabels).toEqual({ inserted: [v2Id], updated: [FIRST], ledgerRows: 0 });
 
     // Written: v1's row (superseded_at) and v2's new rows. Nothing else --
     // not the other drills, not v1's children.
@@ -917,7 +919,7 @@ describe('a new:<short-name> never lands on a drill the gym already has', () => 
       ]);
     const probeId = MINT.drill(source.discipline, 'Probe drill');
     const first = await applyCommitted('gym_withdrawn', admin, probe('new:probe-drill', source.purpose));
-    expect(first.written['drill-library']?.inserted).toEqual([probeId]);
+    expect(first.written['drill-library']?.inserted.filter((entry) => !entry.startsWith('labels '))).toEqual([probeId]); // lane R7: the probe copies a drafted drill, which brings a label row (answer A on #2298)
     const again = probe('new:probe-again', `${source.purpose} Again.`);
 
     // Active: the validator refuses it (and the name, which the drill holds).

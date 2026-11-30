@@ -22,7 +22,7 @@ const LIBRARY = path.resolve(__dirname, '../../../seed-data/drill-library/seed_d
 const COACH_SENTENCE = "The count is a suggestion for the coach to change.";
 
 /** Groups merged so far (R7_PLAN.md section 2); each later PR adds its name. */
-const DONE_GROUPS = ['r7-2', 'r7-3'] as const;
+const DONE_GROUPS = ['r7-2', 'r7-3', 'r7-4'] as const;
 
 /** The owner-written cells on main before R7: drill id -> column -> first 16 hex of sha256 of the cell. */
 const OWNER: Record<string, Record<string, string>> = {
@@ -133,6 +133,7 @@ function groupRows(name: (typeof DONE_GROUPS)[number]): Row[] {
   switch (name) {
     case 'r7-2': return rows.filter(isFt1);
     case 'r7-3': return rows.filter((row) => !isFt1(row) && isContactOrYouth(row) && !COMPLETE.has(row.drill_id));
+    case 'r7-4': return boxing.slice(0, 139);
     default: return [...boxing, ...other];
   }
 }
@@ -253,6 +254,28 @@ describe('R7 drafted exit conditions and correction paths', () => {
     for (const row of doneRows) {
       if (!drafted(row, 'exit_condition') || isWarmCoolMobility(row)) continue;
       if (isContactOrYouth(row) || row.contact_level !== 'none') expect({ id: row.drill_id, ok: /\bno (extra effort or )?contact\b/i.test(row.exit_condition) }).toEqual({ id: row.drill_id, ok: true });
+    }
+  });
+
+  it('puts the head-contact stop from the drill\'s own corrections on line 1 of the ten drills that have one', () => {
+    // R7-3's review found five; Codex found the sixth on #2295 (the open-sparring drill whose own text says "Coach stops the session on sight of any head-blow stoppage criteria").
+    const HEAD_CONTACT_DRILLS: Record<string, string> = {
+      drl_c30d15370004ba: 'Stop the drill immediately on any head contact',
+      drl_403a46cda65935: 'If a head clashes or an accidental blow lands during a failed break',
+      drl_31f81811de1b2f: 'If a boxer takes a blow to the head or the session gets stopped for that reason',
+      drl_d305c9e9ba7ddd: 'Coach applies the concussion protocol',
+      drl_8c5a8a78b41320: 'Coach pulls either athlete and reassigns the pairing',
+      drl_0c72ef57315f70: "If the partner's disorder tips into unintended head contact, coach stops the drill immediately and follows the standard head-contact suspension protocol before any restart.",
+      drl_5c075cf813c4d8: 'If heads clash during the level change, coach stops the drill immediately and routes through the concussion protocol before resuming.',
+      drl_e1f757f0c3e703: 'Stop the drill outright and reset both athletes to neutral before any contact work is allowed to start or continue.',
+      drl_acf2fe66e284ff: 'Coach stops the pair on the spot and resets both to standing still, hands down.',
+      drl_93b8eac77911a2: 'Coach stops the session on sight of any head-blow stoppage criteria and does not resume without ringside medical input. Coach removes a suspended boxer from all sparring for the full suspension period',
+    };
+    const byId = new Map(rows.map((row) => [row.drill_id, row]));
+    for (const [id, sentence] of Object.entries(HEAD_CONTACT_DRILLS)) {
+      const row = byId.get(id);
+      expect({ id, inOwnCorrections: (row?.corrections ?? '').replace(/\s+/g, ' ').includes(sentence.split('. ')[0].replace(/[.]$/, '')) }).toEqual({ id, inOwnCorrections: true });
+      expect({ id, onLine1: (row?.correction_path ?? '').split('\n')[0].includes(sentence) }).toEqual({ id, onLine1: true });
     }
   });
 });

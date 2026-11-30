@@ -34,10 +34,11 @@ import { parsePackage } from './validate';
  *                 defaults are 2,918 of them, the 119-drill library 1,409),
  *                 so this is about five times that.
  *   packageBytes  UTF-8 bytes of every file's text. Everything committed today
- *                 outside research is 4,944,348 bytes; the pathway catalog's
- *                 defaults file alone is 4,236,364 (its evidence lists), the
- *                 119-drill package 587,228. This is about three times that,
- *                 for a Backbone that is still growing.
+ *                 outside research is 16,164,657 bytes (after lane R7's drill
+ *                 drafts of 2026-11-30); the drill library file alone is 5,866,994.
+ *                 Raised from 16,000,000 to 18,000,000 (App Overwatch, #2298: the
+ *                 committed files passed 16 million with R7-4) to leave room for
+ *                 the last R7 batch and a Backbone that is still growing.
  *   bodyBytes     the request body as sent. JSON writes a quote or a line
  *                 break inside a CSV as two characters, so twice the package
  *                 plus room for the envelope. It is enforced WHILE the body is
@@ -46,13 +47,13 @@ import { parsePackage } from './validate';
  *
  * NOT VERIFIED: whether Azure Container Apps ingress admits a body this size.
  * The route's own reading is measured in contentImportUpload.pg.test.ts; that
- * ingress admits a body up to 34 MB is only shown by a signed-in POST to staging.
+ * ingress admits a body up to 38 MB is only shown by a signed-in POST to staging.
  */
 export const UPLOAD_LIMITS = {
   files: 32,
   rows: 25_000,
-  packageBytes: 16_000_000,
-  bodyBytes: 34_000_000,
+  packageBytes: 18_000_000,
+  bodyBytes: 38_000_000,
 } as const;
 
 export interface UploadFile {
