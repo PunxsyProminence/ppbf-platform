@@ -76,7 +76,7 @@ the screen, then upload the changed file under a new name, for example `chapter-
 ## Before the first load: the rights apply run (lane R8)
 
 Each source's rights decide what the loader may write to it and what SHADOW may show from it.
-So the R8P classes go onto the platform shelf first, then the 86 missing sources are registered,
+So the R8P classes go onto the platform shelf first, then the 85 missing sources are registered,
 and only then are the excerpts loaded (plan `docs/current/R8_LICENSED_EXCERPTS_PLAN.md`,
 section 4).
 
@@ -131,6 +131,83 @@ section 4).
    on a runner the firewall does not admit, dispatch the run again.
 5. Optional before and after: **run-checks** with the check `library-rights`
    (`pilot-check-library-rights.mjs`) counts sources by rights value per shelf.
+
+## Then: register the 85 missing sources (lane R8)
+
+The Backbone passages cite 85 sources the platform shelf does not hold: 83 record sources (81
+papers and two Boxing Canada documents), ACSM 2021 (counted once, Q-R8PV-1 A) and 58 Pa. Code
+ch. 21. The USA Boxing 2026 rule book is already on the shelf as `src_7bf263ff361fe0e5` and is
+not registered (Q-R8-8 A on #2294); its passages load onto that source. The excerpt files name
+the 85 by fixed ids, so they must be registered before any load.
+
+| | |
+|---|---|
+| Rulings | OD-2026-11-29-002 Q2-Q4 and OD-2026-11-29-004 (classes as R8P table 4, with Q-R8P-1 A; ACSM once); Q-R8-4 A on #2285 (type and tier) |
+| Workflow | `.github/workflows/apply-library-rights.yml`, `operation` register |
+| Script | `apps/web/scripts/pilot-library-rights.ts` → `apps/web/src/server/pilot/libraryR8Registration.ts` |
+| Input | R8P table 4 in `docs/research/claude-science/`, pinned by hash |
+| Ids | `source_r8_` + 16 hex, the same on staging and production; the converter writes them into the excerpt files |
+| Writes | New sources only, on `__platform__`, in one transaction, pending review as a screen registration, with the screen's `SHADOW_LIBRARY_SOURCE_CREATED` event each |
+
+Type and tier (Q-R8-4 A):
+- ACSM 2021: `clinical_guideline`, tier 1.
+- The PA Code: `governing_body`, tier 1.
+- The two Boxing Canada documents: `governing_body`, tier 3.
+- The 81 papers: `peer_reviewed`, tier 3.
+
+The papers and the Boxing Canada documents also carry `metadata.tier_basis` "registration
+default", so a curator can see the tier was not assessed paper by paper. Each source keeps its
+DOI and PMID (where it has them) and its Backbone key in metadata.
+
+1. Run the rights apply first (the section above).
+2. Actions → **apply-library-rights** → Run workflow:
+   - `target` staging, with `confirm_target` retyped;
+   - `operation` register;
+   - `actor_account_id` set to the platform owner's exact account_id;
+   - `mode` dry-run.
+3. Read the plan. Expected on a shelf that does not hold them yet:
+
+   | Count | Expected |
+   |---|---:|
+   | `listed` | 85 |
+   | `new_open_licence` | 27 |
+   | `new_licensed_excerpt_only` | 9 |
+   | `new_unknown` | 49 |
+   | `complete` | 0 |
+   | `conflict` | 0 |
+   | `no_identifier_checked_by_a_person` | 3 |
+
+   Each row prints the fixed id, the Backbone key, its status, type, tier and class. Titles go to the
+   database, not the log.
+   - A **`conflict`** is a source whose fixed id is already held with other fields, or whose DOI,
+     PMID or URL another source on the shelf already carries (the screen's own duplicate check).
+     It blocks the run. Stop and post the ids to App Overwatch: a source already on the shelf
+     means the crosswalk should point at it instead.
+   - The 3 sources marked **`(no identifier: checked by a person)`** (58 Pa. Code ch. 21 and the
+     two Boxing Canada documents) have no DOI or PMID, so code cannot check them for duplicates.
+     Before the apply, search /research for each by title. A match means the same work and edition
+     (for example the same Boxing Canada NCCP document and year), not a source that only cites it:
+     the shelf already holds a combined rules source that cites 58 Pa. Code §21.4
+     (`src_82e9ab923763f249`) and Boxing Canada's Articles and Rules (`src_423b24eb3889224e`,
+     `src_c1eadbe1e6b7044d`), and those are other works. If one is the same work, stop and post its
+     id to App Overwatch.
+   - After a conflict or a title match nothing can be registered until code changes: the list is
+     pinned by hash, and a source already on the shelf is mapped in code (`SEED_EQUIVALENTS` in
+     `libraryR8Registration.ts`, as the rule book is). Once that change is merged, dry-run again.
+   - A refusal `ACTOR_NOT_REVIEWER` or `NOT_PLATFORM_SHELF` means the account given is not the
+     platform owner with a reviewer role.
+
+   Copy the `plan_fingerprint`.
+4. Run again with `mode` apply, `confirm_apply` set to `REGISTER LIBRARY SOURCES` and
+   `expected_fingerprint` set to the fingerprint you copied. A dry run afterwards (with
+   `confirm_apply` and `expected_fingerprint` left empty) should read `complete: 85` and every
+   `new_*` count 0.
+5. Production: the same steps. Every production run waits for the approval click, and the apply
+   needs **Jason's go** once the production dry run has been read.
+6. The registered sources are pending review, like any source registered on the screen. That does not
+   hold up the excerpt load (the loader needs the source to exist and reads its rights, not its
+   review state), but SHADOW serves a source's passages only once it is approved and verified
+   (`libraryServability.ts`). Review them on /research as usual.
 
 ## One-time setup (Jason ran these on 2026-11-29, OD-2026-11-29-002)
 
