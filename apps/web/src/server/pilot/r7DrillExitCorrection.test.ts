@@ -22,7 +22,7 @@ const LIBRARY = path.resolve(__dirname, '../../../seed-data/drill-library/seed_d
 const COACH_SENTENCE = "The count is a suggestion for the coach to change.";
 
 /** Groups merged so far (R7_PLAN.md section 2); each later PR adds its name. */
-const DONE_GROUPS = ['r7-2', 'r7-3', 'r7-4'] as const;
+const DONE_GROUPS = ['r7-2', 'r7-3', 'r7-4', 'r7-5'] as const;
 
 /** The owner-written cells on main before R7: drill id -> column -> first 16 hex of sha256 of the cell. */
 const OWNER: Record<string, Record<string, string>> = {
@@ -134,6 +134,7 @@ function groupRows(name: (typeof DONE_GROUPS)[number]): Row[] {
     case 'r7-2': return rows.filter(isFt1);
     case 'r7-3': return rows.filter((row) => !isFt1(row) && isContactOrYouth(row) && !COMPLETE.has(row.drill_id));
     case 'r7-4': return boxing.slice(0, 139);
+    case 'r7-5': return [...boxing.slice(139), ...other];
     default: return [...boxing, ...other];
   }
 }
@@ -222,7 +223,8 @@ describe('R7 drafted exit conditions and correction paths', () => {
       expect({ id, ok: lines.every((line, i) => line.startsWith(`${i + 1}. `)) }).toEqual({ id, ok: true });
       expect({ id, ok: lines.every((line) => /[.]['"\u201d]?$/.test(line)) }).toEqual({ id, ok: true });
       expect({ id, nested: /\([^()]*\(/.test(row.correction_path) }).toEqual({ id, nested: false });
-      if (opensWithStop(row)) expect({ id, ok: lines[0].startsWith('1. Stop first:') }).toEqual({ id, ok: true });
+      // (The warm-up, cool-down and mobility drills have their own two-line shape; a "pair" of exercises is not a partner.)
+      if (opensWithStop(row) && !isWarmCoolMobility(row)) expect({ id, ok: lines[0].startsWith('1. Stop first:') }).toEqual({ id, ok: true });
       const ownRules = new Set((stopRulesOf.get(id) ?? []).map((rule) => rule.ordinal));
       for (const [, numbers] of row.correction_path.matchAll(/stop rules? ([\d, and]+)/gi)) {
         for (const number of numbers.match(/\d+/g) ?? []) expect({ id, number, exists: ownRules.has(number) }).toEqual({ id, number, exists: true });
@@ -276,6 +278,16 @@ describe('R7 drafted exit conditions and correction paths', () => {
       const row = byId.get(id);
       expect({ id, inOwnCorrections: (row?.corrections ?? '').replace(/\s+/g, ' ').includes(sentence.split('. ')[0].replace(/[.]$/, '')) }).toEqual({ id, inOwnCorrections: true });
       expect({ id, onLine1: (row?.correction_path ?? '').split('\n')[0].includes(sentence) }).toEqual({ id, onLine1: true });
+    }
+  });
+
+  it('does not say "no word or prompt from the coach" where the drill\'s own stimulus is the coach\'s call or count', () => {
+    // Codex on #2298 (Step-Drag on Call): a call-driven drill cannot be passed "with no word or prompt from the coach".
+    const call = /\b(on call|on the call|on (?:a|the) (?:coach'?s? )?(?:call|cue|signal)|(?:coach|partner|feeder|athlete|boxer|assistant)(?:'s)?\s+(?:calls?|called|calling|cues?|signals?|shouts?|counts?)\b|called|calls? (?:out|the|a|each|an|it)\b|call-?and-?response|react(?:s|ing)? to (?:a |the )?(?:call|cue|signal))/i;
+    for (const row of doneRows) {
+      if (!drafted(row, 'exit_condition')) continue;
+      const own = [row.name, row.execution, row.purpose, ...(cuesOf.get(row.drill_id) ?? [])].join(' ');
+      if (call.test(own)) expect({ id: row.drill_id, ok: !row.exit_condition.includes('with no word or prompt from the coach') }).toEqual({ id: row.drill_id, ok: true });
     }
   });
 });
