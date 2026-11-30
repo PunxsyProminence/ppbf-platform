@@ -4,7 +4,11 @@ import { gymDayIso } from '@/src/lib/gymTime';
 
 import { type ActorIdentity, assertActorCanAccessAthlete } from './access';
 import { writePilotAuditEvent } from './audit';
-import { type AthleteDevelopmentBlockRow, hasBlockWriteMembership } from './athleteDevelopmentBlocks';
+import {
+  type AthleteDevelopmentBlockRow,
+  DEVELOPMENT_BLOCK_WRITE_ROLES,
+  hasBlockWriteMembership,
+} from './athleteDevelopmentBlocks';
 import { query, withTransaction } from './db';
 import { ForbiddenError, ValidationError } from './errors';
 
@@ -43,6 +47,14 @@ import { ForbiddenError, ValidationError } from './errors';
 // membership floor and the reach check run before it, and every statement in it
 // runs on its own client. A transaction that held one connection while waiting
 // for another could, ten at once, hold the whole pool and wait forever.
+//
+// WHO, AGAIN, UNDER THE LOCK (W6-FIX-2, Codex on #2292). The membership floor
+// before the transaction is a pool read, and a click can then wait on the plan
+// locks for as long as another write holds them. The status path this replaced
+// re-read the membership right before each write, so both clicks read it again
+// on their own client, after the plan locks and FOR SHARE, as the start path
+// does (athleteTrackStart.ts): a membership turned off while the click waited
+// gets no write, and one being turned off now waits for this click to finish.
 
 interface PlanBlockRow {
   block_id: string;
@@ -62,13 +74,15 @@ export interface RedatedBlock {
   ends_on: string;
 }
 
+function notPermitted(): ForbiddenError {
+  return new ForbiddenError(
+    'This account may not author development blocks in this organization.',
+    'DEVELOPMENT_BLOCK_CREATOR_NOT_PERMITTED',
+  );
+}
+
 async function assertMayWrite(actor: ActorIdentity): Promise<void> {
-  if (!(await hasBlockWriteMembership(actor.accountId, actor.organizationId))) {
-    throw new ForbiddenError(
-      'This account may not author development blocks in this organization.',
-      'DEVELOPMENT_BLOCK_CREATOR_NOT_PERMITTED',
-    );
-  }
+  if (!(await hasBlockWriteMembership(actor.accountId, actor.organizationId))) throw notPermitted();
 }
 
 /** The plan the named block belongs to, in plan order, with the named block's own row. Null when it is not reachable. */
@@ -128,21 +142,32 @@ const BLOCK_FIELDS = `organization_id, block_id, athlete_id, title, training_emp
   created_by_account_id, created_at, updated_at`;
 
 /**
- * Locks the plan's block rows on `client` (block-id order) and reads the plan
- * again under the lock. Null when the named block is gone or no longer live.
+ * Locks the plan's block rows on `client` (block-id order), re-reads the
+ * actor's write membership under the lock, and reads the plan again. Throws
+ * the pre-check's refusal when the membership is gone; null when the named
+ * block is gone or no longer live.
  */
 async function lockAndReadPlan(
   client: PoolClient,
-  organizationId: string,
+  actor: ActorIdentity,
   found: { named: PlanBlockRow; blocks: PlanBlockRow[] },
   blockId: string,
 ): Promise<{ named: PlanBlockRow; blocks: PlanBlockRow[] } | null> {
+  const organizationId = actor.organizationId;
   await client.query(
     `select block_id from pilot.athlete_development_blocks
       where organization_id = $1 and block_id = any($2::text[])
       order by block_id for update`,
     [organizationId, found.blocks.map((block) => block.block_id)],
   );
+  // The membership, read on this client after the wait for the plan locks.
+  const membership = await client.query(
+    `select 1 from pilot.organization_memberships
+      where account_id = $1 and organization_id = $2 and active_flag = true and role = any($3::text[])
+      for share`,
+    [actor.accountId, organizationId, [...DEVELOPMENT_BLOCK_WRITE_ROLES]],
+  );
+  if (membership.rowCount === 0) throw notPermitted();
   // The athlete, read on this client: one deleted since the reach check gets no write.
   const live = await client.query(
     `select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 and deleted_at is null`,
@@ -163,7 +188,7 @@ export async function completeBlockAndOpenNext(
   if (!found) return null;
 
   return withTransaction(async (client) => {
-    const plan = await lockAndReadPlan(client, actor.organizationId, found, blockId);
+    const plan = await lockAndReadPlan(client, actor, found, blockId);
     if (!plan) return null;
     if (plan.named.status === 'cancelled') {
       throw new ValidationError('A cancelled block cannot be completed.', 'BLOCK_CANCELLED');
@@ -228,7 +253,7 @@ export async function redateRestFromToday(
     // fixed order, so two clicks cannot deadlock) make the second wait for the
     // first to commit; reading the plan again under the lock means the second sees
     // the moved dates, finds its first block already starts today, and is refused.
-    const plan = await lockAndReadPlan(client, actor.organizationId, found, blockId);
+    const plan = await lockAndReadPlan(client, actor, found, blockId);
     if (!plan) return null;
     const remaining = plan.blocks.filter((block) => block.status === 'draft' || block.status === 'active');
     if (remaining.length === 0) {
