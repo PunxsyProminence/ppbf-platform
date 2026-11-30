@@ -247,8 +247,11 @@ Locators (App Overwatch, Q-R8-6 on #2285):
    npm run r8:convert-excerpts -- "<frozen Backbone folder>" --out "<new folder outside the repository>" --picks "<picks file>"
    ```
 
-   The converter refuses an `--out` inside the repository or one that is not empty. It prints
-   counts, ids, hashes, lengths and locators only, never passage text. Expected:
+   Use a new local folder that is not synced to the cloud (not OneDrive, Desktop or Documents).
+   The converter refuses an `--out` inside this repository or any other git checkout (symlinks
+   and junctions resolved) or one that is not empty. It prints counts, ids, hashes and lengths
+   only, never passage text; its error messages name files, pointers and passage ids, never what
+   they hold. Expected:
 
    | Line | Expected |
    |---|---:|
@@ -259,7 +262,8 @@ Locators (App Overwatch, Q-R8-6 on #2285):
    | `excerpts` | 281 (open_licence 115, licensed_excerpt_only 16, unknown 150) |
 
    Each passage held out lowers `excerpts` by one, and the file count too if it was its source's
-   only passage. If the converter stops, it names why: a manifest or file hash that changed, a
+   only passage; a held-out passage that a record also quotes for the same source still loads,
+   once, with the record locator. If the converter stops, it names why: a manifest or file hash that changed, a
    passage whose string does not match table 3, a missing source, or ACSM without picks. Fix the
    cause; do not edit the frozen files.
 4. Upload the output folder's files to the container (Azure Portal → storage account
@@ -276,7 +280,8 @@ Locators (App Overwatch, Q-R8-6 on #2285):
    SHADOW serves a passage only once its source is approved and verified, and shows its text only
    where the source is `ppbf_owned` or `open_licence`. The rest show as titles.
 9. Keep the converter's output folder outside the repository until the load is confirmed, then
-   delete it.
+   delete it. Never paste or attach an output file, or any passage in it, to a PR, an issue, a
+   chat or a log. The picks file holds hashes only and may be kept.
 
 Known limits:
 - The 10 rule-book passages (the USA Boxing 2026 rule book and 58 Pa. Code ch. 21) are graded like

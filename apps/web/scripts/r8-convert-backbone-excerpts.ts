@@ -25,8 +25,9 @@ import { isExcerptBudgeted, MAX_EXCERPT_CHARACTERS_PER_NON_OWNED_SOURCE, MAX_EXC
 // App Overwatch runs it on Jason's PC, where the frozen Backbone is, and uploads
 // the output to the private container. THE OUTPUT IS NEVER COMMITTED: it is
 // licensed text (OD-2026-10-02-013 answer 2A). The converter refuses an --out
-// inside this repository or one that is not empty, and prints no passage text:
-// counts, ids, hashes, lengths and locators only.
+// inside this repository or any git checkout, or one that is not empty, and
+// prints no passage text: counts, ids, hashes and lengths only. No error
+// message quotes a Backbone file (parseJson).
 //
 // WHAT IT READS, ALL PINNED: FREEZE_MANIFEST.json (sha256[:16] FREEZE_MANIFEST_SHA256_16)
 // and every Backbone file it opens against that manifest; R8P table 3, the
@@ -64,6 +65,19 @@ export class ConvertError extends Error {}
 
 const sha16 = (bytes: Buffer | string) => crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 16);
 
+/**
+ * JSON.parse without its message: V8 quotes the text around the error, which in
+ * a Backbone file is passage text. A leading byte-order mark is dropped, as the
+ * loader drops it (a file saved by Windows PowerShell carries one).
+ */
+function parseJson(bytes: Buffer, label: string): unknown {
+  try {
+    return JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
+  } catch {
+    throw new ConvertError(`${label}: not valid JSON`);
+  }
+}
+
 export interface LibrarySource { sourceId: string; title: string; doi: string; pmid: string; rights: string }
 
 export interface ConvertInput {
@@ -93,7 +107,7 @@ function readManifest(backboneDir: string, expected: string): Map<string, string
   if (!fs.existsSync(file)) throw new ConvertError(`not found: ${file}`);
   const bytes = fs.readFileSync(file);
   if (sha16(bytes) !== expected) throw new ConvertError(`FREEZE_MANIFEST.json hashes to ${sha16(bytes)}, not the frozen ${expected}`);
-  const manifest = JSON.parse(bytes.toString('utf8')) as { files?: Array<{ path: string; sha256_16: string }> };
+  const manifest = parseJson(bytes, 'FREEZE_MANIFEST.json') as { files?: Array<{ path: string; sha256_16: string }> };
   if (!Array.isArray(manifest.files)) throw new ConvertError('FREEZE_MANIFEST.json: files[] is missing');
   return new Map(manifest.files.map((entry) => [entry.path, entry.sha256_16]));
 }
@@ -116,10 +130,12 @@ export function convertBackboneExcerpts(input: ConvertInput): ConvertResult {
   const documents = new Map<string, unknown>();
   const open = (rel: string): unknown => {
     if (!documents.has(rel)) {
-      const bytes = fs.readFileSync(path.join(input.backboneDir, ...rel.split('/')));
       if (!manifest.has(rel)) throw new ConvertError(`${rel} is not in FREEZE_MANIFEST.json`);
+      const file = path.join(input.backboneDir, ...rel.split('/'));
+      if (!fs.existsSync(file)) throw new ConvertError(`${rel} is in FREEZE_MANIFEST.json but not in the Backbone folder`);
+      const bytes = fs.readFileSync(file);
       if (manifest.get(rel) !== sha16(bytes)) throw new ConvertError(`${rel}: hash ${sha16(bytes)} differs from FREEZE_MANIFEST.json; the frozen Backbone has changed`);
-      documents.set(rel, JSON.parse(bytes.toString('utf8')));
+      documents.set(rel, parseJson(bytes, rel));
     }
     return documents.get(rel);
   };
@@ -180,7 +196,8 @@ export function convertBackboneExcerpts(input: ConvertInput): ConvertResult {
       format: EXCERPT_FILE_FORMAT,
       source_id: source.sourceId,
       document_name: `${source.title.slice(0, MAX_DOCUMENT_NAME_LENGTH - suffix.length).trim()}${suffix}`,
-      citation: (ids ? `${source.title}. ${ids}` : source.title).slice(0, MAX_CITATION_LENGTH).trim(),
+      // A title that already ends a sentence takes no second full stop.
+      citation: (ids ? `${source.title}${/[.?!]$/.test(source.title) ? '' : '.'} ${ids}` : source.title).slice(0, MAX_CITATION_LENGTH).trim(),
       excerpts: excerpts.map(({ locator, text }) => ({ locator, text })),
     };
     const name = `${source.sourceId}.json`;
@@ -210,12 +227,31 @@ export function loadLibrarySources(repoRoot = REPO_ROOT): ConvertInput['sources'
   return { bySeedId, byRegistrationKey };
 }
 
-/** Refuses an --out inside this repository or one that is not empty. Run before anything is read. */
+/** A path with its nearest existing ancestor resolved through symlinks and junctions. */
+function resolveReal(target: string): string {
+  let existing = path.resolve(target);
+  const rest: string[] = [];
+  while (!fs.existsSync(existing) && path.dirname(existing) !== existing) {
+    rest.unshift(path.basename(existing));
+    existing = path.dirname(existing);
+  }
+  return path.join(fs.realpathSync.native(existing), ...rest);
+}
+
+/**
+ * Refuses an --out inside this repository, inside any other git checkout (a
+ * second clone, a worktree's main checkout), or one that is not empty; both
+ * paths are compared after symlinks and junctions are resolved. Run before
+ * anything is read.
+ */
 export function checkOutput(outDir: string, repoRoot = REPO_ROOT): string {
-  const out = path.resolve(outDir);
-  const relative = path.relative(path.resolve(repoRoot), out);
-  if (relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))) {
-    throw new ConvertError('--out is inside the repository; licensed text never goes in the repository (OD-2026-10-02-013 2A)');
+  const out = resolveReal(outDir);
+  const relative = path.relative(resolveReal(repoRoot), out);
+  const outside = path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`);
+  if (!outside) throw new ConvertError('--out is inside the repository; licensed text never goes in the repository (OD-2026-10-02-013 2A)');
+  for (let dir = out; ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, '.git'))) throw new ConvertError(`--out is inside the git checkout ${dir}; licensed text never goes in a repository (OD-2026-10-02-013 2A)`);
+    if (path.dirname(dir) === dir) break;
   }
   if (fs.existsSync(out) && fs.readdirSync(out).length > 0) throw new ConvertError(`--out ${out} is not empty`);
   return out;
@@ -228,7 +264,7 @@ export function writeOutput(outDir: string, files: ConvertedFile[], repoRoot = R
   for (const file of files) fs.writeFileSync(path.join(out, file.name), `${JSON.stringify(file.content, null, 2)}\n`);
 }
 
-/** The run as log lines: counts, ids, hashes, lengths and locators. Never passage text. */
+/** The run as log lines: counts, ids, hashes and lengths. Never passage text or a locator. */
 export function describeResult(result: ConvertResult): string[] {
   const excerpts = result.files.reduce((sum, file) => sum + file.content.excerpts.length, 0);
   const byClass = (rights: string) => result.files.filter((file) => file.rights === rights).reduce((sum, file) => sum + file.content.excerpts.length, 0);
@@ -258,7 +294,7 @@ function main(argv: string[]): void {
   }
   if (positional.length !== 1 || !out) throw new ConvertError('usage: r8:convert-excerpts -- <frozen Backbone folder> --out <folder outside the repo> [--picks <json>]');
   checkOutput(out);
-  const picks = picksFile ? JSON.parse(fs.readFileSync(picksFile, 'utf8')) as Record<string, string[]> : {};
+  const picks = picksFile ? parseJson(fs.readFileSync(picksFile), 'the picks file') as Record<string, string[]> : {};
   const result = convertBackboneExcerpts({
     backboneDir: path.resolve(positional[0]), crosswalkFile: path.join(REPO_ROOT, CROSSWALK_FILE), sources: loadLibrarySources(), picks,
   });
