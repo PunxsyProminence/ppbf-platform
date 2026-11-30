@@ -349,7 +349,9 @@ describe('the youth and recreational content added to a gym that has everything 
       `select details from pilot.training_tracks where organization_id = $1 and track_id = $2`,
       [ORG, DOC154],
     );
-    const { groups, beside_lines: beside } = rows[0].details;
+    const { groups } = rows[0].details;
+    // Lane YR's two; lane PL2's notes on sheets 3-4 (OD-2026-11-16-004 ruling 2) follow them.
+    const beside = rows[0].details.beside_lines.slice(0, 2);
     expect(beside.map((line) => [line.block_index, line.line_key])).toEqual([[5, 'USAB-R11'], [10, 'USAB-R11']]);
     expect(groups[0].blocks[5].text).toBe(beside[0].sheet_text);
     expect(groups[1].blocks[10].text).toBe(beside[1].sheet_text);
@@ -413,6 +415,9 @@ describe('lane PL2: DOC-154 sheets 3 and 4 on a gym that already holds lane YR (
       [ORG, DOC154],
     );
     expect(rows.map((row) => [row.version, row.current, row.active, row.sheets])).toEqual([[1, false, false, 2], [2, true, true, 4]]);
+    // Ruling 2's ten notes ride on version 2 only; version 1 keeps lane YR's two.
+    const besideCount = (details: unknown) => (details as { beside_lines: unknown[] }).beside_lines.length;
+    expect(rows.map((row) => besideCount(row.details))).toEqual([2, 12]);
     expect(rows[0].track_id).toBe(DOC154);
     expect(rows[1].supersedes).toBe(DOC154);
     expect(rows[1].details).toEqual(JSON.parse(committedDoc154.details));

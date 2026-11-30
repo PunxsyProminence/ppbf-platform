@@ -207,6 +207,50 @@ describe('Library page', () => {
     expect(screen.getByText('PPBF owner-authored')).toBeInTheDocument();
   });
 
+  // Lane PL2 (OD-2026-11-16-004 ruling 2; OD-2026-11-29-002 O2 A): the committed DOC-154 row, as the seed holds it.
+  it('shows ruling 2\'s notes under the right lines of sheets 3 and 4, the committed row as loaded, and the checklists as glyphs', async () => {
+    const fs = jest.requireActual('node:fs') as typeof import('node:fs');
+    const path = jest.requireActual('node:path') as typeof import('node:path');
+    const { readCsv } = jest.requireActual('@/src/server/pilot/contentImport/csv') as typeof import('@/src/server/pilot/contentImport/csv');
+    const table = readCsv(fs.readFileSync(path.join(__dirname, '../../../seed-data/training-tracks/seed_training_tracks.csv'), 'utf8'));
+    const record = table.records.find((candidate) => candidate.cells[table.header.indexOf('track_id')] === 'trk_98f1b755dce913')!;
+    const details = JSON.parse(record.cells[table.header.indexOf('details')]);
+    mockReads({ ...FIGHT_WEEK, details });
+    await openFirst(FIGHT_WEEK_SUMMARY.name);
+    await screen.findByText('5 DAYS OUT FROM WEIGH-IN – FIGHT WEEK CHECKLIST (USA BOXING)');
+
+    const SODIUM = 'Sodium matters. Boxers train hot, in long sleeves, and sweat heavily. Plain water in large volumes without sodium can cause problems';
+    const MINORS = 'For under-18s, the ACSM 2021 consensus discourages any weight making (all weight-category sports, partly boxing).';
+    const notesUnder = (text: string) => screen.getAllByText(text).map((line) => {
+      const item = line.closest('li')!;
+      return within(item).queryAllByText(/^(Sodium matters\.|For under-18s,|'Day-before')/).map((note) => note.textContent!.slice(0, 14));
+    });
+    expect(notesUnder('DAY -4 Speed & movement focus. Cut junk food, soda, excess salt.')).toEqual([['Sodium matters', 'For under-18s,']]);
+    expect(notesUnder('DAY -4 Speed & movement focus. Remove junk food and excess salt.')).toEqual([['Sodium matters', 'For under-18s,']]);
+    expect(notesUnder('DAY -3 Light technical work. Begin slightly lower carbs.')).toEqual([['For under-18s,']]);
+    expect(notesUnder('DAY -3 Light technical work. Slightly reduce carbs.')).toEqual([['For under-18s,']]);
+    expect(notesUnder('No extreme weight cutting')).toEqual([['For under-18s,'], ['For under-18s,']]);
+    expect(notesUnder('DAY -1 REST / WEIGH-IN. Stay calm. Small sips after weigh-in.')).toEqual([["'Day-before' c"], ["'Day-before' c"]]);
+    // Lines the ruling does not name carry nothing.
+    expect(notesUnder('Avoid salty / fried foods')).toEqual([[], []]);
+    expect(notesUnder('DAY -5 Sharp technical session. Hydrate normally.')).toEqual([[]]);
+    // 10 notes plus lane YR's two; each says what it is in words, and none is left over at a sheet's end.
+    expect(screen.getAllByText(SODIUM)).toHaveLength(2);
+    expect(screen.getAllByText(MINORS)).toHaveLength(6);
+    expect(screen.getAllByText('Shown beside the sheet')).toHaveLength(12);
+    expect(screen.queryByText('Shown beside this sheet')).toBeNull();
+    expect(screen.queryByText('Shown beside the sheets')).toBeNull();
+    // The AI-draft label shows with each minors line (J3 A).
+    expect(screen.getAllByText(/^AI draft \(PL2 finding 2026-11-28, J3 A example; adopted by lane PL2, 2026-11-30; OD-2026-11-29-002 PL2 J3 A\): in PPBF's own words, not the ACSM text\./)).toHaveLength(6);
+    // The sheet text is unchanged and the checklists stay glyphs: no input, no alert.
+    const day5 = screen.getByText('DAY -5 Sharp technical session only (no hard conditioning). Hydrate normally.');
+    expect(day5.closest('li')!.textContent).toBe('☐ DAY -5 Sharp technical session only (no hard conditioning). Hydrate normally.');
+    expect(screen.getAllByText('Athlete: ____________ Weight Class: ______ Target Weight: ______')).toHaveLength(2);
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+    expect(screen.queryAllByRole('textbox')).toHaveLength(0);
+    expect(screen.queryAllByRole('alert')).toHaveLength(0);
+  });
+
   it('never drops a beside line whose text does not match: it shows at the end of its group, or of the track', async () => {
     const track = {
       ...FIGHT_WEEK,
