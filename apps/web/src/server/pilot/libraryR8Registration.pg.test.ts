@@ -343,6 +343,10 @@ describe('R8 source registration (real database)', () => {
   test('a registered source archived, or with an identifier it wrote removed or changed, is a conflict, not complete; review-state fields are not compared (Codex P2 on #2294)', async () => {
     const papers = list.filter((candidate) => candidate.metadata.doi && candidate.metadata.pmid && candidate.metadata.tier_basis);
     const [archived, noPmid, otherIdentifier, reviewed] = papers;
+    // A registration-owned key the entry does not carry, gained afterwards.
+    const gained = entry('EXT-PA-58-21');
+    expect(gained.metadata.tier_basis).toBeUndefined();
+    await rawQuery(`update pilot.shadow_library_sources set metadata = metadata || '{"tier_basis": "changed"}'::jsonb where source_id = $1`, [gained.sourceId]);
     await rawQuery(`update pilot.shadow_library_sources set status = 'archived' where source_id = $1`, [archived.sourceId]);
     await rawQuery(`update pilot.shadow_library_sources set metadata = metadata - 'pmid' where source_id = $1`, [noPmid.sourceId]);
     await rawQuery(`update pilot.shadow_library_sources set metadata = metadata || '{"identifier": "10.0000/other"}'::jsonb where source_id = $1`, [otherIdentifier.sourceId]);
@@ -354,9 +358,10 @@ describe('R8 source registration (real database)', () => {
     expect(byKey(dry.result!.plan, archived.sourceKey)).toMatchObject({ status: 'conflict', conflict: 'this id is held with other status' });
     expect(byKey(dry.result!.plan, noPmid.sourceKey)).toMatchObject({ status: 'conflict', conflict: 'this id is held with other metadata.pmid' });
     expect(byKey(dry.result!.plan, otherIdentifier.sourceKey)).toMatchObject({ status: 'conflict', conflict: 'this id is held with other metadata.identifier' });
+    expect(byKey(dry.result!.plan, gained.sourceKey)).toMatchObject({ status: 'conflict', conflict: 'this id is held with other metadata.tier_basis' });
     expect(byKey(dry.result!.plan, reviewed.sourceKey)).toMatchObject({ status: 'complete', conflict: null });
-    // ACSM (changed in the test above) and these three.
-    expect(reg.countRegistrationPlan(dry.result!.plan)).toMatchObject({ complete: 81, conflict: 4 });
+    // ACSM (changed in the test above) and these four.
+    expect(reg.countRegistrationPlan(dry.result!.plan)).toMatchObject({ complete: 80, conflict: 5 });
     // The log names fields only, never a value.
     expect(dry.log).not.toContain('10.0000/other');
     const refused = await run({ apply: true, confirm: reg.REGISTER_CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });

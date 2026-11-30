@@ -10,6 +10,7 @@ import path from 'node:path';
 import { publicationIdentifiers } from './shadowPublicationKey';
 import {
   REGISTER_CONFIRM_PHRASE,
+  REGISTRATION_METADATA_KEYS,
   REGISTER_COUNTS,
   REGISTER_LIST_FILE,
   REGISTER_LIST_SHA256_16,
@@ -69,6 +70,11 @@ describe('loadRegistrations on R8P table 4', () => {
     expect(registrationSourceId('EXT-ACSM-2021')).toBe(registrationSourceId('EXT-ACSM-2021'));
     expect(new Set(rows.map((row) => row.sourceId)).size).toBe(85);
     for (const row of rows) expect(row.sourceId).toBe(registrationSourceId(row.sourceKey));
+  });
+
+  test('the metadata keys the plan compares are exactly the keys the registrations write (Codex P2 on #2294)', () => {
+    const written = new Set(rows.flatMap((row) => Object.keys(row.metadata)));
+    expect([...written].sort()).toEqual([...REGISTRATION_METADATA_KEYS].sort());
   });
 
   test('both DOI and PMID are kept, so either one finds a duplicate (Codex finding 3 on #2285)', () => {

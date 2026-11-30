@@ -222,8 +222,11 @@ interface HeldRow {
   metadata: Record<string, unknown> | null;
 }
 
-/** The metadata keys this operation writes; review-state fields are a person's and are never compared. */
-const REGISTRATION_METADATA_KEYS = ['registered_by', 'backbone_source_key', 'doi', 'pmid', 'identifier_kind', 'identifier', 'tier_basis'] as const;
+/**
+ * The metadata keys this operation writes (loadRegistrations; a unit test holds
+ * the two together). Review-state fields are a person's and are never compared.
+ */
+export const REGISTRATION_METADATA_KEYS = ['registered_by', 'backbone_source_key', 'doi', 'pmid', 'identifier_kind', 'identifier', 'tier_basis'] as const;
 
 /**
  * The registration-owned fields on which a held row differs from its entry, by

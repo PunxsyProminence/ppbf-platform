@@ -375,8 +375,12 @@ export async function runRightsApply(options: RightsApplyOptions): Promise<Right
     // and the copy writers (import-shadow-research.mjs,
     // pilot-rescope-library-baseline.mjs) take no lock on the original. SHARE ROW
     // EXCLUSIVE lets reads through and makes every insert, update and delete
-    // wait for this commit, so a copy written meanwhile reads the class written
-    // here. Held for the apply's seconds only; lock_timeout bounds the wait for it.
+    // wait: a copy either committed before this lock (and is in the plan) or is
+    // written after this commit. One that copies its original's class (the
+    // rescope) then reads the class written here; any other shows in the next
+    // dry run. A writer already holding a source row lock that then writes can
+    // deadlock with this; Postgres aborts one side, and nothing here is half
+    // written. Held for the apply's seconds only; lock_timeout bounds the wait.
     await client.query('lock table pilot.shadow_library_sources in share row exclusive mode');
     const actor = await resolvePlatformReviewer(client, organizationId, actorAccountId);
     const plan = await buildRightsPlan(client, { target: options.target, organizationId, actorAccountId, list, allowMissing, lock: true });
