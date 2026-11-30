@@ -282,41 +282,104 @@ describe('W6-FIX: the right athlete, the hold warning, the request key, the list
   const progressReads = () => calls().filter(([url]) => url.includes('/class-plans/progress?')).map(([url]) => url);
   const issueBodies = () => calls().filter(([url]) => url === '/api/pilot/workout-templates/issue').map(([, init]) => JSON.parse(init!.body as string));
 
-  it('#2277:119: a write for athlete one that answers after the coach moved to athlete two reloads athlete two, never one', async () => {
+  it('#2277:119: a plan read for athlete one that answers after the coach chose athlete two never shows under two', async () => {
+    const lateRead = deferred();
+    twoAthleteServer((url) => (url.includes('/class-plans/progress?') && url.includes('athlete_id=ath-1') ? lateRead.promise : null));
+    render(<PlanProgress trackId="trk_1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'See where an athlete is on this plan' }));
+    const picker = await screen.findByLabelText('Which athlete');
+    await waitFor(() => expect(picker).not.toBeDisabled());
+    fireEvent.change(picker, { target: { value: 'ath-1' } });
+    fireEvent.change(picker, { target: { value: 'ath-2' } });
+    await screen.findByRole('option', { name: 'Week 2: Athlete two (active)' });
+    lateRead.resolve(json({ ok: true, plans: [plan()] }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByLabelText('Show block')).toHaveValue('c2');
+    expect(screen.getAllByRole('button', { name: 'Mark done' })).toHaveLength(1);
+  });
+
+  it('#2277:119/#2277:200: while a write runs no other athlete can be chosen, and its answer, a refusal included, shows under the athlete it was for', async () => {
     const markAnswer = deferred();
-    twoAthleteServer((url, init) => (url === '/api/pilot/coach/class-plans/progress' && init?.method === 'POST' ? markAnswer.promise : null));
+    twoAthleteServer((url, init) => {
+      if (url === '/api/pilot/coach/class-plans/progress' && init?.method === 'POST') return markAnswer.promise;
+      if (url.includes('/class-plans/athletes?')) return json({ ok: true, athletes: [{ athlete_id: 'ath-2', full_name: 'Test Athlete Two', last_marked_on: null }] });
+      return null;
+    });
     const picker = await openAndPick('ath-1');
     const row = screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: 'Mark done' }));
+    await waitFor(() => expect(picker).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Test Athlete Two · nothing marked yet' })).toBeDisabled();
+    // Even a change that gets through is refused while the write runs.
     fireEvent.change(picker, { target: { value: 'ath-2' } });
-    await screen.findByRole('option', { name: 'Week 2: Athlete two (active)' });
+    expect(progressReads().every((url) => url.includes('athlete_id=ath-1'))).toBe(true);
 
-    markAnswer.resolve(json({ ok: true }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Mark done' })).not.toBeDisabled());
-    // Every read after the switch is for athlete two, and athlete one's blocks are not behind the buttons.
-    expect(progressReads().at(-1)).toContain('athlete_id=ath-2');
-    expect(screen.getByLabelText('Show block')).toHaveValue('c2');
-    expect(screen.queryByRole('option', { name: 'Week 2: Move (active)' })).toBeNull();
-    // Athlete one's "Marked done." is not shown under athlete two.
-    expect(screen.queryByText('Marked done.')).toBeNull();
+    markAnswer.resolve(json({ error: 'Refused for One.' }, false));
+    expect(await screen.findByText('Refused for One.')).toBeInTheDocument();
+    await waitFor(() => expect(picker).not.toBeDisabled());
+    expect(picker).toHaveValue('ath-1');
+    expect(screen.getByRole('option', { name: 'Week 2: Move (active)' })).toBeInTheDocument();
   });
 
-  it('#2277:200: an issue for athlete one that answers after the switch is not shown or sent as athlete two\'s', async () => {
+  it('#2277:200/#2277:170: an issue answer, with its hold warning, shows under the athlete it was issued to, and not under the next one', async () => {
     const issueAnswer = deferred();
     twoAthleteServer((url) => (url === '/api/pilot/workout-templates/issue' ? issueAnswer.promise : null));
     const picker = await openAndPick('ath-1');
     const row = screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement;
     fireEvent.click(within(row).getByRole('button', { name: 'Issue this session' }));
+    await waitFor(() => expect(picker).toBeDisabled());
+    fireEvent.change(picker, { target: { value: 'ath-2' } });
+    issueAnswer.resolve(withStatus({ ok: true, issue_id: ISSUE_ID, hold_warning: { scope: 'all_training' } }, 201));
+    expect(await screen.findByText(/active training hold \(ALL TRAINING\)/)).toBeInTheDocument();
+    expect(screen.getByText('Issued from here', { exact: false })).toBeInTheDocument();
+    expect(picker).toHaveValue('ath-1');
+
+    await waitFor(() => expect(picker).not.toBeDisabled());
     fireEvent.change(picker, { target: { value: 'ath-2' } });
     await screen.findByRole('option', { name: 'Week 2: Athlete two (active)' });
-
-    issueAnswer.resolve(withStatus({ ok: true, issue_id: ISSUE_ID }, 201));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Mark done' })).not.toBeDisabled());
     expect(screen.queryByText('Issued from here', { exact: false })).toBeNull();
+    expect(screen.queryByText(/training hold/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
     await screen.findByText('Marked done.');
     const mark = calls().filter(([url, init]) => url === '/api/pilot/coach/class-plans/progress' && init?.method === 'POST').at(-1)!;
     expect(JSON.parse(mark[1]!.body as string)).toMatchObject({ block_id: 'c2', issue_id: '' });
+  });
+
+  it('#2277:167: an issue whose outcome is unknown says so in the issue screen\'s words, never "did not go through" or "reload"', async () => {
+    const answers: Array<() => Response> = [
+      () => withStatus({ error: 'internal detail' }, 503),
+      () => { throw new TypeError('network'); },
+      () => ({ ok: true, status: 201, json: async () => { throw new SyntaxError('bad body'); } }) as unknown as Response,
+    ];
+    mockServer([plan()], (url) => (url === '/api/pilot/workout-templates/issue' ? answers.shift()!() : null));
+    await openFor();
+    await screen.findByText(/Next session/);
+    const press = () => fireEvent.click(within(screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement).getByRole('button', { name: 'Issue this session' }));
+    press();
+    expect(await screen.findByText("This screen could not tell whether the session was issued. Check the athlete's Coach Cards before trying again.")).toBeInTheDocument();
+    expect(screen.queryByText(/internal detail/)).toBeNull();
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Issue this session' })[0]).not.toBeDisabled());
+    press();
+    expect(await screen.findByText("No answer came back, so this session may or may not have been issued. Check the athlete's Coach Cards before trying again.")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Issue this session' })[0]).not.toBeDisabled());
+    press();
+    expect(await screen.findByText("Issued, but the details could not be read here. Check the athlete's Coach Cards rather than issuing it again.")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/did not go through|reload/i);
+  });
+
+  it('#2277:167: a browser that cannot make a random id sends no request key, as the issue screen does', async () => {
+    const original = globalThis.crypto.randomUUID;
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      mockServer([plan()], (url) => (url === '/api/pilot/workout-templates/issue' ? withStatus({ ok: true, issue_id: ISSUE_ID }, 201) : null));
+      await openFor();
+      await screen.findByText(/Next session/);
+      fireEvent.click(within(screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement).getByRole('button', { name: 'Issue this session' }));
+      await screen.findByText('Issued. It is not marked: mark it yourself when it is done.');
+      expect(issueBodies()[0]).not.toHaveProperty('request_key');
+    } finally {
+      Object.defineProperty(globalThis.crypto, 'randomUUID', { value: original, configurable: true });
+    }
   });
 
   it('#2277:170: shows the training hold the issue answer carries, warn only, and says when it cannot be read', async () => {

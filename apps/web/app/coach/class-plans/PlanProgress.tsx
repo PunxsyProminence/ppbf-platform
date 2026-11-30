@@ -50,8 +50,30 @@ async function send(url: string, method: 'POST' | 'DELETE', body: unknown) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const payload = (await response.json().catch(() => ({}))) as Payload;
-  return { ok: response.ok, status: response.status, payload };
+  const parsed: unknown = await response.json().catch(() => null);
+  const readable = parsed !== null && typeof parsed === 'object';
+  return { ok: response.ok, status: response.status, readable, payload: (readable ? parsed : {}) as Payload };
+}
+
+type Sent = Awaited<ReturnType<typeof send>>;
+
+// The issue screen's own sentences (app/coach/workout-templates/page.tsx) for
+// an issue whose outcome this screen cannot know: the write may have landed,
+// so it never says "did not go through" and never says "reload" (a reload
+// loses the request key that makes a retry safe).
+const ISSUE_NO_ANSWER =
+  'No answer came back, so this session may or may not have been issued. '
+  + "Check the athlete's Coach Cards before trying again.";
+const ISSUE_UNKNOWN =
+  'This screen could not tell whether the session was issued. '
+  + "Check the athlete's Coach Cards before trying again.";
+const ISSUE_UNREAD =
+  "Issued, but the details could not be read here. Check the athlete's Coach Cards rather than issuing it again.";
+const WRITE_FAILED = 'That did not go through. Nothing was confirmed; reload before trying again.';
+
+/** A new request key, or null where the browser cannot make a random id (then none is sent, as on the issue screen). */
+function newRequestKey(): string | null {
+  return typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : null;
 }
 
 // The training hold an issue answer carries (OD-2026-11-29-001: warn, never
@@ -126,7 +148,8 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
   const [hold, setHold] = useState<HoldNote>(null);
   // Request keys of issues with no settled answer yet, by athlete and session,
   // kept across athlete switches: coming back to an athlete sends the same key.
-  const issueKeys = useRef<Record<string, string>>({});
+  const issueKeys = useRef<Record<string, string | null>>({});
+  const busyNow = useRef(false);
   const planRead = useRef(0);
   const [onPlanReads, setOnPlanReads] = useState(0);
   // The athlete chosen NOW. A write's answer can arrive after the coach moved
@@ -197,6 +220,9 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
 
   /** Choosing an athlete starts clean: what was issued, shown or keyed for the last one belongs to them, not this one. */
   function chooseAthlete(id: string) {
+    // No other athlete while a write runs: its answer, a refusal or a hold
+    // warning included, is shown under the athlete it was made for.
+    if (busyNow.current) return;
     chosen.current = id;
     setAthleteId(id);
     setMessage('');
@@ -207,34 +233,38 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
   }
 
   /**
-   * One write. Its answer speaks only for the athlete it was made for: when the
-   * coach has since chosen someone else, nothing about it is shown under them,
-   * and the reload is of the athlete chosen now.
+   * One write, for the athlete chosen when it was pressed. The athlete picker
+   * and the athletes-on-plan buttons are disabled until it answers (as on the
+   * workout-template issue screen), so what the answer says is shown under the
+   * athlete it was made for.
    */
   async function act(
-    run: () => Promise<{ ok: boolean; payload: Payload }>,
+    run: () => Promise<Sent>,
     done: string,
-    after?: (payload: Payload) => void,
+    options: { after?: (payload: Payload) => void; failed?: (result: Sent | null) => string; unread?: string } = {},
   ) {
-    const forAthlete = chosen.current;
-    const stillChosen = () => chosen.current === forAthlete;
+    busyNow.current = true;
     setBusy(true);
     setMessage('');
     setHold(null);
     try {
-      const { ok, payload } = await run();
-      if (!ok) {
-        if (stillChosen()) setMessage(payload.error ?? 'That did not go through. Nothing was confirmed; reload before trying again.');
+      let result: Sent;
+      try {
+        result = await run();
+      } catch {
+        setMessage(options.failed?.(null) ?? WRITE_FAILED);
         return;
       }
-      if (stillChosen()) {
-        setMessage(done);
-        after?.(payload);
+      if (!result.ok) {
+        setMessage(options.failed?.(result) ?? result.payload.error ?? WRITE_FAILED);
+        return;
       }
+      // Done, whatever else is true; an answer whose body cannot be read loses the details, never the fact.
+      setMessage(!result.readable && options.unread ? options.unread : done);
+      options.after?.(result.payload);
       await load(chosen.current);
-    } catch {
-      if (stillChosen()) setMessage('That did not go through. Nothing was confirmed; reload before trying again.');
     } finally {
+      busyNow.current = false;
       setBusy(false);
     }
   }
@@ -252,39 +282,47 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
         issue_id: state === 'done' ? issued[session.block_session_id] ?? '' : '',
       }),
       state === 'done' ? 'Marked done.' : 'Marked skipped.',
-      markDone,
+      { after: markDone },
     );
 
   const undo = (block: PlanBlock, session: PlanSession) =>
     act(
       () => send('/api/pilot/coach/class-plans/progress', 'DELETE', { block_id: block.block_id, block_session_id: session.block_session_id }),
       'Mark taken back.',
-      markDone,
+      { after: markDone },
     );
 
   const issue = (session: PlanSession) => {
-    const forAthlete = chosen.current;
-    const keyOf = JSON.stringify([forAthlete, session.block_session_id]);
+    const keyOf = JSON.stringify([chosen.current, session.block_session_id]);
     return act(async () => {
       // One key per issue, kept through every answer that does not say what
       // became of it, so a retry after a 5xx or a lost answer cannot issue
       // twice. Settled, as the workout-template issue screen reads it: issued
       // (201), already issued (200), or the key refused as another workout's.
-      const key = (issueKeys.current[keyOf] ??= crypto.randomUUID());
+      if (!(keyOf in issueKeys.current)) issueKeys.current[keyOf] = newRequestKey();
+      const key = issueKeys.current[keyOf];
       const result = await send('/api/pilot/workout-templates/issue', 'POST', {
         template_id: session.template?.template_id,
-        athlete_id: forAthlete,
-        request_key: key,
+        athlete_id: chosen.current,
+        ...(key ? { request_key: key } : {}),
       });
       const settled = result.status === 201
         || (result.status === 200 && result.payload.already_issued === true)
         || (result.status === 409 && result.payload.code === 'WORKOUT_ISSUE_REQUEST_KEY_REUSED');
       if (settled) delete issueKeys.current[keyOf];
       return result;
-    }, 'Issued. It is not marked: mark it yourself when it is done.', (payload) => {
-      // Only reached while the athlete it was issued to is still the one chosen.
-      if (payload.issue_id) setIssued((current) => ({ ...current, [session.block_session_id]: payload.issue_id as string }));
-      setHold(holdNoteFrom(payload.hold_warning));
+    }, 'Issued. It is not marked: mark it yourself when it is done.', {
+      unread: ISSUE_UNREAD,
+      after: (payload) => {
+        if (payload.issue_id) setIssued((current) => ({ ...current, [session.block_session_id]: payload.issue_id as string }));
+        setHold(holdNoteFrom(payload.hold_warning));
+      },
+      // A 5xx's own text is not repeated, and an unknown outcome is not "nothing happened".
+      failed: (result) => {
+        if (result === null) return ISSUE_NO_ANSWER;
+        if (result.status >= 400 && result.status < 500) return result.payload.error ?? ISSUE_UNKNOWN;
+        return ISSUE_UNKNOWN;
+      },
     });
   };
 
@@ -321,6 +359,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
                   type="button"
                   className="btn btn--ghost"
                   aria-pressed={entry.athlete_id === athleteId}
+                  disabled={busy}
                   onClick={() => chooseAthlete(entry.athlete_id)}
                 >
                   {`${entry.full_name} · ${entry.last_marked_on ? `last marked ${entry.last_marked_on}` : 'nothing marked yet'}`}
@@ -337,7 +376,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
           id="planAthlete"
           className="select"
           value={athleteId}
-          disabled={rosterState !== 'loaded' || athletes.length === 0}
+          disabled={rosterState !== 'loaded' || athletes.length === 0 || busy}
           onChange={(event) => chooseAthlete(event.target.value)}
         >
           <option value="">{rosterState === 'idle' ? 'Loading your athletes...' : 'Choose an athlete'}</option>
