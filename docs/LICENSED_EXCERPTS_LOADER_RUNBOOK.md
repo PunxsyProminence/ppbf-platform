@@ -104,13 +104,21 @@ section 4).
    | `conflict` | 0 |
    | `missing` | 0 on production |
 
-   Each row the run would change is listed by id, as `set unknown -> <class> (<basis>)`.
+   The `set_*` and `stays_unknown` counts include any copies on the platform shelf, so the
+   figures above hold when `copies_on_platform` is 0 (0 is expected; the importer copies only
+   PPBF's own programme source). `found_archived` counts listed sources that are retired: they
+   take their class like live ones. Each row the run would change is listed by id, as
+   `set unknown -> <class> (<basis>)`.
    - A **`conflict`** is a source someone already marked with another value. It blocks the run
-     and is never overwritten (Q-R8-3 A on #2285). Resolve it on /research, then dry-run again.
+     and is never overwritten (Q-R8-3 A on #2285). No screen sets a source's rights today
+     (audit F-162), so stop and post the conflicting ids to App Overwatch, who takes them to
+     Jason; dry-run again once they are settled.
    - A **`missing`** source is listed but not on the shelf. On staging it is listed and counted
-     only; on production it blocks.
+     only. On production it blocks, and nothing overrides that: stop and report the ids.
    - **`copies_on_platform`** take their original's class. **`copies_elsewhere_counted_only`**
      are copies in a gym's shelf, never changed.
+   - A refusal `ACTOR_NOT_REVIEWER` or `NOT_PLATFORM_SHELF` means the account given is not the
+     platform owner with a reviewer role.
 
    Copy the `plan_fingerprint`.
 3. Run again with `mode` apply, `confirm_apply` set to `APPLY LIBRARY RIGHTS` and
@@ -118,12 +126,17 @@ section 4).
    refuses before any write if anything changed. A dry run afterwards should read
    `set_open_licence: 0` and `set_licensed_excerpt_only: 0`, with every changed source counted
    under `complete`.
-4. Production: the same three steps. Both runs wait for the approval click, and the apply needs
+4. Production: the same three steps. Every production run waits for the approval click, and the apply needs
    **Jason's go** once the production dry run has been read. If the database preflight times out
    on a runner the firewall does not admit, dispatch the run again.
-5. Optional before and after: `pilot-check-library-rights.mjs` counts sources by rights value per shelf.
+5. Optional before and after: **run-checks** with the check `library-rights`
+   (`pilot-check-library-rights.mjs`) counts sources by rights value per shelf.
 
 ## One-time setup (Jason ran these on 2026-11-29, OD-2026-11-29-002)
+
+App Overwatch checked the result on 2026-11-29 with `az` and `gh` (OD-2026-11-29-002): the
+container, the two reader grants, the contributor grant and the four variables are in place.
+The observations below are from 2026-10-05, before the setup, and are kept as written.
 
 OBSERVED 2026-10-05 (read-only `az` queries):
 

@@ -148,6 +148,17 @@ describe(`${FILE}: what a dispatch can ask for`, () => {
     expect(pkg.scripts['pilot:library-rights']).toBe('tsx scripts/pilot-library-rights.ts');
   });
 
+  test('permissions are id-token write and contents read only; the app and the connection string are the target\'s, and the string is masked', () => {
+    expect(TEXT).toContain('\npermissions:\n  id-token: write\n  contents: read\n\n');
+    expect(TEXT).toContain("      CONTAINER_APP_NAME: ${{ inputs.target == 'production' && 'app-ppbf-production' || 'app-ppbf-staging' }}\n");
+    const resolve = runScript('Resolve Declared Database Target');
+    expect(resolve).toContain('--name "$CONTAINER_APP_NAME"');
+    expect(resolve).toContain('--resource-group "$RESOURCE_GROUP"');
+    // Masked before it is written to GITHUB_ENV, where later steps' env listings would show it.
+    expect(resolve.indexOf('echo "::add-mask::$CONN"')).toBeGreaterThan(-1);
+    expect(resolve.indexOf('echo "::add-mask::$CONN"')).toBeLessThan(resolve.indexOf('AZURE_POSTGRES_CONNECTION_STRING=$CONN'));
+  });
+
   test('no input is interpolated into a run block, and every secret is named one by one', () => {
     expect(runBodies(TEXT).length).toBeGreaterThan(20);
     expect(runBodies(TEXT).filter((line) => line.includes('${{'))).toEqual([]);
@@ -157,8 +168,11 @@ describe(`${FILE}: what a dispatch can ask for`, () => {
 });
 
 describe(`${FILE}: the guard, run by bash`, () => {
-  test('a dry run passes; a retyped target that differs, or an empty or dash-led actor, is refused', () => {
+  test('a dry run passes; a target outside the two, a retyped target that differs, or an empty or dash-led actor, is refused', () => {
     expect(guard({}).status).toBe(0);
+    expect(guard({ TARGET: 'staging', CONFIRM_TARGET: 'staging' }).status).toBe(0);
+    const other = guard({ TARGET: 'prod', CONFIRM_TARGET: 'prod' });
+    expect([other.status, other.output.includes('target must be staging or production')]).toEqual([1, true]);
     expect(guard({ CONFIRM_TARGET: 'staging' }).output).toContain('confirm_target does not match target');
     expect(guard({ ACTOR: '' }).status).not.toBe(0);
     expect(guard({ ACTOR: '--help' }).status).not.toBe(0);
@@ -172,8 +186,11 @@ describe(`${FILE}: the guard, run by bash`, () => {
   });
 
   test('a dry run carrying the phrase or a fingerprint is refused', () => {
-    expect(guard({ CONFIRM_APPLY: CONFIRM_PHRASE }).output).toContain('for apply mode only');
-    expect(guard({ EXPECTED_FINGERPRINT: FINGERPRINT }).output).toContain('for apply mode only');
+    for (const values of [{ CONFIRM_APPLY: CONFIRM_PHRASE }, { EXPECTED_FINGERPRINT: FINGERPRINT }]) {
+      const run = guard(values);
+      expect(run.output).toContain('for apply mode only');
+      expect(run.status).toBe(1);
+    }
   });
 
   test('an apply needs the exact phrase (the tool\'s) and a well-formed fingerprint', () => {

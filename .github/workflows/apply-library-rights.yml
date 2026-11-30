@@ -32,7 +32,7 @@ name: apply-library-rights
 # Dispatch-only for the reason in scripts/lib/postgres-write-target.mjs.
 #
 # Run order and how to read the plan: docs/LICENSED_EXCERPTS_LOADER_RUNBOOK.md,
-# "Rights apply run".
+# "Before the first load: the rights apply run (lane R8)".
 
 on:
   workflow_dispatch:
@@ -102,6 +102,10 @@ jobs:
           EXPECTED_FINGERPRINT: ${{ inputs.expected_fingerprint }}
         run: |
           set -euo pipefail
+          if [ "$TARGET" != "staging" ] && [ "$TARGET" != "production" ]; then
+            echo "::error::target must be staging or production."
+            exit 1
+          fi
           if [ "$TARGET" != "$CONFIRM_TARGET" ]; then
             echo "::error::confirm_target does not match target."
             exit 1
@@ -202,7 +206,7 @@ jobs:
       - name: Check The Database Is Reachable From This Runner
         uses: ./.github/actions/db-preflight
 
-      # A dry run opens no writable transaction. An apply happens only when
+      # A dry run reads and writes nothing (the script plans with reads only). An apply happens only when
       # PPBF_RIGHTS_APPLY is exactly 'true' (mode apply), with the phrase and
       # the reviewed fingerprint; the script checks each again itself.
       # PPBF_RIGHTS_ALLOW_MISSING is 'true' for staging only. Free text reaches
