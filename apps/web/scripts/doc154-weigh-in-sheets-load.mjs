@@ -108,10 +108,10 @@ export function sourceLineOf(block) {
   return block.type === 'checkbox' ? `${CHECKBOX}${block.text}` : block.type === 'bullet' ? `${BULLET}${block.text}` : block.text;
 }
 
-/** Sheets 3 and 4 as DOC-154 groups, read from the source-text file. */
-export function buildGroups(sourceText) {
-  if (sha256(sourceText) !== SOURCE_SHA256) {
-    throw new ExportError(`${SOURCE_FILE} has changed: sha256 ${sha256(sourceText)}, expected ${SOURCE_SHA256}. Nothing is written.`);
+/** Sheets 3 and 4 as DOC-154 groups, read from the source-text file (`expectedSha` is for tests only). */
+export function buildGroups(sourceText, expectedSha = SOURCE_SHA256) {
+  if (sha256(sourceText) !== expectedSha) {
+    throw new ExportError(`${SOURCE_FILE} has changed: sha256 ${sha256(sourceText)}, expected ${expectedSha}. Nothing is written.`);
   }
   return SHEETS.map((sheet) => {
     const [title, ...rest] = sheetLines(sourceText, sheet.heading);
@@ -155,7 +155,7 @@ export function withSheets(row, groups) {
 }
 
 /** The tracks file as this load writes it, from the committed file and the source text. */
-export function loadSheets(tracksText, sourceText) {
+export function loadSheets(tracksText, sourceText, expectedSha = SOURCE_SHA256) {
   const table = readCsv(tracksText);
   const rows = table.rows.map((cells) => Object.fromEntries(table.header.map((name, index) => [name, cells[index] ?? ''])));
   if (writeCsv(table.header, table.rows) !== tracksText) throw new ExportError(`${TRACKS_FILE} does not read back byte for byte; nothing is written`);
@@ -165,17 +165,28 @@ export function loadSheets(tracksText, sourceText) {
   if (sha256(rowLine(table.header, base)) !== V1_ROW_SHA256) {
     throw new ExportError(`the DOC-154 row without sheets 3 and 4 is not lane YR's row (sha256 ${sha256(rowLine(table.header, base))}, expected ${V1_ROW_SHA256}); nothing is written`);
   }
-  const next = withSheets(base, buildGroups(sourceText));
+  const next = withSheets(base, buildGroups(sourceText, expectedSha));
   return writeCsv(table.header, rows.map((row, index) => table.header.map((name) => (index === at ? next : row)[name] ?? '')));
 }
 
+/** A file as text with LF line ends (a Windows checkout may hold CRLF); a missing file stops the load. */
+function readText(file) {
+  if (!fs.existsSync(file)) throw new ExportError(`${file} not found; nothing is written`);
+  return fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+}
+
 export function main(argv) {
-  const check = argv.includes('--check');
+  const known = new Set(['--check', '--seed']);
   const seedAt = argv.indexOf('--seed');
-  const seedDir = seedAt >= 0 ? path.resolve(argv[seedAt + 1] ?? '') : path.join(REPO_ROOT, 'apps/web/seed-data');
+  const seedValue = seedAt >= 0 ? argv[seedAt + 1] : undefined;
+  if (seedAt >= 0 && (!seedValue || seedValue.startsWith('--'))) throw new ExportError('--seed needs a seed-data folder');
+  const unknown = argv.filter((arg, index) => !known.has(arg) && !(seedAt >= 0 && index === seedAt + 1));
+  if (unknown.length > 0) throw new ExportError(`unknown argument(s): ${unknown.join(' ')}`);
+  const check = argv.includes('--check');
+  const seedDir = seedAt >= 0 ? path.resolve(seedValue) : path.join(REPO_ROOT, 'apps/web/seed-data');
   const tracksPath = path.join(seedDir, TRACKS_FILE);
-  const current = fs.readFileSync(tracksPath, 'utf8');
-  const next = loadSheets(current, fs.readFileSync(path.join(REPO_ROOT, SOURCE_FILE), 'utf8'));
+  const current = readText(tracksPath);
+  const next = loadSheets(current, readText(path.join(REPO_ROOT, SOURCE_FILE)));
   if (check) {
     if (next !== current) {
       process.stderr.write(`${TRACKS_FILE} is not what the DOC-154 sheets 3-4 load writes; run it without --check\n`);

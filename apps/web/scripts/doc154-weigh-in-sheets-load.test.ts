@@ -121,6 +121,28 @@ describe('DOC-154 sheets 3 and 4 on the committed DOC-154 track', () => {
     expect(result.unknown).toContain('a line this load does not know how to keep');
   });
 
+  it('test 1 and 2: a sheet line missing from the source, or a lane YR row that moved, stops the load', () => {
+    const result = evaluate<{ missing: string; moved: string; flag: string }>(`
+      const fs = await import('node:fs');
+      const { createHash } = await import('node:crypto');
+      const tracks = fs.readFileSync(${JSON.stringify(TRACKS)}, 'utf8');
+      const source = fs.readFileSync(${JSON.stringify(SOURCE)}, 'utf8');
+      const stop = (fn) => { try { fn(); return 'no stop'; } catch (error) { return error.message; } };
+      // One checklist line taken out of sheet 3, re-pinned so only the count can stop it.
+      const short = source.replace('[ ] No energy drinks\\n', '');
+      const shortSha = createHash('sha256').update(short).digest('hex');
+      return {
+        missing: short === source ? 'not mutated' : stop(() => m.loadSheets(tracks, short, shortSha)),
+        // A sheet 1 line edited: the row without sheets 3-4 is no longer lane YR's.
+        moved: stop(() => m.loadSheets(tracks.replace('Breathe every exchange', 'Breathe each exchange'), source)),
+        flag: stop(() => m.main(['--seed'])),
+      };
+    `);
+    expect(result.missing).toContain('DOC-154 sheet 3: block counts');
+    expect(result.moved).toContain('is not lane YR\'s row');
+    expect(result.flag).toBe('--seed needs a seed-data folder');
+  });
+
   it('test 2: without sheets 3-4 the row is lane YR\'s byte for byte, so sheets 1-2 and the two USA Boxing lines are unchanged', () => {
     const result = evaluate<{ v1: string; pinned: string; groups: number; beside: [number, string][] }>(`
       const fs = await import('node:fs');
@@ -192,7 +214,7 @@ describe('DOC-154 sheets 3 and 4 on the committed DOC-154 track', () => {
       const text = JSON.stringify(group);
       expect(text).not.toMatch(/@|https?:|\d{3}[-. ]\d{4}/); // no address, link or phone number
       expect(text).not.toMatch(/\d\s*(lb|lbs|kg|pounds?|kilos?)\b/i); // no weight
-      // Digits only in the day rows, the dates and hash of the provenance lines, and the PDF file names.
+      // In the blocks, digits only in the day rows.
       const blockDigits = (group.blocks as Json[]).flatMap((block) => String(block.text).match(/\d+/g) ?? []);
       expect(blockDigits).toEqual(group.order === 3 ? ['5', '4', '3', '2', '1'] : ['6', '5', '4', '3', '2', '1']);
       // Every blank is still a run of underscores: nothing filled in.
