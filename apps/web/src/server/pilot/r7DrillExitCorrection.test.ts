@@ -100,6 +100,18 @@ type Label = { status?: unknown; sources?: unknown; draft?: unknown };
 const table = readCsv(fs.readFileSync(LIBRARY, 'utf8'));
 expect(table.problems).toEqual([]);
 const rows: Row[] = table.records.map(({ cells }) => Object.fromEntries(table.header.map((name, i) => [name, cells[i] ?? ''])));
+function childRows(file: string): Row[] {
+  const child = readCsv(fs.readFileSync(path.join(path.dirname(LIBRARY), file), 'utf8'));
+  expect(child.problems).toEqual([]);
+  return child.records.map(({ cells }) => Object.fromEntries(child.header.map((name, i) => [name, cells[i] ?? ''])));
+}
+const stopRulesOf = new Map<string, Row[]>();
+for (const rule of childRows('seed_drill_stop_rules.csv')) stopRulesOf.set(rule.drill_id, [...(stopRulesOf.get(rule.drill_id) ?? []), rule]);
+const cuesOf = new Map<string, string[]>();
+for (const cue of childRows('seed_drill_cues.csv')) cuesOf.set(cue.drill_id, [...(cuesOf.get(cue.drill_id) ?? []), cue.cue_text]);
+/** The partner, feeder or contact drills: their path opens with the stop (3.7 point 6; reviewers' finding on R7-2). */
+const opensWithStop = (row: Row) =>
+  row.contact_level !== 'none' || (stopRulesOf.get(row.drill_id) ?? []).some((rule) => /pair|feeder|partner|feed/i.test(rule.condition_text));
 const sha = (value: string) => crypto.createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 const isFt1 = (row: Row) => row.stage_keys.split('|').includes('FT1');
@@ -192,14 +204,31 @@ describe('R7 drafted exit conditions and correction paths', () => {
     }
   });
 
-  it('drafted "If it breaks" text is numbered, and opens with the stop for a drill at conditioned contact or above', () => {
+  it('drafted "If it breaks" text is numbered, each line ends with a full stop, cites only stop rules and cues the drill has, and opens with the stop on a contact, partner or feeder drill', () => {
     for (const row of doneRows) {
       if (!drafted(row, 'correction_path')) continue;
       const lines = row.correction_path.split('\n');
       const id = row.drill_id;
       expect({ id, ok: lines.every((line, i) => line.startsWith(`${i + 1}. `)) }).toEqual({ id, ok: true });
-      if (isContactTier(row)) expect({ id, ok: lines[0].startsWith('1. Stop first:') }).toEqual({ id, ok: true });
+      expect({ id, ok: lines.every((line) => line.endsWith('.')) }).toEqual({ id, ok: true });
+      expect({ id, nested: /\([^()]*\(/.test(row.correction_path) }).toEqual({ id, nested: false });
+      if (opensWithStop(row)) expect({ id, ok: lines[0].startsWith('1. Stop first:') }).toEqual({ id, ok: true });
+      const own = new Set((stopRulesOf.get(id) ?? []).map((rule) => rule.ordinal));
+      for (const [, numbers] of row.correction_path.matchAll(/stop rules? ([\d, and]+)/gi)) {
+        for (const number of numbers.match(/\d+/g) ?? []) expect({ id, number, exists: own.has(number) }).toEqual({ id, number, exists: true });
+      }
+      for (const [, quoted] of row.correction_path.matchAll(/"([^"]+)"/g)) {
+        expect({ id, quoted, isCue: (cuesOf.get(id) ?? []).some((cue) => cue.replace(/[.]$/, '') === quoted.replace(/[.]$/, '')) }).toEqual({ id, quoted, isCue: true });
+      }
+      if (!isWarmCoolMobility(row)) expect(lines[lines.length - 1]).toBe(`${lines.length}. Back to level B after 3 in a row at level A that show the Move on when points.`);
       expect(row.correction_path.length).toBeLessThanOrEqual(900);
+    }
+  });
+
+  it('a drafted "Move on when" for a contact, youth or partner drill says level C adds no contact', () => {
+    for (const row of doneRows) {
+      if (!drafted(row, 'exit_condition') || isWarmCoolMobility(row)) continue;
+      if (isContactOrYouth(row) || row.contact_level !== 'none') expect({ id: row.drill_id, ok: /\bno (extra effort or )?contact\b/i.test(row.exit_condition) }).toEqual({ id: row.drill_id, ok: true });
     }
   });
 });
