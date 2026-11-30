@@ -99,19 +99,16 @@ describe('the pin', () => {
       .toThrow(/^FEDERAL_LIST_DISAGREES/);
   });
 
-  test('counts are checked even when the pin is matched (a pinned file with other counts is refused)', () => {
-    const bytes = fs.readFileSync(LIST, 'utf8');
-    const header = bytes.split('\n')[0];
-    const oneRow = bytes.split('\n').slice(0, 2).join('\n');
-    const file = path.join(tmp, 'short.csv');
-    fs.writeFileSync(file, `${oneRow}\n`);
-    expect(header).toContain('seed_source_id');
-    // Table 2's federal rows are not in a one-row table 1, so pass a table 2 of
-    // its header only; the count check is what refuses.
-    const federalHeader = path.join(tmp, 'federal-header.csv');
-    fs.writeFileSync(federalHeader, `${fs.readFileSync(FEDERAL, 'utf8').split('\n')[0]}\n`);
-    expect(() => loadRuledRightsList({ rightsListFile: file, federalWorksFile: federalHeader }, { rightsList: sha16(file), federalWorks: sha16(federalHeader) }))
-      .toThrow(/^FEDERAL_LIST_DISAGREES|^RULED_COUNTS_MISMATCH/);
+  test('counts are checked even when the pin is matched: one CC BY row flipped to unknown is refused', () => {
+    const lines = fs.readFileSync(LIST, 'utf8').split('\n');
+    // A CC BY version-of-record row (not federal, not a ruled id): open_licence -> unknown.
+    const at = lines.findIndex((line) => line.includes(',open_licence,CC BY on version of record,'));
+    expect(at).toBeGreaterThan(0);
+    lines[at] = lines[at].replace(',open_licence,CC BY on version of record,', ',unknown,CC BY on version of record,');
+    const file = path.join(tmp, 'flipped.csv');
+    fs.writeFileSync(file, lines.join('\n'));
+    expect(() => loadRuledRightsList({ ...INPUTS, rightsListFile: file }, { rightsList: sha16(file), federalWorks: FEDERAL_WORKS_SHA256_16 }))
+      .toThrow(/^RULED_COUNTS_MISMATCH: open_licence: 241, expected 242$/);
   });
 });
 

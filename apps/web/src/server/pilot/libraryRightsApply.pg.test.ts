@@ -291,6 +291,66 @@ describe('R8 rights apply (real database)', () => {
     expect(await rightsEvents()).toEqual([]);
   });
 
+  test('the apply locks every planned row: a row it plans but does not write, held elsewhere, makes it time out with nothing written', async () => {
+    const dry = await run();
+    const holder = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await holder.connect();
+    try {
+      await holder.query('begin');
+      // unknownId reads stays-unknown: planned, never written. Only the plan's own lock waits on it.
+      await holder.query('select 1 from pilot.shadow_library_sources where source_id = $1 for update', [unknownId]);
+      const timedOut = await run({ apply: true, confirm: rights.CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });
+      expect(timedOut.error?.message).toMatch(/lock timeout/);
+    } finally {
+      await holder.query('rollback');
+      await holder.end();
+    }
+    expect(await rightsOf(openId)).toBe('unknown');
+    expect(await rightsEvents()).toEqual([]);
+  }, 60_000);
+
+  test('a write that fails part way rolls back every earlier write and its event (one transaction)', async () => {
+    const dry = await run();
+    // The platform copy is the last row the apply writes (listed rows first, then copies).
+    await rawQuery(`create or replace function pg_temp_r8_stop() returns trigger language plpgsql as $f$
+      begin raise exception 'R8_TEST_STOP'; end $f$`);
+    await rawQuery(`create trigger r8_test_stop before update on pilot.shadow_library_sources
+      for each row when (new.source_id = 'src_copy_on_platform') execute function pg_temp_r8_stop()`);
+    try {
+      const failed = await run({ apply: true, confirm: rights.CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });
+      expect(failed.error?.message).toMatch(/R8_TEST_STOP/);
+    } finally {
+      await rawQuery('drop trigger r8_test_stop on pilot.shadow_library_sources');
+      await rawQuery('drop function pg_temp_r8_stop()');
+    }
+    for (const id of [openId, excerptId, archivedId, 'src_copy_on_platform']) expect(await rightsOf(id)).toBe('unknown');
+    expect(await rightsEvents()).toEqual([]);
+  });
+
+  test('a copy that appears during the apply fails the postcondition, and everything rolls back', async () => {
+    const dry = await run();
+    // When openId is written, a new platform copy of it appears, still unknown.
+    await rawQuery(`create or replace function pg_temp_r8_copy() returns trigger language plpgsql as $f$
+      begin
+        insert into pilot.shadow_library_sources (source_id, organization_id, title, source_type, authority_tier, metadata)
+        values ('src_copy_late', '${PLATFORM}', 'Rights test late copy', 'peer_reviewed', 3,
+                jsonb_build_object('copied_from_source_id', new.source_id));
+        return new;
+      end $f$`);
+    await rawQuery(`create trigger r8_test_copy after update on pilot.shadow_library_sources
+      for each row when (new.source_id = '${openId}') execute function pg_temp_r8_copy()`);
+    try {
+      const failed = await run({ apply: true, confirm: rights.CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });
+      expect(failed.error?.message).toMatch(/^POSTCONDITION_FAILED/);
+    } finally {
+      await rawQuery('drop trigger r8_test_copy on pilot.shadow_library_sources');
+      await rawQuery('drop function pg_temp_r8_copy()');
+    }
+    expect(await rawQuery(`select 1 from pilot.shadow_library_sources where source_id = 'src_copy_late'`)).toEqual([]);
+    expect(await rightsOf(openId)).toBe('unknown');
+    expect(await rightsEvents()).toEqual([]);
+  });
+
   test('an apply on the reviewed fingerprint sets exactly the planned rows, with one event each; a rerun reads complete', async () => {
     const dry = await run();
     const applied = await run({ apply: true, confirm: rights.CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });
@@ -317,24 +377,39 @@ describe('R8 rights apply (real database)', () => {
     expect(await rightsEvents()).toHaveLength(4);
   });
 
-  test("a listed source already marked something else is a conflict that blocks; a person's call is never overwritten", async () => {
+  test("a value someone set that differs from the ruled class is a conflict that blocks; a person's call is never overwritten", async () => {
+    // Three ways: a listed row marked other than its class; a row ruled unknown that a
+    // person marked open_licence; a platform copy marked other than its original's class.
     await insertSource(conflictId, PLATFORM, 'open_licence');
-    const dry = await run();
-    expect(dry.result!.plan.blocked).toBe(true);
-    expect(row(dry.result!.plan, conflictId)).toMatchObject({ status: 'conflict', current: 'open_licence', target: 'licensed_excerpt_only' });
-    const refused = await run({ apply: true, confirm: rights.CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });
-    expect(refused.error?.message).toMatch(/^PLAN_BLOCKED/);
-    expect(await rightsOf(conflictId)).toBe('open_licence');
-    await rawQuery('delete from pilot.shadow_library_sources where source_id = $1', [conflictId]);
+    await rawQuery(`update pilot.shadow_library_sources set rights_status = 'open_licence' where source_id = $1`, [unknownId]);
+    await insertSource('src_copy_marked', PLATFORM, 'open_licence', { copiedFrom: excerptId });
+    try {
+      const dry = await run();
+      expect(dry.result!.plan.blocked).toBe(true);
+      expect(row(dry.result!.plan, conflictId)).toMatchObject({ status: 'conflict', current: 'open_licence', target: 'licensed_excerpt_only' });
+      expect(row(dry.result!.plan, unknownId)).toMatchObject({ status: 'conflict', current: 'open_licence', target: 'unknown' });
+      expect(row(dry.result!.plan, 'src_copy_marked')).toMatchObject({ status: 'conflict', copyOf: excerptId, target: 'licensed_excerpt_only' });
+      expect(rights.countRightsPlan(dry.result!.plan).conflict).toBe(3);
+      const refused = await run({ apply: true, confirm: rights.CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });
+      expect(refused.error?.message).toMatch(/^PLAN_BLOCKED/);
+      for (const id of [conflictId, unknownId, 'src_copy_marked']) expect(await rightsOf(id)).toBe('open_licence');
+    } finally {
+      await rawQuery('delete from pilot.shadow_library_sources where source_id = any($1)', [[conflictId, 'src_copy_marked']]);
+      await rawQuery(`update pilot.shadow_library_sources set rights_status = 'unknown' where source_id = $1`, [unknownId]);
+    }
   });
 
-  test('a row changed between the dry run and the apply changes the fingerprint, so the apply refuses', async () => {
-    await rawQuery(`update pilot.shadow_library_sources set rights_status = 'unknown' where source_id = $1`, [openId]);
+  test('a change after the dry run that leaves the plan unblocked still changes the fingerprint, so the apply refuses on it', async () => {
     const dry = await run();
-    expect(row(dry.result!.plan, openId)).toMatchObject({ status: 'set' });
-    await rawQuery(`update pilot.shadow_library_sources set rights_status = 'licensed_excerpt_only' where source_id = $1`, [openId]);
-    const refused = await run({ apply: true, confirm: rights.CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });
-    expect(refused.error?.message).toMatch(/^PLAN_BLOCKED|^PLAN_FINGERPRINT_MISMATCH/);
-    expect(await rightsOf(openId)).toBe('licensed_excerpt_only');
+    expect(dry.result!.plan.blocked).toBe(false);
+    // A new platform copy, unknown: the plan would now set it too. Not a conflict, so only the fingerprint can refuse.
+    await insertSource('src_copy_new', PLATFORM, 'unknown', { copiedFrom: excerptId });
+    try {
+      const refused = await run({ apply: true, confirm: rights.CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });
+      expect(refused.error?.message).toMatch(/^PLAN_FINGERPRINT_MISMATCH/);
+      expect(await rightsOf('src_copy_new')).toBe('unknown');
+    } finally {
+      await rawQuery(`delete from pilot.shadow_library_sources where source_id = 'src_copy_new'`);
+    }
   });
 });

@@ -179,7 +179,7 @@ function rowStatus(current: string | null, target: RuledClass): RightsRowStatus 
 }
 
 export function rightsPlanFingerprint(plan: Omit<RightsPlan, 'fingerprint'>): string {
-  const rows = plan.rows.map((row) => [row.sourceId, row.copyOf, row.current, row.target, row.status]);
+  const rows = plan.rows.map((row) => [row.sourceId, row.copyOf, row.current, row.target, row.basis, row.sourceStatus, row.status]);
   const fields = [plan.target, plan.organizationId, plan.actorAccountId, 'rights', plan.inputSha256_16, plan.allowMissing, rows, plan.copiesElsewhere];
   return `sha256:${crypto.createHash('sha256').update(JSON.stringify(fields), 'utf8').digest('hex')}`;
 }

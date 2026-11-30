@@ -48,10 +48,23 @@ async function main(): Promise<void> {
 
 main()
   .catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    const code = /^([A-Z_]+):/.exec(message)?.[1] ?? 'FAILED';
-    console.error(`apply-library-rights: ${message}`);
-    console.error(JSON.stringify({ event: 'library_rights.refused', reason: code }));
+    // A refusal of this tool or of the actor check carries ids and codes only and
+    // prints whole. Anything else (a database error) prints its name, code and
+    // constraint only: a database error's message or detail can quote a row
+    // (pilot-cleanup-audit-test-records.mjs, the same rule).
+    const name = error instanceof Error ? error.name : 'UnknownError';
+    const refusal = name === 'RightsApplyRefusal' || name === 'ContentImportRefusal' || /^[A-Z_]*POSTGRES[A-Z_]*$/.test(error instanceof Error ? error.message : '');
+    const fields = error && typeof error === 'object' ? (error as { code?: unknown; constraint?: unknown }) : {};
+    const reason = refusal
+      ? (/^([A-Z_]+)/.exec((error as Error).message)?.[1] ?? name)
+      : fields.code != null ? 'DATABASE_ERROR' : name;
+    if (refusal) console.error(`apply-library-rights: ${(error as Error).message}`);
+    console.error(JSON.stringify({
+      event: 'library_rights.refused',
+      reason,
+      code: !refusal && fields.code != null ? String(fields.code) : undefined,
+      constraint: !refusal && fields.constraint != null ? String(fields.constraint) : undefined,
+    }));
     process.exitCode = 1;
   })
   .finally(() => closePool());
