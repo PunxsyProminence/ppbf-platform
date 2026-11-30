@@ -29,29 +29,66 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
-import { Client } from 'pg';
+import { Client, Pool } from 'pg';
 
 let activeClient: Client | null = null;
 let activeDatabase = '';
 let PG_PORT: number;
+// W6-FIX: when set, the next plan read outside a transaction returns its rows
+// and then waits on this before handing them back, so a test can hold one
+// click with a stale picture of the plan while another click runs.
+let mockPauseAfterPlanRead: (() => Promise<void>) | null = null;
+// W6-FIX: pool queries made while a transaction of this module is open. Each
+// one is a second connection held up by the first; ten clicks at once could
+// then hold the whole pool and wait forever.
+let mockOpenTransactions = 0;
+const mockPoolQueriesInsideTransaction: string[] = [];
+// W6-FIX: when set, './db' runs on this real, small pool exactly as the app's
+// db.ts does (query on the pool, a transaction on a checked-out client), so a
+// test can show that N+1 clicks on a pool of N connections all finish.
+let mockPool: Pool | null = null;
 
 jest.mock('./db', () => ({
   query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (mockPool) return (await mockPool.query(text, params)).rows;
     if (!activeClient) throw new Error('test bug: no active embedded client');
+    if (mockOpenTransactions > 0) mockPoolQueriesInsideTransaction.push(text);
     const result = await activeClient.query(text, params);
+    if (mockPauseAfterPlanRead && text.includes('row_number() over')) {
+      const pause = mockPauseAfterPlanRead;
+      mockPauseAfterPlanRead = null;
+      await pause();
+    }
     return result.rows;
   }),
   queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (mockPool) return (await mockPool.query(text, params)).rows[0] ?? null;
     if (!activeClient) throw new Error('test bug: no active embedded client');
+    if (mockOpenTransactions > 0) mockPoolQueriesInsideTransaction.push(text);
     const result = await activeClient.query(text, params);
     return result.rows[0] ?? null;
   }),
   // A real, separate connection per transaction.
   withTransaction: jest.fn(async (fn: (client: Client) => Promise<unknown>) => {
+    if (mockPool) {
+      const pooled = await mockPool.connect();
+      try {
+        await pooled.query('BEGIN');
+        const value = await fn(pooled as unknown as Client);
+        await pooled.query('COMMIT');
+        return value;
+      } catch (error) {
+        await pooled.query('ROLLBACK').catch(() => {});
+        throw error;
+      } finally {
+        pooled.release();
+      }
+    }
     const tx = new Client({
       connectionString: `postgres://postgres:postgres@localhost:${PG_PORT}/${activeDatabase}`,
     });
     await tx.connect();
+    mockOpenTransactions += 1;
     try {
       await tx.query('BEGIN');
       const value = await fn(tx);
@@ -61,6 +98,7 @@ jest.mock('./db', () => ({
       await tx.query('ROLLBACK').catch(() => {});
       throw error;
     } finally {
+      mockOpenTransactions -= 1;
       await tx.end();
     }
   }),
@@ -417,6 +455,105 @@ describe('Complete this block and open the next', () => {
       expect(await statuses(client, 'b1', 'b2', 'manual')).toEqual({ b1: 'cancelled', b2: 'draft', manual: 'active' });
       expect(await auditRows(client)).toHaveLength(0);
     } finally {
+      await client.end();
+    }
+  });
+
+  test('W6-FIX #2276:132: a click that read the plan before another click completed the next block does not set it back to active', async () => {
+    const client = await database('pp_adv_stale');
+    try {
+      await plan(client, ['active', 'draft', 'draft', 'draft']);
+      // The first click (complete b1) reads the plan while b2 is still a draft, and is held there.
+      let release!: () => void;
+      let reached!: () => void;
+      const atPause = new Promise<void>((resolve) => { reached = resolve; });
+      mockPauseAfterPlanRead = () => { reached(); return new Promise<void>((resolve) => { release = resolve; }); };
+      const first = completeBlockAndOpenNext(COACH, 'b1');
+      await atPause;
+      // Meanwhile another click completes b2 and opens b3.
+      const second = await completeBlockAndOpenNext(COACH, 'b2');
+      expect(second?.opened?.block_id).toBe('b3');
+      release();
+      const result = await first;
+      // b2 stays completed: the first click works from the plan as it is now, not as it read it.
+      expect(result?.opened).toBeNull();
+      expect(await statuses(client, 'b1', 'b2', 'b3', 'b4')).toEqual({ b1: 'completed', b2: 'completed', b3: 'active', b4: 'draft' });
+    } finally {
+      mockPauseAfterPlanRead = null;
+      await client.end();
+    }
+  });
+
+  test('W6-FIX #2276:132: a status change from the block screens that is still open makes the click wait, and it is not undone', async () => {
+    const client = await database('pp_adv_wait');
+    const holder = new Client({ connectionString: connectionStringFor('pp_adv_wait') });
+    try {
+      await plan(client, ['active', 'draft', 'draft', 'draft']);
+      // A coach completes b2 from the block screens; that write is still open.
+      await holder.connect();
+      await holder.query('begin');
+      await holder.query(`update pilot.athlete_development_blocks set status = 'completed' where organization_id = $1 and block_id = 'b2'`, [ORG_ID]);
+      const waiting = completeBlockAndOpenNext(COACH, 'b1');
+      let settled = false;
+      void waiting.then(() => { settled = true; }, () => { settled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(settled).toBe(false);
+      await holder.query('commit');
+      expect((await waiting)?.opened).toBeNull();
+      expect(await statuses(client, 'b1', 'b2', 'b3')).toEqual({ b1: 'completed', b2: 'completed', b3: 'draft' });
+    } finally {
+      await holder.end().catch(() => {});
+      await client.end();
+    }
+  });
+
+  test('W6-FIX #2276:132: neither click borrows a second pool connection while its transaction is open', async () => {
+    const client = await database('pp_adv_pool');
+    try {
+      await plan(client, ['active', 'draft', 'draft', 'draft'], [
+        [day(-14), day(-8)], [day(-7), day(-1)], [day(0), day(6)], [day(7), day(13)],
+      ]);
+      mockPoolQueriesInsideTransaction.length = 0;
+      expect((await completeBlockAndOpenNext(COACH, 'b1'))?.opened?.block_id).toBe('b2');
+      expect((await redateRestFromToday(COACH, 'b2'))?.blocks.length).toBeGreaterThan(0);
+      expect(mockPoolQueriesInsideTransaction).toEqual([]);
+      expect(await auditRows(client)).toHaveLength(2);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('W6-FIX #2276:132: four clicks at once on a pool of three connections all finish (no click holds one connection while it waits for another)', async () => {
+    const client = await database('pp_adv_pool_size');
+    const POOL_SIZE = 3;
+    const pool = new Pool({ connectionString: connectionStringFor('pp_adv_pool_size'), max: POOL_SIZE });
+    pool.on('error', () => {});
+    let outcome: unknown = 'stuck';
+    try {
+      // POOL_SIZE + 1 starts of the plan, each with an active first block and a draft second one.
+      const starts = Array.from({ length: POOL_SIZE + 1 }, (_, index) => `p${index + 1}`);
+      for (const start of starts) {
+        await insertBlock(client, `${start}-b1`, { source: TB[0], status: 'active' });
+        await insertBlock(client, `${start}-b2`, { source: TB[1], status: 'draft' });
+      }
+      mockPool = pool;
+      let timer: NodeJS.Timeout | undefined;
+      const stuck = new Promise<'stuck'>((resolve) => { timer = setTimeout(() => resolve('stuck'), 20_000); });
+      const all = Promise.all(starts.map((start) => completeBlockAndOpenNext(COACH, `${start}-b1`)));
+      outcome = await Promise.race([all, stuck]);
+      clearTimeout(timer);
+      expect(outcome).not.toBe('stuck');
+      expect((outcome as Awaited<typeof all>).map((result) => result?.opened?.block_id)).toEqual(starts.map((start) => `${start}-b2`));
+    } finally {
+      mockPool = null;
+      if (outcome === 'stuck') {
+        // A stuck run leaves connections waiting forever: end them so the suite can go on.
+        await client.query(
+          `select pg_terminate_backend(pid) from pg_stat_activity where datname = 'pp_adv_pool_size' and pid <> pg_backend_pid()`,
+        ).catch(() => {});
+      } else {
+        await pool.end();
+      }
       await client.end();
     }
   });

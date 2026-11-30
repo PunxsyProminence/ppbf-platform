@@ -49,6 +49,18 @@ export function todayLocal(): string {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
+/** A failed roster read, said as a failure, with a way to read it again without reloading the page. */
+export function RosterFailed({ onRetry }: { readonly onRetry: () => void }) {
+  return (
+    <div role="alert" className="mt-[var(--s2)] flex flex-col gap-[var(--s2)]">
+      <p className="t-body font-semibold text-[color:var(--bone-100)]">
+        Your athletes could not be loaded. This is a failure to load, not an empty roster.
+      </p>
+      <button type="button" className="btn btn--ghost self-start" onClick={onRetry}>Try again</button>
+    </div>
+  );
+}
+
 export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
   const [open, setOpen] = useState(false);
   const [rosterState, setRosterState] = useState<'idle' | 'loaded' | 'unavailable'>('idle');
@@ -162,11 +174,7 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
             <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
           ))}
         </select>
-        {rosterState === 'unavailable' && (
-          <p role="alert" className="t-body mt-[var(--s2)] font-semibold text-[color:var(--bone-100)]">
-            Your athletes could not be loaded. This is a failure to load, not an empty roster.
-          </p>
-        )}
+        {rosterState === 'unavailable' && <RosterFailed onRetry={() => setRosterState('idle')} />}
         {rosterState === 'loaded' && athletes.length === 0 && (
           <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">No athletes are listed for you yet.</p>
         )}

@@ -398,6 +398,101 @@ describe('starting an athlete on a track', () => {
     }
   });
 
+  test('W6-FIX #2271:224: a repeat that matches only part of a start (some blocks re-dated since) writes nothing and says why', async () => {
+    const client = await database('ts_partial');
+    try {
+      const input = { actor: COACH, athleteId: ADULT_ID, trackId: FT1_TRACK_ID, startsOn: '2026-12-01' };
+      const first = await startAthleteOnTrack(input);
+      // The coach completed block one and re-dated the rest a week later.
+      const [, ...moved] = first!.blocks.map((block) => block.block_id);
+      await client.query(`update pilot.athlete_development_blocks set status = 'completed' where block_id = $1`, [first!.blocks[0].block_id]);
+      await client.query(
+        `update pilot.athlete_development_blocks set starts_on = starts_on + 7, ends_on = ends_on + 7 where block_id = any($1::text[])`,
+        [moved],
+      );
+      const audits = (await client.query(`select count(*)::int as n from pilot.audit_events`)).rows[0].n;
+      await expect(startAthleteOnTrack(input)).rejects.toMatchObject({
+        code: 'TRACK_START_CHANGED',
+        message: 'Part of this start was changed after it was made, so it cannot be told apart from a new start. Check Development blocks.',
+      });
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(3);
+      expect((await client.query(`select count(*)::int as n from pilot.audit_events`)).rows[0].n).toBe(audits);
+
+      // None of it matching is a new start, as before.
+      await client.query(
+        `update pilot.athlete_development_blocks set starts_on = starts_on + 7, ends_on = ends_on + 7 where block_id = $1`,
+        [first!.blocks[0].block_id],
+      );
+      expect((await startAthleteOnTrack(input))?.created).toBe(true);
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(6);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('W6-FIX #2271:224: blocks that each match but come from two different starts are not this start', async () => {
+    const client = await database('ts_mixed');
+    try {
+      const input = { actor: COACH, athleteId: ADULT_ID, trackId: FT1_TRACK_ID, startsOn: '2026-12-01' };
+      const first = await startAthleteOnTrack(input);
+      // Block two now reads as written by another start (an hour later).
+      await client.query(
+        `update pilot.athlete_development_blocks set created_at = created_at + interval '1 hour' where block_id = $1`,
+        [first!.blocks[1].block_id],
+      );
+      await expect(startAthleteOnTrack(input)).rejects.toMatchObject({ code: 'TRACK_START_CHANGED' });
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(3);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('W6-FIX #2271:169: an athlete deleted while the start waits to write gets no blocks', async () => {
+    const client = await database('ts_deleted_meanwhile');
+    const holder = new Client({ connectionString: connectionStringFor('ts_deleted_meanwhile') });
+    try {
+      await holder.connect();
+      await holder.query('begin');
+      await holder.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_ID, ADULT_ID]);
+      // The checks before the write still see the athlete (the delete is not committed yet).
+      const start = startAthleteOnTrack({ actor: COACH, athleteId: ADULT_ID, trackId: FT1_TRACK_ID, startsOn: '2026-12-01' });
+      let settled = false;
+      void start.then(() => { settled = true; }, () => { settled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(settled).toBe(false);
+      await holder.query('commit');
+      expect(await start).toBeNull();
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(0);
+    } finally {
+      await holder.end().catch(() => {});
+      await client.end();
+    }
+  });
+
+  test('W6-FIX #2271:169: a coach whose membership ends while the start waits to write writes nothing', async () => {
+    const client = await database('ts_lapsed_meanwhile');
+    const holder = new Client({ connectionString: connectionStringFor('ts_lapsed_meanwhile') });
+    try {
+      await holder.connect();
+      await holder.query('begin');
+      await holder.query(
+        `update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2`,
+        [COACH_ID, ORG_ID],
+      );
+      const start = startAthleteOnTrack({ actor: COACH, athleteId: ADULT_ID, trackId: FT1_TRACK_ID, startsOn: '2026-12-01' });
+      let settled = false;
+      void start.then(() => { settled = true; }, () => { settled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(settled).toBe(false);
+      await holder.query('commit');
+      await expect(start).rejects.toBeInstanceOf(ForbiddenError);
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(0);
+    } finally {
+      await holder.end().catch(() => {});
+      await client.end();
+    }
+  });
+
   test('two starts at once write once', async () => {
     const client = await database('ts_race');
     try {

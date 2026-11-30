@@ -494,6 +494,67 @@ describe('where an athlete is in the plans they were started on', () => {
     }
   });
 
+  test('W6-FIX #2275:145: ten or more starts come back oldest first, numbered as numbers (1, 2, ... 10, 11, 12)', async () => {
+    const client = await database('pp_many_starts');
+    try {
+      for (let start = 1; start <= 12; start += 1) {
+        await client.query(
+          `insert into pilot.athlete_development_blocks
+             (organization_id, block_id, athlete_id, title, training_emphasis, starts_on, ends_on, status,
+              created_by_account_id, source_track_block_id, created_at)
+           values ($1, $2, 'ath-mk-3', 'Week', $3, '2026-01-12', '2026-01-18', 'active', $4, $5,
+                   timestamptz '2026-01-01T00:00:00Z' + make_interval(hours => $6))`,
+          [ORG_ID, `many-${start}`, EMPHASIS, COACH_ID, PLAN_B_BLOCK_1, start],
+        );
+      }
+      const progress = await getAthletePlanProgress(COACH, 'ath-mk-3', PLAN_B);
+      expect(progress!.plans.map((plan) => plan.start_number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+      expect(progress!.plans.map((plan) => plan.blocks[0].block_id)).toEqual(
+        Array.from({ length: 12 }, (_, index) => `many-${index + 1}`),
+      );
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('W6-FIX #2280:296: starts on two versions of one plan come back in the order they were made, whatever the track ids', async () => {
+    const client = await database('pp_version_order');
+    try {
+      // A second version of PLAN_B whose track id sorts BEFORE the first version's.
+      const V2 = 'trk_00000000000000';
+      const V2_BLOCK = 'trb_000000000000a1';
+      await client.query(`update pilot.training_tracks set superseded_at = now(), active = false where organization_id = $1 and track_id = $2`, [ORG_ID, PLAN_B]);
+      await client.query(
+        `insert into pilot.training_tracks (organization_id, track_id, lineage_id, name, lane, status, version)
+         values ($1, $2, $3, 'Test plan', 'standard', 'OBSERVED', 2)`,
+        [ORG_ID, V2, PLAN_B],
+      );
+      await client.query(
+        `insert into pilot.track_blocks
+           (organization_id, track_block_id, block_lineage_id, track_id, block_order, title, weeks, status)
+         values ($1, $2, $3, $4, 1, 'Week 1', 1, 'OBSERVED')`,
+        [ORG_ID, V2_BLOCK, PLAN_B_BLOCK_1, V2],
+      );
+      // Started on version 1 first, then on version 2, then on version 1 again (an old screen).
+      for (const [blockId, source, hour] of [['v1-first', PLAN_B_BLOCK_1, 1], ['v2-second', V2_BLOCK, 2], ['v1-third', PLAN_B_BLOCK_1, 3]] as const) {
+        await client.query(
+          `insert into pilot.athlete_development_blocks
+             (organization_id, block_id, athlete_id, title, training_emphasis, starts_on, ends_on, status,
+              created_by_account_id, source_track_block_id, created_at)
+           values ($1, $2, 'ath-mk-3', 'Week', $3, '2026-01-12', '2026-01-18', 'active', $4, $5,
+                   timestamptz '2026-01-01T00:00:00Z' + make_interval(hours => $6))`,
+          [ORG_ID, blockId, EMPHASIS, COACH_ID, source, hour],
+        );
+      }
+      const progress = await getAthletePlanProgress(COACH, 'ath-mk-3', V2);
+      expect(progress!.plans.map((plan) => plan.blocks[0].block_id)).toEqual(['v1-first', 'v2-second', 'v1-third']);
+      // The answer's keys are unchanged: no time or count is added to it.
+      expect(Object.keys(progress!.plans[0]).sort()).toEqual(['blocks', 'last_marked_on', 'next', 'start_number', 'track_id', 'track_lineage_id', 'track_name']);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('an athlete with no started plan has none, and a manual block is not a plan', async () => {
     const client = await database('pp_none');
     try {

@@ -72,11 +72,18 @@ const READINESS_QUERY = `
       where table_schema = 'pilot' and table_name = 'athlete_track_session_progress'
         and column_name = 'state' and is_nullable = 'NO'
     ) as state_column_ready,
+    -- All nine columns, and each of the eight required ones still NOT NULL
+    -- (issue_id is the one optional column). CREATE TABLE IF NOT EXISTS repairs
+    -- neither a dropped column nor a dropped NOT NULL (W6-FIX, Codex on #2273).
     (
-      select count(*) = 8 from information_schema.columns
+      select count(*) = 9 from information_schema.columns
       where table_schema = 'pilot' and table_name = 'athlete_track_session_progress'
-        and column_name in ('organization_id', 'block_id', 'block_session_id', 'state',
-                            'marked_on', 'marked_by_account_id', 'issue_id', 'updated_at')
+        and (
+          (column_name in ('organization_id', 'block_id', 'block_session_id', 'state',
+                           'marked_on', 'marked_by_account_id', 'created_at', 'updated_at')
+            and is_nullable = 'NO')
+          or column_name = 'issue_id'
+        )
     ) as columns_ready,
     exists (
       select 1 from pg_constraint

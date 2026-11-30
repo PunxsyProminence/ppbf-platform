@@ -5,6 +5,7 @@ import { isMinor } from '@/src/lib/minorAge';
 import { type ActorIdentity, assertActorCanAccessAthlete } from './access';
 import { writePilotAuditEvent } from './audit';
 import {
+  DEVELOPMENT_BLOCK_WRITE_ROLES,
   developmentBlockShapeError,
   hasBlockWriteMembership,
   isCalendarDate,
@@ -46,7 +47,21 @@ import { startableTrackFor } from './startableTracks';
 //
 // ONE START PER (ATHLETE, TRACK, START DATE): an identical second request
 // returns the blocks already written and writes nothing; a different start date
-// is a new start. Overlapping blocks are the coach's call.
+// is a new start. Overlapping blocks are the coach's call. The match is on each
+// block's dates as they are NOW, and a block's dates can move (re-date, the
+// block edit), so it is all or nothing (W6-FIX, Codex on #2271; OVERWATCH Q1 A
+// on #2289): every block matching is the same start, none matching is a new
+// one, and some matching is refused with nothing written, because that request
+// cannot be told apart from a new start and writing only the unmatched blocks
+// made half a second copy. A stored start id would settle it fully; that is a
+// schema change, not made here.
+//
+// CHECKED AGAIN INSIDE THE WRITE (W6-FIX, Codex on #2271): the membership and
+// the athlete are read again in the write transaction, each row share-locked
+// to the commit, so a membership ended or an athlete deleted while this start
+// waited is seen, and one ended or deleted after it waits for this commit. A
+// coach reaches any live athlete of the gym (access.ts), so the live athlete
+// row is the reach check here.
 //
 // MEDICAL HOLDS: a plan is not an entry. The contact gate (OD-2026-11-10-002)
 // stays on the sessions issued from the plan; this module adds no refusal and
@@ -167,11 +182,24 @@ export async function startAthleteOnTrack(
   const organizationId = input.actor.organizationId;
 
   return withTransaction(async (client) => {
+    const membership = await client.query(
+      `select 1 from pilot.organization_memberships
+        where account_id = $1 and organization_id = $2 and active_flag = true and role = any($3::text[])
+        for share`,
+      [input.actor.accountId, organizationId, [...DEVELOPMENT_BLOCK_WRITE_ROLES]],
+    );
+    if (membership.rowCount === 0) {
+      throw new ForbiddenError(
+        'This account may not author development blocks in this organization.',
+        'DEVELOPMENT_BLOCK_CREATOR_NOT_PERMITTED',
+      );
+    }
     // dob read only to decide adult or not; never returned. Text in SQL so a
     // driver Date cannot shift a birthday by a day.
     const athlete = await client.query<{ dob: string | null }>(
       `select to_char(dob, 'YYYY-MM-DD') as dob from pilot.athletes
-        where organization_id = $1 and athlete_id = $2`,
+        where organization_id = $1 and athlete_id = $2 and deleted_at is null
+        for share`,
       [organizationId, input.athleteId],
     );
     if (athlete.rowCount === 0) return null;
@@ -213,21 +241,54 @@ export async function startAthleteOnTrack(
       `track-start:${organizationId}:${input.athleteId}:${track.lineage_id}:${input.startsOn}`,
     ]);
 
+    type Existing = Omit<StartedTrackBlock, 'block_order'> & { written_at: string };
+    const existing: Array<Existing | undefined> = [];
+    for (const [index, trackBlock] of blockResult.rows.entries()) {
+      const found = await client.query<Existing>(
+        `select ${BLOCK_RETURNING}, created_at::text as written_at from pilot.athlete_development_blocks
+          where organization_id = $1 and athlete_id = $2 and source_track_block_id = $3
+            and starts_on = $4::date
+          order by created_at limit 1`,
+        [organizationId, input.athleteId, trackBlock.track_block_id, dates[index].starts_on],
+      );
+      existing.push(found.rows[0]);
+    }
+    const matches = existing.filter((row): row is Existing => row !== undefined);
+    // One start writes all its blocks in one transaction, so they share one
+    // created_at; matches from two different starts are not this start.
+    const oneStart = new Set(matches.map((row) => row.written_at)).size === 1;
+    const matched = matches.length;
+    if (matched === blockResult.rows.length && oneStart) {
+      return {
+        created: false,
+        track_id: track.track_id,
+        track_name: track.name,
+        blocks: blockResult.rows.map((trackBlock, index) => {
+          const row = existing[index]!;
+          return {
+            block_id: row.block_id,
+            source_track_block_id: row.source_track_block_id,
+            block_order: trackBlock.block_order,
+            title: row.title,
+            training_emphasis: row.training_emphasis,
+            starts_on: row.starts_on,
+            ends_on: row.ends_on,
+            status: row.status,
+          };
+        }),
+      };
+    }
+    if (matched > 0) {
+      throw new ValidationError(
+        'Part of this start was changed after it was made, so it cannot be told apart from a new start. Check Development blocks.',
+        'TRACK_START_CHANGED',
+      );
+    }
+
     const blocks: StartedTrackBlock[] = [];
     let wrote = 0;
     for (const [index, trackBlock] of blockResult.rows.entries()) {
       const window = dates[index];
-      const existing = await client.query<Omit<StartedTrackBlock, 'block_order'>>(
-        `select ${BLOCK_RETURNING} from pilot.athlete_development_blocks
-          where organization_id = $1 and athlete_id = $2 and source_track_block_id = $3
-            and starts_on = $4::date
-          order by created_at limit 1`,
-        [organizationId, input.athleteId, trackBlock.track_block_id, window.starts_on],
-      );
-      if (existing.rows[0]) {
-        blocks.push({ ...existing.rows[0], block_order: trackBlock.block_order });
-        continue;
-      }
 
       const title = trackBlock.title?.trim() || `Block ${trackBlock.block_order}`;
       const emphasis = trackBlock.description?.trim() || title;

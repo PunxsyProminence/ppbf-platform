@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import type { PlanBlock, PlanSession, StartedPlan } from '@/src/server/pilot/athletePlanProgress';
-import { todayLocal } from './StartOnPlan';
+import { RosterFailed, todayLocal } from './StartOnPlan';
 
 // "Where an athlete is on this plan" (lane W6-TRK, TRK-7): the coach's view of
 // one athlete's started plan, with the marks and the two block clicks.
@@ -35,6 +35,14 @@ interface AthleteOnPlan extends AuthorizedAthlete {
 
 const STATE_TEXT = { done: 'Done', skipped: 'Skipped' } as const;
 
+interface Payload {
+  error?: string;
+  code?: string;
+  issue_id?: string;
+  already_issued?: boolean;
+  hold_warning?: unknown;
+}
+
 async function send(url: string, method: 'POST' | 'DELETE', body: unknown) {
   const response = await fetch(`${apiBase()}${url}`, {
     method,
@@ -42,8 +50,51 @@ async function send(url: string, method: 'POST' | 'DELETE', body: unknown) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const payload = (await response.json().catch(() => ({}))) as { error?: string; issue_id?: string };
-  return { ok: response.ok, payload };
+  const parsed: unknown = await response.json().catch(() => null);
+  const readable = parsed !== null && typeof parsed === 'object';
+  return { ok: response.ok, status: response.status, readable, payload: (readable ? parsed : {}) as Payload };
+}
+
+type Sent = Awaited<ReturnType<typeof send>>;
+
+// The issue screen's own sentences (app/coach/workout-templates/page.tsx) for
+// an issue whose outcome this screen cannot know: the write may have landed,
+// so it never says "did not go through" and never says "reload" (a reload
+// loses the request key that makes a retry safe).
+const ISSUE_NO_ANSWER =
+  'No answer came back, so this session may or may not have been issued. '
+  + "Check the athlete's Coach Cards before trying again.";
+const ISSUE_UNKNOWN =
+  'This screen could not tell whether the session was issued. '
+  + "Check the athlete's Coach Cards before trying again.";
+const ISSUE_UNREAD =
+  "Issued, but the details could not be read here. Check the athlete's Coach Cards rather than issuing it again.";
+const WRITE_FAILED = 'That did not go through. Nothing was confirmed; reload before trying again.';
+
+/** A new request key, or null where the browser cannot make a random id (then none is sent, as on the issue screen). */
+function newRequestKey(): string | null {
+  return typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : null;
+}
+
+// The training hold an issue answer carries (OD-2026-11-29-001: warn, never
+// block), read exactly as app/coach/workout-templates/page.tsx reads it
+// (holdNoteFrom): absent is "not held"; anything present that cannot be read
+// as a hold is unknown, never "not held". A Next page cannot export it, so it
+// is copied here; keep the two the same.
+const HOLD_SCOPE_LABEL: Record<string, string> = {
+  all_training: 'ALL TRAINING',
+  contact_only: 'CONTACT WORK',
+  conditioning_only: 'CONDITIONING',
+};
+
+type HoldNote = { scopeLabel: string } | 'unreadable' | null;
+
+function holdNoteFrom(value: unknown): HoldNote {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object') return 'unreadable';
+  const scope = (value as Record<string, unknown>).scope;
+  if (typeof scope !== 'string' || !Object.prototype.hasOwnProperty.call(HOLD_SCOPE_LABEL, scope)) return 'unreadable';
+  return { scopeLabel: HOLD_SCOPE_LABEL[scope] };
 }
 
 function SessionRow(props: {
@@ -94,8 +145,16 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
   const [issued, setIssued] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const issueKeys = useRef<Record<string, string>>({});
+  const [hold, setHold] = useState<HoldNote>(null);
+  // Request keys of issues with no settled answer yet, by athlete and session,
+  // kept across athlete switches: coming back to an athlete sends the same key.
+  const issueKeys = useRef<Record<string, string | null>>({});
+  const busyNow = useRef(false);
   const planRead = useRef(0);
+  const [onPlanReads, setOnPlanReads] = useState(0);
+  // The athlete chosen NOW. A write's answer can arrive after the coach moved
+  // on; what it reloads and what it shows belongs to whoever is chosen then.
+  const chosen = useRef('');
 
   useEffect(() => {
     if (!open || rosterState !== 'idle') return;
@@ -117,7 +176,8 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
 
   useEffect(() => {
     if (!open) return;
-    // Read when opened; closing aborts it, and reopening reads again.
+    // Read when opened, and again after each mark (onPlanReads); closing, or a
+    // newer read, aborts this one, and reopening reads again.
     const controller = new AbortController();
     void (async () => {
       try {
@@ -134,7 +194,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
       }
     })();
     return () => controller.abort();
-  }, [open, trackId]);
+  }, [open, trackId, onPlanReads]);
 
   async function load(id: string) {
     planRead.current += 1;
@@ -150,9 +210,9 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
       if (!response.ok) throw new Error('progress');
       const payload = (await response.json()) as { plans?: StartedPlan[] };
       // An answer for an athlete the coach has since moved off must not show under the new one.
-      if (planRead.current === thisRead) setPlans(payload.plans ?? []);
+      if (planRead.current === thisRead && chosen.current === id) setPlans(payload.plans ?? []);
     } catch {
-      if (planRead.current === thisRead) {
+      if (planRead.current === thisRead && chosen.current === id) {
         setMessage('Where this athlete is on the plan could not be loaded. This is a failure to load, not an empty plan.');
       }
     }
@@ -160,31 +220,57 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
 
   /** Choosing an athlete starts clean: what was issued, shown or keyed for the last one belongs to them, not this one. */
   function chooseAthlete(id: string) {
+    // No other athlete while a write runs: its answer, a refusal or a hold
+    // warning included, is shown under the athlete it was made for.
+    if (busyNow.current) return;
+    chosen.current = id;
     setAthleteId(id);
     setMessage('');
+    setHold(null);
     setShown({});
     setIssued({});
-    issueKeys.current = {};
     void load(id);
   }
 
-  async function act(run: () => Promise<{ ok: boolean; payload: { error?: string } }>, done: string) {
+  /**
+   * One write, for the athlete chosen when it was pressed. The athlete picker
+   * and the athletes-on-plan buttons are disabled until it answers (as on the
+   * workout-template issue screen), so what the answer says is shown under the
+   * athlete it was made for.
+   */
+  async function act(
+    run: () => Promise<Sent>,
+    done: string,
+    options: { after?: (payload: Payload) => void; failed?: (result: Sent | null) => string; unread?: string } = {},
+  ) {
+    busyNow.current = true;
     setBusy(true);
     setMessage('');
+    setHold(null);
     try {
-      const { ok, payload } = await run();
-      if (!ok) {
-        setMessage(payload.error ?? 'That did not go through. Nothing was confirmed; reload before trying again.');
+      let result: Sent;
+      try {
+        result = await run();
+      } catch {
+        setMessage(options.failed?.(null) ?? WRITE_FAILED);
         return;
       }
-      setMessage(done);
-      await load(athleteId);
-    } catch {
-      setMessage('That did not go through. Nothing was confirmed; reload before trying again.');
+      if (!result.ok) {
+        setMessage(options.failed?.(result) ?? result.payload.error ?? WRITE_FAILED);
+        return;
+      }
+      // Done, whatever else is true; an answer whose body cannot be read loses the details, never the fact.
+      setMessage(!result.readable && options.unread ? options.unread : done);
+      options.after?.(result.payload);
+      await load(chosen.current);
     } finally {
+      busyNow.current = false;
       setBusy(false);
     }
   }
+
+  /** A mark changes the day each athlete was last marked, so the list above is read again. */
+  const markDone = () => setOnPlanReads((count) => count + 1);
 
   const mark = (block: PlanBlock, session: PlanSession, state: 'done' | 'skipped') =>
     act(
@@ -196,26 +282,49 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
         issue_id: state === 'done' ? issued[session.block_session_id] ?? '' : '',
       }),
       state === 'done' ? 'Marked done.' : 'Marked skipped.',
+      { after: markDone },
     );
 
   const undo = (block: PlanBlock, session: PlanSession) =>
-    act(() => send('/api/pilot/coach/class-plans/progress', 'DELETE', { block_id: block.block_id, block_session_id: session.block_session_id }), 'Mark taken back.');
+    act(
+      () => send('/api/pilot/coach/class-plans/progress', 'DELETE', { block_id: block.block_id, block_session_id: session.block_session_id }),
+      'Mark taken back.',
+      { after: markDone },
+    );
 
-  const issue = (session: PlanSession) =>
-    act(async () => {
-      // One key per press, kept until an answer comes, so a retry cannot issue twice.
-      const key = (issueKeys.current[session.block_session_id] ??= crypto.randomUUID());
+  const issue = (session: PlanSession) => {
+    const keyOf = JSON.stringify([chosen.current, session.block_session_id]);
+    return act(async () => {
+      // One key per issue, kept through every answer that does not say what
+      // became of it, so a retry after a 5xx or a lost answer cannot issue
+      // twice. Settled, as the workout-template issue screen reads it: issued
+      // (201), already issued (200), or the key refused as another workout's.
+      if (!(keyOf in issueKeys.current)) issueKeys.current[keyOf] = newRequestKey();
+      const key = issueKeys.current[keyOf];
       const result = await send('/api/pilot/workout-templates/issue', 'POST', {
         template_id: session.template?.template_id,
-        athlete_id: athleteId,
-        request_key: key,
+        athlete_id: chosen.current,
+        ...(key ? { request_key: key } : {}),
       });
-      delete issueKeys.current[session.block_session_id];
-      if (result.ok && result.payload.issue_id) {
-        setIssued((current) => ({ ...current, [session.block_session_id]: result.payload.issue_id as string }));
-      }
+      const settled = result.status === 201
+        || (result.status === 200 && result.payload.already_issued === true)
+        || (result.status === 409 && result.payload.code === 'WORKOUT_ISSUE_REQUEST_KEY_REUSED');
+      if (settled) delete issueKeys.current[keyOf];
       return result;
-    }, 'Issued. It is not marked: mark it yourself when it is done.');
+    }, 'Issued. It is not marked: mark it yourself when it is done.', {
+      unread: ISSUE_UNREAD,
+      after: (payload) => {
+        if (payload.issue_id) setIssued((current) => ({ ...current, [session.block_session_id]: payload.issue_id as string }));
+        setHold(holdNoteFrom(payload.hold_warning));
+      },
+      // A 5xx's own text is not repeated, and an unknown outcome is not "nothing happened".
+      failed: (result) => {
+        if (result === null) return ISSUE_NO_ANSWER;
+        if (result.status >= 400 && result.status < 500) return result.payload.error ?? ISSUE_UNKNOWN;
+        return ISSUE_UNKNOWN;
+      },
+    });
+  };
 
   if (!open) {
     return (
@@ -250,6 +359,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
                   type="button"
                   className="btn btn--ghost"
                   aria-pressed={entry.athlete_id === athleteId}
+                  disabled={busy}
                   onClick={() => chooseAthlete(entry.athlete_id)}
                 >
                   {`${entry.full_name} · ${entry.last_marked_on ? `last marked ${entry.last_marked_on}` : 'nothing marked yet'}`}
@@ -266,7 +376,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
           id="planAthlete"
           className="select"
           value={athleteId}
-          disabled={rosterState !== 'loaded' || athletes.length === 0}
+          disabled={rosterState !== 'loaded' || athletes.length === 0 || busy}
           onChange={(event) => chooseAthlete(event.target.value)}
         >
           <option value="">{rosterState === 'idle' ? 'Loading your athletes...' : 'Choose an athlete'}</option>
@@ -274,14 +384,20 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
             <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
           ))}
         </select>
-        {rosterState === 'unavailable' && (
-          <p role="alert" className="t-body mt-[var(--s2)] font-semibold text-[color:var(--bone-100)]">
-            Your athletes could not be loaded. This is a failure to load, not an empty roster.
-          </p>
-        )}
+        {rosterState === 'unavailable' && <RosterFailed onRetry={() => setRosterState('idle')} />}
       </div>
 
       {message && <p role="status" className="t-body mt-[var(--s3)] font-semibold text-[color:var(--bone-100)]">{message}</p>}
+      {hold !== null && hold !== 'unreadable' && (
+        <p className="t-body mt-[var(--s2)] font-semibold text-[color:var(--bone-100)]">
+          {`This athlete has an active training hold (${hold.scopeLabel}). Issuing was NOT blocked; confirm the hold's scope covers these drills.`}
+        </p>
+      )}
+      {hold === 'unreadable' && (
+        <p className="t-body mt-[var(--s2)] font-semibold text-[color:var(--bone-100)]">
+          Whether this athlete is under a training hold could not be read; check the training holds record.
+        </p>
+      )}
       {plans !== null && plans.length === 0 && (
         <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">This athlete has not been started on this plan.</p>
       )}
