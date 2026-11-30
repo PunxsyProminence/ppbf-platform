@@ -223,6 +223,8 @@ describe('R7 drafted exit conditions and correction paths', () => {
       for (const [, numbers] of row.correction_path.matchAll(/stop rules? ([\d, and]+)/gi)) {
         for (const number of numbers.match(/\d+/g) ?? []) expect({ id, number, exists: ownRules.has(number) }).toEqual({ id, number, exists: true });
       }
+      const cited = new Set([...row.correction_path.matchAll(/stop rules? ([\d, and]+)/gi)].flatMap(([, numbers]) => numbers.match(/\d+/g) ?? []));
+      if (!isWarmCoolMobility(row)) for (const number of ownRules) expect({ id, number, cited: cited.has(number) }).toEqual({ id, number, cited: true });
       for (const [, quoted] of row.correction_path.matchAll(/"([^"]+)"/g)) {
         const own = (cuesOf.get(id) ?? []).some((cue) => cue.replace(/[.]$/, '') === quoted.replace(/[.]$/, '')) || (levelTextOf.get(id) ?? '').includes(quoted.toLowerCase());
         expect({ id, quoted, isCueOrOwnWord: own }).toEqual({ id, quoted, isCueOrOwnWord: true });
