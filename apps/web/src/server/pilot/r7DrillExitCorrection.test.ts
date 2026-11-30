@@ -201,7 +201,7 @@ describe('R7 drafted exit conditions and correction paths', () => {
       } else {
         expect({ id, ok: /\blevel B\b/.test(text) }).toEqual({ id, ok: true });
         expect({ id, ok: text.includes(COACH_SENTENCE) }).toEqual({ id, ok: true });
-        expect({ id, ok: text.includes('Then the coach decides whether to try level C, which asks for more than level B; this count does not unlock it.') }).toEqual({ id, ok: true });
+        expect({ id, ok: text.includes('Level C is a separate coach decision; it is not the next step after this count, and this count does not unlock it.') }).toEqual({ id, ok: true });
       }
       expect({ id, hit: /\b(spar|sparring|live work|more contact|heavier contact|harder contact)\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
       expect({ id, hit: /\b(weeks?|months?|years?|age)\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
@@ -225,6 +225,13 @@ describe('R7 drafted exit conditions and correction paths', () => {
       }
       const cited = new Set([...row.correction_path.matchAll(/stop rules? ([\d, and]+)/gi)].flatMap(([, numbers]) => numbers.match(/\d+/g) ?? []));
       if (!isWarmCoolMobility(row)) for (const number of ownRules) expect({ id, number, cited: cited.has(number) }).toEqual({ id, number, cited: true });
+      // Stop rules that stop the work at once (no "one cue first" condition) are quoted on line 1; conditional ones may follow a fix.
+      const conditional = /one (?:cue|reminder|brief|short|correction)|does not (?:fix|change|bring)|not fix/i;
+      if (!isWarmCoolMobility(row) && lines[0].startsWith('1. Stop first:')) {
+        for (const rule of stopRulesOf.get(id) ?? []) {
+          if (!conditional.test(rule.condition_text)) expect({ id, rule: rule.ordinal, onLine1: lines[0].includes(`(stop rule ${rule.ordinal})`) }).toEqual({ id, rule: rule.ordinal, onLine1: true });
+        }
+      }
       for (const [, quoted] of row.correction_path.matchAll(/"([^"]+)"/g)) {
         const own = (cuesOf.get(id) ?? []).some((cue) => cue.replace(/[.]$/, '') === quoted.replace(/[.]$/, '')) || (levelTextOf.get(id) ?? '').includes(quoted.toLowerCase());
         expect({ id, quoted, isCueOrOwnWord: own }).toEqual({ id, quoted, isCueOrOwnWord: true });
