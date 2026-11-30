@@ -20,6 +20,13 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-11-30-003 | 2026-11-30 | 2026-11-30 answers: delete the test classes from production (B6 done), drop the todo-list sync, building does not wait for the gym walks, the 12 design items and neeko@ read as A | PRIMARY |  | yes |
+| OD-2026-11-30-002 | 2026-11-30 | Errata files for five findings, and the ChatGPT Business banked reset and Fast mode for Codex reviews (OW37-01, OW37-02) | RECONSTRUCTED |  |  |
+| OD-2026-11-30-001 | 2026-11-30 | Build lanes may run on neeko@ in the in-app browser of the desktop app, not only on admin@ | RECONSTRUCTED |  | yes |
+| OD-2026-11-29-006 | 2026-11-29 | Release of main `d5991766` to production: "Release now" (W6-TRK's athletes-on-plan list and review fixes; no migration) | PRIMARY |  |  |
+| OD-2026-11-29-005 | 2026-11-29 | Release of main `7d9b6ce4` to production: "B: Release main now" and "Passed, release" (W6-TRK's two migrations) | PRIMARY |  |  |
+| OD-2026-11-29-004 | 2026-11-29 | Overwatch's application, NOT a new ruling of Jason's: R8P's rights questions Q-R8P-1 to Q-R8P-3 decided A, and Q-R8PV-1 decided A (count by Library source) | App |  |  |
+| OD-2026-11-29-003 | 2026-11-29 | OW36-03 and OW36-04: R8 preparation runs as Claude Science lane R8P; the review bypass stays with one different-model review before each deploy | RECONSTRUCTED |  |  |
 | OD-2026-11-29-002 | 2026-11-29 | The 14 research questions from R7, PL2, R8 and PL1 are settled on Jason's "go with your recomendations and send note 50", and the excerpt loader's one-time Azure setup is run | RECONSTRUCTED |  | yes |
 | OD-2026-11-29-001 | 2026-11-29 | Training holds, a medical reason included, warn and do not block | RECONSTRUCTED |  |  |
 | OD-2026-11-28-012 | 2026-11-28 | W6-TRK: every listed plan can be started, a plan advances in order rather than by date, and the coach's plan screen shows facts only | PRIMARY |  |  |
@@ -38,7 +45,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-11-27-005 | 2026-11-27 | neeko@ runs cloud lanes for work not tied to admin@: W5-FU, then dependency updates plus small bug fixes | PRIMARY |  | yes |
 | OD-2026-11-27-004 | 2026-11-27 | A stack of PRs merges as one combined merge | PRIMARY |  |  |
 | OD-2026-11-27-003 | 2026-11-27 | Release of main `77db0130` to production while admin@'s lanes wait on usage | PRIMARY |  |  |
-| OD-2026-11-27-002 | 2026-11-27 | Lanes stay in the admin@ cloud; the team's monthly API credit is not used for lane work | PRIMARY |  |  |
+| OD-2026-11-27-002 | 2026-11-27 | Lanes stay in the admin@ cloud; the team's monthly API credit is not used for lane work | PRIMARY | partly replaced by OD-2026-11-30-001 (lanes stay in the admin@ cloud: build lanes may also run on neeko@; the API-credit half stands) (2026-11-30) |  |
 | OD-2026-11-27-001 | 2026-11-27 | Team usage-credit spend limits: team $500, admin@ $200, Neeko $200; fast mode for admin@'s new sessions | PRIMARY |  |  |
 | OD-2026-11-26-002 | 2026-11-26 | Release of main `94d3b99d` to production while admin@'s lanes wait on usage: PM-2, SP-1b and SP-2a | PRIMARY |  |  |
 | OD-2026-11-26-001 | 2026-11-26 | Release of main `13a17485` to production now, with no screen changed since the last release | PRIMARY |  |  |
@@ -54,6 +61,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-11-24-003 | 2026-11-24 | The SHADOW chat hidden-topic gap is fixed before the release goes to production | PRIMARY |  |  |
 | OD-2026-11-24-002 | 2026-11-24 | Account roles from 2026-11-24, and no new lanes | PRIMARY | partly replaced by OD-2026-11-24-007 (the no-new-lanes hold; the account roles stand) (2026-11-24) |  |
 | OD-2026-11-24-001 | 2026-11-24 | Every AI runs a 30-minute check and posts its questions to a named recipient | PRIMARY |  |  |
+| OD-2026-11-23-009 | 2026-11-23 | OW32-05: the terminal prompt for App Overwatch keeps its form and gains two facts | RECONSTRUCTED |  |  |
 | OD-2026-11-23-008 | 2026-11-23 | The next release waits for the sign-in work, with four add-ons | PRIMARY |  |  |
 | OD-2026-11-23-007 | 2026-11-23 | The sign-in page: parents first, "Sign In" heading, password label, one PIN form, Microsoft errors say where, change-PIN words (SIGNIN-FIX Q2 to Q8) | PRIMARY |  |  |
 | OD-2026-11-23-006 | 2026-11-23 | An athlete's pain-report note does not show on the class screen (PAIN-NOTES Q11) | PRIMARY |  |  |
@@ -692,6 +700,167 @@ and should not try to.
 
 ---
 
+## OD-2026-11-30-003 -- 2026-11-30 answers: delete the test classes from production (B6 done), drop the todo-list sync, building does not wait for the gym walks, the 12 design items and neeko@ read as A
+
+**Provenance: PRIMARY.** Jason typed these in the App Overwatch session on Jason's PC (Claude Code desktop app); the UTC times are from that session's transcript (`984c6c21-d494-4f1f-b7b7-55162a902d6b`). New; edits no earlier entry.
+
+**What was put to him (App Overwatch's numbered list, 2026-11-30 about 03:40 UTC):** (1) B6: apply the clean-up that deletes the test records the production dry run found. (2) The todo-list sync. (3) The 12 unbuilt Backbone design items. (4) Claude Science auto mode. (5) A signed-in look at Class plans. (6) The B9 walk, the real-TV run and the Research Archive wording.
+
+**Jason (2026-11-30 03:45:52 UTC, PRIMARY):** *"1 yes 2 disreguard that 3 epand and explain 4what does that do 5 we will look together 6 and we will do that later at the gym, for 5 and 6 keep build tho dont hold back because we havnt walke dit"*
+
+**Rulings, item by item:**
+1. B6: yes, apply the delete of the test records the production dry run found (gated; see his later words below).
+2. Todo-list sync: disregarded. Dropped, not done.
+3. The 12 unbuilt Backbone design items: he asked for an explanation (given that night).
+4. Claude Science auto mode: he asked what it does; explained.
+5. The signed-in look at Class plans: "we will look together". Not done yet.
+6. The B9 walk, the real-TV run and the Research Archive wording: "later at the gym".
+7. "for 5 and 6 keep build tho dont hold back because we havnt walke dit": building does not wait for the walks in 5 and 6.
+
+**Then, on two open questions, the 12 design items and neeko@ (2026-11-30 03:56:15 UTC, PRIMARY):** *"A and i approve the dry run"*
+
+**App Overwatch's reading of "A" (Overwatch, not his words; open to his correction; told to him in one line):** option A on both open questions. (a) The 12 design items: build P8 bout records, P12 USA Boxing membership and physicals, P14 member agreements and P20 sparring incidents next, then P3 and P10 placement; the rest are FUTURE until a coach asks. (b) neeko@: Jason logs out of admin@ in the in-app pane and signs in as neeko@ himself. "I approve the dry run" approved the production gate of the B6 dry run.
+
+**Then the clean-up gates (PRIMARY):** **Jason (2026-11-30 04:12:45 UTC): *"Approve delete"***; **Jason (04:17:35 UTC): *"Approve check"***.
+
+**Applied (OBSERVED by App Overwatch with `gh run view` on 2026-11-30: each run is workflow cleanup-audit-test-records, conclusion success, head `d5991766f0266162f23c214ef9c4f80672202be7`; gates approved by PunxsyProminence on his words):**
+- **Dry run 46349231192** (kinds classes, gym `punxsy_prominence`): 3 classes, 2 registrations, 2 attendance rows; plan fingerprint `sha256:d512a6f9ae816fd2d50b6b75dd9b952e99d17e576d4c9fe04711c32e518db865` (the run log shows it).
+- **Apply 46350407141** (that fingerprint; the run log reads `audit_test_cleanup.applied`, kinds classes, counts classes 3, registrations 2, attendance 2): 3 classes, 2 registrations and 2 attendance rows deleted from production, 0 tied runs or marks untied, 1 audit row written (the last two REPORTED from STATUS.md 04:15Z).
+- **Check dry run 46352050935** (run read as success on `d5991766`; the counts are REPORTED from STATUS.md 04:20Z): classes 0, registrations 0, attendance 0. B6's classes are done in production.
+- **Not touched:** the marked TV was already disconnected on 2026-11-22. The 72 sweep-only marked texts are not touched by the tool; they are report only (65 after the check, REPORTED from STATUS.md 04:20Z).
+
+**Not ruled here:** the Class plans look, the B9 walk, the real-TV run and the Research Archive wording (all later, with him); the 12 design items beyond the next four (no coach has asked).
+
+**Status:** recorded 2026-11-30 by PR.
+
+---
+
+## OD-2026-11-30-002 -- Errata files for five findings, and the ChatGPT Business banked reset and Fast mode for Codex reviews (OW37-01, OW37-02)
+
+**Provenance: RECONSTRUCTED** for both answers, **PRIMARY** that he carried the prompt. They were typed in the Backbone Overwatch 37 thread (Claude Science on Jason's PC), whose transcript is not readable from this repo's sessions; the words are copied from the record that thread wrote: OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\CARDS_OW37.md` (sha256[:16] `42e87acdced739ba` when read), and notes 54 and 55 in `TO_APP_OVERWATCH.md` in the same folder (sha256[:16] `e094e7729b23bfef` when read). The paste is in this App Overwatch session's transcript (`984c6c21-d494-4f1f-b7b7-55162a902d6b`). New; edits no earlier entry.
+
+**OW37-01 (as recorded):** errata for the five findings files behind the R7, PL2 and R8 lanes that the 2026-11-29 reviewer digest marked NEEDS FIXES (drill exit and correction; PL2 weigh-in sheets; private excerpt path; R8P rights list; R8P verification). "A (Recommended)": one errata file per input in the findings folder, labels, sources, decision wording and transfer notes only, no new content; note 54 tells App Overwatch so the lane briefs cite them. "B": leave them.
+
+**Jason (2026-11-29 between 22:37 and 22:43 US Eastern by the Backbone thread's clock reads, RECONSTRUCTED):** *"A"*
+
+**OW37-02 (as recorded):** use the ChatGPT Business banked reset (use within 7 days) and Fast mode (no extra cost through Dec 31) for Codex code reviews? "A (Recommended)": yes, for Codex reviews; Jason checks the reset's expiry in ChatGPT Settings, Usage and redeems it when Codex is at its limit with reviews waiting; App Overwatch asks Codex, in Fast mode, to review the R7, PL2 and R8 lane PRs as they open (R8 first: its apply run changes rights classes in production), then merged PRs that never got a Codex review, newest first; the review bypass (OD-2026-11-28-001) stays and these reviews are extra. "B": use it for ChatGPT architect reviews of the three lane briefs. "C": leave it unused.
+
+**Jason (2026-11-29 between 22:57 and 23:16 US Eastern by the Backbone thread's clock reads, RECONSTRUCTED):** *"A and give me a prompt to take to clade cde desltop to run  the chat gpt stuff"*
+
+**Jason carried the prompt (2026-11-30 04:22:16 UTC, PRIMARY, queued paste in this session; first sentence only):** *"For App Overwatch (Claude Code desktop), from Backbone Overwatch 37 (Claude Science), 2026-11-29 23:20 US Eastern."*
+
+**Rulings:**
+1. OW37-01 A: five errata files, one per input, are written (note 54, 2026-11-29 22:50 US Eastern); the originals are unchanged; the lane briefs cite each original with its errata.
+2. OW37-02 A: the banked reset and Fast mode are used for Codex reviews, in the order above. The queue is `CODEX_QUEUE_OW37_2026-11-30.md` (63 code PRs, newest first, per note 55). The bypass OD-2026-11-28-001 stays.
+
+**Not known (UNVERIFIED, per note 55):** whether Codex reviews a PR after it is merged; whether Codex's GitHub reviews offer Fast mode; the reset's expiry. The offer's terms are REPORTED from an X post and secondary sites, not an OpenAI page.
+
+**Status:** recorded 2026-11-30 by PR.
+
+---
+
+## OD-2026-11-30-001 -- Build lanes may run on neeko@ in the in-app browser of the desktop app, not only on admin@
+
+**Provenance: RECONSTRUCTED** for his words in the Backbone Overwatch 37 thread (Claude Science on Jason's PC), copied from note 53 in OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\TO_APP_OVERWATCH.md` (sha256[:16] `e094e7729b23bfef` when read); **PRIMARY** for the instruction in this session (`984c6c21-d494-4f1f-b7b7-55162a902d6b`, queued message at 2026-11-30 03:49:28 UTC). New; edits no earlier entry.
+
+**Jason (2026-11-29, typed between 22:12 and 22:25 US Eastern by the Backbone thread's clock reads, RECONSTRUCTED):** *"tell app overwatch what it owes its sitting qietly we can sitch over to neeko@ in the inapp browser in the desktop ap that way the untra account can gve it lanes"*
+
+**Jason (2026-11-29, typed between 22:29 and 22:30 US Eastern, RECONSTRUCTED; note 53 follow-up of 2026-11-30 03:31Z):** *"we didnt use dnneko at because his ussage was low then"*
+
+**The Backbone thread's correction (note 53, 2026-11-30 03:37Z):** Jason gave one reason only, neeko@'s low usage at the time. Its earlier words "not because a ruling kept lanes off neeko@" were its own addition and are withdrawn.
+
+**Jason (2026-11-30 03:49:28 UTC, PRIMARY):** *"open neeko at in the in app browser"*
+
+**Ruling (as recorded by App Overwatch):** build lanes may now run on neeko@ (claude.ai/code in the desktop app's in-app browser, started by App Overwatch on this desktop account), not only on admin@. The reason Jason gave: neeko@'s usage was low earlier. The plan on this desktop account is "Ultra" (REPORTED by App Overwatch from `get_usage`; not re-checked here).
+
+**How it bears on earlier rulings (Overwatch's application, not his words):** it changes OD-2026-11-27-002 ("Lanes stay in the admin@ cloud") for these lanes only; the other half of that entry stands (the team's monthly API credit is not used for lane work). It widens OD-2026-11-27-005 beyond its named work (W5-FU, dependency updates, small bug fixes); that entry is widened, not replaced, so only OD-2026-11-27-002 carries a Status line.
+
+**Not ruled here:** which lanes run on neeko@, their prompts and their order (App Overwatch with Jason); the go for R8's production rights apply run, which stays his after the R8 build lane's dry run.
+
+**Status:** recorded 2026-11-30 by PR.
+
+---
+
+## OD-2026-11-29-006 -- Release of main `d5991766` to production: "Release now" (W6-TRK's athletes-on-plan list and review fixes; no migration)
+
+**Provenance: PRIMARY.** Jason typed this in the old App Overwatch session on Jason's PC (Claude Code desktop app); the UTC time is from that session's transcript (`e3a591bd-f317-4b8e-a5dc-1d00a42e6b08`). New; edits no earlier entry.
+
+**Question as App Overwatch put it (2026-11-29 about 21:24 UTC):** "Release main d5991766 (TRK-7b + review fixes) now?"
+
+**Jason (2026-11-29 21:24:30 UTC, PRIMARY):** *"Release now"*
+
+**Ruling:** main `d5991766` goes to production now.
+
+**Applied (OBSERVED by App Overwatch with `gh run view` and `az`, 2026-11-30):** deploy-staging run 46312023689 (success, head `d5991766f0266162f23c214ef9c4f80672202be7`; attempt 1 PROBE_TIMEOUT on an AWS runner, REPORTED from STATUS.md 21:38Z); deploy-production run 46312871628 (success, same head; gate approved by PunxsyProminence under the 60-second rule, OD-2026-11-24-004, REPORTED from STATUS.md); revision `app-ppbf-production--0000228`, image `sha256:61666ab82e7e675c2f5d73d11ae2af9eaf35f6374c19bb14a0dcc447b48a661f`, active at 100% traffic (`az containerapp revision list`). No migration: the release changed only `lock_timeout` lines in two apply scripts that were already applied (REPORTED from STATUS.md 21:38Z). Contains #2279 (TRK-7b, athletes on this plan) and #2280 (W6-TRK review fixes). **No signed-in staging check was made for this release; this was stated to Jason.**
+
+**Status:** recorded 2026-11-30 by PR.
+
+---
+
+## OD-2026-11-29-005 -- Release of main `7d9b6ce4` to production: "B: Release main now" and "Passed, release" (W6-TRK's two migrations)
+
+**Provenance: PRIMARY.** Jason picked or typed these in the old App Overwatch session on Jason's PC (Claude Code desktop app); the UTC times are from that session's transcript (`e3a591bd-f317-4b8e-a5dc-1d00a42e6b08`). New; edits no earlier entry.
+
+**Question as App Overwatch put it (2026-11-29 about 08:24 UTC):** "When should this release go out?"; "B: Release main now" is the option as shown in that dialog.
+
+**Jason (2026-11-29 08:25:21 UTC, PRIMARY):** *"B: Release main now"*
+
+**After his signed-in Class plans check on staging passed, Jason (17:31:37 UTC, PRIMARY):** *"Passed, release"*
+
+**Ruling:** main `7d9b6ce4` goes to production, with its two migrations, once his signed-in staging check passed.
+
+**Different-model review before the deploy (OW36-04, OD-2026-11-29-003):** a Fable 5.2 reviewer, read-only, reviewed the two migrations (TRK-1 #2270, TRK-4 #2273): SAFE TO APPLY, 4 low findings (STATUS.md 08:22Z, REPORTED). It then reviewed the release diff: SAFE TO RELEASE, 6 non-blocking findings (STATUS.md 08:40Z, REPORTED). Those findings were fixed afterwards in #2280 (released as `d5991766`, OD-2026-11-29-006).
+
+**Applied (OBSERVED by App Overwatch with `gh run view`, 2026-11-30: each run succeeded on head `7d9b6ce4e6e74385473b666cac5c18bd25cd791b`):**
+- Staging migrations: apply-migrations 46242594164 (athlete-development-block-source-track) and 46242730715 (athlete-track-session-progress); deploy-staging 46242861799 (attempt 1 PROBE_TIMEOUT on an AWS runner, REPORTED from STATUS.md 08:40Z), staging revision `app-ppbf-staging--0000331`.
+- Production migrations: apply-migrations 46290176753 (athlete-development-block-source-track) and 46290501595 (athlete-track-session-progress), both on Azure runners (REPORTED from STATUS.md 17:47Z).
+- deploy-production 46290812782 (attempt 1 PROBE_TIMEOUT on an AWS runner at the schema check, production untouched; attempt 2 success; three gates and one re-run gate approved by PunxsyProminence under the 60-second rule, OD-2026-11-24-004, with comments quoting Jason; all REPORTED from STATUS.md 17:47Z).
+- Production revision `app-ppbf-production--0000227`, image `sha256:cf4bbd44e7969fdd32a3b0254b1a411e63e6df214d2c7032733b83390e7f3e23` (the staging artifact), at 100% traffic when released (REPORTED from STATUS.md 17:47Z; since replaced by `0000228`, OD-2026-11-29-006).
+
+**Status:** recorded 2026-11-30 by PR.
+
+---
+
+## OD-2026-11-29-004 -- Overwatch's application, NOT a new ruling of Jason's: R8P's rights questions Q-R8P-1 to Q-R8P-3 decided A, and Q-R8PV-1 decided A (count by Library source)
+
+**Provenance: App Overwatch's own calls**, not Jason's words. They are decided as legal and technical calls under OD-2026-10-10-007 ruling 3, with the text copied from App Overwatch's own replies in `TO_BACKBONE.md` (`Documents\PPBF-overwatch\backbone-crossover\`, sha256[:16] `62a724dc720a5733` when read), entries 2026-11-29T08:19Z and 2026-11-29T09:18Z. New; edits no earlier entry.
+
+**What each question was (research lane R8P, 2026-11-29 03:14 US Eastern, `TO_APP_OVERWATCH.md`; the decisions as App Overwatch wrote them):**
+- *Q-R8P-1:* "A. NC on an unspecified version is licensed_excerpt_only; CC BY on an unspecified version stays unknown until a version-of-record licence is seen."
+- *Q-R8P-2:* "A. open_licence only where the public-domain statement is printed in the document itself (CDC 1998 MMWR); the two catalogue-field labels stay unknown."
+- *Q-R8P-3:* "A. src_7a6aabe26bab77e9 is licensed_excerpt_only (the licence stated for the version of record)."
+- *Q-R8PV-1 (R8P's verification file, reply of 2026-11-29T09:18Z):* "Q-R8PV-1: A (App Overwatch's call, technical). The R8 build lane counts, registers and loads by Library source: ACSM 2021 registered once (86 sources to register, not 87)". The curator picks 20 of ACSM's 24 distinct passages; the dry run is checked against the verification's section 3d table B (242 / 75 / 663 seed sources, 115 readable passages).
+- The three readings in R8P section 2 are confirmed: the NC rule applies to version-of-record licences; publisher-hosted Unpaywall licences are not used; the federal test applies to the whole document where no passage cites it.
+
+**Ruling:** none by Jason. These apply OD-2026-11-29-002 (the R8 rights rules under OD-2026-10-10-007 ruling 3). The R8 build lane takes R8P's four CSVs as input and applies them; the go for the production rights apply run stays Jason's after the dry run.
+
+**Status:** recorded 2026-11-30 by PR.
+
+---
+
+## OD-2026-11-29-003 -- OW36-03 and OW36-04: R8 preparation runs as Claude Science lane R8P; the review bypass stays with one different-model review before each deploy
+
+**Provenance: RECONSTRUCTED.** Jason answered cards OW36-03 and OW36-04 in the Backbone Overwatch 36 thread (Claude Science on Jason's PC). That transcript is not readable from this repo's sessions; the cards and answers are copied from `CARDS_OW36.md` (sha256[:16] `33514368fcd0adef` when read) and notes 51 and 52 in `TO_APP_OVERWATCH.md` (sha256[:16] `e094e7729b23bfef` when read), both in OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\`. New; edits no earlier entry.
+
+**OW36-03 (as recorded):** where does the R8 rights preparation run? "A: A research lane here, now (Recommended)": it writes the rights list, the federal-works checks, the passage crosswalk and expected dry-run counts to the findings folder, and App Overwatch's later lane only applies it. "B: Ask App Overwatch to start its R8 lane sooner in Claude Code." "C: Wait for Dec 3."
+
+**Jason (2026-11-29 between 01:33 and 01:38 US Eastern by the Backbone thread's clock reads, RECONSTRUCTED):** *"A"*
+
+**OW36-04 (as recorded, three items):** (1) the review flag after OD-2026-11-28-001: "A (Recommended)": keep the bypass, with one review by a different AI model of the release changes before the next deploy, the two migrations first; (2) trim the oversized Overwatch files into dated history files; (3) record OW32-05 with OW36-03 (see OD-2026-11-23-009).
+
+**Jason (2026-11-29 between 02:19 and 02:37 US Eastern, RECONSTRUCTED):** *"go with your recomendation"*
+
+**Reading of the second answer (the Backbone thread's, INFERRED; each item was marked Recommended):** A on all three items.
+
+**Rulings:**
+1. OW36-03 A: the R8 preparation ran as research lane R8P in Claude Science (findings in the research findings folder, 2026-11-29 03:14 US Eastern); App Overwatch's R8 build lane takes R8P's files as input and only applies them.
+2. OW36-04 A, item 1: the code-review bypass (OD-2026-11-28-001) stays. One different-model review of the release diff runs before the next deploy, the two migrations first (TRK-1 #2270, TRK-4 #2273). Done for `7d9b6ce4` (OD-2026-11-29-005).
+3. OW36-04 A, items 2 and 3: Overwatch files cut into dated history files; OW32-05 recorded (OD-2026-11-23-009).
+
+**Status:** recorded 2026-11-30 by PR.
+
+---
+
 ## OD-2026-11-29-002 -- The 14 research questions from R7, PL2, R8 and PL1 are settled on Jason's "go with your recomendations and send note 50", and the excerpt loader's one-time Azure setup is run
 
 **Provenance: RECONSTRUCTED** for the first answer, **PRIMARY** for the second. The first was typed in the Backbone Overwatch 36 thread (Claude Science on Jason's PC). That transcript is not readable from this repo's sessions; the words are copied from the record that thread wrote: OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\CARDS_OW36.md`, card OW36-02 (file sha256[:16] `8bb350463f6124a6` when read), and note 50 in `TO_APP_OVERWATCH.md` in the same folder (sha256[:16] `22128a8d17b9dead` when read). The second was typed in the App Overwatch session on Jason's PC (Claude Code desktop app); the UTC time is from that session's transcript. New; edits no earlier entry.
@@ -1122,6 +1291,8 @@ He typed it after an App Overwatch status check. Codex had answered "You have re
 
 **Status:** recorded 2026-11-28 by PR.
 
+**Status, 2026-11-30:** partly replaced by OD-2026-11-30-001 (lanes stay in the admin@ cloud: build lanes may also run on neeko@; the API-credit half stands)
+
 ---
 
 ## OD-2026-11-27-001 -- Team usage-credit spend limits: team $500, admin@ $200, Neeko $200; fast mode for admin@'s new sessions
@@ -1410,6 +1581,20 @@ A second question was also on screen at that moment (01:40 UTC), on the three de
 **Applied (Overwatch, not his words):** the procedure in AGENT_KERNEL.md (section "30-minute check and question board"), in the workspace rules on his PC, in the cloud lane protocol, in the research thread's instructions, and in the prompt hook on his PC; each AI posts `ACK PROCEDURE 2026-11-24` once. Questions for Jason from a lane stay in that lane, as OD-2026-10-03-018 rules; Overwatch only makes sure they reach him and are not already ruled. ChatGPT gets the text by Jason's paste.
 
 **Status:** recorded 2026-11-24 by PR.
+
+---
+
+## OD-2026-11-23-009 -- OW32-05: the terminal prompt for App Overwatch keeps its form and gains two facts: "A and check sessions"
+
+**Provenance: RECONSTRUCTED.** Jason answered card OW32-05 in the Backbone Overwatch 32 thread (Claude Science on Jason's PC). That transcript is not readable from this repo's sessions; the card and answer are copied from `CARDS_OW32.md` (sha256[:16] `baafd81b3fb31cf4` when read) in OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\`; the request to record it is in notes 52 and 53 of `TO_APP_OVERWATCH.md` in the same folder. Owed since note 43. New; edits no earlier entry.
+
+**What was put to him (OW32-05, 2026-11-23 about 01:23 US Eastern, in the chat reply, R3's question):** should the terminal prompt given to App Overwatch get the research lane R3's corrections? "A (recommended)": keep the prompt and add two facts: a `!` command costs one reply, and on native Windows Claude Code doesn't sandbox its own commands either; use the plain terminal pane for the mirror pull and the checker, which need no reply. "B": A, plus turn the setting off so `!` gives no reply (with a caveat from a user-filed GitHub issue that the desktop app may ignore the setting). "C": go back to letting the agent run everything.
+
+**Jason (2026-11-23 between 01:23 and 01:36 US Eastern by the Backbone thread's clock reads, RECONSTRUCTED):** *"A and check sessions"* He had already answered "A" to the same question in the R3 research session at 01:03 US Eastern (session f15936cc, as the card records).
+
+**Ruling:** A. The terminal prompt keeps its form and gains the two facts. The plain terminal pane runs the mirror pull and the checker. What "check sessions" asked for is not stated in the card, and is not interpreted here.
+
+**Status:** recorded 2026-11-30 by PR.
 
 ---
 
