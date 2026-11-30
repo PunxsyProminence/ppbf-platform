@@ -12,7 +12,10 @@
 //   - a Backbone JSON cell is stored as written;
 //   - the USA Boxing line sits beside both frozen Thursday lines of DOC-154
 //     (OD-2026-11-16-004 ruling 1), the sheet unchanged;
-//   - a second plan over the loaded state finds nothing to do.
+//   - a second plan over the loaded state finds nothing to do;
+//   - lane PL2 (OD-2026-11-29-002 O1 A): on a gym that holds lane YR's DOC-154 row, DOC-154
+//     sheets 3 and 4 plan as the track's next version and nothing else; version 2 is the one
+//     current DOC-154 track the Library reads, and version 1 is kept with its two sheets.
 //
 // Spins up the same disposable, local-only embedded Postgres the other pg
 // suites use. It NEVER connects to production or staging.
@@ -367,5 +370,71 @@ describe('the youth and recreational content added to a gym that has everything 
       [ORG, SCRIPT],
     );
     expect(rows.map((row) => [row.version, row.blocks, row.renderings])).toEqual([[1, '0', '4'], [2, '13', '4']]);
+  });
+});
+
+describe('lane PL2: DOC-154 sheets 3 and 4 on a gym that already holds lane YR (OD-2026-11-29-002 O1 A)', () => {
+  const ORG = 'pl2_gym';
+  let admin: string;
+  /** The committed files with lane YR's DOC-154 row: the committed row without sheets 3-4 (the load pins it by hash). */
+  let laneYrFiles: Record<string, string>;
+  const committedDoc154 = rowsOf(committed[TRACKS_CSV]).find((row) => row.track_id === DOC154)!;
+  const otherTrackCount = rowsOf(committed[TRACKS_CSV]).length - 1;
+
+  beforeAll(async () => {
+    const load = await nativeDynamicImport(pathToFileURL(path.join(WEB_DIR, 'scripts/doc154-weigh-in-sheets-load.mjs')).href);
+    const withoutSheets = load.withoutSheets as (row: Row) => Row;
+    const { header } = readCsv(committed[TRACKS_CSV]);
+    laneYrFiles = {
+      ...committed,
+      [TRACKS_CSV]: writeCsv(header, rowsOf(committed[TRACKS_CSV]).map((row) => (row.track_id === DOC154 ? withoutSheets(row) : row)).map((row) => header.map((name) => row[name] ?? ''))),
+    };
+    admin = await createGym(ORG);
+    await applyCommitted(ORG, admin, readDatasetFiles(SEED_DATA_DIR, REGISTRIES));
+    await applyCommitted(ORG, admin, laneYrFiles);
+  });
+
+  it('plans the DOC-154 track as its next version and nothing else', async () => {
+    const result = await plan(ORG, admin, committed);
+    expect(result.blocking).toEqual([]);
+    expect(result.counts['training-tracks']).toEqual({ new: 0, new_version: 1, unchanged: otherTrackCount, absent: 0, reject: 0 });
+    expect(result.counts['workout-templates']).toEqual(expect.objectContaining({ new: 0, new_version: 0, reject: 0 }));
+    expect(result.counts['session-scripts']).toEqual(expect.objectContaining({ new: 0, new_version: 0, reject: 0 }));
+    expect(result.counts['drill-library']).toEqual(expect.objectContaining({ new: 0, new_version: 0, reject: 0 }));
+    expect(result.changes).toBe(1);
+  });
+
+  it('loads it: version 2 with four sheets is the one current DOC-154 track, version 1 is kept with two, and nothing more is planned', async () => {
+    await applyCommitted(ORG, admin, committed);
+    const { rows } = await observer.query<{ version: number; current: boolean; active: boolean; sheets: number; details: unknown; supersedes: string | null; track_id: string }>(
+      `select version, superseded_at is null as current, active, jsonb_array_length(details->'groups') as sheets, details,
+              supersedes_track_id as supersedes, track_id
+         from pilot.training_tracks where organization_id = $1 and lineage_id = $2 order by version`,
+      [ORG, DOC154],
+    );
+    expect(rows.map((row) => [row.version, row.current, row.active, row.sheets])).toEqual([[1, false, false, 2], [2, true, true, 4]]);
+    expect(rows[0].track_id).toBe(DOC154);
+    expect(rows[1].supersedes).toBe(DOC154);
+    expect(rows[1].details).toEqual(JSON.parse(committedDoc154.details));
+    expect(rows[0].details).toEqual(JSON.parse(rowsOf(laneYrFiles[TRACKS_CSV]).find((row) => row.track_id === DOC154)!.details));
+
+    // What the Library lists (classPlans.ts listLibraryTracks): current, active, no blocks. One DOC-154 track.
+    const library = await observer.query<{ track_id: string; group_count: number }>(
+      `select t.track_id, jsonb_array_length(t.details->'groups') as group_count from pilot.training_tracks t
+        where t.organization_id = $1 and t.lineage_id = $2 and t.superseded_at is null and t.active
+          and not exists (select 1 from pilot.track_blocks b where b.organization_id = t.organization_id and b.track_id = t.track_id)`,
+      [ORG, DOC154],
+    );
+    expect(library.rows.map((row) => [row.track_id, row.group_count])).toEqual([[rows[1].track_id, 4]]);
+    const links = await observer.query<{ stage_key: string }>(
+      `select stage_key from pilot.content_stage_links
+        where organization_id = $1 and target_kind = 'training_track' and target_lineage_id = $2 and superseded_at is null order by stage_key`,
+      [ORG, DOC154],
+    );
+    expect(links.rows.map((row) => row.stage_key)).toEqual(['Y2', 'Y3', 'Y4', 'Y5']);
+
+    const again = await plan(ORG, admin, committed);
+    expect(again.blocking).toEqual([]);
+    expect(again.changes).toBe(0);
   });
 });

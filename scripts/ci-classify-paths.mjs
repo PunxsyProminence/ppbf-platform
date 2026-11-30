@@ -91,6 +91,8 @@ export const PG_SUITE_DEPENDENCIES = [
   'apps/web/components/drills/drillDetailView.ts',
   'apps/web/components/operationsAccess.ts',
   'apps/web/components/roleRoutes.ts',
+  // DOC-154 sheets 3-4 (lane PL2); yrContentPackage.pg.test.ts builds lane YR's row with its withoutSheets.
+  'apps/web/scripts/doc154-weigh-in-sheets-load.mjs',
   // The Room Map rooms' defaults; roomNames.pg.test.ts reaches it through src/shared/roomNames.ts (lane W4-9, RN-1b).
   'apps/web/components/roomPlaces.ts',
   'apps/web/lib/calendarDay.ts',
