@@ -102,7 +102,7 @@ it('opens on the drill as it is, under "Edit <name>", with focus on its heading'
   expect(screen.getByLabelText('Coaching cues, one per line')).toHaveValue('Hand home first');
   expect(within(screen.getByRole('group', { name: 'Safety' })).getByLabelText('Contact')).toHaveValue('light_technical');
   expect(screen.getByLabelText('Coach authorization')).toHaveValue('not_required');
-  expect(screen.getByLabelText('Exit condition')).toHaveValue('');
+  expect(screen.getByLabelText('Move on when')).toHaveValue('');
   // Never on the form: the floor-test gate and the drill's identity.
   expect(screen.queryByLabelText(/provenance|discipline|content class|source|authoring|starting point|scope/i)).not.toBeInTheDocument();
   // PR1b: each scale level, named with its level, and the drill's own stop rules.

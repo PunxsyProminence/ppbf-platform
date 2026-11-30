@@ -256,7 +256,7 @@ export default function DrillDetail({ view, audience, actions, looksRight, focus
       </section>
 
       <section className={SECTION}>
-        <Heading mark={field('exit_condition')}>Exit condition</Heading>
+        <Heading mark={field('exit_condition')}>Move on when</Heading>
         <ul className={LIST}>
           {exitCondition.map((item, index) => <li key={`${view.id}-exit-${index}`}>{item}</li>)}
         </ul>
@@ -285,7 +285,7 @@ export default function DrillDetail({ view, audience, actions, looksRight, focus
         <ul className={`${LIST} mt-[var(--s2)]`}>
           {corrections.map((item, index) => <li key={`${view.id}-correction-${index}`}>{item}</li>)}
         </ul>
-        <p className="t-label mt-[var(--s2)] text-[color:var(--bone-300)]">Correction path{field('correction_path')}</p>
+        <p className="t-label mt-[var(--s2)] text-[color:var(--bone-300)]">If it breaks{field('correction_path')}</p>
         <ul className={LIST}>
           {correctionPath.map((item, index) => <li key={`${view.id}-correction-path-${index}`}>{item}</li>)}
         </ul>
@@ -361,7 +361,7 @@ const FIELD_LABEL: Record<DrillMarkedField, string | null> = {
   requires_coach_authorization: 'Coach authorization', stop_rules: 'Stop rules', purpose: 'What it is for',
   standard_setup: 'Setup', equipment_needed: 'Equipment', execution: 'How it runs', cues: 'Coaching cues',
   what_good_looks_like: 'What good looks like', what_bad_looks_like: 'What to avoid', corrections: 'Corrections',
-  common_errors: 'Common errors', exit_condition: 'Exit condition', correction_path: 'Correction path',
+  common_errors: 'Common errors', exit_condition: 'Move on when', correction_path: 'If it breaks',
   target_behavior: 'Target behaviour', transfer: 'Transfer',
 };
 

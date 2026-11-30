@@ -97,13 +97,13 @@ test('every drafted field shows the mark where the screen shows it, and only the
   expect(hasMark(screen.getByText('Re-warm after a long rest.').closest('li'))).toBe(true);
   expect(hasMark(screen.getByText('Before contact or maximal effort'))).toBe(false);
   // Each section heading.
-  for (const heading of ['What it is for', 'Setup', 'Equipment', 'How it runs', 'What good looks like', 'What to avoid', 'Exit condition', 'Coaching cues']) {
+  for (const heading of ['What it is for', 'Setup', 'Equipment', 'How it runs', 'What good looks like', 'What to avoid', 'Move on when', 'Coaching cues']) {
     expect(hasMark(besideHeading(heading))).toBe(true);
   }
   expect(hasMark(screen.getByText(/^Common errors/))).toBe(true);
   // The expanders: corrections and correction path, each scale level, the coaching notes.
   expect(hasMark(summary('Corrections'))).toBe(true);
-  expect(hasMark(screen.getByText(/^Correction path/))).toBe(true);
+  expect(hasMark(screen.getByText(/^If it breaks/))).toBe(true);
   expect(hasMark(summary('Easier (A)'))).toBe(true);
   expect(hasMark(summary('Standard (B)'))).toBe(true);
   expect(hasMark(line('Target behaviour:'))).toBe(true);
@@ -130,8 +130,8 @@ const PLACE: Record<(typeof SHOWN)[number], (mark: Element) => boolean> = {
   what_bad_looks_like: (mark) => Boolean(besideHeading('What to avoid')?.contains(mark)),
   corrections: (mark) => Boolean(summary('Corrections')?.contains(mark)),
   common_errors: (mark) => screen.getByText(/^Common errors/).contains(mark),
-  exit_condition: (mark) => Boolean(besideHeading('Exit condition')?.contains(mark)),
-  correction_path: (mark) => screen.getByText(/^Correction path/).contains(mark),
+  exit_condition: (mark) => Boolean(besideHeading('Move on when')?.contains(mark)),
+  correction_path: (mark) => screen.getByText(/^If it breaks/).contains(mark),
   target_behavior: (mark) => Boolean(line('Target behaviour:')?.contains(mark)),
   transfer: (mark) => screen.getByText(/^Transfer/).contains(mark),
 };
@@ -284,8 +284,8 @@ describe('"Looks right" beside a drafted field', () => {
     renderWith(every(true));
     for (const name of [
       'Name', 'Difficulty', 'Category', 'Contact', 'Coach authorization', 'Stop rules', 'What it is for', 'Setup', 'Equipment',
-      'How it runs', 'Coaching cues', 'What good looks like', 'What to avoid', 'Corrections', 'Common errors', 'Exit condition',
-      'Correction path', 'Target behaviour', 'Transfer', 'Easier (A)', 'Standard (B)',
+      'How it runs', 'Coaching cues', 'What good looks like', 'What to avoid', 'Corrections', 'Common errors', 'Move on when',
+      'If it breaks', 'Target behaviour', 'Transfer', 'Easier (A)', 'Standard (B)',
     ]) expect(press(name)).toHaveTextContent(/^Looks right$/);
     expect(press('Discipline')).toBeNull();
     // 19 fields (all 20 shown but discipline) and two scale levels; the stop rules once, not per group.

@@ -74,8 +74,8 @@ describe('empty drill fields read "Not written yet"', () => {
     expect(screen.getByText('Common errors')).toBeInTheDocument();
     expect(screen.getByText('Corrections')).toBeInTheDocument();
     expect(screen.getByText('Transfer')).toBeInTheDocument();
-    expect(screen.getByText('Exit condition')).toBeInTheDocument();
-    expect(screen.getByText('Correction path')).toBeInTheDocument();
+    expect(screen.getByText('Move on when')).toBeInTheDocument();
+    expect(screen.getByText('If it breaks')).toBeInTheDocument();
     // Guard: no list item is empty or a bare zero.
     for (const li of container.querySelectorAll('li')) {
       expect((li.textContent ?? '').trim()).not.toBe('');
@@ -130,30 +130,30 @@ describe('exit condition and correction path (lane NW-b)', () => {
 
     it(`${audience}: each field shows as written, one line per line`, () => {
       render(<DrillDetail view={view(filled)} audience={audience} />);
-      expect(itemsUnder('Exit condition')).toEqual(['Three clean rounds']);
-      expect(itemsUnder('Correction path')).toEqual(['Reset the stance', 'Shorten the step']);
+      expect(itemsUnder('Move on when')).toEqual(['Three clean rounds']);
+      expect(itemsUnder('If it breaks')).toEqual(['Reset the stance', 'Shorten the step']);
     });
 
     it(`${audience}: an empty, blank or missing field shows "Not written yet", never blank`, () => {
       for (const [exit, path] of [['', null], ['  ', '\n'], [undefined, undefined]]) {
         const drill = { ...empty, exit_condition: exit, correction_path: path } as unknown as DrillWithDetail;
         const { unmount } = render(<DrillDetail view={view(drill)} audience={audience} />);
-        expect(itemsUnder('Exit condition')).toEqual(['Not written yet']);
-        expect(itemsUnder('Correction path')).toEqual(['Not written yet']);
+        expect(itemsUnder('Move on when')).toEqual(['Not written yet']);
+        expect(itemsUnder('If it breaks')).toEqual(['Not written yet']);
         unmount();
       }
     });
 
     it(`${audience}: the exit condition is its own open section after the common errors; the correction path sits in the Corrections expander`, () => {
       const { container } = render(<DrillDetail view={view(filled)} audience={audience} />);
-      const exitHeading = screen.getByText('Exit condition');
+      const exitHeading = screen.getByText('Move on when');
       expect(exitHeading.tagName).toBe('H3');
       expect(exitHeading.closest('details')).toBeNull();
       const errors = screen.getByText('Common errors');
       expect(errors.compareDocumentPosition(exitHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       const corrections = [...container.querySelectorAll('details')].find((details) => textOf(details.querySelector('summary')) === 'Corrections');
       expect(corrections).toBeDefined();
-      expect(corrections!.contains(screen.getByText('Correction path'))).toBe(true);
+      expect(corrections!.contains(screen.getByText('If it breaks'))).toBe(true);
     });
   }
 });

@@ -33,9 +33,9 @@ const TEXT_FIELDS: readonly { key: TextKey; label: string; rows: number }[] = [
   { key: 'what_good_looks_like', label: 'What good looks like', rows: 3 },
   { key: 'what_bad_looks_like', label: 'What to avoid', rows: 3 },
   { key: 'common_errors', label: 'Common errors', rows: 3 },
-  { key: 'exit_condition', label: 'Exit condition', rows: 2 },
+  { key: 'exit_condition', label: 'Move on when', rows: 2 },
   { key: 'corrections', label: 'Corrections', rows: 3 },
-  { key: 'correction_path', label: 'Correction path', rows: 2 },
+  { key: 'correction_path', label: 'If it breaks', rows: 2 },
   { key: 'target_behavior', label: 'Target behaviour', rows: 2 },
   { key: 'transfer', label: 'Transfer', rows: 2 },
 ];
