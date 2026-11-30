@@ -26,6 +26,13 @@ import { ForbiddenError } from './errors';
 // athlete holds for a given plan block, oldest first, belongs to start k, so
 // two starts read as two entries that never share a mark.
 //
+// IN THE ORDER THEY WERE STARTED (W6-FIX, Codex on #2275 and #2280). The
+// starts come back oldest first: by the earliest time any of a start's blocks
+// was written, which also orders starts made on two versions of the plan
+// (version ids say nothing about when). The start number is a number in the
+// query, so start 10 follows start 9. The time is used only to order and is
+// not in the answer.
+//
 // WHO. Block authors only: an active membership in a development-block writing
 // role (the floor the marks write uses) and an athlete the actor can reach. An
 // athlete this actor does not reach answers null, the hidden not-found. No
@@ -95,7 +102,8 @@ interface BlockRow {
   track_lineage_id: string;
   track_name: string;
   block_order: number;
-  start_number: string;
+  start_number: number;
+  created_at: Date;
 }
 
 interface SessionRow {
@@ -140,7 +148,8 @@ export async function getAthletePlanProgress(
   const blocks = await query<BlockRow>(
     `select d.block_id, d.title, d.status, d.starts_on::text as starts_on, d.ends_on::text as ends_on,
             b.track_id, t.lineage_id as track_lineage_id, t.name as track_name, b.block_order,
-            row_number() over (partition by d.source_track_block_id order by d.created_at, d.block_id)::text as start_number
+            (row_number() over (partition by d.source_track_block_id order by d.created_at, d.block_id))::int as start_number,
+            d.created_at
        from pilot.athlete_development_blocks d
        join pilot.track_blocks b
          on b.organization_id = d.organization_id and b.track_block_id = d.source_track_block_id
@@ -149,7 +158,7 @@ export async function getAthletePlanProgress(
       where d.organization_id = $1 and d.athlete_id = $2 and d.source_track_block_id is not null
         and ($3::text is null or t.lineage_id = (
           select lineage_id from pilot.training_tracks where organization_id = $1 and track_id = $3))
-      order by t.name, b.track_id, start_number, b.block_order`,
+      order by b.track_id, start_number, b.block_order`,
     [organizationId, athleteId, trackId],
   );
   if (blocks.length === 0) return { athlete_id: athleteId, plans: [] };
@@ -174,6 +183,7 @@ export async function getAthletePlanProgress(
   const markOf = new Map(marks.map((mark) => [`${mark.block_id}|${mark.block_session_id}`, mark]));
 
   const plans = new Map<string, StartedPlan>();
+  const startedAt = new Map<StartedPlan, number>();
   for (const block of blocks) {
     const key = `${block.track_id}|${block.start_number}`;
     let plan = plans.get(key);
@@ -182,13 +192,15 @@ export async function getAthletePlanProgress(
         track_id: block.track_id,
         track_lineage_id: block.track_lineage_id,
         track_name: block.track_name,
-        start_number: Number(block.start_number),
+        start_number: block.start_number,
         blocks: [],
         next: null,
         last_marked_on: null,
       };
       plans.set(key, plan);
     }
+    const written = new Date(block.created_at).getTime();
+    startedAt.set(plan, Math.min(startedAt.get(plan) ?? written, written));
     const planSessions: PlanSession[] = sessions
       .filter((session) => session.track_id === block.track_id && session.block_order === block.block_order)
       .map((session) => {
@@ -236,5 +248,9 @@ export async function getAthletePlanProgress(
       }
     }
   }
-  return { athlete_id: athleteId, plans: [...plans.values()] };
+  const oldestFirst = [...plans.values()].sort((a, b) =>
+    (startedAt.get(a) as number) - (startedAt.get(b) as number)
+    || a.track_id.localeCompare(b.track_id)
+    || a.start_number - b.start_number);
+  return { athlete_id: athleteId, plans: oldestFirst };
 }

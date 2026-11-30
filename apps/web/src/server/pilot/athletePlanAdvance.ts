@@ -31,6 +31,15 @@ import { ForbiddenError, ValidationError } from './errors';
 // failure between the two leaves two active blocks (overlap is allowed) rather
 // than a plan with nothing active; running it again finishes the job.
 //
+// ONE CLICK AT A TIME PER ATHLETE (W6-FIX, Codex on #2276). Two clicks on
+// adjacent blocks (two coaches, two tabs, a stale screen) could each read the
+// plan, and the one that read it first could set a block the other had just
+// completed back to active. So the click holds a transaction-scoped advisory
+// lock on the athlete's plans and reads the plan again once it holds it; the
+// status changes still go through setDevelopmentBlockStatus (OVERWATCH, PR
+// 2268, O-ADVANCE A), each committed as before, and the lock is let go only
+// after both.
+//
 // RE-DATE THE REST FROM TODAY shifts the first block that is still a draft or
 // active, and every later draft or active block, by the same number of days, so
 // the first of them starts today and the gaps between blocks stay as they were.
@@ -111,6 +120,11 @@ async function loadPlan(
 
 const readPlan: Run = (text, params) => query(text, params);
 
+/** The advisory-lock key every advance on one athlete's plans waits on. */
+function advanceLockKey(organizationId: string, athleteId: string): string {
+  return `plan-advance:${organizationId}:${athleteId}`;
+}
+
 /** Completes the named block and opens the next one in the plan. Null for an unreachable block. */
 export async function completeBlockAndOpenNext(
   actor: ActorIdentity,
@@ -118,32 +132,42 @@ export async function completeBlockAndOpenNext(
 ): Promise<{ completed: AthleteDevelopmentBlockRow; opened: AthleteDevelopmentBlockRow | null } | null> {
   if (!blockId?.trim()) throw new ValidationError('Name the block to complete.', 'PLAN_ADVANCE_INVALID');
   await assertMayWrite(actor);
-  const plan = await loadPlan(actor, blockId, readPlan);
-  if (!plan) return null;
-  if (plan.named.status === 'cancelled') {
-    throw new ValidationError('A cancelled block cannot be completed.', 'BLOCK_CANCELLED');
-  }
+  const found = await loadPlan(actor, blockId, readPlan);
+  if (!found) return null;
 
-  const next = plan.blocks.find((block) => block.block_order > plan.named.block_order && block.status !== 'cancelled');
-  let opened: AthleteDevelopmentBlockRow | null = null;
-  if (next && next.status === 'draft') {
-    opened = await setDevelopmentBlockStatus(actor, next.block_id, 'active');
-  }
-  const completed = await setDevelopmentBlockStatus(actor, blockId, 'completed');
-  if (!completed) return null;
+  return withTransaction(async (client) => {
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+      advanceLockKey(actor.organizationId, found.named.athlete_id),
+    ]);
+    // Read again now that no other advance on this athlete is running: what an
+    // earlier click did is in what this one sees.
+    const plan = await loadPlan(actor, blockId, async (text, params) => (await client.query(text, params)).rows);
+    if (!plan) return null;
+    if (plan.named.status === 'cancelled') {
+      throw new ValidationError('A cancelled block cannot be completed.', 'BLOCK_CANCELLED');
+    }
 
-  // Field name only: no status value, date or title in the audit row.
-  await writePilotAuditEvent({
-    event_type: 'update',
-    actor_account_id: actor.accountId,
-    actor_role: actor.role,
-    organization_id: actor.organizationId,
-    entity_type: 'athlete_development_block',
-    entity_id: blockId,
-    details: { athlete_id: plan.named.athlete_id, action: 'complete_block_open_next', fields: ['status'] },
-    shadow_mirror: false,
+    const next = plan.blocks.find((block) => block.block_order > plan.named.block_order && block.status !== 'cancelled');
+    let opened: AthleteDevelopmentBlockRow | null = null;
+    if (next && next.status === 'draft') {
+      opened = await setDevelopmentBlockStatus(actor, next.block_id, 'active');
+    }
+    const completed = await setDevelopmentBlockStatus(actor, blockId, 'completed');
+    if (!completed) return null;
+
+    // Field name only: no status value, date or title in the audit row.
+    await writePilotAuditEvent({
+      event_type: 'update',
+      actor_account_id: actor.accountId,
+      actor_role: actor.role,
+      organization_id: actor.organizationId,
+      entity_type: 'athlete_development_block',
+      entity_id: blockId,
+      details: { athlete_id: plan.named.athlete_id, action: 'complete_block_open_next', fields: ['status'] },
+      shadow_mirror: false,
+    });
+    return { completed, opened };
   });
-  return { completed, opened };
 }
 
 /** Shifts the remaining blocks of the plan so the first starts today. Null for an unreachable block. */
