@@ -490,4 +490,27 @@ describe('the runner readiness gate', () => {
       await client.end();
     }
   });
+
+  test('W6-FIX #2273: refuses a table that has drifted: a column gone, or a required column made optional', async () => {
+    const client = await freshDatabase('atp_gate_drift');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      // Each drift on its own; 'select 1' stands for a re-run that repairs nothing.
+      for (const drift of [
+        'alter table pilot.athlete_track_session_progress drop column created_at',
+        'alter table pilot.athlete_track_session_progress alter column marked_on drop not null',
+        'alter table pilot.athlete_track_session_progress alter column marked_by_account_id drop not null',
+        'alter table pilot.athlete_track_session_progress alter column updated_at drop not null',
+      ]) {
+        await client.query('begin');
+        await client.query(drift);
+        await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(/ATHLETE_TRACK_PROGRESS_NOT_READY/);
+        await client.query('rollback').catch(() => {});
+      }
+      // Undrifted, it still passes; issue_id is optional by design.
+      await applyMigrationTransaction(client, 'select 1');
+    } finally {
+      await client.end();
+    }
+  });
 });

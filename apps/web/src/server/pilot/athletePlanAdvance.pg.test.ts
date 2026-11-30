@@ -34,11 +34,20 @@ import { Client } from 'pg';
 let activeClient: Client | null = null;
 let activeDatabase = '';
 let PG_PORT: number;
+// W6-FIX: when set, the next plan read outside a transaction returns its rows
+// and then waits on this before handing them back, so a test can hold one
+// click with a stale picture of the plan while another click runs.
+let mockPauseAfterPlanRead: (() => Promise<void>) | null = null;
 
 jest.mock('./db', () => ({
   query: jest.fn(async (text: string, params: unknown[] = []) => {
     if (!activeClient) throw new Error('test bug: no active embedded client');
     const result = await activeClient.query(text, params);
+    if (mockPauseAfterPlanRead && text.includes('row_number() over')) {
+      const pause = mockPauseAfterPlanRead;
+      mockPauseAfterPlanRead = null;
+      await pause();
+    }
     return result.rows;
   }),
   queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
@@ -417,6 +426,60 @@ describe('Complete this block and open the next', () => {
       expect(await statuses(client, 'b1', 'b2', 'manual')).toEqual({ b1: 'cancelled', b2: 'draft', manual: 'active' });
       expect(await auditRows(client)).toHaveLength(0);
     } finally {
+      await client.end();
+    }
+  });
+
+  test('W6-FIX #2276:132: a click that read the plan before another click completed the next block does not set it back to active', async () => {
+    const client = await database('pp_adv_stale');
+    try {
+      await plan(client, ['active', 'draft', 'draft', 'draft']);
+      // The first click (complete b1) reads the plan while b2 is still a draft, and is held there.
+      let release!: () => void;
+      let reached!: () => void;
+      const atPause = new Promise<void>((resolve) => { reached = resolve; });
+      mockPauseAfterPlanRead = () => { reached(); return new Promise<void>((resolve) => { release = resolve; }); };
+      const first = completeBlockAndOpenNext(COACH, 'b1');
+      await atPause;
+      // Meanwhile another click completes b2 and opens b3.
+      const second = await completeBlockAndOpenNext(COACH, 'b2');
+      expect(second?.opened?.block_id).toBe('b3');
+      release();
+      const result = await first;
+      // b2 stays completed: the first click works from the plan as it is now, not as it read it.
+      expect(result?.opened).toBeNull();
+      expect(await statuses(client, 'b1', 'b2', 'b3', 'b4')).toEqual({ b1: 'completed', b2: 'completed', b3: 'active', b4: 'draft' });
+    } finally {
+      mockPauseAfterPlanRead = null;
+      await client.end();
+    }
+  });
+
+  test('W6-FIX #2276:132: a click waits while another click on the same athlete\'s plan is still running', async () => {
+    const client = await database('pp_adv_lock');
+    const holder = new Client({ connectionString: connectionStringFor('pp_adv_lock') });
+    try {
+      await plan(client, ['active', 'draft', 'draft', 'draft']);
+      // Another click on this athlete's plans, held open.
+      await holder.connect();
+      await holder.query('begin');
+      await holder.query('select pg_advisory_xact_lock(hashtext($1))', [`plan-advance:${ORG_ID}:${ATHLETE_ID}`]);
+      const waiting = completeBlockAndOpenNext(COACH, 'b1');
+      let settled = false;
+      void waiting.then(() => { settled = true; }, () => { settled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(settled).toBe(false);
+      expect(await statuses(client, 'b1', 'b2')).toEqual({ b1: 'active', b2: 'draft' });
+      await holder.query('commit');
+      expect((await waiting)?.opened?.block_id).toBe('b2');
+      // Another athlete's plan does not wait on it.
+      await insertBlock(client, 'a2-b1', { source: TB[0], status: 'active', athleteId: ATHLETE_2_ID });
+      await holder.query('begin');
+      await holder.query('select pg_advisory_xact_lock(hashtext($1))', [`plan-advance:${ORG_ID}:${ATHLETE_ID}`]);
+      expect((await completeBlockAndOpenNext(COACH, 'a2-b1'))?.completed.status).toBe('completed');
+      await holder.query('commit');
+    } finally {
+      await holder.end().catch(() => {});
       await client.end();
     }
   });

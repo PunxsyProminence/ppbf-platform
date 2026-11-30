@@ -236,3 +236,199 @@ describe('Where an athlete is on this plan', () => {
     expect(JSON.parse(mark[1]!.body as string)).toMatchObject({ block_id: 'b2', issue_id: '' });
   });
 });
+
+// W6-FIX: Codex's findings on #2277, #2279 and #2272 (docs/content-review/w6-fix/W6_FIX_PLAN.md).
+describe('W6-FIX: the right athlete, the hold warning, the request key, the list and the roster retry', () => {
+  const TWO = { items: [{ athlete_id: 'ath-1', full_name: 'Test Athlete One' }, { athlete_id: 'ath-2', full_name: 'Test Athlete Two' }] };
+  const ISSUE_ID = '00000000-0000-4000-8000-000000000001';
+  const withStatus = (body: unknown, status: number) => ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
+
+  function deferred() {
+    let resolve!: (value: Response) => void;
+    const promise = new Promise<Response>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  /** Athlete two's plan: a different block id and title, so whose plan is on screen can be read. */
+  const PLAN_TWO = plan({
+    next: { block_id: 'c2', block_order: 2, block_session_id: 's3', ordinal: 3, week: 3, day: 'Monday', template: TEMPLATE },
+    blocks: [
+      { block_id: 'c2', block_order: 2, title: 'Week 2: Athlete two', status: 'active', starts_on: '2026-12-08', ends_on: '2026-12-14', sessions: [session('s3', 3, null)] },
+    ],
+  });
+
+  function twoAthleteServer(extra: (url: string, init?: RequestInit) => Response | Promise<Response> | null = () => null) {
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const custom = extra(url, init);
+      if (custom) return custom;
+      if (url.endsWith('/coach/athletes')) return json(TWO);
+      if (url.includes('/class-plans/athletes?')) return json({ ok: true, athletes: [] });
+      if (url.includes('athlete_id=ath-2')) return json({ ok: true, plans: [PLAN_TWO] });
+      if (url.includes('/class-plans/progress?')) return json({ ok: true, plans: [plan()] });
+      return json({ ok: true });
+    }) as unknown as typeof fetch;
+  }
+
+  async function openAndPick(athleteId: string) {
+    render(<PlanProgress trackId="trk_1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'See where an athlete is on this plan' }));
+    const picker = await screen.findByLabelText('Which athlete');
+    await waitFor(() => expect(picker).not.toBeDisabled());
+    fireEvent.change(picker, { target: { value: athleteId } });
+    await screen.findByText(/Next session/);
+    return picker;
+  }
+
+  const progressReads = () => calls().filter(([url]) => url.includes('/class-plans/progress?')).map(([url]) => url);
+  const issueBodies = () => calls().filter(([url]) => url === '/api/pilot/workout-templates/issue').map(([, init]) => JSON.parse(init!.body as string));
+
+  it('#2277:119: a write for athlete one that answers after the coach moved to athlete two reloads athlete two, never one', async () => {
+    const markAnswer = deferred();
+    twoAthleteServer((url, init) => (url === '/api/pilot/coach/class-plans/progress' && init?.method === 'POST' ? markAnswer.promise : null));
+    const picker = await openAndPick('ath-1');
+    const row = screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: 'Mark done' }));
+    fireEvent.change(picker, { target: { value: 'ath-2' } });
+    await screen.findByRole('option', { name: 'Week 2: Athlete two (active)' });
+
+    markAnswer.resolve(json({ ok: true }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mark done' })).not.toBeDisabled());
+    // Every read after the switch is for athlete two, and athlete one's blocks are not behind the buttons.
+    expect(progressReads().at(-1)).toContain('athlete_id=ath-2');
+    expect(screen.getByLabelText('Show block')).toHaveValue('c2');
+    expect(screen.queryByRole('option', { name: 'Week 2: Move (active)' })).toBeNull();
+    // Athlete one's "Marked done." is not shown under athlete two.
+    expect(screen.queryByText('Marked done.')).toBeNull();
+  });
+
+  it('#2277:200: an issue for athlete one that answers after the switch is not shown or sent as athlete two\'s', async () => {
+    const issueAnswer = deferred();
+    twoAthleteServer((url) => (url === '/api/pilot/workout-templates/issue' ? issueAnswer.promise : null));
+    const picker = await openAndPick('ath-1');
+    const row = screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: 'Issue this session' }));
+    fireEvent.change(picker, { target: { value: 'ath-2' } });
+    await screen.findByRole('option', { name: 'Week 2: Athlete two (active)' });
+
+    issueAnswer.resolve(withStatus({ ok: true, issue_id: ISSUE_ID }, 201));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mark done' })).not.toBeDisabled());
+    expect(screen.queryByText('Issued from here', { exact: false })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark done' }));
+    await screen.findByText('Marked done.');
+    const mark = calls().filter(([url, init]) => url === '/api/pilot/coach/class-plans/progress' && init?.method === 'POST').at(-1)!;
+    expect(JSON.parse(mark[1]!.body as string)).toMatchObject({ block_id: 'c2', issue_id: '' });
+  });
+
+  it('#2277:170: shows the training hold the issue answer carries, warn only, and says when it cannot be read', async () => {
+    let answer: Response = withStatus({ ok: true, issue_id: ISSUE_ID, hold_warning: { scope: 'contact_only' } }, 201);
+    mockServer([plan()], (url) => (url === '/api/pilot/workout-templates/issue' ? answer : null));
+    await openFor();
+    await screen.findByText(/Next session/);
+    const row = () => screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement;
+    fireEvent.click(within(row()).getByRole('button', { name: 'Issue this session' }));
+    expect(await screen.findByText(
+      'This athlete has an active training hold (CONTACT WORK). Issuing was NOT blocked; confirm the hold\'s scope covers these drills.',
+    )).toBeInTheDocument();
+    expect(screen.getByText('Issued. It is not marked: mark it yourself when it is done.')).toBeInTheDocument();
+
+    // A repeat the server had already issued says the hold again.
+    answer = withStatus({ ok: true, already_issued: true, issue_id: ISSUE_ID, hold_warning: { scope: 'all_training' } }, 200);
+    fireEvent.click(within(row()).getByRole('button', { name: 'Issue this session' }));
+    expect(await screen.findByText(/active training hold \(ALL TRAINING\)/)).toBeInTheDocument();
+
+    // A hold the screen cannot read is unknown, not "not held".
+    answer = withStatus({ ok: true, issue_id: ISSUE_ID, hold_warning: { scope: 'something new' } }, 201);
+    fireEvent.click(within(row()).getByRole('button', { name: 'Issue this session' }));
+    expect(await screen.findByText(
+      'Whether this athlete is under a training hold could not be read; check the training holds record.',
+    )).toBeInTheDocument();
+    expect(screen.queryByText(/active training hold \(/)).toBeNull();
+
+    // No hold: nothing about holds.
+    answer = withStatus({ ok: true, issue_id: ISSUE_ID }, 201);
+    fireEvent.click(within(row()).getByRole('button', { name: 'Issue this session' }));
+    await waitFor(() => expect(screen.queryByText(/training hold/)).toBeNull());
+  });
+
+  it('#2277:167: keeps the request key through an unsettled answer, and a settled one ends it', async () => {
+    // Each press's answer, in order: a 503, a 502, a lost answer (a throw), a 201, then a 201 for the next press.
+    const answers: Array<() => Response> = [
+      () => withStatus({ error: 'x' }, 503),
+      () => withStatus({}, 502),
+      () => { throw new TypeError('network'); },
+      () => withStatus({ ok: true, issue_id: ISSUE_ID }, 201),
+      () => withStatus({ ok: true, issue_id: ISSUE_ID }, 201),
+    ];
+    mockServer([plan()], (url) => (url === '/api/pilot/workout-templates/issue' ? answers.shift()!() : null));
+    await openFor();
+    await screen.findByText(/Next session/);
+    const row = () => screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement;
+    for (let press = 1; press <= 5; press += 1) {
+      fireEvent.click(within(row()).getByRole('button', { name: 'Issue this session' }));
+      await waitFor(() => expect(issueBodies()).toHaveLength(press));
+      await waitFor(() => expect(within(row()).getByRole('button', { name: 'Issue this session' })).not.toBeDisabled());
+    }
+    const keys = issueBodies().map((body) => body.request_key);
+    expect(keys[0]).toEqual(expect.any(String));
+    // The 503, the 502 and the lost answer settle nothing: the same key goes again, up to the 201.
+    expect(keys.slice(0, 4)).toEqual([keys[0], keys[0], keys[0], keys[0]]);
+    // The 201 settled it: the next press is a new issue with a new key.
+    expect(keys[4]).not.toBe(keys[0]);
+  });
+
+  it('#2277:167: switching athletes neither drops athlete one\'s unsettled key nor gives it to athlete two', async () => {
+    twoAthleteServer((url) => (url === '/api/pilot/workout-templates/issue' ? withStatus({}, 503) : null));
+    const picker = await openAndPick('ath-1');
+    fireEvent.click(within(screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement).getByRole('button', { name: 'Issue this session' }));
+    await waitFor(() => expect(issueBodies()).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Issue this session' })[0]).not.toBeDisabled());
+    fireEvent.change(picker, { target: { value: 'ath-2' } });
+    await screen.findByRole('option', { name: 'Week 2: Athlete two (active)' });
+    fireEvent.click(screen.getByRole('button', { name: 'Issue this session' }));
+    await waitFor(() => expect(issueBodies()).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Issue this session' })).not.toBeDisabled());
+    fireEvent.change(picker, { target: { value: 'ath-1' } });
+    await screen.findByRole('option', { name: 'Week 2: Move (active)' });
+    fireEvent.change(screen.getByLabelText('Show block'), { target: { value: 'b2' } });
+    fireEvent.click(within(screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement).getByRole('button', { name: 'Issue this session' }));
+    await waitFor(() => expect(issueBodies()).toHaveLength(3));
+    const [one, two, oneAgain] = issueBodies();
+    expect(one.athlete_id).toBe('ath-1');
+    expect(two.athlete_id).toBe('ath-2');
+    expect(two.request_key).not.toBe(one.request_key);
+    expect(oneAgain.request_key).toBe(one.request_key);
+  });
+
+  it('#2279:239: reads "Athletes on this plan" again after a mark or an undo', async () => {
+    let lastMarked = '2026-12-02';
+    mockServer([plan()], (url) => (url.includes('/class-plans/athletes?')
+      ? json({ ok: true, athletes: [{ athlete_id: 'ath-1', full_name: 'Test Athlete One', last_marked_on: lastMarked }] })
+      : null));
+    await openFor();
+    await screen.findByText(/Next session/);
+    expect(screen.getByRole('button', { name: 'Test Athlete One · last marked 2026-12-02' })).toBeInTheDocument();
+    lastMarked = '2026-12-09';
+    fireEvent.click(within(screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement).getByRole('button', { name: 'Mark done' }));
+    expect(await screen.findByRole('button', { name: 'Test Athlete One · last marked 2026-12-09' })).toBeInTheDocument();
+    lastMarked = '2026-12-02';
+    fireEvent.change(screen.getByLabelText('Show block'), { target: { value: 'b1' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Undo' })[0]);
+    expect(await screen.findByRole('button', { name: 'Test Athlete One · last marked 2026-12-02' })).toBeInTheDocument();
+  });
+
+  it('a roster that failed to load can be tried again without reloading the page', async () => {
+    let fail = true;
+    global.fetch = jest.fn(async (url: string) => {
+      if (url.endsWith('/coach/athletes')) return fail ? json({}, false) : json(ROSTER);
+      return json({ ok: true, athletes: [] });
+    }) as unknown as typeof fetch;
+    render(<PlanProgress trackId="trk_1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'See where an athlete is on this plan' }));
+    expect(await screen.findByText(/failure to load, not an empty roster/)).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.getByLabelText('Which athlete')).not.toBeDisabled());
+    expect(screen.queryByText(/failure to load, not an empty roster/)).toBeNull();
+    expect(calls().filter(([url]) => url.endsWith('/coach/athletes'))).toHaveLength(2);
+  });
+});

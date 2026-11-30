@@ -140,3 +140,18 @@ describe('Start an athlete on this plan', () => {
     expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeDisabled();
   });
 });
+
+describe('W6-FIX #2272:82', () => {
+  it('a roster that failed to load can be tried again without reloading the page', async () => {
+    let fail = true;
+    global.fetch = jest.fn(async () => (fail ? json({}, false) : json(ROSTER))) as unknown as typeof fetch;
+    render(<StartOnPlan trackId="trk_1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start an athlete on this plan' }));
+    expect(await screen.findByText(/failure to load, not an empty roster/)).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.getByLabelText('Which athlete')).not.toBeDisabled());
+    expect(screen.queryByText(/failure to load, not an empty roster/)).toBeNull();
+    expect(calls().filter(([url]) => url.endsWith('/coach/athletes'))).toHaveLength(2);
+  });
+});
