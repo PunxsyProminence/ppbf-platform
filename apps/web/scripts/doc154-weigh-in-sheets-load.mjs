@@ -30,6 +30,8 @@
 // library); a header line with blanks ("____") is a text block, kept as printed, blanks blank; an
 // all-capitals line is a subheading. Any other line stops the load. Nothing is drafted.
 //
+// PL2-B adds ruling 2's 10 notes beside four lines of each sheet (see RULING 2'S NOTES below).
+//
 // --check writes nothing: it exits 1 if the committed file is not what this load writes.
 
 import { createHash } from 'node:crypto';
@@ -38,6 +40,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { ExportError, readCsv, sortedJson, writeCsv } from './backbone-export-ft1-track.mjs';
+import { BESIDE_LINE } from './backbone-export-youth-recreational.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '../../..');
@@ -77,6 +80,47 @@ export const GROUP_LABEL_SOURCES = [
   'Jason 2026-11-16 (OD-2026-11-16-002)',
   `${RULING} (PL2 J1 A, O1 A, O3 A)`,
   SOURCE_TEXT,
+];
+
+// RULING 2'S NOTES (OD-2026-11-16-004 ruling 2; OD-2026-11-29-002 PL2 O2 A, J3 A). Beside the "excess salt",
+// "slightly lower carbs" / "Slightly reduce carbs", "No extreme weight cutting" and Day -1 "REST / WEIGH-IN"
+// lines of sheets 3 and 4, paired as the ruling text says: the salt line takes the "Sodium matters" line and
+// the minors line; the carb line and "No extreme weight cutting" the minors line; Day -1 the USA Boxing line
+// as ruling 1 words it. 5 per sheet, 10 in all, after lane YR's two in details.beside_lines. Each sheet line
+// must be found exactly once, word for word; nothing on a sheet is edited.
+export const DEFAULTS_FILE = 'pathway-catalog/seed_pathway_stage_defaults.csv';
+export const NOTE_RULING = 'OD-2026-11-16-004';
+/** The "Sodium matters" hydration line, word for word as the Y2 hydration default holds it (Long Road, LR-157). */
+export const SODIUM = {
+  line_key: 'hydration_monitoring_and_replacement',
+  line_text: 'Sodium matters. Boxers train hot, in long sleeves, and sweat heavily. Plain water in large volumes without sodium can cause problems',
+  sources: ['LR-157'],
+  status: 'OBSERVED',
+};
+/** The minors line: PPBF's own words, AI-drafted and labelled (J3 A); no ACSM sentence (OD-2026-10-02-013 2A). */
+export const MINORS_DRAFT = 'AI draft, lane PL2, 2026-11-30 (OD-2026-11-29-002 PL2 J3 A)';
+export const MINORS = {
+  line_key: 'youth_weight_making_information',
+  line_text: 'For under-18s, the ACSM 2021 consensus discourages any weight making (all weight-category sports, partly boxing).',
+  sources: ['EXT-ACSM-2021 Table 6'],
+  caveat: `${MINORS_DRAFT}: in PPBF's own words, not the ACSM text. The evidence is from all weight-category sports, partly boxing (youth default youth_weight_making_information; D-PK47).`,
+  draft: MINORS_DRAFT,
+  status: 'INFERRED',
+};
+/** The USA Boxing day-of weigh-in line, as lane YR placed it beside sheets 1 and 2 (ruling 1). */
+export const USAB = { line_key: BESIDE_LINE.line_key, line_text: BESIDE_LINE.line_text, sources: BESIDE_LINE.sources, caveat: BESIDE_LINE.caveat, status: 'OBSERVED' };
+/** Which sheet line takes which notes, by the ruling's own words for the line. */
+export const PAIRINGS = [
+  { line: 'the "excess salt" line', match: (text) => text.includes('excess salt'), notes: [SODIUM, MINORS] },
+  { line: 'the "slightly lower carbs" / "Slightly reduce carbs" line', match: (text) => /slightly lower carbs|Slightly reduce carbs/.test(text), notes: [MINORS] },
+  { line: '"No extreme weight cutting"', match: (text) => text === 'No extreme weight cutting', notes: [MINORS] },
+  { line: 'the Day -1 "REST / WEIGH-IN" line', match: (text) => text.startsWith('DAY -1 REST / WEIGH-IN'), notes: [USAB] },
+];
+/** Added to field_labels.beside_lines.sources; each note carries its own status (the minors line INFERRED, with its draft marker). */
+export const NOTE_LABEL_SOURCES = [
+  'Jason 2026-11-16 (OD-2026-11-16-004 ruling 2)',
+  `${RULING} (PL2 O2 A, J3 A)`,
+  `${DEFAULTS_FILE} hydration_monitoring_and_replacement (LR-157)`,
 ];
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
@@ -134,6 +178,22 @@ export function buildGroups(sourceText, expectedSha = SOURCE_SHA256) {
   });
 }
 
+/** Ruling 2's 10 notes for sheets 3 and 4, each at its sheet line; the Sodium line is checked against the defaults file. */
+export function buildNotes(groups, defaultsText) {
+  const defaults = readCsv(defaultsText);
+  const at = (name) => defaults.header.indexOf(name);
+  const hydration = defaults.rows.filter((cells) => cells[at('default_key')] === SODIUM.line_key && cells[at('scope')] === 'Y2');
+  if (hydration.length !== 1 || !hydration[0][at('display_text')].includes(SODIUM.line_text)) {
+    throw new ExportError(`the "Sodium matters" line is not word for word in the Y2 ${SODIUM.line_key} default of ${DEFAULTS_FILE}`);
+  }
+  // In each sheet, in line order; under one line, in the pairing's order (salt: Sodium, then minors).
+  return groups.flatMap((group) => PAIRINGS.flatMap((pairing) => {
+    const places = group.blocks.map((block, index) => (pairing.match(block.text) ? index : -1)).filter((index) => index >= 0);
+    if (places.length !== 1) throw new ExportError(`${group.section}: ${pairing.line} is found ${places.length} times, not once`);
+    return pairing.notes.map((note) => ({ ...note, block_index: places[0], group_section: group.section, ruling: NOTE_RULING, sheet_text: group.blocks[places[0]].text }));
+  }).sort((x, y) => x.block_index - y.block_index));
+}
+
 const rowLine = (header, row) => writeCsv(header, [header.map((name) => row[name] ?? '')]).split('\n')[1] + '\n';
 
 /** The committed row with this lane's additions taken out: lane YR's row. */
@@ -141,21 +201,25 @@ export function withoutSheets(row) {
   const details = JSON.parse(row.details);
   const labels = JSON.parse(row.field_labels);
   details.groups = details.groups.filter((group) => !SECTIONS.includes(group.section));
+  details.beside_lines = details.beside_lines.filter((line) => !SECTIONS.includes(line.group_section));
   labels.groups.sources = labels.groups.sources.filter((source) => !GROUP_LABEL_SOURCES.includes(source));
+  labels.beside_lines.sources = labels.beside_lines.sources.filter((source) => !NOTE_LABEL_SOURCES.includes(source));
   return { ...row, details: sortedJson(details), field_labels: sortedJson(labels) };
 }
 
-/** The row with sheets 3 and 4 after sheets 1 and 2, and their sources on the groups label. */
-export function withSheets(row, groups) {
+/** The row with sheets 3 and 4 after sheets 1 and 2, their notes after lane YR's two, and their sources on the labels. */
+export function withSheets(row, groups, notes) {
   const details = JSON.parse(row.details);
   const labels = JSON.parse(row.field_labels);
   details.groups = [...details.groups, ...groups];
+  details.beside_lines = [...details.beside_lines, ...notes];
   labels.groups.sources = [...labels.groups.sources, ...GROUP_LABEL_SOURCES];
+  labels.beside_lines.sources = [...labels.beside_lines.sources, ...NOTE_LABEL_SOURCES];
   return { ...row, details: sortedJson(details), field_labels: sortedJson(labels) };
 }
 
 /** The tracks file as this load writes it, from the committed file and the source text. */
-export function loadSheets(tracksText, sourceText, expectedSha = SOURCE_SHA256) {
+export function loadSheets(tracksText, sourceText, expectedSha = SOURCE_SHA256, defaultsText = readText(path.join(REPO_ROOT, 'apps/web/seed-data', DEFAULTS_FILE))) {
   const table = readCsv(tracksText);
   const rows = table.rows.map((cells) => Object.fromEntries(table.header.map((name, index) => [name, cells[index] ?? ''])));
   if (writeCsv(table.header, table.rows) !== tracksText) throw new ExportError(`${TRACKS_FILE} does not read back byte for byte; nothing is written`);
@@ -165,7 +229,8 @@ export function loadSheets(tracksText, sourceText, expectedSha = SOURCE_SHA256) 
   if (sha256(rowLine(table.header, base)) !== V1_ROW_SHA256) {
     throw new ExportError(`the DOC-154 row without sheets 3 and 4 is not lane YR's row (sha256 ${sha256(rowLine(table.header, base))}, expected ${V1_ROW_SHA256}); nothing is written`);
   }
-  const next = withSheets(base, buildGroups(sourceText, expectedSha));
+  const groups = buildGroups(sourceText, expectedSha);
+  const next = withSheets(base, groups, buildNotes(groups, defaultsText));
   return writeCsv(table.header, rows.map((row, index) => table.header.map((name) => (index === at ? next : row)[name] ?? '')));
 }
 
@@ -186,7 +251,7 @@ export function main(argv) {
   const seedDir = seedAt >= 0 ? path.resolve(seedValue) : path.join(REPO_ROOT, 'apps/web/seed-data');
   const tracksPath = path.join(seedDir, TRACKS_FILE);
   const current = readText(tracksPath);
-  const next = loadSheets(current, readText(path.join(REPO_ROOT, SOURCE_FILE)));
+  const next = loadSheets(current, readText(path.join(REPO_ROOT, SOURCE_FILE)), SOURCE_SHA256, readText(path.join(seedDir, DEFAULTS_FILE)));
   if (check) {
     if (next !== current) {
       process.stderr.write(`${TRACKS_FILE} is not what the DOC-154 sheets 3-4 load writes; run it without --check\n`);
