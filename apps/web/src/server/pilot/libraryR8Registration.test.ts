@@ -13,6 +13,7 @@ import {
   REGISTER_COUNTS,
   REGISTER_LIST_FILE,
   REGISTER_LIST_SHA256_16,
+  SEED_EQUIVALENTS,
   TIER_BASIS_DEFAULT,
   loadRegistrations,
   registrationPlanFingerprint,
@@ -28,15 +29,17 @@ describe('loadRegistrations on R8P table 4', () => {
   const rows = loadRegistrations(LIST);
   const byKey = new Map(rows.map((row) => [row.sourceKey, row]));
 
-  test('86 sources, ACSM 2021 once, counted 27 / 9 / 50 (r8p-verification 3d, Q-R8PV-1 A)', () => {
+  test('85 sources: ACSM 2021 once, the rule book left as its seed source, counted 27 / 9 / 49 (Q-R8PV-1 A, Q-R8-8 A)', () => {
     expect(sha16(LIST)).toBe(REGISTER_LIST_SHA256_16);
-    expect(rows).toHaveLength(86);
+    expect(rows).toHaveLength(85);
+    expect(byKey.has('EXT-USAB-RB2026')).toBe(false);
+    expect(SEED_EQUIVALENTS).toEqual({ 'EXT-USAB-RB2026': 'src_7bf263ff361fe0e5' });
     expect(byKey.has('EXT-ACSM-2021')).toBe(true);
     expect(byKey.has('doi:10.1249/jsr.0000000000000831')).toBe(false);
     for (const target of ['open_licence', 'licensed_excerpt_only', 'unknown'] as const) {
       expect(rows.filter((row) => row.rightsStatus === target)).toHaveLength(REGISTER_COUNTS[target]);
     }
-    expect(REGISTER_COUNTS).toEqual({ open_licence: 27, licensed_excerpt_only: 9, unknown: 50 });
+    expect(REGISTER_COUNTS).toEqual({ open_licence: 27, licensed_excerpt_only: 9, unknown: 49 });
   });
 
   test('Q-R8P-1 A: the NC licence on an unspecified version is excerpt-only', () => {
@@ -45,9 +48,8 @@ describe('loadRegistrations on R8P table 4', () => {
 
   test('Q-R8-4 A: types and tiers; the papers and Boxing Canada documents say their tier is the registration default', () => {
     expect(byKey.get('EXT-ACSM-2021')).toMatchObject({ sourceType: 'clinical_guideline', authorityTier: 1 });
-    expect(byKey.get('EXT-USAB-RB2026')).toMatchObject({ sourceType: 'governing_body', authorityTier: 1, url: null });
     expect(byKey.get('EXT-PA-58-21')).toMatchObject({ sourceType: 'governing_body', authorityTier: 1, url: null });
-    for (const key of ['EXT-ACSM-2021', 'EXT-USAB-RB2026', 'EXT-PA-58-21']) expect(byKey.get(key)!.metadata.tier_basis).toBeUndefined();
+    for (const key of ['EXT-ACSM-2021', 'EXT-PA-58-21']) expect(byKey.get(key)!.metadata.tier_basis).toBeUndefined();
     for (const key of ['sid:BC-IB-2024', 'sid:BC-CI-2018']) {
       expect(byKey.get(key)).toMatchObject({ sourceType: 'governing_body', authorityTier: 3, url: null });
       expect(byKey.get(key)!.metadata.tier_basis).toBe(TIER_BASIS_DEFAULT);
@@ -65,7 +67,7 @@ describe('loadRegistrations on R8P table 4', () => {
     // Not the seed corpus's prefix, which pilot-approve-library-baseline.mjs and pilot-check-library-scope.mjs read.
     expect(registrationSourceId('EXT-ACSM-2021').startsWith('src_')).toBe(false);
     expect(registrationSourceId('EXT-ACSM-2021')).toBe(registrationSourceId('EXT-ACSM-2021'));
-    expect(new Set(rows.map((row) => row.sourceId)).size).toBe(86);
+    expect(new Set(rows.map((row) => row.sourceId)).size).toBe(85);
     for (const row of rows) expect(row.sourceId).toBe(registrationSourceId(row.sourceKey));
   });
 

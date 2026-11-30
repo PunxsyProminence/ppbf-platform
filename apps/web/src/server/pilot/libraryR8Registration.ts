@@ -1,18 +1,20 @@
 /**
- * R8 source registration: registers on the platform shelf the 86 sources the
+ * R8 source registration: registers on the platform shelf the 85 sources the
  * Backbone passages cite that the shelf does not hold, one locked transaction
  * under a reviewed plan (lane R8, R8-2; plan docs/current/R8_LICENSED_EXCERPTS_PLAN.md).
  *
  * WHAT IT REGISTERS. R8P table 4 (`REGISTER_LIST_FILE`), refused unless its
  * sha256 starts with `REGISTER_LIST_SHA256_16` (OD-2026-11-29-004: the lane
  * "takes R8P's four CSVs as input"). ACSM 2021 is listed twice (catalog and
- * record key, one DOI) and is registered once (Q-R8PV-1 A). Classes as table 4
- * gives them, with Q-R8P-1 A for an NC licence on an unspecified version
- * (-> licensed_excerpt_only): 27 / 9 / 50, or nothing is read from the database.
- * Type and tier (Q-R8-4 A on #2285): ACSM 2021 clinical_guideline 1; the USA
- * Boxing 2026 rule book and 58 Pa. Code ch. 21 governing_body 1; of the 83
- * record sources, the two Boxing Canada documents governing_body 3 and the 81
- * papers peer_reviewed 3, each with metadata.tier_basis "registration default".
+ * record key, one DOI) and is registered once (Q-R8PV-1 A). The USA Boxing 2026
+ * rule book is the shelf's seed source src_7bf263ff361fe0e5 and is not
+ * registered (SEED_EQUIVALENTS; Q-R8-8 A on #2294). Classes as table 4 gives
+ * them, with Q-R8P-1 A for an NC licence on an unspecified version
+ * (-> licensed_excerpt_only): 27 / 9 / 49, or nothing is read from the database.
+ * Type and tier (Q-R8-4 A on #2285): ACSM 2021 clinical_guideline 1; 58 Pa. Code
+ * ch. 21 governing_body 1; of the 83 record sources, the two Boxing Canada
+ * documents governing_body 3 and the 81 papers peer_reviewed 3, each with
+ * metadata.tier_basis "registration default".
  *
  * IDS ARE FIXED: `source_r8_` + sha256("r8-registration:" + key)[:16]. The excerpt
  * converter runs offline and one container serves staging and production, so a
@@ -52,7 +54,13 @@ import { writeShadowTelemetryEvent } from './shadowTelemetry';
 export const REGISTER_LIST_FILE = 'docs/research/claude-science/2026-11-29-r8p-rights-list-and-crosswalk-4-sources-to-register.csv';
 export const REGISTER_LIST_SHA256_16 = 'db9877b40470a057';
 export const REGISTER_CONFIRM_PHRASE = 'REGISTER LIBRARY SOURCES';
-export const REGISTER_COUNTS = Object.freeze({ open_licence: 27, licensed_excerpt_only: 9, unknown: 50 });
+export const REGISTER_COUNTS = Object.freeze({ open_licence: 27, licensed_excerpt_only: 9, unknown: 49 });
+/**
+ * Table 4 keys the shelf already holds as a seed source, by a person's check
+ * (Q-R8-8 A on #2294): not registered; the converter writes their passages to
+ * the seed id. R8P matched by DOI and PMID only, and these have neither.
+ */
+export const SEED_EQUIVALENTS = Object.freeze<Record<string, string>>({ 'EXT-USAB-RB2026': 'src_7bf263ff361fe0e5' });
 export const TIER_BASIS_DEFAULT = 'registration default';
 
 const RULE_UNSPECIFIED_VERSION = 'not covered: licence on unspecified version (App Overwatch to decide)';
@@ -61,7 +69,6 @@ const ACSM_RECORD_KEY = 'doi:10.1249/jsr.0000000000000831';
 /** Q-R8-4 A: the three catalog sources by their key. */
 const CATALOG = Object.freeze<Record<string, { sourceType: string; authorityTier: number }>>({
   [ACSM_KEY]: { sourceType: 'clinical_guideline', authorityTier: 1 },
-  'EXT-USAB-RB2026': { sourceType: 'governing_body', authorityTier: 1 },
   'EXT-PA-58-21': { sourceType: 'governing_body', authorityTier: 1 },
 });
 const BOXING_CANADA = Object.freeze(['sid:BC-CI-2018', 'sid:BC-IB-2024']);
@@ -112,7 +119,10 @@ export function loadRegistrations(file: string, expectedSha256_16 = REGISTER_LIS
   }
 
   const seen = new Set<string>();
-  const registrations = rows.filter((cells) => cells !== acsmRecord).map((cells): Registration => {
+  for (const key of Object.keys(SEED_EQUIVALENTS)) {
+    if (!rows.some((cells) => cells[keyCol] === key)) throw refuse(`${key} (a seed equivalent) is not in the list`);
+  }
+  const registrations = rows.filter((cells) => cells !== acsmRecord && !Object.hasOwn(SEED_EQUIVALENTS, cells[keyCol])).map((cells): Registration => {
     const sourceKey = cells[keyCol];
     const doi = cells[doiCol].trim().toLowerCase();
     const pmid = cells[pmidCol].trim();

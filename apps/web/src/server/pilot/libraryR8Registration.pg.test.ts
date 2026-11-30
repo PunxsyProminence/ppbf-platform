@@ -2,11 +2,11 @@
 // Q-R8PV-1 A, Q-R8-4 A on #2285; Codex finding 3 on #2285).
 //
 // The plan checks the shelf for each fixed id and for the screen's own
-// publication duplicates, and the apply inserts the 86 in one locked
+// publication duplicates, and the apply inserts the 85 in one locked
 // transaction with the screen's event, so only a real schema -- the
 // source-rights migration, the (organization_id, url) key, the platform
 // organization, the events table -- can say whether a dry run writes nothing,
-// an apply registers exactly the 86 with their fields, a rerun reads complete,
+// an apply registers exactly the 85 with their fields, a rerun reads complete,
 // and a collision (by DOI, by PMID alone, by URL, or by id) refuses before any
 // write. The list is the real, pinned R8P table 4.
 //
@@ -204,13 +204,13 @@ describe('R8 source registration (real database)', () => {
     expect(error?.message).toMatch(/^CONTENT_IMPORT_ACTOR_PLATFORM_OWNER/);
   });
 
-  test('a dry run on a shelf without them plans all 86 as new, 27 / 9 / 50, writes nothing, and logs no title', async () => {
+  test('a dry run on a shelf without them plans all 85 as new, 27 / 9 / 49, writes nothing, and logs no title', async () => {
     const { result, error, log } = await run();
     expect(error).toBeNull();
     expect(result!.plan.blocked).toBe(false);
     expect(reg.countRegistrationPlan(result!.plan)).toEqual({
-      listed: 86, new_open_licence: 27, new_licensed_excerpt_only: 9, new_unknown: 50, complete: 0, conflict: 0,
-      no_identifier_checked_by_a_person: 4,
+      listed: 85, new_open_licence: 27, new_licensed_excerpt_only: 9, new_unknown: 49, complete: 0, conflict: 0,
+      no_identifier_checked_by_a_person: 3,
     });
     expect(log).toContain('(no identifier: checked by a person)');
     expect(log).toContain('"event":"library_register.dry-run"');
@@ -236,7 +236,7 @@ describe('R8 source registration (real database)', () => {
   test('a shelf source holding the paper\'s DOI only in its URL, or a source holding a fixed id with other fields, is a conflict', async () => {
     const paper = list.find((candidate) => candidate.url !== null) as Registration;
     await insertSource('src_held_url', PLATFORM, { url: paper.url as string });
-    const other = entry('EXT-USAB-RB2026');
+    const other = entry('EXT-PA-58-21');
     await insertSource(other.sourceId, PLATFORM);
     try {
       const dry = await run();
@@ -291,12 +291,12 @@ describe('R8 source registration (real database)', () => {
     expect(await createdEvents()).toEqual([]);
   });
 
-  test('an apply on the reviewed fingerprint registers the 86 with their fields and one event each; a rerun reads complete', async () => {
+  test('an apply on the reviewed fingerprint registers the 85 with their fields and one event each; a rerun reads complete', async () => {
     const dry = await run();
     const applied = await run({ apply: true, confirm: reg.REGISTER_CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });
     expect(applied.error).toBeNull();
-    expect(applied.result!.written).toBe(86);
-    expect(await registeredCount()).toBe(86);
+    expect(applied.result!.written).toBe(85);
+    expect(await registeredCount()).toBe(85);
     const rows = await rawQuery<{ source_id: string; organization_id: string; title: string; source_type: string; authority_tier: number;
       url: string | null; rights_status: string; status: string; approval_state: string; verification_state: string; metadata: Record<string, string>; created_by_account_id: string }>(
       `select source_id, organization_id, title, source_type, authority_tier, url, rights_status, status, approval_state, verification_state, metadata, created_by_account_id
@@ -316,20 +316,20 @@ describe('R8 source registration (real database)', () => {
       expect([row.approval_state, row.verification_state]).toEqual(['pending_review', 'unverified']);
     }
     const events = await createdEvents();
-    expect(events).toHaveLength(86);
+    expect(events).toHaveLength(85);
     // The screen's telemetry too, on the same transaction.
     const [telemetry] = await rawQuery<{ n: string }>(
       `select count(*)::text as n from pilot.shadow_telemetry_events where metric_name = 'shadow.library.source.create' and organization_id = $1`, [PLATFORM]);
-    expect(Number(telemetry.n)).toBe(86);
+    expect(Number(telemetry.n)).toBe(85);
     expect(events.find((event) => event.entity_id === entry('EXT-ACSM-2021').sourceId)!.payload).toMatchObject({
       source_type: 'clinical_guideline', authority_tier: 1, rights_status: 'unknown', via: 'library_r8_registration',
     });
 
     const rerun = await run();
-    expect(reg.countRegistrationPlan(rerun.result!.plan)).toMatchObject({ complete: 86, conflict: 0, new_unknown: 0 });
+    expect(reg.countRegistrationPlan(rerun.result!.plan)).toMatchObject({ complete: 85, conflict: 0, new_unknown: 0 });
     const again = await run({ apply: true, confirm: reg.REGISTER_CONFIRM_PHRASE, expectedFingerprint: rerun.result!.plan.fingerprint });
     expect(again.result!.written).toBe(0);
-    expect(await createdEvents()).toHaveLength(86);
+    expect(await createdEvents()).toHaveLength(85);
   });
 
   test("a registered source someone changed afterwards reads as a conflict, and the run won't touch it", async () => {
