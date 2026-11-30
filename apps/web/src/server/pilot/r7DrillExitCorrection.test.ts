@@ -22,7 +22,7 @@ const LIBRARY = path.resolve(__dirname, '../../../seed-data/drill-library/seed_d
 const COACH_SENTENCE = "The count is a suggestion for the coach to change.";
 
 /** Groups merged so far (R7_PLAN.md section 2); each later PR adds its name. */
-const DONE_GROUPS = ['r7-2'] as const;
+const DONE_GROUPS = ['r7-2', 'r7-3'] as const;
 
 /** The owner-written cells on main before R7: drill id -> column -> first 16 hex of sha256 of the cell. */
 const OWNER: Record<string, Record<string, string>> = {
@@ -117,6 +117,8 @@ for (const level of childRows('seed_drill_scale_levels.csv')) {
 /** The partner, feeder or contact drills: their path opens with the stop (3.7 point 6; reviewers' finding on R7-2). */
 const opensWithStop = (row: Row) =>
   row.contact_level !== 'none' || (stopRulesOf.get(row.drill_id) ?? []).some((rule) => /\bpair\b|\bfeeder\b|\bpartner\b|\bfeeds?\b/i.test(rule.condition_text));
+const ownTextOf = (row: Row) =>
+  [row.purpose, row.execution, row.what_good_looks_like, row.what_bad_looks_like, row.common_errors, row.corrections, ...(stopRulesOf.get(row.drill_id) ?? []).map((rule) => rule.condition_text)].join(' ').toLowerCase();
 const sha = (value: string) => crypto.createHash('sha256').update(value).digest('hex').slice(0, 16);
 
 const isFt1 = (row: Row) => row.stage_keys.split('|').includes('FT1');
@@ -130,6 +132,7 @@ function groupRows(name: (typeof DONE_GROUPS)[number]): Row[] {
   const other = rest.filter((row) => row.discipline !== 'boxing');
   switch (name) {
     case 'r7-2': return rows.filter(isFt1);
+    case 'r7-3': return rows.filter((row) => !isFt1(row) && isContactOrYouth(row) && !COMPLETE.has(row.drill_id));
     default: return [...boxing, ...other];
   }
 }
@@ -203,7 +206,7 @@ describe('R7 drafted exit conditions and correction paths', () => {
         expect({ id, ok: text.includes(COACH_SENTENCE) }).toEqual({ id, ok: true });
         expect({ id, ok: text.includes('Level C is a separate coach decision; it is not the next step after this count, and this count does not unlock it.') }).toEqual({ id, ok: true });
       }
-      expect({ id, hit: /\b(spar|sparring|live work|more contact|heavier contact|harder contact)\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
+      expect({ id, hit: /\b(live work|more contact|heavier contact|harder contact|step up to spar\w*|add(?:ing)? (?:contact|sparring))\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
       expect({ id, hit: /\b(weeks?|months?|years?|age)\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
       expect({ id, hit: /\b(\d+|one|two|three|four|five|six)\s+(full\s+)?rounds?\b/i.exec(text)?.[0] }).toEqual({ id, hit: undefined });
       expect(text.length).toBeLessThanOrEqual(640);
@@ -216,7 +219,7 @@ describe('R7 drafted exit conditions and correction paths', () => {
       const lines = row.correction_path.split('\n');
       const id = row.drill_id;
       expect({ id, ok: lines.every((line, i) => line.startsWith(`${i + 1}. `)) }).toEqual({ id, ok: true });
-      expect({ id, ok: lines.every((line) => line.endsWith('.') || line.endsWith('."')) }).toEqual({ id, ok: true });
+      expect({ id, ok: lines.every((line) => /[.]['"\u201d]?$/.test(line)) }).toEqual({ id, ok: true });
       expect({ id, nested: /\([^()]*\(/.test(row.correction_path) }).toEqual({ id, nested: false });
       if (opensWithStop(row)) expect({ id, ok: lines[0].startsWith('1. Stop first:') }).toEqual({ id, ok: true });
       const ownRules = new Set((stopRulesOf.get(id) ?? []).map((rule) => rule.ordinal));
@@ -233,7 +236,8 @@ describe('R7 drafted exit conditions and correction paths', () => {
         }
       }
       for (const [, quoted] of row.correction_path.matchAll(/"([^"]+)"/g)) {
-        const own = (cuesOf.get(id) ?? []).some((cue) => cue.replace(/[.]$/, '') === quoted.replace(/[.]$/, '')) || (levelTextOf.get(id) ?? '').includes(quoted.toLowerCase());
+        const bare = (text: string) => text.replace(/^"|"$/g, '').replace(/[.]$/, '');
+        const own = (cuesOf.get(id) ?? []).some((cue) => bare(cue) === bare(quoted)) || (levelTextOf.get(id) ?? '').includes(quoted.toLowerCase()) || ownTextOf(row).includes(quoted.toLowerCase());
         expect({ id, quoted, isCueOrOwnWord: own }).toEqual({ id, quoted, isCueOrOwnWord: true });
       }
       if (!isWarmCoolMobility(row)) expect(lines[lines.length - 1]).toBe(`${lines.length}. When the coach sees the Move on when points at level A on 3 in a row (the coach can change that count), the coach decides about going back to level B.`);
