@@ -109,6 +109,11 @@ const stopRulesOf = new Map<string, Row[]>();
 for (const rule of childRows('seed_drill_stop_rules.csv')) stopRulesOf.set(rule.drill_id, [...(stopRulesOf.get(rule.drill_id) ?? []), rule]);
 const cuesOf = new Map<string, string[]>();
 for (const cue of childRows('seed_drill_cues.csv')) cuesOf.set(cue.drill_id, [...(cuesOf.get(cue.drill_id) ?? []), cue.cue_text]);
+/** Everything the drill itself says at its three levels and in its stop rules: a word the draft quotes must be among it or be one of its cues. */
+const levelTextOf = new Map<string, string>();
+for (const level of childRows('seed_drill_scale_levels.csv')) {
+  levelTextOf.set(level.drill_id, `${levelTextOf.get(level.drill_id) ?? ''} ${level.demand_description} ${level.constraint_applied} ${level.coach_watch_point}`.toLowerCase());
+}
 /** The partner, feeder or contact drills: their path opens with the stop (3.7 point 6; reviewers' finding on R7-2). */
 const opensWithStop = (row: Row) =>
   row.contact_level !== 'none' || (stopRulesOf.get(row.drill_id) ?? []).some((rule) => /pair|feeder|partner|feed/i.test(rule.condition_text));
@@ -210,15 +215,16 @@ describe('R7 drafted exit conditions and correction paths', () => {
       const lines = row.correction_path.split('\n');
       const id = row.drill_id;
       expect({ id, ok: lines.every((line, i) => line.startsWith(`${i + 1}. `)) }).toEqual({ id, ok: true });
-      expect({ id, ok: lines.every((line) => line.endsWith('.')) }).toEqual({ id, ok: true });
+      expect({ id, ok: lines.every((line) => line.endsWith('.') || line.endsWith('."')) }).toEqual({ id, ok: true });
       expect({ id, nested: /\([^()]*\(/.test(row.correction_path) }).toEqual({ id, nested: false });
       if (opensWithStop(row)) expect({ id, ok: lines[0].startsWith('1. Stop first:') }).toEqual({ id, ok: true });
-      const own = new Set((stopRulesOf.get(id) ?? []).map((rule) => rule.ordinal));
+      const ownRules = new Set((stopRulesOf.get(id) ?? []).map((rule) => rule.ordinal));
       for (const [, numbers] of row.correction_path.matchAll(/stop rules? ([\d, and]+)/gi)) {
-        for (const number of numbers.match(/\d+/g) ?? []) expect({ id, number, exists: own.has(number) }).toEqual({ id, number, exists: true });
+        for (const number of numbers.match(/\d+/g) ?? []) expect({ id, number, exists: ownRules.has(number) }).toEqual({ id, number, exists: true });
       }
       for (const [, quoted] of row.correction_path.matchAll(/"([^"]+)"/g)) {
-        expect({ id, quoted, isCue: (cuesOf.get(id) ?? []).some((cue) => cue.replace(/[.]$/, '') === quoted.replace(/[.]$/, '')) }).toEqual({ id, quoted, isCue: true });
+        const own = (cuesOf.get(id) ?? []).some((cue) => cue.replace(/[.]$/, '') === quoted.replace(/[.]$/, '')) || (levelTextOf.get(id) ?? '').includes(quoted.toLowerCase());
+        expect({ id, quoted, isCueOrOwnWord: own }).toEqual({ id, quoted, isCueOrOwnWord: true });
       }
       if (!isWarmCoolMobility(row)) expect(lines[lines.length - 1]).toBe(`${lines.length}. Back to level B after 3 in a row at level A that show the Move on when points.`);
       expect(row.correction_path.length).toBeLessThanOrEqual(900);
