@@ -241,10 +241,11 @@ export async function startAthleteOnTrack(
       `track-start:${organizationId}:${input.athleteId}:${track.lineage_id}:${input.startsOn}`,
     ]);
 
-    const existing: Array<Omit<StartedTrackBlock, 'block_order'> | undefined> = [];
+    type Existing = Omit<StartedTrackBlock, 'block_order'> & { written_at: string };
+    const existing: Array<Existing | undefined> = [];
     for (const [index, trackBlock] of blockResult.rows.entries()) {
-      const found = await client.query<Omit<StartedTrackBlock, 'block_order'>>(
-        `select ${BLOCK_RETURNING} from pilot.athlete_development_blocks
+      const found = await client.query<Existing>(
+        `select ${BLOCK_RETURNING}, created_at::text as written_at from pilot.athlete_development_blocks
           where organization_id = $1 and athlete_id = $2 and source_track_block_id = $3
             and starts_on = $4::date
           order by created_at limit 1`,
@@ -252,13 +253,29 @@ export async function startAthleteOnTrack(
       );
       existing.push(found.rows[0]);
     }
-    const matched = existing.filter((row) => row !== undefined).length;
-    if (matched === blockResult.rows.length) {
+    const matches = existing.filter((row): row is Existing => row !== undefined);
+    // One start writes all its blocks in one transaction, so they share one
+    // created_at; matches from two different starts are not this start.
+    const oneStart = new Set(matches.map((row) => row.written_at)).size === 1;
+    const matched = matches.length;
+    if (matched === blockResult.rows.length && oneStart) {
       return {
         created: false,
         track_id: track.track_id,
         track_name: track.name,
-        blocks: blockResult.rows.map((trackBlock, index) => ({ ...existing[index]!, block_order: trackBlock.block_order })),
+        blocks: blockResult.rows.map((trackBlock, index) => {
+          const row = existing[index]!;
+          return {
+            block_id: row.block_id,
+            source_track_block_id: row.source_track_block_id,
+            block_order: trackBlock.block_order,
+            title: row.title,
+            training_emphasis: row.training_emphasis,
+            starts_on: row.starts_on,
+            ends_on: row.ends_on,
+            status: row.status,
+          };
+        }),
       };
     }
     if (matched > 0) {

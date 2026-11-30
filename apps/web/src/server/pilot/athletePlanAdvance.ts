@@ -1,10 +1,10 @@
-import type { QueryResultRow } from 'pg';
+import type { PoolClient, QueryResultRow } from 'pg';
 
 import { gymDayIso } from '@/src/lib/gymTime';
 
 import { type ActorIdentity, assertActorCanAccessAthlete } from './access';
 import { writePilotAuditEvent } from './audit';
-import { type AthleteDevelopmentBlockRow, hasBlockWriteMembership, setDevelopmentBlockStatus } from './athleteDevelopmentBlocks';
+import { type AthleteDevelopmentBlockRow, hasBlockWriteMembership } from './athleteDevelopmentBlocks';
 import { query, withTransaction } from './db';
 import { ForbiddenError, ValidationError } from './errors';
 
@@ -21,9 +21,10 @@ import { ForbiddenError, ValidationError } from './errors';
 // start number (the k-th block the athlete holds for a plan block, oldest first),
 // in plan order. Either click names any block of the plan.
 //
-// COMPLETE AND OPEN THE NEXT goes through the existing status path
-// (setDevelopmentBlockStatus), so its membership floor and athlete reach apply
-// unchanged. It does not require every session to be marked: marks are the
+// COMPLETE AND OPEN THE NEXT applies the existing status path's checks (the
+// membership floor and the athlete reach setDevelopmentBlockStatus applies)
+// and then writes both status changes itself, on one transaction; see ONE
+// CLICK AT A TIME below for why. It does not require every session to be marked: marks are the
 // coach's statement and the coach may close a block early. The next block is the
 // first block after this one in plan order that is not cancelled; it is opened
 // only when it is still a draft, and an already active or completed block is left
@@ -31,27 +32,17 @@ import { ForbiddenError, ValidationError } from './errors';
 // failure between the two leaves two active blocks (overlap is allowed) rather
 // than a plan with nothing active; running it again finishes the job.
 //
-// ONE CLICK AT A TIME PER ATHLETE (W6-FIX, Codex on #2276). Two clicks on
-// adjacent blocks (two coaches, two tabs, a stale screen) could each read the
-// plan, and the one that read it first could set a block the other had just
-// completed back to active. So the click holds a transaction-scoped advisory
-// lock on the athlete's plans and reads the plan again once it holds it; the
-// status changes still go through setDevelopmentBlockStatus (OVERWATCH, PR
-// 2268, O-ADVANCE A), each committed as before, and the lock is let go only
-// after both.
-//
-// RE-DATE THE REST FROM TODAY shifts the first block that is still a draft or
-// active, and every later draft or active block, by the same number of days, so
-// the first of them starts today and the gaps between blocks stay as they were.
-// Completed and cancelled blocks keep their dates. It only moves targets
-// LATER: when the first remaining block already starts today or later there is
-// nothing to move and the call is refused. The answer carries the new dates and
-// no number of days, because how far a plan moved is a count about the athlete
-// that "facts only" (Jason, 2026-11-28) does not offer.
-//
-// WHO. Block authors only (the membership floor), an athlete the actor can reach,
-// and a plan that was started from a class plan. A block the actor cannot reach
-// answers null, the hidden not-found.
+// ONE CLICK AT A TIME (W6-FIX, Codex on #2276; OVERWATCH on #2292). Two
+// clicks on adjacent blocks (two coaches, two tabs, a stale screen), a re-date,
+// or a status change from the block screens could interleave, and a click that
+// read the plan first could set a block another had just completed back to
+// active. So both clicks lock the plan's block rows FOR UPDATE, in block-id
+// order so two clicks cannot deadlock, read the plan again under the lock, and
+// write on that same transaction: the next block opens only if it is still a
+// draft. NOTHING INSIDE THE TRANSACTION BORROWS A SECOND POOL CONNECTION: the
+// membership floor and the reach check run before it, and every statement in it
+// runs on its own client. A transaction that held one connection while waiting
+// for another could, ten at once, hold the whole pool and wait forever.
 
 interface PlanBlockRow {
   block_id: string;
@@ -98,6 +89,16 @@ async function loadPlan(
   } catch {
     return null;
   }
+  return planRows(actor.organizationId, athlete[0].athlete_id, blockId, run);
+}
+
+/** The plan's rows, read with `run` only (no reach check, no other connection). */
+async function planRows(
+  organizationId: string,
+  athleteId: string,
+  blockId: string,
+  run: Run,
+): Promise<{ named: PlanBlockRow; blocks: PlanBlockRow[] }> {
   const rows = await run<PlanBlockRow>(
     `select d.block_id, d.athlete_id, d.status, d.starts_on::text as starts_on, d.ends_on::text as ends_on,
             b.block_order, b.track_id,
@@ -106,7 +107,7 @@ async function loadPlan(
        join pilot.track_blocks b
          on b.organization_id = d.organization_id and b.track_block_id = d.source_track_block_id
       where d.organization_id = $1 and d.athlete_id = $2 and d.source_track_block_id is not null`,
-    [actor.organizationId, athlete[0].athlete_id],
+    [organizationId, athleteId],
   );
   const named = rows.find((row) => row.block_id === blockId);
   if (!named) {
@@ -120,9 +121,35 @@ async function loadPlan(
 
 const readPlan: Run = (text, params) => query(text, params);
 
-/** The advisory-lock key every advance on one athlete's plans waits on. */
-function advanceLockKey(organizationId: string, athleteId: string): string {
-  return `plan-advance:${organizationId}:${athleteId}`;
+/** The row the existing status path returns (athleteDevelopmentBlocks.ts FIELDS), so the answer keeps its shape. */
+const BLOCK_FIELDS = `organization_id, block_id, athlete_id, title, training_emphasis,
+  starts_on::text as starts_on, ends_on::text as ends_on, status,
+  target_competition_id, target_wrestling_event_id,
+  created_by_account_id, created_at, updated_at`;
+
+/**
+ * Locks the plan's block rows on `client` (block-id order) and reads the plan
+ * again under the lock. Null when the named block is gone or no longer live.
+ */
+async function lockAndReadPlan(
+  client: PoolClient,
+  organizationId: string,
+  found: { named: PlanBlockRow; blocks: PlanBlockRow[] },
+  blockId: string,
+): Promise<{ named: PlanBlockRow; blocks: PlanBlockRow[] } | null> {
+  await client.query(
+    `select block_id from pilot.athlete_development_blocks
+      where organization_id = $1 and block_id = any($2::text[])
+      order by block_id for update`,
+    [organizationId, found.blocks.map((block) => block.block_id)],
+  );
+  // The athlete, read on this client: one deleted since the reach check gets no write.
+  const live = await client.query(
+    `select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 and deleted_at is null`,
+    [organizationId, found.named.athlete_id],
+  );
+  if (live.rowCount === 0) return null;
+  return planRows(organizationId, found.named.athlete_id, blockId, async (text, params) => (await client.query(text, params)).rows);
 }
 
 /** Completes the named block and opens the next one in the plan. Null for an unreachable block. */
@@ -136,12 +163,7 @@ export async function completeBlockAndOpenNext(
   if (!found) return null;
 
   return withTransaction(async (client) => {
-    await client.query('select pg_advisory_xact_lock(hashtext($1))', [
-      advanceLockKey(actor.organizationId, found.named.athlete_id),
-    ]);
-    // Read again now that no other advance on this athlete is running: what an
-    // earlier click did is in what this one sees.
-    const plan = await loadPlan(actor, blockId, async (text, params) => (await client.query(text, params)).rows);
+    const plan = await lockAndReadPlan(client, actor.organizationId, found, blockId);
     if (!plan) return null;
     if (plan.named.status === 'cancelled') {
       throw new ValidationError('A cancelled block cannot be completed.', 'BLOCK_CANCELLED');
@@ -150,23 +172,37 @@ export async function completeBlockAndOpenNext(
     const next = plan.blocks.find((block) => block.block_order > plan.named.block_order && block.status !== 'cancelled');
     let opened: AthleteDevelopmentBlockRow | null = null;
     if (next && next.status === 'draft') {
-      opened = await setDevelopmentBlockStatus(actor, next.block_id, 'active');
+      const result = await client.query<AthleteDevelopmentBlockRow>(
+        `update pilot.athlete_development_blocks set status = 'active', updated_at = now()
+          where organization_id = $1 and block_id = $2 and status = 'draft'
+          returning ${BLOCK_FIELDS}`,
+        [actor.organizationId, next.block_id],
+      );
+      opened = result.rows[0] ?? null;
     }
-    const completed = await setDevelopmentBlockStatus(actor, blockId, 'completed');
-    if (!completed) return null;
+    const completed = await client.query<AthleteDevelopmentBlockRow>(
+      `update pilot.athlete_development_blocks set status = 'completed', updated_at = now()
+        where organization_id = $1 and block_id = $2
+        returning ${BLOCK_FIELDS}`,
+      [actor.organizationId, blockId],
+    );
+    if (!completed.rows[0]) return null;
 
     // Field name only: no status value, date or title in the audit row.
-    await writePilotAuditEvent({
-      event_type: 'update',
-      actor_account_id: actor.accountId,
-      actor_role: actor.role,
-      organization_id: actor.organizationId,
-      entity_type: 'athlete_development_block',
-      entity_id: blockId,
-      details: { athlete_id: plan.named.athlete_id, action: 'complete_block_open_next', fields: ['status'] },
-      shadow_mirror: false,
-    });
-    return { completed, opened };
+    await writePilotAuditEvent(
+      {
+        event_type: 'update',
+        actor_account_id: actor.accountId,
+        actor_role: actor.role,
+        organization_id: actor.organizationId,
+        entity_type: 'athlete_development_block',
+        entity_id: blockId,
+        details: { athlete_id: plan.named.athlete_id, action: 'complete_block_open_next', fields: ['status'] },
+        shadow_mirror: false,
+      },
+      client,
+    );
+    return { completed: completed.rows[0], opened };
   });
 }
 
@@ -181,24 +217,18 @@ export async function redateRestFromToday(
     throw new ValidationError('Today\'s date could not be worked out.', 'PLAN_ADVANCE_INVALID');
   }
   await assertMayWrite(actor);
+  // The reach check runs here, before the transaction takes its connection.
+  const found = await loadPlan(actor, blockId, readPlan);
+  if (!found) return null;
 
   return withTransaction(async (client) => {
-    const read: Run = async (text, params) => (await client.query(text, params)).rows;
-    const found = await loadPlan(actor, blockId, read);
-    if (!found) return null;
     // LOCK THE PLAN'S BLOCKS, THEN READ AGAIN. Two near-simultaneous clicks (two
     // coaches, two tabs, a retried request) would each read the same dates and
     // each apply the same shift, moving the plan twice. The row locks (taken in a
     // fixed order, so two clicks cannot deadlock) make the second wait for the
     // first to commit; reading the plan again under the lock means the second sees
     // the moved dates, finds its first block already starts today, and is refused.
-    await client.query(
-      `select block_id from pilot.athlete_development_blocks
-        where organization_id = $1 and block_id = any($2::text[])
-        order by block_id for update`,
-      [actor.organizationId, found.blocks.map((block) => block.block_id)],
-    );
-    const plan = await loadPlan(actor, blockId, read);
+    const plan = await lockAndReadPlan(client, actor.organizationId, found, blockId);
     if (!plan) return null;
     const remaining = plan.blocks.filter((block) => block.status === 'draft' || block.status === 'active');
     if (remaining.length === 0) {

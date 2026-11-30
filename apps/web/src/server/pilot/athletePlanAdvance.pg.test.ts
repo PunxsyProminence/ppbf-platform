@@ -38,10 +38,16 @@ let PG_PORT: number;
 // and then waits on this before handing them back, so a test can hold one
 // click with a stale picture of the plan while another click runs.
 let mockPauseAfterPlanRead: (() => Promise<void>) | null = null;
+// W6-FIX: pool queries made while a transaction of this module is open. Each
+// one is a second connection held up by the first; ten clicks at once could
+// then hold the whole pool and wait forever.
+let mockOpenTransactions = 0;
+const mockPoolQueriesInsideTransaction: string[] = [];
 
 jest.mock('./db', () => ({
   query: jest.fn(async (text: string, params: unknown[] = []) => {
     if (!activeClient) throw new Error('test bug: no active embedded client');
+    if (mockOpenTransactions > 0) mockPoolQueriesInsideTransaction.push(text);
     const result = await activeClient.query(text, params);
     if (mockPauseAfterPlanRead && text.includes('row_number() over')) {
       const pause = mockPauseAfterPlanRead;
@@ -52,6 +58,7 @@ jest.mock('./db', () => ({
   }),
   queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
     if (!activeClient) throw new Error('test bug: no active embedded client');
+    if (mockOpenTransactions > 0) mockPoolQueriesInsideTransaction.push(text);
     const result = await activeClient.query(text, params);
     return result.rows[0] ?? null;
   }),
@@ -61,6 +68,7 @@ jest.mock('./db', () => ({
       connectionString: `postgres://postgres:postgres@localhost:${PG_PORT}/${activeDatabase}`,
     });
     await tx.connect();
+    mockOpenTransactions += 1;
     try {
       await tx.query('BEGIN');
       const value = await fn(tx);
@@ -70,6 +78,7 @@ jest.mock('./db', () => ({
       await tx.query('ROLLBACK').catch(() => {});
       throw error;
     } finally {
+      mockOpenTransactions -= 1;
       await tx.end();
     }
   }),
@@ -455,31 +464,41 @@ describe('Complete this block and open the next', () => {
     }
   });
 
-  test('W6-FIX #2276:132: a click waits while another click on the same athlete\'s plan is still running', async () => {
-    const client = await database('pp_adv_lock');
-    const holder = new Client({ connectionString: connectionStringFor('pp_adv_lock') });
+  test('W6-FIX #2276:132: a status change from the block screens that is still open makes the click wait, and it is not undone', async () => {
+    const client = await database('pp_adv_wait');
+    const holder = new Client({ connectionString: connectionStringFor('pp_adv_wait') });
     try {
       await plan(client, ['active', 'draft', 'draft', 'draft']);
-      // Another click on this athlete's plans, held open.
+      // A coach completes b2 from the block screens; that write is still open.
       await holder.connect();
       await holder.query('begin');
-      await holder.query('select pg_advisory_xact_lock(hashtext($1))', [`plan-advance:${ORG_ID}:${ATHLETE_ID}`]);
+      await holder.query(`update pilot.athlete_development_blocks set status = 'completed' where organization_id = $1 and block_id = 'b2'`, [ORG_ID]);
       const waiting = completeBlockAndOpenNext(COACH, 'b1');
       let settled = false;
       void waiting.then(() => { settled = true; }, () => { settled = true; });
       await new Promise((resolve) => setTimeout(resolve, 800));
       expect(settled).toBe(false);
-      expect(await statuses(client, 'b1', 'b2')).toEqual({ b1: 'active', b2: 'draft' });
       await holder.query('commit');
-      expect((await waiting)?.opened?.block_id).toBe('b2');
-      // Another athlete's plan does not wait on it.
-      await insertBlock(client, 'a2-b1', { source: TB[0], status: 'active', athleteId: ATHLETE_2_ID });
-      await holder.query('begin');
-      await holder.query('select pg_advisory_xact_lock(hashtext($1))', [`plan-advance:${ORG_ID}:${ATHLETE_ID}`]);
-      expect((await completeBlockAndOpenNext(COACH, 'a2-b1'))?.completed.status).toBe('completed');
-      await holder.query('commit');
+      expect((await waiting)?.opened).toBeNull();
+      expect(await statuses(client, 'b1', 'b2', 'b3')).toEqual({ b1: 'completed', b2: 'completed', b3: 'draft' });
     } finally {
       await holder.end().catch(() => {});
+      await client.end();
+    }
+  });
+
+  test('W6-FIX #2276:132: neither click borrows a second pool connection while its transaction is open', async () => {
+    const client = await database('pp_adv_pool');
+    try {
+      await plan(client, ['active', 'draft', 'draft', 'draft'], [
+        [day(-14), day(-8)], [day(-7), day(-1)], [day(0), day(6)], [day(7), day(13)],
+      ]);
+      mockPoolQueriesInsideTransaction.length = 0;
+      expect((await completeBlockAndOpenNext(COACH, 'b1'))?.opened?.block_id).toBe('b2');
+      expect((await redateRestFromToday(COACH, 'b2'))?.blocks.length).toBeGreaterThan(0);
+      expect(mockPoolQueriesInsideTransaction).toEqual([]);
+      expect(await auditRows(client)).toHaveLength(2);
+    } finally {
       await client.end();
     }
   });

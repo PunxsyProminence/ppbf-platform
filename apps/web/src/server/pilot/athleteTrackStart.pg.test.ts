@@ -430,6 +430,23 @@ describe('starting an athlete on a track', () => {
     }
   });
 
+  test('W6-FIX #2271:224: blocks that each match but come from two different starts are not this start', async () => {
+    const client = await database('ts_mixed');
+    try {
+      const input = { actor: COACH, athleteId: ADULT_ID, trackId: FT1_TRACK_ID, startsOn: '2026-12-01' };
+      const first = await startAthleteOnTrack(input);
+      // Block two now reads as written by another start (an hour later).
+      await client.query(
+        `update pilot.athlete_development_blocks set created_at = created_at + interval '1 hour' where block_id = $1`,
+        [first!.blocks[1].block_id],
+      );
+      await expect(startAthleteOnTrack(input)).rejects.toMatchObject({ code: 'TRACK_START_CHANGED' });
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(3);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('W6-FIX #2271:169: an athlete deleted while the start waits to write gets no blocks', async () => {
     const client = await database('ts_deleted_meanwhile');
     const holder = new Client({ connectionString: connectionStringFor('ts_deleted_meanwhile') });
