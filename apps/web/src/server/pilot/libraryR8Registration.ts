@@ -218,7 +218,34 @@ interface HeldRow {
   authority_tier: number;
   url: string | null;
   rights_status: string;
-  backbone_source_key: string | null;
+  status: string;
+  metadata: Record<string, unknown> | null;
+}
+
+/**
+ * The metadata keys this operation writes (loadRegistrations; a unit test holds
+ * the two together). Review-state fields are a person's and are never compared.
+ */
+export const REGISTRATION_METADATA_KEYS = ['registered_by', 'backbone_source_key', 'doi', 'pmid', 'identifier_kind', 'identifier', 'tier_basis'] as const;
+
+/**
+ * The registration-owned fields on which a held row differs from its entry, by
+ * name only. Archived, or an identifier changed or removed, is a difference
+ * (Codex P2 on #2294): an archived source is not served, and a missing PMID
+ * defeats the duplicate check.
+ */
+function heldDifferences(existing: HeldRow, entry: Registration, organizationId: string): string[] {
+  const fields: Array<[string, boolean]> = [
+    ['organization_id', existing.organization_id === organizationId],
+    ['title', existing.title === entry.title],
+    ['source_type', existing.source_type === entry.sourceType],
+    ['authority_tier', Number(existing.authority_tier) === entry.authorityTier],
+    ['url', existing.url === entry.url],
+    ['rights_status', existing.rights_status === entry.rightsStatus],
+    ['status', existing.status === 'active'],
+    ...REGISTRATION_METADATA_KEYS.map((key): [string, boolean] => [`metadata.${key}`, (existing.metadata?.[key] ?? null) === (entry.metadata[key] ?? null)]),
+  ];
+  return fields.filter(([, same]) => !same).map(([name]) => name);
 }
 
 export async function buildRegistrationPlan(client: PoolClient, input: {
@@ -230,8 +257,7 @@ export async function buildRegistrationPlan(client: PoolClient, input: {
 }): Promise<RegistrationPlan> {
   const { organizationId } = input;
   const held = await client.query<HeldRow>(
-    `select source_id, organization_id, title, source_type, authority_tier, url, rights_status,
-            metadata->>'backbone_source_key' as backbone_source_key
+    `select source_id, organization_id, title, source_type, authority_tier, url, rights_status, status, metadata
        from pilot.shadow_library_sources
       where source_id = any($1::text[])
       order by source_id
@@ -249,10 +275,8 @@ export async function buildRegistrationPlan(client: PoolClient, input: {
     };
     const existing = byId.get(entry.sourceId);
     if (existing) {
-      const same = existing.organization_id === organizationId && existing.title === entry.title
-        && existing.source_type === entry.sourceType && Number(existing.authority_tier) === entry.authorityTier
-        && existing.url === entry.url && existing.rights_status === entry.rightsStatus && existing.backbone_source_key === entry.sourceKey;
-      rows.push({ ...base, status: same ? 'complete' : 'conflict', conflict: same ? null : 'this id is held with other fields' });
+      const differing = heldDifferences(existing, entry, organizationId);
+      rows.push({ ...base, status: differing.length === 0 ? 'complete' : 'conflict', conflict: differing.length === 0 ? null : `this id is held with other ${differing.join(', ')}` });
       continue;
     }
     // Every URL here is a doi.org or PubMed URL of the source's own identifier,

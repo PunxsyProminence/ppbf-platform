@@ -123,7 +123,9 @@ section 4).
    Copy the `plan_fingerprint`.
 3. Run again with `mode` apply, `confirm_apply` set to `APPLY LIBRARY RIGHTS` and
    `expected_fingerprint` set to the fingerprint you copied. The apply re-plans under lock and
-   refuses before any write if anything changed. A dry run afterwards should read
+   refuses before any write if anything changed. While it runs (seconds), any other write to a
+   Library source waits for it. If it stops with `lock timeout` or `deadlock detected` (someone
+   was editing a source at that moment), nothing was written: dry-run again and repeat. A dry run afterwards should read
    `set_open_licence: 0` and `set_licensed_excerpt_only: 0`, with every changed source counted
    under `complete`.
 4. Production: the same three steps. Every production run waits for the approval click, and the apply needs
@@ -181,8 +183,12 @@ DOI and PMID (where it has them) and its Backbone key in metadata.
    database, not the log.
    - A **`conflict`** is a source whose fixed id is already held with other fields, or whose DOI,
      PMID or URL another source on the shelf already carries (the screen's own duplicate check).
-     It blocks the run. Stop and post the ids to App Overwatch: a source already on the shelf
-     means the crosswalk should point at it instead.
+     It blocks the run. Stop and post the ids to App Overwatch.
+     - Held with other fields: the row names them. A status other than `active`, a changed class,
+       and any registration field changed, added or removed count; approval and verification do
+       not. Someone changed a source this run registered.
+     - Another source carries the identifier: the source is already on the shelf, and the
+       crosswalk should point at it instead.
    - The 3 sources marked **`(no identifier: checked by a person)`** (58 Pa. Code ch. 21 and the
      two Boxing Canada documents) have no DOI or PMID, so code cannot check them for duplicates.
      Before the apply, search /research for each by title. A match means the same work and edition
