@@ -152,7 +152,8 @@ describe('a package without the label columns hashes exactly as before they exis
   const isUnlabelled = (unit: UnitContent) => unit.root !== null && ['field_labels', 'evidence', 'stage_keys'].every((column) => !unit.root?.[column]);
   it.each(predatingLabels.map((dataset) => [dataset.name, dataset] as const))('%s: every committed unit that predates labels', (name, dataset) => {
     const units = [...datasetUnits(dataset, baseline).values()].filter(isUnlabelled);
-    if (['drill-library', 'workout-templates'].includes(name)) expect(units.length).toBeGreaterThan(0);
+    // Lane R7 labelled every drill's exit and correction cells, so no drill is unlabelled any more; only the templates still are.
+    if (['workout-templates'].includes(name)) expect(units.length).toBeGreaterThan(0);
     for (const unit of units) {
       expect(unitContentHash(dataset, unit)).toBe(unitContentHash(withoutLabels(dataset), unit));
     }
