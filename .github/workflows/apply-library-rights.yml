@@ -264,7 +264,7 @@ jobs:
           RESULT="$(grep -m1 -E '"event":"library_(rights|register)\.(dry-run|applied)"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
           REFUSED="$(grep -m1 -E '"event":"library_rights\.refused"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
           {
-            echo "### Library rights apply: $OPERATION ($MODE)"
+            echo "### apply-library-rights: $OPERATION ($MODE)"
             echo ''
             echo "- target: \`$TARGET\`"
             echo "- expected fingerprint: \`${EXPECTED_FINGERPRINT:-none}\`"

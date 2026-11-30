@@ -11,7 +11,7 @@ import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mj
 // thin shell. Always the platform shelf (__platform__).
 //
 //   PPBF_RIGHTS_OPERATION              'rights' (the default) or 'register' (R8-2:
-//                                      the 86 sources, libraryR8Registration.ts)
+//                                      the 85 sources, libraryR8Registration.ts)
 //   PPBF_RIGHTS_ACTOR_ID               the platform owner's exact account_id
 //   PPBF_RIGHTS_APPLY                  'true' to write; anything else is a dry run
 //   PPBF_RIGHTS_CONFIRM                apply only: APPLY LIBRARY RIGHTS (rights) or

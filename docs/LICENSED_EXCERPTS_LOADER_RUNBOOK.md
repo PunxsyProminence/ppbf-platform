@@ -153,7 +153,7 @@ Type and tier (Q-R8-4 A):
 - ACSM 2021: `clinical_guideline`, tier 1.
 - The PA Code: `governing_body`, tier 1.
 - The two Boxing Canada documents: `governing_body`, tier 3.
-- The 83 papers: `peer_reviewed`, tier 3.
+- The 81 papers: `peer_reviewed`, tier 3.
 
 The papers and the Boxing Canada documents also carry `metadata.tier_basis` "registration
 default", so a curator can see the tier was not assessed paper by paper. Each source keeps its
@@ -173,6 +173,7 @@ DOI and PMID (where it has them) and its Backbone key in metadata.
    | `new_open_licence` | 27 |
    | `new_licensed_excerpt_only` | 9 |
    | `new_unknown` | 49 |
+   | `complete` | 0 |
    | `conflict` | 0 |
    | `no_identifier_checked_by_a_person` | 3 |
 
@@ -184,17 +185,29 @@ DOI and PMID (where it has them) and its Backbone key in metadata.
      means the crosswalk should point at it instead.
    - The 3 sources marked **`(no identifier: checked by a person)`** (58 Pa. Code ch. 21 and the
      two Boxing Canada documents) have no DOI or PMID, so code cannot check them for duplicates.
-     Before the apply, search /research for each by title. If one is already on the shelf, stop and
-     post its id to App Overwatch.
+     Before the apply, search /research for each by title. A match means the same work and edition
+     (for example the same Boxing Canada NCCP document and year), not a source that only cites it:
+     the shelf already holds a combined rules source that cites 58 Pa. Code §21.4
+     (`src_82e9ab923763f249`) and Boxing Canada's Articles and Rules (`src_423b24eb3889224e`,
+     `src_c1eadbe1e6b7044d`), and those are other works. If one is the same work, stop and post its
+     id to App Overwatch.
+   - After a conflict or a title match nothing can be registered until code changes: the list is
+     pinned by hash, and a source already on the shelf is mapped in code (`SEED_EQUIVALENTS` in
+     `libraryR8Registration.ts`, as the rule book is). Once that change is merged, dry-run again.
+   - A refusal `ACTOR_NOT_REVIEWER` or `NOT_PLATFORM_SHELF` means the account given is not the
+     platform owner with a reviewer role.
 
    Copy the `plan_fingerprint`.
 4. Run again with `mode` apply, `confirm_apply` set to `REGISTER LIBRARY SOURCES` and
-   `expected_fingerprint` set to the fingerprint you copied. A dry run afterwards should read
-   `complete: 85`.
+   `expected_fingerprint` set to the fingerprint you copied. A dry run afterwards (with
+   `confirm_apply` and `expected_fingerprint` left empty) should read `complete: 85` and every
+   `new_*` count 0.
 5. Production: the same steps. Every production run waits for the approval click, and the apply
    needs **Jason's go** once the production dry run has been read.
-6. The registered sources are pending review, like any source registered on the screen. Review them
-   on /research as usual.
+6. The registered sources are pending review, like any source registered on the screen. That does not
+   hold up the excerpt load (the loader needs the source to exist and reads its rights, not its
+   review state), but SHADOW serves a source's passages only once it is approved and verified
+   (`libraryServability.ts`). Review them on /research as usual.
 
 ## One-time setup (Jason ran these on 2026-11-29, OD-2026-11-29-002)
 

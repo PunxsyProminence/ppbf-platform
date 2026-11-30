@@ -195,12 +195,20 @@ describe(`${FILE}: the guard, run by bash`, () => {
     expect([crossed.status, crossed.output.includes('REGISTER LIBRARY SOURCES exactly (operation register)')]).toEqual([1, true]);
     const crossedBack = guard({ ...APPLY, OPERATION: 'rights', CONFIRM_APPLY: REGISTER_CONFIRM_PHRASE });
     expect(crossedBack.status).toBe(1);
-    const unknown = guard({ OPERATION: 'delete' });
-    expect([unknown.status, unknown.output.includes('operation must be rights or register')]).toEqual([1, true]);
+    for (const operation of ['delete', 'rightsx', 'register ', '']) {
+      const unknown = guard({ OPERATION: operation });
+      expect({ operation, status: unknown.status, said: unknown.output.includes('operation must be rights or register') })
+        .toEqual({ operation, status: 1, said: true });
+    }
+    // A register apply needs a well-formed fingerprint too.
+    expect(guard({ ...APPLY, OPERATION: 'register', CONFIRM_APPLY: REGISTER_CONFIRM_PHRASE, EXPECTED_FINGERPRINT: 'sha256:abc' }).status).toBe(1);
   });
 
   test('a dry run carrying the phrase or a fingerprint is refused', () => {
-    const dryRunsWithApplyInputs: Array<Record<string, string>> = [{ CONFIRM_APPLY: CONFIRM_PHRASE }, { EXPECTED_FINGERPRINT: FINGERPRINT }];
+    const dryRunsWithApplyInputs: Array<Record<string, string>> = [
+      { CONFIRM_APPLY: CONFIRM_PHRASE }, { EXPECTED_FINGERPRINT: FINGERPRINT },
+      { OPERATION: 'register', CONFIRM_APPLY: REGISTER_CONFIRM_PHRASE }, { OPERATION: 'register', CONFIRM_APPLY: 'anything' },
+    ];
     for (const values of dryRunsWithApplyInputs) {
       const run = guard(values);
       expect(run.output).toContain('for apply mode only');
@@ -232,6 +240,7 @@ describe(`${FILE}: the tool and record steps, run by bash`, () => {
   test('the summary carries the result line, not the plan, and runs only after the guard passed', () => {
     expect(stepText(GUARD_STEP)).toContain('        id: guard\n');
     expect(stepText(RECORD_STEP)).toContain("        if: always() && steps.guard.outcome == 'success'\n");
+    expect(stepText(RECORD_STEP)).toContain('          OPERATION: ${{ inputs.operation }}\n');
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'r8-rights-'));
     try {
       fs.writeFileSync(path.join(temp, 'tool-output.txt'), [
@@ -244,7 +253,7 @@ describe(`${FILE}: the tool and record steps, run by bash`, () => {
       });
       expect(run.status).toBe(0);
       const text = fs.readFileSync(summary, 'utf8');
-      expect(text).toContain('### Library rights apply: rights (dry-run)');
+      expect(text).toContain('### apply-library-rights: rights (dry-run)');
       expect(text).toContain('"event":"library_rights.dry-run"');
       expect(text).toContain('Dry run: nothing was written.');
       expect(text).not.toContain('src_0000000000000000');
