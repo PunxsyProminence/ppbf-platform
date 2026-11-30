@@ -209,6 +209,81 @@ DOI and PMID (where it has them) and its Backbone key in metadata.
    review state), but SHADOW serves a source's passages only once it is approved and verified
    (`libraryServability.ts`). Review them on /research as usual.
 
+## Then: convert the Backbone quotes and load them (lane R8)
+
+The frozen Backbone holds 287 quoted passages, 285 of them distinct per Library source
+(r8p-verification section 3). The converter turns them into loader files, one per Library source,
+on Jason's PC, where the frozen Backbone is. **Its output is licensed text: it never goes in this
+repository, a PR, a log or a test fixture** (OD-2026-10-02-013 answer 2A). It goes from a folder
+outside the repository straight to the private container.
+
+| | |
+|---|---|
+| Rulings | Q-R8PV-1 A (by Library source; a duplicate once); Q-R8-5 B (App Overwatch picks ACSM's 20; Jason reviews the loaded passages on /evidence before the production load); Q-R8-6 (locators); Q-R8-7 A (the 10 rule-book passages load, with the limit below); Q-R8-8 A (the rule book's passages go to `src_7bf263ff361fe0e5`) |
+| Script | `apps/web/scripts/r8-convert-backbone-excerpts.ts` (`npm run r8:convert-excerpts`) |
+| Inputs, all pinned | `FREEZE_MANIFEST.json` (sha256[:16] `38b52df4c2d8d7a1`) and every Backbone file it opens; R8P table 3 (`8dea50b3515515b1`); tables 1, 2 and 4 through the rights and registration modules |
+| Output | One `ppbf-licensed-excerpts/1` file per Library source, named `<source_id>.json`, each checked with the loader's own parser |
+
+Locators (App Overwatch, Q-R8-6 on #2285):
+- **Catalog passages** take the `location` of the catalog entry that holds them. A passage whose
+  entry has no `location`, or one longer than 200 characters, is held out and listed by passage
+  id and hash.
+- **Record passages** take "location not recorded in the Backbone". The record entries carry no
+  location, so each excerpt says so rather than giving a made-up page.
+
+1. Run the rights apply and the registration first, on the target (the two sections above).
+2. **ACSM's picks** (Q-R8-5 B). ACSM 2021 has 24 distinct passages and stays `unknown`, so it may
+   hold 20.
+   - App Overwatch keeps the 20 with the most `instances` in table 3; a tie goes to the lower
+     `passage_id`.
+   - It writes them as a JSON file outside the repository, keyed by ACSM's source id, with the
+     passage hashes from table 3:
+     `{"<ACSM source id>": ["<passage_sha256_16>", ... 20 of them]}`.
+   - ACSM's source id is printed by the converter when it stops for want of picks, and by the
+     registration dry run (`EXT-ACSM-2021`).
+3. From `apps/web` on Jason's PC:
+
+   ```powershell
+   npm run r8:convert-excerpts -- "<frozen Backbone folder>" --out "<new folder outside the repository>" --picks "<picks file>"
+   ```
+
+   The converter refuses an `--out` inside the repository or one that is not empty. It prints
+   counts, ids, hashes, lengths and locators only, never passage text. Expected:
+
+   | Line | Expected |
+   |---|---:|
+   | `crosswalk_rows` | 287 |
+   | `duplicates_written_once` | 2 |
+   | `held_out` | 0, if every catalog entry has a location |
+   | `files` | 178 |
+   | `excerpts` | 281 (open_licence 115, licensed_excerpt_only 16, unknown 150) |
+
+   Each passage held out lowers `excerpts` by one, and the file count too if it was its source's
+   only passage. If the converter stops, it names why: a manifest or file hash that changed, a
+   passage whose string does not match table 3, a missing source, or ACSM without picks. Fix the
+   cause; do not edit the frozen files.
+4. Upload the output folder's files to the container (Azure Portal → storage account
+   `ppbfstor569749` → container `ppbf-licensed-excerpts` → Upload, signed in as admin@). Upload
+   them at the top level, as the converter wrote them.
+5. Staging: **load-licensed-excerpts** (the section "Running it" above), `organization_id`
+   `__platform__`, the platform owner's account, dry run. Expect every file `new`,
+   `chunks_to_write` equal to the converter's `excerpts`, and `blocked: false`. Then apply, and dry
+   run again to read every file `complete`.
+6. Jason reviews the loaded passages on /evidence on staging before the production load
+   (Q-R8-5 B).
+7. Production: the same dry run (approval click), **Jason's go**, apply, confirming dry run.
+8. `pilot:backfill-chunk-embeddings` fills the new chunks' embeddings ("Blind spots" below).
+   SHADOW serves a passage only once its source is approved and verified, and shows its text only
+   where the source is `ppbf_owned` or `open_licence`. The rest show as titles.
+9. Keep the converter's output folder outside the repository until the load is confirmed, then
+   delete it.
+
+Known limits:
+- The 10 rule-book passages (the USA Boxing 2026 rule book and 58 Pa. Code ch. 21) are graded like
+  research until Library sources carry an `evidence_category` (Q-R8-7 A;
+  `docs/backbone/EVIDENCE_VOCABULARY.md`).
+- Record passages carry no page or section, only "location not recorded in the Backbone".
+
 ## One-time setup (Jason ran these on 2026-11-29, OD-2026-11-29-002)
 
 App Overwatch checked the result on 2026-11-29 with `az` and `gh` (OD-2026-11-29-002): the

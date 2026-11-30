@@ -1,0 +1,10 @@
+{
+  "record": {
+    "record_id": "rec_r8_fixture",
+    "evidence": [
+      { "citation": "Fixture, A. (2020). An invented paper.", "line": "LINE-ID-00000000000000000000000000001", "doi": "10.0000/fix.1", "pmid": "", "quote": "R8-FIXTURE-RECORD-TEXT-ONE invented words for the converter test" },
+      { "citation": "Fixture, B. (2021). Another invented paper.", "line": "LINE-ID-00000000000000000000000000002", "doi": "10.1249/jsr.0000000000000831", "pmid": "33790193", "quote": "R8-FIXTURE-RECORD-TEXT-TWO naïve café — “quoted”" },
+      { "citation": "Fixture, C. (2022). A third invented paper.", "line": "LINE-ID-00000000000000000000000000003", "doi": "10.0000/fix.3", "pmid": "", "quote": "NESTED-EXCERPT-TEXT" }
+    ]
+  }
+}

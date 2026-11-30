@@ -1,0 +1,13 @@
+{
+  "note": "Fixture manifest for r8-convert-backbone-excerpts.test.ts (invented text only).",
+  "files": [
+    {
+      "path": "working/design-2026-10-25/design_catalogs.json",
+      "sha256_16": "c10e004d90085c09"
+    },
+    {
+      "path": "data/content/records/r8-fixture-record.json",
+      "sha256_16": "5ae95efc0e19233f"
+    }
+  ]
+}
