@@ -370,21 +370,21 @@ describe('a held DOC-136 record (lane GD; Overwatch Q2 = A and C1 on #2042)', ()
 });
 
 // The committed seed after the fill (OBSERVED from the frozen Backbone, manifest 38b52df4c2d8d7a1):
-// 17 drills with an exit condition and 7 with a correction path, 19 drills in all; every other row
-// is blank in both, and shows "Not written yet".
+// 17 drills with an exit condition and 7 with a correction path, 19 drills in all. Since lane R7 (OD-2026-11-29-002)
+// the other rows are drafted in batches; the owner-written cells stay as written (r7DrillExitCorrection.test.ts).
 describe('the committed seed_drill_library.csv (lane NW-b)', () => {
   const rows = rowsOf(fs.readFileSync(path.resolve(__dirname, '../seed-data', DRILLS), 'utf8'));
   const filled = (column: string) => rows.filter((row) => row[column] !== '').map((row) => row.drill_id).sort();
 
-  it('holds the export counts: 17 exit conditions and 7 correction paths, on these 19 drills', () => {
-    expect(filled('exit_condition')).toEqual([
+  it('keeps the export\'s 17 exit conditions and 7 correction paths on these 19 drills (lane R7 drafts the empty cells: r7DrillExitCorrection.test.ts)', () => {
+    expect(filled('exit_condition')).toEqual(expect.arrayContaining([
       'drl_094a6c7e0ee5f2', 'drl_14eeed32358d0a', 'drl_399d6a9854ebc4', 'drl_3b1ec1fb7207bc', 'drl_4698397d9a30a6', 'drl_631ca619421980',
       'drl_81950b7109357f', 'drl_81a64caa3bbf52', 'drl_9e2321080691bd', 'drl_cff7d38654e1ca', 'drl_d19b5fad4e54b0', 'drl_d48de12ba7bd0c',
       'drl_dcc881eb38f12e', 'drl_e6442ec28937a7', 'drl_e90c6f58aa44eb', 'drl_f842afc719f2c6', 'drl_ff0b0e297519b0',
-    ]);
-    expect(filled('correction_path')).toEqual([
+    ]));
+    expect(filled('correction_path')).toEqual(expect.arrayContaining([
       'drl_3b1ec1fb7207bc', 'drl_4698397d9a30a6', 'drl_81950b7109357f', 'drl_d48de12ba7bd0c', 'drl_d6f7d5926df898', 'drl_e8f8769a5c0832', 'drl_ff0b0e297519b0',
-    ]);
+    ]));
     // 506 drills, plus the 6 lane HW wrote for its home sessions (OD-2026-11-19-005) and the 16 lane W4-8 wrote for the
     // typed steps of the three youth manuals (TL-1a, OD-2026-11-19-030), the 10 of the Scripted 60-Minute Class (TL-2) and
     // the 11 of the Friday Sparring and Wednesday Defense Day sheets (TL-3a) and the 7 of the Wednesday Gold Standard Coach
