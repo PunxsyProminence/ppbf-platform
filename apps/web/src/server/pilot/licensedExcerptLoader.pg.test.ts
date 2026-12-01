@@ -557,4 +557,66 @@ describe('licensed-excerpt loader (real database)', () => {
     expect(await chunkCount()).toBe(before);
     expect(await documentCount()).toBe(docsBefore);
   });
+  // R8-5: one container serves staging and production, and a paper can hold a
+  // different source id on each (production's shelf held two R8 papers under ids
+  // the screen minted). A file that names its source by DOI or PMID loads onto
+  // whichever source holds that paper on the shelf being loaded.
+  test('a file naming its source by DOI loads onto the source that holds that paper on each shelf, and the plan names the id', async () => {
+    const doi = '10.5555/quokka.r8-5';
+    const gymHeld = (await library.createShadowLibrarySource({
+      organizationId: GYM_ID, actorAccountId: GYM_ADMIN_ACCOUNT, actorRole: 'organization_admin',
+      title: 'Quokka paper by DOI', sourceType: 'peer_reviewed', authorityTier: 3, status: 'active', metadata: { doi },
+    })).source_id;
+    const platformHeld = (await library.createShadowLibrarySource({
+      organizationId: PLATFORM, actorAccountId: OWNER_ACCOUNT, actorRole: 'platform_owner',
+      title: 'Quokka paper by DOI', sourceType: 'peer_reviewed', authorityTier: 3, status: 'active', url: `https://doi.org/${doi}`,
+    })).source_id;
+    expect(gymHeld).not.toBe(platformHeld);
+    const dir = await freshFolder({
+      'source_r8_0000000000000000.json': excerptFile(`doi:${doi}`, { document_name: 'By publication', excerpts: [{ locator: 'p. 7', text: SECRET_C }] }),
+    });
+    for (const [organizationId, actorAccountId, held] of [[GYM_ID, GYM_ADMIN_ACCOUNT, gymHeld], [PLATFORM, OWNER_ACCOUNT, platformHeld]]) {
+      const dry = await run({ dir, organizationId, actorAccountId });
+      expect(dry.error).toBeNull();
+      expect(dry.result!.plan.blocked).toBe(false);
+      expect(dry.result!.plan.files[0]).toMatchObject({ status: 'new', sourceId: held, sourceReference: `doi:${doi}` });
+      expect(dry.log).toContain(`source_id: ${held} (rights unknown, by doi:${doi})`);
+      const applied = await run({ dir, organizationId, actorAccountId, apply: true, confirm: 'LOAD EXCERPTS', expectedFingerprint: dry.result!.plan.fingerprint });
+      expect(applied.error).toBeNull();
+      const documents = await rawQuery<{ source_id: string }>(
+        'select source_id from pilot.shadow_library_documents where organization_id = $1 and content_sha256 = $2',
+        [organizationId, dry.result!.plan.files[0].contentSha256],
+      );
+      expect(documents).toEqual([{ source_id: held }]);
+      const rerun = await run({ dir, organizationId, actorAccountId });
+      expect(rerun.result!.plan.files[0]).toMatchObject({ status: 'complete', sourceId: held });
+    }
+  });
+
+  test('a file naming a paper no source holds, or one two sources hold, is invalid and blocks the run; nothing is written', async () => {
+    const doi = '10.5555/quokka.r8-5.twice';
+    for (const sourceId of ['src_twice_a', 'src_twice_b']) {
+      await rawQuery(
+        `insert into pilot.shadow_library_sources (source_id, organization_id, title, source_type, authority_tier, metadata)
+         values ($1, $2, 'Quokka twice', 'peer_reviewed', 3, $3::jsonb)`,
+        [sourceId, GYM_ID, JSON.stringify({ doi })],
+      );
+    }
+    const dir = await freshFolder({
+      'nowhere.json': excerptFile('pmid:999999999', { document_name: 'Nowhere' }),
+      'twice.json': excerptFile(`doi:${doi}`, { document_name: 'Twice' }),
+    });
+    const before = await chunkCount();
+    const docsBefore = await documentCount();
+    const dry = await run({ dir });
+    expect(dry.result!.plan.blocked).toBe(true);
+    expect(dry.result!.plan.files.map((file) => [file.name, file.status, file.problems])).toEqual([
+      ['nowhere.json', 'invalid', [`no source in organization '${GYM_ID}' holds pmid:999999999`]],
+      ['twice.json', 'invalid', [`more than one source in organization '${GYM_ID}' holds doi:${doi} (src_twice_a, src_twice_b); name the source by its id`]],
+    ]);
+    const refused = await run({ dir, apply: true, confirm: 'LOAD EXCERPTS', expectedFingerprint: dry.result!.plan.fingerprint });
+    expect(refused.error?.message).toMatch(/^PLAN_BLOCKED/);
+    expect(await chunkCount()).toBe(before);
+    expect(await documentCount()).toBe(docsBefore);
+  });
 });
