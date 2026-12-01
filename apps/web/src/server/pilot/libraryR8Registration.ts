@@ -41,7 +41,8 @@
  * class is higher; then it, and its copies on the platform shelf, take the class
  * through the rights apply's own plan (buildRightsPlan; Q-R8-2 A), with the
  * screen's SHADOW_LIBRARY_SOURCE_RIGHTS_SET event. Any other match (two sources,
- * another DOI or PMID, archived, not by that identifier) is a CONFLICT.
+ * another DOI or PMID, archived, not by that identifier, or one source that two
+ * listed papers both find) is a CONFLICT.
  *
  * WHICH SHELF: as libraryRightsApply.ts, the caller names it and the actor must
  * be the platform owner (resolvePlatformReviewer).
@@ -336,6 +337,17 @@ export async function buildRegistrationPlan(client: PoolClient, input: {
     if (held.length === 0) rows.push({ ...base, status: 'new', conflict: null });
     else if (mismatch) rows.push({ ...base, status: 'conflict', conflict: mismatch });
     else rows.push({ ...base, status: 'on_shelf', conflict: null, heldAs: { sourceId: held[0].source_id, rights: held[0].rights_status } });
+  }
+  // A DOI-only and a PMID-only paper can both find one source carrying both
+  // identifiers: it is not either paper alone, so neither is on the shelf.
+  const byHeld = new Map<string, RegistrationPlanRow[]>();
+  for (const row of rows) if (row.heldAs) byHeld.set(row.heldAs.sourceId, [...(byHeld.get(row.heldAs.sourceId) ?? []), row]);
+  for (const [heldId, sharing] of byHeld) {
+    if (sharing.length < 2) continue;
+    for (const row of sharing) {
+      const others = sharing.filter((other) => other !== row).map((other) => other.sourceKey).join(', ');
+      Object.assign(row, { status: 'conflict', conflict: `the shelf holds this publication as ${heldId}, which also carries ${others}`, heldAs: null });
+    }
   }
   // R8-5: an on-shelf source takes its R8 class only from `unknown` (or already
   // holds it, so a rerun reads complete); any other value is a person's call and is kept.

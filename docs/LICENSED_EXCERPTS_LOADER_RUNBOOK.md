@@ -212,6 +212,9 @@ DOI and PMID (where it has them) and its Backbone key in metadata.
      line follows. Copies of it on the platform shelf take the class too, as in the rights apply;
      copies in a gym's shelf are counted, never changed. Any other value is someone's call: the
      line ends `: kept`, and it does not block.
+     - A platform copy that kept the paper's DOI or PMID, as the importer's and the rescope's
+       copies do, is a second source carrying the paper. The paper then reads "two sources carry
+       it" (below), which blocks; it does not take the class.
      - On production only `doi:10.1007/s40279-021-01587-7` can be raised (R8 class `open_licence`,
        CC BY on the version of record). `doi:10.1519/jsc.0000000000001075` is R8 `unknown`.
    - A **`conflict`** blocks the run. Stop and post the ids to App Overwatch.
@@ -220,13 +223,16 @@ DOI and PMID (where it has them) and its Backbone key in metadata.
        added or removed count; approval and verification do not. Someone changed a source this
        run registered.
      - The shelf holds the paper, but not cleanly. The row says which case applies:
-       - two sources carry it (`as <id> and <id>`);
+       - two sources carry it (`as <id> and <id>`). A retired source counts;
        - the held source carries the paper's PMID but not its DOI (`but not by its DOI`);
        - it carries another DOI or PMID (`with another PMID`);
-       - it is retired (`which is archived`).
+       - it is retired (`which is archived`);
+       - two listed papers, one with only a DOI and one with only a PMID, both find the same source
+         (`which also carries <key>`). Both rows read so.
 
-       A person settles it on /research, for example by retiring the duplicate, then dry-runs
-       again.
+       None of these can be settled on /research: the screen cannot retire a source or change its
+       DOI or PMID. App Overwatch decides the way through: a database change, or a mapping in code
+       (as `SEED_EQUIVALENTS`) in a new PR. Then dry-run again.
      - A copy of an on-the-shelf source already set to another class (a `- rights` line reading
        `conflict`).
    - The 3 sources marked **`(no identifier: checked by a person)`** (58 Pa. Code ch. 21 and the
@@ -337,8 +343,12 @@ Locators (App Overwatch, Q-R8-6 on #2285):
    apply, and dry run again to read every file `complete`.
    - `no source in organization '__platform__' holds doi:…`: the paper is not on that shelf.
      Run the registration there first.
-   - `more than one source … holds …`: the shelf carries the paper twice. A person settles it on
-     /research.
+   - `the source … that holds doi:… (<id>) is archived`: the paper is on that shelf only as a
+     retired source. Stop and post the id to App Overwatch.
+   - `source <id> carries doi:… and pmid:…, which different files name`: one source carries two
+     papers the files keep apart. Stop and post it to App Overwatch.
+   - `more than one source … holds …`: the shelf carries the paper twice (a retired source
+     counts). The screen cannot settle it: post the ids to App Overwatch.
 6. Jason reviews the loaded passages on /evidence on staging before the production load
    (Q-R8-5 B).
 7. Production: the same dry run (approval click), **Jason's go**, apply, confirming dry run.

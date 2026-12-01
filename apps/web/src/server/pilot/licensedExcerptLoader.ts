@@ -382,27 +382,29 @@ export async function buildLoadPlan(input: {
 
     const reference = plan.sourceReference;
     const sources = reference
-      ? await query<{ source_id: string; rights_status: string }>(
-        `select s.source_id, s.rights_status
+      ? await query<{ source_id: string; rights_status: string; status: string }>(
+        `select s.source_id, s.rights_status, s.status
            from pilot.shadow_library_sources s
           where s.organization_id = $1 and ${PUBLICATION_IDENTIFIERS_SQL('s')} && array[$2::text]
-          order by s.source_id
-          limit 2`,
+          order by s.source_id`,
         [input.organizationId, reference],
       )
-      : await query<{ source_id: string; rights_status: string }>(
-        `select source_id, rights_status
+      : await query<{ source_id: string; rights_status: string; status: string }>(
+        `select source_id, rights_status, status
            from pilot.shadow_library_sources
           where source_id = $1 and organization_id = $2`,
         [file.content.source_id, input.organizationId],
       );
-    if (sources.length !== 1) {
+    // By publication, as the registration's on-shelf check (R8-5): exactly one
+    // source, and an active one. By id, any status, as before.
+    const problem = !reference
+      ? sources.length === 0 && `source_id '${file.content.source_id}' does not exist in organization '${input.organizationId}'`
+      : sources.length === 0 ? `no source in organization '${input.organizationId}' holds ${reference}`
+        : sources.length > 1 ? `more than one source in organization '${input.organizationId}' holds ${reference} (${sources.map((row) => row.source_id).join(', ')}); name the source by its id`
+          : sources[0].status !== 'active' && `the source in organization '${input.organizationId}' that holds ${reference} (${sources[0].source_id}) is ${sources[0].status}`;
+    if (problem) {
       plan.status = 'invalid';
-      plan.problems.push(!reference
-        ? `source_id '${file.content.source_id}' does not exist in organization '${input.organizationId}'`
-        : sources.length === 0
-          ? `no source in organization '${input.organizationId}' holds ${reference}`
-          : `more than one source in organization '${input.organizationId}' holds ${reference} (${sources.map((row) => row.source_id).join(', ')}); name the source by its id`);
+      plan.problems.push(problem);
       continue;
     }
     const [source] = sources;
@@ -478,6 +480,21 @@ export async function buildLoadPlan(input: {
     const storedOrdinals = new Set(stored.map((chunk) => chunk.ordinal));
     plan.createOrdinals = excerpts.map((excerpt) => excerpt.ordinal).filter((ordinal) => !storedOrdinals.has(ordinal));
     plan.status = plan.createOrdinals.length === 0 ? 'complete' : 'resume';
+  }
+
+  // Files naming different papers that resolve to one source (it carries a DOI one
+  // file names and a PMID another names) would put two papers under it (R8-5).
+  const referencesOf = new Map<string, Set<string>>();
+  for (const plan of files) {
+    if (plan.sourceReference && plan.sourceRights !== null && plan.sourceId) {
+      referencesOf.set(plan.sourceId, (referencesOf.get(plan.sourceId) ?? new Set()).add(plan.sourceReference));
+    }
+  }
+  for (const plan of files) {
+    const named = plan.sourceReference && plan.sourceRights !== null && plan.sourceId ? referencesOf.get(plan.sourceId) : undefined;
+    if (!named || named.size < 2) continue;
+    plan.status = 'invalid';
+    plan.problems.push(`source ${plan.sourceId} carries ${[...named].sort().join(' and ')}, which different files name; name the source by its id`);
   }
 
   // EXCERPT BUDGET (CL-C2). createShadowLibraryChunk refuses the excerpt that

@@ -473,6 +473,27 @@ describe('R8 source registration (real database)', () => {
       expect(byKey((await run()).result!.plan, JSC)).toMatchObject({ status: 'on_shelf' });
     });
 
+    test('a PMID-only paper held by its PMID is on the shelf; one source that a DOI-only and a PMID-only paper both find is a conflict for both', async () => {
+      const DOI_ONLY = 'doi:10.1037/spy0000202';
+      const PMID_ONLY = 'pmid:24570606';
+      expect([entry(DOI_ONLY).metadata.pmid, entry(PMID_ONLY).metadata.doi]).toEqual([undefined, undefined]);
+      // A shelf without the 85 (the apply above registered them).
+      await rawQuery(`delete from pilot.shadow_library_sources where source_id like 'source\\_r8\\_%'`);
+      await insertSource('source_held_pmid_paper', PLATFORM, { metadata: { pmid: '24149909' } });
+      await insertSource('source_held_merged', PLATFORM, { metadata: { doi: '10.1037/spy0000202', pmid: '24570606' } });
+      try {
+        const dry = await run();
+        expect(byKey(dry.result!.plan, 'pmid:24149909')).toMatchObject({ status: 'on_shelf', heldAs: { sourceId: 'source_held_pmid_paper', rights: 'unknown' } });
+        expect(byKey(dry.result!.plan, DOI_ONLY)).toMatchObject({ status: 'conflict', heldAs: null,
+          conflict: `the shelf holds this publication as source_held_merged, which also carries ${PMID_ONLY}` });
+        expect(byKey(dry.result!.plan, PMID_ONLY)).toMatchObject({ status: 'conflict', heldAs: null,
+          conflict: `the shelf holds this publication as source_held_merged, which also carries ${DOI_ONLY}` });
+        expect(dry.result!.plan.blocked).toBe(true);
+      } finally {
+        await rawQuery('delete from pilot.shadow_library_sources where source_id = any($1)', [['source_held_pmid_paper', 'source_held_merged']]);
+      }
+    });
+
     test('a platform copy whose statement starts during the apply and commits after its final check takes the class written (the table lock)', async () => {
       // Back to production's shelf: none of the 85, the held paper and its copy unknown.
       await rawQuery(`delete from pilot.shadow_library_sources where source_id like 'source\\_r8\\_%'`);
