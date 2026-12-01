@@ -472,5 +472,44 @@ describe('R8 source registration (real database)', () => {
       await rawQuery(`update pilot.shadow_library_sources set status = 'active' where source_id = 'source_held_jsc'`);
       expect(byKey((await run()).result!.plan, JSC)).toMatchObject({ status: 'on_shelf' });
     });
+
+    test('a platform copy whose statement starts during the apply and commits after its final check takes the class written (the table lock)', async () => {
+      // Back to production's shelf: none of the 85, the held paper and its copy unknown.
+      await rawQuery(`delete from pilot.shadow_library_sources where source_id like 'source\\_r8\\_%'`);
+      await rawQuery(`update pilot.shadow_library_sources set rights_status = 'unknown' where source_id = any($1)`, [['source_held_spm', 'source_held_spm_copy']]);
+      const dry = await run();
+      expect(reg.countRegistrationPlan(dry.result!.plan)).toMatchObject({ new_unknown: 48, on_the_shelf: 2, shelf_rights_set: 2, conflict: 0 });
+      const copier = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+      await copier.connect();
+      const pending: { copy?: Promise<unknown> } = {};
+      try {
+        const applied = await reg.runRegistration({
+          target: TARGET, organizationId: PLATFORM, actorAccountId: OWNER_ACCOUNT, registerListFile: path.join(REPO_ROOT, reg.REGISTER_LIST_FILE),
+          apply: true, confirm: reg.REGISTER_CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint,
+          log: (line) => {
+            // Inside the apply's transaction, once its plan is read: a copy made as
+            // pilot-rescope-library-baseline.mjs makes one (class read from the original, no
+            // lock taken), held open past the apply's final check by the sleep (as #2301's test).
+            if (pending.copy || !line.startsWith('plan_fingerprint:')) return;
+            pending.copy = copier.query(
+              `insert into pilot.shadow_library_sources (source_id, organization_id, title, source_type, authority_tier, metadata, rights_status)
+               select 'source_held_spm_racing', original.organization_id, original.title, original.source_type, original.authority_tier,
+                      jsonb_build_object('copied_from_source_id', original.source_id), original.rights_status
+                 from pilot.shadow_library_sources original, (select pg_sleep(1.5)) as hold
+                where original.source_id = 'source_held_spm'`,
+            );
+          },
+        });
+        expect(applied).toMatchObject({ written: 83, rightsSet: 2 });
+        await pending.copy;
+        expect(await rightsOf('source_held_spm')).toBe('open_licence');
+        // The copy's statement waited for the apply's commit before taking its snapshot.
+        expect(await rightsOf('source_held_spm_racing')).toBe('open_licence');
+      } finally {
+        await pending.copy?.catch(() => undefined);
+        await copier.end();
+        await rawQuery(`delete from pilot.shadow_library_sources where source_id = 'source_held_spm_racing'`);
+      }
+    }, 60_000);
   });
 });
