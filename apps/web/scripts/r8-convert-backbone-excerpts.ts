@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { readCsv } from '../src/server/pilot/contentImport/csv';
-import { registrationSourceId, loadRegistrations, REGISTER_LIST_FILE, SEED_EQUIVALENTS } from '../src/server/pilot/libraryR8Registration';
+import { registrationReference, registrationSourceId, loadRegistrations, REGISTER_LIST_FILE, SEED_EQUIVALENTS } from '../src/server/pilot/libraryR8Registration';
 import { FEDERAL_WORKS_FILE, loadRuledRightsList, RIGHTS_LIST_FILE } from '../src/server/pilot/libraryRightsApply';
 import {
   canonicalContentSha256,
@@ -44,6 +44,13 @@ import { isExcerptBudgeted, MAX_EXCERPT_CHARACTERS_PER_NON_OWNED_SOURCE, MAX_EXC
 // catalog source). An exact
 // duplicate on one source is written once.
 //
+// WHICH ID THE FILE NAMES (R8-5): a seed source by its seed id, the same on every
+// target. A registered source with a DOI or PMID by that publication
+// (registrationReference): production's shelf already held two of them under
+// ids the screen minted, and one container serves both targets, so the loader
+// resolves the publication to the target's own source. The three registered
+// sources with neither go by their fixed id. Every file is named <fixed id>.json.
+//
 // LOCATOR (App Overwatch, #2285, Q-R8-6): a catalog passage takes its entry's
 // `location`, and one whose `location` is blank is held out and listed by
 // passage id and hash; a record passage takes RECORD_LOCATOR.
@@ -78,7 +85,8 @@ function parseJson(bytes: Buffer, label: string): unknown {
   }
 }
 
-export interface LibrarySource { sourceId: string; title: string; doi: string; pmid: string; rights: string }
+/** `reference`: the publication the file names the source by (R8-5), or null to name `sourceId`. */
+export interface LibrarySource { sourceId: string; title: string; doi: string; pmid: string; rights: string; reference: string | null }
 
 export interface ConvertInput {
   backboneDir: string;
@@ -194,7 +202,7 @@ export function convertBackboneExcerpts(input: ConvertInput): ConvertResult {
     const suffix = ' (Backbone excerpts)';
     const content: ExcerptFileContent = {
       format: EXCERPT_FILE_FORMAT,
-      source_id: source.sourceId,
+      source_id: source.reference ?? source.sourceId,
       document_name: `${source.title.slice(0, MAX_DOCUMENT_NAME_LENGTH - suffix.length).trim()}${suffix}`,
       // A title that already ends a sentence takes no second full stop.
       citation: (ids ? `${source.title}${/[.?!]$/.test(source.title) ? '' : '.'} ${ids}` : source.title).slice(0, MAX_CITATION_LENGTH).trim(),
@@ -216,10 +224,11 @@ export function loadLibrarySources(repoRoot = REPO_ROOT): ConvertInput['sources'
   const at = (name: string) => table1.header.indexOf(name);
   const bySeedId = new Map(table1.records.map(({ cells }) => [cells[at('seed_source_id')], {
     sourceId: cells[at('seed_source_id')], title: cells[at('title_seed')].trim(), doi: cells[at('doi')], pmid: cells[at('pmid')],
-    rights: rights.get(cells[at('seed_source_id')]) as string,
+    rights: rights.get(cells[at('seed_source_id')]) as string, reference: null,
   }]));
   const byRegistrationKey = new Map(loadRegistrations(path.join(repoRoot, REGISTER_LIST_FILE)).map((entry) => [entry.sourceKey, {
     sourceId: entry.sourceId, title: entry.title, doi: entry.metadata.doi ?? '', pmid: entry.metadata.pmid ?? '', rights: entry.rightsStatus,
+    reference: registrationReference(entry),
   }]));
   for (const [key, entry] of byRegistrationKey) {
     if (entry.sourceId !== registrationSourceId(key)) throw new ConvertError(`${key}: registration id is not the fixed id`);
@@ -277,7 +286,8 @@ export function describeResult(result: ConvertResult): string[] {
   ];
   for (const held of result.heldOut) lines.push(`- held out ${held.passageId} ${held.hash}: ${held.reason}`);
   for (const file of result.files) {
-    lines.push(`- ${file.name}: ${file.content.excerpts.length} excerpt(s), ${file.characters} chars, ${file.rights}, content_sha256 ${canonicalContentSha256(file.content).slice(0, 16)}`);
+    const by = `${file.content.source_id}.json` === file.name ? '' : `, source ${file.content.source_id}`;
+    lines.push(`- ${file.name}: ${file.content.excerpts.length} excerpt(s), ${file.characters} chars, ${file.rights}, content_sha256 ${canonicalContentSha256(file.content).slice(0, 16)}${by}`);
   }
   return lines;
 }

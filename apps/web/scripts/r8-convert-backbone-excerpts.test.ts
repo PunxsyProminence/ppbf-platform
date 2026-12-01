@@ -267,7 +267,7 @@ describe('the converter on backbone-mini', () => {
       const crosswalk = path.join(tmp, 'crosswalk.csv');
       fs.writeFileSync(crosswalk, lines.join('\n'));
       const withRuleBook = sources();
-      withRuleBook.bySeedId.set('src_7bf263ff361fe0e5', { sourceId: 'src_7bf263ff361fe0e5', title: 'Fixture rule book', doi: '', pmid: '', rights: 'unknown' });
+      withRuleBook.bySeedId.set('src_7bf263ff361fe0e5', { sourceId: 'src_7bf263ff361fe0e5', title: 'Fixture rule book', doi: '', pmid: '', rights: 'unknown', reference: null });
       const result = convert({ crosswalkFile: crosswalk, pins: { ...PINS, crosswalk: sha16(crosswalk) }, sources: withRuleBook });
       expect(result.files.map((file) => file.name)).toContain('src_7bf263ff361fe0e5.json');
       expect(result.files.map((file) => file.name)).not.toContain('src_bbbbbbbbbbbbbbbb.json');

@@ -165,6 +165,7 @@ describe('planFingerprint', () => {
     status: 'new' as const,
     contentSha256: 'a'.repeat(64),
     sourceId: 'src_1',
+    sourceReference: null,
     sourceRights: 'unknown',
     documentId: null,
     excerptCount: 2,
@@ -186,6 +187,8 @@ describe('planFingerprint', () => {
       { ...plan, files: [{ ...file, contentSha256: 'b'.repeat(64) }] },
       { ...plan, files: [{ ...file, name: 'b.json' }] },
       { ...plan, files: [{ ...file, status: 'resume' as const }] },
+      // The source a publication resolved to on this target (R8-5).
+      { ...plan, files: [{ ...file, sourceId: 'source_other' }] },
     ]) {
       expect(planFingerprint(changed)).not.toBe(planFingerprint(plan));
     }
