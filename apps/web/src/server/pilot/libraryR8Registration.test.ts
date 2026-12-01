@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { publicationReference } from './licensedExcerptLoader';
 import { publicationIdentifiers } from './shadowPublicationKey';
 import {
   REGISTER_CONFIRM_PHRASE,
@@ -18,9 +19,12 @@ import {
   TIER_BASIS_DEFAULT,
   loadRegistrations,
   registrationPlanFingerprint,
+  registrationReference,
   registrationSourceId,
   runRegistration,
+  type RegistrationStatus,
 } from './libraryR8Registration';
+import type { RightsPlanRow } from './libraryRightsApply';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../..');
 const LIST = path.join(REPO_ROOT, REGISTER_LIST_FILE);
@@ -91,6 +95,25 @@ describe('loadRegistrations on R8P table 4', () => {
   });
 });
 
+describe('the publication an excerpt file names a registered source by (R8-5)', () => {
+  const rows = loadRegistrations(LIST);
+  const byKey = new Map(rows.map((row) => [row.sourceKey, row]));
+
+  test('its DOI, else its PMID; the three with neither go by their fixed id; the loader reads each as a publication', () => {
+    expect(rows.filter((row) => registrationReference(row) === null).map((row) => row.sourceKey).sort())
+      .toEqual(['EXT-PA-58-21', 'sid:BC-CI-2018', 'sid:BC-IB-2024']);
+    // The two production already held under the screen's ids (register dry run 46726187044).
+    expect(registrationReference(byKey.get('doi:10.1519/jsc.0000000000001075')!)).toBe('doi:10.1519/jsc.0000000000001075');
+    expect(registrationReference(byKey.get('doi:10.1007/s40279-021-01587-7')!)).toBe('doi:10.1007/s40279-021-01587-7');
+    expect(registrationReference(byKey.get('EXT-ACSM-2021')!)).toBe('doi:10.1249/jsr.0000000000000831');
+    expect(registrationReference(byKey.get('pmid:24570606')!)).toBe('pmid:24570606');
+    const named = rows.map(registrationReference).filter((reference): reference is string => reference !== null);
+    expect(named).toHaveLength(82);
+    expect(new Set(named).size).toBe(82);
+    for (const reference of named) expect(publicationReference(reference)).toBe(reference);
+  });
+});
+
 describe('the pin and the refusals', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ppbf-r8-register-'));
   afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -129,8 +152,12 @@ describe('the pin and the refusals', () => {
   test('the fingerprint changes with each field that decides a write', () => {
     const base = {
       target: 'host/db', organizationId: '__platform__', actorAccountId: 'acct', blocked: false,
-      rows: [{ sourceKey: 'k', sourceId: 'source_r8_0000000000000000', rightsStatus: 'unknown', sourceType: 'peer_reviewed', authorityTier: 3, status: 'new' as const, conflict: null as string | null, noIdentifier: false }],
+      rows: [{ sourceKey: 'k', sourceId: 'source_r8_0000000000000000', rightsStatus: 'unknown', sourceType: 'peer_reviewed', authorityTier: 3,
+        status: 'new' as RegistrationStatus, conflict: null as string | null, noIdentifier: false, heldAs: null as { sourceId: string; rights: string } | null }],
+      shelfRights: [] as RightsPlanRow[],
+      copiesElsewhere: 0,
     };
+    const raise: RightsPlanRow = { sourceId: 'source_held', copyOf: null, target: 'open_licence', basis: 'r8p', current: 'unknown', sourceStatus: 'active', status: 'set' };
     const fingerprint = registrationPlanFingerprint(base);
     for (const variant of [
       { ...base, target: 'x' }, { ...base, actorAccountId: 'y' },
@@ -142,6 +169,11 @@ describe('the pin and the refusals', () => {
       { ...base, rows: [{ ...base.rows[0], sourceId: 'source_r8_1111111111111111' }] },
       { ...base, rows: [{ ...base.rows[0], status: 'conflict' as const, conflict: 'held' }] },
       { ...base, rows: [{ ...base.rows[0], noIdentifier: true }] },
+      { ...base, rows: [{ ...base.rows[0], status: 'on_shelf' as const, heldAs: { sourceId: 'source_held', rights: 'unknown' } }] },
+      { ...base, rows: [{ ...base.rows[0], status: 'on_shelf' as const, heldAs: { sourceId: 'source_held', rights: 'open_licence' } }] },
+      { ...base, shelfRights: [raise] },
+      { ...base, shelfRights: [{ ...raise, copyOf: 'source_original' }] },
+      { ...base, copiesElsewhere: 1 },
       { ...base, organizationId: 'other' },
       { ...base, rows: [] },
     ]) expect(registrationPlanFingerprint(variant)).not.toBe(fingerprint);

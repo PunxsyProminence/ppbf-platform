@@ -10,7 +10,12 @@
  * against a local folder is the code a production run executes.
  *
  * ONE FILE = ONE DOCUMENT. Each `*.json` file names an existing source in the
- * target organization and carries a citation and its excerpts. The loader
+ * target organization and carries a citation and its excerpts. It names the
+ * source by id, or by publication (`doi:<DOI>` / `pmid:<PMID>`, lane R8, R8-5):
+ * one container serves staging and production, and a paper a shelf already
+ * held has another id there, so the plan resolves the publication to the one
+ * source in the organization that carries it, as the screen's duplicate check
+ * reads identifiers, and prints the id. The loader
  * registers one document per file through createShadowLibraryDocument and one
  * chunk per excerpt through createShadowLibraryChunk -- the same functions the
  * screen's routes call, so the database's rights rule (#1238) and the
@@ -48,6 +53,7 @@ import {
   MAX_EXCERPT_CHARACTERS_PER_NON_OWNED_SOURCE,
   MAX_EXCERPT_CHUNKS_PER_NON_OWNED_SOURCE,
 } from './shadowLibrary';
+import { PUBLICATION_IDENTIFIERS_SQL, publicationIdentifiers } from './shadowPublicationKey';
 
 export const EXCERPT_FILE_FORMAT = 'ppbf-licensed-excerpts/1';
 export const CONFIRM_PHRASE = 'LOAD EXCERPTS';
@@ -138,6 +144,9 @@ export function parseExcerptFile(name: string, raw: Buffer): ParsedExcerptFile |
   }
   if (record.format !== EXCERPT_FILE_FORMAT) problems.push(`format must be '${EXCERPT_FILE_FORMAT}'`);
   if (!nonBlank(record.source_id)) problems.push('source_id is required');
+  else if (/^(doi|pmid):/i.test(record.source_id.trim()) && !publicationReference(record.source_id.trim())) {
+    problems.push("source_id names a publication, which must be 'doi:' or 'pmid:' and the identifier as the shelf writes it (lower case, no trailing punctuation)");
+  }
   if (!nonBlank(record.document_name)) problems.push('document_name is required');
   else if (record.document_name.trim().length > MAX_DOCUMENT_NAME_LENGTH) {
     problems.push(`document_name is longer than ${MAX_DOCUMENT_NAME_LENGTH} characters`);
@@ -196,6 +205,19 @@ export function parseExcerptFile(name: string, raw: Buffer): ParsedExcerptFile |
   return { name, content, contentSha256: canonicalContentSha256(content) };
 }
 
+/**
+ * The publication a file names its source by, or null for a source id: `doi:` or
+ * `pmid:` and the identifier exactly as publicationIdentifiers writes it, so it
+ * is what PUBLICATION_IDENTIFIERS_SQL matches. No source id starts that way
+ * (seed ids are `src_`, the screen's and the registration's `source_`).
+ */
+export function publicationReference(sourceId: string): string | null {
+  const match = /^(doi|pmid):(.*)$/.exec(sourceId);
+  if (!match) return null;
+  const [identifier] = publicationIdentifiers({ source_id: '', url: null, metadata: { [match[1]]: match[2] } });
+  return identifier === sourceId ? sourceId : null;
+}
+
 export function isInvalid(file: ParsedExcerptFile | InvalidExcerptFile): file is InvalidExcerptFile {
   return 'problems' in file;
 }
@@ -242,7 +264,10 @@ export interface FilePlan {
   name: string;
   status: FilePlanStatus;
   contentSha256: string | null;
+  /** The source the file loads onto: its own source_id, or the source its publication resolved to. */
   sourceId: string | null;
+  /** The publication the file names its source by (R8-5), or null when it names an id. */
+  sourceReference: string | null;
   sourceRights: string | null;
   documentId: string | null;
   excerptCount: number;
@@ -313,6 +338,7 @@ export async function buildLoadPlan(input: {
         status: 'invalid',
         contentSha256: null,
         sourceId: null,
+        sourceReference: null,
         sourceRights: null,
         documentId: null,
         excerptCount: 0,
@@ -335,6 +361,7 @@ export async function buildLoadPlan(input: {
       status: 'new',
       contentSha256: file.contentSha256,
       sourceId: file.content.source_id,
+      sourceReference: publicationReference(file.content.source_id),
       sourceRights: null,
       documentId: null,
       excerptCount: excerpts.length,
@@ -353,17 +380,35 @@ export async function buildLoadPlan(input: {
     }
     seenHashes.set(file.contentSha256, file.name);
 
-    const [source] = await query<{ source_id: string; rights_status: string }>(
-      `select source_id, rights_status
-         from pilot.shadow_library_sources
-        where source_id = $1 and organization_id = $2`,
-      [file.content.source_id, input.organizationId],
-    );
-    if (!source) {
+    const reference = plan.sourceReference;
+    const sources = reference
+      ? await query<{ source_id: string; rights_status: string; status: string }>(
+        `select s.source_id, s.rights_status, s.status
+           from pilot.shadow_library_sources s
+          where s.organization_id = $1 and ${PUBLICATION_IDENTIFIERS_SQL('s')} && array[$2::text]
+          order by s.source_id`,
+        [input.organizationId, reference],
+      )
+      : await query<{ source_id: string; rights_status: string; status: string }>(
+        `select source_id, rights_status, status
+           from pilot.shadow_library_sources
+          where source_id = $1 and organization_id = $2`,
+        [file.content.source_id, input.organizationId],
+      );
+    // By publication, as the registration's on-shelf check (R8-5): exactly one
+    // source, and an active one. By id, any status, as before.
+    const problem = !reference
+      ? sources.length === 0 && `source_id '${file.content.source_id}' does not exist in organization '${input.organizationId}'`
+      : sources.length === 0 ? `no source in organization '${input.organizationId}' holds ${reference}`
+        : sources.length > 1 ? `more than one source in organization '${input.organizationId}' holds ${reference} (${sources.map((row) => row.source_id).join(', ')}); name the source by its id`
+          : sources[0].status !== 'active' && `the source in organization '${input.organizationId}' that holds ${reference} (${sources[0].source_id}) is ${sources[0].status}`;
+    if (problem) {
       plan.status = 'invalid';
-      plan.problems.push(`source_id '${file.content.source_id}' does not exist in organization '${input.organizationId}'`);
+      plan.problems.push(problem);
       continue;
     }
+    const [source] = sources;
+    plan.sourceId = source.source_id;
     plan.sourceRights = source.rights_status;
 
     const [document] = await query<ExistingDocument>(
@@ -401,7 +446,7 @@ export async function buildLoadPlan(input: {
     }
 
     plan.documentId = document.document_id;
-    if (document.source_id !== file.content.source_id) {
+    if (document.source_id !== plan.sourceId) {
       plan.status = 'conflict';
       plan.problems.push(`document ${document.document_id} has this content but sits under source ${document.source_id}`);
       continue;
@@ -435,6 +480,21 @@ export async function buildLoadPlan(input: {
     const storedOrdinals = new Set(stored.map((chunk) => chunk.ordinal));
     plan.createOrdinals = excerpts.map((excerpt) => excerpt.ordinal).filter((ordinal) => !storedOrdinals.has(ordinal));
     plan.status = plan.createOrdinals.length === 0 ? 'complete' : 'resume';
+  }
+
+  // Files naming different papers that resolve to one source (it carries a DOI one
+  // file names and a PMID another names) would put two papers under it (R8-5).
+  const referencesOf = new Map<string, Set<string>>();
+  for (const plan of files) {
+    if (plan.sourceReference && plan.sourceRights !== null && plan.sourceId) {
+      referencesOf.set(plan.sourceId, (referencesOf.get(plan.sourceId) ?? new Set()).add(plan.sourceReference));
+    }
+  }
+  for (const plan of files) {
+    const named = plan.sourceReference && plan.sourceRights !== null && plan.sourceId ? referencesOf.get(plan.sourceId) : undefined;
+    if (!named || named.size < 2) continue;
+    plan.status = 'invalid';
+    plan.problems.push(`source ${plan.sourceId} carries ${[...named].sort().join(' and ')}, which different files name; name the source by its id`);
   }
 
   // EXCERPT BUDGET (CL-C2). createShadowLibraryChunk refuses the excerpt that
@@ -502,7 +562,10 @@ export function describePlan(plan: LoadPlan): string[] {
   for (const file of plan.files) {
     lines.push(`- ${file.name}: ${file.status}`);
     if (file.contentSha256) lines.push(`    content_sha256: ${file.contentSha256}`);
-    if (file.sourceId) lines.push(`    source_id: ${file.sourceId} (rights ${file.sourceRights ?? 'n/a'})`);
+    if (file.sourceId) {
+      const by = file.sourceReference && file.sourceRights ? `, by ${file.sourceReference}` : '';
+      lines.push(`    source_id: ${file.sourceId} (rights ${file.sourceRights ?? 'n/a'}${by})`);
+    }
     if (file.documentId) lines.push(`    document_id: ${file.documentId}`);
     if (file.citation) lines.push(`    citation: ${JSON.stringify(file.citation)}`);
     for (const excerpt of file.excerpts) {
@@ -603,7 +666,8 @@ export async function runExcerptLoad(options: LoadOptions): Promise<LoadResult> 
         organizationId,
         actorAccountId: actor.accountId,
         actorRole: actor.role,
-        sourceId: file.content.source_id,
+        // The source the plan resolved and the fingerprint names (R8-5).
+        sourceId: filePlan.sourceId as string,
         documentName: file.content.document_name,
         contentSha256: file.contentSha256,
         metadata: {

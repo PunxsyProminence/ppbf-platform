@@ -209,8 +209,8 @@ describe('R8 source registration (real database)', () => {
     expect(error).toBeNull();
     expect(result!.plan.blocked).toBe(false);
     expect(reg.countRegistrationPlan(result!.plan)).toEqual({
-      listed: 85, new_open_licence: 27, new_licensed_excerpt_only: 9, new_unknown: 49, complete: 0, conflict: 0,
-      no_identifier_checked_by_a_person: 3,
+      listed: 85, new_open_licence: 27, new_licensed_excerpt_only: 9, new_unknown: 49, complete: 0, on_the_shelf: 0, shelf_rights_set: 0,
+      conflict: 0, no_identifier_checked_by_a_person: 3, copies_elsewhere_counted_only: 0,
     });
     expect(log).toContain('(no identifier: checked by a person)');
     expect(log).toContain('"event":"library_register.dry-run"');
@@ -233,16 +233,16 @@ describe('R8 source registration (real database)', () => {
     }
   });
 
-  test('a shelf source holding the paper\'s DOI only in its URL, or a source holding a fixed id with other fields, is a conflict', async () => {
-    const paper = list.find((candidate) => candidate.url !== null) as Registration;
+  test('a shelf source holding the paper\'s DOI only in its URL is that paper on the shelf (R8-5); a source holding a fixed id with other fields is a conflict', async () => {
+    const paper = list.find((candidate) => candidate.url !== null && candidate.metadata.doi) as Registration;
     await insertSource('src_held_url', PLATFORM, { url: paper.url as string });
     const other = entry('EXT-PA-58-21');
     await insertSource(other.sourceId, PLATFORM);
     try {
       const dry = await run();
-      expect(byKey(dry.result!.plan, paper.sourceKey)).toMatchObject({ status: 'conflict', conflict: expect.stringContaining('src_held_url') });
+      expect(byKey(dry.result!.plan, paper.sourceKey)).toMatchObject({ status: 'on_shelf', conflict: null, heldAs: { sourceId: 'src_held_url', rights: 'unknown' } });
       expect(byKey(dry.result!.plan, other.sourceKey)).toMatchObject({ status: 'conflict', conflict: expect.stringMatching(/^this id is held with other title, source_type, authority_tier, .*metadata\.registered_by/) });
-      expect(reg.countRegistrationPlan(dry.result!.plan).conflict).toBe(2);
+      expect(reg.countRegistrationPlan(dry.result!.plan)).toMatchObject({ conflict: 1, on_the_shelf: 1 });
     } finally {
       await rawQuery('delete from pilot.shadow_library_sources where source_id = any($1)', [['src_held_url', other.sourceId]]);
     }
@@ -368,5 +368,169 @@ describe('R8 source registration (real database)', () => {
     expect(refused.error?.message).toMatch(/^PLAN_BLOCKED/);
     const [still] = await rawQuery<{ status: string }>('select status from pilot.shadow_library_sources where source_id = $1', [archived.sourceId]);
     expect(still.status).toBe('archived');
+  });
+  // R8-5: production's shelf already held two of these papers under ids the
+  // screen minted, and its register dry run (46726187044) blocked on them. A paper
+  // the shelf holds by its DOI (or PMID, for a PMID-only paper) is on the shelf:
+  // nothing is registered for it, it does not block, and the plan names the id it
+  // is held as. Its rights stay as they are unless they are unknown and its R8
+  // class is higher; then it, and any copy of it on the platform shelf, takes the
+  // class, as the rights apply would (Q-R8-2 A; a gym's copy is counted only).
+  describe('papers the shelf already holds (R8-5)', () => {
+    const JSC = 'doi:10.1519/jsc.0000000000001075'; // R8 class unknown
+    const SPM = 'doi:10.1007/s40279-021-01587-7'; // R8 class open_licence (CC BY on the version of record)
+    const rightsOf = async (sourceId: string) =>
+      (await rawQuery<{ rights_status: string }>('select rights_status from pilot.shadow_library_sources where source_id = $1', [sourceId]))[0].rights_status;
+    const rightsEvents = () => rawQuery<{ entity_id: string; payload: Record<string, unknown> }>(
+      `select entity_id, payload from pilot.shadow_events where event_name = 'SHADOW_LIBRARY_SOURCE_RIGHTS_SET' order by entity_id`);
+
+    beforeAll(async () => {
+      // A shelf without the 85, as production's was.
+      await rawQuery(`delete from pilot.shadow_library_sources where source_id like 'source\\_r8\\_%'`);
+      await rawQuery(`delete from pilot.shadow_events where entity_id like 'source\\_r8\\_%'`);
+      await insertSource('source_held_jsc', PLATFORM, { metadata: { doi: '10.1519/jsc.0000000000001075', pmid: '26110348' } });
+      await insertSource('source_held_spm', PLATFORM, { url: 'https://doi.org/10.1007/s40279-021-01587-7' });
+      await insertSource('source_held_spm_copy', PLATFORM, { metadata: { copied_from_source_id: 'source_held_spm' } });
+      await insertSource('source_held_spm_gym_copy', GYM_ID, { metadata: { copied_from_source_id: 'source_held_spm' } });
+    });
+
+    test('they plan as on the shelf, not a conflict, naming the held id; the unknown one with a higher R8 class takes it; an apply registers the other 83', async () => {
+      const dry = await run();
+      expect(dry.error).toBeNull();
+      const plan = dry.result!.plan;
+      expect(plan.blocked).toBe(false);
+      expect(byKey(plan, JSC)).toMatchObject({ status: 'on_shelf', conflict: null, heldAs: { sourceId: 'source_held_jsc', rights: 'unknown' } });
+      expect(byKey(plan, SPM)).toMatchObject({ status: 'on_shelf', conflict: null, heldAs: { sourceId: 'source_held_spm', rights: 'unknown' } });
+      expect(reg.countRegistrationPlan(plan)).toEqual({
+        listed: 85, new_open_licence: 26, new_licensed_excerpt_only: 9, new_unknown: 48, complete: 0, on_the_shelf: 2, shelf_rights_set: 2,
+        conflict: 0, no_identifier_checked_by_a_person: 3, copies_elsewhere_counted_only: 1,
+      });
+      expect(plan.shelfRights.map((row) => [row.sourceId, row.copyOf, row.current, row.target, row.status])).toEqual([
+        ['source_held_spm', null, 'unknown', 'open_licence', 'set'],
+        ['source_held_spm_copy', 'source_held_spm', 'unknown', 'open_licence', 'set'],
+      ]);
+      expect(dry.log).toContain(`- ${entry(JSC).sourceId} "${JSC}": on the shelf as source_held_jsc (nothing registered; rights unknown, R8 class unknown)`);
+      expect(dry.log).toContain(`- ${entry(SPM).sourceId} "${SPM}": on the shelf as source_held_spm (nothing registered; rights unknown, R8 class open_licence: set by this run)`);
+
+      const applied = await run({ apply: true, confirm: reg.REGISTER_CONFIRM_PHRASE, expectedFingerprint: plan.fingerprint });
+      expect(applied.error).toBeNull();
+      expect(applied.result!.written).toBe(83);
+      expect(applied.result!.rightsSet).toBe(2);
+      expect(await registeredCount()).toBe(83);
+      const created = (await createdEvents()).map((event) => event.entity_id);
+      expect(created).toHaveLength(83);
+      expect(created).not.toContain(entry(JSC).sourceId);
+      expect(created).not.toContain(entry(SPM).sourceId);
+      expect([await rightsOf('source_held_jsc'), await rightsOf('source_held_spm'), await rightsOf('source_held_spm_copy'), await rightsOf('source_held_spm_gym_copy')])
+        .toEqual(['unknown', 'open_licence', 'open_licence', 'unknown']);
+      expect(await rightsEvents()).toEqual([
+        { entity_id: 'source_held_spm', payload: expect.objectContaining({ rights_status_before: 'unknown', rights_status: 'open_licence', via: 'library_r8_registration', basis: 'r8p' }) },
+        { entity_id: 'source_held_spm_copy', payload: expect.objectContaining({ rights_status_before: 'unknown', rights_status: 'open_licence', via: 'library_r8_registration' }) },
+      ]);
+
+      const rerun = await run();
+      expect(rerun.result!.plan.blocked).toBe(false);
+      expect(reg.countRegistrationPlan(rerun.result!.plan)).toMatchObject({ complete: 83, on_the_shelf: 2, shelf_rights_set: 0, conflict: 0, new_unknown: 0 });
+      expect(rerun.result!.plan.shelfRights.map((row) => row.status)).toEqual(['complete', 'complete']);
+      const again = await run({ apply: true, confirm: reg.REGISTER_CONFIRM_PHRASE, expectedFingerprint: rerun.result!.plan.fingerprint });
+      expect(again.result).toMatchObject({ written: 0, rightsSet: 0 });
+      expect(await rightsEvents()).toHaveLength(2);
+    });
+
+    test('rights a person set to another value are kept, and do not block', async () => {
+      await rawQuery(`update pilot.shadow_library_sources set rights_status = 'licensed_excerpt_only' where source_id = 'source_held_spm'`);
+      try {
+        const dry = await run();
+        expect(dry.result!.plan.blocked).toBe(false);
+        expect(byKey(dry.result!.plan, SPM)).toMatchObject({ status: 'on_shelf', heldAs: { sourceId: 'source_held_spm', rights: 'licensed_excerpt_only' } });
+        expect(dry.result!.plan.shelfRights).toEqual([]);
+        expect(dry.log).toContain('rights licensed_excerpt_only, R8 class open_licence: kept)');
+      } finally {
+        await rawQuery(`update pilot.shadow_library_sources set rights_status = 'open_licence' where source_id = 'source_held_spm'`);
+      }
+    });
+
+    test('a held paper with another PMID, held twice, archived, or held without the DOI the excerpt files name it by, is a conflict that blocks', async () => {
+      const expectConflict = async (pattern: RegExp) => {
+        const dry = await run();
+        expect(byKey(dry.result!.plan, JSC)).toMatchObject({ status: 'conflict', conflict: expect.stringMatching(pattern) });
+        expect(dry.result!.plan.blocked).toBe(true);
+        const refused = await run({ apply: true, confirm: reg.REGISTER_CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint });
+        expect(refused.error?.message).toMatch(/^PLAN_BLOCKED/);
+      };
+      await rawQuery(`update pilot.shadow_library_sources set metadata = metadata || '{"pmid": "1"}'::jsonb where source_id = 'source_held_jsc'`);
+      await expectConflict(/^the shelf holds this publication as source_held_jsc, with another PMID$/);
+      await rawQuery(`update pilot.shadow_library_sources set metadata = metadata - 'doi' where source_id = 'source_held_jsc'`);
+      await rawQuery(`update pilot.shadow_library_sources set metadata = metadata || '{"pmid": "26110348"}'::jsonb where source_id = 'source_held_jsc'`);
+      await expectConflict(/^the shelf holds this publication as source_held_jsc, but not by its DOI$/);
+      await rawQuery(`update pilot.shadow_library_sources set metadata = metadata || '{"doi": "10.1519/jsc.0000000000001075"}'::jsonb where source_id = 'source_held_jsc'`);
+      await insertSource('source_held_jsc_twice', PLATFORM, { metadata: { pmid: '26110348' } });
+      await expectConflict(/^the shelf holds this publication as source_held_jsc and source_held_jsc_twice$/);
+      await rawQuery(`delete from pilot.shadow_library_sources where source_id = 'source_held_jsc_twice'`);
+      await rawQuery(`update pilot.shadow_library_sources set status = 'archived' where source_id = 'source_held_jsc'`);
+      await expectConflict(/^the shelf holds this publication as source_held_jsc, which is archived$/);
+      await rawQuery(`update pilot.shadow_library_sources set status = 'active' where source_id = 'source_held_jsc'`);
+      expect(byKey((await run()).result!.plan, JSC)).toMatchObject({ status: 'on_shelf' });
+    });
+
+    test('a PMID-only paper held by its PMID is on the shelf; one source that a DOI-only and a PMID-only paper both find is a conflict for both', async () => {
+      const DOI_ONLY = 'doi:10.1037/spy0000202';
+      const PMID_ONLY = 'pmid:24570606';
+      expect([entry(DOI_ONLY).metadata.pmid, entry(PMID_ONLY).metadata.doi]).toEqual([undefined, undefined]);
+      // A shelf without the 85 (the apply above registered them).
+      await rawQuery(`delete from pilot.shadow_library_sources where source_id like 'source\\_r8\\_%'`);
+      await insertSource('source_held_pmid_paper', PLATFORM, { metadata: { pmid: '24149909' } });
+      await insertSource('source_held_merged', PLATFORM, { metadata: { doi: '10.1037/spy0000202', pmid: '24570606' } });
+      try {
+        const dry = await run();
+        expect(byKey(dry.result!.plan, 'pmid:24149909')).toMatchObject({ status: 'on_shelf', heldAs: { sourceId: 'source_held_pmid_paper', rights: 'unknown' } });
+        expect(byKey(dry.result!.plan, DOI_ONLY)).toMatchObject({ status: 'conflict', heldAs: null,
+          conflict: `the shelf holds this publication as source_held_merged, which also carries ${PMID_ONLY}` });
+        expect(byKey(dry.result!.plan, PMID_ONLY)).toMatchObject({ status: 'conflict', heldAs: null,
+          conflict: `the shelf holds this publication as source_held_merged, which also carries ${DOI_ONLY}` });
+        expect(dry.result!.plan.blocked).toBe(true);
+      } finally {
+        await rawQuery('delete from pilot.shadow_library_sources where source_id = any($1)', [['source_held_pmid_paper', 'source_held_merged']]);
+      }
+    });
+
+    test('a platform copy whose statement starts during the apply and commits after its final check takes the class written (the table lock)', async () => {
+      // Back to production's shelf: none of the 85, the held paper and its copy unknown.
+      await rawQuery(`delete from pilot.shadow_library_sources where source_id like 'source\\_r8\\_%'`);
+      await rawQuery(`update pilot.shadow_library_sources set rights_status = 'unknown' where source_id = any($1)`, [['source_held_spm', 'source_held_spm_copy']]);
+      const dry = await run();
+      expect(reg.countRegistrationPlan(dry.result!.plan)).toMatchObject({ new_unknown: 48, on_the_shelf: 2, shelf_rights_set: 2, conflict: 0 });
+      const copier = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+      await copier.connect();
+      const pending: { copy?: Promise<unknown> } = {};
+      try {
+        const applied = await reg.runRegistration({
+          target: TARGET, organizationId: PLATFORM, actorAccountId: OWNER_ACCOUNT, registerListFile: path.join(REPO_ROOT, reg.REGISTER_LIST_FILE),
+          apply: true, confirm: reg.REGISTER_CONFIRM_PHRASE, expectedFingerprint: dry.result!.plan.fingerprint,
+          log: (line) => {
+            // Inside the apply's transaction, once its plan is read: a copy made as
+            // pilot-rescope-library-baseline.mjs makes one (class read from the original, no
+            // lock taken), held open past the apply's final check by the sleep (as #2301's test).
+            if (pending.copy || !line.startsWith('plan_fingerprint:')) return;
+            pending.copy = copier.query(
+              `insert into pilot.shadow_library_sources (source_id, organization_id, title, source_type, authority_tier, metadata, rights_status)
+               select 'source_held_spm_racing', original.organization_id, original.title, original.source_type, original.authority_tier,
+                      jsonb_build_object('copied_from_source_id', original.source_id), original.rights_status
+                 from pilot.shadow_library_sources original, (select pg_sleep(1.5)) as hold
+                where original.source_id = 'source_held_spm'`,
+            );
+          },
+        });
+        expect(applied).toMatchObject({ written: 83, rightsSet: 2 });
+        await pending.copy;
+        expect(await rightsOf('source_held_spm')).toBe('open_licence');
+        // The copy's statement waited for the apply's commit before taking its snapshot.
+        expect(await rightsOf('source_held_spm_racing')).toBe('open_licence');
+      } finally {
+        await pending.copy?.catch(() => undefined);
+        await copier.end();
+        await rawQuery(`delete from pilot.shadow_library_sources where source_id = 'source_held_spm_racing'`);
+      }
+    }, 60_000);
   });
 });

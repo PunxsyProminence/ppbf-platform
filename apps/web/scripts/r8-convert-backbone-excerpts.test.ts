@@ -83,14 +83,15 @@ function inTmp(prefix: string, body: (dir: string) => void) {
 }
 
 const ACSM_ID = registrationSourceId('EXT-ACSM-2021');
+const ACSM_DOI = 'doi:10.1249/jsr.0000000000000831';
 function sources(rights = 'unknown') {
-  const make = (sourceId: string, title: string, doi = '', pmid = ''): LibrarySource => ({ sourceId, title, doi, pmid, rights });
+  const make = (sourceId: string, title: string, doi = '', pmid = '', reference: string | null = null): LibrarySource => ({ sourceId, title, doi, pmid, rights, reference });
   return {
     bySeedId: new Map([
       ['src_aaaaaaaaaaaaaaaa', make('src_aaaaaaaaaaaaaaaa', 'Fixture source A', '10.0000/fix.a')],
       ['src_bbbbbbbbbbbbbbbb', make('src_bbbbbbbbbbbbbbbb', 'Fixture source B', '', '12345')],
     ]),
-    byRegistrationKey: new Map([['EXT-ACSM-2021', make(ACSM_ID, 'Fixture ACSM', '10.1249/jsr.0000000000000831', '33790193')]]),
+    byRegistrationKey: new Map([['EXT-ACSM-2021', make(ACSM_ID, 'Fixture ACSM', '10.1249/jsr.0000000000000831', '33790193', ACSM_DOI)]]),
   };
 }
 const convert = (overrides: Partial<Parameters<typeof convertBackboneExcerpts>[0]> = {}) => convertBackboneExcerpts({
@@ -108,7 +109,11 @@ describe('the converter on backbone-mini', () => {
       ['src_bbbbbbbbbbbbbbbb.json', [RECORD_LOCATOR]],
       [`${ACSM_ID}.json`, [RECORD_LOCATOR]],
     ].sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
-    const acsm = result.files.find((file) => file.content.source_id === ACSM_ID)!;
+    // A registered source names its publication, not its fixed id: on a shelf that
+    // already held the paper, the id is another one (R8-5). The file keeps the fixed id's name.
+    const acsm = result.files.find((file) => file.name === `${ACSM_ID}.json`)!;
+    expect(acsm.content.source_id).toBe(ACSM_DOI);
+    expect(result.files.find((file) => file.name === 'src_aaaaaaaaaaaaaaaa.json')!.content.source_id).toBe('src_aaaaaaaaaaaaaaaa');
     expect(acsm.content.excerpts[0].text).toBe('R8-FIXTURE-RECORD-TEXT-TWO naïve café — “quoted”');
     expect(acsm.content.citation).toBe('Fixture ACSM. DOI 10.1249/jsr.0000000000000831; PMID 33790193');
     expect(acsm.content.document_name).toBe('Fixture ACSM (Backbone excerpts)');
@@ -123,6 +128,8 @@ describe('the converter on backbone-mini', () => {
     const printed = describeResult(result).join('\n');
     expect(printed).toContain('files: 3');
     expect(printed).toContain('excerpts: 3 (open_licence 0, licensed_excerpt_only 0, unknown 3)');
+    expect(printed).toMatch(new RegExp(`- ${ACSM_ID}\\.json: 1 excerpt\\(s\\), \\d+ chars, unknown, content_sha256 [0-9a-f]{16}, source ${ACSM_DOI}\n`));
+    expect(printed).toMatch(/- src_aaaaaaaaaaaaaaaa\.json: 1 excerpt\(s\), \d+ chars, unknown, content_sha256 [0-9a-f]{16}\n/);
     for (const text of FIXTURE_TEXTS) expect(printed).not.toContain(text);
   });
 
@@ -260,7 +267,7 @@ describe('the converter on backbone-mini', () => {
       const crosswalk = path.join(tmp, 'crosswalk.csv');
       fs.writeFileSync(crosswalk, lines.join('\n'));
       const withRuleBook = sources();
-      withRuleBook.bySeedId.set('src_7bf263ff361fe0e5', { sourceId: 'src_7bf263ff361fe0e5', title: 'Fixture rule book', doi: '', pmid: '', rights: 'unknown' });
+      withRuleBook.bySeedId.set('src_7bf263ff361fe0e5', { sourceId: 'src_7bf263ff361fe0e5', title: 'Fixture rule book', doi: '', pmid: '', rights: 'unknown', reference: null });
       const result = convert({ crosswalkFile: crosswalk, pins: { ...PINS, crosswalk: sha16(crosswalk) }, sources: withRuleBook });
       expect(result.files.map((file) => file.name)).toContain('src_7bf263ff361fe0e5.json');
       expect(result.files.map((file) => file.name)).not.toContain('src_bbbbbbbbbbbbbbbb.json');
@@ -282,7 +289,12 @@ describe('the Library sources from the pinned R8P tables', () => {
     expect(byRegistrationKey.size).toBe(85);
     expect(byRegistrationKey.has('EXT-USAB-RB2026')).toBe(false);
     expect(bySeedId.get('src_7bf263ff361fe0e5')).toMatchObject({ rights: 'unknown' });
-    expect(byRegistrationKey.get('EXT-ACSM-2021')).toMatchObject({ sourceId: ACSM_ID, rights: 'unknown', doi: '10.1249/jsr.0000000000000831' });
+    expect(byRegistrationKey.get('EXT-ACSM-2021')).toMatchObject({ sourceId: ACSM_ID, rights: 'unknown', doi: '10.1249/jsr.0000000000000831', reference: ACSM_DOI });
+    // R8-5: the 82 registrations with a DOI or PMID go by their publication; the three without, and every seed source, by id.
+    expect([...byRegistrationKey.values()].filter((source) => source.reference !== null)).toHaveLength(82);
+    expect(byRegistrationKey.get('EXT-PA-58-21')?.reference).toBeNull();
+    expect(byRegistrationKey.get('doi:10.1007/s40279-021-01587-7')).toMatchObject({ rights: 'open_licence', reference: 'doi:10.1007/s40279-021-01587-7' });
+    expect([...bySeedId.values()].every((source) => source.reference === null)).toBe(true);
     expect(bySeedId.get('src_5c6fe7cddf1e00f7')?.rights).toBe('open_licence');
     expect(bySeedId.get('src_43614d5c172b8c97')?.rights).toBe('open_licence');
   });

@@ -11,6 +11,7 @@ import {
   isInvalid,
   parseExcerptFile,
   planFingerprint,
+  publicationReference,
   readExcerptFolder,
   runExcerptLoad,
 } from './licensedExcerptLoader';
@@ -103,6 +104,37 @@ describe('parseExcerptFile', () => {
   });
 });
 
+describe('a source named by its publication (R8-5)', () => {
+  test('a DOI or PMID in the form the shelf\'s duplicate check writes it is accepted', () => {
+    for (const sourceId of ['doi:10.1519/jsc.0000000000001075', 'pmid:26110348']) {
+      expect(problemsOf({ ...VALID, source_id: sourceId })).toEqual([]);
+      expect(publicationReference(sourceId)).toBe(sourceId);
+    }
+  });
+
+  test.each([
+    'DOI:10.1519/jsc.0000000000001075',
+    'doi:10.1519/JSC.0000000000001075',
+    'doi:10.1519/jsc.0000000000001075.',
+    'doi:10.1519/jsc.1 x',
+    'doi:not-a-doi',
+    'Pmid:26110348',
+    'pmid:2611a',
+    'pmid:',
+  ])('anything else that starts like one is refused: %s', (sourceId) => {
+    expect(problemsOf({ ...VALID, source_id: sourceId })).toEqual([
+      "source_id names a publication, which must be 'doi:' or 'pmid:' and the identifier as the shelf writes it (lower case, no trailing punctuation)",
+    ]);
+    expect(publicationReference(sourceId)).toBeNull();
+  });
+
+  test('a source id is not a publication', () => {
+    for (const sourceId of ['src_1', 'source_r8_ccab48144d158739', 'source_a2046c23-1e58-4e4e-b93c-516a456cf5d3']) {
+      expect(publicationReference(sourceId)).toBeNull();
+    }
+  });
+});
+
 describe('canonicalContentSha256', () => {
   const base = parse(VALID);
   if (isInvalid(base)) throw new Error('fixture invalid');
@@ -133,6 +165,7 @@ describe('planFingerprint', () => {
     status: 'new' as const,
     contentSha256: 'a'.repeat(64),
     sourceId: 'src_1',
+    sourceReference: null,
     sourceRights: 'unknown',
     documentId: null,
     excerptCount: 2,
@@ -154,6 +187,8 @@ describe('planFingerprint', () => {
       { ...plan, files: [{ ...file, contentSha256: 'b'.repeat(64) }] },
       { ...plan, files: [{ ...file, name: 'b.json' }] },
       { ...plan, files: [{ ...file, status: 'resume' as const }] },
+      // The source a publication resolved to on this target (R8-5).
+      { ...plan, files: [{ ...file, sourceId: 'source_other' }] },
     ]) {
       expect(planFingerprint(changed)).not.toBe(planFingerprint(plan));
     }

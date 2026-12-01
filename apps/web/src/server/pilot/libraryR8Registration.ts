@@ -26,11 +26,23 @@
  * WHAT IT WRITES. New sources only, with the screen's columns, review states at
  * their defaults (pending review, as a screen registration) and the screen's
  * SHADOW_LIBRARY_SOURCE_CREATED event. A source whose id is already held with
- * other fields, or whose DOI, PMID or URL another source on the shelf already
- * carries (the screen's own duplicate check), is a CONFLICT and blocks. DOI and
- * PMID are both kept in metadata, so either one finds a duplicate (Codex
- * finding 3 on #2285). A source with no DOI or PMID cannot be checked by code:
- * the plan marks it "no identifier", and a person checks it by title.
+ * other fields is a CONFLICT and blocks. DOI and PMID are both kept in metadata,
+ * so either one finds the paper on the shelf (Codex finding 3 on #2285). A
+ * source with no DOI or PMID cannot be checked by code: the plan marks it "no
+ * identifier", and a person checks it by title.
+ *
+ * ALREADY ON THE SHELF (R8-5). Production's shelf held two of these papers under
+ * ids the screen minted (register dry run 46726187044). A source whose fixed id
+ * is not held, and whose DOI or PMID exactly one shelf source carries -- active,
+ * holding the identifier the excerpt files name the paper by
+ * (registrationReference) and no other DOI or PMID -- is ON_SHELF: nothing is
+ * registered, it does not block, and the plan names the held id. The held
+ * source's rights are left as they are unless they are `unknown` and the R8
+ * class is higher; then it, and its copies on the platform shelf, take the class
+ * through the rights apply's own plan (buildRightsPlan; Q-R8-2 A), with the
+ * screen's SHADOW_LIBRARY_SOURCE_RIGHTS_SET event. Any other match (two sources,
+ * another DOI or PMID, archived, not by that identifier, or one source that two
+ * listed papers both find) is a CONFLICT.
  *
  * WHICH SHELF: as libraryRightsApply.ts, the caller names it and the actor must
  * be the platform owner (resolvePlatformReviewer).
@@ -45,10 +57,9 @@ import type { PoolClient } from 'pg';
 
 import { readCsv } from './contentImport/csv';
 import { withTransaction } from './db';
-import { RightsApplyRefusal, resolvePlatformReviewer, withReadOnly } from './libraryRightsApply';
+import { buildRightsPlan, RightsApplyRefusal, resolvePlatformReviewer, withReadOnly, type RightsPlanRow, type RuledClass } from './libraryRightsApply';
 import { emitShadowEvent } from './shadowEvents';
-import { findShadowLibrarySourceByPublication } from './shadowLibrary';
-import { publicationIdentifiers } from './shadowPublicationKey';
+import { PUBLICATION_IDENTIFIERS_SQL, publicationIdentifiers } from './shadowPublicationKey';
 import { writeShadowTelemetryEvent } from './shadowTelemetry';
 
 export const REGISTER_LIST_FILE = 'docs/research/claude-science/2026-11-29-r8p-rights-list-and-crosswalk-4-sources-to-register.csv';
@@ -182,7 +193,17 @@ function identifiersOf(entry: Registration): string[] {
   return publicationIdentifiers({ source_id: entry.sourceId, url: entry.url, metadata: entry.metadata });
 }
 
-export type RegistrationStatus = 'new' | 'complete' | 'conflict';
+/**
+ * The publication the excerpt files name this source by (R8-5): its DOI, else its
+ * PMID, as publicationIdentifiers writes it; null for a source with neither, which
+ * the files name by its fixed id. The loader resolves it on each target.
+ */
+export function registrationReference(entry: Registration): string | null {
+  const identifiers = identifiersOf(entry);
+  return identifiers.find((id) => id.startsWith('doi:')) ?? identifiers.find((id) => id.startsWith('pmid:')) ?? null;
+}
+
+export type RegistrationStatus = 'new' | 'complete' | 'on_shelf' | 'conflict';
 export interface RegistrationPlanRow {
   sourceKey: string;
   sourceId: string;
@@ -194,19 +215,26 @@ export interface RegistrationPlanRow {
   conflict: string | null;
   /** No DOI or PMID: the duplicate check cannot run, so a person checks it by title. */
   noIdentifier: boolean;
+  /** on_shelf: the source the shelf already holds this publication as, and its rights now. */
+  heldAs: { sourceId: string; rights: string } | null;
 }
 export interface RegistrationPlan {
   target: string;
   organizationId: string;
   actorAccountId: string;
   rows: RegistrationPlanRow[];
+  /** The R8 class onto on-shelf sources that are `unknown` (or already hold it), with their platform copies. */
+  shelfRights: RightsPlanRow[];
+  copiesElsewhere: number;
   blocked: boolean;
   fingerprint: string;
 }
 
 export function registrationPlanFingerprint(plan: Omit<RegistrationPlan, 'fingerprint'>): string {
-  const rows = plan.rows.map((row) => [row.sourceKey, row.sourceId, row.rightsStatus, row.sourceType, row.authorityTier, row.status, row.conflict, row.noIdentifier]);
-  const fields = [plan.target, plan.organizationId, plan.actorAccountId, 'register', REGISTER_LIST_SHA256_16, rows];
+  const rows = plan.rows.map((row) => [row.sourceKey, row.sourceId, row.rightsStatus, row.sourceType, row.authorityTier, row.status, row.conflict,
+    row.noIdentifier, row.heldAs?.sourceId ?? null, row.heldAs?.rights ?? null]);
+  const shelfRights = plan.shelfRights.map((row) => [row.sourceId, row.copyOf, row.current, row.target, row.basis, row.sourceStatus, row.status]);
+  const fields = [plan.target, plan.organizationId, plan.actorAccountId, 'register', REGISTER_LIST_SHA256_16, rows, shelfRights, plan.copiesElsewhere];
   return `sha256:${crypto.createHash('sha256').update(JSON.stringify(fields), 'utf8').digest('hex')}`;
 }
 
@@ -248,6 +276,21 @@ function heldDifferences(existing: HeldRow, entry: Registration, organizationId:
   return fields.filter(([, same]) => !same).map(([name]) => name);
 }
 
+interface HeldMatch { source_id: string; rights_status: string; status: string; identifiers: string[] }
+
+/** Why the shelf sources carrying this publication are not it on the shelf, or null when they are (R8-5). Ids and field names only. */
+function shelfMismatch(identifiers: string[], reference: string, held: HeldMatch[]): string | null {
+  const as = `the shelf holds this publication as ${held.map((row) => row.source_id).join(' and ')}`;
+  if (held.length > 1) return as;
+  const kindOf = (identifier: string) => identifier.slice(0, identifier.indexOf(':'));
+  const [match] = held;
+  if (!match.identifiers.includes(reference)) return `${as}, but not by its ${kindOf(reference).toUpperCase()}`;
+  const other = match.identifiers.find((id) => !identifiers.includes(id) && identifiers.some((own) => kindOf(own) === kindOf(id)));
+  if (other) return `${as}, with another ${kindOf(other).toUpperCase()}`;
+  if (match.status !== 'active') return `${as}, which is ${match.status}`;
+  return null;
+}
+
 export async function buildRegistrationPlan(client: PoolClient, input: {
   target: string;
   organizationId: string;
@@ -271,7 +314,7 @@ export async function buildRegistrationPlan(client: PoolClient, input: {
     const identifiers = identifiersOf(entry);
     const base = {
       sourceKey: entry.sourceKey, sourceId: entry.sourceId, rightsStatus: entry.rightsStatus,
-      sourceType: entry.sourceType, authorityTier: entry.authorityTier, noIdentifier: identifiers.length === 0,
+      sourceType: entry.sourceType, authorityTier: entry.authorityTier, noIdentifier: identifiers.length === 0, heldAs: null,
     };
     const existing = byId.get(entry.sourceId);
     if (existing) {
@@ -281,16 +324,49 @@ export async function buildRegistrationPlan(client: PoolClient, input: {
     }
     // Every URL here is a doi.org or PubMed URL of the source's own identifier,
     // so the identifier check covers it; the (organization_id, url) key backs it.
-    const taken = await findShadowLibrarySourceByPublication(client, organizationId, identifiers);
-    const collision = taken?.source_id ?? null;
-    rows.push({ ...base, status: collision ? 'conflict' : 'new', conflict: collision ? `the shelf already holds this publication as ${collision}` : null });
+    // Every source carrying it, as the screen's duplicate check reads identifiers.
+    const held = identifiers.length === 0 ? [] : (await client.query<HeldMatch>(
+      `select s.source_id, s.rights_status, s.status, ${PUBLICATION_IDENTIFIERS_SQL('s')} as identifiers
+         from pilot.shadow_library_sources s
+        where s.organization_id = $1 and ${PUBLICATION_IDENTIFIERS_SQL('s')} && $2::text[]
+        order by s.source_id
+        ${input.lock ? 'for update' : ''}`,
+      [organizationId, identifiers],
+    )).rows;
+    const mismatch = held.length === 0 ? null : shelfMismatch(identifiers, registrationReference(entry) as string, held);
+    if (held.length === 0) rows.push({ ...base, status: 'new', conflict: null });
+    else if (mismatch) rows.push({ ...base, status: 'conflict', conflict: mismatch });
+    else rows.push({ ...base, status: 'on_shelf', conflict: null, heldAs: { sourceId: held[0].source_id, rights: held[0].rights_status } });
   }
+  // A DOI-only and a PMID-only paper can both find one source carrying both
+  // identifiers: it is not either paper alone, so neither is on the shelf.
+  const byHeld = new Map<string, RegistrationPlanRow[]>();
+  for (const row of rows) if (row.heldAs) byHeld.set(row.heldAs.sourceId, [...(byHeld.get(row.heldAs.sourceId) ?? []), row]);
+  for (const [heldId, sharing] of byHeld) {
+    if (sharing.length < 2) continue;
+    for (const row of sharing) {
+      const others = sharing.filter((other) => other !== row).map((other) => other.sourceKey).join(', ');
+      Object.assign(row, { status: 'conflict', conflict: `the shelf holds this publication as ${heldId}, which also carries ${others}`, heldAs: null });
+    }
+  }
+  // R8-5: an on-shelf source takes its R8 class only from `unknown` (or already
+  // holds it, so a rerun reads complete); any other value is a person's call and is kept.
+  const basisOf = new Map(input.registrations.map((entry) => [entry.sourceKey, entry.basis]));
+  const raise = rows
+    .filter((row) => row.heldAs && row.rightsStatus !== 'unknown' && (row.heldAs.rights === 'unknown' || row.heldAs.rights === row.rightsStatus))
+    .map((row) => ({ sourceId: row.heldAs!.sourceId, target: row.rightsStatus as RuledClass, basis: basisOf.get(row.sourceKey)! }));
+  const rights = raise.length === 0 ? null : await buildRightsPlan(client, {
+    target: input.target, organizationId, actorAccountId: input.actorAccountId, list: raise, allowMissing: false,
+    inputSha256_16: REGISTER_LIST_SHA256_16, lock: input.lock,
+  });
   const withoutFingerprint = {
     target: input.target,
     organizationId,
     actorAccountId: input.actorAccountId,
     rows,
-    blocked: rows.some((row) => row.status === 'conflict'),
+    shelfRights: rights?.rows ?? [],
+    copiesElsewhere: rights?.copiesElsewhere ?? 0,
+    blocked: rows.some((row) => row.status === 'conflict') || Boolean(rights?.blocked),
   };
   return { ...withoutFingerprint, fingerprint: registrationPlanFingerprint(withoutFingerprint) };
 }
@@ -303,8 +379,11 @@ export function countRegistrationPlan(plan: RegistrationPlan): Record<string, nu
     new_licensed_excerpt_only: count((row) => row.status === 'new' && row.rightsStatus === 'licensed_excerpt_only'),
     new_unknown: count((row) => row.status === 'new' && row.rightsStatus === 'unknown'),
     complete: count((row) => row.status === 'complete'),
-    conflict: count((row) => row.status === 'conflict'),
+    on_the_shelf: count((row) => row.status === 'on_shelf'),
+    shelf_rights_set: plan.shelfRights.filter((row) => row.status === 'set').length,
+    conflict: count((row) => row.status === 'conflict') + plan.shelfRights.filter((row) => row.status === 'conflict').length,
     no_identifier_checked_by_a_person: count((row) => row.noIdentifier),
+    copies_elsewhere_counted_only: plan.copiesElsewhere,
   };
 }
 
@@ -318,8 +397,18 @@ export function describeRegistrationPlan(plan: RegistrationPlan): string[] {
   ];
   for (const [key, value] of Object.entries(countRegistrationPlan(plan))) lines.push(`${key}: ${value}`);
   for (const row of plan.rows) {
+    if (row.heldAs) {
+      const set = plan.shelfRights.some((right) => right.copyOf === null && right.sourceId === row.heldAs!.sourceId && right.status === 'set');
+      const note = set ? ': set by this run' : row.heldAs.rights !== row.rightsStatus ? ': kept' : '';
+      lines.push(`- ${row.sourceId} ${JSON.stringify(row.sourceKey)}: on the shelf as ${row.heldAs.sourceId} (nothing registered; rights ${row.heldAs.rights}, R8 class ${row.rightsStatus}${note})`);
+      continue;
+    }
     const why = row.conflict ? ` (${row.conflict})` : row.noIdentifier ? ' (no identifier: checked by a person)' : '';
     lines.push(`- ${row.sourceId} ${JSON.stringify(row.sourceKey)}: ${row.status} ${row.sourceType} tier ${row.authorityTier} ${row.rightsStatus}${why}`);
+  }
+  for (const right of plan.shelfRights) {
+    const copy = right.copyOf ? ` (copy of ${right.copyOf})` : '';
+    lines.push(`- rights ${right.sourceId}${copy}: ${right.status} ${right.current ?? 'not on shelf'} -> ${right.target} (${right.basis})`);
   }
   lines.push(`blocked: ${plan.blocked}`);
   lines.push(`plan_fingerprint: ${plan.fingerprint}`);
@@ -337,7 +426,7 @@ export interface RegistrationOptions {
   log: (line: string) => void;
 }
 
-export async function runRegistration(options: RegistrationOptions): Promise<{ plan: RegistrationPlan; written: number }> {
+export async function runRegistration(options: RegistrationOptions): Promise<{ plan: RegistrationPlan; written: number; rightsSet: number }> {
   const actorAccountId = options.actorAccountId.trim();
   const organizationId = options.organizationId.trim();
   if (!organizationId) throw new RightsApplyRefusal('MISSING_ORGANIZATION_ID', 'organization_id is required');
@@ -362,7 +451,7 @@ export async function runRegistration(options: RegistrationOptions): Promise<{ p
     for (const line of describeRegistrationPlan(plan)) options.log(line);
     options.log('mode: dry-run (nothing written)');
     options.log(JSON.stringify({ event: 'library_register.dry-run', plan_fingerprint: plan.fingerprint, blocked: plan.blocked, counts: countRegistrationPlan(plan) }));
-    return { plan, written: 0 };
+    return { plan, written: 0, rightsSet: 0 };
   }
 
   const outcome = await withTransaction(async (client) => {
@@ -374,6 +463,11 @@ export async function runRegistration(options: RegistrationOptions): Promise<{ p
     for (const identifier of keys) {
       await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [`shadow_library_publication:${organizationId}:${identifier}`]);
     }
+    // Then the rights apply's table lock (R8-5; Codex P2 on #2287): this run may
+    // set an on-shelf source's rights, and a platform copy written after the
+    // plan would miss them. Taken after the publication locks, so it is never
+    // held while waiting for a screen registration that needs it to insert.
+    await client.query('lock table pilot.shadow_library_sources in share row exclusive mode');
     const plan = await buildRegistrationPlan(client, { ...planInput, lock: true });
     options.log(`actor_role: ${actor.role}`);
     for (const line of describeRegistrationPlan(plan)) options.log(line);
@@ -413,12 +507,34 @@ export async function runRegistration(options: RegistrationOptions): Promise<{ p
       }, client);
       written += 1;
     }
+    // R8-5: an on-shelf source (and its platform copies) from `unknown` to its R8 class, as the rights apply writes it.
+    let rightsSet = 0;
+    for (const right of plan.shelfRights.filter((row) => row.status === 'set')) {
+      const updated = await client.query(
+        `update pilot.shadow_library_sources set rights_status = $3, updated_at = now()
+          where organization_id = $1 and source_id = $2 and rights_status = 'unknown'
+          returning source_id`,
+        [organizationId, right.sourceId, right.target],
+      );
+      if (updated.rowCount !== 1) throw new RightsApplyRefusal('WRITE_MISSED', `${right.sourceId} was not unknown at write time`);
+      await emitShadowEvent({
+        organizationId,
+        eventName: 'SHADOW_LIBRARY_SOURCE_RIGHTS_SET',
+        entityType: 'shadow_library_source',
+        entityId: right.sourceId,
+        actorAccountId: actor.accountId,
+        actorRole: actor.role,
+        payload: { rights_status_before: 'unknown', rights_status: right.target, via: 'library_r8_registration', basis: right.basis },
+      }, client);
+      rightsSet += 1;
+    }
     const after = await buildRegistrationPlan(client, planInput);
-    const open = after.rows.filter((row) => row.status !== 'complete');
-    if (open.length > 0) throw new RightsApplyRefusal('POSTCONDITION_FAILED', `${open.length} source(s) did not read complete after the writes`);
-    return { plan, written };
+    const open = [...after.rows.filter((row) => row.status === 'new' || row.status === 'conflict'),
+      ...after.shelfRights.filter((row) => row.status === 'set' || row.status === 'conflict')];
+    if (open.length > 0) throw new RightsApplyRefusal('POSTCONDITION_FAILED', `${open.length} row(s) did not read complete or on the shelf after the writes`);
+    return { plan, written, rightsSet };
   });
-  options.log(`applied: ${outcome.written} source(s) registered; every listed source now reads complete`);
-  options.log(JSON.stringify({ event: 'library_register.applied', plan_fingerprint: outcome.plan.fingerprint, written: outcome.written, counts: countRegistrationPlan(outcome.plan) }));
+  options.log(`applied: ${outcome.written} source(s) registered, ${outcome.rightsSet} on-shelf rights set; every listed source now reads complete or on the shelf`);
+  options.log(JSON.stringify({ event: 'library_register.applied', plan_fingerprint: outcome.plan.fingerprint, written: outcome.written, rights_set: outcome.rightsSet, counts: countRegistrationPlan(outcome.plan) }));
   return outcome;
 }
