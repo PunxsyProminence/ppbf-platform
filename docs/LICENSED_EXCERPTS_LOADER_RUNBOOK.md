@@ -33,7 +33,7 @@ Whole PDFs stay in SharePoint and never go in this container.
 
 | Field | Rule |
 |---|---|
-| `source_id` | An existing Library source **in the organization being loaded**. Register it first on /research. Excerpts are allowed under any rights marker; the plan shows the source's marker. |
+| `source_id` | An existing Library source **in the organization being loaded**. Register it first on /research. Excerpts are allowed under any rights marker; the plan shows the source's marker. It may instead name the paper: `doi:<DOI>` or `pmid:<PMID>`, lower case, exactly as the shelf's duplicate check writes it. The plan then loads onto the one source in that organization that carries the DOI or PMID and prints its id; if none does, or more than one, the file blocks the run. |
 | `document_name` | Required, 300 characters or fewer. |
 | `citation` | Required, 1,000 characters or fewer. Stored in the document's and each chunk's metadata. |
 | `locator` | Required, non-blank, 200 characters or fewer: a page, section or timestamp. |
@@ -139,8 +139,16 @@ section 4).
 The Backbone passages cite 85 sources the platform shelf does not hold: 83 record sources (81
 papers and two Boxing Canada documents), ACSM 2021 (counted once, Q-R8PV-1 A) and 58 Pa. Code
 ch. 21. The USA Boxing 2026 rule book is already on the shelf as `src_7bf263ff361fe0e5` and is
-not registered (Q-R8-8 A on #2294); its passages load onto that source. The excerpt files name
-the 85 by fixed ids, so they must be registered before any load.
+not registered (Q-R8-8 A on #2294); its passages load onto that source. The excerpt load needs
+each of the 85 on the shelf, so the registration runs before any load.
+
+**A paper the shelf already holds is "on the shelf"** (R8-5). Production's shelf held two of the
+papers under ids the screen minted (register dry run 46726187044). Staging holds the same two
+under their fixed `source_r8_` ids. A paper whose fixed id is not held, and whose DOI or PMID one
+shelf source already carries, is not registered and does not block. The plan prints the id it is
+held as. On the excerpt side, the converter's files name each registered paper by its DOI (or
+PMID), so the loader finds the right source on each target ("Then: convert the Backbone quotes"
+below).
 
 | | |
 |---|---|
@@ -148,8 +156,8 @@ the 85 by fixed ids, so they must be registered before any load.
 | Workflow | `.github/workflows/apply-library-rights.yml`, `operation` register |
 | Script | `apps/web/scripts/pilot-library-rights.ts` → `apps/web/src/server/pilot/libraryR8Registration.ts` |
 | Input | R8P table 4 in `docs/research/claude-science/`, pinned by hash |
-| Ids | `source_r8_` + 16 hex, the same on staging and production; the converter writes them into the excerpt files |
-| Writes | New sources only, on `__platform__`, in one transaction, pending review as a screen registration, with the screen's `SHADOW_LIBRARY_SOURCE_CREATED` event each |
+| Ids | `source_r8_` + 16 hex, the same on staging and production. The excerpt files are named by them, and name the three sources with no DOI or PMID by them |
+| Writes | New sources only, on `__platform__`, in one transaction, pending review as a screen registration, with the screen's `SHADOW_LIBRARY_SOURCE_CREATED` event each. The one other write: an on-the-shelf source whose rights are `unknown` takes its R8 class (below) |
 
 Type and tier (Q-R8-4 A):
 - ACSM 2021: `clinical_guideline`, tier 1.
@@ -176,19 +184,51 @@ DOI and PMID (where it has them) and its Backbone key in metadata.
    | `new_licensed_excerpt_only` | 9 |
    | `new_unknown` | 49 |
    | `complete` | 0 |
+   | `on_the_shelf` | 0 |
+   | `shelf_rights_set` | 0 |
    | `conflict` | 0 |
    | `no_identifier_checked_by_a_person` | 3 |
+   | `copies_elsewhere_counted_only` | 0 |
+
+   **On production**, after dry run 46726187044, expect `on_the_shelf: 2` and 83 new: 26 / 9 / 48.
+   That holds only if both held sources pass the checks under "On the shelf" below; this lane has
+   not read them. `shelf_rights_set` is 1 if `source_16274227-2974-4f35-8bec-6f14ed39ca38` is still
+   `unknown` (this lane has not read its rights), plus one for each copy of it on the platform
+   shelf. On staging, which already holds all 85, expect `complete: 85`, as before.
 
    Each row prints the fixed id, the Backbone key, its status, type, tier and class. Titles go to the
    database, not the log.
-   - A **`conflict`** is a source whose fixed id is already held with other fields, or whose DOI,
-     PMID or URL another source on the shelf already carries (the screen's own duplicate check).
-     It blocks the run. Stop and post the ids to App Overwatch.
-     - Held with other fields: the row names them. A status other than `active`, a changed class,
-       and any registration field changed, added or removed count; approval and verification do
-       not. Someone changed a source this run registered.
-     - Another source carries the identifier: the source is already on the shelf, and the
-       crosswalk should point at it instead.
+   - **On the shelf:** `on the shelf as <held id> (nothing registered; rights <held>, R8 class
+     <class>…)`. A paper is on the shelf when exactly one shelf source carries its DOI or PMID,
+     and that source:
+     - is `active`;
+     - carries the identifier the excerpt files name the paper by (its DOI, or its PMID if it has
+       no DOI);
+     - carries no other DOI or PMID.
+
+     Nothing is registered for it. Its rights are kept, except in one case: when they are
+     `unknown` and the R8 class is `open_licence` or `licensed_excerpt_only`, the source takes the
+     class. The line then ends `: set by this run`, and a `- rights <id>: set unknown -> <class>`
+     line follows. Copies of it on the platform shelf take the class too, as in the rights apply;
+     copies in a gym's shelf are counted, never changed. Any other value is someone's call: the
+     line ends `: kept`, and it does not block.
+     - On production only `doi:10.1007/s40279-021-01587-7` can be raised (R8 class `open_licence`,
+       CC BY on the version of record). `doi:10.1519/jsc.0000000000001075` is R8 `unknown`.
+   - A **`conflict`** blocks the run. Stop and post the ids to App Overwatch.
+     - Held with other fields: the fixed id is on the shelf, and the row names the fields that
+       differ. A status other than `active`, a changed class, and any registration field changed,
+       added or removed count; approval and verification do not. Someone changed a source this
+       run registered.
+     - The shelf holds the paper, but not cleanly. The row says which case applies:
+       - two sources carry it (`as <id> and <id>`);
+       - the held source carries the paper's PMID but not its DOI (`but not by its DOI`);
+       - it carries another DOI or PMID (`with another PMID`);
+       - it is retired (`which is archived`).
+
+       A person settles it on /research, for example by retiring the duplicate, then dry-runs
+       again.
+     - A copy of an on-the-shelf source already set to another class (a `- rights` line reading
+       `conflict`).
    - The 3 sources marked **`(no identifier: checked by a person)`** (58 Pa. Code ch. 21 and the
      two Boxing Canada documents) have no DOI or PMID, so code cannot check them for duplicates.
      Before the apply, search /research for each by title. A match means the same work and edition
@@ -197,17 +237,20 @@ DOI and PMID (where it has them) and its Backbone key in metadata.
      (`src_82e9ab923763f249`) and Boxing Canada's Articles and Rules (`src_423b24eb3889224e`,
      `src_c1eadbe1e6b7044d`), and those are other works. If one is the same work, stop and post its
      id to App Overwatch.
-   - After a conflict or a title match nothing can be registered until code changes: the list is
-     pinned by hash, and a source already on the shelf is mapped in code (`SEED_EQUIVALENTS` in
-     `libraryR8Registration.ts`, as the rule book is). Once that change is merged, dry-run again.
+   - After a title match, nothing can be registered until code changes. The list is pinned by
+     hash, and a source already on the shelf with no identifier is mapped in code
+     (`SEED_EQUIVALENTS` in `libraryR8Registration.ts`, as the rule book is). Once that change is
+     merged, dry-run again.
    - A refusal `ACTOR_NOT_REVIEWER` or `NOT_PLATFORM_SHELF` means the account given is not the
      platform owner with a reviewer role.
 
    Copy the `plan_fingerprint`.
 4. Run again with `mode` apply, `confirm_apply` set to `REGISTER LIBRARY SOURCES` and
-   `expected_fingerprint` set to the fingerprint you copied. A dry run afterwards (with
-   `confirm_apply` and `expected_fingerprint` left empty) should read `complete: 85` and every
-   `new_*` count 0.
+   `expected_fingerprint` set to the fingerprint you copied.
+   - The apply holds other writes to Library sources for its few seconds, as the rights apply
+     does.
+   - A dry run afterwards (with `confirm_apply` and `expected_fingerprint` left empty) should read
+     `complete` + `on_the_shelf` = 85, every `new_*` count 0 and `shelf_rights_set: 0`.
 5. Production: the same steps. Every production run waits for the approval click, and the apply
    needs **Jason's go** once the production dry run has been read.
 6. The registered sources are pending review, like any source registered on the screen. That does not
@@ -228,7 +271,19 @@ outside the repository straight to the private container.
 | Rulings | Q-R8PV-1 A (by Library source; a duplicate once); Q-R8-5 B (App Overwatch picks ACSM's 20; Jason reviews the loaded passages on /evidence before the production load); Q-R8-6 (locators); Q-R8-7 A (the 10 rule-book passages load, with the limit below); Q-R8-8 A (the rule book's passages go to `src_7bf263ff361fe0e5`) |
 | Script | `apps/web/scripts/r8-convert-backbone-excerpts.ts` (`npm run r8:convert-excerpts`) |
 | Inputs, all pinned | `FREEZE_MANIFEST.json` (sha256[:16] `38b52df4c2d8d7a1`) and every Backbone file it opens; R8P table 3 (`8dea50b3515515b1`); tables 1, 2 and 4 through the rights and registration modules |
-| Output | One `ppbf-licensed-excerpts/1` file per Library source, named `<source_id>.json`, each checked with the loader's own parser |
+| Output | One `ppbf-licensed-excerpts/1` file per Library source, named `<source id>.json` (a seed id, or a registered source's fixed `source_r8_` id), each checked with the loader's own parser |
+
+Which source a file names (R8-5):
+- A seed source: by its seed id, the same on every target.
+- A registered source with a DOI or PMID (82 of the 85): by that publication, `doi:<DOI>` (or
+  `pmid:<PMID>`). The loader finds the source that carries it on the target being loaded.
+  - On staging that is the fixed `source_r8_` id.
+  - On production, two papers resolve to the ids the shelf already held:
+    `source_r8_ccab48144d158739.json` → `source_a2046c23-1e58-4e4e-b93c-516a456cf5d3` and
+    `source_r8_ec608c4ce0b43db6.json` → `source_16274227-2974-4f35-8bec-6f14ed39ca38`.
+  - So the one container serves both targets unchanged.
+- The three registered sources with neither (58 Pa. Code ch. 21 and the two Boxing Canada
+  documents): by their fixed id.
 
 Locators (App Overwatch, Q-R8-6 on #2285):
 - **Catalog passages** take the `location` of the catalog entry that holds them. A passage whose
@@ -277,8 +332,13 @@ Locators (App Overwatch, Q-R8-6 on #2285):
    them at the top level, as the converter wrote them.
 5. Staging: **load-licensed-excerpts** (the section "Running it" above), `organization_id`
    `__platform__`, the platform owner's account, dry run. Expect every file `new`,
-   `chunks_to_write` equal to the converter's `excerpts`, and `blocked: false`. Then apply, and dry
-   run again to read every file `complete`.
+   `chunks_to_write` equal to the converter's `excerpts`, and `blocked: false`. A file that names
+   a paper shows the id it resolved to, as `source_id: <id> (rights <class>, by doi:<DOI>)`. Then
+   apply, and dry run again to read every file `complete`.
+   - `no source in organization '__platform__' holds doi:…`: the paper is not on that shelf.
+     Run the registration there first.
+   - `more than one source … holds …`: the shelf carries the paper twice. A person settles it on
+     /research.
 6. Jason reviews the loaded passages on /evidence on staging before the production load
    (Q-R8-5 B).
 7. Production: the same dry run (approval click), **Jason's go**, apply, confirming dry run.
