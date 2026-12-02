@@ -352,8 +352,13 @@ Locators (App Overwatch, Q-R8-6 on #2285):
 6. Jason reviews the loaded passages on /evidence on staging before the production load
    (Q-R8-5 B).
 7. Production: the same dry run (approval click), **Jason's go**, apply, confirming dry run.
-8. `pilot:backfill-chunk-embeddings` fills the new chunks' embeddings ("Blind spots" below).
-   SHADOW serves a passage only once its source is approved and verified, and shows its text only
+8. Embeddings: Actions → **backfill-chunk-embeddings** → Run workflow on the same target, mode
+   `dry-run` first. It prints counts only: chunks needing an embedding, split into a missing
+   (null) embedding and model drift, in total and per organization. The new excerpts show as
+   null embedding under `__platform__`. Then run it with mode `apply`: it embeds in passes of
+   500 until none remain, prints the counts before and after, and stops at the first error
+   (re-running resumes). A dry run afterwards should read 0. On production both runs wait for
+   your approval click. Leave `organization_id` blank for every organization. SHADOW serves a passage only once its source is approved and verified, and shows its text only
    where the source is `ppbf_owned` or `open_licence`. The rest show as titles.
 9. Keep the converter's output folder outside the repository until the load is confirmed, then
    delete it. Never paste or attach an output file, or any passage in it, to a PR, an issue, a
@@ -456,7 +461,8 @@ Cost: one container in an existing account. Storage for text files is cents a mo
   clash, and the run fails loudly rather than overwriting. Runs of this workflow are serialized
   per target.
 - **Embeddings.** The workflow sets no AI endpoint, so loaded chunks get no embedding at write time.
-  `pilot:backfill-chunk-embeddings` fills them later. Keyword search works immediately.
+  The **backfill-chunk-embeddings** workflow (step 8) fills them. Keyword search works
+  immediately; semantic search finds a chunk only once it is embedded.
 - **Not exercised against real Azure.** Tests use a local folder. The `az storage` steps, the
   role assignments and the environment variables are proven only by the first staging dry run.
 - **Who else can read the container.** The production identity also signs in for any job on

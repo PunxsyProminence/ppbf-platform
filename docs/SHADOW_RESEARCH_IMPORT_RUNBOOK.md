@@ -89,7 +89,7 @@ row counts did not change.
 
 Run dry-run first. It validates the entire package and touches no database.
 
-### 2. Backfill embeddings — `pilot:backfill-chunk-embeddings`
+### 2. Backfill embeddings — dispatch `backfill-chunk-embeddings`
 
 **This is the step that is easy to miss, and skipping it makes step 1 look broken.**
 
@@ -106,27 +106,38 @@ or not. The `embedding_model` equality is deliberate (#232): two different embed
 share a dimension count, so a stale-model vector would otherwise compare as a real-looking but
 meaningless score and get cited as evidence.
 
-Required environment:
+**Use the workflow. Do not run this from a shell.** `.github/workflows/backfill-chunk-embeddings.yml`
+reads the connection string and the app's own `AZURE_AI_ENDPOINT`, `AZURE_AI_KEY` and
+`AZURE_AI_EMBEDDING_DEPLOYMENT_NAME` from the target Container App through Azure OIDC, so chunks are
+embedded with the deployment the app searches with and no credential touches a laptop.
 
-- `AZURE_POSTGRES_CONNECTION_STRING`
-- `PPBF_EXPECTED_POSTGRES_HOSTNAME` **and** `PPBF_EXPECTED_POSTGRES_DATABASE` — the script calls
-  `assertDeclaredWriteTargetFromEnv` unconditionally (`pilot-backfill-chunk-embeddings.mjs:46`),
-  and that guard throws when either is absent. An earlier draft of this runbook omitted them, so
-  anyone following it exactly could not start this step even with everything else configured.
-- `AZURE_AI_ENDPOINT`
-- `AZURE_AI_KEY`
-- `AZURE_AI_EMBEDDING_DEPLOYMENT_NAME` — **the embedding deployment must exist first.** The script
-  fails with "create the embedding deployment first; nothing to backfill without it."
-- optional `PPBF_BACKFILL_ORGANIZATION_ID` to scope it
+| input | value |
+|---|---|
+| `target` | `staging` first, then `production` |
+| `confirm_target` | retype the target exactly |
+| `mode` | `dry-run` first, then `apply` |
+| `organization_id` | blank for every organization, or one exact organization_id |
 
-**RUN IT REPEATEDLY UNTIL NOTHING REMAINS.** `BATCH_LIMIT = 500` and the script does not loop — its
-inner `for` iterates the batch it fetched, it does not fetch again. One invocation therefore embeds
-at most 500 of the 1,193 chunks, so a single run leaves **at least 693 chunks with no embedding and
-excluded from semantic candidates**. Repeat until it reports no chunks needing work. A first pass
-that exits cleanly is not the same as a finished backfill.
+- **Dry run** prints counts only, from a read-only transaction: chunks needing an embedding, split
+  into a null embedding and model drift (embedded by another deployment), in total and per
+  organization. It embeds nothing.
+- **Apply** prints the same counts, embeds in passes of 500 until none remain (each chunk committed
+  on its own), and prints the counts again. It stops, failing the run, at the first embedding or
+  write error, at a chunk it already embedded that needs an embedding again, or after 20 passes
+  (10,000 chunks) with chunks left. Re-running resumes where it stopped. Done means the apply ends
+  with `result complete` and a dry run reads 0.
+- On production both modes wait for Jason's approval click in GitHub.
+- **The embedding deployment must exist first.** If the app does not set
+  `AZURE_AI_EMBEDDING_DEPLOYMENT_NAME`, the run stops before the script starts.
 
 Also re-run it after any embedding-model change: the script re-embeds rows whose model has drifted,
 not only `NULL` rows (#232).
+
+The script itself (`npm --prefix apps/web run pilot:backfill-chunk-embeddings`, `-- --dry-run` for
+counts) needs `AZURE_POSTGRES_CONNECTION_STRING`, `PPBF_EXPECTED_POSTGRES_HOSTNAME` and
+`PPBF_EXPECTED_POSTGRES_DATABASE` (it calls `assertDeclaredWriteTargetFromEnv` before connecting and
+refuses without them), the three AI settings above, and optionally `PPBF_BACKFILL_ORGANIZATION_ID`.
+Running it from a shell puts a connection string on a laptop, which the workflow exists to avoid.
 
 ### 3. Index, then approve — `approve-library-baseline` for the baseline, `/evidence` for a gym's shelf
 
@@ -163,12 +174,12 @@ is not publishing**.
 | after | chunks exist | semantic search finds them | citable |
 |---|---|---|---|
 | step 1 only | yes | **no** | no |
-| step 1 + a single backfill run | yes | at most 500 of 1,193 | no |
-| step 1 + backfill run to completion | yes | yes | no |
+| step 1 + a backfill apply that stopped early | yes | only the chunks embedded before it stopped | no |
+| step 1 + a backfill apply that ended `result complete` | yes | yes | no |
 | all three, indexing included | yes | yes | yes |
 
 Steps 2 and 3 are independent of each other and can be done in either order. Both are required, and
-step 2 is not one command but a command repeated until it reports nothing left.
+step 2 is done only when an apply ends `result complete` and a dry run reads 0.
 
 ---
 

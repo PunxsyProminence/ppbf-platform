@@ -171,6 +171,8 @@ const OUTSIDE_THE_LOCK = [
   'cleanup-audit-test-records.yml',
   // A fifteenth (lane R8, R8-1b): the platform shelf's rights apply, with a group of its own.
   'apply-library-rights.yml',
+  // A sixteenth (lane EMB-1): the chunk embedding backfill, with a group of its own.
+  'backfill-chunk-embeddings.yml',
   // Three more that take a target. Not classified here as writers or readers.
   'backup.yml',
   'check-database.yml',

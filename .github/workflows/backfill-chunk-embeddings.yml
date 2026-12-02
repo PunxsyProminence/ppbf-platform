@@ -1,0 +1,243 @@
+name: backfill-chunk-embeddings
+
+# Embeds SHADOW Library chunks that have no embedding (the excerpt loader and
+# the research importer set no AI endpoint) or one from a deployment other
+# than the app's (model drift), so semantic search can find them. Runs
+# apps/web/scripts/pilot-backfill-chunk-embeddings.mjs (its header says when
+# apply stops). Jason chose a workflow over a laptop run on 2026-12-02 ("No,
+# build workflow").
+#
+# Every setting is read from the target's own Container App after the OIDC
+# login: the connection string as load-licensed-excerpts.yml reads it, and
+# AZURE_AI_ENDPOINT, AZURE_AI_KEY and AZURE_AI_EMBEDDING_DEPLOYMENT_NAME from
+# the app's environment (a secretref through `az containerapp secret show`, a
+# plain value as it is), so chunks are embedded with the deployment the app
+# searches with. Values from secrets, and the key always, are masked.
+#
+# Dry run by default (counts only, read-only). A production dispatch runs in
+# the production environment, so Jason's approval click holds it in both
+# modes. Chunk text never reaches the log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Database environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      confirm_target:
+        description: Retype the target exactly
+        required: true
+        type: string
+      mode:
+        description: Count what needs an embedding, or embed it
+        required: true
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - apply
+      organization_id:
+        description: Only this organization's chunks (exact organization_id). Blank = all organizations
+        required: false
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: backfill-chunk-embeddings-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    environment: ${{ inputs.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # RESOURCE_GROUP is resolved per target by the step below, never set
+      # here (workflowResourceGroupContract.test.ts).
+      CONTAINER_APP_NAME: ${{ inputs.target == 'production' && 'app-ppbf-production' || 'app-ppbf-staging' }}
+      PPBF_BACKFILL_ORGANIZATION_ID: ${{ inputs.organization_id }}
+    steps:
+      # Free text reaches the shell through the environment, never by
+      # interpolation into a `run:` line.
+      - name: Confirm Explicit Target
+        env:
+          TARGET: ${{ inputs.target }}
+          CONFIRM_TARGET: ${{ inputs.confirm_target }}
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" != "$CONFIRM_TARGET" ]; then
+            echo "::error::confirm_target does not match target."
+            exit 1
+          fi
+
+      - name: Resolve Target Resource Group
+        env:
+          TARGET: ${{ inputs.target }}
+          PRODUCTION_RESOURCE_GROUP: ${{ secrets.AZURE_PRODUCTION_RESOURCE_GROUP }}
+        run: |
+          if [ "$TARGET" = "production" ]; then
+            if [ -z "$PRODUCTION_RESOURCE_GROUP" ]; then
+              echo "::error::secrets.AZURE_PRODUCTION_RESOURCE_GROUP is empty or unset. Refusing to fall back to the staging resource group for a production operation."
+              exit 1
+            fi
+            echo "RESOURCE_GROUP=$PRODUCTION_RESOURCE_GROUP" >> "$GITHUB_ENV"
+          else
+            echo "RESOURCE_GROUP=rg-ppbf-enterprise-staging" >> "$GITHUB_ENV"
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Locked Dependencies
+        run: npm ci
+
+      - name: Authenticate via Azure OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve Declared Database Target
+        env:
+          OVERRIDE_HOST: ${{ vars.PPBF_EXPECTED_POSTGRES_HOSTNAME }}
+          OVERRIDE_DB: ${{ vars.PPBF_EXPECTED_POSTGRES_DATABASE }}
+        run: |
+          set -euo pipefail
+          CONN="$(az containerapp secret show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secret-name azure-postgres-connection-string \
+            --query value -o tsv)"
+          test -n "$CONN"
+          echo "::add-mask::$CONN"
+          echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"
+
+          DERIVED="$(CONN="$CONN" node -e '
+            const u = new URL(process.env.CONN);
+            const host = u.hostname.toLowerCase();
+            const db = decodeURIComponent(u.pathname.replace(/^\/+/, ""));
+            if (!host || !db) process.exit(2);
+            process.stdout.write(host + "\n" + db);
+          ')"
+          HOST="$(printf '%s' "$DERIVED" | sed -n 1p)"
+          DB="$(printf '%s' "$DERIVED" | sed -n 2p)"
+          echo "PPBF_EXPECTED_POSTGRES_HOSTNAME=${OVERRIDE_HOST:-$HOST}" >> "$GITHUB_ENV"
+          echo "PPBF_EXPECTED_POSTGRES_DATABASE=${OVERRIDE_DB:-$DB}" >> "$GITHUB_ENV"
+
+      - name: Check The Database Is Reachable From This Runner
+        uses: ./.github/actions/db-preflight
+
+      # Read from the app itself, so production (endpoint held as a secret) and
+      # staging (endpoint as a plain value) need no per-target wiring here, and
+      # the deployment can never differ from the one the app searches with. In
+      # both modes, so a dry run proves the apply will have what it needs.
+      - name: Resolve Embedding Settings From The Target App
+        run: |
+          set -euo pipefail
+          ENTRIES="$(az containerapp show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --query "properties.template.containers[0].env[?name=='AZURE_AI_ENDPOINT' || name=='AZURE_AI_KEY' || name=='AZURE_AI_EMBEDDING_DEPLOYMENT_NAME']" \
+            -o json)"
+          # entry NAME FIELD: that env entry's secretRef or value, or nothing.
+          entry() {
+            ENTRIES="$ENTRIES" NAME="$1" FIELD="$2" node -e '
+              // Parsed inside a try so a malformed response cannot put a
+              // fragment of it into the error message.
+              let entries;
+              try { entries = JSON.parse(process.env.ENTRIES || "[]"); }
+              catch { throw new Error("Container App env query did not return parseable JSON."); }
+              const found = (Array.isArray(entries) ? entries : []).find((e) => e && e.name === process.env.NAME);
+              const value = found ? found[process.env.FIELD] : undefined;
+              if (typeof value === "string") process.stdout.write(value);
+            '
+          }
+          for NAME in AZURE_AI_ENDPOINT AZURE_AI_KEY AZURE_AI_EMBEDDING_DEPLOYMENT_NAME; do
+            REF="$(entry "$NAME" secretRef)"
+            if [ -n "$REF" ]; then
+              VALUE="$(az containerapp secret show \
+                --name "$CONTAINER_APP_NAME" \
+                --resource-group "$RESOURCE_GROUP" \
+                --secret-name "$REF" \
+                --query value -o tsv)"
+              FROM="secret $REF"
+            else
+              VALUE="$(entry "$NAME" value)"
+              FROM="plain value"
+            fi
+            if [ -z "$VALUE" ]; then
+              echo "::error::$CONTAINER_APP_NAME sets no $NAME, so there is nothing to embed with."
+              exit 1
+            fi
+            if [ -n "$REF" ] || [ "$NAME" = "AZURE_AI_KEY" ]; then
+              echo "::add-mask::$VALUE"
+            fi
+            case "$NAME" in
+              AZURE_AI_ENDPOINT)
+                # The endpoint chunk text is sent to: the approved SHADOW one only,
+                # as the deploy workflows require of the app.
+                case "$VALUE" in
+                  https://shadow-ai.cognitiveservices.azure.com|https://shadow-ai.cognitiveservices.azure.com/) ;;
+                  *) echo "::error::$CONTAINER_APP_NAME's AZURE_AI_ENDPOINT is not the approved SHADOW endpoint."; exit 1 ;;
+                esac
+                ;;
+              AZURE_AI_EMBEDDING_DEPLOYMENT_NAME)
+                if ! printf '%s' "$VALUE" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$'; then
+                  echo "::error::$CONTAINER_APP_NAME's AZURE_AI_EMBEDDING_DEPLOYMENT_NAME does not look like an Azure OpenAI deployment name."
+                  exit 1
+                fi
+                ;;
+            esac
+            echo "$NAME=$VALUE" >> "$GITHUB_ENV"
+            echo "$NAME: read from $CONTAINER_APP_NAME ($FROM)"
+          done
+
+      # Two steps, one per mode, so the dry run's --dry-run is on its own
+      # command line rather than derived from an expression. The script refuses
+      # any other argument, so a mistyped flag cannot fall through to apply.
+      - name: Count Chunks Needing An Embedding (Dry Run, Writes Nothing)
+        if: inputs.mode == 'dry-run'
+        working-directory: apps/web
+        shell: bash
+        run: npm run pilot:backfill-chunk-embeddings -- --dry-run 2>&1 | tee -a /tmp/tool-output.txt
+
+      - name: Embed Chunks Until None Remain
+        if: inputs.mode == 'apply'
+        working-directory: apps/web
+        shell: bash
+        run: npm run pilot:backfill-chunk-embeddings 2>&1 | tee -a /tmp/tool-output.txt
+
+      - name: Record What Ran
+        if: always()
+        env:
+          TARGET: ${{ inputs.target }}
+          MODE: ${{ inputs.mode }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          echo '--- tool output (last lines, repeated) ---'
+          [ -s /tmp/tool-output.txt ] && tail -n 15 /tmp/tool-output.txt || echo '(none captured)'
+          {
+            echo '### Chunk embedding backfill'
+            echo ''
+            echo "- target: \`$TARGET\`"
+            echo "- mode: \`$MODE\`"
+            echo "- organizations: \`${PPBF_BACKFILL_ORGANIZATION_ID:-all}\`"
+            echo "- result: \`$JOB_STATUS\`"
+            echo ''
+            echo 'The log carries counts and, on a failure, the chunk id. It never carries chunk text.'
+            echo 'A dry run embeds nothing. An apply that stopped early resumes where it stopped when run again.'
+          } >> "$GITHUB_STEP_SUMMARY"

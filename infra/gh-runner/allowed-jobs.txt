@@ -6,6 +6,7 @@
 apply-migrations.yml:apply
 apply-library-rights.yml:apply
 approve-library-baseline.yml:approve
+backfill-chunk-embeddings.yml:backfill
 backup.yml:dump
 check-database.yml:check
 cleanup-audit-test-records.yml:cleanup

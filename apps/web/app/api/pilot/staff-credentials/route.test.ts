@@ -46,7 +46,10 @@ const staffRows = () => [
   {
     account_id: STAFF_ACCOUNT_ID, role: 'coach', login_email: 'jane.okafor@example.com',
     clearance_type_id: 'ct-safesport', clearance_name: 'SafeSport Training',
-    issuing_authority: 'U.S. Center for SafeSport', status: 'current', expires_on: '2027-01-01',
+    // A year ahead of today, not a fixed date: '2027-01-01' fell inside the
+    // expiring-soon window on 2026-12-02 and turned this test red on main.
+    issuing_authority: 'U.S. Center for SafeSport', status: 'current',
+    expires_on: new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10),
   },
   {
     account_id: STAFF_ACCOUNT_ID, role: 'coach', login_email: 'jane.okafor@example.com',
