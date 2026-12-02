@@ -124,7 +124,7 @@ async function truncateAll(): Promise<void> {
 async function observe(input: {
   contextId: string;
   kind: ObservationKind;
-  value: number;
+  value: number | null;
   observedAt: string;
   unit?: 'count' | 'boolean_0_1' | 'minutes';
   dimensions?: Record<string, string>;
@@ -152,7 +152,7 @@ async function observe(input: {
 }
 
 /** What the observations route does after storing a correction. */
-async function correct(original: { observationId: string; kind: ObservationKind; contextId: string; observedAt: string; dimensions?: unknown; unit?: string }, value: number) {
+async function correct(original: { observationId: string; kind: ObservationKind; contextId: string; observedAt: string; dimensions?: unknown; unit?: string }, value: number | null) {
   const replacement = await observe({
     contextId: original.contextId,
     kind: original.kind,
@@ -173,7 +173,8 @@ async function correct(original: { observationId: string; kind: ObservationKind;
 async function logEntry(
   contextId: string,
   observedAt: string,
-  numbers: { thrown: number; landed: number; taken: number; allLanded?: number },
+  // A null is a box left blank, as the page now sends it (OD-2026-12-02-005 item 7).
+  numbers: { thrown: number | null; landed: number | null; taken: number | null; allLanded?: number },
 ) {
   const thrown = await observe({ contextId, kind: 'punch_attempted', value: numbers.thrown, observedAt, dimensions: { punchType: 'Jab' } });
   const landed = await observe({ contextId, kind: 'punch_landed', value: numbers.landed, observedAt, dimensions: { punchType: 'Jab' } });
@@ -453,6 +454,42 @@ describe('the whole-session boxes (Jason 2026-10-17, "B: Longer sparring form")'
     const after = await latestValues();
     expect(after['MVP-02:punches_per_active_minute']).toBe(9);
     expect(after['MVP-05:value']).toBe(3);
+  });
+});
+
+// OD-2026-12-02-005 item 7: the sparring page sends a per-type count or
+// "Punches you took" left blank as null, never as 0. A blank is not counted:
+// MVP-03 and MVP-04 run only on numbers filled in (Overwatch Q1 A on #2307),
+// and a 0 is still an answer.
+describe('a box left blank is unknown, not zero (OD-2026-12-02-005 item 7)', () => {
+  test('blank per-type counts and a blank "Punches you took" run neither MVP-03 nor MVP-04, and leave no row', async () => {
+    await logEntry('sparring_1000', '2026-10-17T15:00:00.000Z', { thrown: null, landed: null, taken: null, allLanded: 12 });
+    expect(await latestValues()).toEqual({});
+    expect(await repository.listActiveFormulaResults({ organizationId: ORG_ID, athleteId: ATHLETE_ID })).toEqual([]);
+  });
+
+  test('a 0 is an answer; clearing a number with a fix retires its formula instead of re-running it', async () => {
+    const entry = await logEntry('sparring_1000', '2026-10-17T15:00:00.000Z', { thrown: 10, landed: 5, taken: 0, allLanded: 12 });
+    expect(await latestValues()).toEqual({ 'MVP-03:accuracy_jab': 50, 'MVP-04:value': 12 });
+
+    expect(await correct(entry.taken, null)).toEqual([]);
+    expect(await correct(entry.landed, null)).toEqual([]);
+    expect(await latestValues()).toEqual({});
+    expect(await repository.listActiveFormulaResults({ organizationId: ORG_ID, athleteId: ATHLETE_ID })).toEqual([]);
+  });
+
+  test('numbers left blank and filled in later with a fix run MVP-03 and MVP-04 then', async () => {
+    const contextId = 'sparring_1000';
+    const entry = await logEntry(contextId, '2026-10-17T15:00:00.000Z', { thrown: 10, landed: null, taken: null, allLanded: 12 });
+    expect(await latestValues()).toEqual({});
+
+    // What the observations route does for each correction: re-run what the
+    // blank fed (nothing), then detect what the context now satisfies.
+    for (const [blank, value] of [[entry.landed, 5], [entry.taken, 3]] as const) {
+      expect(await correct(blank, value)).toEqual([]);
+      await autoCalculation.autoCalculateForObservationContext({ organizationId: ORG_ID, athleteId: ATHLETE_ID, contextId });
+    }
+    expect(await latestValues()).toEqual({ 'MVP-03:accuracy_jab': 50, 'MVP-04:value': 9 });
   });
 });
 
