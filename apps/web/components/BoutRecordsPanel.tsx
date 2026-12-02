@@ -1,7 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { ATHLETE_SAFETY_PAGE, handOffArrivalAthlete, isPlainClick } from '@/components/decisionLoopArrival';
+import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { apiBase } from '@/src/lib/apiBase';
 import { gymDayIso } from '@/src/lib/gymTime';
@@ -9,8 +12,10 @@ import { refusalWords } from '@/src/lib/serverRefusalWords';
 
 // Bout records, the staff record (Backbone P8; lane BB-2), under Bout History
 // for the athlete the coach picked, remounted (a key) for another athlete.
-// BB2-9a: the list and the reading; BB2-9b: recording; answer, link and void
-// are BB2-9c.
+// BB2-9a: the list and the reading; BB2-9b: recording; BB2-9c: on a live bout,
+// answering the restriction question once, linking the member's medical
+// restriction once, marking it entered in error (gym admin), and on a KO the
+// way to record the restriction (Rule 15.6(4)) on Athlete Safety.
 //
 // A LINKED bout reads its competition entry's result and is dated the
 // competition's day under its sanctioning body (plan Q5 A); the result is
@@ -39,8 +44,15 @@ export const RESULT_WORDS: ReadonlyArray<readonly [string, string]> = [
 export const PRESENTATION_WORDS: ReadonlyArray<readonly [string, string]> = [
   ['normal', 'Normal'], ['slowed', 'Slowed'], ['unsteady', 'Unsteady'], ['withdrawn', 'Withdrawn'], ['other_concern', 'Other concern'],
 ];
+/** The P22 sources, in the medical restrictions panel's words. */
+export const SOURCE_WORDS: ReadonlyArray<readonly [string, string]> = [
+  ['ringside_affidavit', 'Ringside Restriction Affidavit'], ['training_knockout_or_concussion', 'Training knockout or concussion'],
+  ['other', 'Other'],
+];
 const ASKED = ['ko', 'rsc', 'rsc_i'];
 const ANSWER_WORDS: Readonly<Record<string, string>> = { yes: 'yes', no: 'no', unknown: 'not known' };
+const question = (method: string) =>
+  (method === 'ko' ? 'Was a restriction issued after this knockout?' : 'Did the ringside physician issue a Restriction Affidavit?');
 
 const words = (pairs: ReadonlyArray<readonly [string, string]>, value: string | null) =>
   pairs.find(([key]) => key === value)?.[1] ?? value ?? 'Not recorded';
@@ -113,6 +125,14 @@ const isEntry = (value: unknown): value is Entry => {
     .every((key) => typeof (e as Record<string, unknown>)[key] === 'string') && (e.result === null || typeof e.result === 'string');
 };
 
+interface Restriction { restriction_id: string; source: string; start_date: string; minimum_end_date: string; voided_at: string | null }
+
+const isRestriction = (value: unknown): value is Restriction => {
+  const r = value as Record<string, unknown> | null;
+  return !!r && ['restriction_id', 'source', 'start_date', 'minimum_end_date'].every((key) => typeof r[key] === 'string')
+    && (r.voided_at === null || typeof r.voided_at === 'string');
+};
+
 /** The facts of one bout, in words. Not recorded is never none. */
 export function boutFacts(bout: StaffBout): string[] {
   const rounds = bout.scheduled_rounds === null
@@ -140,6 +160,7 @@ const EMPTY = {
 
 const NOT_LINKED = 'none';
 const NOT_KNOWN = 'The answer did not come back, so this bout may or may not have saved. The list was read again: check it before recording this bout again.';
+const ROW_NOT_KNOWN = 'No reply came back, so this may or may not have saved. The list was read again: check it before trying again.';
 /** The route's ranges (recordInput), in words: mirrored, never stricter. */
 const RANGES: ReadonlyArray<readonly ['scheduled' | 'completed' | 'length', number, number, string]> = [
   ['scheduled', 1, 15, 'Rounds scheduled is a whole number from 1 to 15.'],
@@ -161,6 +182,17 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
   const [saved, setSaved] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(EMPTY);
+  // The bout whose action the outcome answers, shown in its row; null: the record form's.
+  const [outcomeAt, setOutcomeAt] = useState<string | null>(null);
+  const [acting, setActing] = useState<{ id: string; kind: 'link' | 'void' } | null>(null);
+  const [inputs, setInputs] = useState<Record<string, string>>({});
+  // Read when a link opens, never before: the bouts' read stays one read.
+  const [restrictions, setRestrictions] = useState<Restriction[] | 'loading' | 'failed'>('loading');
+  const restrictionSeq = useRef(0);
+  const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
+  // The client session names a gym admin 'admin' (ClubRole); the route admits
+  // organization_admin and admin to void and refuses everyone else.
+  const viewerCanVoid = session?.role === 'admin';
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -205,8 +237,54 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
   // The read is the outside system this effect keeps in step with; its state lands after the fetch.
   useEffect(() => { void read(); }, [read]);
 
-  const refuse = (text: string) => { setUnsure(false); setSaved(null); setRefusal(text); };
+  const refuse = (text: string, at: string | null = null) => { setOutcomeAt(at); setUnsure(false); setSaved(null); setRefusal(text); };
   const clearOutcome = () => { setRefusal(null); setUnsure(false); setSaved(null); };
+
+  /**
+   * One write at a time: every caller returns while `writing` is held (a ref, so
+   * two taps in one frame still send one), before any refusal of its own.
+   * A 4xx changed nothing; a 5xx or no answer may have saved, so it says not
+   * known. `settle` runs unless refused; the list is read again either way.
+   */
+  const post = async (body: Record<string, unknown>, done: string, at: string | null, notKnown: string, settle: () => void) => {
+    writing.current = true;
+    setBusy(true);
+    setRefusal(null);
+    setUnsure(false);
+    setSaved(null);
+    setOutcomeAt(at);
+    let outcome: 'saved' | 'refused' | 'unknown' = 'unknown';
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/coach/bout-records`, {
+        method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      if (response.ok) {
+        outcome = 'saved';
+      } else {
+        const payload = ((await response.json().catch(() => null)) ?? {}) as { error?: string };
+        outcome = response.status < 500 ? 'refused' : 'unknown';
+        if (live.current) {
+          setUnsure(outcome === 'unknown');
+          setRefusal(outcome === 'unknown' ? notKnown : refusalWords({ error: payload.error, status: response.status }));
+        }
+      }
+    } catch {
+      if (live.current) {
+        setUnsure(true);
+        setRefusal(notKnown);
+      }
+    } finally {
+      if (live.current) {
+        if (outcome === 'saved') setSaved(done);
+        // Unknown settles too: the list, read again, shows whether it saved.
+        if (outcome !== 'refused') settle();
+        await read();
+      }
+      writing.current = false;
+      if (live.current) setBusy(false);
+    }
+    return outcome;
+  };
   // A new method asks its own restriction question afresh.
   const set = (field: keyof typeof EMPTY, value: string) =>
     setForm((f) => ({ ...f, [field]: value, ...(field === 'method' ? { restriction: '' } : {}) }));
@@ -291,45 +369,75 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
     if (form.presentation) body.post_bout_presentation = form.presentation;
     if (form.note.trim()) body.coach_note = form.note.trim();
     if (asked && form.restriction) body.restriction_issued = form.restriction;
+    // Unknown closes the form too: a kept form invites a second copy.
+    await post(body, 'Bout saved.', null, NOT_KNOWN, () => { setOpen(false); setForm(EMPTY); });
+  };
 
-    writing.current = true;
-    setBusy(true);
-    setRefusal(null);
-    setUnsure(false);
-    setSaved(null);
-    let outcome: 'saved' | 'refused' | 'unknown' = 'unknown';
-    try {
-      const response = await fetch(`${apiBase()}/api/pilot/coach/bout-records`, {
-        method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-      });
-      if (response.ok) {
-        outcome = 'saved';
-      } else {
-        const payload = ((await response.json().catch(() => null)) ?? {}) as { error?: string };
-        outcome = response.status < 500 ? 'refused' : 'unknown';
-        if (live.current) {
-          setUnsure(outcome === 'unknown');
-          setRefusal(outcome === 'unknown' ? NOT_KNOWN : refusalWords({ error: payload.error, status: response.status }));
-        }
-      }
-    } catch {
-      if (live.current) {
-        setUnsure(true);
-        setRefusal(NOT_KNOWN);
-      }
-    } finally {
-      if (live.current) {
-        if (outcome === 'saved') setSaved('Bout saved.');
-        // Unknown closes the form too: the list, read again, shows whether it saved.
-        if (outcome !== 'refused') {
-          setOpen(false);
-          setForm(EMPTY);
-        }
-        await read();
-      }
-      writing.current = false;
-      if (live.current) setBusy(false);
+  // Each row's own inputs, by bout.
+  const typed = (id: string, field: string) => inputs[`${id}:${field}`] ?? '';
+  const enter = (id: string, field: string, value: string) => setInputs((all) => ({ ...all, [`${id}:${field}`]: value }));
+  const forget = (id: string, field: string) => setInputs((all) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== `${id}:${field}`)));
+  const close = (id: string, field: string) => { forget(id, field); setActing(null); };
+  // The route's link rule: live, the member's, starting on or after the bout.
+  const offered = (bout: StaffBout) =>
+    (Array.isArray(restrictions) ? restrictions.filter((r) => !r.voided_at && r.start_date >= bout.bout_date) : [])
+      .sort((x, y) => x.start_date.localeCompare(y.start_date));
+
+  const answer = async (bout: StaffBout) => {
+    if (writing.current) return;
+    const value = typed(bout.bout_id, 'answer');
+    if (value !== 'yes' && value !== 'no') {
+      refuse('Choose yes or no first.', bout.bout_id);
+      return;
     }
+    await post({ action: 'answer_restriction', bout_id: bout.bout_id, restriction_issued: value }, 'Answer saved.', bout.bout_id,
+      ROW_NOT_KNOWN, () => forget(bout.bout_id, 'answer'));
+  };
+
+  const readRestrictions = async () => {
+    setRestrictions('loading');
+    const seq = ++restrictionSeq.current;
+    const current = () => live.current && seq === restrictionSeq.current;
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/coach/medical-restrictions?athlete_id=${encodeURIComponent(athleteId)}`,
+        { method: 'GET', credentials: 'include' });
+      const payload = ((await response.json().catch(() => null)) ?? {}) as { restrictions?: unknown };
+      if (!current()) return;
+      // One row it cannot read makes "none starts after this bout" unsayable, so the read counts as failed.
+      const rows = payload.restrictions;
+      setRestrictions(response.ok && Array.isArray(rows) && rows.every(isRestriction) ? rows : 'failed');
+    } catch {
+      if (current()) setRestrictions('failed');
+    }
+  };
+  const openLink = (id: string) => {
+    clearOutcome();
+    setActing({ id, kind: 'link' });
+    void readRestrictions();
+  };
+
+  const link = async (bout: StaffBout) => {
+    if (writing.current) return;
+    const id = typed(bout.bout_id, 'link');
+    if (!offered(bout).some((r) => r.restriction_id === id)) {
+      refuse('Choose the restriction first.', bout.bout_id);
+      return;
+    }
+    const outcome = await post({ action: 'link_restriction', bout_id: bout.bout_id, restriction_id: id }, 'Restriction linked.',
+      bout.bout_id, ROW_NOT_KNOWN, () => close(bout.bout_id, 'link'));
+    // A refusal may mean the list changed since it was read (a restriction marked entered in error): read it again.
+    if (outcome === 'refused' && live.current) void readRestrictions();
+  };
+
+  const markVoid = async (bout: StaffBout) => {
+    if (writing.current) return;
+    const reason = typed(bout.bout_id, 'void').trim();
+    if (!reason) {
+      refuse('Say why this record was entered in error.', bout.bout_id);
+      return;
+    }
+    await post({ action: 'void', bout_id: bout.bout_id, reason }, 'Marked entered in error.', bout.bout_id, ROW_NOT_KNOWN,
+      () => close(bout.bout_id, 'void'));
   };
 
   const select = (id: string, label: string, field: keyof typeof EMPTY, options: ReadonlyArray<readonly [string, string]>, blank: string) => (
@@ -356,6 +464,118 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
     void read();
   };
 
+  const outcome = (
+    <>
+      {refusal && (
+        <div className="alert alert--warning" role="alert">
+          <span className="alert-icon" aria-hidden="true">▲</span>
+          <div className="alert-body">
+            <p className="alert-title">{unsure ? 'Not known if saved' : 'Not saved'}</p>
+            <p className="alert-msg">{refusal}</p>
+          </div>
+        </div>
+      )}
+      {saved && <p className="t-body" role="status">{saved}</p>}
+    </>
+  );
+  // A row's outcome shows in its row; one whose row is not on screen shows below.
+  const outcomeBelow = outcomeAt === null || readError !== null || !(bouts ?? []).some((b) => b.bout_id === outcomeAt);
+
+  /** What a live bout takes: the restriction answer, a link, a void (gym admin), and on a KO the way to record one. */
+  const actions = (bout: StaffBout) => {
+    const id = bout.bout_id;
+    const linking = acting?.id === id && acting.kind === 'link';
+    const voiding = acting?.id === id && acting.kind === 'void';
+    // The route's guard: nothing linked yet, and not answered no or not known.
+    const canLink = !bout.restriction_id && (bout.restriction_issued === null || bout.restriction_issued === 'yes');
+    const choices = offered(bout);
+    const cancel = (
+      <button type="button" className="btn btn--ghost" onClick={() => { close(id, voiding ? 'void' : 'link'); clearOutcome(); }}>Cancel</button>
+    );
+    return (
+      <fieldset disabled={busy} className="border-0 p-0 m-0 space-y-[var(--s2)]"
+        aria-label={`The bout of ${formatCalendarDay(bout.bout_date)}${bout.competition_name ? `, ${bout.competition_name}` : ''}`}>
+        {bout.restriction_issued === 'unknown' && (
+          <div className="flex flex-wrap items-end gap-[var(--s3)]">
+            <div className="field">
+              <label className="t-label" htmlFor={`bout-answer-${id}`}>{question(bout.method)}</label>
+              <select id={`bout-answer-${id}`} className="select input--kiosk" value={typed(id, 'answer')}
+                onChange={(event) => enter(id, 'answer', event.target.value)}>
+                <option value="">Choose yes or no</option>
+                <option value="yes">Yes</option>
+                <option value="no">No</option>
+              </select>
+            </div>
+            <button type="button" className="btn btn--ghost" onClick={() => void answer(bout)}>
+              {typed(id, 'answer') === 'yes' ? 'Save answer: Yes' : typed(id, 'answer') === 'no' ? 'Save answer: No' : 'Save answer'}
+            </button>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-[var(--s3)]">
+          {bout.method === 'ko' && bout.result !== 'won' && !bout.restriction_id && (
+            <Link href={`${ATHLETE_SAFETY_PAGE}#medical-restrictions`} className="btn btn--ghost" aria-disabled={busy || undefined}
+              onClick={(event) => {
+                // While a write is out, leaving would hide its outcome.
+                if (busy) event.preventDefault();
+                else if (isPlainClick(event)) handOffArrivalAthlete(athleteId, ATHLETE_SAFETY_PAGE);
+              }}>
+              Record the restriction
+            </Link>
+          )}
+          {canLink && !linking && (
+            <button type="button" className="btn btn--ghost" onClick={() => void openLink(id)}>Link a medical restriction</button>
+          )}
+          {viewerCanVoid && !voiding && (
+            <button type="button" className="btn btn--ghost" onClick={() => { clearOutcome(); setActing({ id, kind: 'void' }); }}>
+              Mark entered in error
+            </button>
+          )}
+        </div>
+        {linking && canLink && (restrictions === 'loading' ? (
+          <p className="t-muted">Loading the medical restrictions…</p>
+        ) : restrictions === 'failed' ? (
+          <div className="space-y-[var(--s2)]">
+            <p className="t-body">The medical restrictions could not be loaded, so none can be linked now. This does not mean there are none.</p>
+            {cancel}
+          </div>
+        ) : choices.length === 0 ? (
+          <div className="space-y-[var(--s2)]">
+            <p className="t-body">No medical restriction of this athlete starts on or after this bout, so none can be linked.</p>
+            {cancel}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-end gap-[var(--s3)]">
+            <div className="field">
+              <label className="t-label" htmlFor={`bout-link-${id}`}>Medical restriction starting on or after this bout</label>
+              <select id={`bout-link-${id}`} className="select input--kiosk" value={typed(id, 'link')}
+                onChange={(event) => enter(id, 'link', event.target.value)}>
+                <option value="">Choose the restriction</option>
+                {choices.map((r) => (
+                  <option key={r.restriction_id} value={r.restriction_id}>
+                    From {formatCalendarDay(r.start_date)} · {words(SOURCE_WORDS, r.source)} · minimum end date {formatCalendarDay(r.minimum_end_date)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button type="button" className="btn btn--ghost" onClick={() => void link(bout)}>Link restriction</button>
+            {cancel}
+          </div>
+        ))}
+        {voiding && (
+          <div className="flex flex-wrap items-end gap-[var(--s3)]">
+            <div className="field grow">
+              <label className="t-label" htmlFor={`bout-void-${id}`}>Entered in error? Say why (gym admin only)</label>
+              <input id={`bout-void-${id}`} className="input input--kiosk" maxLength={500} value={typed(id, 'void')}
+                onChange={(event) => enter(id, 'void', event.target.value)} />
+            </div>
+            <button type="button" className="btn btn--ghost" onClick={() => void markVoid(bout)}>Mark entered in error</button>
+            {cancel}
+          </div>
+        )}
+      </fieldset>
+    );
+  };
+
   return (
     <section className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]"
       aria-label={`Bout records: ${athleteName}`} data-testid="bout-records">
@@ -369,7 +589,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
           )}
         </div>
       ) : bouts === null ? (
-        <p className="t-muted">Loading the bout records...</p>
+        <p className="t-muted">Loading the bout records…</p>
       ) : (
         <>
           {hidden > 0 && (
@@ -422,6 +642,8 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
                       <p className="t-body text-[color:var(--bone-300)]">{tk.counted_from}</p>
                     </div>
                   )}
+                  {!bout.voided_at && actions(bout)}
+                  {outcomeAt === bout.bout_id && outcome}
                 </li>
               );
             })}
@@ -476,9 +698,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
           )}
           {select('bout-type', 'Bout type', 'type', BOUT_TYPE_WORDS, 'Choose the bout type')}
           {select('bout-method', 'Method', 'method', METHOD_WORDS, 'Choose the method')}
-          {asked && select('bout-restriction',
-            form.method === 'ko' ? 'Was a restriction issued after this knockout?' : 'Did the ringside physician issue a Restriction Affidavit?',
-            'restriction', [['yes', 'Yes'], ['no', 'No']], 'Not known')}
+          {asked && select('bout-restriction', question(form.method), 'restriction', [['yes', 'Yes'], ['no', 'No']], 'Not known')}
           {input('bout-scheduled', 'Rounds scheduled', 'scheduled', 'text', { inputMode: 'numeric' })}
           {input('bout-completed', 'Rounds completed', 'completed', 'text', { inputMode: 'numeric' })}
           {input('bout-length', 'Round length (seconds)', 'length', 'text', { inputMode: 'numeric' })}
@@ -503,16 +723,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
         </button>
       )}
 
-      {refusal && (
-        <div className="alert alert--warning" role="alert">
-          <span className="alert-icon" aria-hidden="true">▲</span>
-          <div className="alert-body">
-            <p className="alert-title">{unsure ? 'Not known if saved' : 'Not saved'}</p>
-            <p className="alert-msg">{refusal}</p>
-          </div>
-        </div>
-      )}
-      {saved && <p className="t-body" role="status">{saved}</p>}
+      {outcomeBelow && outcome}
     </section>
   );
 }
