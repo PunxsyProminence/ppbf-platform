@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import DonationQr from "@/components/DonationQr";
 import PhotoSlot from "@/components/PhotoSlot";
 import { DONATION_LINKS } from "@/src/shared/donationLinks";
 import PublicInterestForm from "@/components/PublicInterestForm";
@@ -647,22 +648,28 @@ export default async function HomePage() {
             Support {org.shortName}
           </h2>
           <div className="mt-[var(--s5)] flex flex-wrap items-center gap-[var(--s3)] sm:gap-[var(--s4)]">
-            <a
-              href={DONATION_LINKS.oneTime}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn text-sm sm:text-base"
-            >
-              Donate
-            </a>
-            <a
-              href={DONATION_LINKS.monthly}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn--ghost text-sm sm:text-base"
-            >
-              Suggested monthly donation
-            </a>
+            <div className="flex items-center gap-[var(--s3)]">
+              <a
+                href={DONATION_LINKS.oneTime}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn text-sm sm:text-base"
+              >
+                Donate
+              </a>
+              <DonationQr link={DONATION_LINKS.oneTime} label="Donate" className="w-[8rem] shrink-0" />
+            </div>
+            <div className="flex items-center gap-[var(--s3)]">
+              <a
+                href={DONATION_LINKS.monthly}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn--ghost text-sm sm:text-base"
+              >
+                Suggested monthly donation
+              </a>
+              <DonationQr link={DONATION_LINKS.monthly} label="Suggested monthly donation" className="w-[8rem] shrink-0" />
+            </div>
           </div>
           <p className="t-body mt-[var(--s3)] max-w-[68ch]">
             Cost is never a barrier to training here. Youth train free, and the adult $20 a month is a suggested donation, not a fee.
