@@ -153,10 +153,11 @@ function said(run: Run): string {
 }
 
 /** A real VAPID key pair, as App Overwatch's release would make one: P-256, base64url, no padding. */
-function keyPair(): { publicKey: string; privateKey: string } {
+function keyPair(fixedPrivateHex?: string): { publicKey: string; privateKey: string } {
   const ecdh = createECDH('prime256v1');
-  ecdh.generateKeys();
-  return { publicKey: ecdh.getPublicKey().toString('base64url'), privateKey: ecdh.getPrivateKey().toString('base64url') };
+  if (fixedPrivateHex) ecdh.setPrivateKey(Buffer.from(fixedPrivateHex, 'hex'));
+  else ecdh.generateKeys();
+  return { publicKey: ecdh.getPublicKey().toString('base64url'), privateKey: Buffer.from(ecdh.getPrivateKey().toString('hex').padStart(64, '0'), 'hex').toString('base64url') };
 }
 
 const KEYS = keyPair();
@@ -279,6 +280,14 @@ describe('how the web push settings reach the app', () => {
       const run = deploy(DEPLOY_STEPS[1].file, DEPLOY_STEPS[1].step, { [PUBLIC_KEY]: publicKey, [SUBJECT]: subject });
       expect({ status: run.status, azCalls: run.azCalls }).toEqual({ status: 0, azCalls: 1 });
     }
+  });
+
+  // Root cause of the random failure: node's getPrivateKey() drops a leading zero byte, so about 1 key in 256
+  // came out 31 bytes long and pushKeys (correctly) refused it. Fixed key, so it fails every run, not 1 in 256.
+  test('a key pair whose private key starts with a zero byte passes the deploy and the app alike', () => {
+    const { publicKey, privateKey } = keyPair(`00${'11'.repeat(31)}`);
+    expect(Buffer.from(privateKey, 'base64url')).toHaveLength(32);
+    expect(pushKeys({ [PUBLIC_KEY]: publicKey, [PRIVATE_KEY]: privateKey, [SUBJECT]: GOOD[SUBJECT] })).toEqual({ publicKey });
   });
 
   test('the local template carries all three names, blank', () => {
