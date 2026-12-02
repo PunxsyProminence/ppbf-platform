@@ -71,7 +71,9 @@ type Outcome = {
 // Runs in the subprocess. The stub reads the statement's shape, not its exact
 // text, so the assertions below are about behaviour rather than formatting.
 const DRIVER = `
-const spec = JSON.parse(process.env.BACKFILL_SPEC);
+let specText = '';
+for await (const part of process.stdin) specText += part;
+const spec = JSON.parse(specText);
 const m = await import(process.env.BACKFILL_MODULE);
 const rows = spec.rows.map((r) => ({ ...r }));
 const calls = [];
@@ -152,8 +154,10 @@ function drive(spec: Spec): Outcome {
       PATH: process.env.PATH ?? '',
       SYSTEMROOT: process.env.SYSTEMROOT ?? '',
       BACKFILL_MODULE: MODULE_URL,
-      BACKFILL_SPEC: JSON.stringify({ ...spec, env: { ...BASE_ENV, ...(spec.env ?? {}) } }),
     } as unknown as NodeJS.ProcessEnv,
+    // On stdin, not in the environment: a 1,200-row spec is over Linux's
+    // per-variable limit (E2BIG on CI).
+    input: JSON.stringify({ ...spec, env: { ...BASE_ENV, ...(spec.env ?? {}) } }),
     maxBuffer: 64 * 1024 * 1024,
   });
   return JSON.parse(out) as Outcome;
