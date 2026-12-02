@@ -67,6 +67,7 @@ import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mj
 import {
   ACCOUNTS_READ_SQL,
   ATHLETE_LOGIN_LOCK_SQL,
+  RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL,
   RETIRE_ACCOUNTS_SQL,
   checkApplyGate,
   countRetiredReasons,
@@ -163,6 +164,12 @@ async function main() {
     // The dry run's transaction is read only at the database, not merely by
     // convention in this file.
     await client.query(apply ? 'begin' : 'begin read only');
+    if (apply) {
+      // As the migration runners do: a lock held elsewhere fails this run
+      // instead of queueing behind it.
+      await client.query("set local lock_timeout = '10s'");
+      await client.query("set local statement_timeout = '60s'");
+    }
 
     const accounts = await client.query(ACCOUNTS_READ_SQL);
 
@@ -326,8 +333,10 @@ async function main() {
 
     // The statement and the reason for each of its guards are in
     // lib/account-cleanup-plan.mjs, where a real-database test runs it.
+    // The workflow path retires only inactive rows (it names nobody), so its
+    // statement also refuses a login that turned active after the read.
     const retired = await client.query(
-      RETIRE_ACCOUNTS_SQL,
+      redacted ? RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL : RETIRE_ACCOUNTS_SQL,
       [ids, plan.retire.map((decision) => decision.athlete_id ?? null)],
     );
 

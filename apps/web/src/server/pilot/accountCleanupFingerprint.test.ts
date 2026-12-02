@@ -24,6 +24,11 @@ const ROWS = [
   { account_id: 'gate_x', login_email: null, role: 'coach', organization_id: 'g', is_platform_owner: false, active_flag: false, deleted_at: null, athlete_record_live: false },
   { account_id: 'r-1', login_email: 'probe@example.org', role: 'coach', organization_id: 'o1', is_platform_owner: false, active_flag: false, deleted_at: null, athlete_record_live: false },
   { account_id: 'r-2', login_email: null, role: 'coach', organization_id: 'o1', is_platform_owner: false, active_flag: false, deleted_at: null, athlete_record_live: false },
+  // Gym status: a live gym's switched-off staff are held; gate-run and not-live gyms' are residue.
+  { account_id: 'live-off-coach', login_email: 'staff@example.org', role: 'coach', organization_id: 'gym-live', organization_status: 'active', is_platform_owner: false, active_flag: false, deleted_at: null, athlete_record_live: false },
+  { account_id: 'live-off-volunteer', login_email: null, role: 'volunteer', organization_id: 'gym-live', organization_status: 'active', is_platform_owner: false, active_flag: false, deleted_at: null, athlete_record_live: false },
+  { account_id: 'gate-org-off', login_email: null, role: 'coach', organization_id: 'gate_org_default', organization_status: 'active', is_platform_owner: false, active_flag: false, deleted_at: null, athlete_record_live: false },
+  { account_id: 'dead-gym-off', login_email: null, role: 'coach', organization_id: 'gym-closed', organization_status: 'suspended', is_platform_owner: false, active_flag: false, deleted_at: null, athlete_record_live: false },
 ];
 
 let out: {
@@ -31,6 +36,12 @@ let out: {
   fp: string;
   fpReordered: string;
   fpFewer: string;
+  fpEmailChanged: string;
+  fpRoleChanged: string;
+  fpOrgChanged: string;
+  holdReasons: Record<string, string>;
+  inactiveOnlySql: string;
+  plainSql: string;
   gates: Record<string, string | null>;
   counts: Record<string, number>;
 };
@@ -38,13 +49,18 @@ let out: {
 beforeAll(() => {
   const script = `
     import {
-      planAccountCleanup, planFingerprint, checkApplyGate, reasonCountsByDisposition, APPLY_CONFIRM_PHRASE,
+      planAccountCleanup, planFingerprint, checkApplyGate, RETIRE_ACCOUNTS_SQL, RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL, reasonCountsByDisposition, APPLY_CONFIRM_PHRASE,
     } from ${JSON.stringify(MODULE_URL)};
     const rows = ${JSON.stringify(ROWS)};
     const plan = planAccountCleanup(rows);
     const fp = planFingerprint(plan.retire);
     const fpReordered = planFingerprint([...plan.retire].reverse());
     const fpFewer = planFingerprint(plan.retire.slice(1));
+    const withChange = (change) => planFingerprint(plan.retire.map((d, i) => (i === 0 ? { ...d, ...change } : d)));
+    const fpEmailChanged = withChange({ login_email: 'someone.else@example.org' });
+    const fpRoleChanged = withChange({ role: 'admin' });
+    const fpOrgChanged = withChange({ organization_id: 'another-org' });
+    const holdReasons = Object.fromEntries(plan.hold.map((d) => [d.account_id, d.reason]));
     const ok = { confirm: APPLY_CONFIRM_PHRASE, expectedFingerprint: fp, fingerprint: fp };
     const gates = {
       ok: checkApplyGate(ok),
@@ -56,6 +72,8 @@ beforeAll(() => {
     };
     process.stdout.write(JSON.stringify({
       retireIds: plan.retire.map((d) => d.account_id), fp, fpReordered, fpFewer, gates,
+      fpEmailChanged, fpRoleChanged, fpOrgChanged, holdReasons,
+      inactiveOnlySql: RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL, plainSql: RETIRE_ACCOUNTS_SQL,
       counts: reasonCountsByDisposition(plan.decisions),
     }));
   `;
@@ -64,15 +82,37 @@ beforeAll(() => {
 
 describe('keep list', () => {
   test('ppbf@, Admin@, a named real login, a live athlete login and a gate fixture are never in the retire set', () => {
-    expect(out.retireIds.sort()).toEqual(['r-1', 'r-2']);
+    expect(out.retireIds.sort()).toEqual(['dead-gym-off', 'gate-org-off', 'r-1', 'r-2']);
   });
 
   test('counts per disposition and reason carry no email and no account id', () => {
     const text = JSON.stringify(out.counts);
     expect(text).not.toMatch(/@|a-admin|a-ppbf|r-1|gate_x/);
-    expect(out.counts['retire:INACTIVE_RESIDUE']).toBe(2);
+    expect(out.counts['retire:INACTIVE_RESIDUE']).toBe(4);
+    expect(out.counts['hold:INACTIVE_IN_LIVE_GYM']).toBe(2);
     expect(out.counts['keep:KEEP_LIST']).toBe(1);
     expect(out.counts['keep:PLATFORM_OWNER']).toBe(1);
+  });
+});
+
+describe('live gyms', () => {
+  test('a switched-off login in a live gym is held, never retired as residue', () => {
+    expect(out.holdReasons['live-off-coach']).toBe('INACTIVE_IN_LIVE_GYM');
+    expect(out.holdReasons['live-off-volunteer']).toBe('INACTIVE_IN_LIVE_GYM');
+    expect(out.retireIds).not.toContain('live-off-coach');
+    expect(out.retireIds).not.toContain('live-off-volunteer');
+  });
+
+  test('a gate-run organization, even marked active, and a gym that is not active are residue', () => {
+    expect(out.retireIds).toEqual(expect.arrayContaining(['gate-org-off', 'dead-gym-off']));
+  });
+});
+
+describe('retire statement of the workflow path', () => {
+  test('refuses an active row; the plain statement is unchanged', () => {
+    expect(out.inactiveOnlySql).toMatch(/and active_flag = false\s+returning account_id/);
+    expect(out.plainSql).not.toMatch(/and active_flag = false/);
+    expect(out.inactiveOnlySql.replace(/\s+and active_flag = false/, '')).toBe(out.plainSql);
   });
 });
 
@@ -81,6 +121,12 @@ describe('fingerprint and apply gate', () => {
     expect(out.fp).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(out.fpReordered).toBe(out.fp);
     expect(out.fpFewer).not.toBe(out.fp);
+  });
+
+  test('fingerprint changes with a retired login email, role or organization', () => {
+    expect(out.fpEmailChanged).not.toBe(out.fp);
+    expect(out.fpRoleChanged).not.toBe(out.fp);
+    expect(out.fpOrgChanged).not.toBe(out.fp);
   });
 
   test('apply goes on only with the exact phrase and the matching fingerprint', () => {
@@ -112,5 +158,10 @@ describe('workflow keeps the list private', () => {
     const reportJob = WORKFLOW.slice(WORKFLOW.indexOf('\n  report:'), WORKFLOW.indexOf('\n  apply:'));
     expect(reportJob).not.toMatch(/environment:/);
     expect(reportJob).toMatch(/PPBF_ACCOUNT_CLEANUP_APPLY: 'false'/);
+    // The list is stored whenever the file exists, including after a refused run.
+    expect(reportJob).toMatch(/name: Store The Private Report\n\s+id: store\n\s+if: always\(\)/);
+    // The approval page shows what was reviewed.
+    expect(WORKFLOW).toMatch(/^run-name: .*inputs\.target.*inputs\.mode.*inputs\.expected_fingerprint/m);
+    expect(applyJob).not.toMatch(/steps\.store/);
   });
 });

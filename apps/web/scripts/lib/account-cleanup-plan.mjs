@@ -116,7 +116,8 @@ export const ACCOUNTS_READ_SQL = `select a.account_id,
  *     the `not exists` on this statement's older snapshot, which cannot see
  *     the new record; this clause refuses the changed row instead.
  */
-export const RETIRE_ACCOUNTS_SQL = `update pilot.accounts
+function retireAccountsSql(extraGuard) {
+  return `update pilot.accounts
           set deleted_at = now(),
               active_flag = false,
               updated_at = now()
@@ -131,8 +132,21 @@ export const RETIRE_ACCOUNTS_SQL = `update pilot.accounts
              where t.organization_id = pilot.accounts.organization_id
                and t.athlete_id = pilot.accounts.athlete_id
                and t.deleted_at is null
-          )
+          )${extraGuard}
         returning account_id`;
+}
+
+export const RETIRE_ACCOUNTS_SQL = retireAccountsSql('');
+
+/**
+ * The same statement, refusing any row that is active when it runs. The
+ * workflow path (CL-D16) retires only inactive rows and names nobody, so a
+ * login a gym admin switches back on between the read and this update is left
+ * whole. RETIRE_ACCOUNTS_SQL does not carry this guard because a named
+ * retirement of an active account is a deliberate act of the CLI path.
+ */
+export const RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL = retireAccountsSql(`
+          and active_flag = false`);
 
 /**
  * Takes the athlete-login lock for every planned login that holds an athlete
@@ -181,6 +195,18 @@ function matchesIdentity(row, identities) {
     const wanted = normalize(identity);
     return wanted !== '' && (wanted === email || wanted === accountId);
   });
+}
+
+/** Organization ids the staging gate creates (gate_org_default, ...). */
+const GATE_ORG_ID_PREFIX = 'gate_';
+
+/**
+ * A live gym: an active organization that is not a gate-run organization. An
+ * unknown status (no organization row) is not live.
+ */
+export function isLiveGym(row) {
+  return row.organization_status === 'active'
+    && !normalize(row.organization_id).startsWith(GATE_ORG_ID_PREFIX);
 }
 
 /** Case-folded, so a differently cased gate id is still skipped rather than retired. */
@@ -354,8 +380,13 @@ export function planAccountCleanup(rows, options = {}) {
     //    using it, so it waits for a decision rather than assuming one.
     if (row.active_flag === true) return decide('hold', 'ACTIVE_NOT_ON_KEEP_LIST');
 
-    // 10. Inactive, not a parent, not on any list: the gate-run residue this
-    //     cleanup exists for.
+    // 10. Inactive, not a parent, not on any list, in a gym that is not live:
+    //     the gate-run residue this cleanup exists for. In a live gym an
+    //     inactive login may be a real coach, staff member or volunteer a gym
+    //     admin switched off, which is reversible (OD-2026-10-07-009,
+    //     OD-2026-11-19-025) and D16 keeps real people, so it is held for the
+    //     owner to see (CL-D16, App Overwatch's review of #2335).
+    if (isLiveGym(row)) return decide('hold', 'INACTIVE_IN_LIVE_GYM');
     return decide('retire', 'INACTIVE_RESIDUE');
   });
 
@@ -454,14 +485,21 @@ export function maskEmailForRole(loginEmail, role, athleteLinked = false) {
 export const APPLY_CONFIRM_PHRASE = 'RETIRE TEST LOGINS';
 
 /**
- * Fingerprint of the set a run would retire: sha256 over the sorted
- * account_id and athlete_id of every `retire` decision. Report mode prints it;
+ * Fingerprint of the set a run would retire: sha256 over the sorted account_id,
+ * athlete_id, lowercased login email, role and organization_id of every
+ * `retire` decision. Report mode prints it;
  * apply mode refuses unless a fresh plan gives the same value, so apply can
  * only act on the list that was reviewed.
  */
 export function planFingerprint(retire) {
   const lines = retire
-    .map((decision) => `${decision.account_id}\t${decision.athlete_id ?? ''}`)
+    .map((decision) => [
+      decision.account_id,
+      decision.athlete_id ?? '',
+      normalize(decision.login_email),
+      decision.role ?? '',
+      decision.organization_id ?? '',
+    ].join('\t'))
     .sort();
   return `sha256:${createHash('sha256').update(lines.join('\n')).digest('hex')}`;
 }

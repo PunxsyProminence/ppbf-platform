@@ -1,5 +1,11 @@
 name: cleanup-test-logins
 
+# The run name carries target, mode and, for apply, the whole expected
+# fingerprint, so the production approval page ties the approver's click to the
+# list that was reviewed. (Workflow expressions have no substring function, so
+# the fingerprint is not shortened; it is not a secret.)
+run-name: cleanup-test-logins ${{ inputs.target }} ${{ inputs.mode }} ${{ inputs.mode == 'apply' && inputs.expected_fingerprint || '' }}
+
 # D16, Jason: "Remove all test logins" (docs/current/OWNER_DECISIONS.md,
 # OD-2026-10-08-009). Runs apps/web/scripts/pilot-cleanup-accounts.mjs, whose
 # policy is apps/web/scripts/lib/account-cleanup-plan.mjs (keep list, hold list,
@@ -28,9 +34,13 @@ name: cleanup-test-logins
 #
 # The held logins (the hold list, active accounts on no list, parents) are in
 # the private report too and are NOT retired by this workflow: naming one needs
-# a login or account id, which a public run input must not carry. The re-homed
-# parent test login stays on the keep list (App Overwatch, #2335); parents are
-# held by the policy and are never retired here.
+# a login or account id, which a public run input must not carry. Two rulings
+# shape what stays: the shared coach test login stays (D16 named it, but
+# OD-2026-10-19-012 runs the pilot tests on it), and the re-homed parent test
+# login is held by the parent rule, never retired here. An inactive login in a
+# live gym is held as INACTIVE_IN_LIVE_GYM (a gym admin's switch-off is
+# reversible and D16 keeps real people), so only rows in a gym that is not live
+# are retired as residue.
 #
 # WHERE IT RUNS: as cleanup-audit-test-records.yml does it (the `launch` job
 # at the end). The Azure runner admits a job only once
@@ -201,10 +211,18 @@ jobs:
       # blob name goes to the summary; the list itself never does.
       - name: Store The Private Report
         id: store
+        if: always() && steps.guard.outcome == 'success'
         env:
           TARGET: ${{ inputs.target }}
         run: |
           set -euo pipefail
+          # The script writes the file before its blast-radius check, so a
+          # refused run still leaves the list for Jason; a run that failed
+          # before reading leaves none.
+          if [ ! -f "$RUNNER_TEMP/d16-private-report.json" ]; then
+            echo "No private report was written by this run."
+            exit 0
+          fi
           BLOB_NAME="d16-test-logins/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${TARGET}.json"
           az storage container create \
             --name "$BACKUP_CONTAINER" \
@@ -379,7 +397,6 @@ jobs:
           TARGET: ${{ inputs.target }}
           EXPECTED_FINGERPRINT: ${{ inputs.expected_fingerprint }}
           JOB_STATUS: ${{ job.status }}
-          BLOB: ${{ steps.store.outputs.blob }}
         run: |
           RESULT="$(grep -m1 -E '"event":"account.cleanup.(plan|completed)"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
           DONE="$(grep -m1 -E '"event":"account.cleanup.completed"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
@@ -390,7 +407,6 @@ jobs:
             echo "- target: \`$TARGET\`"
             echo "- result: \`$JOB_STATUS\`"
             echo "- expected fingerprint: \`${EXPECTED_FINGERPRINT:-none}\`"
-            if [ -n "$BLOB" ]; then echo "- private report: \`$BLOB\`"; fi
             echo ''
             for LINE in "$RESULT" "$DONE" "$REFUSED"; do
               if [ -n "$LINE" ]; then
