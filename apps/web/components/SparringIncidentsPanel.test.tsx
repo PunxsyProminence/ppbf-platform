@@ -5,18 +5,23 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { StrictMode } from 'react';
 
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
-import SparringIncidentsPanel, { BODY_AREA_WORDS, INCIDENT_TYPE_WORDS } from './SparringIncidentsPanel';
+import SparringIncidentsPanel, { BODY_AREA_WORDS, INCIDENT_TYPE_WORDS, type IncidentSegment } from './SparringIncidentsPanel';
+import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 
 /*
- * The staff panel for sparring hard incidents (P20), read side (BB2-7a). The
- * route decides everything (sparringIncidents.pg.test.ts); this asserts what
- * the SURFACE promises: days lost read in words and never as 0 when unknown,
- * whose days they are, the notes with their sources, and a read that failed or
- * a row it cannot draw is never shown as none.
+ * The staff panel for sparring hard incidents (P20, BB2-7). The route decides
+ * everything (sparringIncidents.pg.test.ts); this asserts what the SURFACE
+ * promises: days lost read in words and never as 0 when unknown, whose days
+ * they are, the notes with the one report tap, each form sends what it was
+ * given, one write at a time, and a coach is not offered the void.
  */
 
+const SEGMENTS: IncidentSegment[] = [
+  { exposure_id: 'e1', sparring_day: '2026-10-02', segment_number: 1 },
+  { exposure_id: 'e2', sparring_day: '2026-10-02', segment_number: 2 },
+];
 const NAMES: Record<string, string> = { 'ath-1': 'Rosa Delgado', 'ath-2': 'Marcus Webb' };
 const USAB = { key: 'usab_incident_report', text: 'USA Boxing reports: test text.', sources: ['Jason 2026-10-25', 'EXT-USAB-2026'] };
 const CRT = { key: 'concussion_information', text: 'Concussion information: test text.', sources: ['EXT-CRT6-2023'] };
@@ -46,26 +51,34 @@ function incident(overrides: Record<string, unknown> = {}) {
   };
 }
 
-let calls: string[];
+let calls: Array<{ url: string; method: string; body?: Record<string, unknown> }>;
 
-function serve(incidents: unknown[] | 'fail' | 'throw') {
+function serve(incidents: unknown[] | 'fail', post: { status?: number; error?: string; hold?: boolean } = {}) {
   calls = [];
-  global.fetch = jest.fn(async (url: RequestInfo | URL) => {
-    calls.push(String(url));
-    if (incidents === 'throw') throw new TypeError('Failed to fetch');
-    if (incidents === 'fail') return { ok: false, status: 500, json: async () => ({}) } as Response;
-    return { ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-09', incidents }) } as Response;
+  global.fetch = jest.fn((url: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    calls.push({ url: String(url), method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    if (method === 'POST') {
+      if (post.hold) return new Promise<Response>(() => {});
+      const status = post.status ?? 200;
+      return Promise.resolve({ ok: status < 300, status, json: async () => (status < 300 ? { ok: true } : { error: post.error }) } as Response);
+    }
+    if (incidents === 'fail') return Promise.resolve({ ok: false, status: 500, json: async () => ({}) } as Response);
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-09', incidents }) } as Response);
   }) as unknown as typeof fetch;
 }
 
-async function show(incidents: unknown[] | 'fail' | 'throw') {
-  serve(incidents);
+async function show(incidents: unknown[] | 'fail', post?: Parameters<typeof serve>[1], onBusy?: (busy: boolean) => void) {
+  serve(incidents, post);
   await act(async () => {
-    render(<SparringIncidentsPanel athleteId="ath-1" nameOf={(id) => NAMES[id]} />);
+    render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} onBusy={onBusy} />);
   });
 }
 
+const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.body);
+
 afterEach(() => {
+  clearRoleSession();
   jest.restoreAllMocks();
 });
 
@@ -78,19 +91,10 @@ test("the type and body-area lists are the server's, in its order", () => {
   expect(list('BODY_AREAS')).toHaveLength(20);
 });
 
-test('reads the member through the route, and writes nothing', async () => {
+test('reads the member through the route', async () => {
   await show([]);
-  expect(calls).toEqual([expect.stringContaining('/api/pilot/coach/sparring-incidents?athlete_id=ath-1')]);
+  expect(calls[0].url).toContain('/api/pilot/coach/sparring-incidents?athlete_id=ath-1');
   expect(screen.getByText('No hard incident on file for this member.')).toBeTruthy();
-  expect(screen.queryAllByRole('button')).toHaveLength(0);
-});
-
-test('under StrictMode the list still loads', async () => {
-  serve([incident()]);
-  await act(async () => {
-    render(<StrictMode><SparringIncidentsPanel athleteId="ath-1" nameOf={(id) => NAMES[id]} /></StrictMode>);
-  });
-  expect(screen.getAllByTestId('spar-incident')).toHaveLength(1);
 });
 
 test('days lost read in words: returned with the band, 0, still out, not recorded, voided', async () => {
@@ -111,19 +115,6 @@ test('days lost read in words: returned with the band, 0, still out, not recorde
   expect(unknown).not.toMatch(/Days lost: 0/);
 });
 
-test('every band in words; out from a day not reached yet; no whose-days line on a voided record', async () => {
-  await show([
-    incident({ incident_id: 'a', days_lost: { status: 'returned', days: 28, ioc_band: '8-28' } }),
-    incident({ incident_id: 'b', days_lost: { status: 'returned', days: 29, ioc_band: 'over_28' } }),
-    incident({ incident_id: 'c', days_lost: { status: 'still_out', first_day_lost: '2026-10-10', days_so_far: 0 } }),
-    incident({ incident_id: 'd', voided_at: '2026-10-04T00:00:00Z', days_lost: { status: 'voided' } }),
-  ]);
-  expect(screen.getByText('Days lost: 28 (IOC band 8-28 days).')).toBeTruthy();
-  expect(screen.getByText('Days lost: 29 (IOC band over 28 days).')).toBeTruthy();
-  expect(screen.getByText(/^Out from .*: no day lost yet\.$/)).toBeTruthy();
-  expect(screen.getAllByTestId('spar-incident')[3].textContent).not.toMatch(/These days|count/);
-});
-
 test('whose days, and a round seen from the partner side', async () => {
   await show([
     incident({ incident_id: 'a', involved: 'partner', days_lost_count_for_member: false }),
@@ -140,7 +131,7 @@ test('whose days, and a round seen from the partner side', async () => {
   expect(deleted.textContent).toContain("As the partner, in another member's segment.");
 });
 
-test('notes with their sources and a filed report date; none on a voided record', async () => {
+test('notes with their sources; the report tap until a date is on file; none on a voided record', async () => {
   await show([
     incident({ incident_id: 'a', incident_type: 'H3_stopped_head_or_suspected_concussion', notes: [USAB, CRT] }),
     incident({ incident_id: 'b', incident_type: 'H2_knockdown_or_count', notes: [USAB], usab_report_filed_on: '2026-10-03' }),
@@ -149,9 +140,127 @@ test('notes with their sources and a filed report date; none on a voided record'
   const [h3, h2, voided] = screen.getAllByTestId('spar-incident');
   expect(within(h3).getByTestId('spar-note-usab_incident_report').textContent).toContain('Sources: Jason 2026-10-25; EXT-USAB-2026');
   expect(within(h3).getByTestId('spar-note-concussion_information').textContent).toContain('Concussion information: test text.');
-  expect(within(h3).queryByText(/^Report filed /)).toBeNull();
+  expect(within(h2).queryByRole('button', { name: 'Report filed today' })).toBeNull();
   expect(within(h2).getByText(/^Report filed /)).toBeTruthy();
   expect(within(voided).queryByTestId('spar-note-usab_incident_report')).toBeNull();
+  await act(async () => {
+    fireEvent.click(within(h3).getByRole('button', { name: 'Report filed today' }));
+  });
+  expect(posts()).toEqual([{ action: 'usab_report', incident_id: 'a' }]);
+});
+
+test('record sends what was chosen, and the list is read again', async () => {
+  await show([]);
+  fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+  fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'e2' } });
+  fireEvent.change(screen.getByLabelText('What happened'), { target: { value: 'H2_knockdown_or_count' } });
+  fireEvent.change(screen.getByLabelText('Who was involved'), { target: { value: 'partner' } });
+  fireEvent.change(screen.getByLabelText('Body area (optional)'), { target: { value: 'head' } });
+  fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: ' Dropped in round 2. ' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+  });
+  expect(posts()).toEqual([{
+    action: 'record', exposure_id: 'e2', incident_type: 'H2_knockdown_or_count', involved: 'partner', body_area: 'head',
+    coach_note: 'Dropped in round 2.',
+  }]);
+  expect(calls.filter((c) => c.method === 'GET')).toHaveLength(2);
+  expect(screen.getByRole('status').textContent).toBe('Incident saved.');
+});
+
+test('record without a body area or note leaves them out; a missing choice sends nothing', async () => {
+  await show([]);
+  fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+  fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'e1' } });
+  fireEvent.change(screen.getByLabelText('What happened'), { target: { value: 'H1_harder_than_agreed' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+  });
+  expect(posts()).toEqual([]);
+  expect(screen.getByRole('alert').textContent).toContain('Save needs all three.');
+  fireEvent.change(screen.getByLabelText('Who was involved'), { target: { value: 'both' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+  });
+  expect(posts()).toEqual([{ action: 'record', exposure_id: 'e1', incident_type: 'H1_harder_than_agreed', involved: 'both' }]);
+});
+
+test('one write at a time: a second tap while saving sends nothing, and the page is told', async () => {
+  const busy: boolean[] = [];
+  await show([], { hold: true }, (b) => busy.push(b));
+  fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+  fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'e1' } });
+  fireEvent.change(screen.getByLabelText('What happened'), { target: { value: 'H6_gear_failure' } });
+  fireEvent.change(screen.getByLabelText('Who was involved'), { target: { value: 'athlete' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+  });
+  const saving = screen.getByRole('button', { name: 'Saving…' });
+  expect((saving.closest('fieldset') as HTMLFieldSetElement).disabled).toBe(true);
+  await act(async () => {
+    fireEvent.click(saving);
+  });
+  expect(posts()).toHaveLength(1);
+  expect(busy).toContain(true);
+});
+
+test('follow-up sends only what was entered; nothing entered sends nothing', async () => {
+  await show([incident()]);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save follow-up' }));
+  });
+  expect(posts()).toEqual([]);
+  expect(screen.getByRole('alert').textContent).toContain('Enter a date or a follow-up note first.');
+  fireEvent.change(screen.getByLabelText('First day unable to train'), { target: { value: '2026-10-03' } });
+  fireEvent.change(screen.getByLabelText('Back to full training on'), { target: { value: '2026-10-10' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save follow-up' }));
+  });
+  expect(posts()).toEqual([{
+    action: 'follow_up', incident_id: incident().incident_id, time_loss_from: '2026-10-03', fully_available_on: '2026-10-10',
+  }]);
+});
+
+test('a fact on file is not offered again', async () => {
+  await show([incident({ time_loss_from: '2026-10-03', days_lost: { status: 'still_out', first_day_lost: '2026-10-03', days_so_far: 7 } }),
+    incident({ incident_id: 'b', time_loss_from: '2026-10-03', fully_available_on: '2026-10-10', follow_up_note: 'Back.',
+      days_lost: { status: 'returned', days: 7, ioc_band: '1-7' } })]);
+  const [out, back] = screen.getAllByTestId('spar-incident');
+  expect(within(out).queryByLabelText('First day unable to train')).toBeNull();
+  expect(within(out).getByLabelText('Back to full training on')).toBeTruthy();
+  expect(within(back).queryByRole('button', { name: 'Save follow-up' })).toBeNull();
+  expect(within(back).getByText('Follow-up: Back.')).toBeTruthy();
+});
+
+test('a coach is not offered the void; a gym admin voids with a reason', async () => {
+  createPersistentRoleSession('coach');
+  await show([incident()]);
+  expect(screen.queryByRole('button', { name: 'Mark entered in error' })).toBeNull();
+  cleanup();
+  clearRoleSession();
+  createPersistentRoleSession('admin');
+  await show([incident()]);
+  const row = screen.getByTestId('spar-incident');
+  await act(async () => {
+    fireEvent.click(within(row).getByRole('button', { name: 'Mark entered in error' }));
+  });
+  expect(posts()).toEqual([]);
+  fireEvent.change(within(row).getByLabelText('Entered in error? Say why (gym admin only)'), { target: { value: 'Wrong member' } });
+  await act(async () => {
+    fireEvent.click(within(row).getByRole('button', { name: 'Mark entered in error' }));
+  });
+  expect(posts()).toEqual([{ action: 'void', incident_id: incident().incident_id, reason: 'Wrong member' }]);
+});
+
+test("a refused write shows the server's words, is not reported as saved, and the list is read again", async () => {
+  await show([incident()], { status: 409, error: 'SPARRING_INCIDENT_SET_ONCE: time_loss_from is already on file' });
+  fireEvent.change(screen.getByLabelText('Follow-up note'), { target: { value: 'Seen by the doctor.' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save follow-up' }));
+  });
+  expect(screen.getByRole('alert').textContent).toContain('Not saved');
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(calls.filter((c) => c.method === 'GET')).toHaveLength(2);
 });
 
 test('a failed read is never "none on file"; a row the screen cannot show is counted', async () => {
@@ -159,21 +268,204 @@ test('a failed read is never "none on file"; a row the screen cannot show is cou
   expect(screen.getByRole('alert').textContent).toContain('Not read');
   expect(screen.queryByText('No hard incident on file for this member.')).toBeNull();
   cleanup();
-  await show('throw');
-  expect(screen.getByRole('alert').textContent).toContain('Nothing is shown as none because of it.');
-  expect(screen.queryByText('No hard incident on file for this member.')).toBeNull();
-  cleanup();
   await show([{ incident_id: 'broken' }]);
   expect(screen.getByTestId('spar-incidents-hidden').textContent).toContain('1 incident record could not be shown.');
   expect(screen.queryAllByText('No hard incident on file for this member.')).toHaveLength(0);
 });
 
-test('a malformed note or days-lost reading is counted, never drawn', async () => {
-  await show([
-    incident({ incident_id: 'a', notes: [{ ...USAB, sources: 'EXT-USAB-2026' }] }),
-    incident({ incident_id: 'b', days_lost: { status: 'returned' } }),
-    incident({ incident_id: 'c' }),
-  ]);
-  expect(screen.getAllByTestId('spar-incident')).toHaveLength(1);
-  expect(screen.getByTestId('spar-incidents-hidden').textContent).toContain('2 incident records could not be shown.');
+describe('review A: state and integrity', () => {
+  /** GETs answer from `reads` in turn (the last repeats); a read may be a promise the test settles. */
+  function serveSeq(reads: Array<unknown[] | Promise<unknown[]>>, post: 'ok' | 'reject' | number = 'ok') {
+    calls = [];
+    let n = 0;
+    global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(url), method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+      if (method === 'POST') {
+        if (post === 'reject') throw new TypeError('Failed to fetch');
+        const status = post === 'ok' ? 200 : post;
+        return { ok: status < 300, status, json: async () => (status < 300 ? { ok: true } : { error: 'already on file' }) } as Response;
+      }
+      const incidents = await reads[Math.min(n++, reads.length - 1)];
+      return { ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-09', incidents }) } as Response;
+    }) as unknown as typeof fetch;
+  }
+
+  async function recordOn(exposure = 'e1') {
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    fireEvent.change(screen.getByLabelText('Segment'), { target: { value: exposure } });
+    fireEvent.change(screen.getByLabelText('What happened'), { target: { value: 'H6_gear_failure' } });
+    fireEvent.change(screen.getByLabelText('Who was involved'), { target: { value: 'athlete' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+  }
+
+  test('under StrictMode the list loads and a write lets go of the athlete pick', async () => {
+    const busy: boolean[] = [];
+    // StrictMode runs the read effect twice: the list is empty until the record is saved.
+    serveSeq([[], [], [incident()]]);
+    await act(async () => {
+      render(<StrictMode><SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]}
+        onBusy={(b) => busy.push(b)} /></StrictMode>);
+    });
+    expect(screen.getByText('No hard incident on file for this member.')).toBeTruthy();
+    await recordOn();
+    expect(screen.getAllByTestId('spar-incident')).toHaveLength(1);
+    expect(busy.at(-1)).toBe(false);
+  });
+
+  test('a field another member of staff has since filled is not sent again', async () => {
+    serveSeq([[incident()], [incident({ follow_up_note: 'Seen by the doctor.' })]], 409);
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    fireEvent.change(screen.getByLabelText('First day unable to train'), { target: { value: '2026-10-03' } });
+    fireEvent.change(screen.getByLabelText('Follow-up note'), { target: { value: 'Mine.' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save follow-up' }));
+    });
+    expect(screen.queryByLabelText('Follow-up note')).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save follow-up' }));
+    });
+    expect(posts()[1]).toEqual({ action: 'follow_up', incident_id: incident().incident_id, time_loss_from: '2026-10-03' });
+  });
+
+  test('a slow first read cannot paint over the read after a write', async () => {
+    let settleFirst: (rows: unknown[]) => void = () => {};
+    serveSeq([new Promise<unknown[]>((resolve) => { settleFirst = resolve; }), [incident()]]);
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    expect(screen.getAllByTestId('spar-incident')).toHaveLength(1);
+    await act(async () => {
+      settleFirst([]);
+    });
+    expect(screen.getAllByTestId('spar-incident')).toHaveLength(1);
+    expect(screen.queryByText('No hard incident on file for this member.')).toBeNull();
+  });
+
+  test('a segment the list no longer shows is not sent', async () => {
+    serveSeq([[]]);
+    const { rerender } = render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'e2' } });
+    fireEvent.change(screen.getByLabelText('What happened'), { target: { value: 'H6_gear_failure' } });
+    fireEvent.change(screen.getByLabelText('Who was involved'), { target: { value: 'athlete' } });
+    rerender(<SparringIncidentsPanel athleteId="ath-1" segments={[SEGMENTS[0]]} nameOf={(id) => NAMES[id]} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect(posts()).toEqual([]);
+    expect(screen.getByRole('alert').textContent).toContain('Save needs all three.');
+  });
+
+  test('no answer: not called unsaved, the form closes, and the list is read again', async () => {
+    serveSeq([[], [incident()]], 'reject');
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    expect(screen.getByRole('alert').textContent).toContain('Check what the screen shows before trying again.');
+    expect(screen.queryByRole('button', { name: 'Save incident' })).toBeNull();
+    expect(screen.getAllByTestId('spar-incident')).toHaveLength(1);
+  });
+
+  test('a partner-side round whose athlete was deleted is read, and nothing is offered to change it', async () => {
+    createPersistentRoleSession('admin');
+    await show([incident({ athlete_id: null, member_side: 'partner', involved: 'partner', incident_type: 'H2_knockdown_or_count', notes: [USAB] })]);
+    const row = screen.getByTestId('spar-incident');
+    expect(row.textContent).toContain('this record can be read, not changed.');
+    expect(within(row).getByTestId('spar-note-usab_incident_report')).toBeTruthy();
+    expect(within(row).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  test('a malformed note or days-lost reading is counted, never drawn', async () => {
+    await show([
+      incident({ incident_id: 'a', notes: [{ ...USAB, sources: 'EXT-USAB-2026' }] }),
+      incident({ incident_id: 'b', days_lost: { status: 'returned' } }),
+      incident({ incident_id: 'c' }),
+    ]);
+    expect(screen.getAllByTestId('spar-incident')).toHaveLength(1);
+    expect(screen.getByTestId('spar-incidents-hidden').textContent).toContain('2 incident records could not be shown.');
+  });
+});
+
+describe('review B: words, outcomes and who is offered what', () => {
+  test('a 5xx or no answer is "not known if saved", never "not saved", and the record form closes', async () => {
+    await show([], { status: 504 });
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'e1' } });
+    fireEvent.change(screen.getByLabelText('What happened'), { target: { value: 'H2_knockdown_or_count' } });
+    fireEvent.change(screen.getByLabelText('Who was involved'), { target: { value: 'athlete' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('Not known if saved');
+    expect(alert.textContent).not.toContain('Not saved');
+    expect(screen.queryByRole('button', { name: 'Save incident' })).toBeNull();
+    // A known refusal after it is "Not saved" again.
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect(screen.getByRole('alert').textContent).toContain('Not saved');
+    expect(screen.getByRole('alert').textContent).not.toContain('Not known');
+  });
+
+  test('a read that throws is "not read", never "none on file"', async () => {
+    calls = [];
+    global.fetch = jest.fn(async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    expect(screen.getByRole('alert').textContent).toContain('Nothing is shown as none because of it.');
+    expect(screen.queryByText('No hard incident on file for this member.')).toBeNull();
+  });
+
+  test.each([['no session', null], ['an athlete', 'athlete'], ['a parent', 'parent']])(
+    'void is not offered to %s', async (_who, role) => {
+      if (role) createPersistentRoleSession(role as 'athlete' | 'parent');
+      await show([incident()]);
+      expect(screen.queryByRole('button', { name: 'Mark entered in error' })).toBeNull();
+    },
+  );
+
+  test('every band in words; out from a day not reached yet; no whose-days line on a voided record', async () => {
+    await show([
+      incident({ incident_id: 'a', days_lost: { status: 'returned', days: 28, ioc_band: '8-28' } }),
+      incident({ incident_id: 'b', days_lost: { status: 'returned', days: 29, ioc_band: 'over_28' } }),
+      incident({ incident_id: 'c', days_lost: { status: 'still_out', first_day_lost: '2026-10-10', days_so_far: 0 } }),
+      incident({ incident_id: 'd', voided_at: '2026-10-04T00:00:00Z', days_lost: { status: 'voided' } }),
+    ]);
+    expect(screen.getByText('Days lost: 28 (IOC band 8-28 days).')).toBeTruthy();
+    expect(screen.getByText('Days lost: 29 (IOC band over 28 days).')).toBeTruthy();
+    expect(screen.getByText(/^Out from .*: no day lost yet\.$/)).toBeTruthy();
+    expect(screen.getAllByTestId('spar-incident')[3].textContent).not.toMatch(/These days|count/);
+  });
+
+  test('the multiple-regions hint is on the form', async () => {
+    await show([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    expect(screen.getByText('Multiple regions is one injury that crosses regions. Separate injuries are separate records.')).toBeTruthy();
+  });
+
+  test('a filed report date stays on a record that can no longer be changed', async () => {
+    await show([incident({ athlete_id: null, member_side: 'partner', involved: 'partner', notes: [USAB], usab_report_filed_on: '2026-10-03' })]);
+    expect(screen.getByText(/^Report filed /)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Report filed today' })).toBeNull();
+  });
+
+  test('the report tap waits while another write is out', async () => {
+    await show([incident({ incident_type: 'H2_knockdown_or_count', notes: [USAB] })], { hold: true });
+    fireEvent.change(screen.getByLabelText('Follow-up note'), { target: { value: 'Checked in.' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save follow-up' }));
+    });
+    expect((screen.getByRole('button', { name: 'Report filed today' }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

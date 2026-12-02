@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { apiBase } from '@/src/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
-import { refusalWords } from '@/src/lib/serverRefusalWords';
+import { NOT_SURE, refusalWords } from '@/src/lib/serverRefusalWords';
+import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 
 // Sparring hard incidents, the staff record (Backbone P20; lane BB-2, PR BB2-7),
 // under Recent sparring on Sparring and Limits, for the athlete the page picked.
@@ -19,9 +20,10 @@ import { refusalWords } from '@/src/lib/serverRefusalWords';
 // sides are listed: the member's own rounds, and a round where they were the
 // partner and were hurt (member_side), each saying whose days they are.
 //
-// It reimplements NO authorization: the route decides standing. This part
-// (BB2-7a) reads and shows; recording, follow-up, the report tap and void
-// arrive in BB2-7b.
+// It reimplements NO authorization. The route decides standing, the set-once
+// rule, every date check and who may void; this sends the form and shows what
+// the server answered. The void control is hidden from a coach only because
+// the route would refuse it.
 
 type DaysLost =
   | { status: 'voided' }
@@ -54,6 +56,8 @@ export interface StaffIncident {
   notes: IncidentNote[];
 }
 
+export interface IncidentSegment { exposure_id: string; sparring_day: string; segment_number: number }
+
 /** The server's six types, in its order (SparringIncidentsPanel.test.tsx pins them). Copy PROPOSED, lane BB-2. */
 export const INCIDENT_TYPE_WORDS: ReadonlyArray<readonly [string, string]> = [
   ['H1_harder_than_agreed', 'Harder than agreed'],
@@ -73,7 +77,10 @@ export const BODY_AREA_WORDS: ReadonlyArray<readonly [string, string]> = [
   ['multiple_regions', 'Multiple regions'],
 ];
 
-/** Who was involved, naming the segment's two sides. */
+/** The form asks from the segment athlete's side; the list names the segment's two sides. */
+const INVOLVED_WORDS: ReadonlyArray<readonly [string, string]> = [
+  ['athlete', 'This athlete'], ['partner', 'Their partner'], ['both', 'Both'],
+];
 const INVOLVED_LIST_WORDS: ReadonlyArray<readonly [string, string]> = [
   ['athlete', 'the athlete'], ['partner', 'the partner'], ['both', 'both'],
 ];
@@ -144,14 +151,44 @@ function whoseWords(row: StaffIncident): string | null {
   return row.involved === 'partner' ? "These days are the partner's." : "These days are the segment athlete's.";
 }
 
-export default function SparringIncidentsPanel({ athleteId, nameOf }: {
+const EMPTY_RECORD = { exposureId: '', type: '', involved: '', bodyArea: '', note: '' };
+
+/** The follow-up fields still open on a row: each fact is set once, and a return closes the first day. */
+function followUpFields(row: StaffIncident) {
+  return { from: !row.time_loss_from && !row.fully_available_on, back: !row.fully_available_on, note: !row.follow_up_note };
+}
+
+/**
+ * Writes go through the segment's athlete. A round seen from the partner side whose athlete was
+ * deleted can be read but not changed (the route answers 404), so nothing is offered there.
+ */
+const writable = (row: StaffIncident) => !row.voided_at && !(row.member_side === 'partner' && row.athlete_id === null);
+
+export default function SparringIncidentsPanel({ athleteId, segments, nameOf, onBusy }: {
   athleteId: string;
+  /** The segments the page has read for this athlete; null while they are not read. */
+  segments: readonly IncidentSegment[] | null;
   /** The page's roster names, for the athlete of a round seen from the partner side. */
   nameOf: (id: string) => string | undefined;
+  /** Told when a write starts and ends, so the page can lock its athlete pick. */
+  onBusy?: (busy: boolean) => void;
 }) {
+  const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
+  // The client session names a gym admin 'admin' (ClubRole); the route admits
+  // organization_admin and admin to void and refuses everyone else.
+  const viewerCanVoid = session?.role === 'admin';
   const [rows, setRows] = useState<StaffIncident[] | null>(null);
   const [hidden, setHidden] = useState(0);
   const [readError, setReadError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  /** The last write's answer did not say whether it saved (none came back, or a 5xx). */
+  const [unsure, setUnsure] = useState(false);
+  const refuse = (text: string) => { setUnsure(false); setRefusal(text); };
+  const [saved, setSaved] = useState<string | null>(null);
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [record, setRecord] = useState(EMPTY_RECORD);
+  const [inputs, setInputs] = useState<Record<string, string>>({});
   // Answers that land after the panel left are dropped. Set in the effect,
   // so a development remount (StrictMode) turns it back on.
   const live = useRef(true);
@@ -159,7 +196,9 @@ export default function SparringIncidentsPanel({ athleteId, nameOf }: {
     live.current = true;
     return () => { live.current = false; };
   }, []);
-  // Only the newest read lands: an older read cannot paint over a newer one.
+  // One write at a time, held in a ref so two taps in one frame still send one.
+  const writing = useRef(false);
+  // Only the newest read lands: a slow first read cannot paint over the read after a write.
   const readSeq = useRef(0);
 
   const read = useCallback(async () => {
@@ -188,6 +227,106 @@ export default function SparringIncidentsPanel({ athleteId, nameOf }: {
   // The read is the outside system this effect keeps in step with; its state lands after the fetch.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void read(); }, [read]);
+  useEffect(() => { onBusy?.(busy); }, [busy, onBusy]);
+  useEffect(() => () => onBusy?.(false), [onBusy]);
+
+  const key = (id: string, field: string) => `${id}:${field}`;
+  const input = (id: string, field: string) => inputs[key(id, field)] ?? '';
+  const setInput = (id: string, field: string, value: string) => setInputs((all) => ({ ...all, [key(id, field)]: value }));
+
+  // One write at a time: every control is disabled while one is out, so a
+  // double tap cannot record two incidents.
+  // Resolves 'saved', 'refused' or 'unknown' (no answer came back: it may have saved).
+  const post = async (body: Record<string, unknown>, done: string): Promise<'saved' | 'refused' | 'unknown'> => {
+    if (writing.current) return 'refused';
+    writing.current = true;
+    setBusy(true);
+    setRefusal(null);
+    setUnsure(false);
+    setSaved(null);
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/coach/sparring-incidents`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        // Only a refusal (4xx) is known to have changed nothing; a 5xx may have saved first.
+        const known = response.status < 500;
+        if (live.current) {
+          setUnsure(!known);
+          setRefusal(refusalWords({ error: payload.error, status: response.status }));
+        }
+        return known ? 'refused' : 'unknown';
+      }
+      if (live.current) setSaved(done);
+      return 'saved';
+    } catch {
+      // A lost answer looks like a lost request: whether it saved is not known.
+      if (live.current) {
+        setUnsure(true);
+        setRefusal(NOT_SURE);
+      }
+      return 'unknown';
+    } finally {
+      // The list on screen is what the server says, never what this form assumed.
+      if (live.current) await read();
+      writing.current = false;
+      if (live.current) setBusy(false);
+    }
+  };
+
+  const submitRecord = async () => {
+    // Only a segment on screen: one the list no longer shows is not sent.
+    const onScreen = (segments ?? []).some((s) => s.exposure_id === record.exposureId);
+    if (!onScreen || !record.type || !record.involved) {
+      refuse('Choose the segment, what happened and who was involved; Save needs all three.');
+      return;
+    }
+    const outcome = await post({
+      action: 'record',
+      exposure_id: record.exposureId,
+      incident_type: record.type,
+      involved: record.involved,
+      ...(record.bodyArea ? { body_area: record.bodyArea } : {}),
+      ...(record.note.trim() ? { coach_note: record.note.trim() } : {}),
+    }, 'Incident saved.');
+    // Unknown closes the form too: the list, read again, shows whether it saved,
+    // and a second tap cannot record it twice.
+    if (outcome !== 'refused' && live.current) {
+      setRecordOpen(false);
+      setRecord(EMPTY_RECORD);
+    }
+  };
+
+  const submitFollowUp = async (row: StaffIncident) => {
+    // Only the fields still shown: one another member of staff has since filled is not sent again.
+    const body: Record<string, unknown> = { action: 'follow_up', incident_id: row.incident_id };
+    const shown = followUpFields(row);
+    if (shown.from && input(row.incident_id, 'from')) body.time_loss_from = input(row.incident_id, 'from');
+    if (shown.back && input(row.incident_id, 'back')) body.fully_available_on = input(row.incident_id, 'back');
+    if (shown.note && input(row.incident_id, 'note').trim()) body.follow_up_note = input(row.incident_id, 'note').trim();
+    if (Object.keys(body).length === 2) {
+      refuse('Enter a date or a follow-up note first.');
+      return;
+    }
+    if (await post(body, 'Follow-up saved.') === 'saved') {
+      setInputs((all) => Object.fromEntries(Object.entries(all).filter(([k]) => !k.startsWith(`${row.incident_id}:`))));
+    }
+  };
+
+  const submitVoid = async (row: StaffIncident) => {
+    const reason = input(row.incident_id, 'void').trim();
+    if (!reason) {
+      refuse('Say why this record was entered in error.');
+      return;
+    }
+    await post({ action: 'void', incident_id: row.incident_id, reason }, 'Marked entered in error.');
+  };
+
+  const segmentWords = (s: IncidentSegment) => `${day(s.sparring_day)} · segment ${s.segment_number}`;
 
   return (
     <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]" aria-label="Sparring incidents"
@@ -219,6 +358,8 @@ export default function SparringIncidentsPanel({ athleteId, nameOf }: {
           <ul className="space-y-[var(--s3)]">
             {rows.map((row) => {
               const open = !row.voided_at;
+              const canWrite = writable(row);
+              const fields = followUpFields(row);
               const owner = row.athlete_id ? nameOf(row.athlete_id) : undefined;
               return (
                 <li key={row.incident_id} data-testid="spar-incident"
@@ -229,6 +370,9 @@ export default function SparringIncidentsPanel({ athleteId, nameOf }: {
                   </p>
                   {row.member_side === 'partner' && (
                     <p className="t-body">As the partner, in {owner ? `${owner}'s` : "another member's"} segment.</p>
+                  )}
+                  {open && !canWrite && (
+                    <p className="t-body">That segment&apos;s athlete was deleted: this record can be read, not changed.</p>
                   )}
                   <p className="t-body">
                     Involved: {words(INVOLVED_LIST_WORDS, row.involved)} · body area{' '}
@@ -245,16 +389,134 @@ export default function SparringIncidentsPanel({ athleteId, nameOf }: {
                       <p className="t-label">{NOTE_TITLES[note.key] ?? note.key}</p>
                       <p className="t-body">{note.text}</p>
                       <p className="t-body text-[color:var(--bone-300)]">Sources: {note.sources.join('; ')}</p>
-                      {note.key === 'usab_incident_report' && row.usab_report_filed_on && (
+                      {note.key === 'usab_incident_report' && (row.usab_report_filed_on ? (
                         <p className="t-body">Report filed {day(row.usab_report_filed_on)}.</p>
-                      )}
+                      ) : canWrite && (
+                        <button type="button" className="btn" disabled={busy}
+                          onClick={() => void post({ action: 'usab_report', incident_id: row.incident_id }, 'Report date saved.')}>
+                          Report filed today
+                        </button>
+                      ))}
                     </div>
                   ))}
+
+                  {canWrite && (fields.back || fields.note) && (
+                    <div className="flex flex-wrap items-end gap-[var(--s3)]">
+                      {fields.from && (
+                        <div className="field">
+                          <label className="t-label" htmlFor={`inc-from-${row.incident_id}`}>First day unable to train</label>
+                          <input id={`inc-from-${row.incident_id}`} type="date" className="input input--kiosk"
+                            value={input(row.incident_id, 'from')}
+                            onChange={(event) => setInput(row.incident_id, 'from', event.target.value)} />
+                        </div>
+                      )}
+                      {fields.back && (
+                        <div className="field">
+                          <label className="t-label" htmlFor={`inc-back-${row.incident_id}`}>Back to full training on</label>
+                          <input id={`inc-back-${row.incident_id}`} type="date" className="input input--kiosk"
+                            value={input(row.incident_id, 'back')}
+                            onChange={(event) => setInput(row.incident_id, 'back', event.target.value)} />
+                        </div>
+                      )}
+                      {fields.note && (
+                        <div className="field grow">
+                          <label className="t-label" htmlFor={`inc-note-${row.incident_id}`}>Follow-up note</label>
+                          <input id={`inc-note-${row.incident_id}`} className="input input--kiosk" maxLength={2000}
+                            value={input(row.incident_id, 'note')}
+                            onChange={(event) => setInput(row.incident_id, 'note', event.target.value)} />
+                        </div>
+                      )}
+                      <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void submitFollowUp(row)}>
+                        Save follow-up
+                      </button>
+                    </div>
+                  )}
+
+                  {canWrite && viewerCanVoid && (
+                    <div className="flex flex-wrap items-end gap-[var(--s3)]">
+                      <div className="field grow">
+                        <label className="t-label" htmlFor={`inc-void-${row.incident_id}`}>
+                          Entered in error? Say why (gym admin only)
+                        </label>
+                        <input id={`inc-void-${row.incident_id}`} className="input input--kiosk" maxLength={500}
+                          value={input(row.incident_id, 'void')}
+                          onChange={(event) => setInput(row.incident_id, 'void', event.target.value)} />
+                      </div>
+                      <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void submitVoid(row)}>
+                        Mark entered in error
+                      </button>
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
         </>
+      )}
+
+      {recordOpen ? (
+        <fieldset disabled={busy} className="mat-paper rounded-[var(--r-md)] p-[var(--s3)] space-y-[var(--s3)] border-0 m-0">
+          <legend className="t-eyebrow">Record a hard incident</legend>
+          <div className="field">
+            <label className="t-label" htmlFor="inc-segment">Segment</label>
+            <select id="inc-segment" className="select input--kiosk" value={record.exposureId}
+              onChange={(event) => setRecord((r) => ({ ...r, exposureId: event.target.value }))}>
+              <option value="">{segments === null ? 'Reading the segments…' : 'Choose a segment'}</option>
+              {(segments ?? []).map((s) => <option key={s.exposure_id} value={s.exposure_id}>{segmentWords(s)}</option>)}
+            </select>
+            {segments !== null && segments.length === 0 && (
+              <p className="t-body">No segment in this window. Widen the window under Recent sparring.</p>
+            )}
+          </div>
+          {([['inc-type', 'What happened', 'type', INCIDENT_TYPE_WORDS],
+            ['inc-involved', 'Who was involved', 'involved', INVOLVED_WORDS]] as const).map(([id, text, field, pairs]) => (
+            <div key={id} className="field">
+              <label className="t-label" htmlFor={id}>{text}</label>
+              <select id={id} className="select input--kiosk" value={record[field]}
+                onChange={(event) => setRecord((r) => ({ ...r, [field]: event.target.value }))}>
+                <option value="">Choose</option>
+                {pairs.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+              </select>
+            </div>
+          ))}
+          <div className="field">
+            <label className="t-label" htmlFor="inc-area">Body area (optional)</label>
+            <select id="inc-area" className="select input--kiosk" value={record.bodyArea}
+              onChange={(event) => setRecord((r) => ({ ...r, bodyArea: event.target.value }))}>
+              <option value="">Not recorded</option>
+              {BODY_AREA_WORDS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+            </select>
+            <p className="t-body text-[color:var(--bone-300)]">
+              Multiple regions is one injury that crosses regions. Separate injuries are separate records.
+            </p>
+          </div>
+          <div className="field">
+            <label className="t-label" htmlFor="inc-note">Note (optional)</label>
+            <textarea id="inc-note" className="textarea input--kiosk" rows={2} maxLength={2000} value={record.note}
+              onChange={(event) => setRecord((r) => ({ ...r, note: event.target.value }))} />
+          </div>
+          <div className="flex flex-wrap gap-[var(--s3)]">
+            <button type="button" className="btn" onClick={() => void submitRecord()}>{busy ? 'Saving…' : 'Save incident'}</button>
+            <button type="button" className="btn btn--ghost"
+              onClick={() => { setRecordOpen(false); setRecord(EMPTY_RECORD); setRefusal(null); }}>
+              Cancel
+            </button>
+          </div>
+        </fieldset>
+      ) : (
+        <button type="button" className="btn" disabled={busy} onClick={() => { setSaved(null); setRecordOpen(true); }}>
+          Record a hard incident
+        </button>
+      )}
+
+      {saved && <p className="t-body" role="status" style={KIOSK_TEXT}>{saved}</p>}
+      {refusal && (
+        <div role="alert">
+          <span className="stamp stamp--brass stamp--flat stamp--kiosk">
+            <i aria-hidden="true">▲</i> {unsure ? 'Not known if saved' : 'Not saved'}
+          </span>
+          <p className="t-body mt-[var(--s2)]">{refusal}</p>
+        </div>
       )}
     </section>
   );
