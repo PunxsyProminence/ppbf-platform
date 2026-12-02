@@ -241,12 +241,12 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
   const clearOutcome = () => { setRefusal(null); setUnsure(false); setSaved(null); };
 
   /**
-   * One write at a time, held in a ref so two taps in one frame still send one.
+   * One write at a time: every caller returns while `writing` is held (a ref, so
+   * two taps in one frame still send one), before any refusal of its own.
    * A 4xx changed nothing; a 5xx or no answer may have saved, so it says not
    * known. `settle` runs unless refused; the list is read again either way.
    */
   const post = async (body: Record<string, unknown>, done: string, at: string | null, notKnown: string, settle: () => void) => {
-    if (writing.current) return 'busy';
     writing.current = true;
     setBusy(true);
     setRefusal(null);

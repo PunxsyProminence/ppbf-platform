@@ -715,8 +715,8 @@ describe('a live bout: answer, link, void and the KO restriction (9c)', () => {
   });
 
   test.each([
-    ['a KO with a restriction linked', { method: 'ko', restriction_issued: 'yes', restriction_id: R1 }],
-    ['an RSC', { method: 'rsc', restriction_issued: 'unknown' }],
+    ['a KO lost with a restriction linked', { method: 'ko', result: 'lost', lesson_note: 'x', restriction_issued: 'yes', restriction_id: R1 }],
+    ['an RSC lost', { method: 'rsc', result: 'lost', lesson_note: 'x', restriction_issued: 'unknown' }],
     ['a KO the member won', { method: 'ko', result: 'won', restriction_issued: 'unknown' }],
   ])('%s is not offered "Record the restriction"', async (_what, overrides) => {
     await show([bout({ bout_id: KO, ...overrides })]);
@@ -885,5 +885,21 @@ describe('a live bout: answer, link, void and the KO restriction (9c)', () => {
     expect(link.getAttribute('aria-disabled')).toBe('true');
     expect(fireEvent.click(link)).toBe(false);
     expect(takeArrivalAthlete(ATHLETE_SAFETY_PAGE)).toBeNull();
+  });
+  test('a second link or void tap while one write is out sends nothing', async () => {
+    createPersistentRoleSession('admin');
+    await show([bout({ bout_id: KO })], [], { hold: true }, [restriction({ start_date: '2026-10-05' })]);
+    await click('Link a medical restriction');
+    fireEvent.change(within(row()).getByLabelText('Medical restriction starting on or after this bout'), { target: { value: R1 } });
+    await click('Link restriction');
+    await click('Link restriction');
+    expect(posts()).toHaveLength(1);
+    cleanup();
+    await show([bout({ bout_id: KO })], [], { hold: true });
+    await click('Mark entered in error');
+    fireEvent.change(within(row()).getByLabelText('Entered in error? Say why (gym admin only)'), { target: { value: 'Wrong member' } });
+    await click('Mark entered in error');
+    await click('Mark entered in error');
+    expect(posts()).toHaveLength(1);
   });
 });

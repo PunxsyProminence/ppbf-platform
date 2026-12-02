@@ -160,7 +160,7 @@ describe('CoachAthleteHistory', () => {
     expect(await screen.findByText(/athlete’s bout records/)).toBeTruthy();
     rerender(<CoachAthleteHistory athleteId="ath-2" athleteName="Dev" />);
     expect(screen.queryByText(/athlete’s bout records/)).toBeNull();
-    expect(screen.getByText('Loading the bout records...')).toBeTruthy();
+    expect(screen.getByText('Loading the bout records…')).toBeTruthy();
   });
 });
 
