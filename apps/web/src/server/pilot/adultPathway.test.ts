@@ -1,8 +1,12 @@
-// Unit tests for the two gates the owner decisions hang on, run without a
+// Unit tests for the rules the owner decisions hang on, run without a
 // database so they can be mutation-proved anywhere:
 //
-//   WHO MAY BE PLACED (OD-2026-10-04-010): an adult by date of birth on the
-//   gym-local day, or a minor with a live coach allowance. No dob = minor.
+//   WHICH STAGES (D1, P3): an active stage of this gym's catalog, read inside
+//   the write; an old adult key goes through D2 first.
+//   WHEN A REASON IS NEEDED (D3): an under-18, or no date of birth
+//   (OD-2026-10-04-010), placed outside Y1-Y5, FT1 and RC1.
+//   THE LANE (P3): standard or non_contact; the same stage in another lane is
+//   a new placement.
 //   WHO MAY WRITE (OD-2026-10-04-019): an active coach, organization_admin or
 //   admin membership HERE, then the athlete chokepoint with that role.
 //
@@ -11,10 +15,12 @@
 
 type Row = Record<string, unknown>;
 
+const CATALOG = ['Y1', 'Y2', 'Y3', 'Y4', 'Y5', 'T1', 'T2', 'AM1', 'AM2', 'AM3', 'PR1', 'PR2', 'PR3', 'PR4', 'PR5', 'RC1', 'FT1', 'EX1'];
+
 const memberships = new Map<string, string>(); // accountId -> membership role here
 const dobs = new Map<string, string | null>(); // athleteId -> dob text
-const allowances = new Set<string>(); // athleteIds with a live allowance
-const placements = new Map<string, { placement_id: string; stage_key: string }>();
+const catalog = new Set<string>(); // active stage keys of the organization
+const placements = new Map<string, { placement_id: string; stage_key: string; lane: string; coach_note?: string }>();
 const executed: string[] = [];
 const insertParams: unknown[][] = [];
 
@@ -25,10 +31,28 @@ jest.mock('./db', () => ({
       const role = memberships.get(params[0] as string);
       return role && (params[2] as string[]).includes(role) ? { role } : null;
     }
+    if (text.includes('from pilot.athletes')) {
+      const athleteId = params[1] as string;
+      return dobs.has(athleteId) ? { dob: dobs.get(athleteId) ?? null } : null;
+    }
+    if (text.includes('from pilot.athlete_pathway_stages')) {
+      const p = placements.get(params[1] as string);
+      return p ? { ...p, coach_note: '' } : null;
+    }
     if (text.includes('update pilot.athlete_pathway_checkpoints')) return { confirmation_id: 'c1' };
     return null;
   }),
-  query: jest.fn(async () => []),
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    executed.push(text);
+    if (text.includes('from pilot.pathway_stages')) {
+      return [...catalog].map((stage_key, i) => ({ stage_key, segment: 'trunk', ordinal: i + 1, name: stage_key, ppbf_name: null }));
+    }
+    if (text.includes('from pilot.athlete_pathway_stages')) {
+      const p = placements.get(params[1] as string);
+      return p ? [{ ...p, coach_note: '' }] : [];
+    }
+    return [];
+  }),
   withTransaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
     const tx = {
       query: async (text: string, params: unknown[] = []): Promise<{ rows: Row[] }> => {
@@ -37,18 +61,14 @@ jest.mock('./db', () => ({
         if (text.includes('from pilot.athletes')) {
           return { rows: dobs.has(athleteId) ? [{ dob: dobs.get(athleteId) ?? null }] : [] };
         }
-        if (text.includes('from pilot.athlete_pathway_minor_allowances')) {
-          return { rows: allowances.has(athleteId) ? [{ allowance_id: 'al-1', athlete_id: athleteId }] : [] };
+        if (text.includes('from pilot.pathway_stages')) {
+          return { rows: catalog.has(params[1] as string) ? [{ stage_key: params[1] }] : [] };
         }
-        if (text.includes('select placement_id, stage_key')) {
+        if (text.includes('select placement_id, stage_key, lane')) {
           const p = placements.get(athleteId);
-          return { rows: p ? [p] : [] };
+          return { rows: p ? [{ coach_note: '', ...p }] : [] };
         }
         if (text.includes('select 1 from pilot.athlete_pathway_checkpoints')) return { rows: [] };
-        if (text.includes("end_reason = 'allowance_withdrawn'")) {
-          const p = placements.get(athleteId);
-          return { rows: p ? [{ placement_id: p.placement_id }] : [] };
-        }
         if (text.trim().startsWith('insert')) {
           insertParams.push(params);
           return { rows: [{ inserted: true }] };
@@ -67,12 +87,13 @@ jest.mock('./access', () => ({
   accessibleAthleteIds: jest.fn(async () => new Set<string>()),
 }));
 
+import * as adultPathway from './adultPathway';
 import {
   confirmPathwayCheckpoint,
-  grantMinorAllowance,
-  pathwayEligibility,
+  getAthletePathway,
+  listPathwayStages,
+  pathwayAgeBasis,
   placeAthleteOnStage,
-  withdrawMinorAllowance,
 } from './adultPathway';
 
 // Noon UTC on 2026-10-04 is the morning of 2026-10-04 at the gym.
@@ -88,10 +109,11 @@ const coach = actor('acct-coach', 'coach');
 beforeEach(() => {
   memberships.clear();
   dobs.clear();
-  allowances.clear();
+  catalog.clear();
   placements.clear();
   executed.length = 0;
   insertParams.length = 0;
+  for (const key of CATALOG) catalog.add(key);
   memberships.set('acct-coach', 'coach');
   dobs.set('ath-adult', '1990-05-01');
   dobs.set('ath-minor', '2012-05-01');
@@ -100,113 +122,194 @@ beforeEach(() => {
 });
 
 const inserts = () => executed.filter((t) => t.trim().startsWith('insert'));
+// Insert params: org, placement id, athlete, stage, lane, note, account, role.
+const placed = (i = 0) => ({ stage: insertParams[i][3], lane: insertParams[i][4], note: insertParams[i][5] });
 
-describe('pathwayEligibility (OD-2026-10-04-010)', () => {
-  it('an adult is eligible; a minor and an unknown dob are not', () => {
-    expect(pathwayEligibility('1990-05-01', false, NOW)).toEqual({ eligible: true, basis: 'adult' });
-    expect(pathwayEligibility('2012-05-01', false, NOW)).toEqual({ eligible: false, basis: 'minor' });
-    expect(pathwayEligibility(null, false, NOW)).toEqual({ eligible: false, basis: 'no_date_of_birth' });
-    expect(pathwayEligibility('not a date', false, NOW)).toEqual({ eligible: false, basis: 'no_date_of_birth' });
-  });
-
-  it('a live allowance makes a minor or an unknown dob eligible', () => {
-    expect(pathwayEligibility('2012-05-01', true, NOW)).toEqual({ eligible: true, basis: 'allowance' });
-    expect(pathwayEligibility(null, true, NOW)).toEqual({ eligible: true, basis: 'allowance' });
+describe('pathwayAgeBasis (OD-2026-10-04-010)', () => {
+  it('an adult, an under-18, and an unknown or unreadable dob, each named', () => {
+    expect(pathwayAgeBasis('1990-05-01', NOW)).toBe('adult');
+    expect(pathwayAgeBasis('2012-05-01', NOW)).toBe('under_18');
+    expect(pathwayAgeBasis(null, NOW)).toBe('no_date_of_birth');
+    expect(pathwayAgeBasis('not a date', NOW)).toBe('no_date_of_birth');
   });
 
   it('turns adult on the 18th birthday in the gym timezone, not before', () => {
-    expect(pathwayEligibility('2008-10-04', false, NOW).eligible).toBe(true);
-    expect(pathwayEligibility('2008-10-05', false, NOW).eligible).toBe(false);
+    expect(pathwayAgeBasis('2008-10-04', NOW)).toBe('adult');
+    expect(pathwayAgeBasis('2008-10-05', NOW)).toBe('under_18');
   });
 
   it('uses the gym-local day, not the UTC day, near midnight', () => {
     // 02:00 UTC on 5 October is still the evening of 4 October in the gym.
     const lateEvening = new Date('2026-10-05T02:00:00Z');
-    expect(pathwayEligibility('2008-10-05', false, lateEvening).eligible).toBe(false);
-    expect(pathwayEligibility('2008-10-04', false, lateEvening).eligible).toBe(true);
+    expect(pathwayAgeBasis('2008-10-05', lateEvening)).toBe('under_18');
+    expect(pathwayAgeBasis('2008-10-04', lateEvening)).toBe('adult');
   });
 });
 
-describe('who may be placed', () => {
-  it('places an adult', async () => {
-    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'foundation', now: NOW });
-    expect(inserts()).toHaveLength(1);
+describe('which stages (D1, P3)', () => {
+  it("places on an active stage of this gym's catalog, read inside the write", async () => {
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'AM3', now: NOW });
+    expect(placed()).toEqual({ stage: 'AM3', lane: 'standard', note: '' });
   });
 
-  it('refuses a minor with no allowance, and writes nothing', async () => {
-    await expect(placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey: 'foundation', now: NOW }))
-      .rejects.toMatchObject({ code: 'PATHWAY_ALLOWANCE_REQUIRED' });
-    expect(inserts()).toHaveLength(0);
-  });
-
-  it('refuses an athlete with no date of birth, saying why', async () => {
-    await expect(placeAthleteOnStage({ actor: coach, athleteId: 'ath-no-dob', stageKey: 'foundation', now: NOW }))
-      .rejects.toThrow(/no date of birth/);
-    expect(inserts()).toHaveLength(0);
-  });
-
-  it('places a minor once a coach has switched the allowance on', async () => {
-    allowances.add('ath-minor');
-    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey: 'foundation', now: NOW });
-    expect(inserts()).toHaveLength(1);
-  });
-
-  it('applies the same gate to ticking a goal', async () => {
-    await expect(confirmPathwayCheckpoint({
-      actor: coach, athleteId: 'ath-minor', stageKey: 'foundation', goalKey: 'footwork', now: NOW,
-    })).rejects.toMatchObject({ code: 'PATHWAY_ALLOWANCE_REQUIRED' });
-    await expect(confirmPathwayCheckpoint({
-      actor: coach, athleteId: 'ath-no-dob', stageKey: 'foundation', goalKey: 'footwork', now: NOW,
-    })).rejects.toMatchObject({ code: 'PATHWAY_ALLOWANCE_REQUIRED' });
-    expect(inserts()).toHaveLength(0);
-    await confirmPathwayCheckpoint({
-      actor: coach, athleteId: 'ath-adult', stageKey: 'foundation', goalKey: 'footwork', now: NOW,
-    });
-    expect(inserts()).toHaveLength(1);
-  });
-
-  it('refuses a goal under the wrong stage before touching the database', async () => {
-    await expect(confirmPathwayCheckpoint({
-      actor: coach, athleteId: 'ath-adult', stageKey: 'foundation', goalKey: 'own_style', now: NOW,
-    })).rejects.toMatchObject({ code: 'PATHWAY_INVALID' });
-    expect(executed).toHaveLength(0);
-  });
-
-  it('a blank allowance reason is refused', async () => {
-    await expect(grantMinorAllowance({ actor: coach, athleteId: 'ath-minor', reason: '   ' }))
+  it('refuses a stage the catalog does not hold, and writes nothing', async () => {
+    catalog.delete('PR5');
+    await expect(placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'PR5', now: NOW }))
       .rejects.toMatchObject({ code: 'PATHWAY_INVALID' });
     expect(inserts()).toHaveLength(0);
   });
+
+  it('refuses a malformed key before touching the database', async () => {
+    for (const stageKey of ['', 'youth', 't1', 'T', 'T1; drop', 'ABCDEFGHI1']) {
+      await expect(placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey, now: NOW }))
+        .rejects.toMatchObject({ code: 'PATHWAY_INVALID' });
+    }
+    expect(executed).toHaveLength(0);
+  });
+
+  it('takes an old adult key through D2', async () => {
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'intermediate', now: NOW });
+    expect(placed().stage).toBe('T2');
+  });
+
+  it('reads an old placement under its spine key, with the age basis and the stage list', async () => {
+    placements.set('ath-minor', { placement_id: 'pl-1', stage_key: 'elite', lane: 'standard' });
+    const reading = await getAthletePathway(coach, 'ath-minor', NOW);
+    expect(reading.current?.stage_key).toBe('AM2');
+    expect(reading.history.map((p) => p.stage_key)).toEqual(['AM2']);
+    expect(reading.ageBasis).toBe('under_18');
+    expect(reading.stages.map((s) => s.stage_key)).toEqual(CATALOG);
+  });
+
+  it('the stage list is for staff with a membership here only', async () => {
+    await expect(listPathwayStages(coach)).resolves.toHaveLength(CATALOG.length);
+    memberships.set('acct-p', 'parent');
+    await expect(listPathwayStages(actor('acct-p', 'parent'))).rejects.toMatchObject({ code: 'PATHWAY_NOT_PERMITTED' });
+    await expect(listPathwayStages(actor('acct-elsewhere', 'coach'))).rejects.toMatchObject({ code: 'PATHWAY_NOT_PERMITTED' });
+  });
 });
 
-describe('switching the allowance off (OD-2026-10-04-018)', () => {
-  it("ends a minor's current placement, stamped with who", async () => {
-    allowances.add('ath-minor');
-    placements.set('ath-minor', { placement_id: 'pl-1', stage_key: 'foundation' });
-    const result = await withdrawMinorAllowance({ actor: coach, athleteId: 'ath-minor', now: NOW });
-    expect(result.endedPlacementId).toBe('pl-1');
-    expect(executed.some((t) => t.includes("end_reason = 'allowance_withdrawn'"))).toBe(true);
+describe('the lane (P3)', () => {
+  it('defaults to standard and takes non_contact', async () => {
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'T1', lane: 'non_contact', now: NOW });
+    expect(placed().lane).toBe('non_contact');
   });
 
-  it("ends a no-dob athlete's placement too", async () => {
-    allowances.add('ath-no-dob');
-    placements.set('ath-no-dob', { placement_id: 'pl-2', stage_key: 'foundation' });
-    const result = await withdrawMinorAllowance({ actor: coach, athleteId: 'ath-no-dob', now: NOW });
-    expect(result.endedPlacementId).toBe('pl-2');
+  it('refuses any other lane before touching the database', async () => {
+    for (const lane of ['contact', 'Standard', 'none']) {
+      await expect(placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'T1', lane, now: NOW }))
+        .rejects.toMatchObject({ code: 'PATHWAY_INVALID' });
+    }
+    expect(executed).toHaveLength(0);
   });
 
-  it("leaves an adult's placement alone", async () => {
-    allowances.add('ath-adult');
-    placements.set('ath-adult', { placement_id: 'pl-3', stage_key: 'foundation' });
-    const result = await withdrawMinorAllowance({ actor: coach, athleteId: 'ath-adult', now: NOW });
-    expect(result.endedPlacementId).toBeNull();
-    expect(executed.some((t) => t.includes("end_reason = 'allowance_withdrawn'"))).toBe(false);
+  it('the same stage in the same lane is refused; in the other lane it replaces', async () => {
+    placements.set('ath-adult', { placement_id: 'pl-1', stage_key: 'T1', lane: 'standard' });
+    await expect(placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'T1', now: NOW }))
+      .rejects.toMatchObject({ code: 'PATHWAY_ALREADY_PLACED' });
+    expect(inserts()).toHaveLength(0);
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'T1', lane: 'non_contact', now: NOW });
+    expect(executed.some((t) => t.includes("end_reason = 'replaced'"))).toBe(true);
+    expect(placed()).toMatchObject({ stage: 'T1', lane: 'non_contact' });
+  });
+
+  it('an old placement counts as its spine stage when deciding "already placed"', async () => {
+    placements.set('ath-adult', { placement_id: 'pl-1', stage_key: 'foundation', lane: 'standard' });
+    await expect(placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'T1', now: NOW }))
+      .rejects.toMatchObject({ code: 'PATHWAY_ALREADY_PLACED' });
+  });
+});
+
+describe('the reason D3 asks for', () => {
+  it.each(['ath-minor', 'ath-no-dob'])('%s on a stage outside the list: refused without a reason, saved with one', async (athleteId) => {
+    for (const note of [undefined, '', '   ']) {
+      await expect(placeAthleteOnStage({ actor: coach, athleteId, stageKey: 'T1', note, now: NOW }))
+        .rejects.toMatchObject({ code: 'PATHWAY_REASON_REQUIRED' });
+    }
+    expect(inserts()).toHaveLength(0);
+    await placeAthleteOnStage({ actor: coach, athleteId, stageKey: 'T1', note: '  Spars with adults; guardian agreed.  ', now: NOW });
+    expect(placed().note).toBe('Spars with adults; guardian agreed.');
+  });
+
+  it.each(['Y1', 'Y3', 'Y5', 'FT1', 'RC1'])('an under-18 on %s needs no reason', async (stageKey) => {
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey, now: NOW });
+    expect(inserts()).toHaveLength(1);
+  });
+
+  it('an adult needs no reason on any stage', async () => {
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'PR5', now: NOW });
+    expect(inserts()).toHaveLength(1);
+  });
+
+  it('reads the date of birth inside the write, with the athlete row locked', async () => {
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'T2', now: NOW });
+    const athleteRead = executed.find((t) => t.includes('from pilot.athletes'));
+    expect(athleteRead).toMatch(/for update/);
+  });
+
+  it('a lane change on the same stage keeps the reason on file; a new one replaces it', async () => {
+    placements.set('ath-minor', { placement_id: 'pl-1', stage_key: 'T2', lane: 'standard', coach_note: 'Spars with adults.' });
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey: 'T2', lane: 'non_contact', now: NOW });
+    expect(placed(0)).toMatchObject({ stage: 'T2', lane: 'non_contact', note: 'Spars with adults.' });
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey: 'T2', lane: 'non_contact', note: 'Hand injury.', now: NOW });
+    expect(placed(1).note).toBe('Hand injury.');
+  });
+
+  it('a lane change asks for the reason when none is on file, and a move to another stage never carries it', async () => {
+    placements.set('ath-minor', { placement_id: 'pl-1', stage_key: 'T2', lane: 'standard', coach_note: '' });
+    await expect(placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey: 'T2', lane: 'non_contact', now: NOW }))
+      .rejects.toMatchObject({ code: 'PATHWAY_REASON_REQUIRED' });
+    placements.set('ath-minor', { placement_id: 'pl-1', stage_key: 'T1', lane: 'standard', coach_note: 'Spars with adults.' });
+    await expect(placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey: 'T2', now: NOW }))
+      .rejects.toMatchObject({ code: 'PATHWAY_REASON_REQUIRED' });
+    expect(inserts()).toHaveLength(0);
+  });
+
+  it('holds the catalog stage row until the placement commits', async () => {
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'T2', now: NOW });
+    const stageRead = executed.find((t) => t.includes('from pilot.pathway_stages'));
+    expect(stageRead).toMatch(/for share/);
+  });
+});
+
+describe('goals (D2; no age rule)', () => {
+  it('a goal ticked under a spine stage is stored under its goal set', async () => {
+    await confirmPathwayCheckpoint({ actor: coach, athleteId: 'ath-adult', stageKey: 'T1', goalKey: 'footwork' });
+    expect(insertParams[0][3]).toBe('foundation');
+    await confirmPathwayCheckpoint({ actor: coach, athleteId: 'ath-adult', stageKey: 'AM2', goalKey: 'elite_competition' });
+    expect(insertParams[1][3]).toBe('elite');
+  });
+
+  it('a minor or an athlete with no date of birth may have a goal ticked', async () => {
+    await confirmPathwayCheckpoint({ actor: coach, athleteId: 'ath-minor', stageKey: 'T1', goalKey: 'footwork' });
+    await confirmPathwayCheckpoint({ actor: coach, athleteId: 'ath-no-dob', stageKey: 'foundation', goalKey: 'stance_guard' });
+    expect(inserts()).toHaveLength(2);
+  });
+
+  it('refuses a goal under the wrong stage, or a stage with no goals, before touching the database', async () => {
+    for (const [stageKey, goalKey] of [['T1', 'own_style'], ['Y1', 'footwork'], ['AM3', 'film_study']]) {
+      await expect(confirmPathwayCheckpoint({ actor: coach, athleteId: 'ath-adult', stageKey, goalKey }))
+        .rejects.toMatchObject({ code: 'PATHWAY_INVALID' });
+    }
+    expect(executed).toHaveLength(0);
+  });
+});
+
+describe('the minor allowance is gone (D3; Overwatch Q3 on PR #2308)', () => {
+  it('no allowance function is left, and no call reads or writes the allowance table', async () => {
+    expect(Object.keys(adultPathway)).not.toEqual(expect.arrayContaining(['grantMinorAllowance']));
+    expect(Object.keys(adultPathway)).not.toEqual(expect.arrayContaining(['withdrawMinorAllowance']));
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey: 'Y2', now: NOW });
+    await confirmPathwayCheckpoint({ actor: coach, athleteId: 'ath-minor', stageKey: 'T1', goalKey: 'footwork' });
+    await getAthletePathway(coach, 'ath-minor', NOW);
+    expect(executed.length).toBeGreaterThan(0);
+    expect(executed.some((t) => t.includes('athlete_pathway_minor_allowances'))).toBe(false);
   });
 });
 
 describe('who may write (OD-2026-10-04-019)', () => {
   const place = (a: never, athleteId = 'ath-adult') =>
-    placeAthleteOnStage({ actor: a, athleteId, stageKey: 'foundation', now: NOW });
+    placeAthleteOnStage({ actor: a, athleteId, stageKey: 'T1', now: NOW });
 
   it.each(['coach', 'organization_admin', 'admin'])('a %s membership here may write, recorded under that role', async (role) => {
     memberships.set('acct-x', role);
@@ -218,7 +321,7 @@ describe('who may write (OD-2026-10-04-019)', () => {
   it.each(['athlete', 'parent', 'volunteer', 'board', 'platform_owner'])('a %s may not, and nothing is written', async (role) => {
     memberships.set('acct-y', role);
     await expect(place(actor('acct-y', role))).rejects.toMatchObject({ code: 'PATHWAY_NOT_PERMITTED' });
-    await expect(grantMinorAllowance({ actor: actor('acct-y', role), athleteId: 'ath-minor', reason: 'x' }))
+    await expect(confirmPathwayCheckpoint({ actor: actor('acct-y', role), athleteId: 'ath-adult', stageKey: 'T1', goalKey: 'footwork' }))
       .rejects.toMatchObject({ code: 'PATHWAY_NOT_PERMITTED' });
     expect(inserts()).toHaveLength(0);
   });

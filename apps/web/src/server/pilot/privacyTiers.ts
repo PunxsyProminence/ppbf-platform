@@ -688,12 +688,16 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + '(OD-2026-10-04-010: a reason is required). Free text about a child. Staff only: an active '
       + 'coach, organization_admin or admin membership here AND assertActorCanAccessAthlete for that '
       + 'athlete, run with the membership role; athletes, guardians, board and platform_owner are refused. '
-      + 'Whether the family sees the pathway is not decided, so nothing shows it to them.',
+      + 'Whether the family sees the pathway is not decided, so nothing shows it to them. D3 (Jason '
+      + '2026-10-24) replaced the allowance: the rows stay as history, and no route or screen reads them now.',
   },
   'athlete_pathway_stages.coach_note': {
     tier: 'organization',
     enforcedBy: ['adultPathway.ts#assertPathwayAccess'],
-    note: 'Optional free text a coach typed beside a stage placement; same staff-only gate as the allowance reason.',
+    note:
+      'Free text a coach typed beside a stage placement. It is the short reason D3 asks for when an '
+      + 'under-18 (or an athlete with no date of birth) is placed outside Y1-Y5, FT1 and RC1, so it is '
+      + 'often about a child. Staff only, through the same gate as the allowance reason.',
   },
   'scheduler_attendance.note': {
     tier: 'organization',
