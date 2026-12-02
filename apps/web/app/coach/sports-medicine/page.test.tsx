@@ -2912,6 +2912,15 @@ describe('finding an athlete and the links out (lane AS-5)', () => {
     expect(screen.getByRole('link', { name: 'Medical Restrictions' }).getAttribute('href')).toBe('/coach/athlete-safety#medical-restrictions');
   });
 
+  // Lane BB-2, BB2-11: USA Boxing membership and physicals (P12) are a link
+  // from the board, never on it; the link names no athlete.
+  test('the USA Boxing and Physicals link opens its own page, with no athlete in the address', async () => {
+    global.fetch = mockFetch();
+    render(<SportsMedicinePage />);
+    await screen.findByText('Jordan Doe');
+    expect(screen.getByRole('link', { name: 'USA Boxing and Physicals' }).getAttribute('href')).toBe('/coach/usa-boxing');
+  });
+
   test('each row opens Athlete Safety on that athlete, on a plain click only, with no athlete in the address', async () => {
     global.fetch = twoAthletes();
     render(<SportsMedicinePage />);
@@ -2968,7 +2977,7 @@ describe('finding an athlete and the links out (lane AS-5)', () => {
     global.fetch = mockFetch();
     render(<SportsMedicinePage />);
     const name = await screen.findByText('Jordan Doe');
-    for (const label of ['Injury Record', 'Sparring and Limits', 'Medical Restrictions', 'Progression Intelligence', 'Who to See First']) {
+    for (const label of ['Injury Record', 'Sparring and Limits', 'Medical Restrictions', 'USA Boxing and Physicals', 'Progression Intelligence', 'Who to See First']) {
       const link = screen.getByRole('link', { name: label });
       expect(link.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
