@@ -257,7 +257,7 @@ export async function reportDuplicateReferenceDrills(client, options, { log = de
     const result = await plan(client, options, { lock: false });
     await client.query('rollback');
     open = false;
-    if (result.refusal) return refusal(log, result.refusal, result.foreign_keys ? { foreign_keys: result.foreign_keys } : {});
+    if (result.refusal) return refusal(log, result.refusal, { ...(result.foreign_keys ? { foreign_keys: result.foreign_keys } : {}), ...(result.triggers ? { triggers: result.triggers } : {}) });
     const out = {
       status: 'report', organizations: { copy_a: options.copyA, copy_b: options.copyB }, keep: options.keep ?? null,
       plan_fingerprint: result.fingerprint, ...summary(result.classified),
