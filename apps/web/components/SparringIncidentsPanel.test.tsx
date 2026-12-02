@@ -374,13 +374,47 @@ describe('review A: state and integrity', () => {
     expect(screen.getAllByTestId('spar-incident')).toHaveLength(1);
   });
 
-  test('a partner-side round whose athlete was deleted is read, and nothing is offered to change it', async () => {
+  test.each(['partner', 'both'])(
+    "a deleted athlete's round where the partner was hurt (%s) takes the partner's follow-up and report date, never the void",
+    async (involved) => {
+      createPersistentRoleSession('admin');
+      const id = '22222222-2222-4222-8222-222222222222';
+      await show([incident({ incident_id: id, athlete_id: null, member_side: 'partner', involved, incident_type: 'H2_knockdown_or_count', notes: [USAB] })]);
+      const row = screen.getByTestId('spar-incident');
+      expect(row.textContent).toContain(
+        "That segment's athlete was deleted. The partner's follow-up and report date can still be recorded; it can no longer be marked entered in error.",
+      );
+      expect(within(row).queryByRole('button', { name: 'Mark entered in error' })).toBeNull();
+      expect(within(row).queryByLabelText(/Entered in error\?/)).toBeNull();
+      await act(async () => {
+        fireEvent.click(within(row).getByRole('button', { name: 'Report filed today' }));
+      });
+      fireEvent.change(screen.getByLabelText('Follow-up note'), { target: { value: 'Checked in.' } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save follow-up' }));
+      });
+      expect(posts()).toEqual([
+        { action: 'usab_report', incident_id: id },
+        { action: 'follow_up', incident_id: id, follow_up_note: 'Checked in.' },
+      ]);
+    },
+  );
+
+  test("a deleted athlete's round where only that athlete was hurt is read, and nothing is offered to change it", async () => {
     createPersistentRoleSession('admin');
-    await show([incident({ athlete_id: null, member_side: 'partner', involved: 'partner', incident_type: 'H2_knockdown_or_count', notes: [USAB] })]);
+    await show([incident({ athlete_id: null, member_side: 'partner', involved: 'athlete', incident_type: 'H2_knockdown_or_count', notes: [USAB] })]);
     const row = screen.getByTestId('spar-incident');
-    expect(row.textContent).toContain('this record can be read, not changed.');
+    expect(row.textContent).toContain("That segment's athlete was deleted: this record can be read, not changed.");
     expect(within(row).getByTestId('spar-note-usab_incident_report')).toBeTruthy();
     expect(within(row).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  test("a partner-side round whose athlete is on file still offers the void to a gym admin, with no deleted line", async () => {
+    createPersistentRoleSession('admin');
+    await show([incident({ athlete_id: 'ath-2', member_side: 'partner', involved: 'partner' })]);
+    const row = screen.getByTestId('spar-incident');
+    expect(within(row).getByRole('button', { name: 'Mark entered in error' })).toBeTruthy();
+    expect(row.textContent).not.toContain('was deleted');
   });
 
   test('a malformed note or days-lost reading is counted, never drawn', async () => {
@@ -454,7 +488,7 @@ describe('review B: words, outcomes and who is offered what', () => {
     expect(screen.getByText('Multiple regions is one injury that crosses regions. Separate injuries are separate records.')).toBeTruthy();
   });
 
-  test('a filed report date stays on a record that can no longer be changed', async () => {
+  test("a filed report date shows in place of the tap, also on a deleted athlete's round", async () => {
     await show([incident({ athlete_id: null, member_side: 'partner', involved: 'partner', notes: [USAB], usab_report_filed_on: '2026-10-03' })]);
     expect(screen.getByText(/^Report filed /)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Report filed today' })).toBeNull();

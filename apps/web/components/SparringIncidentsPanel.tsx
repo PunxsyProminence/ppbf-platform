@@ -158,11 +158,17 @@ function followUpFields(row: StaffIncident) {
   return { from: !row.time_loss_from && !row.fully_available_on, back: !row.fully_available_on, note: !row.follow_up_note };
 }
 
+/** A round seen from the partner side whose segment athlete was deleted. */
+const ownerDeleted = (row: StaffIncident) => row.member_side === 'partner' && row.athlete_id === null;
+
 /**
- * Writes go through the segment's athlete. A round seen from the partner side whose athlete was
- * deleted can be read but not changed (the route answers 404), so nothing is offered there.
+ * The follow-up and the report tap: any live record, and a deleted athlete's round when the
+ * partner was hurt, on the partner's standing (App Overwatch answer B on #2324; the route, #2325).
  */
-const writable = (row: StaffIncident) => !row.voided_at && !(row.member_side === 'partner' && row.athlete_id === null);
+const canFollowUp = (row: StaffIncident) => !row.voided_at && !(ownerDeleted(row) && row.involved === 'athlete');
+
+/** Marking it entered in error goes through the segment's athlete: a deleted one's round does not offer it (the route answers 404). */
+const canVoid = (row: StaffIncident) => !row.voided_at && row.athlete_id !== null;
 
 export default function SparringIncidentsPanel({ athleteId, segments, nameOf, onBusy }: {
   athleteId: string;
@@ -358,7 +364,7 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
           <ul className="space-y-[var(--s3)]">
             {rows.map((row) => {
               const open = !row.voided_at;
-              const canWrite = writable(row);
+              const canWrite = canFollowUp(row);
               const fields = followUpFields(row);
               const owner = row.athlete_id ? nameOf(row.athlete_id) : undefined;
               return (
@@ -371,8 +377,12 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
                   {row.member_side === 'partner' && (
                     <p className="t-body">As the partner, in {owner ? `${owner}'s` : "another member's"} segment.</p>
                   )}
-                  {open && !canWrite && (
-                    <p className="t-body">That segment&apos;s athlete was deleted: this record can be read, not changed.</p>
+                  {open && ownerDeleted(row) && (
+                    <p className="t-body">
+                      {canWrite
+                        ? "That segment's athlete was deleted. The partner's follow-up and report date can still be recorded; it can no longer be marked entered in error."
+                        : "That segment's athlete was deleted: this record can be read, not changed."}
+                    </p>
                   )}
                   <p className="t-body">
                     Involved: {words(INVOLVED_LIST_WORDS, row.involved)} · body area{' '}
@@ -432,7 +442,7 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
                     </div>
                   )}
 
-                  {canWrite && viewerCanVoid && (
+                  {canVoid(row) && viewerCanVoid && (
                     <div className="flex flex-wrap items-end gap-[var(--s3)]">
                       <div className="field grow">
                         <label className="t-label" htmlFor={`inc-void-${row.incident_id}`}>
