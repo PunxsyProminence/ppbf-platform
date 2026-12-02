@@ -5013,6 +5013,66 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/bout-records/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/bout-records",
+    "gate": "requirePrincipal + requireRole(BOUT_WRITER_ROLES) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lists one athlete's P8 bout records for staff of that gym, a linked bout with its competition entry's result, and the third-knockout reading (every USA Boxing figure with its source); assertActorCanAccessAthlete on the athlete_id.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...BOUT_WRITER_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/bout-records/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/bout-records",
+    "gate": "requirePrincipal + requireRole(BOUT_WRITER_ROLES) + assertActorCanAccessAthlete (record: on athlete_id; answer_restriction/link_restriction/void: on the stored bout's athlete); void also requires organization_admin/admin by the session's role",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Records a P8 bout (linked to a competition entry or with its own result; a loss needs its lesson), answers whether a restriction was issued, links the P22 restriction, or (gym admin only) marks it entered in error; set-once writes in boutRecords.ts.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...BOUT_WRITER_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/athlete-drill-exposure/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/athlete-drill-exposure",
