@@ -184,11 +184,6 @@ async function competitionEntry(opts: { daysAgo?: number; status?: string; body?
 }
 
 /**
- * Another session runs `sql` and holds it uncommitted. `call` must wait on
- * its lock (still pending after half a second), then read what was committed.
- * Returns what `call` resolved or threw.
- */
-/**
  * Runs `call` (the app's own code) on a connection of its own; its transaction
  * stops before COMMIT. Returns once it is there, with `commit` to let it finish.
  */
@@ -224,6 +219,11 @@ async function waitsFor(call: () => Promise<unknown>, unblock: () => Promise<unk
   return pending;
 }
 
+/**
+ * Another session runs `sql` and holds it uncommitted. `call` must wait on
+ * its lock (still pending after half a second), then read what was committed.
+ * Returns what `call` resolved or threw.
+ */
 async function whileAnotherSessionHolds(sql: string, params: unknown[], call: () => Promise<unknown>): Promise<unknown> {
   const other = new Client({ connectionString: `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${currentDatabase}` });
   await other.connect();
