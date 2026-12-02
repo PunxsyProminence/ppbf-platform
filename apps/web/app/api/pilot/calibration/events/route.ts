@@ -87,6 +87,7 @@ interface AnnotationEventBody {
   sequence_order?: unknown;
   counter_against_event_id?: unknown;
   defends_against_event_id?: unknown;
+  received_from_event_id?: unknown;
 }
 
 const asSent = (value: unknown): unknown => value;
@@ -120,6 +121,7 @@ const EVENT_FIELDS: Record<string, [keyof UpdateAnnotationEventInput, (value: un
   sequence_order: ['sequenceOrder', optionalInteger],
   counter_against_event_id: ['counterAgainstEventId', blankToNull],
   defends_against_event_id: ['defendsAgainstEventId', blankToNull],
+  received_from_event_id: ['receivedFromEventId', blankToNull],
 };
 
 /**
@@ -147,7 +149,7 @@ function toRecordInput(
   return input as unknown as RecordAnnotationEventInput;
 }
 
-/** Records one observed punch or defensive action. */
+/** Records one observed punch, defensive action or (0.5) received punch. */
 export async function POST(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -211,9 +213,9 @@ export async function POST(request: NextRequest) {
  * not.
  *
  * WHAT AN EDIT COSTS, and the page says so too: the replacement is a new
- * event_id, and pilot_calibration_events_counter_fk / _defends_fk are ON
- * DELETE SET NULL, so any relationship another event pointed AT the edited one
- * is cleared. Re-pointing it would mean writing a relationship the annotator
+ * event_id, and pilot_calibration_events_counter_fk / _defends_fk /
+ * _received_from_fk are ON DELETE SET NULL, so any relationship another event
+ * pointed AT the edited one (a received punch's link included) is cleared. Re-pointing it would mean writing a relationship the annotator
  * did not re-assert, which is a fabricated observation.
  *
  * AN EVENT THAT HOLDS BODY MARKS IS NOT REPLACED. Its moments, their points

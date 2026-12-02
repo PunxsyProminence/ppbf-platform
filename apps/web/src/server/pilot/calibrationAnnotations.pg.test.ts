@@ -280,6 +280,8 @@ beforeAll(async () => {
   await migrateClient.query(await readMigration(PROJECTS_SQL));
   await migrateClient.query(await readMigration(ANNOTATIONS_SQL));
   await migrateClient.query(await readMigration('pilot_slice_postgres_calibration_remark_pass_migration.sql'));
+  // annotations.ts reads received_from_event_id (plan PR #2350, RP-2).
+  await migrateClient.query(await readMigration('pilot_slice_postgres_calibration_received_punch_migration.sql'));
   await seedTenancy(migrateClient);
   await migrateClient.end();
 
@@ -958,5 +960,201 @@ describe('the shipped migration runner', () => {
     } finally {
       await client.end();
     }
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * THE RECEIVED PUNCH (boxing-ontology-0.5; plan PR #2350, RP-2)
+ *
+ * Through the module, against the real database: the store refuses the rows
+ * the calibration-received-punch migration refuses, and the database's own
+ * refusals of a link reach the caller naming the field.
+ * calibrationReceivedPunch.pg.test.ts holds the database's rules alone.
+ * ------------------------------------------------------------------ */
+describe('a received punch, through the store', () => {
+  async function newSet05(annotatorAccountId: string, clipId: string): Promise<string> {
+    const setId = crypto.randomUUID();
+    await annotations.openAnnotationSet({
+      organizationId: ORG_ID,
+      annotationSetId: setId,
+      calibrationClipId: clipId,
+      annotatorAccountId,
+      ontologyVersion: ontology.BOXING_ONTOLOGY_VERSION_0_5,
+    });
+    return setId;
+  }
+
+  /** Fighter 1's landed lead straight: a contact punch, with its time. */
+  function punch05(setId: string, overrides: Record<string, unknown> = {}) {
+    return punchInput(setId, {
+      actorTrack: 'fighter_1',
+      opponentTrack: 'fighter_2',
+      contactMs: CLIP_START_MS + 1_200,
+      ...overrides,
+    });
+  }
+
+  /** Fighter 2 taking it on the head. */
+  function received05(setId: string, overrides: Record<string, unknown> = {}) {
+    return {
+      organizationId: ORG_ID,
+      eventId: crypto.randomUUID(),
+      annotationSetId: setId,
+      eventClass: 'received_punch' as const,
+      actorTrack: 'fighter_2',
+      opponentTrack: 'fighter_1',
+      startMs: CLIP_START_MS + 1_100,
+      endMs: CLIP_START_MS + 1_500,
+      contactMs: CLIP_START_MS + 1_200,
+      contactResult: 'clean_target_contact' as const,
+      contactZone: 'head' as const,
+      visibility: 'clear' as const,
+      certainty: 'clear' as const,
+      ...overrides,
+    };
+  }
+
+  test('a linked received punch round-trips, and the list carries the link', async () => {
+    const setId = await newSet05(ANNOTATOR_A, await newClip('C-RCV-RT'));
+    const thrown = await annotations.recordAnnotationEvent(punch05(setId));
+    const taken = await annotations.recordAnnotationEvent(
+      received05(setId, { receivedFromEventId: thrown.event_id, contactResult: 'guard_contact' }),
+    );
+
+    expect(taken).toMatchObject({
+      event_class: 'received_punch',
+      actor_track: 'fighter_2',
+      contact_result: 'guard_contact',
+      contact_zone: 'head',
+      received_from_event_id: thrown.event_id,
+      punch_type: null,
+      physical_hand: null,
+    });
+    // Answer A: the two results need not match.
+    expect(thrown.contact_result).toBe('clean_target_contact');
+    const listed = await annotations.listAnnotationEvents(ORG_ID, setId);
+    expect(listed.find((event) => event.event_id === taken.event_id)?.received_from_event_id).toBe(thrown.event_id);
+    expect(listed.find((event) => event.event_id === thrown.event_id)?.received_from_event_id).toBeNull();
+  });
+
+  test('an unlinked one is stored: the puncher may be out of frame', async () => {
+    const setId = await newSet05(ANNOTATOR_A, await newClip('C-RCV-UNLINKED'));
+    const taken = await annotations.recordAnnotationEvent(received05(setId));
+    expect(taken.received_from_event_id).toBeNull();
+  });
+
+  test.each([
+    ['a miss', { contactResult: 'no_contact' }, /^Missing contact_result/],
+    ['an uncertain contact', { contactResult: 'uncertain_contact' }, /^Missing contact_result/],
+    ['zone none', { contactZone: 'none' }, /^Missing contact_zone/],
+    ['no contact time', { contactMs: null }, /^Missing contact_ms/],
+    ['a punch type', { punchType: 'lead_straight' }, /^Missing punch_type: a received punch cannot carry it$/],
+    ['a hand', { physicalHand: 'left' }, /^Missing physical_hand: a received punch cannot carry it$/],
+  ] as const)('%s is refused by the store and by the database alike', async (_label, overrides, message) => {
+    const clipId = await newClip(`C-RCV-BAD-${_label.replace(/\W+/g, '-')}`);
+    const setId = await newSet05(ANNOTATOR_A, clipId);
+    const input = received05(setId, overrides);
+    await expect(annotations.recordAnnotationEvent(input)).rejects.toThrow(message);
+
+    const columns: Record<string, string> = {
+      contactResult: 'contact_result', contactZone: 'contact_zone', contactMs: 'contact_ms',
+      punchType: 'punch_type', physicalHand: 'physical_hand',
+    };
+    const [field, value] = Object.entries(overrides)[0];
+    const client = await freshClient();
+    try {
+      await expect(client.query(
+        `insert into pilot.calibration_annotation_events
+           (organization_id, event_id, annotation_set_id, calibration_clip_id, clip_start_ms, clip_end_ms,
+            event_class, actor_track, start_ms, end_ms, contact_ms, contact_result, contact_zone,
+            visibility, certainty)
+         values ($1, $2, $3, $4, $5, $6, 'received_punch', 'fighter_2', $7, $8, $9, $10, $11, 'clear', 'clear')`,
+        [ORG_ID, crypto.randomUUID(), setId, clipId, CLIP_START_MS, CLIP_END_MS,
+          input.startMs, input.endMs, input.contactMs, input.contactResult, input.contactZone],
+      ).then(async () => {
+        // The row as the store would have written it was valid; the bad field
+        // is added by an update, which the database must refuse.
+        await client.query(
+          `update pilot.calibration_annotation_events set ${columns[field]} = $2
+            where annotation_set_id = $1`,
+          [setId, value],
+        );
+      })).rejects.toThrow(/pilot_calibration_events_class_(shape|vocab)/);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a 0.1 set refuses one by name, before the database is asked', async () => {
+    const setId = await newSetFor(ANNOTATOR_A, await newClip('C-RCV-V01'));
+    await expect(
+      annotations.recordAnnotationEvent(received05(setId, { actorTrack: 'blue', opponentTrack: 'red' })),
+    ).rejects.toThrow(/^Missing event_class: a received punch is labelled only in a boxing-ontology-0\.5 set; this set is boxing-ontology-0\.1$/);
+  });
+
+  test("the database's link refusals reach the caller naming the field", async () => {
+    const clipId = await newClip('C-RCV-LINKS');
+    const setId = await newSet05(ANNOTATOR_A, clipId);
+    const otherSetId = await newSet05(ANNOTATOR_B, clipId);
+    const own = await annotations.recordAnnotationEvent(punch05(setId, { actorTrack: 'fighter_2', opponentTrack: 'fighter_1' }));
+    const miss = await annotations.recordAnnotationEvent(punch05(setId, { contactResult: 'no_contact', contactMs: null }));
+    const theirs = await annotations.recordAnnotationEvent(punch05(otherSetId));
+
+    await expect(annotations.recordAnnotationEvent(received05(setId, { receivedFromEventId: own.event_id })))
+      .rejects.toThrow("Missing received_from_event_id: it must name the other fighter's punch");
+    await expect(annotations.recordAnnotationEvent(received05(setId, { receivedFromEventId: miss.event_id })))
+      .rejects.toThrow('Missing received_from_event_id: it must name a punch that made contact');
+    await expect(annotations.recordAnnotationEvent(received05(setId, { receivedFromEventId: theirs.event_id })))
+      .rejects.toThrow('Missing received_from_event_id: no such event in this annotation set');
+  });
+
+  test('a second received punch for one punch is a 409 with its code', async () => {
+    const setId = await newSet05(ANNOTATOR_A, await newClip('C-RCV-TWICE'));
+    const thrown = await annotations.recordAnnotationEvent(punch05(setId));
+    await annotations.recordAnnotationEvent(received05(setId, { receivedFromEventId: thrown.event_id }));
+
+    const refusal = await annotations
+      .recordAnnotationEvent(received05(setId, { receivedFromEventId: thrown.event_id }))
+      .then(() => null, (error: { status?: number; code?: string; message?: string }) => error);
+    expect(refusal).toMatchObject({ status: 409, code: 'CALIBRATION_PUNCH_ALREADY_RECEIVED' });
+  });
+
+  test('editing in place: link, relink, unlink; a linked punch stays a contact punch, a 409 that says why', async () => {
+    const setId = await newSet05(ANNOTATOR_A, await newClip('C-RCV-EDIT'));
+    const first = await annotations.recordAnnotationEvent(punch05(setId));
+    const second = await annotations.recordAnnotationEvent(punch05(setId, {
+      startMs: CLIP_START_MS + 2_000, endMs: CLIP_START_MS + 2_400, contactMs: CLIP_START_MS + 2_200,
+    }));
+    const taken = await annotations.recordAnnotationEvent(received05(setId));
+    const edit = (eventId: string, changes: Record<string, unknown>) =>
+      annotations.updateAnnotationEvent({
+        organizationId: ORG_ID, annotationSetId: setId, eventId, ...changes,
+      } as Parameters<typeof annotations.updateAnnotationEvent>[0]);
+
+    expect((await edit(taken.event_id, { receivedFromEventId: first.event_id })).received_from_event_id).toBe(first.event_id);
+    // Another field edited leaves the link as stored.
+    expect((await edit(taken.event_id, { contactZone: 'torso' })).received_from_event_id).toBe(first.event_id);
+
+    const refusal = await edit(first.event_id, { contactResult: 'no_contact', contactMs: null })
+      .then(() => null, (error: { status?: number; code?: string; message?: string }) => error);
+    expect(refusal).toMatchObject({ status: 409, code: 'CALIBRATION_PUNCH_HAS_RECEIVED_EVENT' });
+    expect(refusal?.message).toMatch(/^Conflict: a received punch is linked to this punch/);
+    // A change between contact results is allowed.
+    expect((await edit(first.event_id, { contactResult: 'glancing_target_contact' })).contact_result).toBe('glancing_target_contact');
+
+    expect((await edit(taken.event_id, { receivedFromEventId: second.event_id })).received_from_event_id).toBe(second.event_id);
+    expect((await edit(taken.event_id, { receivedFromEventId: null })).received_from_event_id).toBeNull();
+    // Unlinked, the first punch may now become a miss.
+    expect((await edit(first.event_id, { contactResult: 'no_contact', contactMs: null })).contact_result).toBe('no_contact');
+  });
+
+  test('deleting the punch clears the link and keeps the received punch', async () => {
+    const setId = await newSet05(ANNOTATOR_A, await newClip('C-RCV-DEL'));
+    const thrown = await annotations.recordAnnotationEvent(punch05(setId));
+    const taken = await annotations.recordAnnotationEvent(received05(setId, { receivedFromEventId: thrown.event_id }));
+
+    expect(await annotations.deleteAnnotationEvent(ORG_ID, setId, thrown.event_id)).toBe(true);
+    const listed = await annotations.listAnnotationEvents(ORG_ID, setId);
+    expect(listed.map((event) => [event.event_id, event.received_from_event_id])).toEqual([[taken.event_id, null]]);
   });
 });

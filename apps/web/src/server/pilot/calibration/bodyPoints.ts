@@ -12,6 +12,7 @@ import {
   GUARD_TYPES,
   LEAD_SIDES,
   MOMENT_SLOTS,
+  RECEIVED_PUNCH_EVENT_CLASS,
   STANCE_TYPES,
   isInVocabulary,
   type BodyPoint,
@@ -300,6 +301,12 @@ export function resolveMomentTiming(
     return { momentKind: 'contact', observationMs: event.contact_ms };
   }
 
+  // A received punch is a contact: its middle is always the contact moment,
+  // never a free one (the calibration-received-punch shape CHECK requires its
+  // contact time, so this is reached only by a row that broke that).
+  if (event.event_class === RECEIVED_PUNCH_EVENT_CLASS) {
+    throw new Error('Missing contact_ms: the middle moment of a received punch is its contact, and this one has no contact time');
+  }
   const momentKind: MomentKind = event.event_class === 'punch' ? 'full_extension' : 'furthest_point';
   if (!sent || typeof observationMs !== 'number' || !Number.isInteger(observationMs)) {
     throw new Error(

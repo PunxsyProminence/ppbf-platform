@@ -388,6 +388,8 @@ beforeAll(async () => {
     REVISIONS_SQL,
     GOLD_SQL,
     'pilot_slice_postgres_calibration_remark_pass_migration.sql',
+    // annotations.ts reads received_from_event_id (plan PR #2350, RP-2).
+    'pilot_slice_postgres_calibration_received_punch_migration.sql',
   ]) {
     await migrateClient.query(await readMigration(file));
   }
