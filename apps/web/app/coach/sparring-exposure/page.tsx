@@ -13,6 +13,7 @@ import ClusterNav from '@/components/ClusterNav';
 import ContactCapPanel from '@/components/ContactCapPanel';
 import MinorLimitsPanel from '@/components/MinorLimitsPanel';
 import { RestrictedMark } from '@/components/MedicalRestrictionNotice';
+import SparringIncidentsPanel from '@/components/SparringIncidentsPanel';
 import {
   IN_FORCE_STATES, STATE_WORDS, dayWords, isStaffRestriction, type RestrictionState,
 } from '@/components/MedicalRestrictionsPanel';
@@ -259,6 +260,8 @@ interface Entry {
   time_under_impact_sec: number;
   round_equivalent: string | null;
   headgear_worn: boolean | null;
+  /** yes, no or unknown (P20); a build without it on the server reads as not sent. */
+  mouthpiece_worn?: string;
   glove_oz: number | null;
   coach_observed_intensity: string;
   coach_observed_head_contact: string;
@@ -324,6 +327,7 @@ const EMPTY_FORM = {
   headContact: '',
   presentation: '',
   headgear: '',
+  mouthpiece: '',
   gloveOz: '',
   stoppedEarly: false,
   stopRuleId: '',
@@ -481,6 +485,8 @@ export default function CoachSparringExposurePage() {
     if (form.contactStage) body.contact_stage = form.contactStage;
     if (form.rounds) body.round_equivalent = Number(form.rounds);
     if (form.headgear) body.headgear_worn = form.headgear === 'yes';
+    // Not chosen is not sent: the server stores unknown, never a guess.
+    if (form.mouthpiece) body.mouthpiece_worn = form.mouthpiece;
     if (form.gloveOz) body.glove_oz = Number(form.gloveOz);
     if (form.note.trim()) body.coach_note = form.note;
     if (form.stoppedEarly) {
@@ -520,6 +526,7 @@ export default function CoachSparringExposurePage() {
         sessionDate: current.sessionDate,
         contactStage: current.contactStage,
         headgear: current.headgear,
+        mouthpiece: current.mouthpiece,
         gloveOz: current.gloveOz,
       }));
       // Re-read through the effect, not here: its cleanup aborts any read
@@ -546,7 +553,8 @@ export default function CoachSparringExposurePage() {
     onChange: (value: string) => void) => (
     <div className="field">
       <label htmlFor={id} className="t-label">{text}</label>
-      <select id={id} value={value} onChange={(event) => onChange(event.target.value)} className="select">
+      {/* input--kiosk: .select's own 46px is unlayered and beats the kiosk tap floor (kioskTapFloor.test.tsx). */}
+      <select id={id} value={value} onChange={(event) => onChange(event.target.value)} className="select input--kiosk">
         <option value="">Choose</option>
         {pairs.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select>
@@ -624,7 +632,8 @@ export default function CoachSparringExposurePage() {
                 setMessage(null);
                 setSavedCheck(null);
                 // What was observed belongs to the athlete it was observed on;
-                // keep only the day and the gear.
+                // keep only the day and the gear. A mouthpiece answer is about
+                // one athlete: it is not carried to the next (unknown, never a guess).
                 setForm((current) => ({
                   ...EMPTY_FORM, sessionDate: current.sessionDate, headgear: current.headgear, gloveOz: current.gloveOz,
                 }));
@@ -763,6 +772,8 @@ export default function CoachSparringExposurePage() {
               (v) => set({ presentation: v }))}
             {choice('sparHeadgear', 'Headgear (optional)', form.headgear, [['yes', 'Yes'], ['no', 'No']],
               (v) => set({ headgear: v }))}
+            {choice('sparMouthpiece', 'Mouthpiece (optional)', form.mouthpiece, [['yes', 'Yes'], ['no', 'No']],
+              (v) => set({ mouthpiece: v }))}
             <div className="field">
               <label htmlFor="sparGloves" className="t-label">Glove oz (optional)</label>
               <input id="sparGloves" type="number" min={8} max={20} inputMode="numeric" value={form.gloveOz}
@@ -900,6 +911,7 @@ export default function CoachSparringExposurePage() {
                         {label(HEAD_CONTACT, entry.coach_observed_head_contact)} · after:{' '}
                         {label(PRESENTATIONS, entry.athlete_presentation)}
                         {entry.headgear_worn !== null ? ` · headgear ${entry.headgear_worn ? 'yes' : 'no'}` : ''}
+                        {entry.mouthpiece_worn === 'yes' || entry.mouthpiece_worn === 'no' ? ` · mouthpiece ${entry.mouthpiece_worn}` : ''}
                         {entry.glove_oz ? ` · ${entry.glove_oz} oz` : ''}
                       </p>
                       {entry.stopped_early && <p>Stopped early: {entry.stop_reason}</p>}
@@ -910,6 +922,12 @@ export default function CoachSparringExposurePage() {
               </>
             )}
           </section>
+        )}
+
+        {/* Hard incidents (P20), read-only in BB2-7a; remounted per athlete. */}
+        {athleteId && (
+          <SparringIncidentsPanel key={athleteId} athleteId={athleteId}
+            nameOf={(id) => athletes.find((a) => a.athlete_id === id)?.full_name} />
         )}
 
         {/* The two pages this one absorbed, in their own words (#2010 Q6 = A). A
