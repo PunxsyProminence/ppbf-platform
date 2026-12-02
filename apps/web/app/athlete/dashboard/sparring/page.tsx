@@ -78,7 +78,7 @@ async function submitDeepTrackObservations(input: {
   punchesAttempted: number | null;
   punchesLanded: number | null;
   punchesAbsorbed: number | null;
-  focusAchieved: boolean;
+  focusAchieved: boolean | null;
   recoveryNotes: string;
   bodyWeightKg: number | null;
   opponentStance: OpponentStance;
@@ -128,7 +128,7 @@ async function submitDeepTrackObservations(input: {
     { kind: 'punch_attempted', value: input.punchesAttempted, unit: 'count', dimensions: { punchType: input.punchType } },
     { kind: 'punch_landed', value: input.punchesLanded, unit: 'count', dimensions: { punchType: input.punchType } },
     { kind: 'punch_absorbed', value: input.punchesAbsorbed, unit: 'count', dimensions: baseDimensions },
-    { kind: 'focus_achieved', value: input.focusAchieved ? 1 : 0, unit: 'boolean_0_1' },
+    { kind: 'focus_achieved', value: input.focusAchieved === null ? null : input.focusAchieved ? 1 : 0, unit: 'boolean_0_1' },
   ];
 
   // WHOLE SESSION (Jason 2026-10-17, "B: Longer sparring form"). The three
@@ -569,7 +569,7 @@ export default function SparringTelemetryPage() {
   const [punchesAttempted, setPunchesAttempted] = useState('');
   const [punchesLanded, setPunchesLanded] = useState('');
   const [punchesAbsorbed, setPunchesAbsorbed] = useState('');
-  const [focusAchieved, setFocusAchieved] = useState(true);
+  const [focusAchieved, setFocusAchieved] = useState<boolean | null>(null);
   const [bodyWeightKg, setBodyWeightKg] = useState('');
   const [allThrown, setAllThrown] = useState('');
   const [allLanded, setAllLanded] = useState('');
@@ -1071,7 +1071,7 @@ export default function SparringTelemetryPage() {
             <label className="flex min-h-[var(--tap)] cursor-pointer items-center gap-[var(--s3)] text-[length:var(--t-md)]">
               <input
                 type="checkbox"
-                checked={focusAchieved}
+                checked={focusAchieved === true}
                 onChange={(event) => setFocusAchieved(event.target.checked)}
                 className="h-[21px] w-[21px] accent-[var(--brass-600)]"
               />
