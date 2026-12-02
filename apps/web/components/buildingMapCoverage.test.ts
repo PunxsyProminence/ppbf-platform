@@ -44,6 +44,7 @@ const EXCLUDED: Record<string, string> = {
   '/activate': 'the way in',
   '/change-pin': 'the way in',
   '/auth/link': 'the way in -- magic-link landing, arrived at from an email',
+  '/donate': 'public donate page and the printable gym donation sign (Jason 2026-12-02) -- opened by its address, not a room of the building',
   '/privacy': 'public privacy notice, reached from the front page form and footer -- not a room of the building',
   '/refund-policy': 'public donation refund and cancellation policy Stripe asks the website to carry, reached from the front page footer -- not a room of the building',
   '/public': 'permanent redirect to / (one front page, Jason 2026-10-03) -- the Public Page door points at / itself',
