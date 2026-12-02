@@ -209,13 +209,35 @@ async function heldOnAnotherConnection(call: () => Promise<unknown>): Promise<{ 
   };
 }
 
-/** `call` on the main connection; still pending after half a second, then what it resolved or threw once `unblock` runs. */
+/** What the server session `pid` is waiting on, read on a connection of its own. */
+async function waitEventOf(pid: number): Promise<string | null> {
+  const probe = new Client({ connectionString: `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${currentDatabase}` });
+  await probe.connect();
+  try {
+    return (await probe.query<{ wait_event_type: string | null }>(
+      'select wait_event_type from pg_stat_activity where pid = $1', [pid],
+    )).rows[0]?.wait_event_type ?? null;
+  } finally {
+    await probe.end();
+  }
+}
+
+/**
+ * `call` on the main connection: after half a second it is still pending and
+ * its server session is waiting on a lock. Then `unblock` runs (also when a
+ * check fails, so the held connection is let go); returns what `call` resolved or threw.
+ */
 async function waitsFor(call: () => Promise<unknown>, unblock: () => Promise<unknown>): Promise<unknown> {
+  const pid = (await activeClient!.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
   let settled = false;
   const pending = call().then((value) => value, (error) => error).finally(() => { settled = true; });
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  expect(settled).toBe(false);
-  await unblock();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(settled).toBe(false);
+    expect(await waitEventOf(pid)).toBe('Lock');
+  } finally {
+    await unblock();
+  }
   return pending;
 }
 
@@ -555,16 +577,21 @@ describe('cancelling a competition with a recorded bout (App Overwatch answer A 
     expect(refused).toMatchObject({ status: 409, code: 'COMPETITION_HAS_BOUT' });
     expect(refused.message).toBe('This competition has a recorded bout. A gym admin marks that bout entered in error first.');
     expect(await statusOf(meet.competitionId)).toBe('planned');
-    await voidBout({ ...actor, actorAccountId: ADMIN_ID, actorRole: 'organization_admin', boutId: bout.bout_id, reason: 'test' });
-    expect(await cancel(meet.competitionId)).toMatchObject({ status: 'cancelled' });
 
+    // Only this competition's bouts count: another with no bout cancels while that bout is live.
     const empty = await competitionEntry({ status: 'planned' });
     expect(await cancel(empty.competitionId)).toMatchObject({ status: 'cancelled' });
+    expect(await statusOf(empty.competitionId)).toBe('cancelled');
 
     const held = await competitionEntry({ status: 'planned' });
     await linkedBout(held.entryId);
     expect(await setCompetitionStatus({ organizationId: ORG_ID, competitionId: held.competitionId, status: 'completed' }))
       .toMatchObject({ status: 'completed' });
+    expect(await statusOf(held.competitionId)).toBe('completed');
+
+    await voidBout({ ...actor, actorAccountId: ADMIN_ID, actorRole: 'organization_admin', boutId: bout.bout_id, reason: 'test' });
+    expect(await cancel(meet.competitionId)).toMatchObject({ status: 'cancelled' });
+    expect(await statusOf(meet.competitionId)).toBe('cancelled');
   });
 
   test('a bout and a cancel at the same moment cannot both commit, in either order', async () => {
@@ -574,6 +601,7 @@ describe('cancelling a competition with a recorded bout (App Overwatch answer A 
     const bout = await heldOnAnotherConnection(() => linkedBout(first.entryId));
     const cancelAfterBout = await waitsFor(() => cancel(first.competitionId), bout.commit);
     expect(cancelAfterBout).toBeInstanceOf(ConflictError);
+    expect(cancelAfterBout).toMatchObject({ code: 'COMPETITION_HAS_BOUT' });
     expect(await statusOf(first.competitionId)).toBe('planned');
     expect(await listBouts(ORG_ID, ATHLETE_ID)).toHaveLength(1);
 
