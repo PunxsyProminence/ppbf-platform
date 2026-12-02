@@ -477,6 +477,20 @@ describe('a box left blank is unknown, not zero (OD-2026-12-02-005 item 7)', () 
     expect(await latestValues()).toEqual({});
     expect(await repository.listActiveFormulaResults({ organizationId: ORG_ID, athleteId: ATHLETE_ID })).toEqual([]);
   });
+
+  test('numbers left blank and filled in later with a fix run MVP-03 and MVP-04 then', async () => {
+    const contextId = 'sparring_1000';
+    const entry = await logEntry(contextId, '2026-10-17T15:00:00.000Z', { thrown: 10, landed: null, taken: null, allLanded: 12 });
+    expect(await latestValues()).toEqual({});
+
+    // What the observations route does for each correction: re-run what the
+    // blank fed (nothing), then detect what the context now satisfies.
+    for (const [blank, value] of [[entry.landed, 5], [entry.taken, 3]] as const) {
+      expect(await correct(blank, value)).toEqual([]);
+      await autoCalculation.autoCalculateForObservationContext({ organizationId: ORG_ID, athleteId: ATHLETE_ID, contextId });
+    }
+    expect(await latestValues()).toEqual({ 'MVP-03:accuracy_jab': 50, 'MVP-04:value': 9 });
+  });
 });
 
 describe('personal baseline from the daily check-in (MVP-09; OD-2026-10-17-020)', () => {

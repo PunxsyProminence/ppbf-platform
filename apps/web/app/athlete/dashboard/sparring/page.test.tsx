@@ -231,6 +231,24 @@ describe('sparring log submission status', () => {
     expect(submittedObservations.find((observation) => observation.kind === 'contact_rounds')?.value).toBe(4);
   });
 
+  test('a contact level with the rounds box blank sends the level, and contact rounds blank (null)', async () => {
+    global.fetch = mockFetch(() => true) as unknown as typeof fetch;
+    submittedObservations.length = 0;
+    const { container } = render(<SparringTelemetryPage />);
+
+    const submit = await screen.findByRole('button', { name: 'Log This Session' });
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(screen.getByLabelText('Moderate'));
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+
+    await waitFor(() => expect(submittedObservations.length).toBeGreaterThan(0));
+    expect(submittedObservations.filter((observation) => observation.kind === 'contact_level')
+      .map((observation) => observation.value)).toEqual([2]);
+    expect(submittedObservations.filter((observation) => observation.kind === 'contact_rounds')
+      .map((observation) => observation.value)).toEqual([null]);
+  });
+
   /* OD-2026-12-02-005 item 7: an untouched box is unknown, not zero. Before
      this, an untouched form saved 6 rounds of Light contact and 0 thrown,
      landed and taken -- numbers the athlete never gave. */
@@ -319,7 +337,14 @@ describe('sparring log submission status', () => {
       fireEvent.submit(container.querySelector('form') as HTMLFormElement);
       expect(await screen.findByText('Counts are whole numbers, 0 or more.')).toBeTruthy();
 
+      // A negative count used to be clamped to 0 as it was typed; it is now
+      // refused rather than turned into a 0 nobody gave.
       fireEvent.change(screen.getByLabelText('Punches you took'), { target: { value: '' } });
+      fireEvent.change(screen.getByLabelText('Thrown'), { target: { value: '-1' } });
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      expect(await screen.findByText('Counts are whole numbers, 0 or more.')).toBeTruthy();
+
+      fireEvent.change(screen.getByLabelText('Thrown'), { target: { value: '' } });
       fireEvent.change(screen.getByLabelText('Rounds you finished'), { target: { value: '13' } });
       fireEvent.submit(container.querySelector('form') as HTMLFormElement);
       expect(await screen.findByText('Rounds you finished has to be between 1 and 12.')).toBeTruthy();
