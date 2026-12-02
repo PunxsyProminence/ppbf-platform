@@ -81,6 +81,8 @@ interface Stubs {
   restrictions?: unknown[] | 'fail';
   /** GET athlete-minor-limits fails (AS5-3b status block and the panel alike). */
   minorFails?: boolean;
+  /** GET sparring-incidents (BB2-7a): the rows; default none. */
+  incidents?: unknown[];
 }
 
 let posts: Array<Record<string, unknown>>;
@@ -91,6 +93,8 @@ let panelGets: string[];
 /** Cap saves from the Sparring Caps section's panel. */
 let capSavePosts: Array<Record<string, unknown>>;
 let restrictionGets: string[];
+/** The hard-incidents panel's reads (BB2-7a). */
+let incidentCalls: string[];
 
 function installFetch(stubs: Stubs = {}) {
   posts = [];
@@ -99,6 +103,7 @@ function installFetch(stubs: Stubs = {}) {
   panelGets = [];
   capSavePosts = [];
   restrictionGets = [];
+  incidentCalls = [];
   const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('/api/pilot/coach/athletes')) {
@@ -138,6 +143,10 @@ function installFetch(stubs: Stubs = {}) {
           ...(stubs.capCheck === 'omit' ? {} : { cap_check: stubs.capCheck ?? NO_CAP }),
         }),
       } as Response;
+    }
+    if (url.includes('/api/pilot/coach/sparring-incidents')) {
+      incidentCalls.push(url);
+      return { ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-03', incidents: stubs.incidents ?? [] }) } as Response;
     }
     if (url.includes('/api/pilot/coach/medical-restrictions')) {
       restrictionGets.push(url);
@@ -1003,4 +1012,51 @@ describe('before a segment: minor, cap, restriction', () => {
     fireEvent.click(link);
     expect(takeArrivalAthlete(ATHLETE_SAFETY_PAGE)).toBe('ath-1');
   });
+});
+
+describe('mouthpiece and hard incidents (P20, BB2-7a)', () => {
+  test('a chosen mouthpiece answer is sent and kept for the next segment; one not chosen is not sent', async () => {
+    await renderAndPick({ entries: [entry({ mouthpiece_worn: 'no' }), entry({ exposure_id: 'e2', mouthpiece_worn: 'unknown' })] });
+    expect(screen.getByText(/headgear yes · mouthpiece no · 16 oz/)).toBeTruthy();
+    // Unknown is shown as nothing, never as "no": only the first entry names a mouthpiece.
+    expect(screen.getAllByText(/mouthpiece/)).toHaveLength(1);
+    fillRequired();
+    choose('Mouthpiece (optional)', 'yes');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save segment' }));
+    });
+    expect(posts[0].mouthpiece_worn).toBe('yes');
+    expect((screen.getByLabelText('Mouthpiece (optional)') as HTMLSelectElement).value).toBe('yes');
+    fillRequired();
+    choose('Mouthpiece (optional)', '');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save segment' }));
+    });
+    expect(posts[1]).not.toHaveProperty('mouthpiece_worn');
+  });
+
+  test('the incidents panel reads the picked athlete, read-only', async () => {
+    await renderAndPick({ entries: [entry()], incidents: [] });
+    expect(incidentCalls).toEqual([expect.stringContaining('/api/pilot/coach/sparring-incidents?athlete_id=ath-1')]);
+    expect(screen.getByText('No hard incident on file for this member.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Record a hard incident' })).toBeNull();
+  });
+});
+
+test('a mouthpiece answer is not carried to the next athlete', async () => {
+  await renderAndPick();
+  choose('Mouthpiece (optional)', 'no');
+  choose('Headgear (optional)', 'yes');
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+  });
+  expect((screen.getByLabelText('Mouthpiece (optional)') as HTMLSelectElement).value).toBe('');
+  expect((screen.getByLabelText('Headgear (optional)') as HTMLSelectElement).value).toBe('yes');
+});
+
+test('the yes/no choices, Mouthpiece among them, meet the kiosk tap floor', async () => {
+  await renderAndPick();
+  for (const name of ['Mouthpiece (optional)', 'Headgear (optional)', 'Type of sparring']) {
+    expect(screen.getByLabelText(name).className.split(' ')).toContain('input--kiosk');
+  }
 });
