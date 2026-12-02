@@ -7,10 +7,12 @@ import path from 'node:path';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 
-import BoutRecordsPanel, { BOUT_TYPE_WORDS, METHOD_WORDS, PRESENTATION_WORDS, RESULT_WORDS } from './BoutRecordsPanel';
+import BoutRecordsPanel, { BOUT_TYPE_WORDS, METHOD_WORDS, PRESENTATION_WORDS, RESULT_WORDS, SOURCE_WORDS } from './BoutRecordsPanel';
+import { ATHLETE_SAFETY_PAGE, takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 
 /*
- * The staff panel for bout records (P8, BB2-9a and 9b). The route decides every rule
+ * The staff panel for bout records (P8, BB2-9a, 9b and 9c). The route decides every rule
  * (boutRecords.pg.test.ts, boutRecordsStore.pg.test.ts); this asserts what the
  * SURFACE promises: not recorded is never none, a linked bout's result is the
  * entry's and is never sent, the third-knockout reading is shown with every
@@ -46,6 +48,7 @@ function serve(
   bouts: unknown[] | 'fail' | 403 | 'throw' | 'null',
   entries: unknown[] | 'fail' = [],
   post: { status?: number; error?: string; hold?: boolean; throws?: boolean } = {},
+  restrictions: unknown[] | 'fail' | 'hold' = [],
 ) {
   calls = [];
   global.fetch = jest.fn((url: RequestInfo | URL, init?: RequestInit) => {
@@ -59,6 +62,10 @@ function serve(
       return reply(status, status < 300 ? { ok: true } : { error: post.error });
     }
     if (String(url).includes('athlete-competition-history')) return entries === 'fail' ? reply(500, {}) : reply(200, { items: entries });
+    if (String(url).includes('medical-restrictions')) {
+      if (restrictions === 'hold') return new Promise<Response>(() => {});
+      return restrictions === 'fail' ? reply(500, {}) : reply(200, { ok: true, today: '2026-12-02', restrictions });
+    }
     if (bouts === 'throw') return Promise.reject(new TypeError('Failed to fetch'));
     if (bouts === 'fail') return reply(500, {});
     if (bouts === 'null') return reply(200, null);
@@ -85,6 +92,7 @@ const openForm = () => fireEvent.click(screen.getByRole('button', { name: 'Recor
 
 afterEach(() => {
   cleanup();
+  clearRoleSession();
   jest.restoreAllMocks();
 });
 
@@ -536,5 +544,213 @@ describe('recording', () => {
     await save();
     expect(posts()).toHaveLength(1);
     expect((screen.getByRole('button', { name: 'Saving…' }) as HTMLButtonElement).closest('fieldset')?.disabled).toBe(true);
+  });
+});
+
+describe('a live bout: answer, link, void and the KO restriction (9c)', () => {
+  const KO = '33333333-3333-4333-8333-333333333333';
+  const R1 = '44444444-4444-4444-8444-444444444444';
+  const R2 = '55555555-5555-4555-8555-555555555555';
+  function restriction(overrides: Record<string, unknown> = {}) {
+    return {
+      restriction_id: R1, athlete_id: 'ath-1', source: 'ringside_affidavit', loss_of_consciousness: 'unknown',
+      start_date: '2026-10-02', minimum_end_date: '2026-11-01', release_signed_on: null, note: '', voided_at: null, state: 'active',
+      ...overrides,
+    };
+  }
+  const row = () => screen.getByTestId('bout-record');
+  const click = async (name: string) => {
+    await act(async () => {
+      fireEvent.click(within(row()).getByRole('button', { name }));
+    });
+  };
+  const restrictionReads = () => calls.filter((c) => c.url.includes('/api/pilot/coach/medical-restrictions')).length;
+
+  test("the restriction sources are the server's, in its order", () => {
+    const source = readFileSync(path.join(__dirname, '../src/server/pilot/medicalRestrictions.ts'), 'utf8');
+    const listed = [...(source.match(/export const MEDICAL_RESTRICTION_SOURCES = \[([\s\S]*?)\] as const/)?.[1] ?? '')
+      .matchAll(/'([a-z0-9_]+)'/gi)].map((m) => m[1]);
+    expect(SOURCE_WORDS.map(([key]) => key)).toEqual(listed);
+    expect(listed).toHaveLength(3);
+  });
+
+  test.each([
+    ['ko', 'Was a restriction issued after this knockout?'],
+    ['rsc', 'Did the ringside physician issue a Restriction Affidavit?'],
+    ['rsc_i', 'Did the ringside physician issue a Restriction Affidavit?'],
+  ])('a %s bout not yet answered asks its question, and sends the answer once chosen', async (method, words) => {
+    await show([bout({ bout_id: KO, method, result: 'lost', lesson_note: 'Chin down.', restriction_issued: 'unknown' })]);
+    expect(within(row()).getByLabelText(words)).toBeTruthy();
+    fireEvent.change(within(row()).getByLabelText(words), { target: { value: 'no' } });
+    await click('Save answer');
+    expect(posts()).toEqual([{ action: 'answer_restriction', bout_id: KO, restriction_issued: 'no' }]);
+    expect(within(row()).getByRole('status').textContent).toBe('Answer saved.');
+  });
+
+  test('no answer chosen sends nothing and says so in the row', async () => {
+    await show([bout({ bout_id: KO, method: 'ko', result: 'won', restriction_issued: 'unknown' })]);
+    await click('Save answer');
+    expect(posts()).toEqual([]);
+    expect(within(row()).getByRole('alert').textContent).toContain('Choose yes or no first.');
+  });
+
+  test.each([['yes'], ['no'], [null]])('answered %s, the question is not asked again', async (answered) => {
+    await show([bout({ bout_id: KO, method: answered === null ? 'wp_unanimous' : 'ko', restriction_issued: answered })]);
+    expect(within(row()).queryByRole('button', { name: 'Save answer' })).toBeNull();
+  });
+
+  test('a voided bout takes nothing: no question, link, void or KO restriction', async () => {
+    createPersistentRoleSession('admin');
+    await show([bout({ bout_id: KO, method: 'ko', restriction_issued: 'unknown', voided_at: '2026-10-05T12:00:00Z', void_reason: 'Wrong member' })]);
+    expect(within(row()).queryAllByRole('button')).toHaveLength(0);
+    expect(within(row()).queryByRole('link')).toBeNull();
+  });
+
+  test('links a live restriction of the member starting on or after the bout; none before it or entered in error', async () => {
+    await show([bout({ bout_id: KO, method: 'ko', result: 'lost', lesson_note: 'x', restriction_issued: 'yes', bout_date: '2026-10-02' })], [], {}, [
+      restriction({ restriction_id: R1, start_date: '2026-10-02' }),
+      restriction({ restriction_id: R2, start_date: '2026-10-20', source: 'training_knockout_or_concussion' }),
+      restriction({ restriction_id: '66666666-6666-4666-8666-666666666666', start_date: '2026-10-01' }),
+      restriction({ restriction_id: '77777777-7777-4777-8777-777777777777', start_date: '2026-10-10', voided_at: '2026-10-11T00:00:00Z' }),
+    ]);
+    expect(restrictionReads()).toBe(0);
+    await click('Link a medical restriction');
+    expect(calls[calls.length - 1].url).toContain('/api/pilot/coach/medical-restrictions?athlete_id=ath-1');
+    const select = within(row()).getByLabelText('Medical restriction starting on or after this bout') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      'Choose the restriction',
+      'From Oct 2, 2026 · Ringside Restriction Affidavit · at least until Nov 1, 2026',
+      'From Oct 20, 2026 · Training knockout or concussion · at least until Nov 1, 2026',
+    ]);
+    fireEvent.change(select, { target: { value: R2 } });
+    await click('Link restriction');
+    expect(posts()).toEqual([{ action: 'link_restriction', bout_id: KO, restriction_id: R2 }]);
+    expect(within(row()).getByRole('status').textContent).toBe('Restriction linked.');
+    expect(within(row()).queryByLabelText('Medical restriction starting on or after this bout')).toBeNull();
+  });
+
+  test('no restriction chosen sends nothing', async () => {
+    await show([bout({ bout_id: KO, restriction_issued: null })], [], {}, [restriction({ start_date: '2026-10-03' })]);
+    await click('Link a medical restriction');
+    await click('Link restriction');
+    expect(posts()).toEqual([]);
+    expect(within(row()).getByRole('alert').textContent).toContain('Choose the restriction first.');
+  });
+
+  test.each([
+    ['answered no', { restriction_issued: 'no' }],
+    ['not known yet', { restriction_issued: 'unknown' }],
+    ['already linked', { restriction_issued: 'yes', restriction_id: R1 }],
+  ])('a bout %s is not offered a link', async (_why, overrides) => {
+    await show([bout({ bout_id: KO, method: 'ko', ...overrides })]);
+    expect(within(row()).queryByRole('button', { name: 'Link a medical restriction' })).toBeNull();
+  });
+
+  test('a bout with no question asked may link one', async () => {
+    await show([bout({ bout_id: KO, method: 'abd', restriction_issued: null })]);
+    expect(within(row()).getByRole('button', { name: 'Link a medical restriction' })).toBeTruthy();
+  });
+
+  test('none to link, not loaded, or one row unreadable: said, never a choice of nothing', async () => {
+    await show([bout({ bout_id: KO })], [], {}, [restriction({ start_date: '2026-09-01' })]);
+    await click('Link a medical restriction');
+    expect(row().textContent).toContain('No medical restriction of this member starts on or after this bout, so none can be linked yet.');
+    cleanup();
+    await show([bout({ bout_id: KO })], [], {}, 'fail');
+    await click('Link a medical restriction');
+    expect(row().textContent).toContain('The medical restrictions could not be loaded, so none can be linked now. This does not mean there are none.');
+    cleanup();
+    await show([bout({ bout_id: KO })], [], {}, [restriction({ start_date: '2026-10-09' }), { restriction_id: R2 }]);
+    await click('Link a medical restriction');
+    expect(row().textContent).toContain('could not be loaded');
+    expect(within(row()).queryByLabelText('Medical restriction starting on or after this bout')).toBeNull();
+  });
+
+  test('while the restrictions load, that is what the row says', async () => {
+    await show([bout({ bout_id: KO })], [], {}, 'hold');
+    await click('Link a medical restriction');
+    expect(row().textContent).toContain('Loading the medical restrictions…');
+  });
+
+  test('Cancel closes the link and clears its outcome', async () => {
+    await show([bout({ bout_id: KO })], [], {}, [restriction()]);
+    await click('Link a medical restriction');
+    await click('Link restriction');
+    expect(within(row()).getByRole('alert')).toBeTruthy();
+    await click('Cancel');
+    expect(within(row()).queryByRole('alert')).toBeNull();
+    expect(within(row()).getByRole('button', { name: 'Link a medical restriction' })).toBeTruthy();
+  });
+
+  test('a coach is not offered the void; a gym admin marks it entered in error with a reason', async () => {
+    createPersistentRoleSession('coach');
+    await show([bout({ bout_id: KO })]);
+    expect(within(row()).queryByRole('button', { name: 'Mark entered in error' })).toBeNull();
+    cleanup();
+    clearRoleSession();
+    createPersistentRoleSession('admin');
+    await show([bout({ bout_id: KO })]);
+    await click('Mark entered in error');
+    await click('Mark entered in error');
+    expect(posts()).toEqual([]);
+    expect(within(row()).getByRole('alert').textContent).toContain('Say why this record was entered in error.');
+    fireEvent.change(within(row()).getByLabelText('Entered in error? Say why (gym admin only)'), { target: { value: '  Wrong member  ' } });
+    await click('Mark entered in error');
+    expect(posts()).toEqual([{ action: 'void', bout_id: KO, reason: 'Wrong member' }]);
+    expect(within(row()).getByRole('status').textContent).toBe('Marked entered in error.');
+  });
+
+  test('on a KO with nothing linked, "Record the restriction" opens Athlete Safety for this member', async () => {
+    await show([bout({ bout_id: KO, method: 'ko', restriction_issued: 'unknown' })]);
+    const link = within(row()).getByRole('link', { name: 'Record the restriction' });
+    expect(link.getAttribute('href')).toBe(`${ATHLETE_SAFETY_PAGE}#medical-restrictions`);
+    fireEvent.click(link);
+    expect(takeArrivalAthlete(ATHLETE_SAFETY_PAGE)).toBe('ath-1');
+  });
+
+  test.each([
+    ['a KO with a restriction linked', { method: 'ko', restriction_issued: 'yes', restriction_id: R1 }],
+    ['an RSC', { method: 'rsc', restriction_issued: 'unknown' }],
+  ])('%s is not offered "Record the restriction"', async (_what, overrides) => {
+    await show([bout({ bout_id: KO, ...overrides })]);
+    expect(within(row()).queryByRole('link', { name: 'Record the restriction' })).toBeNull();
+  });
+
+  test("a refusal reads in the server's words in that row, never below", async () => {
+    await show([bout({ bout_id: KO, method: 'ko', restriction_issued: 'unknown' }), bout({ bout_id: 'b2' })], [], {
+      status: 409, error: 'Whether a restriction was issued is already on file: yes.',
+    });
+    const [ko, other] = screen.getAllByTestId('bout-record');
+    fireEvent.change(within(ko).getByLabelText('Was a restriction issued after this knockout?'), { target: { value: 'yes' } });
+    await act(async () => {
+      fireEvent.click(within(ko).getByRole('button', { name: 'Save answer' }));
+    });
+    const alert = within(screen.getAllByTestId('bout-record')[0]).getByRole('alert');
+    expect(alert.textContent).toContain('Not saved');
+    expect(alert.textContent).toContain('Whether a restriction was issued is already on file: yes.');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(within(other).queryByRole('alert')).toBeNull();
+  });
+
+  test.each([['a 504', { status: 504 }], ['no answer', { throws: true }]])(
+    '%s reads "not known if saved" in the row, and the list is read again',
+    async (_what, post) => {
+      await show([bout({ bout_id: KO, method: 'ko', restriction_issued: 'unknown' })], [], post);
+      fireEvent.change(within(row()).getByLabelText('Was a restriction issued after this knockout?'), { target: { value: 'yes' } });
+      await click('Save answer');
+      const alert = within(row()).getByRole('alert');
+      expect(alert.textContent).toContain('Not known if saved');
+      expect(alert.textContent).toContain('The answer did not come back, so this may or may not have saved.');
+      expect(calls.filter((c) => c.method === 'GET')).toHaveLength(4);
+    },
+  );
+
+  test('one write at a time across rows: a second tap while one is out sends nothing', async () => {
+    await show([bout({ bout_id: KO, method: 'ko', restriction_issued: 'unknown' })], [], { hold: true });
+    fireEvent.change(within(row()).getByLabelText('Was a restriction issued after this knockout?'), { target: { value: 'yes' } });
+    await click('Save answer');
+    await click('Save answer');
+    expect(posts()).toHaveLength(1);
+    expect((within(row()).getByRole('button', { name: 'Save answer' }) as HTMLButtonElement).closest('fieldset')?.disabled).toBe(true);
   });
 });
