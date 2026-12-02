@@ -346,6 +346,8 @@ export default function CoachSparringExposurePage() {
   const [recentState, setRecentState] = useState<'idle' | 'loading' | 'loaded' | 'unavailable'>('idle');
   const [form, setForm] = useState({ ...EMPTY_FORM, sessionDate: gymDayIso() ?? '' });
   const [saving, setSaving] = useState(false);
+  /** An incident write is out (BB2-7): the athlete pick waits for it, as for a segment save. */
+  const [incidentBusy, setIncidentBusy] = useState(false);
   // `restricted`: the save was refused by the USA Boxing medical restriction
   // gate (403, code MEDICAL_RESTRICTION), shown with the Restricted mark.
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string; restricted?: boolean } | null>(null);
@@ -640,7 +642,7 @@ export default function CoachSparringExposurePage() {
               }}
               // Locked while a save is in flight, so its result (and the
               // re-read after it) cannot land under a different athlete.
-              disabled={saving || rosterState !== 'loaded' || athletes.length === 0}
+              disabled={saving || incidentBusy || rosterState !== 'loaded' || athletes.length === 0}
               className="select input--kiosk"
             >
               <option value="">{rosterState === 'loading' ? 'Loading your athletes...' : 'Choose an athlete'}</option>
@@ -924,10 +926,11 @@ export default function CoachSparringExposurePage() {
           </section>
         )}
 
-        {/* Hard incidents (P20), read-only in BB2-7a; remounted per athlete. */}
+        {/* Hard incidents (P20), on the segments read above; remounted per athlete. */}
         {athleteId && (
           <SparringIncidentsPanel key={athleteId} athleteId={athleteId}
-            nameOf={(id) => athletes.find((a) => a.athlete_id === id)?.full_name} />
+            segments={recentState === 'loaded' && recent ? recent.entries : null}
+            nameOf={(id) => athletes.find((a) => a.athlete_id === id)?.full_name} onBusy={setIncidentBusy} />
         )}
 
         {/* The two pages this one absorbed, in their own words (#2010 Q6 = A). A

@@ -4926,7 +4926,7 @@
     "id": "app/api/pilot/coach/sparring-incidents/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/coach/sparring-incidents",
-    "gate": "requirePrincipal + requireRole(SPARRING_INCIDENT_WRITER_ROLES) + assertActorCanAccessAthlete (record: on the segment's athlete; follow_up/usab_report/void: on the stored incident's athlete); void also requires organization_admin/admin by the session's role",
+    "gate": "requirePrincipal + requireRole(SPARRING_INCIDENT_WRITER_ROLES) + assertActorCanAccessAthlete (record: on the segment's athlete; follow_up/usab_report/void: on the stored incident's athlete; follow_up/usab_report on a deleted athlete's round: on the partner, when the partner was hurt); void also requires organization_admin/admin by the session's role",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
