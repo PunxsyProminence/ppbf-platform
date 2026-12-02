@@ -342,6 +342,9 @@ describe('every migration is dispatchable and in the rebuild path', () => {
       .toBeGreaterThan(at('training-tracks'));
     expect(at('athlete-track-session-progress'))
       .toBeGreaterThan(at('workout-issues'));
+    // athlete-placement-lane (lane BB-1a) drops a check on, and adds a column
+    // to, pilot.athlete_pathway_stages, which athlete-pathway creates.
+    expect(at('athlete-placement-lane')).toBeGreaterThan(at('athlete-pathway'));
     /* coach-development hangs both of its tables off
        pilot.organization_memberships with a composite FK, and multiorg is the
        migration that creates that table. Applied before it, a rebuild dies on
