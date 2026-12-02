@@ -4893,66 +4893,6 @@
     }
   },
   {
-    "id": "app/api/pilot/coach/athlete-physicals/route.ts#GET",
-    "method": "GET",
-    "path": "/api/pilot/coach/athlete-physicals",
-    "gate": "requirePrincipal + requireRole(PHYSICAL_WRITER_ROLES) + assertActorCanAccessAthlete",
-    "rolesAdmitted": [
-      "coach",
-      "organization_admin",
-      "admin"
-    ],
-    "athleteData": true,
-    "writes": false,
-    "coachReachRule": "applied",
-    "missingGate": false,
-    "looksWrong": "",
-    "confidence": "high",
-    "notes": "Lists one athlete's P12 physicals for staff of that gym, with the reading per form (cleared derived from a current, unrescinded cleared outcome, never stored; with no record it reads no physical on file, never not cleared); assertActorCanAccessAthlete on the athlete_id.",
-    "mechanical": {
-      "sessionGates": [
-        "requirePrincipal"
-      ],
-      "authorizationGates": [
-        "requireRole",
-        "assertActorCanAccessAthlete"
-      ],
-      "roleLiterals": [
-        "<[...PHYSICAL_WRITER_ROLES]>"
-      ]
-    }
-  },
-  {
-    "id": "app/api/pilot/coach/athlete-physicals/route.ts#POST",
-    "method": "POST",
-    "path": "/api/pilot/coach/athlete-physicals",
-    "gate": "requirePrincipal + requireRole(PHYSICAL_WRITER_ROLES) + assertActorCanAccessAthlete (record: on athlete_id; rescind/void: on the stored physical's athlete); void also requires organization_admin/admin by the session's role",
-    "rolesAdmitted": [
-      "coach",
-      "organization_admin",
-      "admin"
-    ],
-    "athleteData": true,
-    "writes": true,
-    "coachReachRule": "applied",
-    "missingGate": false,
-    "looksWrong": "",
-    "confidence": "high",
-    "notes": "Records a P12 physical (USA Boxing athlete or Masters form, or a commission physical with no outcome), the date a clearance was rescinded, or (gym admin only) marks it entered in error; set-once writes in athletePhysicals.ts.",
-    "mechanical": {
-      "sessionGates": [
-        "requirePrincipal"
-      ],
-      "authorizationGates": [
-        "requireRole",
-        "assertActorCanAccessAthlete"
-      ],
-      "roleLiterals": [
-        "<[...PHYSICAL_WRITER_ROLES]>"
-      ]
-    }
-  },
-  {
     "id": "app/api/pilot/coach/sparring-incidents/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/sparring-incidents",
@@ -5069,6 +5009,66 @@
       ],
       "roleLiterals": [
         "<[...BOUT_WRITER_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/athlete-physicals/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/athlete-physicals",
+    "gate": "requirePrincipal + requireRole(PHYSICAL_WRITER_ROLES) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lists one athlete's P12 physicals for staff of that gym, with the reading per form (cleared derived from a current, unrescinded cleared outcome, never stored; with no record it reads no physical on file, never not cleared); assertActorCanAccessAthlete on the athlete_id.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...PHYSICAL_WRITER_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/athlete-physicals/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/athlete-physicals",
+    "gate": "requirePrincipal + requireRole(PHYSICAL_WRITER_ROLES) + assertActorCanAccessAthlete (record: on athlete_id; rescind/void: on the stored physical's athlete); void also requires organization_admin/admin by the session's role",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Records a P12 physical (USA Boxing athlete or Masters form, or a commission physical with no outcome), the date a clearance was rescinded, or (gym admin only) marks it entered in error; set-once writes in athletePhysicals.ts.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...PHYSICAL_WRITER_ROLES]>"
       ]
     }
   },
