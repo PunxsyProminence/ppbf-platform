@@ -140,6 +140,14 @@ describe('CoachAthleteHistory', () => {
     expect(screen.getByRole('heading', { name: 'Bout History: Marisol' })).toBeTruthy();
     expect(fetchMock.mock.calls.map(([url]) => String(url)).every((url) => url.endsWith('athlete_id=ath-1'))).toBe(true);
   });
+
+  test('mounts the bout records for the same athlete (P8, BB2-9a)', async () => {
+    fetchMock.mockImplementation((url: string) => respond(200, url.includes('bout-records') ? { ok: true, bouts: [] } : { items: [] }));
+    render(<CoachAthleteHistory athleteId="ath-1" athleteName="Marisol" />);
+    expect(await screen.findByText('No bout recorded for this athlete.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Bout Records: Marisol' })).toBeTruthy();
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toContainEqual(expect.stringContaining('/api/pilot/coach/bout-records?athlete_id=ath-1'));
+  });
 });
 
 describe('AthleteCheckInPanel sleep trend', () => {

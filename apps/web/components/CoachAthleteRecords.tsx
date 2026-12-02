@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 
+import BoutRecordsPanel from './BoutRecordsPanel';
 import SleepTrend, { type SleepTrendItem } from './SleepTrend';
 
 // Two read-only views of ONE athlete the coach has deliberately selected in
@@ -148,7 +149,7 @@ export function CoachBoutHistory({ athleteId, athleteName }: { athleteId: string
   );
 }
 
-/** Both views for the athlete the coach selected, outside the wellness panel. */
+/** The views for the athlete the coach selected, outside the wellness panel; bout records (P8, BB2-9) are written, the others read only. */
 export function CoachAthleteHistory({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
   return (
     <>
@@ -160,6 +161,7 @@ export function CoachAthleteHistory({ athleteId, athleteName }: { athleteId: str
         <CoachSleepTrend athleteId={athleteId} athleteName={athleteName} />
       </section>
       <CoachBoutHistory athleteId={athleteId} athleteName={athleteName} />
+      <BoutRecordsPanel athleteId={athleteId} athleteName={athleteName} />
     </>
   );
 }
