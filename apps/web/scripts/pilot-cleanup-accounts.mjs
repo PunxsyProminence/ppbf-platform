@@ -59,6 +59,8 @@
  *       administer it.
  */
 
+import fs from 'node:fs';
+
 import { Pool } from 'pg';
 
 import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mjs';
@@ -66,9 +68,12 @@ import {
   ACCOUNTS_READ_SQL,
   ATHLETE_LOGIN_LOCK_SQL,
   RETIRE_ACCOUNTS_SQL,
+  checkApplyGate,
   countRetiredReasons,
   maskEmailForRole,
   planAccountCleanup,
+  planFingerprint,
+  reasonCountsByDisposition,
 } from './lib/account-cleanup-plan.mjs';
 
 const connectionString = process.env.AZURE_POSTGRES_CONNECTION_STRING;
@@ -107,6 +112,31 @@ function parseList(raw) {
 const alsoRetire = parseList(process.env.PPBF_ACCOUNT_CLEANUP_ALSO);
 const allowOrphanOrganizationIds = parseList(process.env.PPBF_ACCOUNT_CLEANUP_ALLOW_ORPHAN_ORGS);
 
+// WORKFLOW PATH (.github/workflows/cleanup-test-logins.yml, CL-D16). With
+// PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH set, nothing that names an account
+// reaches stdout or stderr: the log carries counts, reasons and a fingerprint,
+// and the full list is written to that file (the workflow uploads it to a
+// private blob). That mode takes no named identities, and apply in it also
+// needs the confirm phrase and the fingerprint of the report that was reviewed.
+const privateReportPath = process.env.PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH ?? '';
+const redacted = privateReportPath !== '';
+
+if (redacted && (alsoRetire.length > 0 || allowOrphanOrganizationIds.length > 0)) {
+  console.error(JSON.stringify({ event: 'account.cleanup.refused', reason: 'REDACTED_MODE_TAKES_NO_NAMES' }));
+  process.exit(1);
+}
+if (redacted && apply) {
+  const early = checkApplyGate({
+    confirm: process.env.PPBF_ACCOUNT_CLEANUP_CONFIRM,
+    expectedFingerprint: process.env.PPBF_ACCOUNT_CLEANUP_EXPECT_FINGERPRINT,
+    fingerprint: null,
+  });
+  if (early === 'CONFIRM_PHRASE_MISSING' || early === 'EXPECTED_FINGERPRINT_MISSING') {
+    console.error(JSON.stringify({ event: 'account.cleanup.refused', reason: early }));
+    process.exit(1);
+  }
+}
+
 const pool = new Pool({ connectionString });
 
 function describe(decision) {
@@ -141,7 +171,25 @@ async function main() {
     // The whole table, with a reason against each row. This is the artifact the
     // owner confirms against, so it prints in full on every run -- including
     // apply runs, where it is the record of what the run was looking at.
-    console.log(JSON.stringify({
+    const fingerprint = planFingerprint(plan.retire);
+
+    if (redacted) {
+      fs.writeFileSync(privateReportPath, JSON.stringify({
+        event: 'account.cleanup.private-report',
+        plan_fingerprint: fingerprint,
+        total: accounts.rows.length,
+        reason_counts: reasonCountsByDisposition(plan.decisions),
+        accounts: plan.decisions.map(describe),
+      }, null, 2), { mode: 0o600 });
+      console.log(JSON.stringify({
+        event: 'account.cleanup.plan',
+        apply,
+        total: accounts.rows.length,
+        plan_fingerprint: fingerprint,
+        reason_counts: reasonCountsByDisposition(plan.decisions),
+        note: 'the list of accounts is in the private report only',
+      }));
+    } else console.log(JSON.stringify({
       event: 'account.cleanup.plan',
       apply,
       total: accounts.rows.length,
@@ -158,7 +206,7 @@ async function main() {
 
     // The staging gate's own accounts. Listed on their own, on every run, so a
     // reader can see they were passed over on purpose and not missed.
-    if (plan.gateFixtures.length > 0) {
+    if (!redacted && plan.gateFixtures.length > 0) {
       console.log(JSON.stringify({
         event: 'account.cleanup.gate-fixtures-skipped',
         note: 'staging-gate fixtures (account_id starts with gate_) are never retired; the gate signs in as them',
@@ -169,7 +217,7 @@ async function main() {
     // Logins with a live athlete record behind them. Listed for the same
     // reason: retiring one would leave a child's record held by a deleted
     // login, so they are passed over on purpose.
-    if (plan.liveAthleteLogins.length > 0) {
+    if (!redacted && plan.liveAthleteLogins.length > 0) {
       console.log(JSON.stringify({
         event: 'account.cleanup.live-athlete-logins-skipped',
         note: 'logins with a live athlete record behind them are never retired here; deactivate one in the app instead',
@@ -182,7 +230,7 @@ async function main() {
     // should happen to them -- and that alone would not tell the owner a
     // duplicate exists. Resolving it is a rename or a merge, not a retirement,
     // so this is a notice rather than a refusal.
-    if (plan.collisions.length > 0) {
+    if (!redacted && plan.collisions.length > 0) {
       console.log(JSON.stringify({
         event: 'account.cleanup.login-email-collision',
         note: 'these rows share a login email once case is folded; nothing was done to them',
@@ -237,6 +285,20 @@ async function main() {
       }));
       process.exitCode = 1;
       return;
+    }
+
+    if (redacted && apply) {
+      const refusal = checkApplyGate({
+        confirm: process.env.PPBF_ACCOUNT_CLEANUP_CONFIRM,
+        expectedFingerprint: process.env.PPBF_ACCOUNT_CLEANUP_EXPECT_FINGERPRINT,
+        fingerprint,
+      });
+      if (refusal !== null) {
+        await client.query('rollback');
+        console.error(JSON.stringify({ event: 'account.cleanup.refused', reason: refusal }));
+        process.exitCode = 1;
+        return;
+      }
     }
 
     if (!apply) {

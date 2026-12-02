@@ -1,0 +1,460 @@
+name: cleanup-test-logins
+
+# D16, Jason: "Remove all test logins" (docs/current/OWNER_DECISIONS.md,
+# OD-2026-10-08-009). Runs apps/web/scripts/pilot-cleanup-accounts.mjs, whose
+# policy is apps/web/scripts/lib/account-cleanup-plan.mjs (keep list, hold list,
+# gate fixtures, live athlete logins, parents and last admins are never retired
+# by it).
+#
+# mode report (the default) is read-only (the script opens `begin read only`).
+# It writes the FULL list of logins, with each one's disposition and reason
+# code, to one private blob and prints only counts per reason, the blob name
+# and the plan fingerprint. App Overwatch reads the blob with `az` and shows
+# Jason the list before any apply (App Overwatch, #2335: "a private blob, the
+# same pattern as backup.yml").
+#
+# mode apply needs confirm_apply set to the phrase and expected_fingerprint set
+# to the fingerprint of a report run, and runs in the target's environment, so a
+# production run waits for that environment's approval, as
+# cleanup-audit-test-records.yml's does. The script recomputes the fingerprint
+# from a fresh read and refuses on any difference, before its first write.
+# Each apply needs Jason's word for that run.
+#
+# The repository is PUBLIC, so its Actions logs and artifacts are too. Nothing
+# here prints an email or an account id, and no step uploads an artifact: the
+# list goes only to the private container below (like backup.yml: public access
+# off, no SAS URL minted, the storage connection string masked and passed by
+# environment variable).
+#
+# The held logins (the hold list, active accounts on no list, parents) are in
+# the private report too and are NOT retired by this workflow: naming one needs
+# a login or account id, which a public run input must not carry. Whether the
+# re-homed parent test login counts as a test login is not ruled (D16).
+#
+# WHERE IT RUNS: as cleanup-audit-test-records.yml does it (the `launch` job
+# at the end). The Azure runner admits a job only once
+# infra/gh-runner/allowed-jobs.txt names it and the image is rebuilt; until
+# then this runs on GitHub's runner, where the database firewall may refuse it.
+# Re-run with "Re-run all jobs", never "Re-run failed jobs".
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Database environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      confirm_target:
+        description: Retype the target exactly
+        required: true
+        type: string
+      mode:
+        description: Report the logins (read-only), or retire the reported set
+        required: true
+        default: report
+        type: choice
+        options:
+          - report
+          - apply
+      confirm_apply:
+        description: For apply mode, type RETIRE TEST LOGINS exactly
+        required: false
+        type: string
+      expected_fingerprint:
+        description: For apply mode, the plan_fingerprint (sha256:...) printed by the report you reviewed
+        required: false
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: cleanup-test-logins-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    needs: launch
+    if: inputs.mode == 'report'
+    runs-on: ${{ fromJSON(needs.launch.outputs.runs-on) }}
+    timeout-minutes: 30
+    env:
+      CONTAINER_APP_NAME: ${{ inputs.target == 'production' && 'app-ppbf-production' || 'app-ppbf-staging' }}
+      BACKUP_CONTAINER: ppbf-pilot-backups
+    steps:
+      - name: Confirm Explicit Target
+        id: guard
+        env:
+          TARGET: ${{ inputs.target }}
+          CONFIRM_TARGET: ${{ inputs.confirm_target }}
+          CONFIRM_APPLY: ${{ inputs.confirm_apply }}
+          EXPECTED_FINGERPRINT: ${{ inputs.expected_fingerprint }}
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" != "$CONFIRM_TARGET" ]; then
+            echo "::error::confirm_target does not match target."
+            exit 1
+          fi
+          if [[ "$CONFIRM_APPLY$EXPECTED_FINGERPRINT" =~ [[:cntrl:]] ]]; then
+            echo "::error::confirm_apply and expected_fingerprint must be one line, with no control characters."
+            exit 1
+          fi
+          if [ -n "$CONFIRM_APPLY$EXPECTED_FINGERPRINT" ]; then
+            echo "::error::confirm_apply and expected_fingerprint are for apply mode only."
+            exit 1
+          fi
+
+      - name: Resolve Target Resource Group
+        env:
+          TARGET: ${{ inputs.target }}
+          PRODUCTION_RESOURCE_GROUP: ${{ secrets.AZURE_PRODUCTION_RESOURCE_GROUP }}
+        run: |
+          if [ "$TARGET" = "production" ]; then
+            if [ -z "$PRODUCTION_RESOURCE_GROUP" ]; then
+              echo "::error::secrets.AZURE_PRODUCTION_RESOURCE_GROUP is empty or unset. Refusing to fall back to the staging resource group for a production operation."
+              exit 1
+            fi
+            echo "RESOURCE_GROUP=$PRODUCTION_RESOURCE_GROUP" >> "$GITHUB_ENV"
+          else
+            echo "RESOURCE_GROUP=rg-ppbf-enterprise-staging" >> "$GITHUB_ENV"
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Locked Dependencies
+        run: npm ci
+
+      - name: Authenticate via Azure OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve Declared Database Target
+        env:
+          OVERRIDE_HOST: ${{ vars.PPBF_EXPECTED_POSTGRES_HOSTNAME }}
+          OVERRIDE_DB: ${{ vars.PPBF_EXPECTED_POSTGRES_DATABASE }}
+        run: |
+          set -euo pipefail
+          CONN="$(az containerapp secret show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secret-name azure-postgres-connection-string \
+            --query value -o tsv)"
+          test -n "$CONN"
+          echo "::add-mask::$CONN"
+          echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"
+
+          STORAGE="$(az containerapp secret show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secret-name azure-storage-connection-string \
+            --query value -o tsv)"
+          test -n "$STORAGE"
+          echo "::add-mask::$STORAGE"
+          # az storage reads this variable directly; the value is never a
+          # command-line argument.
+          echo "AZURE_STORAGE_CONNECTION_STRING=$STORAGE" >> "$GITHUB_ENV"
+
+          DERIVED="$(CONN="$CONN" node -e '
+            const u = new URL(process.env.CONN);
+            const host = u.hostname.toLowerCase();
+            const db = decodeURIComponent(u.pathname.replace(/^\/+/, ""));
+            if (!host || !db) process.exit(2);
+            process.stdout.write(host + "\n" + db);
+          ')"
+          HOST="$(printf '%s' "$DERIVED" | sed -n 1p)"
+          DB="$(printf '%s' "$DERIVED" | sed -n 2p)"
+          echo "PPBF_EXPECTED_POSTGRES_HOSTNAME=${OVERRIDE_HOST:-$HOST}" >> "$GITHUB_ENV"
+          echo "PPBF_EXPECTED_POSTGRES_DATABASE=${OVERRIDE_DB:-$DB}" >> "$GITHUB_ENV"
+
+      - name: Check The Database Is Reachable From This Runner
+        uses: ./.github/actions/db-preflight
+
+      # PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH puts the script in its log-safe
+      # mode: counts, reasons and the fingerprint on stdout, the list in that
+      # file only. No named identities are passed.
+      - name: Run The Test Login Cleanup
+        id: run
+        working-directory: apps/web
+        env:
+          PPBF_ACCOUNT_CLEANUP_APPLY: 'false'
+          PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH: ${{ runner.temp }}/d16-private-report.json
+        shell: bash
+        run: |
+          npm run pilot:cleanup-accounts 2>&1 | tee -a "$RUNNER_TEMP/tool-output.txt"
+
+      # One blob, in a private container, as backup.yml's upload does it. The
+      # blob name goes to the summary; the list itself never does.
+      - name: Store The Private Report
+        id: store
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          BLOB_NAME="d16-test-logins/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${TARGET}.json"
+          az storage container create \
+            --name "$BACKUP_CONTAINER" \
+            --public-access off \
+            --only-show-errors \
+            --output none
+          az storage blob upload \
+            --container-name "$BACKUP_CONTAINER" \
+            --name "$BLOB_NAME" \
+            --file "$RUNNER_TEMP/d16-private-report.json" \
+            --content-type application/json \
+            --only-show-errors \
+            --output none
+          rm -f "$RUNNER_TEMP/d16-private-report.json"
+          echo "blob=$BACKUP_CONTAINER/$BLOB_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Record The Result
+        if: always() && steps.guard.outcome == 'success'
+        env:
+          TARGET: ${{ inputs.target }}
+          EXPECTED_FINGERPRINT: ${{ inputs.expected_fingerprint }}
+          JOB_STATUS: ${{ job.status }}
+          BLOB: ${{ steps.store.outputs.blob }}
+        run: |
+          RESULT="$(grep -m1 -E '"event":"account.cleanup.(plan|completed)"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
+          DONE="$(grep -m1 -E '"event":"account.cleanup.completed"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
+          REFUSED="$(grep -m1 -E '"event":"account.cleanup.(refused|failed)"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
+          {
+            echo "### Test login cleanup (report)"
+            echo ''
+            echo "- target: \`$TARGET\`"
+            echo "- result: \`$JOB_STATUS\`"
+            echo "- expected fingerprint: \`${EXPECTED_FINGERPRINT:-none}\`"
+            echo "- private report: \`${BLOB:-none}\`"
+            echo ''
+            for LINE in "$RESULT" "$DONE" "$REFUSED"; do
+              if [ -n "$LINE" ]; then
+                echo '```json'
+                printf '%s\n' "$LINE"
+                echo '```'
+              fi
+            done
+            echo 'Counts, reasons and the fingerprint only: no email and no account id is printed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  apply:
+    needs: launch
+    if: inputs.mode == 'apply'
+    environment: ${{ inputs.target }}
+    runs-on: ${{ fromJSON(needs.launch.outputs.runs-on) }}
+    timeout-minutes: 30
+    env:
+      CONTAINER_APP_NAME: ${{ inputs.target == 'production' && 'app-ppbf-production' || 'app-ppbf-staging' }}
+      BACKUP_CONTAINER: ppbf-pilot-backups
+    steps:
+      - name: Confirm Explicit Target
+        id: guard
+        env:
+          TARGET: ${{ inputs.target }}
+          CONFIRM_TARGET: ${{ inputs.confirm_target }}
+          CONFIRM_APPLY: ${{ inputs.confirm_apply }}
+          EXPECTED_FINGERPRINT: ${{ inputs.expected_fingerprint }}
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" != "$CONFIRM_TARGET" ]; then
+            echo "::error::confirm_target does not match target."
+            exit 1
+          fi
+          if [[ "$CONFIRM_APPLY$EXPECTED_FINGERPRINT" =~ [[:cntrl:]] ]]; then
+            echo "::error::confirm_apply and expected_fingerprint must be one line, with no control characters."
+            exit 1
+          fi
+          if [ "$CONFIRM_APPLY" != "RETIRE TEST LOGINS" ]; then
+            echo "::error::apply mode needs confirm_apply set to RETIRE TEST LOGINS exactly."
+            exit 1
+          fi
+          if [[ ! "$EXPECTED_FINGERPRINT" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::apply mode needs expected_fingerprint set to the plan_fingerprint printed by the report you reviewed."
+            exit 1
+          fi
+
+      - name: Resolve Target Resource Group
+        env:
+          TARGET: ${{ inputs.target }}
+          PRODUCTION_RESOURCE_GROUP: ${{ secrets.AZURE_PRODUCTION_RESOURCE_GROUP }}
+        run: |
+          if [ "$TARGET" = "production" ]; then
+            if [ -z "$PRODUCTION_RESOURCE_GROUP" ]; then
+              echo "::error::secrets.AZURE_PRODUCTION_RESOURCE_GROUP is empty or unset. Refusing to fall back to the staging resource group for a production operation."
+              exit 1
+            fi
+            echo "RESOURCE_GROUP=$PRODUCTION_RESOURCE_GROUP" >> "$GITHUB_ENV"
+          else
+            echo "RESOURCE_GROUP=rg-ppbf-enterprise-staging" >> "$GITHUB_ENV"
+          fi
+
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Locked Dependencies
+        run: npm ci
+
+      - name: Authenticate via Azure OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Resolve Declared Database Target
+        env:
+          OVERRIDE_HOST: ${{ vars.PPBF_EXPECTED_POSTGRES_HOSTNAME }}
+          OVERRIDE_DB: ${{ vars.PPBF_EXPECTED_POSTGRES_DATABASE }}
+        run: |
+          set -euo pipefail
+          CONN="$(az containerapp secret show \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$RESOURCE_GROUP" \
+            --secret-name azure-postgres-connection-string \
+            --query value -o tsv)"
+          test -n "$CONN"
+          echo "::add-mask::$CONN"
+          echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"
+
+          DERIVED="$(CONN="$CONN" node -e '
+            const u = new URL(process.env.CONN);
+            const host = u.hostname.toLowerCase();
+            const db = decodeURIComponent(u.pathname.replace(/^\/+/, ""));
+            if (!host || !db) process.exit(2);
+            process.stdout.write(host + "\n" + db);
+          ')"
+          HOST="$(printf '%s' "$DERIVED" | sed -n 1p)"
+          DB="$(printf '%s' "$DERIVED" | sed -n 2p)"
+          echo "PPBF_EXPECTED_POSTGRES_HOSTNAME=${OVERRIDE_HOST:-$HOST}" >> "$GITHUB_ENV"
+          echo "PPBF_EXPECTED_POSTGRES_DATABASE=${OVERRIDE_DB:-$DB}" >> "$GITHUB_ENV"
+
+      - name: Check The Database Is Reachable From This Runner
+        uses: ./.github/actions/db-preflight
+
+      # PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH puts the script in its log-safe
+      # mode: counts, reasons and the fingerprint on stdout, the list in that
+      # file only. No named identities are passed.
+      - name: Run The Test Login Cleanup
+        id: run
+        working-directory: apps/web
+        env:
+          PPBF_ACCOUNT_CLEANUP_APPLY: 'true'
+          PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH: ${{ runner.temp }}/d16-private-report.json
+          PPBF_ACCOUNT_CLEANUP_CONFIRM: ${{ inputs.confirm_apply }}
+          PPBF_ACCOUNT_CLEANUP_EXPECT_FINGERPRINT: ${{ inputs.expected_fingerprint }}
+        shell: bash
+        run: |
+          npm run pilot:cleanup-accounts 2>&1 | tee -a "$RUNNER_TEMP/tool-output.txt"
+
+      - name: Record The Result
+        if: always() && steps.guard.outcome == 'success'
+        env:
+          TARGET: ${{ inputs.target }}
+          EXPECTED_FINGERPRINT: ${{ inputs.expected_fingerprint }}
+          JOB_STATUS: ${{ job.status }}
+          BLOB: ${{ steps.store.outputs.blob }}
+        run: |
+          RESULT="$(grep -m1 -E '"event":"account.cleanup.(plan|completed)"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
+          DONE="$(grep -m1 -E '"event":"account.cleanup.completed"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
+          REFUSED="$(grep -m1 -E '"event":"account.cleanup.(refused|failed)"' "$RUNNER_TEMP/tool-output.txt" 2>/dev/null || true)"
+          {
+            echo "### Test login cleanup (apply)"
+            echo ''
+            echo "- target: \`$TARGET\`"
+            echo "- result: \`$JOB_STATUS\`"
+            echo "- expected fingerprint: \`${EXPECTED_FINGERPRINT:-none}\`"
+            echo "- private report: \`${BLOB:-none}\`"
+            echo ''
+            for LINE in "$RESULT" "$DONE" "$REFUSED"; do
+              if [ -n "$LINE" ]; then
+                echo '```json'
+                printf '%s\n' "$LINE"
+                echo '```'
+              fi
+            done
+            echo 'Counts, reasons and the fingerprint only: no email and no account id is printed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Where `report` and `apply` run (lane DBT, OD-2026-11-17-008), as session-token-cleanup.yml
+  # does it. They wait for this job through `needs`; it sits below
+  # them so that the resource-group guard still comes before the file's
+  # first Azure login (workflowResourceGroupContract.test.ts). With the
+  # repository variable PPBF_AZURE_DB_RUNNER set to 'true' and a run from main:
+  # a single-use runner inside Azure, which the database firewall always
+  # admits. Otherwise GitHub's runner, exactly as before. Runs from other
+  # branches stay on GitHub, because the Azure runner's guard refuses them.
+  # This job declares no environment: it reaches only GitHub, Azure Resource
+  # Manager and Key Vault, never the database, and its Azure login trusts main.
+  # The runner's guard admits them only once the runner image carries the
+  # infra/gh-runner/allowed-jobs.txt line for it (a rebuild and a roll).
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      runs-on: ${{ steps.azure.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      # One addition to session-token-cleanup.yml's route: a dispatch whose
+      # retyped target does not match starts no runner (cleanup's guard refuses
+      # it first thing, on GitHub's runner), so no runner waits for nothing.
+      - name: Choose The Runner
+        id: route
+        env:
+          SWITCH: ${{ vars.PPBF_AZURE_DB_RUNNER }}
+          TARGET: ${{ inputs.target }}
+          CONFIRM_TARGET: ${{ inputs.confirm_target }}
+        run: |
+          if [ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$TARGET" = "$CONFIRM_TARGET" ]; then
+            echo "azure=true" >> "$GITHUB_OUTPUT"
+            echo "the job runs on a single-use runner in Azure."
+          else
+            echo "azure=false" >> "$GITHUB_OUTPUT"
+            echo "the job runs on GitHub's runner (PPBF_AZURE_DB_RUNNER is not 'true', this run is not from main, or confirm_target does not match)."
+          fi
+
+      - name: Checkout Source Code
+        if: steps.route.outputs.azure == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Authenticate via Azure OIDC
+        if: steps.route.outputs.azure == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Launch A Runner In Azure
+        id: azure
+        if: steps.route.outputs.azure == 'true'
+        uses: ./.github/actions/azure-runner-launch
+        with:
+          app-id: ${{ vars.PPBF_RUNNER_APP_ID }}
+          installation-id: ${{ vars.PPBF_RUNNER_INSTALLATION_ID }}
+
+      # Fail closed: a launch that reported success but named no runner must
+      # not quietly send the job to GitHub's runner.
+      - name: Check A Runner Was Named
+        if: steps.route.outputs.azure == 'true'
+        env:
+          RUNS_ON: ${{ steps.azure.outputs.runs-on }}
+        run: test -n "$RUNS_ON"

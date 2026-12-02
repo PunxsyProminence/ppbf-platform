@@ -26,6 +26,8 @@
 // null out audit history; and pilot-cleanup-deleted-data.mjs already owns hard
 // deletion, after a retention window, with its own guards.
 
+import { createHash } from 'node:crypto';
+
 /**
  * The four identities the owner wants to survive the cleanup.
  *
@@ -440,4 +442,49 @@ export function maskEmailForRole(loginEmail, role, athleteLinked = false) {
   const local = loginEmail.slice(0, at);
   const domain = loginEmail.slice(at);
   return `${local.slice(0, 1)}***${domain}`;
+}
+
+// ---------------------------------------------------------------------------
+// Workflow path (CL-D16, OD-2026-10-08-009 D16): a public Actions log may carry
+// counts and a fingerprint, never an email or an account id. The full list goes
+// to a private blob; see .github/workflows/cleanup-test-logins.yml.
+// ---------------------------------------------------------------------------
+
+/** The phrase apply mode must be given, exactly. */
+export const APPLY_CONFIRM_PHRASE = 'RETIRE TEST LOGINS';
+
+/**
+ * Fingerprint of the set a run would retire: sha256 over the sorted
+ * account_id and athlete_id of every `retire` decision. Report mode prints it;
+ * apply mode refuses unless a fresh plan gives the same value, so apply can
+ * only act on the list that was reviewed.
+ */
+export function planFingerprint(retire) {
+  const lines = retire
+    .map((decision) => `${decision.account_id}\t${decision.athlete_id ?? ''}`)
+    .sort();
+  return `sha256:${createHash('sha256').update(lines.join('\n')).digest('hex')}`;
+}
+
+/**
+ * The apply gate: null when apply may go on, else a reason code. Checked
+ * before the first write, in the order a person would fix them.
+ */
+export function checkApplyGate({ confirm, expectedFingerprint, fingerprint }) {
+  if (confirm !== APPLY_CONFIRM_PHRASE) return 'CONFIRM_PHRASE_MISSING';
+  if (typeof expectedFingerprint !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(expectedFingerprint)) {
+    return 'EXPECTED_FINGERPRINT_MISSING';
+  }
+  if (expectedFingerprint !== fingerprint) return 'FINGERPRINT_MISMATCH';
+  return null;
+}
+
+/** Counts per disposition and reason: safe for a public log. */
+export function reasonCountsByDisposition(decisions) {
+  const totals = {};
+  for (const decision of decisions) {
+    const key = `${decision.disposition}:${decision.reason}`;
+    totals[key] = (totals[key] ?? 0) + 1;
+  }
+  return totals;
 }
