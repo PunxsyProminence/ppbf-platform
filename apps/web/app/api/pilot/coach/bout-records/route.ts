@@ -85,16 +85,22 @@ function requiredEnum<T extends string | number>(value: unknown, field: string, 
 const optionalEnum = <T extends string | number>(value: unknown, field: string, allowed: readonly T[]): T | null =>
   (absent(value) ? null : requiredEnum(value, field, allowed));
 
-// Control characters are refused; a note may keep its line breaks and tabs.
-const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
-const CONTROL_CHARACTERS_BUT_LINES = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+/** C0 control characters and DEL; a note may keep its line breaks and tabs. Read by code point, not a regex. */
+function hasControlCharacters(text: string, lines: boolean): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (lines && (code === 0x09 || code === 0x0a || code === 0x0d)) continue;
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
 
 function optionalText(value: unknown, field: string, max: number, lines = false): string {
   if (absent(value)) return '';
   if (typeof value !== 'string') throw new ValidationError(`Unsupported ${field}: must be text`);
   const text = value.trim();
   if (text.length > max) throw new ValidationError(`Unsupported ${field}: longer than ${max} characters`);
-  if ((lines ? CONTROL_CHARACTERS_BUT_LINES : CONTROL_CHARACTERS).test(text)) {
+  if (hasControlCharacters(text, lines)) {
     throw new ValidationError(`Unsupported ${field}: contains control characters`);
   }
   return text;
