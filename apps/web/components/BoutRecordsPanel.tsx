@@ -4,10 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { apiBase } from '@/src/lib/apiBase';
+import { gymDayIso } from '@/src/lib/gymTime';
+import { refusalWords } from '@/src/lib/serverRefusalWords';
 
 // Bout records, the staff record (Backbone P8; lane BB-2), under Bout History
 // for the athlete the coach picked, remounted (a key) for another athlete.
-// BB2-9a: the list and the reading; recording is BB2-9b.
+// BB2-9a: the list and the reading; BB2-9b: recording; answer, link and void
+// are BB2-9c.
 //
 // A LINKED bout reads its competition entry's result and is dated the
 // competition's day under its sanctioning body (plan Q5 A); the result is
@@ -18,7 +21,7 @@ import { apiBase } from '@/src/lib/apiBase';
 // THE THIRD-KNOCKOUT READING is the server's (every USA Boxing figure with its
 // source, none picked). It is shown, never enforced: nothing here refuses or
 // holds anything. It reimplements no authorization: the route decides standing
-// and every rule; this shows what the server answered.
+// and every rule; this sends the form and shows what the server answered.
 
 const NO_ACCESS = 'You don’t have access to this athlete’s bout records. They are shown to the coaches and organization admins of the athlete’s own gym.';
 const NOT_READ = 'The bout records could not be loaded. This does not mean there are none.';
@@ -36,6 +39,7 @@ export const RESULT_WORDS: ReadonlyArray<readonly [string, string]> = [
 export const PRESENTATION_WORDS: ReadonlyArray<readonly [string, string]> = [
   ['normal', 'Normal'], ['slowed', 'Slowed'], ['unsteady', 'Unsteady'], ['withdrawn', 'Withdrawn'], ['other_concern', 'Other concern'],
 ];
+const ASKED = ['ko', 'rsc', 'rsc_i'];
 const ANSWER_WORDS: Readonly<Record<string, string>> = { yes: 'yes', no: 'no', unknown: 'not known' };
 
 const words = (pairs: ReadonlyArray<readonly [string, string]>, value: string | null) =>
@@ -76,6 +80,11 @@ export interface StaffBout {
   third_knockout: ThirdKnockout | null;
 }
 
+interface Entry {
+  entry_id: string; competition_name: string; competition_date: string; competition_status: string; sanctioning_body: string;
+  result: string | null;
+}
+
 const isThirdKnockout = (value: unknown): value is ThirdKnockout => {
   const t = value as Partial<ThirdKnockout> | null;
   return !!t && (t.status === 'third' || t.status === 'not_known') && Number.isInteger(t.ko_losses)
@@ -98,6 +107,12 @@ function isBout(value: unknown): value is StaffBout {
     && (row.third_knockout === null || isThirdKnockout(row.third_knockout));
 }
 
+const isEntry = (value: unknown): value is Entry => {
+  const e = value as Partial<Entry> | null;
+  return !!e && ['entry_id', 'competition_name', 'competition_date', 'competition_status', 'sanctioning_body']
+    .every((key) => typeof (e as Record<string, unknown>)[key] === 'string') && (e.result === null || typeof e.result === 'string');
+};
+
 /** The facts of one bout, in words. Not recorded is never none. */
 export function boutFacts(bout: StaffBout): string[] {
   const rounds = bout.scheduled_rounds === null
@@ -118,32 +133,61 @@ export function resultWords(bout: StaffBout): string {
   return bout.entry_id ? 'Result not recorded on the competition entry yet' : 'Result not recorded';
 }
 
+const EMPTY = {
+  entryId: '', date: '', body: '', type: '', method: '', result: '', lesson: '', scheduled: '', length: '', completed: '',
+  headgear: '', gloves: '', presentation: '', note: '', restriction: '',
+};
+
+const NOT_LINKED = 'none';
+const NOT_KNOWN = 'The answer did not come back, so this bout may or may not have saved. The list was read again: check it before recording this bout again.';
+/** The route's ranges (recordInput), in words: mirrored, never stricter. */
+const RANGES: ReadonlyArray<readonly ['scheduled' | 'completed' | 'length', number, number, string]> = [
+  ['scheduled', 1, 15, 'Rounds scheduled is a whole number from 1 to 15.'],
+  ['completed', 0, 15, 'Rounds completed is a whole number from 0 to 15.'],
+  ['length', 30, 300, 'Round length is in seconds: a whole number from 30 to 300.'],
+];
+
+/** A whole number from the form, null when empty, undefined when it is not one. */
+const whole = (text: string): number | null | undefined => (text.trim() === '' ? null : /^\d+$/.test(text.trim()) ? Number(text.trim()) : undefined);
+
 export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
   const [bouts, setBouts] = useState<StaffBout[] | null>(null);
   const [hidden, setHidden] = useState(0);
   const [readError, setReadError] = useState<string | null>(null);
+  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [unsure, setUnsure] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState(EMPTY);
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
     return () => { live.current = false; };
   }, []);
+  const writing = useRef(false);
   const readSeq = useRef(0);
 
   const read = useCallback(async () => {
     const seq = ++readSeq.current;
     const current = () => live.current && seq === readSeq.current;
-    let answer: { status: number; ok: boolean; payload: { error?: string; bouts?: unknown } };
-    try {
-      const response = await fetch(`${apiBase()}/api/pilot/coach/bout-records?athlete_id=${encodeURIComponent(athleteId)}`,
-        { method: 'GET', credentials: 'include' });
-      const payload = ((await response.json().catch(() => null)) ?? {}) as { error?: string; bouts?: unknown };
-      answer = { status: response.status, ok: response.ok, payload };
-    } catch {
-      if (current()) setReadError(NOT_READ);
+    const q = `athlete_id=${encodeURIComponent(athleteId)}`;
+    const parsed = async (r: Response) => ((await r.json().catch(() => null)) ?? {}) as { error?: string; bouts?: unknown; items?: unknown };
+    const [boutAnswer, entryAnswer] = await Promise.allSettled([
+      fetch(`${apiBase()}/api/pilot/coach/bout-records?${q}`, { method: 'GET', credentials: 'include' })
+        .then(async (r) => ({ status: r.status, ok: r.ok, payload: await parsed(r) })),
+      fetch(`${apiBase()}/api/pilot/coach/athlete-competition-history?${q}`, { method: 'GET', credentials: 'include' })
+        .then(async (r) => (r.ok ? (await parsed(r)).items : undefined)),
+    ]);
+    if (!current()) return;
+    const items = entryAnswer.status === 'fulfilled' ? entryAnswer.value : undefined;
+    setEntries(Array.isArray(items) ? items.filter(isEntry) : null);
+    if (boutAnswer.status === 'rejected') {
+      setReadError(NOT_READ);
       return;
     }
-    if (!current()) return;
-    const { status, ok, payload } = answer;
+    const { status, ok, payload } = boutAnswer.value;
     if (status === 403) {
       setReadError(NO_ACCESS);
       return;
@@ -159,8 +203,152 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
   }, [athleteId]);
 
   // The read is the outside system this effect keeps in step with; its state lands after the fetch.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void read(); }, [read]);
+
+  const refuse = (text: string) => { setUnsure(false); setSaved(null); setRefusal(text); };
+  const clearOutcome = () => { setRefusal(null); setUnsure(false); setSaved(null); };
+  // A new method asks its own restriction question afresh.
+  const set = (field: keyof typeof EMPTY, value: string) =>
+    setForm((f) => ({ ...f, [field]: value, ...(field === 'method' ? { restriction: '' } : {}) }));
+  const today = gymDayIso();
+  // Not offered: an entry a live bout already reads, a cancelled competition, or one dated after today.
+  const linkable = (entries ?? []).filter((e) => e.competition_status !== 'cancelled'
+    && !(bouts ?? []).some((b) => b.entry_id === e.entry_id && !b.voided_at)
+    && (!today || e.competition_date.slice(0, 10) <= today));
+  const entry = linkable.find((e) => e.entry_id === form.entryId) ?? null;
+  // An entry chosen before the last read and no longer offered: the select never shows a choice it does not have.
+  const stale = form.entryId !== '' && form.entryId !== NOT_LINKED && !entry;
+  const unlinked = !entry && (form.entryId === NOT_LINKED || linkable.length === 0);
+  const asked = ASKED.includes(form.method);
+
+  const submit = async () => {
+    if (writing.current) return;
+    if (stale) {
+      set('entryId', '');
+      refuse('That competition entry is no longer on the list. Choose again, or record the bout not linked.');
+      return;
+    }
+    if (!entry && !unlinked) {
+      refuse('Choose the competition entry, or Not linked to a competition entry.');
+      return;
+    }
+    if (!form.type || !form.method || form.completed.trim() === '') {
+      refuse('Choose the bout type and the method, and enter the rounds completed; Save needs all three.');
+      return;
+    }
+    const numbers = { scheduled: whole(form.scheduled), length: whole(form.length), completed: whole(form.completed) };
+    for (const [field, min, max, rangeWords] of RANGES) {
+      const n = numbers[field];
+      if (n === undefined || (n !== null && (n < min || n > max))) {
+        refuse(rangeWords);
+        return;
+      }
+    }
+    if (typeof numbers.scheduled === 'number' && typeof numbers.completed === 'number' && numbers.completed > numbers.scheduled) {
+      refuse('Rounds completed cannot be more than the rounds scheduled.');
+      return;
+    }
+    if (form.method === 'dev_bout' && (form.type !== 'developmental' || entry || form.result !== 'no_decision')) {
+      refuse('A Dev Bout is developmental, not linked to a competition entry, with the result No decision.');
+      return;
+    }
+    if (!entry && form.result === 'no_decision' && form.type !== 'developmental') {
+      refuse('No decision is the result of a developmental bout only.');
+      return;
+    }
+    const body: Record<string, unknown> = {
+      action: 'record', athlete_id: athleteId, bout_type: form.type, method: form.method, rounds_completed: numbers.completed,
+    };
+    if (entry) {
+      body.entry_id = entry.entry_id;
+      if (!entry.sanctioning_body.trim()) {
+        if (!form.body.trim()) {
+          refuse('The competition has no sanctioning body on file. Enter it.');
+          return;
+        }
+        body.sanctioning_body = form.body.trim();
+      }
+    } else {
+      if (!form.date || !form.body.trim() || !form.result) {
+        refuse('A bout not linked to a competition entry needs its date, sanctioning body and result.');
+        return;
+      }
+      if (today && form.date > today) {
+        refuse('The bout date cannot be after today.');
+        return;
+      }
+      if (form.result === 'lost' && !form.lesson.trim()) {
+        refuse('A loss needs its lesson.');
+        return;
+      }
+      Object.assign(body, { bout_date: form.date, sanctioning_body: form.body.trim(), result: form.result });
+      if (form.lesson.trim()) body.lesson_note = form.lesson.trim();
+    }
+    if (numbers.scheduled !== null) body.scheduled_rounds = numbers.scheduled;
+    if (numbers.length !== null) body.round_length_sec = numbers.length;
+    if (form.headgear) body.headgear = form.headgear;
+    if (form.gloves) body.glove_oz = Number(form.gloves);
+    if (form.presentation) body.post_bout_presentation = form.presentation;
+    if (form.note.trim()) body.coach_note = form.note.trim();
+    if (asked && form.restriction) body.restriction_issued = form.restriction;
+
+    writing.current = true;
+    setBusy(true);
+    setRefusal(null);
+    setUnsure(false);
+    setSaved(null);
+    let outcome: 'saved' | 'refused' | 'unknown' = 'unknown';
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/coach/bout-records`, {
+        method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      if (response.ok) {
+        outcome = 'saved';
+      } else {
+        const payload = ((await response.json().catch(() => null)) ?? {}) as { error?: string };
+        outcome = response.status < 500 ? 'refused' : 'unknown';
+        if (live.current) {
+          setUnsure(outcome === 'unknown');
+          setRefusal(outcome === 'unknown' ? NOT_KNOWN : refusalWords({ error: payload.error, status: response.status }));
+        }
+      }
+    } catch {
+      if (live.current) {
+        setUnsure(true);
+        setRefusal(NOT_KNOWN);
+      }
+    } finally {
+      if (live.current) {
+        if (outcome === 'saved') setSaved('Bout saved.');
+        // Unknown closes the form too: the list, read again, shows whether it saved.
+        if (outcome !== 'refused') {
+          setOpen(false);
+          setForm(EMPTY);
+        }
+        await read();
+      }
+      writing.current = false;
+      if (live.current) setBusy(false);
+    }
+  };
+
+  const select = (id: string, label: string, field: keyof typeof EMPTY, options: ReadonlyArray<readonly [string, string]>, blank: string) => (
+    <div className="field">
+      <label className="t-label" htmlFor={id}>{label}</label>
+      <select id={id} className="select input--kiosk" value={form[field]} onChange={(event) => set(field, event.target.value)}>
+        <option value="">{blank}</option>
+        {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+      </select>
+    </div>
+  );
+  const input = (id: string, label: string, field: keyof typeof EMPTY, type = 'text',
+    extra: { inputMode?: 'numeric'; maxLength?: number; max?: string } = {}) => (
+    <div className="field">
+      <label className="t-label" htmlFor={id}>{label}</label>
+      <input id={id} type={type} inputMode={extra.inputMode} maxLength={extra.maxLength} max={extra.max} className="input input--kiosk" value={form[field]}
+        onChange={(event) => set(field, event.target.value)} />
+    </div>
+  );
 
   const retry = () => {
     setReadError(null);
@@ -240,6 +428,91 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
           </ul>
         </>
       )}
+
+      {open ? (
+        <fieldset disabled={busy} className="mat-paper rounded-[var(--r-md)] p-[var(--s3)] space-y-[var(--s3)] border-0 m-0">
+          <legend className="t-eyebrow">Record a bout</legend>
+          <div className="field">
+            <label className="t-label" htmlFor="bout-entry">Competition entry</label>
+            <select id="bout-entry" className="select input--kiosk" aria-describedby={entries === null ? 'bout-entry-hint' : undefined}
+              value={entry ? entry.entry_id : unlinked && linkable.length > 0 ? NOT_LINKED : ''} onChange={(event) => set('entryId', event.target.value)}>
+              {linkable.length > 0 && <option value="">Choose the competition entry, or Not linked</option>}
+              <option value={linkable.length > 0 ? NOT_LINKED : ''}>Not linked to a competition entry</option>
+              {linkable.map((e) => (
+                <option key={e.entry_id} value={e.entry_id}>{formatCalendarDay(e.competition_date)} · {e.competition_name}</option>
+              ))}
+            </select>
+            {entries === null && (
+              <p id="bout-entry-hint" className="t-body">The competition entries could not be loaded; a bout can still be recorded not linked.</p>
+            )}
+            {stale && <p className="t-body">The competition entry chosen is no longer on the list. Choose again.</p>}
+          </div>
+          {entry ? (
+            <>
+              <p className="t-body">
+                {entry.sanctioning_body.trim()
+                  ? `Dated ${formatCalendarDay(entry.competition_date)}, under ${entry.sanctioning_body}: the competition's day and body.`
+                  : `Dated ${formatCalendarDay(entry.competition_date)}: the competition's day.`}
+              </p>
+              <p className="t-body">
+                {entry.result
+                  ? `Result: ${words(RESULT_WORDS, entry.result)} (from the competition entry).`
+                  : 'No result on the competition entry yet; a gym admin records it there.'}
+              </p>
+              {!entry.sanctioning_body.trim()
+                && input('bout-body', 'Sanctioning body (the competition has none on file)', 'body', 'text', { maxLength: 200 })}
+            </>
+          ) : unlinked && (
+            <>
+              {input('bout-date', 'Bout date', 'date', 'date', { max: today ?? undefined })}
+              {input('bout-body', 'Sanctioning body', 'body', 'text', { maxLength: 200 })}
+              {select('bout-result', 'Result', 'result', RESULT_WORDS, 'Choose the result')}
+              <div className="field">
+                <label className="t-label" htmlFor="bout-lesson">Lesson (needed on a loss)</label>
+                <textarea id="bout-lesson" className="input input--kiosk" maxLength={2000} value={form.lesson}
+                  onChange={(event) => set('lesson', event.target.value)} />
+              </div>
+            </>
+          )}
+          {select('bout-type', 'Bout type', 'type', BOUT_TYPE_WORDS, 'Choose the bout type')}
+          {select('bout-method', 'Method', 'method', METHOD_WORDS, 'Choose the method')}
+          {asked && select('bout-restriction',
+            form.method === 'ko' ? 'Was a restriction issued after this knockout?' : 'Did the ringside physician issue a Restriction Affidavit?',
+            'restriction', [['yes', 'Yes'], ['no', 'No']], 'Not known')}
+          {input('bout-scheduled', 'Rounds scheduled', 'scheduled', 'text', { inputMode: 'numeric' })}
+          {input('bout-completed', 'Rounds completed', 'completed', 'text', { inputMode: 'numeric' })}
+          {input('bout-length', 'Round length (seconds)', 'length', 'text', { inputMode: 'numeric' })}
+          {select('bout-headgear', 'Headgear', 'headgear', [['yes', 'Yes'], ['no', 'No']], 'Not recorded')}
+          {select('bout-gloves', 'Glove weight', 'gloves', [['10', '10 oz'], ['12', '12 oz'], ['16', '16 oz']], 'Not recorded')}
+          {select('bout-presentation', 'After the bout', 'presentation', PRESENTATION_WORDS, 'Not recorded')}
+          <div className="field">
+            <label className="t-label" htmlFor="bout-note">Coach note</label>
+            <textarea id="bout-note" className="input input--kiosk" maxLength={2000} value={form.note}
+              onChange={(event) => set('note', event.target.value)} />
+          </div>
+          <div className="flex flex-wrap gap-[var(--s3)]">
+            <button type="button" className="btn" onClick={() => void submit()}>{busy ? 'Saving…' : 'Save bout'}</button>
+            <button type="button" className="btn btn--ghost" onClick={() => { setOpen(false); setForm(EMPTY); clearOutcome(); }}>Cancel</button>
+          </div>
+        </fieldset>
+      ) : (
+        // Not before the first read settles: until then the entries are not known.
+        <button type="button" className="btn btn--ghost" disabled={busy || readError === NO_ACCESS || (bouts === null && readError === null)}
+          onClick={() => { setOpen(true); clearOutcome(); }}>
+          Record a bout
+        </button>
+      )}
+
+      {refusal && (
+        <div className="alert alert--warning" role="alert">
+          <span className="alert-icon" aria-hidden="true">▲</span>
+          <div className="alert-body">
+            <p className="alert-title">{unsure ? 'Not known if saved' : 'Not saved'}</p>
+            <p className="alert-msg">{refusal}</p>
+          </div>
+        </div>
+      )}
+      {saved && <p className="t-body" role="status">{saved}</p>}
     </section>
   );
 }

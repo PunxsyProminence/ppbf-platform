@@ -4893,6 +4893,66 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/usab-membership/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/usab-membership",
+    "gate": "requirePrincipal + requireRole(USAB_WRITER_ROLES) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Reads one athlete's P12 USA Boxing membership (their club_members row: type, also Masters, member id, status, expiry, passbook, competed as a professional, who recorded it and when) for staff of that gym, or null, with the gym's today; assertActorCanAccessAthlete on the athlete_id.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...USAB_WRITER_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/usab-membership/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/usab-membership",
+    "gate": "requirePrincipal + requireRole(USAB_WRITER_ROLES) + assertActorCanAccessAthlete (record: on athlete_id)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Records an athlete's whole P12 USA Boxing membership on their club_members row (creating it the roster import's way when there is none), signed by the actor, with a 409 when the record changed since it was read; usabMembership.ts.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...USAB_WRITER_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/sparring-incidents/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/sparring-incidents",
