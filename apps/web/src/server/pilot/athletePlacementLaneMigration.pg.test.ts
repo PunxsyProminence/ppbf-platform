@@ -349,9 +349,16 @@ describe('where the migration sits', () => {
   test('the full schema every pg suite builds is the shape the runner leaves', async () => {
     const full = await cloneOf(FULL);
     const after = await cloneOf(AFTER);
+    // Rules a LATER migration adds to this table, left out of the comparison:
+    // athlete-placement-spine's foreign key (lane BB-1c). Its own suite checks it.
+    const addedLater = ['pilot_athlete_pathway_stages_stage_fkey'];
+    const ownShape = async (client: Client) => {
+      const s = await shape(client, STAGES_TABLE);
+      return { ...s, constraints: s.constraints.filter((c: { conname: string }) => !addedLater.includes(c.conname)) };
+    };
     try {
       await expect(readinessOnly(full)).resolves.toBeUndefined();
-      expect(await shape(full, STAGES_TABLE)).toEqual(await shape(after, STAGES_TABLE));
+      expect(await ownShape(full)).toEqual(await ownShape(after));
     } finally {
       await full.end();
       await after.end();
