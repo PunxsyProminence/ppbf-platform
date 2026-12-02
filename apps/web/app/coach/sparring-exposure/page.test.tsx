@@ -1066,6 +1066,41 @@ describe('P14 notes on the save (BB2-13)', () => {
     expect(screen.queryByTestId('app-notes-not-checked')).toBeNull();
   });
 
+  // Q10 A on #2309 (App Overwatch): one optional partner pick, from the roster the page already reads.
+  test('"Not named" is the default and sends no partner; its pairing note reads "could not check"', async () => {
+    const noPartner = { key: 'usab_pairing', athlete_id: 'ath-1', reason: 'not_recorded', detail: 'No partner is named on this entry.' };
+    await save({ postNotes: { notes: [], unchecked: [noPartner] } });
+    expect(posts[0]).not.toHaveProperty('partner_athlete_id');
+    expect(screen.getByTestId('app-notes-unchecked').textContent)
+      .toContain('USA Boxing pairing: could not check. No partner is named on this entry.');
+    expect((screen.getByLabelText('Partner (optional)') as HTMLSelectElement).value).toBe('');
+  });
+
+  test('a picked partner is sent, the pairing note renders for them, and the pick clears for the next round', async () => {
+    await renderAndPick({ postNotes: { notes: [{ ...PAIRING, display: 'full' }], unchecked: [] } });
+    fillRequired();
+    choose('Partner (optional)', 'ath-2');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save segment' })); });
+    expect(posts[0].partner_athlete_id).toBe('ath-2');
+    const pairing = screen.getByTestId('app-note-usab_pairing');
+    expect(pairing.textContent).toContain('Pairing note: test text.');
+    expect(pairing.textContent).toContain('About Marcus Webb.');
+    expect((screen.getByLabelText('Partner (optional)') as HTMLSelectElement).value).toBe('');
+  });
+
+  test('only roster athletes are offered, by name, never the member being saved; a re-pick clears it', async () => {
+    await renderAndPick();
+    const partner = () => screen.getByLabelText('Partner (optional)') as HTMLSelectElement;
+    expect(partner().className.split(' ')).toEqual(expect.arrayContaining(['select', 'input--kiosk']));
+    // The coach roster (ath-1, ath-2), minus the member; the gym list's ath-3 is not on it.
+    expect(Array.from(partner().options).map((o) => [o.value, o.textContent])).toEqual([['', 'Not named'], ['ath-2', 'Marcus Webb']]);
+    choose('Partner (optional)', 'ath-2');
+    await act(async () => { fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } }); });
+    expect(partner().value).toBe('');
+    expect(Array.from(partner().options).map((o) => o.value)).toEqual(['', 'ath-1']);
+    expect(screen.queryByText('ath-1')).toBeNull();
+  });
+
   test('a re-pick clears the last notes', async () => {
     await save({ postNotes: { notes: [COVERED], unchecked: [] } });
     expect(screen.getByTestId('app-note-not_covered_usab')).toBeTruthy();

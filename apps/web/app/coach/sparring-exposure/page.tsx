@@ -334,6 +334,8 @@ const EMPTY_FORM = {
   stopRuleId: '',
   stopReason: '',
   note: '',
+  /** The partner in this round (Q10 A on #2309): optional, per round, from the roster this page already reads. */
+  partnerId: '',
 };
 
 export default function CoachSparringExposurePage() {
@@ -488,6 +490,10 @@ export default function CoachSparringExposurePage() {
       athlete_presentation: form.presentation,
     };
     if (form.contactStage) body.contact_stage = form.contactStage;
+    // "Not named" sends nothing (the pairing note then reads "could not check"); never the member as their own partner.
+    if (form.partnerId && form.partnerId !== athleteId && athletes.some((a) => a.athlete_id === form.partnerId)) {
+      body.partner_athlete_id = form.partnerId;
+    }
     if (form.rounds) body.round_equivalent = Number(form.rounds);
     if (form.headgear) body.headgear_worn = form.headgear === 'yes';
     // Not chosen is not sent: the server stores unknown, never a guess.
@@ -558,12 +564,12 @@ export default function CoachSparringExposurePage() {
     && form.presentation && timeValid && (!form.stoppedEarly || form.stopReason.trim()));
 
   const choice = (id: string, text: string, value: string, pairs: ReadonlyArray<readonly [string, string]>,
-    onChange: (value: string) => void) => (
+    onChange: (value: string) => void, none = 'Choose') => (
     <div className="field">
       <label htmlFor={id} className="t-label">{text}</label>
       {/* input--kiosk: .select's own 46px is unlayered and beats the kiosk tap floor (kioskTapFloor.test.tsx). */}
       <select id={id} value={value} onChange={(event) => onChange(event.target.value)} className="select input--kiosk">
-        <option value="">Choose</option>
+        <option value="">{none}</option>
         {pairs.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select>
     </div>
@@ -750,6 +756,10 @@ export default function CoachSparringExposurePage() {
                 onChange={(event) => set({ sessionDate: event.target.value })} className="input" />
             </div>
             {choice('sparType', 'Type of sparring', form.sparringType, SPARRING_TYPES, (v) => set({ sparringType: v }))}
+            {/* Copy PROPOSED, lane BB-2. Names only from the roster above, never the member being saved. */}
+            {choice('sparPartner', 'Partner (optional)', form.partnerId,
+              athletes.filter((a) => a.athlete_id !== athleteId).map((a) => [a.athlete_id, a.full_name] as const),
+              (v) => set({ partnerId: v }), 'Not named')}
             <div className="field">
               <label htmlFor="sparStage" className="t-label">Contact stage (optional)</label>
               <select id="sparStage" value={form.contactStage} onChange={(event) => set({ contactStage: event.target.value })}
