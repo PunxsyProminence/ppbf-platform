@@ -21,7 +21,8 @@ import { ConflictError, NotFoundError, ValidationError } from './errors';
  * body; a linked restriction is live, the member's, and starts on or after the
  * bout.
  *
- * NOTHING HERE HOLDS A SAVE.
+ * NOTHING HERE HOLDS A SAVE. The third-knockout figures are shown, all of
+ * them, none picked; they block nothing.
  *
  * WHO. The route checks standing on the member (assertActorCanAccessAthlete)
  * and, for a void, the session's own role. This module records who acted and
@@ -108,6 +109,73 @@ const SELECT_SQL = `
     from pilot.bout_records b
     left join pilot.external_competition_entries e on e.organization_id = b.organization_id and e.entry_id = b.entry_id
     left join pilot.external_competitions c on c.organization_id = e.organization_id and c.competition_id = e.competition_id`;
+
+// ---------------------------------------------------------------------------
+// Third knockout (research 2026-12-02 item 10, OBSERVED: USA Boxing's own
+// documents give three periods; plan #2309: show every figure with its source).
+
+export const THIRD_KNOCKOUT_FIGURES = [
+  { text: 'No boxing or sparring for at least 1 year from the third knockout, for three knockouts in 12 months.', source: 'USA Boxing National Rule Book 2026, Rule 5.4(3)' },
+  { text: 'At least 540 days, for three losses of consciousness in 365 days.', source: 'USA Boxing National Rule Book 2026, Rule 5.4(4)e' },
+  { text: '12 months without a loss of consciousness, 18 months with one.', source: 'USA Boxing National Rule Book 2026, Appendix G, Restriction Notification' },
+  { text: 'No boxing or sparring for 18 months, for any three head-blow knockouts in 365 days.', source: 'USA Boxing Medical Handbook for Ringside Physicians (May 2026), 7.3' },
+] as const;
+
+export interface ThirdKnockout {
+  /**
+   * third: this bout is a KO loss, and the 365 days ending on it hold three or
+   * more KO losses. not_known: otherwise, when counting the KO bouts whose
+   * result is not known would make three.
+   */
+  status: 'third' | 'not_known';
+  ko_losses: number;
+  ko_result_not_recorded: number;
+  from: string;
+  to: string;
+  figures: typeof THIRD_KNOCKOUT_FIGURES;
+  counted_from: string;
+}
+
+function addDays(day: string, days: number): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * A KO bout's result as the reading counts it. Won: the other boxer was knocked
+ * out. Lost: the member was. Anything else (not recorded, a draw, no decision,
+ * no contest) cannot say who was knocked out, so it is not known -- never a win.
+ */
+function koOutcome(result: BoutResult | null): 'won' | 'lost' | 'not_known' {
+  return result === 'won' || result === 'lost' ? result : 'not_known';
+}
+
+/**
+ * On a live KO bout the member lost, or whose result is not known: the
+ * member's live KO bouts in the 365 days ending on its date, every bout of
+ * that day included whatever its order. Null when there is nothing to show.
+ */
+export function readThirdKnockout(
+  bout: Pick<BoutRecordRow, 'method' | 'result' | 'voided_at' | 'bout_date'>,
+  bouts: readonly Pick<BoutRecordRow, 'method' | 'result' | 'voided_at' | 'bout_date'>[],
+): ThirdKnockout | null {
+  if (bout.voided_at || bout.method !== 'ko' || koOutcome(bout.result) === 'won') return null;
+  const from = addDays(bout.bout_date, -364);
+  const window = bouts.filter((b) => !b.voided_at && b.method === 'ko' && b.bout_date >= from && b.bout_date <= bout.bout_date);
+  const koLosses = window.filter((b) => koOutcome(b.result) === 'lost').length;
+  const notRecorded = window.filter((b) => koOutcome(b.result) === 'not_known').length;
+  if (koLosses + notRecorded < 3) return null;
+  return {
+    status: koLosses >= 3 && bout.result === 'lost' ? 'third' : 'not_known',
+    ko_losses: koLosses,
+    ko_result_not_recorded: notRecorded,
+    from,
+    to: bout.bout_date,
+    figures: THIRD_KNOCKOUT_FIGURES,
+    counted_from: 'Counted from bout records only, every bout of the same day included. Training knockouts are on medical restrictions and sparring incidents.',
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Writes
