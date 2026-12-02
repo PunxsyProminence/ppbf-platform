@@ -53,15 +53,18 @@ function incident(overrides: Record<string, unknown> = {}) {
 
 let calls: Array<{ url: string; method: string; body?: Record<string, unknown> }>;
 
-function serve(incidents: unknown[] | 'fail', post: { status?: number; error?: string; hold?: boolean } = {}) {
+function serve(incidents: unknown[] | 'fail', post: { status?: number; error?: string; hold?: boolean; answer?: unknown } = {}) {
   calls = [];
   global.fetch = jest.fn((url: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     calls.push({ url: String(url), method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+    if (String(url).includes('/api/pilot/coach/app-notes')) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, event: { seen_at: '2026-10-02T19:00:00.000000Z' } }) } as Response);
+    }
     if (method === 'POST') {
       if (post.hold) return new Promise<Response>(() => {});
       const status = post.status ?? 200;
-      return Promise.resolve({ ok: status < 300, status, json: async () => (status < 300 ? { ok: true } : { error: post.error }) } as Response);
+      return Promise.resolve({ ok: status < 300, status, json: async () => (status < 300 ? post.answer ?? { ok: true } : { error: post.error }) } as Response);
     }
     if (incidents === 'fail') return Promise.resolve({ ok: false, status: 500, json: async () => ({}) } as Response);
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-09', incidents }) } as Response);
@@ -147,6 +150,51 @@ test('notes with their sources; the report tap until a date is on file; none on 
     fireEvent.click(within(h3).getByRole('button', { name: 'Report filed today' }));
   });
   expect(posts()).toEqual([{ action: 'usab_report', incident_id: 'a' }]);
+});
+
+describe('P14 showings on the record answer (BB2-13)', () => {
+  const H3 = incident({ incident_id: 'a', exposure_id: 'e1', incident_type: 'H3_stopped_head_or_suspected_concussion', notes: [USAB, CRT] });
+  const EVENT = '33333333-3333-4333-8333-333333333333';
+  const recordIt = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'e1' } });
+    fireEvent.change(screen.getByLabelText('What happened'), { target: { value: 'H3_stopped_head_or_suspected_concussion' } });
+    fireEvent.change(screen.getByLabelText('Who was involved'), { target: { value: 'partner' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save incident' })); });
+  };
+
+  test("the answer's badge or full note, the seen tap, and the report tap still offered on a badge", async () => {
+    await show([H3], { status: 201, answer: { ok: true, incident: { ...H3, notes: [
+      { ...USAB, athlete_id: 'ath-2', display: 'badge', event_id: EVENT },
+      { ...CRT, athlete_id: 'ath-2', display: 'full', event_id: null },
+    ] } } });
+    await recordIt();
+    const row = screen.getByTestId('spar-incident');
+    const report = within(row).getByTestId('spar-note-usab_incident_report');
+    expect(report.textContent).not.toContain('USA Boxing reports: test text.');
+    expect(report.textContent).toContain('About Marcus Webb.');
+    expect(within(report).getByRole('button', { name: 'Report filed today' })).toBeTruthy();
+    fireEvent.click(within(report).getByRole('button', { name: 'Read the note' }));
+    expect(report.textContent).toContain('USA Boxing reports: test text.');
+    const crt = within(row).getByTestId('spar-note-concussion_information');
+    expect(crt.textContent).toContain('Concussion information: test text.');
+    expect(crt.textContent).toContain('This showing was not recorded, so it cannot be marked seen.');
+    expect(within(crt).queryByRole('button', { name: 'Seen' })).toBeNull();
+    await act(async () => { fireEvent.click(within(report).getByRole('button', { name: 'Seen' })); });
+    const seen = calls.filter((c) => c.url.includes('/api/pilot/coach/app-notes'));
+    expect(seen.map((c) => c.body)).toEqual([{ event_id: EVENT }]);
+    expect(report.textContent).toContain('Seen October 2, 2026 at 3:00 PM.');
+  });
+
+  test('a list read (and an answer whose showings were not recorded) draws the notes as before: full, no tap', async () => {
+    await show([H3], { status: 201, answer: { ok: true, incident: H3 } });
+    await recordIt();
+    for (const note of within(screen.getByTestId('spar-incident')).getAllByTestId(/^spar-note-/)) {
+      expect(within(note).queryByRole('button', { name: /Seen|Read the note/ })).toBeNull();
+      expect(note.textContent).not.toMatch(/not recorded, so it cannot be marked seen/);
+    }
+    expect(screen.getByTestId('spar-note-concussion_information').textContent).toContain('Concussion information: test text.');
+  });
 });
 
 test('record sends what was chosen, and the list is read again', async () => {

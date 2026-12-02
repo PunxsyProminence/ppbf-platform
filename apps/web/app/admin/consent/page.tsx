@@ -65,6 +65,15 @@ const WAIVER_TYPES = [
   { value: 'general', label: 'General participation' },
   { value: 'medical_release', label: 'Medical release' },
   { value: 'travel', label: 'Travel and competition' },
+  // Backbone P14 member agreements (lane BB-2, BB2-13; docs/backbone/SCHEMA_PROPOSAL.md
+  // P14 "Reuse (SP-4)", DATA_MODEL.md "Signed documents"). Plan Q4 A: `release` is its own
+  // type, not `general` reused. Research consent never shares a document with the release.
+  // The register keeps that a version was signed (consent_version), not the text. Not in
+  // TRACKED_WAIVER_TYPES (waiverCompliance.ts), so Waiver Compliance and gym setup read as
+  // before. Labels PROPOSED, lane BB-2; Jason's to change.
+  { value: 'release', label: 'Release of liability' },
+  { value: 'risk_acknowledgment', label: 'Risk acknowledgment' },
+  { value: 'research_consent', label: 'Research consent' },
 ];
 
 /**

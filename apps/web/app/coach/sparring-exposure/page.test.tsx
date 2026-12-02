@@ -70,6 +70,8 @@ interface Stubs {
   postCheck?: unknown;
   /** medical_restriction_note on the POST reply (lane P22b); absent when unset. */
   postNote?: unknown;
+  /** app_notes on the POST reply (P14, BB2-13); default none and none unchecked, 'omit' leaves the key out. */
+  postNotes?: unknown;
   /** GET athletes/list, read by the two limits sections (lane AS-5). */
   gymOk?: boolean;
   /** accessible_athletes answers of the cap and limits routes; default: the whole gym. */
@@ -121,6 +123,7 @@ function installFetch(stubs: Stubs = {}) {
                 entry: {},
                 ...(stubs.postCheck === 'omit' ? {} : { cap_check: stubs.postCheck ?? NO_CAP }),
                 ...(stubs.postNote === undefined ? {} : { medical_restriction_note: stubs.postNote }),
+                ...(stubs.postNotes === 'omit' ? {} : { app_notes: stubs.postNotes === undefined ? { notes: [], unchecked: [] } : stubs.postNotes }),
               }
             : { error: stubs.postError }),
         } as Response;
@@ -1012,6 +1015,62 @@ describe('before a segment: minor, cap, restriction', () => {
     // holds that no other page can take it).
     fireEvent.click(link);
     expect(takeArrivalAthlete(ATHLETE_SAFETY_PAGE)).toBe('ath-1');
+  });
+});
+
+describe('P14 notes on the save (BB2-13)', () => {
+  const COVERED = {
+    key: 'not_covered_usab', athlete_id: 'ath-1', text: 'Not covered by USA Boxing insurance: test text.', sources: ['EXT-USAB-INS'],
+    lines: [{ text: 'No active USA Boxing membership on file.', sources: ['EXT-USAB-INS'] }], display: 'full',
+    event_id: '44444444-4444-4444-8444-444444444444',
+  };
+  const PAIRING = { ...COVERED, key: 'usab_pairing', athlete_id: 'ath-2', text: 'Pairing note: test text.', display: 'badge' };
+  const UNCHECKED = { key: 'masters_check', athlete_id: 'ath-1', reason: 'could_not_read', detail: "Could not read this member's date of birth." };
+  const save = async (stubs: Stubs) => {
+    await renderAndPick(stubs);
+    fillRequired();
+    fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: 'Typed.' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save segment' })); });
+  };
+
+  test('the notes, the partner named from the roster, and what could not be checked; save message and reset unchanged', async () => {
+    await save({ postNotes: { notes: [COVERED, PAIRING], unchecked: [UNCHECKED] } });
+    expect(screen.getByRole('status').textContent).toBe('Saved.');
+    expect((screen.getByLabelText('Type of sparring') as HTMLSelectElement).value).toBe('');
+    expect((screen.getByLabelText('Note (optional)') as HTMLTextAreaElement).value).toBe('');
+    const covered = screen.getByTestId('app-note-not_covered_usab');
+    expect(covered.textContent).toContain('Not covered by USA Boxing insurance: test text.');
+    expect(covered.textContent).not.toContain('About');
+    const pairing = screen.getByTestId('app-note-usab_pairing');
+    expect(pairing.textContent).toContain('About Marcus Webb.');
+    expect(pairing.textContent).not.toContain('Pairing note: test text.');
+    expect(screen.getByTestId('app-notes-unchecked').textContent)
+      .toContain("Masters check: could not check. Could not read this member's date of birth.");
+    expect(screen.getByTestId('app-notes').outerHTML).not.toContain('ath-2');
+    // Information, never a block: the next segment can be entered at once.
+    fillRequired();
+    expect((screen.getByRole('button', { name: 'Save segment' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test.each([['null', null], ['a missing answer', 'omit']])('app_notes %s says the notes could not be checked', async (_name, postNotes) => {
+    await save({ postNotes });
+    expect(screen.getByRole('status').textContent).toBe('Saved.');
+    expect(screen.getByTestId('app-notes-not-checked').textContent)
+      .toBe('The notes could not be checked for this save. That does not mean there are none.');
+  });
+
+  test('no notes and none unchecked shows nothing', async () => {
+    await save({});
+    expect(screen.getByRole('status').textContent).toBe('Saved.');
+    expect(screen.queryByTestId('app-notes')).toBeNull();
+    expect(screen.queryByTestId('app-notes-not-checked')).toBeNull();
+  });
+
+  test('a re-pick clears the last notes', async () => {
+    await save({ postNotes: { notes: [COVERED], unchecked: [] } });
+    expect(screen.getByTestId('app-note-not_covered_usab')).toBeTruthy();
+    await act(async () => { fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } }); });
+    expect(screen.queryByTestId('app-notes')).toBeNull();
   });
 });
 

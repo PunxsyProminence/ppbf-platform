@@ -8,6 +8,7 @@ import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/src/lib/apiBase';
 import { humanizeContactLevel } from '@/src/lib/drillPresentation';
 import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
+import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
 import ContactCapPanel from '@/components/ContactCapPanel';
@@ -355,6 +356,8 @@ export default function CoachSparringExposurePage() {
   const [savedCheck, setSavedCheck] = useState<CapCheck | 'unreadable' | null>(null);
   /** USA Boxing medical restriction note the route returned with the last save (P22b, Q8). */
   const [restrictionNote, setRestrictionNote] = useState<string | null>(null);
+  /** The P14 notes the last save answered with (BB2-13), for the athlete it was saved for. They block nothing. */
+  const [savedNotes, setSavedNotes] = useState<{ athleteId: string; answer: NotesAnswer } | null>(null);
   // "Find an athlete" narrows the pick and both limits sections (#2010 Q8 = A; app scrub CS-05).
   const [findText, setFindText] = useState('');
   const [capsRoster, setCapsRoster] = useState<SectionRoster>('loading');
@@ -500,6 +503,7 @@ export default function CoachSparringExposurePage() {
     setSaving(true);
     setSavedCheck(null);
     setRestrictionNote(null);
+    setSavedNotes(null);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/sparring-exposure`, {
         method: 'POST',
@@ -518,10 +522,12 @@ export default function CoachSparringExposurePage() {
       }
       setMessage({ kind: 'ok', text: 'Saved.' });
       const saved = (await response.json().catch(() => null)) as
-        { cap_check?: unknown; medical_restriction_note?: { message?: unknown } } | null;
+        { cap_check?: unknown; medical_restriction_note?: { message?: unknown }; app_notes?: unknown } | null;
       setSavedCheck(isSaveCheck(saved?.cap_check) ? saved.cap_check : 'unreadable');
       const noteText = saved?.medical_restriction_note?.message;
       setRestrictionNote(typeof noteText === 'string' ? noteText : null);
+      // null (the notes call failed) or a missing answer reads "could not be checked", never "no notes".
+      setSavedNotes({ athleteId, answer: readNotesAnswer(saved?.app_notes) });
       // Keep the day, the stage and the gear for the next round; clear what was observed.
       setForm((current) => ({
         ...EMPTY_FORM,
@@ -633,6 +639,7 @@ export default function CoachSparringExposurePage() {
                 setAthleteId(event.target.value);
                 setMessage(null);
                 setSavedCheck(null);
+                setSavedNotes(null);
                 // What was observed belongs to the athlete it was observed on;
                 // keep only the day and the gear. A mouthpiece answer is about
                 // one athlete: it is not carried to the next (unknown, never a guess).
@@ -867,6 +874,12 @@ export default function CoachSparringExposurePage() {
                   ))}
                 </div>
               </div>
+            )}
+            {/* P14 notes (BB2-13): information, after the save, never a hold. A note about
+                another member (the partner) is named from the roster, never by id. */}
+            {message?.kind === 'ok' && savedNotes && (
+              <AppNotesList answer={savedNotes.answer} whoOf={(id) => (id === savedNotes.athleteId
+                ? null : athletes.find((a) => a.athlete_id === id)?.full_name ?? 'the partner')} />
             )}
             </fieldset>
           </form>

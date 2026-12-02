@@ -6,6 +6,7 @@ import { apiBase } from '@/src/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
 import { NOT_SURE, refusalWords } from '@/src/lib/serverRefusalWords';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
+import { AppNoteCard, type ShownNote, isShownNote } from '@/components/AppNotesList';
 
 // Sparring hard incidents, the staff record (Backbone P20; lane BB-2, PR BB2-7),
 // under Recent sparring on Sparring and Limits, for the athlete the page picked.
@@ -13,7 +14,9 @@ import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleS
 //
 // NEVER HOLDS A SAVE. Nothing here refuses a sparring segment, and an
 // incident's notes (USA Boxing report on H2-H4, concussion information on H3)
-// are shown with it; they block nothing.
+// are shown with it; they block nothing. The record save's answer carries each
+// note's showing (P14, BB2-13): full or badge, and the one-tap seen. A list
+// read carries none, and its notes show in full as before.
 //
 // DAYS LOST are the server's reading of two dates, never typed here: returned
 // (with the IOC 2020 band), still out, not recorded (never 0) or voided. Both
@@ -30,8 +33,6 @@ type DaysLost =
   | { status: 'not_recorded' }
   | { status: 'still_out'; first_day_lost: string; days_so_far: number }
   | { status: 'returned'; days: number; ioc_band: string };
-
-interface IncidentNote { key: string; text: string; sources: string[] }
 
 export interface StaffIncident {
   incident_id: string;
@@ -53,7 +54,7 @@ export interface StaffIncident {
   member_side: 'athlete' | 'partner';
   days_lost: DaysLost;
   days_lost_count_for_member: boolean;
-  notes: IncidentNote[];
+  notes: ShownNote[];
 }
 
 export interface IncidentSegment { exposure_id: string; sparring_day: string; segment_number: number }
@@ -85,11 +86,6 @@ const INVOLVED_LIST_WORDS: ReadonlyArray<readonly [string, string]> = [
   ['athlete', 'the athlete'], ['partner', 'the partner'], ['both', 'both'],
 ];
 
-const NOTE_TITLES: Readonly<Record<string, string>> = {
-  usab_incident_report: 'USA Boxing incident report',
-  concussion_information: 'Concussion information',
-};
-
 const BAND_WORDS: Readonly<Record<string, string>> = {
   '0': 'IOC band 0', '1-7': 'IOC band 1-7 days', '8-28': 'IOC band 8-28 days', over_28: 'IOC band over 28 days',
 };
@@ -107,12 +103,6 @@ function isDaysLost(value: unknown): value is DaysLost {
   return lost.status === 'returned' && Number.isInteger(lost.days) && typeof lost.ioc_band === 'string';
 }
 
-const isNote = (value: unknown): value is IncidentNote => {
-  const note = value as Partial<IncidentNote> | null;
-  return !!note && typeof note.key === 'string' && typeof note.text === 'string'
-    && Array.isArray(note.sources) && note.sources.every((s) => typeof s === 'string');
-};
-
 /** A row this screen cannot draw whole is counted, never drawn half or let throw (it would take the segment form with it). */
 function isIncident(value: unknown): value is StaffIncident {
   if (!value || typeof value !== 'object') return false;
@@ -125,7 +115,7 @@ function isIncident(value: unknown): value is StaffIncident {
       .every(textOrNull)
     && (row.member_side === 'athlete' || row.member_side === 'partner')
     && typeof row.days_lost_count_for_member === 'boolean' && isDaysLost(row.days_lost)
-    && Array.isArray(row.notes) && row.notes.every(isNote);
+    && Array.isArray(row.notes) && row.notes.every(isShownNote);
 }
 
 /** Days lost in words. Not recorded is never 0. */
@@ -195,6 +185,8 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
   const [recordOpen, setRecordOpen] = useState(false);
   const [record, setRecord] = useState(EMPTY_RECORD);
   const [inputs, setInputs] = useState<Record<string, string>>({});
+  /** The showings a record save answered with, by incident: drawn over the list's notes of the same key. */
+  const [showings, setShowings] = useState<Record<string, ShownNote[]>>({});
   // Answers that land after the panel left are dropped. Set in the effect,
   // so a development remount (StrictMode) turns it back on.
   const live = useRef(true);
@@ -243,7 +235,8 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
   // One write at a time: every control is disabled while one is out, so a
   // double tap cannot record two incidents.
   // Resolves 'saved', 'refused' or 'unknown' (no answer came back: it may have saved).
-  const post = async (body: Record<string, unknown>, done: string): Promise<'saved' | 'refused' | 'unknown'> => {
+  const post = async (body: Record<string, unknown>, done: string,
+    onSaved?: (answer: unknown) => void): Promise<'saved' | 'refused' | 'unknown'> => {
     if (writing.current) return 'refused';
     writing.current = true;
     setBusy(true);
@@ -267,7 +260,11 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
         }
         return known ? 'refused' : 'unknown';
       }
-      if (live.current) setSaved(done);
+      const answer = onSaved ? await response.json().catch(() => null) : null;
+      if (live.current) {
+        setSaved(done);
+        onSaved?.(answer);
+      }
       return 'saved';
     } catch {
       // A lost answer looks like a lost request: whether it saved is not known.
@@ -298,13 +295,21 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
       involved: record.involved,
       ...(record.bodyArea ? { body_area: record.bodyArea } : {}),
       ...(record.note.trim() ? { coach_note: record.note.trim() } : {}),
-    }, 'Incident saved.');
+    }, 'Incident saved.', keepShowings);
     // Unknown closes the form too: the list, read again, shows whether it saved,
     // and a second tap cannot record it twice.
     if (outcome !== 'refused' && live.current) {
       setRecordOpen(false);
       setRecord(EMPTY_RECORD);
     }
+  };
+
+  // Only notes with a showing: a save whose showings were not recorded answers the notes as a list read does.
+  const keepShowings = (answer: unknown) => {
+    const incident = (answer as { incident?: { incident_id?: unknown; notes?: unknown } } | null)?.incident;
+    if (typeof incident?.incident_id !== 'string' || !Array.isArray(incident.notes)) return;
+    const shown = incident.notes.filter((note) => isShownNote(note) && note.display !== undefined) as ShownNote[];
+    if (shown.length) setShowings((all) => ({ ...all, [incident.incident_id as string]: shown }));
   };
 
   const submitFollowUp = async (row: StaffIncident) => {
@@ -393,12 +398,10 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
                   {row.coach_note && <p className="t-body text-[color:var(--bone-300)]">{row.coach_note}</p>}
                   {row.follow_up_note && <p className="t-body">Follow-up: {row.follow_up_note}</p>}
 
-                  {open && row.notes.map((note) => (
-                    <div key={note.key} className="mat-paper rounded-[var(--r-md)] p-[var(--s3)] space-y-[var(--s2)]"
-                      data-testid={`spar-note-${note.key}`}>
-                      <p className="t-label">{NOTE_TITLES[note.key] ?? note.key}</p>
-                      <p className="t-body">{note.text}</p>
-                      <p className="t-body text-[color:var(--bone-300)]">Sources: {note.sources.join('; ')}</p>
+                  {open && row.notes.map((listed) => showings[row.incident_id]?.find((s) => s.key === listed.key) ?? listed)
+                    .map((note) => (
+                    <AppNoteCard key={note.key} note={note} testId={`spar-note-${note.key}`}
+                      who={note.athlete_id && note.athlete_id !== athleteId ? nameOf(note.athlete_id) ?? 'another member' : null}>
                       {note.key === 'usab_incident_report' && (row.usab_report_filed_on ? (
                         <p className="t-body">Report filed {day(row.usab_report_filed_on)}.</p>
                       ) : canWrite && (
@@ -407,7 +410,7 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
                           Report filed today
                         </button>
                       ))}
-                    </div>
+                    </AppNoteCard>
                   ))}
 
                   {canWrite && (fields.back || fields.note) && (
