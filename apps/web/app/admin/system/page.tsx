@@ -78,6 +78,7 @@ const SYSTEM_JOBS: readonly SystemJob[] = [
   { file: 'cleanup-audit-test-records.yml', name: 'cleanup-audit-test-records', purpose: 'Reports the audit test records left in a gym, by explicit markers only, dry run (writes nothing).', runsOn: ['manual'] },
   { file: 'cleanup-intake-research-requirements.yml', name: 'cleanup-intake-research-requirements', purpose: 'Deletes the research-requirement rows intake uploads wrote before 2026-10-03, dry run first.', runsOn: ['manual'] },
   { file: 'cleanup-membership-orphans.yml', name: 'cleanup-membership-orphans', purpose: 'One-off cleanup of orphaned memberships.', runsOn: ['manual'] },
+  { file: 'cleanup-test-logins.yml', name: 'cleanup-test-logins', purpose: 'Reports the test logins to a private blob (writes nothing), or retires the reported set after approval.', runsOn: ['manual'] },
   { file: 'deploy-production.yml', name: 'deploy-production', purpose: 'Production deployment, schema before code.', runsOn: ['manual'] },
   { file: 'deploy-staging.yml', name: 'deploy-staging', purpose: 'Staging deployment.', runsOn: ['manual'] },
   { file: 'evidence-corpus.yml', name: 'evidence-corpus', purpose: "Checks the SHADOW evidence corpus against its published tier spec.", runsOn: ['pull request', 'push', 'manual'] },
