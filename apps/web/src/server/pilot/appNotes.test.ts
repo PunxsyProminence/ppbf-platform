@@ -224,6 +224,14 @@ describe('usab_pairing', () => {
     expect(note(proPartner, 'usab_pairing')?.lines.slice(2)).toEqual(proRules);
   });
 
+  test('neither side a USA Boxing member (not active, professional, or both not active): no pairing note', () => {
+    const lapsed: MembershipFacts = { ...ACTIVE, usab_status: 'suspended' };
+    const pro: MembershipFacts = { ...ACTIVE, competed_as_professional: 'yes' };
+    expect(keys(facts({ membership: lapsed, partner: { athleteId: 'ath-2', membership: pro } }))).not.toContain('usab_pairing');
+    expect(keys(facts({ membership: pro, partner: { athleteId: 'ath-2', membership: lapsed } }))).not.toContain('usab_pairing');
+    expect(keys(facts({ membership: lapsed, partner: { athleteId: 'ath-2', membership: lapsed } }))).not.toContain('usab_pairing');
+  });
+
   test('an unrecorded membership on either side reads "not recorded", never member or non-member: unchecked, no note', () => {
     expect(sparringNotes(facts({ partner: { athleteId: 'ath-2', membership: null } })).unchecked).toEqual([
       { key: 'usab_pairing', athlete_id: 'ath-1', reason: 'not_recorded', detail: 'USA Boxing membership not recorded for the partner.' },
