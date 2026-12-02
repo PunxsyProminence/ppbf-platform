@@ -87,13 +87,15 @@ export interface SparringIncidentRow {
 }
 
 // A deleted partner reads back as null (deletion scope B), as in
-// sparringExposure.ts's list.
-const SELECT_SQL = `
-  select i.incident_id::text as incident_id, i.exposure_id, e.athlete_id,
-         case when exists (select 1 from pilot.athletes p
-                            where p.organization_id = e.organization_id and p.athlete_id = e.partner_athlete_id
-                              and p.deleted_at is not null)
-              then null else e.partner_athlete_id end as partner_athlete_id,
+// sparringExposure.ts's list. `athleteId` is the segment athlete's column
+// expression: the list nulls a deleted one (a partner-side row, below).
+const deletedMember = (column: string) => `exists (select 1 from pilot.athletes p
+                            where p.organization_id = e.organization_id and p.athlete_id = ${column}
+                              and p.deleted_at is not null)`;
+const selectSql = (athleteId: string, extra = '') => `
+  select i.incident_id::text as incident_id, i.exposure_id, ${athleteId} as athlete_id,
+         case when ${deletedMember('e.partner_athlete_id')}
+              then null else e.partner_athlete_id end as partner_athlete_id,${extra}
          e.segment_number, i.incident_type, i.involved, i.body_area, i.coach_note,
          i.time_loss_from::text as time_loss_from, i.time_loss_recorded_by_account_id,
          i.time_loss_recorded_at::text as time_loss_recorded_at,
@@ -106,6 +108,7 @@ const SELECT_SQL = `
          i.voided_at::text as voided_at, i.voided_by_account_id, i.voided_by_role, i.void_reason
     from pilot.sparring_incidents i
     join pilot.sparring_exposure e on e.organization_id = i.organization_id and e.exposure_id = i.exposure_id`;
+const SELECT_SQL = selectSql('e.athlete_id');
 
 // ---------------------------------------------------------------------------
 // Readers
@@ -164,6 +167,11 @@ export function daysLostCountAgainst(row: Pick<SparringIncidentRow, 'involved' |
   if (row.involved === 'athlete') return 'athlete';
   if (row.involved === 'partner') return 'partner';
   return null;
+}
+
+/** On a member's list: do these days count against the member being viewed? */
+export function daysLostCountForMember(row: Pick<SparringIncidentListRow, 'involved' | 'voided_at' | 'member_side'>): boolean {
+  return daysLostCountAgainst(row) === row.member_side;
 }
 
 // ---------------------------------------------------------------------------
@@ -431,10 +439,30 @@ export async function voidSparringIncident(input: {
 // The writes' own re-read (selectOne) does not filter: a write that matched
 // always gets its row and its audit.
 
-/** One member's incidents on their own segments, newest first, voided ones included (staff history). */
-export async function listSparringIncidents(organizationId: string, athleteId: string): Promise<SparringIncidentRow[]> {
-  return query<SparringIncidentRow>(
-    `${SELECT_SQL} where i.organization_id = $1 and e.athlete_id = $2 and ${athleteNotDeletedSql('e')}
+/**
+ * A list row: which side of the segment the member being viewed was on. On a
+ * partner-side row, a deleted segment athlete reads null.
+ */
+export interface SparringIncidentListRow extends Omit<SparringIncidentRow, 'athlete_id'> {
+  athlete_id: string | null;
+  member_side: 'athlete' | 'partner';
+}
+
+/**
+ * One member's incidents, newest first, voided ones included (staff history):
+ * every incident on their own segments, and those on a segment where they were
+ * the partner and were hurt (involved partner or both; OVERWATCH on #2309,
+ * 2026-12-02: an injury belongs on the injured member's record).
+ */
+export async function listSparringIncidents(organizationId: string, athleteId: string): Promise<SparringIncidentListRow[]> {
+  return query<SparringIncidentListRow>(
+    `${selectSql(`case when ${deletedMember('e.athlete_id')} then null else e.athlete_id end`,
+      `
+         case when e.athlete_id = $2 then 'athlete' else 'partner' end as member_side,`)}
+      where i.organization_id = $1
+        and ((e.athlete_id = $2 and ${athleteNotDeletedSql('e')})
+          or (e.partner_athlete_id = $2 and i.involved in ('partner', 'both')
+              and ${athleteNotDeletedSql('e', 'partner_athlete_id')}))
       order by i.recorded_at desc`,
     [organizationId, athleteId],
   );

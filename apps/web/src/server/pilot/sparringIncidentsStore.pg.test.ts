@@ -67,6 +67,7 @@ import {
   INCIDENT_TYPES,
   type IncidentType,
   daysLostCountAgainst,
+  daysLostCountForMember,
   getSparringIncidentById,
   iocBand,
   listSparringIncidents,
@@ -463,32 +464,60 @@ describe('follow-up, the report date, void', () => {
 });
 
 describe('the list', () => {
-  test('the member\'s own segments, newest first, voided ones kept; not the partner\'s list; scoped to the gym; a deleted partner reads null', async () => {
+  test("both sides: the member's own segments, and a partner's injury on the partner's list too; newest first; voided kept; whose days per member", async () => {
     await freshDatabase('incidents_store_list');
-    const seg = await segment();
+    const seg = await segment(); // the athlete's round, PARTNER_ID as partner
     const first = (await incident(seg.exposure_id, { involved: 'athlete' })).incident_id;
     const second = (await incident(seg.exposure_id, { involved: 'partner' })).incident_id;
+    const third = (await incident(seg.exposure_id, { involved: 'both' })).incident_id;
     await voidSparringIncident({ ...ADMIN, incidentId: first, reason: 'duplicate', actorRole: 'organization_admin' });
-    const partnerSeg = await segment({ athleteId: PARTNER_ID, partner: ATHLETE_ID });
-    const partnersOwn = (await incident(partnerSeg.exposure_id)).incident_id;
+    const partnerSeg = await segment({ athleteId: PARTNER_ID, partner: ATHLETE_ID }); // the partner's round
+    const partnersOwn = (await incident(partnerSeg.exposure_id, { involved: 'athlete' })).incident_id;
+    const athleteHurtThere = (await incident(partnerSeg.exposure_id, { involved: 'partner' })).incident_id;
     const otherGymSeg = await segment({ org: OTHER_ORG_ID, partner: null });
     await recordSparringIncident({
       organizationId: OTHER_ORG_ID, actorAccountId: OTHER_COACH_ID, actorRole: 'coach', exposureId: otherGymSeg.exposure_id,
       incidentType: 'H1_harder_than_agreed', involved: 'athlete', bodyArea: null, coachNote: '',
     });
+    const view = (rows: Awaited<ReturnType<typeof listSparringIncidents>>) =>
+      rows.map((row) => [row.incident_id, row.member_side, daysLostCountForMember(row)]);
 
-    const listed = await listSparringIncidents(ORG_ID, ATHLETE_ID);
-    expect(listed.map((row) => row.incident_id)).toEqual([second, first]);
-    expect(listed[1].voided_at).not.toBeNull();
-    expect((await listSparringIncidents(ORG_ID, PARTNER_ID)).map((row) => row.incident_id)).toEqual([partnersOwn]);
+    // The athlete: everything on their own round, and the partner's round
+    // where they were the one hurt -- not the partner's own injury there.
+    const athletes = await listSparringIncidents(ORG_ID, ATHLETE_ID);
+    expect(view(athletes)).toEqual([
+      [athleteHurtThere, 'partner', true],
+      [third, 'athlete', false],
+      [second, 'athlete', false],
+      [first, 'athlete', false], // voided: nobody's days
+    ]);
+    expect(athletes[3].voided_at).not.toBeNull();
+    expect(athletes[0]).toMatchObject({ athlete_id: PARTNER_ID, partner_athlete_id: ATHLETE_ID });
+
+    // The partner: their own round, and the athlete's round where they were hurt.
+    expect(view(await listSparringIncidents(ORG_ID, PARTNER_ID))).toEqual([
+      [athleteHurtThere, 'athlete', false],
+      [partnersOwn, 'athlete', true],
+      [third, 'partner', false], // both: no one person
+      [second, 'partner', true],
+    ]);
     expect(await listSparringIncidents(OTHER_ORG_ID, ATHLETE_ID)).toHaveLength(1);
+    expect(await listSparringIncidents(OTHER_ORG_ID, PARTNER_ID)).toEqual([]);
 
+    // The partner deleted: their list is empty; on the athlete's list their id
+    // reads null on either side, and the athlete's partner-side row stays.
     await activeClient!.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_ID, PARTNER_ID]);
+    expect(await listSparringIncidents(ORG_ID, PARTNER_ID)).toEqual([]);
     const afterDelete = await listSparringIncidents(ORG_ID, ATHLETE_ID);
-    expect(afterDelete.map((row) => row.partner_athlete_id)).toEqual([null, null]);
+    expect(afterDelete.map((row) => [row.incident_id, row.athlete_id, row.partner_athlete_id])).toEqual([
+      [athleteHurtThere, null, ATHLETE_ID],
+      [third, ATHLETE_ID, null],
+      [second, ATHLETE_ID, null],
+      [first, ATHLETE_ID, null],
+    ]);
     expect((await getSparringIncidentById(ORG_ID, second))!.partner_athlete_id).toBeNull();
 
-    // The member deleted: the readers return none of their incidents.
+    // The athlete deleted too: the readers return none of their incidents.
     await activeClient!.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_ID, ATHLETE_ID]);
     expect(await listSparringIncidents(ORG_ID, ATHLETE_ID)).toEqual([]);
     expect(await getSparringIncidentById(ORG_ID, second)).toBeNull();
