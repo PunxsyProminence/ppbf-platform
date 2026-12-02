@@ -279,10 +279,19 @@ describe('sparring log submission status', () => {
       expect(perTypeLanded.map((observation) => observation.value)).toEqual([null]);
       expect(submittedObservations.filter((observation) => observation.kind === 'round_count')
         .map((observation) => observation.value)).toEqual([null]);
-      // Nothing submitted carries a number the athlete did not give, except
-      // the focus box (out of this item's scope, Overwatch Q3 A on #2307).
+      // Nothing submitted carries a number the athlete did not give.
       expect(submittedObservations
-        .filter((observation) => observation.kind !== 'focus_achieved' && observation.value !== null)).toEqual([]);
+        .filter((observation) => observation.value !== null)).toEqual([]);
+    });
+
+    test('the focus box: untouched sends null, ticked sends 1', async () => {
+      await renderAndSubmitWith();
+      expect(sent('focus_achieved').map((observation) => observation.value)).toEqual([null]);
+
+      await renderAndSubmitWith(() => {
+        fireEvent.click(screen.getByLabelText('I did the thing we were working on'));
+      });
+      expect(sent('focus_achieved').map((observation) => observation.value)).toEqual([1]);
     });
 
     test('untouched, the side panel says "Not set" for rounds and contact', async () => {
