@@ -81,7 +81,7 @@ interface Stubs {
   restrictions?: unknown[] | 'fail';
   /** GET athlete-minor-limits fails (AS5-3b status block and the panel alike). */
   minorFails?: boolean;
-  /** GET sparring-incidents (BB2-7a): the rows; default none. */
+  /** GET sparring-incidents (BB2-7): the rows; default none. */
   incidents?: unknown[];
 }
 
@@ -93,8 +93,8 @@ let panelGets: string[];
 /** Cap saves from the Sparring Caps section's panel. */
 let capSavePosts: Array<Record<string, unknown>>;
 let restrictionGets: string[];
-/** The hard-incidents panel's reads (BB2-7a). */
-let incidentCalls: string[];
+/** The hard-incidents panel's reads and writes (BB2-7). */
+let incidentCalls: Array<{ url: string; body?: Record<string, unknown> }>;
 
 function installFetch(stubs: Stubs = {}) {
   posts = [];
@@ -145,7 +145,8 @@ function installFetch(stubs: Stubs = {}) {
       } as Response;
     }
     if (url.includes('/api/pilot/coach/sparring-incidents')) {
-      incidentCalls.push(url);
+      incidentCalls.push({ url, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+      if (init?.method === 'POST') return { ok: true, status: 201, json: async () => ({ ok: true }) } as Response;
       return { ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-03', incidents: stubs.incidents ?? [] }) } as Response;
     }
     if (url.includes('/api/pilot/coach/medical-restrictions')) {
@@ -1014,7 +1015,7 @@ describe('before a segment: minor, cap, restriction', () => {
   });
 });
 
-describe('mouthpiece and hard incidents (P20, BB2-7a)', () => {
+describe('mouthpiece and hard incidents (P20, BB2-7)', () => {
   test('a chosen mouthpiece answer is sent and kept for the next segment; one not chosen is not sent', async () => {
     await renderAndPick({ entries: [entry({ mouthpiece_worn: 'no' }), entry({ exposure_id: 'e2', mouthpiece_worn: 'unknown' })] });
     expect(screen.getByText(/headgear yes · mouthpiece no · 16 oz/)).toBeTruthy();
@@ -1035,11 +1036,37 @@ describe('mouthpiece and hard incidents (P20, BB2-7a)', () => {
     expect(posts[1]).not.toHaveProperty('mouthpiece_worn');
   });
 
-  test('the incidents panel reads the picked athlete, read-only', async () => {
-    await renderAndPick({ entries: [entry()], incidents: [] });
-    expect(incidentCalls).toEqual([expect.stringContaining('/api/pilot/coach/sparring-incidents?athlete_id=ath-1')]);
-    expect(screen.getByText('No hard incident on file for this member.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Record a hard incident' })).toBeNull();
+  test("the incidents panel reads the picked athlete and offers the segments read above", async () => {
+    await renderAndPick({ entries: [entry(), entry({ exposure_id: 'e2', segment_number: 2 })] });
+    expect(incidentCalls[0].url).toContain('/api/pilot/coach/sparring-incidents?athlete_id=ath-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    const options = within(screen.getByLabelText('Segment')).getAllByRole('option').map((o) => (o as HTMLOptionElement).value);
+    expect(options).toEqual(['', 'e1', 'e2']);
+  });
+
+  test('the athlete pick waits while an incident write is out', async () => {
+    installFetch();
+    const base = global.fetch as jest.Mock;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).includes('/api/pilot/coach/sparring-incidents') && init?.method === 'POST'
+        ? new Promise<Response>(() => {})
+        : base(input, init)
+    )) as unknown as typeof fetch;
+    await act(async () => {
+      render(<CoachSparringExposurePage />);
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    choose('Segment', 'e1');
+    choose('What happened', 'H5_etiquette_breach');
+    choose('Who was involved', 'athlete');
+    expect((screen.getByLabelText('Which athlete') as HTMLSelectElement).disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect((screen.getByLabelText('Which athlete') as HTMLSelectElement).disabled).toBe(true);
   });
 });
 

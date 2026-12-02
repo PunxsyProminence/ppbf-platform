@@ -20,7 +20,9 @@ import { ConflictError, ValidationError } from './errors';
  * injury is the partner's, and "both" names no one person (BB2-1 review).
  *
  * WHO. The route checks standing on the segment's athlete
- * (assertActorCanAccessAthlete) and, for a void, the session's own role. This
+ * (assertActorCanAccessAthlete) -- or, for a follow-up or report tap on a round
+ * whose athlete was deleted, on the hurt partner (App Overwatch answer B on
+ * #2324) -- and, for a void, the session's own role. This
  * module records who acted and writes the audit row in the same transaction,
  * with FIELD NAMES ONLY in its details -- never a note, body area or date --
  * and shadow_mirror off.
@@ -316,8 +318,21 @@ async function guardedUpdate(input: {
   actorAccountId: string;
   actorRole: SparringIncidentWriterRole;
   onFile: (row: SparringIncidentRow) => string;
+  /**
+   * The member the write is for, whose standing the route checked: held live
+   * (a share lock, so a deletion waits) until the write commits, and named in
+   * the audit row. A deleted one makes the write a null (the route's 404).
+   */
+  member?: string;
 }): Promise<SparringIncidentRow | null> {
   return withTransaction(async (client) => {
+    if (input.member) {
+      const live = await client.query(
+        `select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2 and deleted_at is null for share`,
+        [input.organizationId, input.member],
+      );
+      if (!live.rowCount) return null;
+    }
     let matched;
     try {
       matched = await client.query(
@@ -334,7 +349,7 @@ async function guardedUpdate(input: {
     if (!matched.rowCount) {
       throw new ConflictError(row.voided_at ? 'This incident is marked entered in error and takes nothing more.' : input.onFile(row));
     }
-    await audit(client, { ...input, athleteId: row.athlete_id, eventType: 'update' });
+    await audit(client, { ...input, athleteId: input.member ?? row.athlete_id, eventType: 'update' });
     return row;
   });
 }
@@ -342,6 +357,8 @@ async function guardedUpdate(input: {
 export interface IncidentFollowUpInput {
   organizationId: string;
   incidentId: string;
+  /** See guardedUpdate. */
+  member?: string;
   /** Each set once. The first day lost and a later return may come in one write. */
   timeLossFrom?: string;
   fullyAvailableOn?: string;
@@ -400,6 +417,8 @@ export async function recordIncidentFollowUp(input: IncidentFollowUpInput): Prom
 export async function recordUsabReport(input: {
   organizationId: string;
   incidentId: string;
+  /** See guardedUpdate. */
+  member?: string;
   filedOn: string | null;
   actorAccountId: string;
   actorRole: SparringIncidentWriterRole;
@@ -435,9 +454,10 @@ export async function voidSparringIncident(input: {
   });
 }
 
-// The readers never return a deleted member's incidents (deletion scope B).
-// The writes' own re-read (selectOne) does not filter: a write that matched
-// always gets its row and its audit.
+// The readers never return a deleted member's id (deletion scope B): the
+// list and getSparringIncidentForPartnerWrite null it, getSparringIncidentById
+// skips a deleted athlete's incidents. The writes' own re-read (selectOne)
+// does not filter: a write that matched always gets its row and its audit.
 
 /**
  * A list row: which side of the segment the member being viewed was on. On a
@@ -471,6 +491,30 @@ export async function listSparringIncidents(organizationId: string, athleteId: s
 export async function getSparringIncidentById(organizationId: string, incidentId: string): Promise<SparringIncidentRow | null> {
   return queryOne<SparringIncidentRow>(
     `${SELECT_SQL} where i.organization_id = $1 and i.incident_id = $2::uuid and ${athleteNotDeletedSql('e')}`,
+    [organizationId, incidentId],
+  );
+}
+
+export type SparringIncidentForWrite = Omit<SparringIncidentRow, 'athlete_id'> & {
+  /** Null when the segment's athlete is deleted (deletion scope B). */
+  athlete_id: string | null;
+  athlete_deleted: boolean;
+};
+
+/**
+ * For the follow-up and the report tap (App Overwatch answer B on #2324): the
+ * row even when the segment's athlete is deleted, saying so, with that id
+ * nulled. The route then needs standing on the partner, who must be the hurt
+ * side.
+ */
+export async function getSparringIncidentForPartnerWrite(
+  organizationId: string,
+  incidentId: string,
+): Promise<SparringIncidentForWrite | null> {
+  return queryOne<SparringIncidentForWrite>(
+    `${selectSql(`case when ${deletedMember('e.athlete_id')} then null else e.athlete_id end`,
+      `\n         ${deletedMember('e.athlete_id')} as athlete_deleted,`)}
+      where i.organization_id = $1 and i.incident_id = $2::uuid`,
     [organizationId, incidentId],
   );
 }
