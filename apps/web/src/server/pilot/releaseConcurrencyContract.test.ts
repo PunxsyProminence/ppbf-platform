@@ -169,6 +169,8 @@ const OUTSIDE_THE_LOCK = [
   // A fourteenth (W5-B6): the audit test record report, with a group of its own;
   // it gains its apply in B6-3.
   'cleanup-audit-test-records.yml',
+  // CL-D16: the test login cleanup, with a group of its own.
+  'cleanup-test-logins.yml',
   // A fifteenth (lane R8, R8-1b): the platform shelf's rights apply, with a group of its own.
   'apply-library-rights.yml',
   // A sixteenth (lane EMB-1): the chunk embedding backfill, with a group of its own.
