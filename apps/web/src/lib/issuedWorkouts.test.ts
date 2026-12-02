@@ -97,6 +97,7 @@ describe('readDatedIssuedWorkouts', () => {
   });
 
   const UNREADABLE: Array<[string, unknown]> = [
+    ['a free_text_step that is not a boolean', [{ ...DATED, steps: [{ ...step(1, 'a'), free_text_step: 'yes' }] }]],
     ['no date', [{ ...DATED, issued_at: undefined }]],
     ['a null date', [{ ...DATED, issued_at: null }]],
     ['a date that is not a date', [{ ...DATED, issued_at: 'last Tuesday-ish' }]],
