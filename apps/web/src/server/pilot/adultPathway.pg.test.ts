@@ -1,8 +1,8 @@
-// adultPathway.ts against real rows (map item 17, B1b): the production
-// functions run their own SQL, inside real transactions, against the full
-// schema in deploy order (scripts/lib/full-schema.mjs), so the access
-// chokepoint, the membership gate, the dob read, the row locks and the
-// append-only stamps are all the real thing. './db' routes into one embedded
+// adultPathway.ts against real rows (map item 17, B1b; Backbone P3 and P10):
+// the production functions run their own SQL, inside real transactions,
+// against the full schema in deploy order (scripts/lib/full-schema.mjs), so
+// the access chokepoint, the membership gate, the stage catalog lookup, the
+// dob read, the row locks and the append-only stamps are all the real thing. './db' routes into one embedded
 // Postgres client; withTransaction runs a real BEGIN/COMMIT/ROLLBACK on it.
 //
 // Spins up the same disposable, local-only embedded Postgres the other
@@ -51,10 +51,9 @@ import type { ActorIdentity } from './access';
 import {
   confirmPathwayCheckpoint,
   getAthletePathway,
+  listPathwayStages,
   pathwayAccessibleAthleteIds,
-  grantMinorAllowance,
   placeAthleteOnStage,
-  withdrawMinorAllowance,
   withdrawPathwayCheckpoint,
 } from './adultPathway';
 import type { PilotRole } from './contracts';
@@ -84,6 +83,14 @@ const PARENT_ACCOUNT_ID = 'acct-path-parent';
 const ADULT_ID = 'ath-path-adult';
 const MINOR_ID = 'ath-path-minor';
 const LAPSED_ATHLETE_ID = 'ath-path-lapsed-coach';
+
+const SPINE: ReadonlyArray<readonly [string, string]> = [
+  ['Y1', 'youth'], ['Y2', 'youth'], ['Y3', 'youth'], ['Y4', 'youth'], ['Y5', 'youth'],
+  ['T1', 'trunk'], ['T2', 'trunk'],
+  ['AM1', 'amateur'], ['AM2', 'amateur'], ['AM3', 'amateur'],
+  ['PR1', 'pro'], ['PR2', 'pro'], ['PR3', 'pro'], ['PR4', 'pro'], ['PR5', 'pro'],
+  ['RC1', 'recreational'], ['FT1', 'recreational'], ['EX1', 'exit'],
+];
 
 function actorFor(accountId: string, role: PilotRole, organizationId: string = ORG_ID, athleteId: string | null = null): ActorIdentity {
   return { accountId, role, organizationId, athleteId };
@@ -182,6 +189,15 @@ async function freshDatabase(name: string): Promise<Client> {
       [ORG_ID, athleteId, dob, coachId],
     );
   }
+  // This gym's stage catalog: the 18 spine keys in spine order. The other gym
+  // has none loaded.
+  for (const [ordinal, [stageKey, segment]] of SPINE.entries()) {
+    await client.query(
+      `insert into pilot.pathway_stages (organization_id, stage_key, segment, ordinal, name, contact_default, ppbf_name)
+       values ($1, $2, $3, $4, $5, 'none', $6)`,
+      [ORG_ID, stageKey, segment, ordinal + 1, `Stage ${stageKey}`, `NAME-${stageKey}`],
+    );
+  }
   activeClient = client;
   return client;
 }
@@ -240,12 +256,13 @@ afterAll(async () => {
 });
 
 describe('adultPathway.ts against real rows', () => {
-  test('placing again replaces: the old row is stamped and chained, history kept', async () => {
+  test('placing again replaces: the old row is stamped and chained, history kept; the lane is part of the placement', async () => {
     const client = await freshDatabase('path_replace');
-    const first = await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'foundation' });
-    const second = await placeAthleteOnStage({ actor: ADMIN, athleteId: ADULT_ID, stageKey: 'intermediate', note: 'Ready.' });
-    await expect(placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'intermediate' }))
+    const first = await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T1' });
+    const second = await placeAthleteOnStage({ actor: ADMIN, athleteId: ADULT_ID, stageKey: 'T2', note: 'Ready.' });
+    await expect(placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T2' }))
       .rejects.toMatchObject({ code: 'PATHWAY_ALREADY_PLACED' });
+    const third = await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T2', lane: 'non_contact' });
 
     const old = await client.query(
       `select end_reason, ended_by_account_id, ended_by_role, superseded_by_placement_id::text as next
@@ -255,82 +272,133 @@ describe('adultPathway.ts against real rows', () => {
     expect(old.rows[0]).toEqual({
       end_reason: 'replaced', ended_by_account_id: ADMIN_ID, ended_by_role: 'organization_admin', next: second.placement_id,
     });
+    const lanes = await client.query(
+      'select placement_id::text as id, stage_key, lane from pilot.athlete_pathway_stages order by set_at',
+    );
+    expect(lanes.rows).toEqual([
+      { id: first.placement_id, stage_key: 'T1', lane: 'standard' },
+      { id: second.placement_id, stage_key: 'T2', lane: 'standard' },
+      { id: third.placement_id, stage_key: 'T2', lane: 'non_contact' },
+    ]);
 
     const pathway = await getAthletePathway(COACH, ADULT_ID);
-    expect(pathway.current?.stage_key).toBe('intermediate');
-    expect(pathway.current?.set_by_role).toBe('organization_admin');
-    expect(pathway.history).toHaveLength(2);
-    expect(pathway.eligibility).toEqual({ eligible: true, basis: 'adult' });
+    expect(pathway.current).toMatchObject({ stage_key: 'T2', lane: 'non_contact', set_by_role: 'coach' });
+    expect(pathway.history).toHaveLength(3);
+    expect(pathway.ageBasis).toBe('adult');
+    expect(pathway).not.toHaveProperty('allowance');
   });
 
-  test('a minor needs a live allowance; switching it off ends the placement, stamped with who', async () => {
-    const client = await freshDatabase('path_minor');
-    await expect(placeAthleteOnStage({ actor: COACH, athleteId: MINOR_ID, stageKey: 'foundation' }))
-      .rejects.toMatchObject({ code: 'PATHWAY_ALLOWANCE_REQUIRED' });
-    await expect(grantMinorAllowance({ actor: COACH, athleteId: MINOR_ID, reason: '  ' }))
-      .rejects.toMatchObject({ code: 'PATHWAY_INVALID' });
+  test("only an active stage of this gym's catalog is accepted; nothing is written otherwise", async () => {
+    const client = await freshDatabase('path_catalog');
+    await client.query(`update pilot.pathway_stages set active_flag = false where organization_id = $1 and stage_key = 'PR5'`, [ORG_ID]);
+    for (const stageKey of ['PR5', 'ZZ9']) {
+      await expect(placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey }))
+        .rejects.toMatchObject({ code: 'PATHWAY_INVALID' });
+    }
+    expect((await client.query('select count(*)::int as n from pilot.athlete_pathway_stages')).rows[0]).toEqual({ n: 0 });
 
-    await grantMinorAllowance({ actor: COACH, athleteId: MINOR_ID, reason: 'Adult open class; guardian agreed.' });
-    await expect(grantMinorAllowance({ actor: COACH, athleteId: MINOR_ID, reason: 'again' }))
-      .rejects.toMatchObject({ code: 'PATHWAY_ALLOWANCE_EXISTS' });
-    const placed = await placeAthleteOnStage({ actor: COACH, athleteId: MINOR_ID, stageKey: 'foundation' });
-    await confirmPathwayCheckpoint({ actor: COACH, athleteId: MINOR_ID, stageKey: 'foundation', goalKey: 'footwork' });
+    const stages = await listPathwayStages(COACH);
+    expect(stages.map((s) => s.stage_key)).toEqual(SPINE.filter(([key]) => key !== 'PR5').map(([key]) => key));
+    expect(stages[0]).toEqual({ stage_key: 'Y1', segment: 'youth', ordinal: 1, name: 'Stage Y1', ppbf_name: 'NAME-Y1' });
+    // The other gym has no catalog loaded: an empty list, not someone else's.
+    expect(await listPathwayStages(OTHER_ADMIN)).toEqual([]);
+  });
 
-    const result = await withdrawMinorAllowance({ actor: ADMIN, athleteId: MINOR_ID });
-    expect(result.endedPlacementId).toBe(placed.placement_id);
-    const ended = await client.query(
-      `select end_reason, ended_by_account_id, superseded_by_placement_id
-         from pilot.athlete_pathway_stages where placement_id = $1`,
-      [placed.placement_id],
+  test('D3: an under-18 or an unknown dob needs a reason outside Y1-Y5, FT1 and RC1; an adult never does', async () => {
+    const client = await freshDatabase('path_reason');
+    for (const stageKey of ['T1', 'AM3', 'PR1', 'EX1']) {
+      await expect(placeAthleteOnStage({ actor: COACH, athleteId: MINOR_ID, stageKey, note: '  ' }))
+        .rejects.toMatchObject({ code: 'PATHWAY_REASON_REQUIRED' });
+    }
+    expect((await client.query('select count(*)::int as n from pilot.athlete_pathway_stages')).rows[0]).toEqual({ n: 0 });
+
+    for (const stageKey of ['Y1', 'Y2', 'Y3', 'Y4', 'Y5', 'FT1', 'RC1']) {
+      await placeAthleteOnStage({ actor: COACH, athleteId: MINOR_ID, stageKey });
+    }
+    const withReason = await placeAthleteOnStage({
+      actor: COACH, athleteId: MINOR_ID, stageKey: 'T2', note: ' Spars with adults; guardian agreed. ',
+    });
+    expect(withReason.coach_note).toBe('Spars with adults; guardian agreed.');
+    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'PR5' });
+    // pilot.athletes.dob is NOT NULL in this schema, so "no date of birth"
+    // cannot be staged here; adultPathway.test.ts proves it counts as under 18.
+  });
+
+  test('a dob corrected to a minor: the placement stays, the read says so, ticks still work; the next move asks for a reason', async () => {
+    const client = await freshDatabase('path_dob_fix');
+    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T1' });
+    await client.query(`update pilot.athletes set dob = '2012-06-01' where athlete_id = $1`, [ADULT_ID]);
+
+    const pathway = await getAthletePathway(COACH, ADULT_ID);
+    expect(pathway.current?.stage_key).toBe('T1');
+    expect(pathway.ageBasis).toBe('under_18');
+    await confirmPathwayCheckpoint({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T1', goalKey: 'footwork' });
+    await expect(placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T2' }))
+      .rejects.toMatchObject({ code: 'PATHWAY_REASON_REQUIRED', status: 400 });
+    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T2', note: 'Already competing.' });
+  });
+
+  test('a placement written by the old code reads under its spine stage (D2) and is replaced like any other', async () => {
+    const client = await freshDatabase('path_legacy');
+    await client.query(
+      `insert into pilot.athlete_pathway_stages
+         (organization_id, placement_id, athlete_id, stage_key, coach_note, set_by_account_id, set_by_role, set_at)
+       values ($1, gen_random_uuid(), $2, 'advanced', '', $3, 'coach', now())`,
+      [ORG_ID, ADULT_ID, COACH_ID],
     );
-    expect(ended.rows[0]).toEqual({ end_reason: 'allowance_withdrawn', ended_by_account_id: ADMIN_ID, superseded_by_placement_id: null });
+    const pathway = await getAthletePathway(COACH, ADULT_ID);
+    expect(pathway.current).toMatchObject({ stage_key: 'AM1', lane: 'standard' });
+    expect(pathway.history.map((p) => p.stage_key)).toEqual(['AM1']);
 
-    const pathway = await getAthletePathway(COACH, MINOR_ID);
-    expect(pathway.current).toBeNull();
-    expect(pathway.allowance).toBeNull();
-    expect(pathway.eligibility).toEqual({ eligible: false, basis: 'minor' });
-    // History stays: the ended placement and the tick are still there.
-    expect(pathway.history).toHaveLength(1);
-    expect(pathway.checkpoints.map((c) => c.goal_key)).toEqual(['footwork']);
-
-    await expect(placeAthleteOnStage({ actor: COACH, athleteId: MINOR_ID, stageKey: 'foundation' }))
-      .rejects.toMatchObject({ code: 'PATHWAY_ALLOWANCE_REQUIRED' });
-    await expect(confirmPathwayCheckpoint({ actor: COACH, athleteId: MINOR_ID, stageKey: 'foundation', goalKey: 'aerobic_base' }))
-      .rejects.toMatchObject({ code: 'PATHWAY_ALLOWANCE_REQUIRED' });
+    await expect(placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'AM1' }))
+      .rejects.toMatchObject({ code: 'PATHWAY_ALREADY_PLACED' });
+    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'elite' });
+    const rows = await client.query('select stage_key, end_reason from pilot.athlete_pathway_stages order by set_at');
+    expect(rows.rows).toEqual([{ stage_key: 'advanced', end_reason: 'replaced' }, { stage_key: 'AM2', end_reason: null }]);
   });
 
-  test("withdrawing an adult's allowance leaves their placement alone", async () => {
-    await freshDatabase('path_adult_allowance');
-    await grantMinorAllowance({ actor: COACH, athleteId: ADULT_ID, reason: 'Entered by mistake.' });
-    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'advanced' });
-    const result = await withdrawMinorAllowance({ actor: COACH, athleteId: ADULT_ID });
-    expect(result.endedPlacementId).toBeNull();
-    expect((await getAthletePathway(COACH, ADULT_ID)).current?.stage_key).toBe('advanced');
-  });
-
-  test('a goal is confirmed once, undone by a stamp, and may be confirmed again', async () => {
+  test('a goal ticked under a spine stage is stored under its goal set; confirmed once, undone by a stamp, confirmed again', async () => {
     const client = await freshDatabase('path_checkpoints');
-    await confirmPathwayCheckpoint({ actor: COACH, athleteId: ADULT_ID, stageKey: 'foundation', goalKey: 'footwork' });
-    await expect(confirmPathwayCheckpoint({ actor: COACH, athleteId: ADULT_ID, stageKey: 'foundation', goalKey: 'footwork' }))
+    const tick = await confirmPathwayCheckpoint({ actor: COACH, athleteId: MINOR_ID, stageKey: 'T1', goalKey: 'footwork' });
+    expect(tick.stage_key).toBe('foundation');
+    await expect(confirmPathwayCheckpoint({ actor: COACH, athleteId: MINOR_ID, stageKey: 'foundation', goalKey: 'footwork' }))
       .rejects.toMatchObject({ code: 'PATHWAY_ALREADY_CONFIRMED' });
-    await withdrawPathwayCheckpoint({ actor: ADMIN, athleteId: ADULT_ID, goalKey: 'footwork' });
-    await expect(withdrawPathwayCheckpoint({ actor: ADMIN, athleteId: ADULT_ID, goalKey: 'footwork' }))
+    await withdrawPathwayCheckpoint({ actor: ADMIN, athleteId: MINOR_ID, goalKey: 'footwork' });
+    await expect(withdrawPathwayCheckpoint({ actor: ADMIN, athleteId: MINOR_ID, goalKey: 'footwork' }))
       .rejects.toMatchObject({ code: 'PATHWAY_NOT_CONFIRMED' });
-    await confirmPathwayCheckpoint({ actor: COACH, athleteId: ADULT_ID, stageKey: 'foundation', goalKey: 'footwork' });
+    await confirmPathwayCheckpoint({ actor: COACH, athleteId: MINOR_ID, stageKey: 'T1', goalKey: 'footwork' });
+    await confirmPathwayCheckpoint({ actor: COACH, athleteId: MINOR_ID, stageKey: 'AM2', goalKey: 'elite_competition' });
     const rows = await client.query(
-      `select count(*)::int as n, count(withdrawn_at)::int as w from pilot.athlete_pathway_checkpoints`,
+      `select stage_key, count(*)::int as n, count(withdrawn_at)::int as w
+         from pilot.athlete_pathway_checkpoints group by stage_key order by stage_key`,
     );
-    expect(rows.rows[0]).toEqual({ n: 2, w: 1 });
+    expect(rows.rows).toEqual([{ stage_key: 'elite', n: 1, w: 0 }, { stage_key: 'foundation', n: 2, w: 1 }]);
+  });
+
+  test('the allowance table is left as history: nothing reads, writes or ends anything through it', async () => {
+    const client = await freshDatabase('path_allowance_history');
+    await client.query(
+      `insert into pilot.athlete_pathway_minor_allowances
+         (organization_id, allowance_id, athlete_id, reason, granted_by_account_id, granted_by_role, granted_at)
+       values ($1, gen_random_uuid(), $2, 'Granted before D3.', $3, 'coach', now())`,
+      [ORG_ID, MINOR_ID, COACH_ID],
+    );
+    const snapshot = 'select * from pilot.athlete_pathway_minor_allowances order by allowance_id';
+    const before = (await client.query(snapshot)).rows;
+    await placeAthleteOnStage({ actor: COACH, athleteId: MINOR_ID, stageKey: 'Y4' });
+    await confirmPathwayCheckpoint({ actor: COACH, athleteId: MINOR_ID, stageKey: 'T1', goalKey: 'footwork' });
+    const pathway = await getAthletePathway(COACH, MINOR_ID);
+    expect(pathway.current?.stage_key).toBe('Y4');
+    expect(JSON.stringify(pathway)).not.toContain('Granted before D3.');
+    expect((await client.query(snapshot)).rows).toEqual(before);
   });
 
   test('only staff who reach the athlete, with an ACTIVE membership, may read or write', async () => {
     const client = await freshDatabase('path_access');
-    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'foundation' });
-    await confirmPathwayCheckpoint({ actor: COACH, athleteId: ADULT_ID, stageKey: 'foundation', goalKey: 'footwork' });
-    await grantMinorAllowance({ actor: COACH, athleteId: ADULT_ID, reason: 'Fixture.' });
+    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T1' });
+    await confirmPathwayCheckpoint({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T1', goalKey: 'footwork' });
     const counts = `select (select count(*) from pilot.athlete_pathway_stages)::int as s,
-              (select count(*) from pilot.athlete_pathway_checkpoints where withdrawn_at is null)::int as c,
-              (select count(*) from pilot.athlete_pathway_minor_allowances where withdrawn_at is null)::int as a`;
+              (select count(*) from pilot.athlete_pathway_checkpoints where withdrawn_at is null)::int as c`;
     const before = await client.query(counts);
 
     // Issue #1480 (Jason, 2026-10-12): a coach's reach is the whole gym. The
@@ -344,13 +412,15 @@ describe('adultPathway.ts against real rows', () => {
     const denied = { code: 'PATHWAY_NOT_PERMITTED' };
     for (const [actor, athleteId] of refusals) {
       await expect(getAthletePathway(actor, athleteId)).rejects.toMatchObject(denied);
-      await expect(placeAthleteOnStage({ actor, athleteId, stageKey: 'intermediate' })).rejects.toMatchObject(denied);
-      await expect(confirmPathwayCheckpoint({ actor, athleteId, stageKey: 'foundation', goalKey: 'aerobic_base' }))
+      await expect(placeAthleteOnStage({ actor, athleteId, stageKey: 'T2' })).rejects.toMatchObject(denied);
+      await expect(confirmPathwayCheckpoint({ actor, athleteId, stageKey: 'T1', goalKey: 'aerobic_base' }))
         .rejects.toMatchObject(denied);
       await expect(withdrawPathwayCheckpoint({ actor, athleteId, goalKey: 'footwork' })).rejects.toMatchObject(denied);
-      await expect(grantMinorAllowance({ actor, athleteId: MINOR_ID, reason: 'x' })).rejects.toMatchObject(denied);
-      await expect(withdrawMinorAllowance({ actor, athleteId })).rejects.toMatchObject(denied);
       expect(await pathwayAccessibleAthleteIds(actor, [ADULT_ID, MINOR_ID, LAPSED_ATHLETE_ID])).toEqual(new Set());
+    }
+    // The stage list needs an active staff membership in the session's own gym.
+    for (const actor of [ATHLETE, GUARDIAN, UNASSIGNED_COACH_ELSEWHERE, LAPSED_COACH]) {
+      await expect(listPathwayStages(actor)).rejects.toMatchObject(denied);
     }
 
     expect((await client.query(counts)).rows[0]).toEqual(before.rows[0]);
@@ -363,55 +433,23 @@ describe('adultPathway.ts against real rows', () => {
   // Issue #1480 (Jason, 2026-10-12): a coach's reach is the whole gym.
   test('a coach of this gym who is not the athlete\'s coach may read and write their pathway', async () => {
     const client = await freshDatabase('path_gym_coach');
-    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'foundation' });
+    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T1' });
 
-    expect((await getAthletePathway(UNASSIGNED_COACH, ADULT_ID)).current?.stage_key).toBe('foundation');
+    expect((await getAthletePathway(UNASSIGNED_COACH, ADULT_ID)).current?.stage_key).toBe('T1');
     expect(await pathwayAccessibleAthleteIds(UNASSIGNED_COACH, [ADULT_ID, MINOR_ID, LAPSED_ATHLETE_ID]))
       .toEqual(new Set([ADULT_ID, MINOR_ID, LAPSED_ATHLETE_ID]));
 
-    await confirmPathwayCheckpoint({ actor: UNASSIGNED_COACH, athleteId: ADULT_ID, stageKey: 'foundation', goalKey: 'footwork' });
-    await grantMinorAllowance({ actor: UNASSIGNED_COACH, athleteId: MINOR_ID, reason: 'Gym coach.' });
+    await confirmPathwayCheckpoint({ actor: UNASSIGNED_COACH, athleteId: ADULT_ID, stageKey: 'T1', goalKey: 'footwork' });
+    await placeAthleteOnStage({ actor: UNASSIGNED_COACH, athleteId: MINOR_ID, stageKey: 'Y3' });
     const checkpoints = await client.query(
       'select athlete_id, goal_key, confirmed_by_account_id from pilot.athlete_pathway_checkpoints where withdrawn_at is null',
     );
     expect(checkpoints.rows).toEqual([{ athlete_id: ADULT_ID, goal_key: 'footwork', confirmed_by_account_id: UNASSIGNED_COACH_ID }]);
-    const allowances = await client.query(
-      'select athlete_id, granted_by_account_id from pilot.athlete_pathway_minor_allowances where withdrawn_at is null',
+    const placed = await client.query(
+      'select stage_key, set_by_account_id from pilot.athlete_pathway_stages where athlete_id = $1',
+      [MINOR_ID],
     );
-    expect(allowances.rows).toEqual([{ athlete_id: MINOR_ID, granted_by_account_id: UNASSIGNED_COACH_ID }]);
-  });
-
-  test('a second allowance withdrawal leaves the first ended placement untouched', async () => {
-    const client = await freshDatabase('path_two_cycles');
-    await grantMinorAllowance({ actor: COACH, athleteId: MINOR_ID, reason: 'Cycle one.' });
-    const first = await placeAthleteOnStage({ actor: COACH, athleteId: MINOR_ID, stageKey: 'foundation' });
-    await withdrawMinorAllowance({ actor: COACH, athleteId: MINOR_ID });
-    const stamp = `select superseded_at::text as at, ended_by_account_id
-                     from pilot.athlete_pathway_stages where placement_id = $1`;
-    const firstStamp = (await client.query(stamp, [first.placement_id])).rows[0];
-
-    await grantMinorAllowance({ actor: COACH, athleteId: MINOR_ID, reason: 'Cycle two.' });
-    const second = await placeAthleteOnStage({ actor: COACH, athleteId: MINOR_ID, stageKey: 'intermediate' });
-    const result = await withdrawMinorAllowance({ actor: ADMIN, athleteId: MINOR_ID });
-
-    expect(result.endedPlacementId).toBe(second.placement_id);
-    expect((await client.query(stamp, [first.placement_id])).rows[0]).toEqual(firstStamp);
-    expect((await client.query(stamp, [second.placement_id])).rows[0].ended_by_account_id).toBe(ADMIN_ID);
-  });
-
-  test('a dob corrected to a minor: placement kept, flagged and frozen (Jason, "A) Flag and freeze")', async () => {
-    const client = await freshDatabase('path_dob_fix');
-    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'foundation' });
-    await client.query(`update pilot.athletes set dob = '2012-06-01' where athlete_id = $1`, [ADULT_ID]);
-
-    const pathway = await getAthletePathway(COACH, ADULT_ID);
-    expect(pathway.current?.stage_key).toBe('foundation');
-    expect(pathway.eligibility).toEqual({ eligible: false, basis: 'minor' });
-    const conflict = { code: 'PATHWAY_ALLOWANCE_REQUIRED', status: 409 };
-    await expect(placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'intermediate' }))
-      .rejects.toMatchObject(conflict);
-    await expect(confirmPathwayCheckpoint({ actor: COACH, athleteId: ADULT_ID, stageKey: 'foundation', goalKey: 'footwork' }))
-      .rejects.toMatchObject(conflict);
+    expect(placed.rows).toEqual([{ stage_key: 'Y3', set_by_account_id: UNASSIGNED_COACH_ID }]);
   });
 
   test('a write waits for the athlete row lock another transaction holds', async () => {
@@ -426,7 +464,7 @@ describe('adultPathway.ts against real rows', () => {
       await other.query('select 1 from pilot.athletes where athlete_id = $1 for no key update', [ADULT_ID]);
 
       let settled = false;
-      const pending = placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'foundation' })
+      const pending = placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T1' })
         .finally(() => {
           settled = true;
         });
@@ -435,7 +473,7 @@ describe('adultPathway.ts against real rows', () => {
 
       await other.query('commit');
       const placed = await pending;
-      expect(placed.stage_key).toBe('foundation');
+      expect(placed.stage_key).toBe('T1');
     } finally {
       await other.end().catch(() => {});
     }

@@ -3,27 +3,44 @@
 import { useCallback, useRef, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
-import { ADULT_PATHWAY_STAGES } from '@/src/shared/adultPathwayStages';
+import {
+  type AdultPathwayStage,
+  type PathwayAgeBasis,
+  ADULT_PATHWAY_STAGES,
+  PLACEMENT_LANES,
+  PLACEMENT_LANE_LABELS,
+  SPINE_STAGE_FOR_GOAL_SET,
+  isPlacementLane,
+  placementReasonNeeded,
+} from '@/src/shared/adultPathwayStages';
 
-// One athlete's place on the adult pathway (map item 17, B2b), rendered closed
-// inside each roster row of /coach/adult-pathway; it reads nothing until a
-// coach opens it.
+// One athlete's place on the pathway (map item 17, B2b; Backbone P3 and P10),
+// rendered closed inside each roster row of /coach/adult-pathway; it reads
+// nothing until a coach opens it.
 //
-// COACH-SET, NEVER APP-MADE (OD-2026-10-04-002). The stage is what a coach
-// picks; ticking every goal of a stage moves nobody. Minors and athletes with
-// no date of birth need the allowance, with a reason (OD-2026-10-04-010);
-// switching it off ends their stage (OD-2026-10-04-018); a placed athlete who
-// stops being eligible is flagged and frozen (Jason 2026-10-04, "A) Flag and
-// freeze"). Every rule is enforced by the server -- this panel sends what the
-// coach chose and shows what the server answers, including its refusals.
+// COACH-SET, NEVER APP-MADE (OD-2026-10-04-002). The stage and lane are what
+// a coach picks from this gym's stage list; ticking every goal of a stage
+// moves nobody. The four adult goal sets show under T1, T2, AM1 and AM2 (D2);
+// other stages have no goal section (Overwatch's answer Q4 on PR #2308).
+// Placing an under-18 (or no date of birth) outside Y1-Y5, FT1 and RC1 asks
+// for a short reason, then saves (D3). Every rule is enforced by the server
+// -- this panel sends what the coach chose and shows what the server
+// answers, including its refusals.
 //
-// Wording approved by Jason 2026-10-04 ("Approve (Recommended)"); the helper
-// labels and the switch-on-first line, the same day ("Approve + add a line",
-// then the drafted line "Approve (Recommended)").
+// Goal wording approved by Jason 2026-10-04 ("Approve (Recommended)").
+
+export interface PathwayStageOption {
+  stage_key: string;
+  segment: string;
+  ordinal: number;
+  name: string;
+  ppbf_name: string | null;
+}
 
 interface Placement {
   placement_id: string;
   stage_key: string;
+  lane: string;
   set_by_name: string | null;
   set_at: string;
 }
@@ -33,14 +50,9 @@ interface Checkpoint {
   confirmed_by_name: string | null;
   confirmed_at: string;
 }
-interface Allowance {
-  reason: string;
-  granted_by_name: string | null;
-  granted_at: string;
-}
 interface PathwayReading {
-  eligibility: { eligible: boolean; basis: string };
-  allowance: Allowance | null;
+  age_basis: PathwayAgeBasis;
+  stages: PathwayStageOption[];
   current: Placement | null;
   checkpoints: Checkpoint[];
 }
@@ -51,22 +63,39 @@ type Reading =
   | { state: 'unavailable' }
   | { state: 'loaded'; data: PathwayReading };
 
-export const NOT_ELIGIBLE_FLAG =
-  'Placed, but not eligible: this athlete is under 18 (or has no date of birth on file) and the adult-pathway '
-  + 'allowance is off. Nothing new can be set or ticked until a coach switches it on.';
-export const SWITCH_ON_FIRST =
-  'This athlete is under 18 (or has no date of birth on file). Switch the allowance on, with a reason, before '
-  + 'setting a stage or ticking goals.';
-export const SWITCH_OFF_WARNING =
-  "Switching off ends this athlete's current stage. Their history and ticked goals are kept.";
+/** "PPBF name — English name" (stage names ruling); the English name alone when a stage has no PPBF name. */
+export function pathwayStageLabel(stage: Pick<PathwayStageOption, 'name' | 'ppbf_name'>): string {
+  return stage.ppbf_name ? `${stage.ppbf_name} — ${stage.name}` : stage.name;
+}
+
+/** The catalog's own segment word, capitalised. */
+export function pathwaySegmentLabel(segment: string): string {
+  return segment.charAt(0).toUpperCase() + segment.slice(1);
+}
+
+/** Stages in their given (spine) order, grouped by segment as they come. */
+export function groupStagesBySegment(
+  stages: readonly PathwayStageOption[],
+): { segment: string; stages: PathwayStageOption[] }[] {
+  const groups: { segment: string; stages: PathwayStageOption[] }[] = [];
+  for (const stage of stages) {
+    const last = groups[groups.length - 1];
+    if (last && last.segment === stage.segment) last.stages.push(stage);
+    else groups.push({ segment: stage.segment, stages: [stage] });
+  }
+  return groups;
+}
+
+export const NO_STAGES_LINE = "This gym's stage list is not loaded yet, so no stage can be set.";
+export const REASON_LABEL = 'Reason (needed for under 18 on this stage)';
 
 const ENDPOINT = '/api/pilot/coach/adult-pathway';
 
 export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
   const [reading, setReading] = useState<Reading>({ state: 'closed' });
   const [stage, setStage] = useState('');
+  const [lane, setLane] = useState('standard');
   const [reason, setReason] = useState('');
-  const [confirmingOff, setConfirmingOff] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -90,6 +119,7 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
       if (mine !== ticket.current) return;
       setReading({ state: 'loaded', data });
       setStage(data.current?.stage_key ?? '');
+      setLane(data.current?.lane ?? 'standard');
     } catch {
       // Quiet or not: never leave controls on screen that no longer match
       // the server (after a save, a stale "Tick" would invite a repeat).
@@ -112,11 +142,10 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
           const payload = (await res.json().catch(() => null)) as { error?: string } | null;
           setError(payload?.error ?? 'That was not saved. Try again.');
         } else {
-          setConfirmingOff(false);
           setReason('');
         }
         // Re-read either way: a refusal often means someone else changed
-        // this athlete (e.g. switched the allowance off) since the last read.
+        // this athlete since the last read.
         await read(true);
       } catch {
         setError('That was not saved. Try again.');
@@ -142,7 +171,6 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
             ticket.current += 1;
             setReading({ state: 'closed' });
             setError('');
-            setConfirmingOff(false);
             setReason('');
           } else {
             void read();
@@ -154,7 +182,7 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
 
       {open ? (
         <div id={panelId} className="mat-paper mt-[var(--s3)] rounded-[var(--r-md)] p-[var(--s3)]">
-          <p className="t-eyebrow">Adult pathway — {athleteName}</p>
+          <p className="t-eyebrow">Pathway — {athleteName}</p>
 
           {reading.state === 'loading' ? <p className="t-body mt-[var(--s2)]" role="status">Reading…</p> : null}
 
@@ -173,10 +201,10 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
               panelId={panelId}
               stage={stage}
               setStage={setStage}
+              lane={lane}
+              setLane={setLane}
               reason={reason}
               setReason={setReason}
-              confirmingOff={confirmingOff}
-              setConfirmingOff={setConfirmingOff}
               busy={busy}
               send={send}
             />
@@ -196,94 +224,79 @@ function PathwayBody(props: {
   panelId: string;
   stage: string;
   setStage: (value: string) => void;
+  lane: string;
+  setLane: (value: string) => void;
   reason: string;
   setReason: (value: string) => void;
-  confirmingOff: boolean;
-  setConfirmingOff: (value: boolean) => void;
   busy: boolean;
   send: (body: Record<string, unknown>) => Promise<void>;
 }) {
   const { data, panelId, busy, send } = props;
-  const frozen = !data.eligibility.eligible;
-  const needsAllowance = data.eligibility.basis !== 'adult';
   const ticks = new Map(data.checkpoints.map((c) => [c.goal_key, c]));
+  const byKey = new Map(data.stages.map((s) => [s.stage_key, s]));
+  const current = data.current;
+  const currentStage = current ? byKey.get(current.stage_key) : undefined;
+  const reasonNeeded = props.stage !== '' && placementReasonNeeded(data.age_basis, props.stage);
+  const unchanged = current !== null && props.stage === current.stage_key && props.lane === current.lane;
+  // Each goal set is headed by the spine stage it sits under (D2), or by its
+  // own name while that stage is not in this gym's list.
+  const goalHeading = (s: AdultPathwayStage) => {
+    const spine = byKey.get(SPINE_STAGE_FOR_GOAL_SET[s.key]);
+    return spine ? pathwayStageLabel(spine) : s.name;
+  };
 
   return (
     <>
-      {frozen && data.current ? (
-        <div className="alert alert--warning mt-[var(--s2)]" role="alert" data-pathway-flag="not-eligible">
-          <span className="alert-icon" aria-hidden="true">▲</span>
-          <div className="alert-body">
-            <p className="alert-msg">{NOT_ELIGIBLE_FLAG}</p>
-          </div>
-        </div>
-      ) : null}
+      <p className="t-body mt-[var(--s2)]" data-pathway-current="">
+        {current
+          ? `Now: ${currentStage ? pathwayStageLabel(currentStage) : current.stage_key}, `
+            + `${isPlacementLane(current.lane) ? PLACEMENT_LANE_LABELS[current.lane] : current.lane} lane`
+          : 'Not placed on a stage yet.'}
+      </p>
 
-      {frozen && !data.current ? (
-        <p className="t-body mt-[var(--s2)]" data-pathway-flag="switch-on-first">{SWITCH_ON_FIRST}</p>
-      ) : null}
-
-      {needsAllowance ? (
-        <section className="mt-[var(--s3)]" aria-labelledby={`${panelId}-allowance`}>
-          <h3 id={`${panelId}-allowance`} className="t-label">
-            Allowed on the adult pathway (under 18 or no date of birth)
-          </h3>
-          {data.allowance ? (
+      {data.stages.length === 0 ? (
+        <p className="t-body mt-[var(--s3)]" data-pathway-flag="no-stages">{NO_STAGES_LINE}</p>
+      ) : (
+        <div className="field mt-[var(--s3)]">
+          <label className="t-label" htmlFor={`${panelId}-stage`}>Set stage</label>
+          <select id={`${panelId}-stage`} className="select" value={props.stage} disabled={busy}
+            onChange={(event) => props.setStage(event.target.value)}>
+            <option value="">—</option>
+            {current && !currentStage ? <option value={current.stage_key}>{current.stage_key}</option> : null}
+            {groupStagesBySegment(data.stages).map((group) => (
+              <optgroup key={group.segment} label={pathwaySegmentLabel(group.segment)}>
+                {group.stages.map((s) => <option key={s.stage_key} value={s.stage_key}>{pathwayStageLabel(s)}</option>)}
+              </optgroup>
+            ))}
+          </select>
+          <label className="t-label mt-[var(--s2)]" htmlFor={`${panelId}-lane`}>Lane</label>
+          <select id={`${panelId}-lane`} className="select" value={props.lane} disabled={busy}
+            onChange={(event) => props.setLane(event.target.value)}>
+            {PLACEMENT_LANES.map((l) => <option key={l} value={l}>{PLACEMENT_LANE_LABELS[l]}</option>)}
+          </select>
+          {reasonNeeded ? (
             <>
-              <p className="t-body mt-[var(--s1)]">{data.allowance.reason}</p>
-              <p className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
-                {data.allowance.granted_by_name ?? 'A coach'} on {formatGymDateNumeric(data.allowance.granted_at)}
-              </p>
-              {props.confirmingOff ? (
-                <div className="mt-[var(--s2)]">
-                  {/* Only when there is a stage to end: with none, the
-                      approved warning would state something untrue. */}
-                  {data.current ? <p className="t-body">{SWITCH_OFF_WARNING}</p> : null}
-                  <button type="button" className="btn mt-[var(--s2)]" disabled={busy}
-                    onClick={() => void send({ action: 'withdraw_allowance' })}>
-                    Switch off
-                  </button>
-                </div>
-              ) : (
-                <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={busy}
-                  onClick={() => props.setConfirmingOff(true)}>
-                  Switch off
-                </button>
-              )}
-            </>
-          ) : (
-            <div className="field mt-[var(--s2)]">
-              <label className="t-label" htmlFor={`${panelId}-reason`}>
-                Why is this athlete on the adult pathway? Required, kept on record.
-              </label>
+              <label className="t-label mt-[var(--s2)]" htmlFor={`${panelId}-reason`}>{REASON_LABEL}</label>
               <textarea id={`${panelId}-reason`} className="textarea" value={props.reason}
                 onChange={(event) => props.setReason(event.target.value)} />
-              <button type="button" className="btn mt-[var(--s2)]" disabled={busy || !props.reason.trim()}
-                onClick={() => void send({ action: 'grant_allowance', reason: props.reason })}>
-                Switch on
-              </button>
-            </div>
-          )}
-        </section>
-      ) : null}
-
-      <div className="field mt-[var(--s3)]">
-        <label className="t-label" htmlFor={`${panelId}-stage`}>Set stage</label>
-        <select id={`${panelId}-stage`} className="select" value={props.stage} disabled={frozen || busy}
-          onChange={(event) => props.setStage(event.target.value)}>
-          <option value="">—</option>
-          {ADULT_PATHWAY_STAGES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
-        </select>
-        <button type="button" className="btn mt-[var(--s2)]"
-          disabled={frozen || busy || !props.stage || props.stage === data.current?.stage_key}
-          onClick={() => void send({ action: 'place', stage_key: props.stage })}>
-          Set stage
-        </button>
-      </div>
+            </>
+          ) : null}
+          <button type="button" className="btn mt-[var(--s2)]"
+            disabled={busy || !props.stage || unchanged || (reasonNeeded && !props.reason.trim())}
+            onClick={() => void send({
+              action: 'place',
+              stage_key: props.stage,
+              lane: props.lane,
+              ...(reasonNeeded ? { note: props.reason } : {}),
+            })}>
+            Set stage
+          </button>
+        </div>
+      )}
 
       {ADULT_PATHWAY_STAGES.map((s) => (
-        <section key={s.key} className="mt-[var(--s3)]" aria-label={s.name}>
-          <h3 className="t-label">{s.name}</h3>
+        <section key={s.key} className="mt-[var(--s3)]" aria-label={goalHeading(s)}>
+          <h3 className="t-label">{goalHeading(s)}</h3>
           <ul className="mt-[var(--s1)] space-y-[var(--s1)]">
             {s.goals.map((g) => {
               const tick = ticks.get(g.key);
@@ -301,9 +314,9 @@ function PathwayBody(props: {
                       </button>
                     </>
                   ) : (
-                    <button type="button" className="btn btn--ghost" disabled={frozen || busy}
+                    <button type="button" className="btn btn--ghost" disabled={busy}
                       aria-label={`Tick: ${g.text}`}
-                      onClick={() => void send({ action: 'confirm', stage_key: s.key, goal_key: g.key })}>
+                      onClick={() => void send({ action: 'confirm', stage_key: SPINE_STAGE_FOR_GOAL_SET[s.key], goal_key: g.key })}>
                       Tick
                     </button>
                   )}

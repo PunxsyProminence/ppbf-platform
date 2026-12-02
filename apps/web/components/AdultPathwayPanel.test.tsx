@@ -3,40 +3,39 @@
  */
 
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import AdultPathwayPanel from './AdultPathwayPanel';
 
-// Jason's approved wording (2026-10-04), written out here rather than
-// imported, so an edit to the panel's text fails this file.
-const NOT_ELIGIBLE_FLAG =
-  'Placed, but not eligible: this athlete is under 18 (or has no date of birth on file) and the adult-pathway '
-  + 'allowance is off. Nothing new can be set or ticked until a coach switches it on.';
-const SWITCH_ON_FIRST =
-  'This athlete is under 18 (or has no date of birth on file). Switch the allowance on, with a reason, before '
-  + 'setting a stage or ticking goals.';
-const SWITCH_OFF_WARNING = "Switching off ends this athlete's current stage. Their history and ticked goals are kept.";
+// Written out here rather than imported, so an edit to the panel's text fails
+// this file.
+const NO_STAGES_LINE = "This gym's stage list is not loaded yet, so no stage can be set.";
+const REASON_LABEL = 'Reason (needed for under 18 on this stage)';
 
 // The panel sends what the coach chose and shows what the server answers.
-// The rules themselves are the server's (adultPathway.ts); here: the approved
-// wording appears where it should, frozen controls are disabled, a reason is
-// needed before "Switch on", "Switch off" asks first, and refusals show.
+// The rules themselves are the server's (adultPathway.ts); here: the stage
+// list is the gym's catalog, grouped by segment, with PPBF and English names;
+// the lane is chosen beside it; the reason box appears only when D3 asks for
+// it; the four goal sets sit under T1, T2, AM1 and AM2; refusals show.
 
 type Reading = Record<string, unknown>;
 
+const STAGES = [
+  { stage_key: 'Y2', segment: 'youth', ordinal: 2, name: 'Foundations', ppbf_name: 'ORIENS' },
+  { stage_key: 'T1', segment: 'trunk', ordinal: 6, name: 'Foundation', ppbf_name: 'RADIX' },
+  { stage_key: 'T2', segment: 'trunk', ordinal: 7, name: 'Competitive Amateur', ppbf_name: 'SURGENS' },
+  { stage_key: 'AM1', segment: 'amateur', ordinal: 8, name: 'National Amateur', ppbf_name: 'EMINENS' },
+  { stage_key: 'AM2', segment: 'amateur', ordinal: 9, name: 'International Amateur', ppbf_name: 'EXCELSIOR' },
+  { stage_key: 'FT1', segment: 'recreational', ordinal: 17, name: 'Fitness', ppbf_name: null },
+];
+
 const ADULT: Reading = {
-  eligibility: { eligible: true, basis: 'adult' },
-  allowance: null,
-  current: { placement_id: 'pl-1', stage_key: 'foundation', set_by_name: 'Coach A', set_at: '2026-10-01T15:00:00Z' },
+  age_basis: 'adult',
+  stages: STAGES,
+  current: { placement_id: 'pl-1', stage_key: 'T1', lane: 'standard', set_by_name: 'Coach A', set_at: '2026-10-01T15:00:00Z' },
   checkpoints: [{ stage_key: 'foundation', goal_key: 'footwork', confirmed_by_name: 'Coach A', confirmed_at: '2026-10-02T15:00:00Z' }],
 };
-const FROZEN: Reading = { ...ADULT, eligibility: { eligible: false, basis: 'minor' } };
-const MINOR_ALLOWED: Reading = {
-  ...ADULT,
-  eligibility: { eligible: true, basis: 'allowance' },
-  allowance: { reason: 'Adult open class; guardian agreed.', granted_by_name: 'Coach A', granted_at: '2026-09-30T15:00:00Z' },
-};
-const MINOR_NONE: Reading = { ...ADULT, eligibility: { eligible: false, basis: 'no_date_of_birth' }, current: null, checkpoints: [] };
+const MINOR: Reading = { ...ADULT, age_basis: 'under_18', current: null, checkpoints: [] };
 
 const posts: Record<string, unknown>[] = [];
 const gets: string[] = [];
@@ -60,8 +59,12 @@ function serve(reading: Reading, postResponse: { ok: boolean; body?: unknown } =
 async function openPanel() {
   render(<AdultPathwayPanel athleteId="ath-1" athleteName="Ana" />);
   fireEvent.click(screen.getByRole('button', { name: 'Pathway' }));
-  await screen.findByText('Set stage', { selector: 'label' });
+  await screen.findByText(/^(Now: |Not placed on a stage yet\.)/);
 }
+
+const stageSelect = () => screen.getByLabelText('Set stage') as HTMLSelectElement;
+const laneSelect = () => screen.getByLabelText('Lane') as HTMLSelectElement;
+const setButton = () => screen.getByRole('button', { name: 'Set stage' });
 
 describe('AdultPathwayPanel', () => {
   it('reads nothing until opened', () => {
@@ -74,68 +77,112 @@ describe('AdultPathwayPanel', () => {
     serve(ADULT);
     await openPanel();
     expect(gets).toEqual(['/api/pilot/coach/adult-pathway?athlete_id=ath-1']);
+    expect(screen.getByText('Pathway — Ana')).toBeInTheDocument();
   });
 
-  it('shows an adult with no allowance section, the current stage and a ticked goal', async () => {
+  it('shows the current stage and lane, the catalog by segment, and a ticked goal; no allowance section', async () => {
     serve(ADULT);
     await openPanel();
-    expect(screen.queryByText(/Allowed on the adult pathway/)).toBeNull();
-    expect((screen.getByLabelText('Set stage') as HTMLSelectElement).value).toBe('foundation');
+    expect(screen.getByText('Now: RADIX — Foundation, Standard lane')).toBeInTheDocument();
+    expect(stageSelect().value).toBe('T1');
+    expect(laneSelect().value).toBe('standard');
+    const groups = [...stageSelect().querySelectorAll('optgroup')].map((g) => [
+      g.label, [...g.querySelectorAll('option')].map((o) => o.textContent),
+    ]);
+    expect(groups).toEqual([
+      ['Youth', ['ORIENS — Foundations']],
+      ['Trunk', ['RADIX — Foundation', 'SURGENS — Competitive Amateur']],
+      ['Amateur', ['EMINENS — National Amateur', 'EXCELSIOR — International Amateur']],
+      ['Recreational', ['Fitness']],
+    ]);
+    expect([...laneSelect().options].map((o) => [o.value, o.textContent])).toEqual(
+      [['standard', 'Standard'], ['non_contact', 'Non-contact']],
+    );
     expect(screen.getByText(/^Confirmed by Coach A on /)).toBeInTheDocument();
-    expect(screen.queryByText(NOT_ELIGIBLE_FLAG)).toBeNull();
+    expect(screen.queryByText(/allowance/i)).toBeNull();
+    expect(screen.queryByLabelText(REASON_LABEL)).toBeNull();
   });
 
-  it('flags and freezes a placed athlete who is no longer eligible', async () => {
-    serve(FROZEN);
-    await openPanel();
-    expect(screen.getByText(NOT_ELIGIBLE_FLAG)).toBeInTheDocument();
-    expect(screen.queryByText(SWITCH_ON_FIRST)).toBeNull();
-    expect(screen.getByLabelText('Set stage')).toBeDisabled();
-    // Even with a different stage chosen, "Set stage" stays disabled.
-    fireEvent.change(screen.getByLabelText('Set stage'), { target: { value: 'advanced' } });
-    expect(screen.getByRole('button', { name: 'Set stage' })).toBeDisabled();
-    for (const tick of screen.getAllByRole('button', { name: /^Tick: / })) expect(tick).toBeDisabled();
-    // Undoing a tick is still allowed.
-    expect(screen.getByRole('button', { name: 'Untick' })).not.toBeDisabled();
-  });
-
-  it('needs a reason before switching the allowance on, and sends it', async () => {
-    serve(MINOR_NONE);
-    await openPanel();
-    expect(screen.getByText('Allowed on the adult pathway (under 18 or no date of birth)')).toBeInTheDocument();
-    expect(screen.getByText(SWITCH_ON_FIRST)).toBeInTheDocument();
-    expect(screen.queryByText(NOT_ELIGIBLE_FLAG)).toBeNull();
-    expect(screen.getByLabelText('Set stage')).toBeDisabled();
-    const on = screen.getByRole('button', { name: 'Switch on' });
-    expect(on).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Why is this athlete on the adult pathway? Required, kept on record.'), {
-      target: { value: 'Adult open class.' },
-    });
-    fireEvent.click(on);
-    await waitFor(() => expect(posts).toEqual([{ athlete_id: 'ath-1', action: 'grant_allowance', reason: 'Adult open class.' }]));
-  });
-
-  it('asks before switching off, with the approved warning', async () => {
-    serve(MINOR_ALLOWED);
-    await openPanel();
-    expect(screen.getByText('Adult open class; guardian agreed.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Switch off' }));
-    expect(posts).toHaveLength(0);
-    expect(screen.getByText(SWITCH_OFF_WARNING)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Switch off' }));
-    await waitFor(() => expect(posts).toEqual([{ athlete_id: 'ath-1', action: 'withdraw_allowance' }]));
-  });
-
-  it('sets a stage and ticks a goal', async () => {
+  it('heads the four goal sets with their spine stages (D2)', async () => {
     serve(ADULT);
     await openPanel();
-    fireEvent.change(screen.getByLabelText('Set stage'), { target: { value: 'intermediate' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Set stage' }));
-    await waitFor(() => expect(posts[0]).toEqual({ athlete_id: 'ath-1', action: 'place', stage_key: 'intermediate' }));
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual([
+      'RADIX — Foundation', 'SURGENS — Competitive Amateur', 'EMINENS — National Amateur', 'EXCELSIOR — International Amateur',
+    ]);
+    const foundation = screen.getByRole('region', { name: 'RADIX — Foundation' });
+    expect(within(foundation).getByText('Footwork')).toBeInTheDocument();
+  });
+
+  it('sets a stage and lane for an adult with no reason, and ticks a goal under its spine stage', async () => {
+    serve(ADULT);
+    await openPanel();
+    expect(setButton()).toBeDisabled();
+    fireEvent.change(stageSelect(), { target: { value: 'AM1' } });
+    fireEvent.change(laneSelect(), { target: { value: 'non_contact' } });
+    expect(screen.queryByLabelText(REASON_LABEL)).toBeNull();
+    fireEvent.click(setButton());
+    await waitFor(() => expect(posts[0]).toEqual(
+      { athlete_id: 'ath-1', action: 'place', stage_key: 'AM1', lane: 'non_contact' },
+    ));
     fireEvent.click(await screen.findByRole('button', { name: 'Tick: Aerobic base' }));
     await waitFor(() => expect(posts.at(-1)).toEqual(
-      { athlete_id: 'ath-1', action: 'confirm', stage_key: 'foundation', goal_key: 'aerobic_base' },
+      { athlete_id: 'ath-1', action: 'confirm', stage_key: 'T1', goal_key: 'aerobic_base' },
     ));
+  });
+
+  it('changing only the lane is a change; the same stage and lane is not', async () => {
+    serve(ADULT);
+    await openPanel();
+    expect(setButton()).toBeDisabled();
+    fireEvent.change(laneSelect(), { target: { value: 'non_contact' } });
+    expect(setButton()).not.toBeDisabled();
+    fireEvent.change(laneSelect(), { target: { value: 'standard' } });
+    expect(setButton()).toBeDisabled();
+  });
+
+  it.each(['under_18', 'no_date_of_birth'])('%s: asks for a reason outside Y1-Y5, FT1 and RC1, then sends it (D3)', async (ageBasis) => {
+    serve({ ...MINOR, age_basis: ageBasis });
+    await openPanel();
+    expect(screen.getByText('Not placed on a stage yet.')).toBeInTheDocument();
+    fireEvent.change(stageSelect(), { target: { value: 'Y2' } });
+    expect(screen.queryByLabelText(REASON_LABEL)).toBeNull();
+    expect(setButton()).not.toBeDisabled();
+    fireEvent.change(stageSelect(), { target: { value: 'T2' } });
+    expect(screen.getByLabelText(REASON_LABEL)).toBeInTheDocument();
+    expect(setButton()).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(REASON_LABEL), { target: { value: '   ' } });
+    expect(setButton()).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(REASON_LABEL), { target: { value: 'Spars with adults; guardian agreed.' } });
+    fireEvent.click(setButton());
+    await waitFor(() => expect(posts).toEqual([{
+      athlete_id: 'ath-1', action: 'place', stage_key: 'T2', lane: 'standard', note: 'Spars with adults; guardian agreed.',
+    }]));
+  });
+
+  it("a minor's goals can be ticked: no age rule on ticking", async () => {
+    serve(MINOR);
+    await openPanel();
+    for (const tick of screen.getAllByRole('button', { name: /^Tick: / })) expect(tick).not.toBeDisabled();
+  });
+
+  it('says so in words when the stage list is not loaded, and still lists the goals', async () => {
+    serve({ ...ADULT, stages: [] });
+    await openPanel();
+    expect(screen.getByText(NO_STAGES_LINE)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Set stage')).toBeNull();
+    expect(screen.getByText('Now: T1, Standard lane')).toBeInTheDocument();
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual(['Foundation', 'Intermediate', 'Advanced', 'Elite']);
+    fireEvent.click(screen.getByRole('button', { name: 'Tick: Aerobic base' }));
+    await waitFor(() => expect(posts[0]).toMatchObject({ action: 'confirm', stage_key: 'T1' }));
+  });
+
+  it('keeps a current stage the list no longer holds selectable, under its key', async () => {
+    serve({ ...ADULT, current: { ...(ADULT.current as Reading), stage_key: 'PR3' } });
+    await openPanel();
+    expect(screen.getByText('Now: PR3, Standard lane')).toBeInTheDocument();
+    expect(stageSelect().value).toBe('PR3');
   });
 
   it('disables the controls while a save is in flight, and sends once', async () => {
@@ -148,22 +195,26 @@ describe('AdultPathwayPanel', () => {
     fireEvent.click(tick);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Tick: Aerobic base' })).toBeDisabled());
     expect(screen.getByRole('button', { name: 'Untick' })).toBeDisabled();
+    expect(stageSelect()).toBeDisabled();
+    expect(laneSelect()).toBeDisabled();
     expect(posts).toHaveLength(1);
     release();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Untick' })).not.toBeDisabled());
   });
 
-  it('forgets an old error and an open switch-off prompt when closed', async () => {
-    serve(MINOR_ALLOWED, { ok: false, body: { error: 'Refused.' } });
+  it('forgets an old error and a typed reason when closed', async () => {
+    serve(MINOR, { ok: false, body: { error: 'Refused.' } });
     await openPanel();
     fireEvent.click(screen.getByRole('button', { name: 'Tick: Aerobic base' }));
     await screen.findByText('Refused.');
-    fireEvent.click(screen.getByRole('button', { name: 'Switch off' }));
+    fireEvent.change(stageSelect(), { target: { value: 'T1' } });
+    fireEvent.change(screen.getByLabelText(REASON_LABEL), { target: { value: 'Half typed' } });
     fireEvent.click(screen.getByRole('button', { name: 'Hide pathway' }));
     fireEvent.click(screen.getByRole('button', { name: 'Pathway' }));
-    await screen.findByText('Set stage', { selector: 'label' });
+    await screen.findByText('Not placed on a stage yet.');
     expect(screen.queryByText('Refused.')).toBeNull();
-    expect(screen.queryByText(SWITCH_OFF_WARNING)).toBeNull();
+    fireEvent.change(stageSelect(), { target: { value: 'T1' } });
+    expect((screen.getByLabelText(REASON_LABEL) as HTMLTextAreaElement).value).toBe('');
   });
 
   it('a failed refresh after a save shows "could not be read", not stale controls', async () => {
@@ -194,20 +245,11 @@ describe('AdultPathwayPanel', () => {
     expect(screen.queryByText('Set stage', { selector: 'label' })).toBeNull();
   });
 
-  it('switching off with no stage set asks first but claims no stage will end', async () => {
-    serve({ ...MINOR_ALLOWED, current: null });
-    await openPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'Switch off' }));
-    expect(posts).toHaveLength(0);
-    expect(screen.queryByText(SWITCH_OFF_WARNING)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Switch off' }));
-    await waitFor(() => expect(posts).toEqual([{ athlete_id: 'ath-1', action: 'withdraw_allowance' }]));
-  });
-
   it("shows the server's refusal, and re-reads", async () => {
-    serve(ADULT, { ok: false, body: { error: 'This athlete is under 18.', code: 'PATHWAY_ALLOWANCE_REQUIRED' } });
+    serve(MINOR, { ok: false, body: { error: 'This athlete is under 18.', code: 'PATHWAY_REASON_REQUIRED' } });
     await openPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'Tick: Aerobic base' }));
+    fireEvent.change(stageSelect(), { target: { value: 'Y2' } });
+    fireEvent.click(setButton());
     expect(await screen.findByText('This athlete is under 18.')).toBeInTheDocument();
     await waitFor(() => expect(gets).toHaveLength(2));
   });
