@@ -67,6 +67,7 @@ jest.mock('./http', () => {
 });
 
 import { GET, POST } from '../../../app/api/pilot/coach/sparring-incidents/route';
+import * as access from './access';
 import { requirePrincipal } from './http';
 import { recordSparringExposure } from './sparringExposure';
 
@@ -528,6 +529,16 @@ describe("the hurt partner's follow-up when the round's athlete is deleted (App 
     mockPrincipal.mockResolvedValue(COACH);
     expect((await post({ action: 'follow_up', incident_id: strayRow, follow_up_note: 'x' })).status).toBe(404);
     expect((await post({ action: 'usab_report', incident_id: strayRow })).status).toBe(404);
+    // A live partner the caller has no standing on (a narrower rule than today's, which
+    // admits every live member of the gym): the route's own check refuses it.
+    const standing = jest.spyOn(access, 'assertActorCanAccessAthlete').mockRejectedValue(new Error('Forbidden: no standing in this test'));
+    try {
+      expect((await post({ action: 'follow_up', incident_id: partnerRow, follow_up_note: 'x' })).status).toBe(404);
+      expect((await post({ action: 'usab_report', incident_id: partnerRow })).status).toBe(404);
+      expect(standing).toHaveBeenLastCalledWith(expect.objectContaining({ role: 'coach' }), PARTNER_ID);
+    } finally {
+      standing.mockRestore();
+    }
 
     // Another session deletes the partner and has not committed: the write waits on it, then reads the partner deleted.
     const other = new Client({ connectionString: connectionStringFor(currentDatabase) });
