@@ -326,16 +326,19 @@ create trigger trg_bout_records_guard
 -- withdrawn entry clears that result and its lesson
 -- (src/server/pilot/externalCompetition.ts). So an entry is not withdrawn
 -- while a live bout links it; marking the bout entered in error releases it.
--- Every entry without a live bout is withdrawn and re-entered as before
+-- Nor does it move to another member or competition then: the bout would
+-- read someone else's result and lesson (Codex P2 on PR #2312). Every entry
+-- without a live bout is withdrawn, re-entered and edited as before
 -- (OD-2026-10-05-024 item 6).
 create or replace function pilot.bout_records_entry_withdraw_guard() returns trigger
 language plpgsql as $$
 begin
-  if new.status = 'withdrawn' and old.status is distinct from 'withdrawn'
+  if ((new.status = 'withdrawn' and old.status is distinct from 'withdrawn')
+      or (new.athlete_id, new.competition_id) is distinct from (old.athlete_id, old.competition_id))
      and exists (select 1 from pilot.bout_records b
                   where b.organization_id = old.organization_id and b.entry_id = old.entry_id
                     and b.voided_at is null) then
-    raise exception 'COMPETITION_ENTRY_HAS_BOUT: an entry with a recorded bout is not withdrawn; mark the bout entered in error first';
+    raise exception 'COMPETITION_ENTRY_HAS_BOUT: an entry with a recorded bout stays entered, for the same member and competition; mark the bout entered in error first';
   end if;
   return new;
 end;

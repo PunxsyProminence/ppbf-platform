@@ -604,6 +604,20 @@ describe('bout records: an entry a live bout links stays entered (App Overwatch 
         [ORG_ID],
       );
       await expect(withdraw(ORG_ID, 'entry-1')).rejects.toThrow(/COMPETITION_ENTRY_HAS_BOUT/);
+      // Nor does it move to another member or competition (Codex P2 on #2312).
+      await client.query(
+        `insert into pilot.external_competitions
+           (organization_id, competition_id, competition_name, competition_date, sanctioning_body, created_by_account_id)
+         values ($1, 'comp-3', 'Third Open', $2::date, 'USA Boxing', $3)`,
+        [ORG_ID, BOUT_DAY, COACH_ID],
+      );
+      const moveEntry = (set: string) =>
+        client.query(`update pilot.external_competition_entries set ${set} where organization_id = $1 and entry_id = 'entry-1'`, [
+          ORG_ID,
+        ]);
+      for (const set of [`athlete_id = '${OTHER_ATHLETE_ID}'`, `competition_id = 'comp-3'`]) {
+        await expect(moveEntry(set)).rejects.toThrow(/COMPETITION_ENTRY_HAS_BOUT/);
+      }
 
       // Another gym's entry of the same name, and an entry with no bout, withdraw and re-enter as before.
       expect((await withdraw(OTHER_ORG_ID, 'entry-1')).rows).toEqual([{ entry_id: 'entry-1' }]);
@@ -625,6 +639,8 @@ describe('bout records: an entry a live bout links stays entered (App Overwatch 
         [ORG_ID],
       );
       expect(rows).toEqual([{ status: 'entered', result: null }]);
+      // Released, the entry moves again.
+      expect((await moveEntry(`competition_id = 'comp-3'`)).rowCount).toBe(1);
     } finally {
       await client.end();
     }
