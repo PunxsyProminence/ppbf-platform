@@ -289,6 +289,16 @@ describe('evaluation on real records', () => {
     expect(result.notes.map((note) => note.key)).toEqual(['under_8_contact', 'no_current_physical', 'not_covered_usab']);
     expect(result.unchecked.map(({ key, reason }) => `${key}:${reason}`)).toEqual(['usab_pairing:not_recorded']);
   });
+
+  test('a member deleted after the save: the date of birth is not read, so the notes that need it could not be checked', async () => {
+    await freshDatabase('app_notes_real_deleted');
+    const exposure = await segment(KID_ID);
+    await activeClient!.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_ID, KID_ID]);
+    const result = await sparringExposureNotes({ organizationId: ORG_ID, shownToAccountId: COACH_ID, exposure, day: addDays(today, -1) });
+    expect(result.notes.map((note) => note.key)).not.toContain('under_8_contact');
+    expect(result.unchecked.map(({ key, reason }) => `${key}:${reason}`))
+      .toEqual(expect.arrayContaining(['under_8_contact:could_not_read', 'no_current_physical:could_not_read', 'masters_check:could_not_read']));
+  });
 });
 
 describe('recording the showings (PK-01)', () => {
