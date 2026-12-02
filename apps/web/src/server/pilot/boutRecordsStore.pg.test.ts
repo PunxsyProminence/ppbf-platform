@@ -87,7 +87,7 @@ import {
 } from './boutRecords';
 import { writePilotAuditEvent } from './audit';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
-import { recordEntryResult, setCompetitionStatus, withdrawCompetitionEntry } from './externalCompetition';
+import { addCompetitionEntry, recordEntryResult, setCompetitionStatus, withdrawCompetitionEntry } from './externalCompetition';
 
 jest.setTimeout(180_000);
 
@@ -613,5 +613,18 @@ describe('cancelling a competition with a recorded bout (App Overwatch answer A 
     expect((boutAfterCancel as Error).message).toBe('Unsupported entry_id: the competition was cancelled');
     expect(await statusOf(second.competitionId)).toBe('cancelled');
     expect(await listBouts(ORG_ID, ATHLETE_ID)).toHaveLength(1);
+  });
+
+  test('an entry added to the same competition does not wait on a status change (App Overwatch on #2328)', async () => {
+    await freshDatabase('bouts_status_entry_add');
+    const meet = await competitionEntry({ status: 'planned', athleteId: OTHER_ATHLETE_ID });
+    const change = await heldOnAnotherConnection(() => setCompetitionStatus({ organizationId: ORG_ID, competitionId: meet.competitionId, status: 'completed' }));
+    const add = addCompetitionEntry({ organizationId: ORG_ID, competitionId: meet.competitionId, athleteId: ATHLETE_ID, createdByAccountId: ADMIN_ID })
+      .then((value) => value, (error) => error);
+    const firstToSettle = await Promise.race([add, new Promise((resolve) => setTimeout(() => resolve('still waiting'), 2_000))]);
+    expect(await change.commit()).toMatchObject({ status: 'completed' }); // let it go before any check can fail
+    expect(firstToSettle).toMatchObject({ athlete_id: ATHLETE_ID, status: 'entered' });
+    expect(await add).toBe(firstToSettle);
+    expect(await statusOf(meet.competitionId)).toBe('completed');
   });
 });

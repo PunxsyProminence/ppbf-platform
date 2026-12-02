@@ -136,12 +136,15 @@ export async function setCompetitionStatus(input: {
 }): Promise<CompetitionRow | null> {
   return withTransaction(async (client) => {
     // The row stays locked through the move. A bout being recorded into this
-    // competition reads it `for share` (boutRecords.ts), so a cancel and a
-    // bout at the same moment cannot both commit: one waits for the other.
+    // competition reads it `for share` (boutRecords.ts), which this lock
+    // conflicts with, so a cancel and a bout at the same moment cannot both
+    // commit: one waits for the other. `no key` (App Overwatch on #2328): an
+    // entry added meanwhile takes only the foreign key's `for key share` on
+    // this row, and does not wait.
     const current = (await client.query<CompetitionRow>(
       `select ${COMPETITION_FIELDS} from pilot.external_competitions
        where organization_id = $1 and competition_id = $2
-       for update`,
+       for no key update`,
       [input.organizationId, input.competitionId],
     )).rows[0];
     if (!current) return null;
