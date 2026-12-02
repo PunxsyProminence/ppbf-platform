@@ -8,10 +8,10 @@ import { formatCalendarDay } from '@/lib/calendarDay';
 import BoutRecordsPanel from './BoutRecordsPanel';
 import SleepTrend, { type SleepTrendItem } from './SleepTrend';
 
-// Two read-only views of ONE athlete the coach has deliberately selected in
-// CoachWorkspace (map items 20 and 10). Each fetches its own route, which
-// decides server-side whether this staff member may see this athlete; a 403
-// keeps its own sentence and is never shown as "nothing recorded".
+// The views of ONE athlete the coach has deliberately selected in
+// CoachWorkspace (map items 20 and 10, and bout records, P8). Each fetches its
+// own route, which decides server-side whether this staff member may see this
+// athlete; a 403 keeps its own sentence and is never shown as "nothing recorded".
 
 type Read<T> =
   | { status: 'loading' }
@@ -161,7 +161,7 @@ export function CoachAthleteHistory({ athleteId, athleteName }: { athleteId: str
         <CoachSleepTrend athleteId={athleteId} athleteName={athleteName} />
       </section>
       <CoachBoutHistory athleteId={athleteId} athleteName={athleteName} />
-      <BoutRecordsPanel athleteId={athleteId} athleteName={athleteName} />
+      <BoutRecordsPanel key={athleteId} athleteId={athleteId} athleteName={athleteName} />
     </>
   );
 }
