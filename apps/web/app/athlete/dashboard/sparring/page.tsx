@@ -15,6 +15,17 @@ type PunchType = 'Jab' | 'Cross' | 'Hook' | 'Uppercut' | 'Body' | 'Other';
 
 const PUNCH_TYPES: PunchType[] = ['Jab', 'Cross', 'Hook', 'Uppercut', 'Body', 'Other'];
 
+/* The contact scale, 0-3, in the words the log has always shown. Its index is
+   the stored contact_level. */
+const CONTACT_LEVELS = ['None', 'Light', 'Moderate', 'Heavy'] as const;
+
+/* A box left blank is not counted, so it is sent as null -- never as 0
+   (OD-2026-12-02-005 item 7: an unknown value never looks complete or zero).
+   A typed 0 is a real 0. */
+function countOrNull(raw: string): number | null {
+  return raw.trim() ? Number(raw) : null;
+}
+
 const RECOVERY_NOTES_MAX_LENGTH = 300;
 const MINUTES_WORKED_MAX = 120;
 
@@ -60,12 +71,13 @@ async function submitDeepTrackObservations(input: {
   athleteId: string;
   contextId: string;
   observedAt: string;
-  totalRoundsCompleted: number;
-  contactLevel: number;
+  /* Each null when left blank (or, for contact, when no level was chosen). */
+  totalRoundsCompleted: number | null;
+  contactLevel: number | null;
   punchType: PunchType;
-  punchesAttempted: number;
-  punchesLanded: number;
-  punchesAbsorbed: number;
+  punchesAttempted: number | null;
+  punchesLanded: number | null;
+  punchesAbsorbed: number | null;
   focusAchieved: boolean;
   recoveryNotes: string;
   bodyWeightKg: number | null;
@@ -86,21 +98,33 @@ async function submitDeepTrackObservations(input: {
        observation of the same kind in this context. */
     keySuffix?: string;
   }> = [
-    // The contact pair is sent only when contact actually happened. The
-    // rounds field on this form is TOTAL session rounds, so sending it as
-    // 'contact_rounds' for a contact level of 0 ('None') would report 6
-    // rounds of contact for a bag-work session -- which files a
+    // The contact pair is sent with a level only when contact actually
+    // happened. The rounds field on this form is TOTAL session rounds, so
+    // sending it as 'contact_rounds' for a contact level of 0 ('None') would
+    // report rounds of contact for a bag-work session -- which files a
     // contact-without-clearance safety flag against an athlete who honestly
     // logged that no contact occurred. Omitting the whole pair keeps the
     // formula engine's pair-per-context invariant intact and contributes
     // exactly what a zero-contact session should to Contact Exposure:
     // nothing.
-    ...(input.contactLevel > 0
+    // No level chosen is UNKNOWN, not None (OD-2026-12-02-005 item 7): both
+    // halves go as null. Contact rounds is null too, because the rounds box
+    // counts every round, not rounds of contact. A null is never contact
+    // (isContactObservation), so it raises no flag and is never refused.
+    ...(input.contactLevel === null
       ? [
-          { kind: 'contact_level', value: input.contactLevel, unit: 'level_0_3', dimensions: baseDimensions },
-          { kind: 'contact_rounds', value: input.totalRoundsCompleted, unit: 'count', dimensions: baseDimensions },
+          { kind: 'contact_level', value: null, unit: 'level_0_3', dimensions: baseDimensions },
+          { kind: 'contact_rounds', value: null, unit: 'count', dimensions: baseDimensions },
         ]
-      : []),
+      : input.contactLevel > 0
+        ? [
+            { kind: 'contact_level', value: input.contactLevel, unit: 'level_0_3', dimensions: baseDimensions },
+            { kind: 'contact_rounds', value: input.totalRoundsCompleted, unit: 'count', dimensions: baseDimensions },
+          ]
+        : []),
+    // Always sent, a blank as null: a null is a gap, never a 0 (MVP-03 and
+    // MVP-04 run only when filled in), and it can be filled in later with Fix
+    // a number, which can only fix an entry that exists.
     { kind: 'punch_attempted', value: input.punchesAttempted, unit: 'count', dimensions: { punchType: input.punchType } },
     { kind: 'punch_landed', value: input.punchesLanded, unit: 'count', dimensions: { punchType: input.punchType } },
     { kind: 'punch_absorbed', value: input.punchesAbsorbed, unit: 'count', dimensions: baseDimensions },
@@ -119,12 +143,10 @@ async function submitDeepTrackObservations(input: {
     { kind: 'punch_landed', value: input.allLanded, unit: 'count', dimensions: box(SPARRING_LOG_FIELD_KEYS.allLanded), keySuffix: 'session_total' },
     { kind: 'active_time', value: input.minutesWorked, unit: 'minutes', dimensions: box(SPARRING_LOG_FIELD_KEYS.minutesWorked) },
   );
-  // Rounds are sent whenever answered, so filling "All punches thrown" later
-  // (Fix a number) can still give punches per round. A cleared rounds box
-  // reads as 0, which is not a count of rounds, so it is not sent.
-  if (input.totalRoundsCompleted >= 1) {
-    observations.push({ kind: 'round_count', value: input.totalRoundsCompleted, unit: 'count', dimensions: { ...SESSION_TOTAL_DIMENSIONS } });
-  }
+  // Rounds are always sent, a blank box as null, so filling "All punches
+  // thrown" or the rounds themselves later (Fix a number) can still give
+  // punches per round. MVP-02 runs only when rounds are filled in.
+  observations.push({ kind: 'round_count', value: input.totalRoundsCompleted, unit: 'count', dimensions: { ...SESSION_TOTAL_DIMENSIONS } });
 
   if (input.bodyWeightKg != null) {
     observations.push({ kind: 'body_weight', value: input.bodyWeightKg, unit: 'kilograms' });
@@ -297,16 +319,16 @@ function FixSparringEntry({ athleteId }: { athleteId: string | null }) {
 
   async function saveFix(entry: SparringEntry) {
     if (!athleteId) return;
-    const changes = CORRECTABLE_FIELDS.flatMap(({ field, sessionTotal }) => {
+    const changes = CORRECTABLE_FIELDS.flatMap(({ field }) => {
       const observation = entryObservation(entry, field);
       const raw = draft[field];
       if (!observation || raw === undefined) return [];
-      // A cleared whole-session box means "not counted" -- the same as leaving
-      // it blank on the log -- so the stored number is replaced by null rather
-      // than kept. The per-type numbers always carry a count; a blank there
-      // changes nothing.
+      // A cleared box means "not counted" -- the same as leaving it blank on
+      // the log -- so the stored number is replaced by null rather than kept,
+      // for the per-type counts and rounds as for the whole-session boxes
+      // (OD-2026-12-02-005 item 7). A box that was already blank stays so.
       if (raw.trim() === '') {
-        return sessionTotal && observation.value != null
+        return observation.value != null
           ? [{ field, observation, value: null as number | null }]
           : [];
       }
@@ -537,13 +559,16 @@ export default function SparringTelemetryPage() {
      coach standing on the floor. */
   const [authorizedAthletes, setAuthorizedAthletes] = useState<AuthorizedAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'idle' | 'loading' | 'loaded' | 'unavailable'>('idle');
-  const [totalRoundsCompleted, setTotalRoundsCompleted] = useState(6);
+  /* Rounds, contact and the per-type counts start blank, like the whole-session
+     boxes: an untouched one is unknown and is sent as null, never as a number
+     the athlete did not give (OD-2026-12-02-005 item 7). */
+  const [totalRoundsCompleted, setTotalRoundsCompleted] = useState('');
   const [opponentStance, setOpponentStance] = useState<OpponentStance>('Orthodox');
-  const [contactLevel, setContactLevel] = useState(1);
+  const [contactLevel, setContactLevel] = useState<number | null>(null);
   const [punchType, setPunchType] = useState<PunchType>('Jab');
-  const [punchesAttempted, setPunchesAttempted] = useState(0);
-  const [punchesLanded, setPunchesLanded] = useState(0);
-  const [punchesAbsorbed, setPunchesAbsorbed] = useState(0);
+  const [punchesAttempted, setPunchesAttempted] = useState('');
+  const [punchesLanded, setPunchesLanded] = useState('');
+  const [punchesAbsorbed, setPunchesAbsorbed] = useState('');
   const [focusAchieved, setFocusAchieved] = useState(true);
   const [bodyWeightKg, setBodyWeightKg] = useState('');
   const [allThrown, setAllThrown] = useState('');
@@ -621,26 +646,36 @@ export default function SparringTelemetryPage() {
         : 'You are not signed in any more. Sign in again and this will save.');
       return;
     }
-    if (punchesLanded > punchesAttempted) {
-      setStatusMessage('You cannot land more than you threw. Check those two numbers.');
+    // Every check below runs only on numbers actually entered; a blank box
+    // never stops a save.
+    const rounds = countOrNull(totalRoundsCompleted);
+    const thrown = countOrNull(punchesAttempted);
+    const landed = countOrNull(punchesLanded);
+    const taken = countOrNull(punchesAbsorbed);
+    const wholeThrown = countOrNull(allThrown);
+    const wholeLanded = countOrNull(allLanded);
+    const wholeMinutes = countOrNull(minutesWorked);
+    if ([thrown, landed, taken, wholeThrown, wholeLanded].some((value) => value != null && (!Number.isInteger(value) || value < 0))) {
+      setStatusMessage('Counts are whole numbers, 0 or more.');
       return;
     }
-    const wholeThrown = allThrown.trim() ? Number(allThrown) : null;
-    const wholeLanded = allLanded.trim() ? Number(allLanded) : null;
-    const wholeMinutes = minutesWorked.trim() ? Number(minutesWorked) : null;
-    if ([wholeThrown, wholeLanded].some((value) => value != null && (!Number.isInteger(value) || value < 0))) {
-      setStatusMessage('Counts are whole numbers, 0 or more.');
+    if (rounds != null && (!Number.isInteger(rounds) || rounds < 1 || rounds > 12)) {
+      setStatusMessage('Rounds you finished has to be between 1 and 12.');
+      return;
+    }
+    if (thrown != null && landed != null && landed > thrown) {
+      setStatusMessage('You cannot land more than you threw. Check those two numbers.');
       return;
     }
     if (wholeThrown != null && wholeLanded != null && wholeLanded > wholeThrown) {
       setStatusMessage("All punches landed can't be more than all punches thrown. Check those two numbers.");
       return;
     }
-    if (wholeThrown != null && wholeThrown < punchesAttempted) {
+    if (wholeThrown != null && thrown != null && wholeThrown < thrown) {
       setStatusMessage(`All punches thrown can't be fewer than the ${PUNCH_TYPE_PLURAL[punchType]} you threw above. Check those numbers.`);
       return;
     }
-    if (wholeLanded != null && wholeLanded < punchesLanded) {
+    if (wholeLanded != null && landed != null && wholeLanded < landed) {
       setStatusMessage(`All punches landed can't be fewer than the ${PUNCH_TYPE_PLURAL[punchType]} you landed above. Check those numbers.`);
       return;
     }
@@ -661,12 +696,12 @@ export default function SparringTelemetryPage() {
         athleteId,
         contextId,
         observedAt,
-        totalRoundsCompleted,
+        totalRoundsCompleted: rounds,
         contactLevel,
         punchType,
-        punchesAttempted,
-        punchesLanded,
-        punchesAbsorbed,
+        punchesAttempted: thrown,
+        punchesLanded: landed,
+        punchesAbsorbed: taken,
         focusAchieved,
         recoveryNotes,
         bodyWeightKg: bodyWeightKg.trim() ? Number(bodyWeightKg) : null,
@@ -717,7 +752,8 @@ export default function SparringTelemetryPage() {
     }
   }
 
-  const contactLevelLabel = ['None', 'Light', 'Moderate', 'Heavy'][contactLevel] ?? 'Unknown';
+  // "Not set" until a level is chosen: no choice is unknown, not None.
+  const contactLevelLabel = contactLevel === null ? 'Not set' : CONTACT_LEVELS[contactLevel] ?? 'Not set';
   /* The chosen athlete's name, from the option the server returned -- never
      from anything the client composed. Undefined until a choice is made, and
      for an athlete logging their own session, where there is no picker. */
@@ -860,8 +896,9 @@ export default function SparringTelemetryPage() {
                   type="number"
                   min={1}
                   max={12}
+                  step="1"
                   value={totalRoundsCompleted}
-                  onChange={(event) => setTotalRoundsCompleted(Number(event.target.value))}
+                  onChange={(event) => setTotalRoundsCompleted(event.target.value)}
                   className="input input--kiosk"
                 />
               </div>
@@ -881,25 +918,31 @@ export default function SparringTelemetryPage() {
               </div>
             </div>
 
-            <div className="grid gap-[var(--s3)]">
-              <label htmlFor="contactLevel" className="t-label">How hard the contact was</label>
-              <div className="flex flex-wrap items-center justify-between gap-[var(--s4)]">
-                <input
-                  id="contactLevel"
-                  type="range"
-                  min={0}
-                  max={3}
-                  step={1}
-                  value={contactLevel}
-                  onChange={(event) => setContactLevel(Number(event.target.value))}
-                  className="min-h-[var(--tap)] cursor-pointer"
-                  style={{ accentColor: 'var(--brass-400)', flex: '1 1 260px' }}
-                />
-                <span className="plaque min-w-[122px] text-center">
-                  {contactLevel}/3 {contactLevelLabel}
-                </span>
+            {/* Four choices, none picked at the start (Overwatch Q2 A on #2307).
+                The old 0-3 slider always sat on a value, so it could not say
+                "not answered", and the value it rested on could never be
+                chosen: tapping it fired no change. */}
+            <fieldset className="m-0 grid gap-[var(--s3)] border-0 p-0">
+              <legend className="t-label mb-[var(--s3)] p-0">How hard the contact was</legend>
+              <div className="grid grid-cols-2 gap-[var(--s3)] sm:grid-cols-4">
+                {CONTACT_LEVELS.map((label, level) => (
+                  <label
+                    key={label}
+                    className="flex min-h-[var(--tap)] cursor-pointer items-center gap-[var(--s3)] text-[length:var(--t-md)]"
+                  >
+                    <input
+                      type="radio"
+                      name="contactLevel"
+                      value={level}
+                      checked={contactLevel === level}
+                      onChange={() => setContactLevel(level)}
+                      className="h-[21px] w-[21px] accent-[var(--brass-600)]"
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
               </div>
-            </div>
+            </fieldset>
 
             <div className="grid gap-[var(--s5)] sm:grid-cols-3">
               <div className="field">
@@ -921,8 +964,9 @@ export default function SparringTelemetryPage() {
                   id="punchesAttempted"
                   type="number"
                   min={0}
+                  step="1"
                   value={punchesAttempted}
-                  onChange={(event) => setPunchesAttempted(Math.max(0, Number(event.target.value)))}
+                  onChange={(event) => setPunchesAttempted(event.target.value)}
                   className="input input--kiosk"
                 />
               </div>
@@ -932,8 +976,9 @@ export default function SparringTelemetryPage() {
                   id="punchesLanded"
                   type="number"
                   min={0}
+                  step="1"
                   value={punchesLanded}
-                  onChange={(event) => setPunchesLanded(Math.max(0, Number(event.target.value)))}
+                  onChange={(event) => setPunchesLanded(event.target.value)}
                   className="input input--kiosk"
                 />
               </div>
@@ -946,10 +991,17 @@ export default function SparringTelemetryPage() {
                   id="punchesAbsorbed"
                   type="number"
                   min={0}
+                  step="1"
                   value={punchesAbsorbed}
-                  onChange={(event) => setPunchesAbsorbed(Math.max(0, Number(event.target.value)))}
+                  onChange={(event) => setPunchesAbsorbed(event.target.value)}
+                  aria-describedby="punchesAbsorbedMeaning"
                   className="input input--kiosk"
                 />
+                {/* What counts as taken (OD-2026-12-02-005 item 5): every
+                    contact, blocked and glancing included. */}
+                <p id="punchesAbsorbedMeaning" className="m-0 text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
+                  Every punch that touched you, blocked and glancing ones included.
+                </p>
               </div>
               <div className="field">
                 <label htmlFor="bodyWeight" className="t-label">Your weight (kg, if you want)</label>
@@ -1056,7 +1108,7 @@ export default function SparringTelemetryPage() {
             <div className="grid gap-[var(--s4)] sm:grid-cols-2">
               <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
                 <p className="t-label m-0">Rounds</p>
-                <p className="t-data m-0 mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>{totalRoundsCompleted}</p>
+                <p className="t-data m-0 mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>{totalRoundsCompleted.trim() || 'Not set'}</p>
               </div>
               <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
                 <p className="t-label m-0">Their stance</p>
