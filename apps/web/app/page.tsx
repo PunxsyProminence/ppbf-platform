@@ -647,8 +647,8 @@ export default async function HomePage() {
           <h2 id="support-heading" className="t-command" style={{ fontSize: 'var(--t-xl)' }}>
             Support {org.shortName}
           </h2>
-          <div className="mt-[var(--s5)] flex flex-wrap items-center gap-[var(--s3)] sm:gap-[var(--s4)]">
-            <div className="flex items-center gap-[var(--s3)]">
+          <div className="mt-[var(--s5)] flex flex-wrap items-start gap-[var(--s6)]">
+            <div className="flex flex-col items-start gap-[var(--s3)]">
               <a
                 href={DONATION_LINKS.oneTime}
                 target="_blank"
@@ -657,9 +657,9 @@ export default async function HomePage() {
               >
                 Donate
               </a>
-              <DonationQr link={DONATION_LINKS.oneTime} label="Donate" className="w-[8rem] shrink-0" />
+              <DonationQr link={DONATION_LINKS.oneTime} label="Donate" className="screen-only w-[8rem]" />
             </div>
-            <div className="flex items-center gap-[var(--s3)]">
+            <div className="flex flex-col items-start gap-[var(--s3)]">
               <a
                 href={DONATION_LINKS.monthly}
                 target="_blank"
@@ -668,7 +668,7 @@ export default async function HomePage() {
               >
                 Suggested monthly donation
               </a>
-              <DonationQr link={DONATION_LINKS.monthly} label="Suggested monthly donation" className="w-[8rem] shrink-0" />
+              <DonationQr link={DONATION_LINKS.monthly} label="Suggested monthly donation" className="screen-only w-[8rem]" />
             </div>
           </div>
           <p className="t-body mt-[var(--s3)] max-w-[68ch]">
