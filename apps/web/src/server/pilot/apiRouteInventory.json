@@ -4568,6 +4568,36 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/app-notes/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/app-notes",
+    "gate": "requirePrincipal + requireRole(APP_NOTE_ROLES) + assertActorCanAccessAthlete (on the showing's member)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "The one-tap \"seen\" on a Backbone P14 app note showing (BB2-12): seen_by is the session account and the database stamps seen_at, set once (a second tap is a 409); not yours and not real are one 404; appNotes.ts.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/assessments/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/assessments",
@@ -4998,7 +5028,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Records a P20 hard incident on a sparring segment (returns its notes; never holds a save), its follow-up dates and note, the USA Boxing report date, or (gym admin only) marks it entered in error; set-once writes in sparringIncidents.ts.",
+    "notes": "Records a P20 hard incident on a sparring segment (returns its notes, each showing recorded full or badge in pilot.app_note_events against the hurt member by appNotes.ts, BB2-12; never holds a save), its follow-up dates and note, the USA Boxing report date, or (gym admin only) marks it entered in error; set-once writes in sparringIncidents.ts.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -7795,9 +7825,9 @@
     "writes": true,
     "coachReachRule": "applied",
     "missingGate": false,
-    "looksWrong": "partner_athlete_id is only checked to be in the organization (assertAthleteBelongsToOrganization, route.ts:389), not reach-checked; it is stored as a reference only, so low risk.",
+    "looksWrong": "partner_athlete_id is only checked to be in the organization (assertAthleteBelongsToOrganization), not reach-checked; it is stored, and its USA Boxing membership standing (member, no active membership, professional, or not recorded) is read for the P14 pairing note. Every coach of the gym reaches every live member today (access.ts, issue #1480), so the standing shown is one the caller can already read.",
     "confidence": "high",
-    "notes": "Records a sparring exposure entry for one athlete; athlete gate at route.ts:385 before recordSparringExposure. Supervising coach is the session account.",
+    "notes": "Records a sparring exposure entry for one athlete; athlete gate before recordSparringExposure. Supervising coach is the session account. After the save it returns the Backbone P14 notes (appNotes.ts, BB2-12), each showing recorded full or badge in pilot.app_note_events; they never hold the save.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
