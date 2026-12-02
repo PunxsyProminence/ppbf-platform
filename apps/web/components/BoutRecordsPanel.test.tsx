@@ -256,7 +256,7 @@ describe('reading fails', () => {
   test('the entries not read leave an unlinked bout possible, and say so', async () => {
     await show([], 'fail');
     openForm();
-    expect(screen.getByText('The competition entries could not be read; a bout can still be recorded unlinked.')).toBeTruthy();
+    expect(screen.getByText('The competition entries could not be loaded; a bout can still be recorded unlinked.')).toBeTruthy();
     expect(screen.getByLabelText('Bout date')).toBeTruthy();
   });
 });

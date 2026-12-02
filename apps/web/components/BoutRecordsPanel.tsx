@@ -399,7 +399,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
                 <option key={e.entry_id} value={e.entry_id}>{formatCalendarDay(e.competition_date)} · {e.competition_name}</option>
               ))}
             </select>
-            {entries === null && <p className="t-body">The competition entries could not be read; a bout can still be recorded unlinked.</p>}
+            {entries === null && <p className="t-body">The competition entries could not be loaded; a bout can still be recorded unlinked.</p>}
           </div>
           {entry ? (
             <>
