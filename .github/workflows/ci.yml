@@ -43,7 +43,7 @@ jobs:
   # reads as "never validated". (That limit had been 45 until #1298, at 33-42
   # min on 2026-10-06.)
   #
-  # Now `classify` decides what this diff needs, `static`, `unit`, `pg` (four
+  # Now `classify` decides what this diff needs, `static`, `unit`, `pg` (eight
   # shards of the PostgreSQL suite) and `e2e` run side by side, and `validate`
   # -- still the one REQUIRED check, under the same name, which branch
   # protection, the auto-merge and every lane wait on -- judges them with
@@ -663,7 +663,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       CI: true
 
