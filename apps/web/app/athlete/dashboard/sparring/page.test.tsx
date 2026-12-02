@@ -200,7 +200,8 @@ describe('sparring log submission status', () => {
     const submit = await screen.findByRole('button', { name: 'Log This Session' });
     await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
 
-    fireEvent.change(screen.getByLabelText('How hard the contact was'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('Rounds you finished'), { target: { value: '6' } });
+    fireEvent.click(screen.getByLabelText('None'));
     fireEvent.submit(container.querySelector('form') as HTMLFormElement);
 
     await waitFor(() => expect(submittedObservations.length).toBeGreaterThan(0));
@@ -213,13 +214,130 @@ describe('sparring log submission status', () => {
     expect(kinds).toContain('focus_achieved');
   });
 
-  test('a contact session still submits the contact pair', async () => {
-    await renderAndSubmit(() => true);
+  test('a contact session still submits the contact pair, with the rounds', async () => {
+    global.fetch = mockFetch(() => true) as unknown as typeof fetch;
+    submittedObservations.length = 0;
+    const { container } = render(<SparringTelemetryPage />);
+
+    const submit = await screen.findByRole('button', { name: 'Log This Session' });
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.change(screen.getByLabelText('Rounds you finished'), { target: { value: '4' } });
+    fireEvent.click(screen.getByLabelText('Light'));
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
 
     await waitFor(() => expect(submittedObservations.length).toBeGreaterThan(0));
-    const kinds = submittedObservations.map((observation) => observation.kind);
-    expect(kinds).toContain('contact_level');
-    expect(kinds).toContain('contact_rounds');
+    expect(submittedObservations.find((observation) => observation.kind === 'contact_level')?.value).toBe(1);
+    expect(submittedObservations.find((observation) => observation.kind === 'contact_rounds')?.value).toBe(4);
+  });
+
+  /* OD-2026-12-02-005 item 7: an untouched box is unknown, not zero. Before
+     this, an untouched form saved 6 rounds of Light contact and 0 thrown,
+     landed and taken -- numbers the athlete never gave. */
+  describe('an untouched box is sent blank (null), never as a number (OD-2026-12-02-005 item 7)', () => {
+    async function renderAndSubmitWith(fill: (container: HTMLElement) => void = () => {}) {
+      global.fetch = mockFetch(() => true) as unknown as typeof fetch;
+      submittedObservations.length = 0;
+      const { container } = render(<SparringTelemetryPage />);
+      const submit = await screen.findByRole('button', { name: 'Log This Session' });
+      await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+      fill(container);
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(submittedObservations.length).toBeGreaterThan(0));
+    }
+    const sent = (kind: string) => submittedObservations.filter((observation) => observation.kind === kind
+      && (observation.dimensions as Record<string, unknown>).scope !== 'session_total'
+      && (observation.dimensions as Record<string, unknown>).fieldKey === undefined);
+
+    test('untouched, the per-type counts, rounds and contact are each sent once, as null', async () => {
+      await renderAndSubmitWith();
+
+      for (const kind of ['punch_attempted', 'punch_absorbed', 'contact_level', 'contact_rounds']) {
+        expect(sent(kind).map((observation) => observation.value)).toEqual([null]);
+      }
+      // The per-type landed count, not the whole-session one beside it.
+      const perTypeLanded = submittedObservations.filter((observation) => observation.kind === 'punch_landed'
+        && (observation.dimensions as Record<string, unknown>).punchType !== undefined);
+      expect(perTypeLanded.map((observation) => observation.value)).toEqual([null]);
+      expect(submittedObservations.filter((observation) => observation.kind === 'round_count')
+        .map((observation) => observation.value)).toEqual([null]);
+      // Nothing submitted carries a number the athlete did not give, except
+      // the focus box (out of this item's scope, Overwatch Q3 A on #2307).
+      expect(submittedObservations
+        .filter((observation) => observation.kind !== 'focus_achieved' && observation.value !== null)).toEqual([]);
+    });
+
+    test('untouched, the side panel says "Not set" for rounds and contact', async () => {
+      await renderAndSubmitWith();
+      expect(screen.getAllByText('Not set')).toHaveLength(2);
+    });
+
+    test('a typed 0 is sent as 0', async () => {
+      await renderAndSubmitWith(() => {
+        fireEvent.change(screen.getByLabelText('Thrown'), { target: { value: '0' } });
+        fireEvent.change(screen.getByLabelText('Landed'), { target: { value: '0' } });
+        fireEvent.change(screen.getByLabelText('Punches you took'), { target: { value: '0' } });
+      });
+
+      expect(sent('punch_attempted').map((observation) => observation.value)).toEqual([0]);
+      expect(sent('punch_absorbed').map((observation) => observation.value)).toEqual([0]);
+      const perTypeLanded = submittedObservations.filter((observation) => observation.kind === 'punch_landed'
+        && (observation.dimensions as Record<string, unknown>).punchType !== undefined);
+      expect(perTypeLanded.map((observation) => observation.value)).toEqual([0]);
+    });
+
+    test('a blank never stops a save; checks run only on numbers entered', async () => {
+      // Landed typed, thrown left blank: no "land more than you threw".
+      await renderAndSubmitWith(() => {
+        fireEvent.change(screen.getByLabelText('Landed'), { target: { value: '5' } });
+      });
+      expect(screen.queryByText(/cannot land more than you threw/)).toBeNull();
+    });
+
+    test('landing more than thrown is still refused when both are typed', async () => {
+      global.fetch = mockFetch(() => true) as unknown as typeof fetch;
+      submittedObservations.length = 0;
+      const { container } = render(<SparringTelemetryPage />);
+      const submit = await screen.findByRole('button', { name: 'Log This Session' });
+      await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.change(screen.getByLabelText('Thrown'), { target: { value: '3' } });
+      fireEvent.change(screen.getByLabelText('Landed'), { target: { value: '5' } });
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+
+      expect(await screen.findByText(/cannot land more than you threw/)).toBeTruthy();
+      expect(submittedObservations).toEqual([]);
+    });
+
+    test('a typed count that is not a whole number is refused, a typed rounds outside 1-12 too', async () => {
+      global.fetch = mockFetch(() => true) as unknown as typeof fetch;
+      submittedObservations.length = 0;
+      const { container } = render(<SparringTelemetryPage />);
+      const submit = await screen.findByRole('button', { name: 'Log This Session' });
+      await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+
+      fireEvent.change(screen.getByLabelText('Punches you took'), { target: { value: '2.5' } });
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      expect(await screen.findByText('Counts are whole numbers, 0 or more.')).toBeTruthy();
+
+      fireEvent.change(screen.getByLabelText('Punches you took'), { target: { value: '' } });
+      fireEvent.change(screen.getByLabelText('Rounds you finished'), { target: { value: '13' } });
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      expect(await screen.findByText('Rounds you finished has to be between 1 and 12.')).toBeTruthy();
+      expect(submittedObservations).toEqual([]);
+    });
+
+    test('"Punches you took" says what counts, on screen and tied to the box', async () => {
+      await renderAndSubmitWith();
+      const line = screen.getByText('Every punch that touched you, blocked and glancing ones included.');
+      expect(screen.getByLabelText('Punches you took').getAttribute('aria-describedby')).toBe(line.id);
+    });
+
+    test('the four contact choices start with none picked', async () => {
+      await renderAndSubmitWith();
+      for (const label of ['None', 'Light', 'Moderate', 'Heavy']) {
+        expect((screen.getByLabelText(label) as HTMLInputElement).checked).toBe(false);
+      }
+    });
   });
 
   // Every field on this form is submitted as a typed observation, and the API
@@ -698,6 +816,7 @@ describe('whole session boxes', () => {
 
   test('filled in, each box is sent tagged as the whole session, with rounds beside all thrown', async () => {
     await renderFillAndSubmit({
+      'Rounds you finished': '6',
       'All punches thrown': '90',
       'All punches landed': '30',
       'Minutes of actual work': '12',
@@ -780,12 +899,16 @@ describe('whole session review fixes', () => {
     jest.restoreAllMocks();
   });
 
-  test('a cleared rounds box sends no round count', async () => {
+  // A blank rounds box is unknown, sent as null like every blank box
+  // (OD-2026-12-02-005 item 7), so Fix a number can fill it in later. Before
+  // that, a cleared box read as 0 and no round count was sent at all.
+  test('a cleared rounds box sends the round count blank (null)', async () => {
     submittedObservations.length = 0;
     global.fetch = mockFetch(() => true) as unknown as typeof fetch;
     const { container } = render(<SparringTelemetryPage />);
     const submit = await screen.findByRole('button', { name: 'Log This Session' });
     await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText('Rounds you finished'), { target: { value: '5' } });
     fireEvent.change(screen.getByLabelText('Rounds you finished'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('All punches thrown'), { target: { value: '40' } });
     fireEvent.submit(container.querySelector('form') as HTMLFormElement);
@@ -793,7 +916,7 @@ describe('whole session review fixes', () => {
     await screen.findByText('Saved to your training record.');
     const kinds = submittedObservations.map((item) => item.kind);
     expect(kinds).toContain('punch_count');
-    expect(kinds).not.toContain('round_count');
+    expect(submittedObservations.filter((item) => item.kind === 'round_count').map((item) => item.value)).toEqual([null]);
   });
 
   test('a fix makes the same whole-session checks the log does, and rounds can be fixed', async () => {
@@ -842,8 +965,11 @@ describe('whole session review fixes', () => {
   });
 });
 
-describe('fix a number, clearing a whole-session box (Codex review on #1729)', () => {
-  test('a cleared whole-session box is replaced by null; a cleared per-type box changes nothing', async () => {
+describe('fix a number, clearing a box (Codex review on #1729; OD-2026-12-02-005 item 7)', () => {
+  // A cleared box is "not counted" on Fix a number as on the log. The per-type
+  // counts used to keep their number when cleared; a blank is now unknown for
+  // every box, so a cleared per-type box is replaced by null as well.
+  test('a cleared whole-session box and a cleared per-type box are each replaced by null', async () => {
     const entry = {
       contextId: 'sparring_1000',
       observedAt: '2026-10-17T15:00:00.000Z',
@@ -873,11 +999,57 @@ describe('fix a number, clearing a whole-session box (Codex review on #1729)', (
     fireEvent.click(within(section).getByRole('button', { name: 'Save fix' }));
 
     await within(section).findByText(/Fixed\./);
-    expect(posts).toEqual([expect.objectContaining({
-      kind: 'punch_landed',
-      value: null,
-      dimensions: { scope: 'session_total' },
-      supersedesObservationId: 'obs-all-landed',
-    })]);
+    expect(posts).toEqual([
+      expect.objectContaining({
+        kind: 'punch_attempted',
+        value: null,
+        dimensions: { punchType: 'Jab' },
+        supersedesObservationId: 'obs-thrown',
+      }),
+      expect.objectContaining({
+        kind: 'punch_landed',
+        value: null,
+        dimensions: { scope: 'session_total' },
+        supersedesObservationId: 'obs-all-landed',
+      }),
+    ]);
+  });
+
+  test('"Punches taken" left blank on the log can be filled in later, and cleared again', async () => {
+    const entry = {
+      contextId: 'sparring_1000',
+      observedAt: '2026-10-17T15:00:00.000Z',
+      observations: [
+        { observationId: 'obs-taken', kind: 'punch_absorbed', value: null, unit: 'count', dimensions: { opponentStance: 'Orthodox' }, observedAt: '2026-10-17T15:00:00.000Z' },
+      ],
+    };
+    const posts: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(SESSION_PATH)) {
+        return { ok: true, json: async () => ({ authenticated: true, role: 'athlete', athlete_id: 'athlete-001' }) } as Response;
+      }
+      if (init?.method === 'GET') return { ok: true, json: async () => ({ ok: true, entries: [entry] }) } as Response;
+      posts.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return { ok: true, json: async () => ({ ok: true }) } as Response;
+    }) as unknown as typeof fetch;
+    render(<SparringTelemetryPage />);
+    const show = () => screen.getByRole('button', { name: 'Show recent entries' }) as HTMLButtonElement;
+    await waitFor(() => expect(show().disabled).toBe(false));
+    fireEvent.click(show());
+    const section = screen.getByRole('region', { name: 'Fix a number' });
+    // A blank reads as a dash, never as 0.
+    expect(await within(section).findByText('Punches taken —')).toBeTruthy();
+    fireEvent.click(within(section).getByRole('button', { name: 'Fix' }));
+
+    expect((within(section).getByLabelText('Punches taken') as HTMLInputElement).value).toBe('');
+    // Saving the blank as it was changes nothing.
+    fireEvent.click(within(section).getByRole('button', { name: 'Save fix' }));
+    await within(section).findByText('Nothing changed.');
+    expect(posts).toEqual([]);
+
+    fireEvent.change(within(section).getByLabelText('Punches taken'), { target: { value: '0' } });
+    fireEvent.click(within(section).getByRole('button', { name: 'Save fix' }));
+    await within(section).findByText(/Fixed\./);
+    expect(posts).toEqual([expect.objectContaining({ kind: 'punch_absorbed', value: 0, supersedesObservationId: 'obs-taken' })]);
   });
 });
