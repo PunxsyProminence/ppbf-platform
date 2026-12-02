@@ -67,6 +67,7 @@ jest.mock('./http', () => {
 });
 
 import { GET, POST } from '../../../app/api/pilot/coach/sparring-incidents/route';
+import * as access from './access';
 import { requirePrincipal } from './http';
 import { recordSparringExposure } from './sparringExposure';
 
@@ -103,6 +104,8 @@ const OTHER_COACH = principal(OTHER_COACH_ID, 'coach', OTHER_ORG_ID);
 let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let applyFullSchema: (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
+
+let currentDatabase = '';
 
 function connectionStringFor(database: string): string {
   return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
@@ -142,6 +145,7 @@ async function freshDatabase(name: string): Promise<Client> {
   await admin.end();
 
   const client = new Client({ connectionString: connectionStringFor(name) });
+  currentDatabase = name;
   await client.connect();
   await applyFullSchema(client, { infraDir: INFRA_DIR });
   for (const org of [ORG_ID, OTHER_ORG_ID]) {
@@ -450,6 +454,114 @@ describe('sparring incidents: follow-up, the report tap, void, the list', () => 
     expect((await elsewhere.json()).incidents).toEqual([]);
     expect((await post({ action: 'follow_up', incident_id: athleteRow, follow_up_note: 'x' })).status).toBe(404);
     expect((await post({ action: 'follow_up', incident_id: 'not-a-uuid', follow_up_note: 'x' })).status).toBe(404);
+  });
+});
+
+describe("the hurt partner's follow-up when the round's athlete is deleted (App Overwatch answer B on #2324)", () => {
+  const deleteMember = (athleteId: string) => activeClient!.query(
+    `update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_ID, athleteId],
+  );
+  type Listed = { incident_id: string } & Record<string, unknown>;
+
+  test('partner hurt, standing on the partner: the follow-up and the report tap write; the deleted id is not given back', async () => {
+    await freshDatabase('incidents_partner_write');
+    const seg = await segment();
+    const partnerRow = (await recordIncident(seg.exposure_id, { incident_type: 'H2_knockdown_or_count', involved: 'partner' })).incident.incident_id;
+    const bothRow = (await recordIncident(seg.exposure_id, { involved: 'both' })).incident.incident_id;
+    const athleteRow = (await recordIncident(seg.exposure_id, { involved: 'athlete' })).incident.incident_id;
+    await deleteMember(ATHLETE_ID);
+    mockPrincipal.mockResolvedValue(COACH);
+    const followUp = await post({
+      action: 'follow_up', incident_id: partnerRow, time_loss_from: addDays(today, -9), fully_available_on: addDays(today, -2),
+    });
+    expect(followUp.status).toBe(200);
+    expect((await followUp.json()).incident).toMatchObject({ athlete_id: null, days_lost: { status: 'returned', days: 7 } });
+    const report = await post({ action: 'usab_report', incident_id: partnerRow });
+    expect(report.status).toBe(200);
+    expect((await report.json()).incident).toMatchObject({ athlete_id: null, usab_report_filed_on: today });
+    expect((await post({ action: 'follow_up', incident_id: bothRow, follow_up_note: 'Seen by the doctor.' })).status).toBe(200);
+    // The partner's list reads what was written.
+    const listed: Listed[] = (await (await get(`?athlete_id=${PARTNER_ID}`)).json()).incidents;
+    expect(listed.find((row) => row.incident_id === partnerRow)).toMatchObject({
+      athlete_id: null, member_side: 'partner', usab_report_filed_on: today, days_lost: { status: 'returned', days: 7 },
+    });
+    expect(listed.find((row) => row.incident_id === bothRow)).toMatchObject({ follow_up_note: 'Seen by the doctor.' });
+    // The audit rows of these writes name the partner, whom they are for, not the deleted athlete.
+    const audited = (await activeClient!.query(
+      `select details->>'athlete_id' as athlete_id from pilot.audit_events
+        where entity_type = 'sparring_incident' and details->>'action' in ('follow_up', 'usab_report')`,
+    )).rows.map((row) => row.athlete_id);
+    expect(audited).toEqual([PARTNER_ID, PARTNER_ID, PARTNER_ID]);
+    // The partner was not hurt (involved = athlete): still refused, like an id the caller cannot reach.
+    expect((await post({ action: 'follow_up', incident_id: athleteRow, follow_up_note: 'x' })).status).toBe(404);
+    expect((await post({ action: 'usab_report', incident_id: athleteRow })).status).toBe(404);
+  });
+
+  test('void, another gym, and no standing on the partner keep the old rule; nothing is written', async () => {
+    await freshDatabase('incidents_partner_write_refused');
+    const seg = await segment();
+    const partnerRow = (await recordIncident(seg.exposure_id, { incident_type: 'H2_knockdown_or_count', involved: 'partner' })).incident.incident_id;
+    await deleteMember(ATHLETE_ID);
+    // Void is unchanged: the same 404 a gym admin got before this change.
+    mockPrincipal.mockResolvedValue(ADMIN);
+    expect((await post({ action: 'void', incident_id: partnerRow, reason: 'Wrong member' })).status).toBe(404);
+    mockPrincipal.mockResolvedValue(OTHER_COACH);
+    expect((await post({ action: 'follow_up', incident_id: partnerRow, follow_up_note: 'x' })).status).toBe(404);
+    // No standing on the partner: staff reach every live member of their gym, so the partner deleted too.
+    await deleteMember(PARTNER_ID);
+    mockPrincipal.mockResolvedValue(COACH);
+    expect((await post({ action: 'follow_up', incident_id: partnerRow, follow_up_note: 'x' })).status).toBe(404);
+    expect((await post({ action: 'usab_report', incident_id: partnerRow })).status).toBe(404);
+    const stored = (await activeClient!.query(
+      `select follow_up_note, usab_report_filed_on, voided_at from pilot.sparring_incidents where incident_id = $1::uuid`, [partnerRow],
+    )).rows[0];
+    expect(stored).toEqual({ follow_up_note: '', usab_report_filed_on: null, voided_at: null });
+  });
+
+  test('a partner id that names no member is refused by the standing check; a deletion not yet committed makes the write wait, then refuse', async () => {
+    await freshDatabase('incidents_partner_write_standing');
+    // The partner column takes any id (no foreign key): this one names no member.
+    const stray = await segment({ partner: 'ath-not-a-member' });
+    const strayRow = (await recordIncident(stray.exposure_id, { involved: 'partner' })).incident.incident_id;
+    const seg = await segment({ daysAgo: 9 });
+    const partnerRow = (await recordIncident(seg.exposure_id, { involved: 'partner' })).incident.incident_id;
+    await deleteMember(ATHLETE_ID);
+    mockPrincipal.mockResolvedValue(COACH);
+    expect((await post({ action: 'follow_up', incident_id: strayRow, follow_up_note: 'x' })).status).toBe(404);
+    expect((await post({ action: 'usab_report', incident_id: strayRow })).status).toBe(404);
+    // A live partner the caller has no standing on (a narrower rule than today's, which
+    // admits every live member of the gym): the route's own check refuses it.
+    const standing = jest.spyOn(access, 'assertActorCanAccessAthlete').mockRejectedValue(new Error('Forbidden: no standing in this test'));
+    try {
+      expect((await post({ action: 'follow_up', incident_id: partnerRow, follow_up_note: 'x' })).status).toBe(404);
+      expect((await post({ action: 'usab_report', incident_id: partnerRow })).status).toBe(404);
+      expect(standing).toHaveBeenLastCalledWith(expect.objectContaining({ role: 'coach' }), PARTNER_ID);
+    } finally {
+      standing.mockRestore();
+    }
+
+    // Another session deletes the partner and has not committed: the write waits on it, then reads the partner deleted.
+    const other = new Client({ connectionString: connectionStringFor(currentDatabase) });
+    await other.connect();
+    try {
+      await other.query('BEGIN');
+      await other.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_ID, PARTNER_ID]);
+      let settled = false;
+      const pending = post({ action: 'follow_up', incident_id: partnerRow, follow_up_note: 'x' }).finally(() => { settled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(settled).toBe(false);
+      await other.query('COMMIT');
+      expect((await pending).status).toBe(404);
+    } finally {
+      await other.end().catch(() => {});
+    }
+    const stored = (await activeClient!.query(
+      `select incident_id::text as id, follow_up_note, usab_report_filed_on from pilot.sparring_incidents order by recorded_at`,
+    )).rows;
+    expect(stored).toEqual([
+      { id: strayRow, follow_up_note: '', usab_report_filed_on: null },
+      { id: partnerRow, follow_up_note: '', usab_report_filed_on: null },
+    ]);
   });
 });
 
