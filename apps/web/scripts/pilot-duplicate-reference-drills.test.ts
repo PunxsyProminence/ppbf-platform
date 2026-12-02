@@ -23,21 +23,28 @@ const base = () => ({
   libraryFks: [
     { tbl: 'drill_scale_levels', conname: 'pilot_drill_scale_drill_fk', on_delete: 'c', cols: ['organization_id', 'drill_id'] },
     { tbl: 'drills', conname: 'drills_ref_fk', on_delete: 'a', cols: ['organization_id', 'reference_drill_id'] },
+    { tbl: 'drill_floor_validations', conname: 'pilot_drill_floor_validations_drill_fk', on_delete: 'c', cols: ['organization_id', 'drill_id'] },
     { tbl: 'workout_template_items', conname: 'pilot_wti_drill_fk', on_delete: 'a', cols: ['organization_id', 'drill_id'] },
   ],
   drillFks: [{ tbl: 'assignments', conname: 'assign_drill_fk', on_delete: 'a', cols: ['organization_id', 'drill_id'] }],
+  floorValidations: [], trackBlocks: [], digests: {}, triggers: [], locks: [],
   log: [],
 });
 function fake(s) {
   return {
     async query(sql, params = []) {
       s.log.push(sql.trim().split(/\\s+/).slice(0, 3).join(' '));
+      if (sql.startsWith('lock table')) { s.locks.push(sql); return { rows: [] }; }
       if (/^(begin|set local|rollback|commit|lock table)/i.test(sql.trim())) return { rows: [] };
       if (sql.includes('from pilot.organizations')) return { rows: params[0].map((o) => ({ organization_id: o })) };
+      if (sql.includes('to_regclass')) return { rows: [{ present: true }] };
+      if (sql.includes('current_database')) return { rows: [{ name: 'db1' }] };
+      if (sql.includes('track_blocks b')) return { rows: s.trackBlocks.map(([org, id]) => ({ org, id, n: 1 })) };
       if (sql.includes('pg_constraint')) return { rows: params[0] === 'pilot.drill_library' ? s.libraryFks : s.drillFks };
-      if (sql.includes('pg_trigger')) return { rows: [] };
-      if (sql.includes('from pilot.drill_library where organization_id = any')) {
-        return { rows: params[0].flatMap((o) => s.ids[o].map((id) => ({ org: o, id }))) };
+      if (sql.includes('pg_trigger')) return { rows: s.triggers.map((name) => ({ name })) };
+      if (sql.includes('from pilot."drill_floor_validations"')) return { rows: s.floorValidations.map(([org, id]) => ({ org, id, n: 1 })) };
+      if (sql.includes('from pilot.drill_library d where organization_id = any')) {
+        return { rows: params[0].flatMap((o) => s.ids[o].map((id) => ({ org: o, id, digest: s.digests[o + id] ?? 'same' }))) };
       }
       if (sql.includes('from pilot.drills where')) return { rows: s.adopted.map(([org, id, ref]) => ({ org, id, ref })) };
       if (sql.includes('from pilot."workout_template_items"')) return { rows: s.templateItems.map(([org, id]) => ({ org, id, n: 1 })) };
@@ -102,6 +109,26 @@ s.libraryFks.push({ tbl: 'mystery', conname: 'mystery_fk', on_delete: 'c', cols:
 const unknown = await m.reportDuplicateReferenceDrills(fake(s), opts(), { log: quiet });
 out.unknown = { reason: unknown.reason, fks: unknown.foreign_keys };
 
+// 7b. Review findings: floor-test marks and track blocks are readers; content and triggers bind the plan.
+s = base();
+s.adopted = [];
+s.floorValidations.push([B, 'd1']);
+s.trackBlocks.push([B, 'd2']);
+const readers = await m.reportDuplicateReferenceDrills(fake(s), opts({ keep: A }), { log: quiet });
+out.readers = { by: readers.drill_ids };
+s = base();
+const sameContent = await m.reportDuplicateReferenceDrills(fake(s), opts({ keep: A }), { log: quiet });
+s.digests[B + 'd1'] = 'different';
+const diffContent = await m.reportDuplicateReferenceDrills(fake(s), opts({ keep: A }), { log: quiet });
+out.content = { differs: diffContent.content_differs, sameFp: sameContent.plan_fingerprint === diffContent.plan_fingerprint };
+s = base();
+const lockRun = await m.applyDuplicateReferenceDrills(fake(s), applyOpts(sameContent.plan_fingerprint), { log: quiet });
+out.lock = { status: lockRun.status, sql: s.locks[0] };
+s = base();
+s.triggers.push('drill_scale_levels.t1');
+const trig = await m.applyDuplicateReferenceDrills(fake(s), applyOpts(sameContent.plan_fingerprint), { log: quiet });
+out.trigger = { reason: trig.reason, deleted: s.deleted ?? null };
+
 // 8. Option checks.
 out.options = {
   noPhrase: m.validateOptions(applyOpts('sha256:' + 'a'.repeat(64), { confirm: 'delete' })),
@@ -138,6 +165,29 @@ describe('duplicate reference drills: report', () => {
   test('an unknown foreign key into the library refuses', () => {
     expect(out.unknown.reason).toBe('UNKNOWN_FOREIGN_KEY');
     expect(out.unknown.fks).toEqual(['mystery.mystery_fk']);
+  });
+});
+
+describe('duplicate reference drills: review findings', () => {
+  test('floor-test marks and track-block references count as readers', () => {
+    expect(out.readers.by['refused-delete-side-is-read']).toEqual(['d1', 'd2', 'd3']);
+    expect(out.readers.by.deletable).toEqual(['d4']);
+  });
+
+  test('a content difference between copies is reported and changes the fingerprint', () => {
+    expect(out.content.differs).toEqual(['d1']);
+    expect(out.content.sameFp).toBe(false);
+  });
+
+  test('the lock covers the cascaded tables and the track blocks', () => {
+    expect(out.lock.status).toBe('applied');
+    for (const t of ['drill_scale_levels', 'drill_floor_validations', 'track_blocks', 'assignments', 'drills']) {
+      expect(out.lock.sql).toContain('pilot."' + t + '"');
+    }
+  });
+
+  test('a trigger on any locked table refuses before a delete', () => {
+    expect(out.trigger).toEqual({ reason: 'UNKNOWN_TRIGGER', deleted: null });
   });
 });
 

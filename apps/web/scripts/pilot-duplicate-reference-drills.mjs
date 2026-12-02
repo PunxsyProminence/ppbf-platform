@@ -40,9 +40,11 @@ export const AUDIT_ENTITY_TYPE = 'duplicate_reference_drills';
 // Foreign keys into pilot.drill_library that belong to the drill itself and go with it
 // (on delete cascade): its own detail rows, not readers.
 export const OWNED_FOREIGN_KEYS = Object.freeze([
-  'pilot_drill_scale_drill_fk', 'pilot_drill_stop_drill_fk', 'pilot_drill_cues_drill_fk',
-  'pilot_drill_floor_validations_drill_fk', 'pilot_drill_secondary_skills_drill_fk',
+  'pilot_drill_scale_drill_fk', 'pilot_drill_stop_drill_fk', 'pilot_drill_cues_drill_fk', 'pilot_drill_secondary_skills_drill_fk',
 ]);
+// Cascading, but each row is a coach's record per gym that a drill passed floor testing
+// (OD-2026-10-06-026): counted as a reader, so a copy that has one is never deleted.
+export const CASCADING_READER_FOREIGN_KEYS = Object.freeze(['pilot_drill_floor_validations_drill_fk']);
 const RULINGS = Object.freeze(['OD-2026-10-03-002 section 8: establish which copy is in use, then delete the other']);
 const ORG_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const ident = (name) => `"${String(name).replace(/"/g, '""')}"`;
@@ -95,6 +97,11 @@ export function parseOptions(env = process.env, argv = process.argv.slice(2)) {
 }
 
 const sortedEntries = (map) => Object.entries(map).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+// A track block names optional drills inside its details json (no foreign key).
+const TRACK_BLOCK_READS = `select b.organization_id::text as org, e->>'drill_id' as id, count(*)::int as n
+  from pilot.track_blocks b, jsonb_array_elements(case when jsonb_typeof(b.details->'optional_drill_refs') = 'array'
+    then b.details->'optional_drill_refs' else '[]'::jsonb end) e
+ where b.organization_id = any($1::text[]) and e->>'drill_id' is not null group by 1, 2`;
 const total = (readers) => readers.adopted + sortedEntries(readers.direct).reduce((s, [, n]) => s + n, 0);
 
 /**
@@ -109,6 +116,7 @@ export function classifyPairs(snapshot, { copyA, copyB, keep }) {
   const both = [...idsA].filter((id) => idsB.has(id)).sort();
   const pairs = both.map((id) => {
     const sides = { [copyA]: snapshot.readers[copyA][id] ?? empty(), [copyB]: snapshot.readers[copyB][id] ?? empty() };
+    const content_same = snapshot.content?.[copyA]?.[id] === snapshot.content?.[copyB]?.[id];
     const readA = total(sides[copyA]) > 0;
     const readB = total(sides[copyB]) > 0;
     let status;
@@ -119,7 +127,7 @@ export function classifyPairs(snapshot, { copyA, copyB, keep }) {
       deleteFrom = keep === copyA ? copyB : copyA;
       if (total(sides[deleteFrom]) > 0) { status = 'refused-delete-side-is-read'; deleteFrom = null; } else status = 'deletable';
     }
-    return { drill_id: id, status, delete_from: deleteFrom, readers: sides };
+    return { drill_id: id, status, delete_from: deleteFrom, content_same, readers: sides };
   });
   return {
     pairs,
@@ -128,11 +136,11 @@ export function classifyPairs(snapshot, { copyA, copyB, keep }) {
   };
 }
 
-export function planFingerprint(options, foreignKeys, classified) {
+export function planFingerprint(options, foreignKeys, classified, database = null) {
   const key = (o) => JSON.stringify([o.adopted, sortedEntries(o.direct), sortedEntries(o.downstream)]);
   return `sha256:${crypto.createHash('sha256').update(JSON.stringify({
-    organizations: [options.copyA, options.copyB], keep: options.keep ?? null, foreign_keys: foreignKeys,
-    pairs: classified.pairs.map((p) => [p.drill_id, p.status, key(p.readers[options.copyA]), key(p.readers[options.copyB])]),
+    database, organizations: [options.copyA, options.copyB], keep: options.keep ?? null, foreign_keys: foreignKeys,
+    pairs: classified.pairs.map((p) => [p.drill_id, p.status, p.content_same, key(p.readers[options.copyA]), key(p.readers[options.copyB])]),
     only_a: classified.only_in_copy_a, only_b: classified.only_in_copy_b,
   })).digest('hex')}`;
 }
@@ -162,23 +170,42 @@ export async function readSnapshot(client, options, { lock = false } = {}) {
   if (found.length !== 2) return { refusal: 'ORGANIZATION_NOT_FOUND' };
   const libraryFks = await foreignKeysInto(client, 'pilot.drill_library');
   const unknown = libraryFks.filter((fk) => !OWNED_FOREIGN_KEYS.includes(fk.conname)
-    && (fk.cols.length !== 2 || fk.cols[0] !== 'organization_id' || !['a', 'r'].includes(fk.on_delete)))
+    && (fk.cols.length !== 2 || fk.cols[0] !== 'organization_id'
+      || !(['a', 'r'].includes(fk.on_delete) || (fk.on_delete === 'c' && CASCADING_READER_FOREIGN_KEYS.includes(fk.conname)))))
     .map((fk) => `${fk.tbl}.${fk.conname}`);
   const drillFks = await foreignKeysInto(client, 'pilot.drills');
   const unknownDrill = drillFks.filter((fk) => fk.cols.length !== 2 || fk.cols[0] !== 'organization_id').map((fk) => `${fk.tbl}.${fk.conname}`);
   if (unknown.length + unknownDrill.length > 0) return { refusal: 'UNKNOWN_FOREIGN_KEY', foreign_keys: [...unknown, ...unknownDrill] };
   const readerFks = libraryFks.filter((fk) => !OWNED_FOREIGN_KEYS.includes(fk.conname));
+  const hasTrackBlocks = (await client.query("select to_regclass('pilot.track_blocks') is not null as present")).rows[0]?.present === true;
   if (lock) {
-    const tables = new Set(['drill_library', 'drills', ...readerFks.map((fk) => fk.tbl), ...drillFks.map((fk) => fk.tbl)]);
+    // Every table the delete can reach or that can hold a reader, the cascaded ones included.
+    const tables = new Set(['drill_library', 'drills', ...libraryFks.map((fk) => fk.tbl), ...drillFks.map((fk) => fk.tbl),
+      ...(hasTrackBlocks ? ['track_blocks'] : [])]);
     await client.query(`lock table ${[...tables].sort().map((t) => `pilot.${ident(t)}`).join(', ')} in share mode`);
+    const triggers = (await client.query(
+      `select c.relname::text || '.' || t.tgname::text as name from pg_catalog.pg_trigger t join pg_catalog.pg_class c on c.oid = t.tgrelid
+        join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'pilot' and not t.tgisinternal and c.relname = any($1::text[]) order by 1`, [[...tables]])).rows;
+    if (triggers.length > 0) return { refusal: 'UNKNOWN_TRIGGER', triggers: triggers.map((t) => t.name) };
   }
   const ids = {};
   const readers = {};
-  for (const org of orgs) { ids[org] = []; readers[org] = {}; }
+  const content = {};
+  for (const org of orgs) { ids[org] = []; readers[org] = {}; content[org] = {}; }
   const slot = (org, id) => (readers[org][id] ??= { adopted: 0, direct: {}, downstream: {} });
   for (const row of (await client.query(
-    'select organization_id::text as org, drill_id::text as id from pilot.drill_library where organization_id = any($1::text[]) order by 1, 2', [orgs])).rows) {
+    `select organization_id::text as org, drill_id::text as id,
+            md5((to_jsonb(d) - 'organization_id')::text) as digest
+       from pilot.drill_library d where organization_id = any($1::text[]) order by 1, 2`, [orgs])).rows) {
     ids[row.org].push(row.id);
+    content[row.org][row.id] = row.digest;
+  }
+  if (hasTrackBlocks) {
+    for (const row of (await client.query(TRACK_BLOCK_READS, [orgs])).rows) {
+      const r = slot(row.org, row.id);
+      r.direct.track_blocks = (r.direct.track_blocks ?? 0) + row.n;
+    }
   }
   const adopted = new Map(); // `${org}\0${drills.drill_id}` -> reference_drill_id
   for (const row of (await client.query(
@@ -197,14 +224,15 @@ export async function readSnapshot(client, options, { lock = false } = {}) {
     }
   }
   const foreignKeys = [...libraryFks, ...drillFks].map((fk) => `${fk.tbl}.${fk.conname}:${fk.cols.join('+')}:${fk.on_delete}`).sort();
-  return { snapshot: { ids, readers }, foreignKeys };
+  const database = (await client.query('select current_database()::text as name')).rows[0]?.name ?? null;
+  return { snapshot: { ids, readers, content }, foreignKeys, database };
 }
 
 async function plan(client, options, opts) {
   const read = await readSnapshot(client, options, opts);
   if (read.refusal) return read;
   const classified = classifyPairs(read.snapshot, options);
-  return { classified, foreignKeys: read.foreignKeys, fingerprint: planFingerprint(options, read.foreignKeys, classified) };
+  return { classified, foreignKeys: read.foreignKeys, fingerprint: planFingerprint(options, read.foreignKeys, classified, read.database) };
 }
 
 const summary = (classified) => {
@@ -212,6 +240,7 @@ const summary = (classified) => {
   for (const p of classified.pairs) (byStatus[p.status] ??= []).push(p.drill_id);
   return {
     pairs: classified.pairs.length, by_status: Object.fromEntries(Object.entries(byStatus).map(([s, ids]) => [s, ids.length])),
+    content_differs: classified.pairs.filter((p) => !p.content_same).map((p) => p.drill_id),
     drill_ids: byStatus, only_in_copy_a: classified.only_in_copy_a, only_in_copy_b: classified.only_in_copy_b,
   };
 };
@@ -231,7 +260,7 @@ export async function reportDuplicateReferenceDrills(client, options, { log = de
       status: 'report', organizations: { copy_a: options.copyA, copy_b: options.copyB }, keep: options.keep ?? null,
       plan_fingerprint: result.fingerprint, ...summary(result.classified),
       read_pairs: result.classified.pairs.filter((p) => total(p.readers[options.copyA]) + total(p.readers[options.copyB]) > 0)
-        .map((p) => ({ drill_id: p.drill_id, status: p.status, copy_a: p.readers[options.copyA], copy_b: p.readers[options.copyB] })),
+        .map((p) => ({ drill_id: p.drill_id, status: p.status, content_same: p.content_same, copy_a: p.readers[options.copyA], copy_b: p.readers[options.copyB] })),
       note: 'Read-only. Nothing was written. Which copy is in use is not assumed: name it with --keep to bind a delete plan.',
     };
     log('report', out);
@@ -256,11 +285,8 @@ export async function applyDuplicateReferenceDrills(client, options, { log = def
     open = true;
     await client.query("set local lock_timeout = '10s'");
     await client.query("set local statement_timeout = '5min'");
-    const triggers = (await client.query(
-      `select t.tgname::text as name from pg_catalog.pg_trigger t where t.tgrelid = 'pilot.drill_library'::regclass and not t.tgisinternal`)).rows;
-    if (triggers.length > 0) return await refuseInside('UNKNOWN_TRIGGER', { triggers: triggers.map((t) => t.name) });
     const result = await plan(client, options, { lock: true });
-    if (result.refusal) return await refuseInside(result.refusal, result.foreign_keys ? { foreign_keys: result.foreign_keys } : {});
+    if (result.refusal) return await refuseInside(result.refusal, { ...(result.foreign_keys ? { foreign_keys: result.foreign_keys } : {}), ...(result.triggers ? { triggers: result.triggers } : {}) });
     if (result.fingerprint !== options.expectFingerprint) {
       return await refuseInside('PLAN_FINGERPRINT_MISMATCH', {
         expected: options.expectFingerprint, note: 'run a fresh report with the same two organizations and the same --keep, and have it reviewed',
@@ -289,7 +315,7 @@ export async function applyDuplicateReferenceDrills(client, options, { log = def
        values ('data_purged', $1, $2, $1, $3::jsonb)`,
       [deleteFrom, AUDIT_ENTITY_TYPE, JSON.stringify({
         plan_fingerprint: result.fingerprint, kept_organization: options.keep, deleted_organization: deleteFrom,
-        drill_ids_deleted: doomed, drill_ids_refused: refusedPairs.map((p) => p.drill_id), rulings: RULINGS,
+        drill_ids_deleted: doomed, content_differed: classified.pairs.filter((p) => doomed.includes(p.drill_id) && !p.content_same).map((p) => p.drill_id), drill_ids_refused: refusedPairs.map((p) => p.drill_id), rulings: RULINGS,
       })],
     );
     await client.query('commit');
