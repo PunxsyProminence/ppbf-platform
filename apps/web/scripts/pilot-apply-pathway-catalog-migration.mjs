@@ -126,6 +126,11 @@ export const STAGE_KEY_STATE_QUERY = `
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
+    // The first apply takes ACCESS EXCLUSIVE locks (table creates, the trigger and key
+    // changes on existing tables). Rather than queue behind a long transaction without limit,
+    // give up after 10 s; the operator re-runs in a quieter moment. Nothing is half-applied:
+    // the timeout throws, the catch rolls back, and the whole migration is one transaction.
+    await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);
     assertReadiness(readiness.rows[0]);
