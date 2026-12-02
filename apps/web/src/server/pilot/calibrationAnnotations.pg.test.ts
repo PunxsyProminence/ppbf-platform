@@ -1148,6 +1148,24 @@ describe('a received punch, through the store', () => {
     expect((await edit(first.event_id, { contactResult: 'no_contact', contactMs: null })).contact_result).toBe('no_contact');
   });
 
+  test('the replace path\'s question: an event is linked at either end, and nothing else is', async () => {
+    const setId = await newSet05(ANNOTATOR_A, await newClip('C-RCV-ENDS'));
+    const thrown = await annotations.recordAnnotationEvent(punch05(setId));
+    const other = await annotations.recordAnnotationEvent(punch05(setId, {
+      startMs: CLIP_START_MS + 2_000, endMs: CLIP_START_MS + 2_400, contactMs: CLIP_START_MS + 2_200,
+    }));
+    const taken = await annotations.recordAnnotationEvent(received05(setId, { receivedFromEventId: thrown.event_id }));
+    const unlinked = await annotations.recordAnnotationEvent(received05(setId));
+    const asked = (eventId: string) => annotations.eventHasReceivedLink(ORG_ID, setId, eventId);
+
+    expect(await asked(thrown.event_id)).toBe(true);
+    expect(await asked(taken.event_id)).toBe(true);
+    expect(await asked(other.event_id)).toBe(false);
+    expect(await asked(unlinked.event_id)).toBe(false);
+    // Another set's link never answers for this one.
+    expect(await annotations.eventHasReceivedLink(ORG_ID, crypto.randomUUID(), thrown.event_id)).toBe(false);
+  });
+
   test('deleting the punch clears the link and keeps the received punch', async () => {
     const setId = await newSet05(ANNOTATOR_A, await newClip('C-RCV-DEL'));
     const thrown = await annotations.recordAnnotationEvent(punch05(setId));

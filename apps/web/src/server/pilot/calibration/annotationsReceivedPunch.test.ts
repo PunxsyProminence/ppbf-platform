@@ -142,7 +142,15 @@ describe('recording a received punch on a 0.5 set', () => {
     expect(inserted()).toBe(false);
   });
 
-  test('a link to itself is refused before anything is written', async () => {
+  test.each([false, 0, '   '])('a link that is not an id (%p) is refused, never stored as no link', async (value) => {
+    const refusal = await attempt(V05, received({ receivedFromEventId: value as never }));
+    expect(refusal?.message).toMatch(/^Missing received_from_event_id/);
+    expect(inserted()).toBe(false);
+  });
+
+  test('a link to itself is refused before anything is written, spaces and all', async () => {
+    expect((await attempt(V05, received({ eventId: ' evt-received ', receivedFromEventId: 'evt-received' })))?.message)
+      .toBe('Missing received_from_event_id: an event cannot point at itself');
     const refusal = await attempt(V05, received({ receivedFromEventId: 'evt-received' }));
     expect(refusal?.message).toBe('Missing received_from_event_id: an event cannot point at itself');
     expect(inserted()).toBe(false);
@@ -326,6 +334,21 @@ describe('editing in place', () => {
     expect((refusal as PilotError).status).toBe(409);
     expect((refusal as PilotError).code).toBe('CALIBRATION_PUNCH_HAS_RECEIVED_EVENT');
     expect(refusal?.message).toMatch(/^Conflict: a received punch is linked to this punch/);
+  });
+
+  test('a link the database cannot find is the 400 naming the link, not a marks 409, when the span moved too', async () => {
+    const refusal = await editAttempt(V05, STORED_RECEIVED, { startMs: 1_050, receivedFromEventId: 'evt-typo' }, () => {
+      throw Object.assign(new Error('CALIBRATION_RECEIVED_FROM_NOT_IN_THIS_SET'), { code: '23503' });
+    });
+    expect(refusal).not.toBeInstanceOf(PilotError);
+    expect(refusal?.message).toBe('Missing received_from_event_id: no such event in this annotation set');
+  });
+
+  test("an actor moved onto the linked punch's fighter names actor_track", async () => {
+    const refusal = await editAttempt(V05, STORED_RECEIVED, { actorTrack: 'fighter_1', opponentTrack: 'fighter_2' }, () => {
+      throw Object.assign(new Error('CALIBRATION_RECEIVED_FROM_SAME_FIGHTER'), { code: '23514' });
+    });
+    expect(refusal?.message).toMatch(/^Missing actor_track: a received punch's actor is the fighter hit/);
   });
 
   test.each([

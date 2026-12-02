@@ -486,7 +486,7 @@ function resolveEventShape(input: RecordAnnotationEventInput): ResolvedEventShap
     if (input.defendsAgainstEventId) {
       throw new Error('Missing defends_against_event_id: a punch defends against nothing');
     }
-    if (input.receivedFromEventId) {
+    if (input.receivedFromEventId !== null && input.receivedFromEventId !== undefined) {
       throw new Error('Missing received_from_event_id: only a received punch names the punch it took');
     }
     const sequenceOrder = input.sequenceOrder ?? null;
@@ -544,9 +544,9 @@ function resolveEventShape(input: RecordAnnotationEventInput): ResolvedEventShap
       sequenceOrder: null,
       counterAgainstEventId: null,
       defendsAgainstEventId: null,
-      receivedFromEventId: input.receivedFromEventId
-        ? requireNonEmpty(input.receivedFromEventId, 'received_from_event_id')
-        : null,
+      receivedFromEventId: input.receivedFromEventId === null || input.receivedFromEventId === undefined
+        ? null
+        : requireNonEmpty(input.receivedFromEventId, 'received_from_event_id'),
     };
   }
 
@@ -659,7 +659,7 @@ export async function recordAnnotationEvent(
   assertEventClassInVersion(context.ontology_version, eventClass);
   assertVersionEventRules(context.ontology_version, fields);
   assertFighterTracks(context.ontology_version, input.actorTrack, input.opponentTrack ?? null);
-  if (shape.receivedFromEventId !== null && shape.receivedFromEventId === input.eventId) {
+  if (shape.receivedFromEventId !== null && shape.receivedFromEventId === requireNonEmpty(input.eventId, 'event_id')) {
     throw new Error('Missing received_from_event_id: an event cannot point at itself');
   }
 
@@ -861,6 +861,11 @@ function translateReceivedPunchRefusal(error: unknown): never {
 function translateEventUpdateRefusal(error: unknown, moved: string[]): never {
   const refusal = (error ?? {}) as { message?: unknown; code?: unknown; constraint?: unknown };
   if (isReceivedPunchRefusal(error)) {
+    if (refusal.message === 'CALIBRATION_RECEIVED_FROM_SAME_FIGHTER' && moved.includes('actor')) {
+      throw new Error(
+        "Missing actor_track: a received punch's actor is the fighter hit, never the fighter whose punch it is linked to",
+      );
+    }
     translateReceivedPunchRefusal(error);
   }
   for (const field of ['counter', 'defends'] as const) {
@@ -1028,6 +1033,34 @@ export async function updateAnnotationEvent(
     }
     return row;
   }).catch((error) => translateEventUpdateRefusal(error, moved));
+}
+
+/**
+ * Whether an event is either end of a received punch's link: it holds one, or
+ * a received punch in its set names it.
+ *
+ * For the replace path, which cannot keep a link: a replaced received punch's
+ * copy would collide with its own link (one per punch), and a replaced punch's
+ * delete clears the link pointing at it. On the given connection when one is
+ * passed, so the delete can ask under its row lock: a link being made to the
+ * event waits for that lock (the database's guard reads the punch FOR SHARE).
+ */
+export async function eventHasReceivedLink(
+  organizationId: string,
+  annotationSetId: string,
+  eventId: string,
+  client?: PoolClient,
+): Promise<boolean> {
+  const sql = `select exists (
+       select 1 from pilot.calibration_annotation_events
+        where organization_id = $1 and annotation_set_id = $2
+          and ((event_id = $3 and received_from_event_id is not null) or received_from_event_id = $3)
+     ) as linked`;
+  const params = [organizationId, annotationSetId, eventId];
+  const row = client
+    ? (await client.query<{ linked: boolean }>(sql, params)).rows[0]
+    : await queryOne<{ linked: boolean }>(sql, params);
+  return row?.linked === true;
 }
 
 /**
