@@ -5,7 +5,9 @@
 // What needs a real database to prove:
 //   * the migration creates the table from nothing and re-applies as a no-op;
 //   * the real runner refuses a database without the table, an index, a guard
-//     or the trigger;
+//     or either trigger;
+//   * an entry a live bout links stays entered (App Overwatch on #2312, A):
+//     voiding the bout releases it, and re-entry still works;
 //   * the vocabularies (eleven USA Boxing methods, two bout types, results,
 //     yes/no/unknown, 10/12/16 oz, the segment presentation words) admit
 //     exactly their values, and rounds completed never exceed rounds scheduled;
@@ -102,6 +104,8 @@ async function findFreePort(): Promise<number> {
 }
 
 async function dropMigration(client: Client): Promise<void> {
+  await client.query('drop trigger if exists trg_external_competition_entries_bout_guard on pilot.external_competition_entries');
+  await client.query('drop function if exists pilot.bout_records_entry_withdraw_guard()');
   await client.query('drop table if exists pilot.bout_records');
   await client.query('drop function if exists pilot.bout_records_guard()');
 }
@@ -360,7 +364,7 @@ describe('bout-records migration: apply and readiness', () => {
     }
   });
 
-  test('the real runner REFUSES a database without the table, an index, a guard or the trigger', async () => {
+  test('the real runner REFUSES a database without the table, an index, a guard or either trigger', async () => {
     const client = await freshDatabase('bouts_not_ready');
     try {
       await applyMigrationTransaction(client, 'select 1');
@@ -379,6 +383,27 @@ describe('bout-records migration: apply and readiness', () => {
       await client.query('alter table pilot.bout_records disable trigger trg_bout_records_guard');
       await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(/BOUT_RECORDS_TABLE_NOT_READY/);
       await client.query('alter table pilot.bout_records enable trigger trg_bout_records_guard');
+      await client.query('alter table pilot.bout_records enable replica trigger trg_bout_records_guard');
+      await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(/BOUT_RECORDS_TABLE_NOT_READY/);
+      await client.query('alter table pilot.bout_records enable trigger trg_bout_records_guard');
+      await expect(applyMigrationTransaction(client, 'select 1')).resolves.toBeUndefined();
+
+      // The entry guard (App Overwatch on #2312, A) is part of this migration too.
+      await client.query(
+        'alter table pilot.external_competition_entries disable trigger trg_external_competition_entries_bout_guard',
+      );
+      await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(/BOUT_RECORDS_TABLE_NOT_READY/);
+      await client.query(
+        'alter table pilot.external_competition_entries enable replica trigger trg_external_competition_entries_bout_guard',
+      );
+      await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(/BOUT_RECORDS_TABLE_NOT_READY/);
+      await client.query(
+        'alter table pilot.external_competition_entries enable trigger trg_external_competition_entries_bout_guard',
+      );
+      await expect(applyMigrationTransaction(client, 'select 1')).resolves.toBeUndefined();
+      await client.query('drop trigger trg_external_competition_entries_bout_guard on pilot.external_competition_entries');
+      await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(/BOUT_RECORDS_TABLE_NOT_READY/);
+      await applyMigrationTransaction(client, migrationSql);
 
       await dropMigration(client);
       await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(/BOUT_RECORDS_TABLE_NOT_READY/);
@@ -543,6 +568,112 @@ describe('bout records: where the result lives (plan Q5 A)', () => {
         insertBout(client, { method: 'rsc', bout_type: 'developmental', result: 'no_decision' }),
       ).resolves.toBeDefined();
     } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('bout records: an entry a live bout links stays entered (App Overwatch on #2312, A)', () => {
+  test('withdrawal is refused while a live bout links the entry; voiding the bout releases it; re-entry still works', async () => {
+    const client = await freshDatabase('bouts_entry_guard');
+    const withdraw = (org: string, entryId: string) =>
+      client.query(
+        `update pilot.external_competition_entries set status = 'withdrawn', updated_at = now()
+          where organization_id = $1 and entry_id = $2 and status = 'entered'
+          returning entry_id`,
+        [org, entryId],
+      );
+    // addCompetitionEntry's re-entry upsert (src/server/pilot/externalCompetition.ts).
+    const reenter = (org: string, athleteId: string) =>
+      client.query(
+        `insert into pilot.external_competition_entries
+           (organization_id, entry_id, competition_id, athlete_id, created_by_account_id)
+         values ($1, 'entry-new', 'comp-1', $2, $3)
+         on conflict (organization_id, competition_id, athlete_id) do update
+           set status = 'entered', result = null, lesson_note = '',
+               created_by_account_id = excluded.created_by_account_id, updated_at = now()
+           where pilot.external_competition_entries.status = 'withdrawn'
+         returning entry_id`,
+        [org, athleteId, COACH_ID],
+      );
+    try {
+      const bout = await insertBout(client, { entry_id: 'entry-1', result: null });
+      // The entry still takes its result while the bout links it.
+      await client.query(
+        `update pilot.external_competition_entries set result = 'won' where organization_id = $1 and entry_id = 'entry-1'`,
+        [ORG_ID],
+      );
+      await expect(withdraw(ORG_ID, 'entry-1')).rejects.toThrow(/COMPETITION_ENTRY_HAS_BOUT/);
+
+      // Another gym's entry of the same name, and an entry with no bout, withdraw and re-enter as before.
+      expect((await withdraw(OTHER_ORG_ID, 'entry-1')).rows).toEqual([{ entry_id: 'entry-1' }]);
+      expect((await reenter(OTHER_ORG_ID, ATHLETE_ID)).rows).toEqual([{ entry_id: 'entry-1' }]);
+      expect((await withdraw(ORG_ID, 'entry-other')).rows).toEqual([{ entry_id: 'entry-other' }]);
+      expect((await reenter(ORG_ID, OTHER_ATHLETE_ID)).rows).toEqual([{ entry_id: 'entry-other' }]);
+
+      // Marked entered in error, the bout releases its entry.
+      await updateBout(
+        client,
+        bout,
+        `voided_at = clock_timestamp(), voided_by_account_id = $3, voided_by_role = 'organization_admin', void_reason = 'wrong entry'`,
+        [ADMIN_ID],
+      );
+      expect((await withdraw(ORG_ID, 'entry-1')).rows).toEqual([{ entry_id: 'entry-1' }]);
+      expect((await reenter(ORG_ID, ATHLETE_ID)).rows).toEqual([{ entry_id: 'entry-1' }]);
+      const { rows } = await client.query(
+        `select status, result from pilot.external_competition_entries where organization_id = $1 and entry_id = 'entry-1'`,
+        [ORG_ID],
+      );
+      expect(rows).toEqual([{ status: 'entered', result: null }]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a bout and a withdrawal at the same moment: the second waits for the first, then is refused', async () => {
+    const client = await freshDatabase('bouts_entry_race');
+    const other = new Client({ connectionString: connectionStringFor('bouts_entry_race') });
+    const watcher = new Client({ connectionString: connectionStringFor('bouts_entry_race') });
+    await other.connect();
+    await watcher.connect();
+    const otherPid: number = (await other.query('select pg_backend_pid() as pid')).rows[0].pid;
+    // Polled from a third connection: an open transaction sees a cached pg_stat_activity.
+    const otherWaitsOnLock = async () => {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        const { rowCount } = await watcher.query(
+          `select 1 from pg_stat_activity where pid = $1 and wait_event_type = 'Lock'`,
+          [otherPid],
+        );
+        if (rowCount) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error('the second write never waited for the first');
+    };
+    const withdrawSql = `update pilot.external_competition_entries set status = 'withdrawn', updated_at = now()
+                          where organization_id = $1 and entry_id = 'entry-1' and status = 'entered'`;
+    try {
+      // Withdrawal first: the bout waits, then finds the entry withdrawn.
+      await client.query('begin');
+      await client.query(withdrawSql, [ORG_ID]);
+      const lateBout = insertBout(other, { entry_id: 'entry-1', result: null });
+      lateBout.catch(() => {});
+      await otherWaitsOnLock();
+      await client.query('commit');
+      await expect(lateBout).rejects.toThrow(/BOUT_RECORD_ENTRY_WITHDRAWN/);
+      await client.query(`update pilot.external_competition_entries set status = 'entered' where organization_id = $1 and entry_id = 'entry-1'`, [ORG_ID]);
+
+      // Bout first: the withdrawal waits, then finds the live bout.
+      await client.query('begin');
+      await insertBout(client, { entry_id: 'entry-1', result: null });
+      const lateWithdraw = other.query(withdrawSql, [ORG_ID]);
+      lateWithdraw.catch(() => {});
+      await otherWaitsOnLock();
+      await client.query('commit');
+      await expect(lateWithdraw).rejects.toThrow(/COMPETITION_ENTRY_HAS_BOUT/);
+    } finally {
+      await other.end();
+      await watcher.end();
       await client.end();
     }
   });

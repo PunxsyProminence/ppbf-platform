@@ -97,8 +97,14 @@ const READINESS_QUERY = `
       select 1 from pg_trigger
       where tgrelid = to_regclass('pilot.bout_records')
         and tgname = 'trg_bout_records_guard'
-        and not tgisinternal and tgenabled <> 'D'
-    ) as guard_trigger_ready
+        and not tgisinternal and tgenabled in ('O', 'A')
+    ) as guard_trigger_ready,
+    exists (
+      select 1 from pg_trigger
+      where tgrelid = to_regclass('pilot.external_competition_entries')
+        and tgname = 'trg_external_competition_entries_bout_guard'
+        and not tgisinternal and tgenabled in ('O', 'A')
+    ) as entry_withdraw_guard_ready
 `;
 
 function assertReadiness(row) {

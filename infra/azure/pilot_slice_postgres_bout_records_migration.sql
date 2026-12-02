@@ -227,9 +227,13 @@ begin
         raise exception 'BOUT_RECORD_RESULT_REQUIRED: a bout not linked to a competition entry records its own result';
       end if;
     else
+      -- FOR SHARE holds the entry row until this transaction ends, so a
+      -- withdrawal at the same moment waits and then sees this bout, and a
+      -- bout saved while a withdrawal is pending waits and then sees it.
       select e.athlete_id, e.status into entry_athlete, entry_status
         from pilot.external_competition_entries e
-       where e.organization_id = new.organization_id and e.entry_id = new.entry_id;
+       where e.organization_id = new.organization_id and e.entry_id = new.entry_id
+         for share of e;
       -- An entry that does not exist in this gym is the foreign key's to report.
       if found and entry_athlete is distinct from new.athlete_id then
         raise exception 'BOUT_RECORD_ENTRY_OTHER_ATHLETE: the competition entry is for another member';
@@ -306,6 +310,34 @@ drop trigger if exists trg_bout_records_guard on pilot.bout_records;
 create trigger trg_bout_records_guard
   before insert or update or delete on pilot.bout_records
   for each row execute function pilot.bout_records_guard();
+
+-- AN ENTRY WITH A RECORDED BOUT STAYS ENTERED (App Overwatch on PR #2312,
+-- answer A). A linked bout reads its entry's result, and re-entering a
+-- withdrawn entry clears that result and its lesson
+-- (src/server/pilot/externalCompetition.ts). So an entry is not withdrawn
+-- while a live bout links it; marking the bout entered in error releases it.
+-- Every entry without a live bout is withdrawn and re-entered as before
+-- (OD-2026-10-05-024 item 6).
+create or replace function pilot.bout_records_entry_withdraw_guard() returns trigger
+language plpgsql as $$
+begin
+  if new.status = 'withdrawn' and old.status is distinct from 'withdrawn'
+     and exists (select 1 from pilot.bout_records b
+                  where b.organization_id = old.organization_id and b.entry_id = old.entry_id
+                    and b.voided_at is null) then
+    raise exception 'COMPETITION_ENTRY_HAS_BOUT: an entry with a recorded bout is not withdrawn; mark the bout entered in error first';
+  end if;
+  return new;
+end;
+$$;
+
+-- `create or replace trigger` (PG14+; this migration requires PG15) takes a
+-- lighter lock than drop and create on this existing, busy table. To roll
+-- back by hand, drop this trigger before pilot.bout_records, or every
+-- withdrawal fails on the missing table.
+create or replace trigger trg_external_competition_entries_bout_guard
+  before update on pilot.external_competition_entries
+  for each row execute function pilot.bout_records_entry_withdraw_guard();
 
 comment on table pilot.bout_records is
   'Backbone P8 bout records. A linked bout reads its competition entry''s result; only an unlinked bout stores one, and a loss needs a lesson. An outside suspension is a linked P22 medical restriction, never a second record. Facts fixed once written; void by a gym admin; never deleted while the member exists.';
