@@ -758,6 +758,7 @@
     "pdf-parse": "^2.4.5",
     "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
+    "qrcode-generator": "^2.0.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "web-push": "3.6.7"
@@ -781,6 +782,7 @@
     "eslint-config-next": "16.4.6",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
+    "jsqr": "^1.4.0",
     "tailwindcss": "^4.3.5",
     "ts-jest": "^29.4.15",
     "tsx": "^4.23.15",

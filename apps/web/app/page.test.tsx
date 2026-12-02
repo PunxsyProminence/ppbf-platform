@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import HomePage, { generateMetadata } from './page';
 import RootLayout, { generateMetadata as generateRootMetadata } from './layout';
 import { OrganizationProfileProvider } from '@/components/OrganizationProfileProvider';
+import { decodeQr } from '@/src/testing/decodeQr';
 import { PPBF_PROFILE } from '@/src/testing/organizationProfileFixtures';
 
 jest.mock('next/link', () => ({ __esModule: true, default: ({ children, href }: { children: ReactNode; href: string }) => <a href={href}>{children}</a> }));
@@ -79,6 +80,12 @@ test('support block links both monitored addresses and the two Stripe donation l
   );
   expect(byText('Donations, refunds and cancellations').getAttribute('href')).toBe('/refund-policy');
   expect(support.textContent).not.toMatch(/tax-deductible/i);
+  // The code beside each button opens the same page as the button.
+  for (const a of [donate, monthly]) {
+    const code = a.parentElement?.querySelector('svg') as SVGSVGElement;
+    expect(decodeQr(code)).toBe(a.getAttribute('href'));
+  }
+  expect(support.querySelectorAll('svg')).toHaveLength(2);
 });
 
 test('the hero has a ghost Donate button between Programs and Log In that jumps to #support', async () => {
