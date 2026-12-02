@@ -70,7 +70,8 @@ const WAIVER_TYPES = [
   // type, not `general` reused. Research consent never shares a document with the release.
   // The register keeps that a version was signed (consent_version), not the text. Not in
   // TRACKED_WAIVER_TYPES (waiverCompliance.ts), so Waiver Compliance and gym setup read as
-  // before. Labels PROPOSED, lane BB-2; Jason's to change.
+  // before. Labels PROPOSED, lane BB-2; Jason's to change. Signer roles stay guardian, athlete
+  // and organization_admin: the design's self, parent_1 and parent_2 map onto them (the plan's GO on #2309: no new values).
   { value: 'release', label: 'Release of liability' },
   { value: 'risk_acknowledgment', label: 'Risk acknowledgment' },
   { value: 'research_consent', label: 'Research consent' },

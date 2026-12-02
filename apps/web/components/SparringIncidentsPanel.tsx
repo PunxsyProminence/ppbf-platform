@@ -243,6 +243,7 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
     setRefusal(null);
     setUnsure(false);
     setSaved(null);
+    let answered: Response | null = null;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/sparring-incidents`, {
         method: 'POST',
@@ -260,11 +261,8 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
         }
         return known ? 'refused' : 'unknown';
       }
-      const answer = onSaved ? await response.json().catch(() => null) : null;
-      if (live.current) {
-        setSaved(done);
-        onSaved?.(answer);
-      }
+      if (live.current) setSaved(done);
+      answered = response;
       return 'saved';
     } catch {
       // A lost answer looks like a lost request: whether it saved is not known.
@@ -278,6 +276,10 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
       if (live.current) await read();
       writing.current = false;
       if (live.current) setBusy(false);
+      // The save's answer body (its notes' showings) is read after the lock is let go: a body
+      // that never arrives holds no control and no save (OD-2026-10-10-007 ruling 3).
+      const later = answered as Response | null;
+      if (later && onSaved) void later.json().then((answer: unknown) => { if (live.current) onSaved(answer); }, () => {});
     }
   };
 

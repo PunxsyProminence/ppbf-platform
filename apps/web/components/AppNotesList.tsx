@@ -32,7 +32,7 @@ export interface ShownNote {
   event_id?: string | null;
 }
 
-export interface UncheckedNote { key: string; athlete_id: string; reason: string; detail: string }
+export interface UncheckedNote { key: string; athlete_id: string; reason: 'could_not_read' | 'not_recorded'; detail: string }
 
 /** A save's app_notes as this screen can draw it; 'not_checked' = null, missing or unreadable. */
 export type NotesAnswer = { notes: ShownNote[]; unchecked: UncheckedNote[]; hidden: number } | 'not_checked';
@@ -48,6 +48,12 @@ export const APP_NOTE_TITLES: Readonly<Record<string, string>> = {
   concussion_information: 'Concussion information',
 };
 const titleOf = (key: string) => APP_NOTE_TITLES[key] ?? key;
+/** Neutral names for a note that could not be checked: never the note's own negative. Copy PROPOSED, lane BB-2. */
+const UNCHECKED_TITLES: Readonly<Record<string, string>> = {
+  no_current_physical: 'Current physical', under_8_contact: 'Age', not_covered_usab: 'USA Boxing insurance cover',
+  usab_pairing: 'USA Boxing pairing', masters_check: 'Masters check',
+};
+const REASON_WORDS = { not_recorded: 'not recorded', could_not_read: 'could not be read' } as const;
 
 const texts = (value: unknown): value is string[] => Array.isArray(value) && value.every((s) => typeof s === 'string');
 const isLine = (value: unknown): value is NoteLine => {
@@ -67,7 +73,8 @@ export function isShownNote(value: unknown): value is ShownNote {
 
 const isUnchecked = (value: unknown): value is UncheckedNote => {
   const item = value as Record<string, unknown> | null;
-  return !!item && typeof item.key === 'string' && typeof item.athlete_id === 'string' && typeof item.detail === 'string';
+  return !!item && typeof item.key === 'string' && typeof item.athlete_id === 'string' && typeof item.detail === 'string'
+    && (item.reason === 'not_recorded' || item.reason === 'could_not_read');
 };
 
 /** The sparring save's app_notes. A note that cannot be drawn is counted, never dropped silently. */
@@ -79,7 +86,9 @@ export function readNotesAnswer(value: unknown): NotesAnswer {
   return { notes, unchecked, hidden: answer.notes.length - notes.length + answer.unchecked.length - unchecked.length };
 }
 
-type Seen = 'ready' | 'sending' | 'already' | 'failed' | { at: string | null };
+type Seen = 'ready' | 'sending' | 'already' | 'failed' | 'final' | { at: string | null };
+/** app-notes/route.ts: 400 a body it refuses, 403 a role or session it refuses, 404 gone or not yours. A retry cannot change those. */
+const FINAL = new Set([400, 403, 404]);
 
 /** The one-tap "seen": POST { event_id } only. */
 function SeenTap({ eventId }: { eventId: string }) {
@@ -98,24 +107,28 @@ function SeenTap({ eventId }: { eventId: string }) {
       });
       const payload = (await response.json().catch(() => null)) as { event?: { seen_at?: unknown } } | null;
       const at = payload?.event?.seen_at;
-      setSeen(response.ok ? { at: typeof at === 'string' ? at : null } : response.status === 409 ? 'already' : 'failed');
+      setSeen(response.ok ? { at: typeof at === 'string' ? at : null }
+        : response.status === 409 ? 'already' : FINAL.has(response.status) ? 'final' : 'failed');
     } catch {
       setSeen('failed');
     } finally {
       sending.current = false;
     }
   };
-  if (typeof seen === 'object') {
-    const when = seen.at ? formatGymDateTime(seen.at) : null;
-    return <p className="t-body font-semibold">{when ? `Seen ${when}.` : 'Seen.'}</p>;
-  }
-  if (seen === 'already') return <p className="t-body font-semibold">Already marked seen.</p>;
+  const when = typeof seen === 'object' && seen.at ? formatGymDateTime(seen.at) : null;
+  const said = typeof seen === 'object' ? (when ? `Seen ${when}.` : 'Seen.')
+    : seen === 'already' ? 'Already marked seen.'
+      : seen === 'final' ? 'This showing cannot be marked seen.'
+        : seen === 'failed' ? 'Seen was not recorded. Try again.' : null;
+  // The outcome is announced politely: information, never an alert.
   return (
     <div className="space-y-[var(--s2)]">
-      {seen === 'failed' && <p className="t-body">Seen was not recorded. Try again.</p>}
-      <button type="button" className="btn" onClick={() => void tap()}>
-        {seen === 'sending' ? 'Saving…' : seen === 'failed' ? 'Try again' : 'Seen'}
-      </button>
+      <div aria-live="polite">{said && <p className="t-body font-semibold">{said}</p>}</div>
+      {(seen === 'ready' || seen === 'sending' || seen === 'failed') && (
+        <button type="button" className="btn" onClick={() => void tap()}>
+          {seen === 'sending' ? 'Saving…' : seen === 'failed' ? 'Try again' : 'Seen'}
+        </button>
+      )}
     </div>
   );
 }
@@ -207,7 +220,7 @@ export default function AppNotesList({ answer, whoOf }: {
           <ul className="space-y-[var(--s2)]">
             {unchecked.map((item) => (
               <li key={`${item.key}:${item.athlete_id}`} className="t-body">
-                {titleOf(item.key)}: could not check. {who(item.athlete_id) ? `About ${who(item.athlete_id)}. ` : ''}{item.detail}
+                {UNCHECKED_TITLES[item.key] ?? item.key}: could not check, {REASON_WORDS[item.reason]}. {who(item.athlete_id) ? `About ${who(item.athlete_id)}. ` : ''}{item.detail}
               </li>
             ))}
           </ul>

@@ -885,9 +885,13 @@ export default function CoachSparringExposurePage() {
                 </div>
               </div>
             )}
-            {/* P14 notes (BB2-13): information, after the save, never a hold. A note about
-                another member (the partner) is named from the roster, never by id. */}
-            {message?.kind === 'ok' && savedNotes && (
+            {/* P14 notes (BB2-13): information, after the save, never a hold. Shown while
+                savedNotes holds them: set only by a successful save, cleared by the next save
+                and by a re-pick. whoOf is a guard, not a path today: the server stamps every
+                sparring note and unchecked item with the saved member's id (appNotes.ts:221-226),
+                partner pairing included. Should that change, another member is named from the
+                roster, never by id. */}
+            {savedNotes && (
               <AppNotesList answer={savedNotes.answer} whoOf={(id) => (id === savedNotes.athleteId
                 ? null : athletes.find((a) => a.athlete_id === id)?.full_name ?? 'the partner')} />
             )}

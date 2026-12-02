@@ -406,13 +406,14 @@ it.each([
   fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'A Guardian' } });
   fireEvent.change(screen.getByLabelText('Date signed'), { target: { value: '2026-08-15' } });
   fireEvent.change(what, { target: { value } });
+  fireEvent.change(screen.getByLabelText('Consent version'), { target: { value: `${value}-2026-11` } });
   fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/domain-upsert'))).toBe(true));
   const call = fetchMock.mock.calls.find(([u]) => String(u).includes('/domain-upsert'));
   const sent = JSON.parse(String((call?.[1] as RequestInit).body));
   expect(sent.payload.waiver_type).toBe(value);
   expect(sent.payload.signed_by_role).toBe('guardian');
-  expect(typeof sent.payload.consent_version).toBe('string');
+  expect(sent.payload.consent_version).toBe(`${value}-2026-11`);
 });
 
 it('adds no signer role and leaves the tracked types as they were', async () => {

@@ -53,7 +53,7 @@ function incident(overrides: Record<string, unknown> = {}) {
 
 let calls: Array<{ url: string; method: string; body?: Record<string, unknown> }>;
 
-function serve(incidents: unknown[] | 'fail', post: { status?: number; error?: string; hold?: boolean; answer?: unknown } = {}) {
+function serve(incidents: unknown[] | 'fail', post: { status?: number; error?: string; hold?: boolean; answer?: unknown; stall?: boolean } = {}) {
   calls = [];
   global.fetch = jest.fn((url: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
@@ -64,6 +64,7 @@ function serve(incidents: unknown[] | 'fail', post: { status?: number; error?: s
     if (method === 'POST') {
       if (post.hold) return new Promise<Response>(() => {});
       const status = post.status ?? 200;
+      if (post.stall) return Promise.resolve({ ok: true, status, json: () => new Promise(() => {}) } as unknown as Response);
       return Promise.resolve({ ok: status < 300, status, json: async () => (status < 300 ? post.answer ?? { ok: true } : { error: post.error }) } as Response);
     }
     if (incidents === 'fail') return Promise.resolve({ ok: false, status: 500, json: async () => ({}) } as Response);
@@ -186,7 +187,7 @@ describe('P14 showings on the record answer (BB2-13)', () => {
     expect(report.textContent).toContain('Seen October 2, 2026 at 3:00 PM.');
   });
 
-  test('a list read (and an answer whose showings were not recorded) draws the notes as before: full, no tap', async () => {
+  test('an answer whose notes carry no showing draws them as the list does: full, no tap', async () => {
     await show([H3], { status: 201, answer: { ok: true, incident: H3 } });
     await recordIt();
     for (const note of within(screen.getByTestId('spar-incident')).getAllByTestId(/^spar-note-/)) {
@@ -194,6 +195,49 @@ describe('P14 showings on the record answer (BB2-13)', () => {
       expect(note.textContent).not.toMatch(/not recorded, so it cannot be marked seen/);
     }
     expect(screen.getByTestId('spar-note-concussion_information').textContent).toContain('Concussion information: test text.');
+  });
+
+  test('a save whose answer body never arrives holds nothing: saved, controls free, the page told', async () => {
+    const busy: boolean[] = [];
+    await show([], { status: 201, stall: true }, (b) => busy.push(b));
+    await recordIt();
+    expect(screen.getByRole('status').textContent).toBe('Incident saved.');
+    expect((screen.getByRole('button', { name: 'Record a hard incident' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(busy[busy.length - 1]).toBe(false);
+  });
+
+  test('a showing attaches only to its own incident', async () => {
+    const H2 = incident({ incident_id: 'b', exposure_id: 'e2', incident_type: 'H2_knockdown_or_count', notes: [USAB] });
+    await show([H3, H2], { status: 201, answer: { ok: true, incident: { ...H3, notes: [
+      { ...USAB, athlete_id: 'ath-1', display: 'badge', event_id: EVENT },
+    ] } } });
+    await recordIt();
+    const [a, b] = screen.getAllByTestId('spar-incident');
+    expect(within(a).getByTestId('spar-note-usab_incident_report').getAttribute('data-display')).toBe('badge');
+    const other = within(b).getByTestId('spar-note-usab_incident_report');
+    expect(other.textContent).toContain('USA Boxing reports: test text.');
+    expect(within(other).queryByRole('button', { name: /Seen|Read the note/ })).toBeNull();
+  });
+
+  test.each(['athlete', 'both'])("an '%s' incident's note, about the member on screen, names no one", async (involved) => {
+    await show([{ ...H3, involved }], { status: 201, answer: { ok: true, incident: { ...H3, involved, notes: [
+      { ...USAB, athlete_id: 'ath-1', display: 'full', event_id: EVENT },
+    ] } } });
+    await recordIt();
+    const note = screen.getByTestId('spar-note-usab_incident_report');
+    expect(note.textContent).toContain('USA Boxing reports: test text.');
+    expect(note.textContent).not.toContain('About');
+  });
+
+  test('every text element in a note card wears a type class', async () => {
+    await show([H3], { status: 201, answer: { ok: true, incident: { ...H3, notes: [
+      { ...USAB, athlete_id: 'ath-2', display: 'badge', event_id: EVENT }, { ...CRT, athlete_id: 'ath-2', display: 'full', event_id: null },
+    ] } } });
+    await recordIt();
+    const untyped = screen.getAllByTestId(/^spar-note-/).flatMap((card) => [...card.querySelectorAll('*')]
+      .filter((el) => el.tagName !== 'BUTTON' && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim()))
+      .filter((el) => !['t-body', 't-label', 't-eyebrow'].some((name) => el.classList.contains(name))));
+    expect(untyped.map((el) => el.outerHTML)).toEqual([]);
   });
 });
 

@@ -101,7 +101,7 @@ test('a 409 reads "Already marked seen"', async () => {
 
 test.each([
   ['a 500', { status: 500 }],
-  ['a 404', { status: 404, body: { error: 'Not found: no such note showing' } }],
+  ['a 401 (signed out)', { status: 401, body: { error: 'Unauthorized' } }],
   ['no answer', 'throw'],
 ] as const)('%s says the tap was not recorded and offers to try again', async (_name, reply) => {
   serve(reply);
@@ -115,6 +115,26 @@ test.each([
   expect(card.textContent).toContain('Seen December 2, 2026 at 6:30 PM.');
 });
 
+// app-notes/route.ts: 400 a refused body, 403 the role gate, 404 gone or not yours. A retry cannot change them.
+test.each([400, 403, 404])('a %s is final: it says so, politely, and offers no retry', async (status) => {
+  serve({ status, body: { error: 'refused' } });
+  draw(answer([COVERED]));
+  const card = screen.getByTestId('app-note-not_covered_usab');
+  await tapSeen(card);
+  const said = within(card).getByText('This showing cannot be marked seen.');
+  expect(said.closest('[aria-live="polite"]')).not.toBeNull();
+  expect(within(card).queryByRole('button', { name: /Seen|Try again/ })).toBeNull();
+});
+
+test('a 200 without seen_at shows "Seen."; two quick taps send one POST', async () => {
+  serve({ status: 200, body: { ok: true, event: {} } });
+  draw(answer([COVERED]));
+  const card = screen.getByTestId('app-note-not_covered_usab');
+  const button = within(card).getByRole('button', { name: 'Seen' });
+  await act(async () => { fireEvent.click(button); fireEvent.click(button); });
+  expect(posts).toHaveLength(1);
+  expect(within(card).getByText('Seen.').closest('[aria-live="polite"]')).not.toBeNull();
+});
 test('a showing that was not recorded (event_id null) shows in full with no tap, and says so', () => {
   draw(answer([{ ...PHYSICAL, display: 'full', event_id: null }]));
   const card = screen.getByTestId('app-note-no_current_physical');
@@ -123,11 +143,33 @@ test('a showing that was not recorded (event_id null) shows in full with no tap,
   expect(card.textContent).toContain('This showing was not recorded, so it cannot be marked seen.');
 });
 
-test('unchecked notes are "could not check", with their title and detail', () => {
+test('unchecked notes are "could not check", with a neutral title, the reason and the detail', () => {
   draw(answer([], [UNCHECKED, { ...UNCHECKED, key: 'masters_check', reason: 'could_not_read', detail: "Could not read this member's date of birth." }]));
   const box = screen.getByTestId('app-notes-unchecked');
-  expect(box.textContent).toContain('USA Boxing pairing: could not check. No partner is named on this entry.');
-  expect(box.textContent).toContain("Masters check: could not check. Could not read this member's date of birth.");
+  expect(box.textContent).toContain('Could not check');
+  expect(box.textContent).toContain('USA Boxing pairing: could not check, not recorded. No partner is named on this entry.');
+  expect(box.textContent).toContain("Masters check: could not check, could not be read. Could not read this member's date of birth.");
+});
+
+test('an unchecked physical never opens with the negative the server could not establish', () => {
+  draw(answer([], [{ key: 'no_current_physical', athlete_id: 'ath-1', reason: 'could_not_read', detail: "Could not read this member's physicals." }]));
+  const box = screen.getByTestId('app-notes-unchecked');
+  expect(box.textContent).not.toContain('No current physical on file');
+  expect(box.textContent).toContain("Current physical: could not check, could not be read. Could not read this member's physicals.");
+});
+
+test('a malformed unchecked item (no detail, a bad athlete_id, an unknown reason) is counted as hidden', () => {
+  const read = answer([], [UNCHECKED, { ...UNCHECKED, detail: undefined }, { ...UNCHECKED, athlete_id: 7 }, { ...UNCHECKED, reason: 'maybe' }]);
+  expect(read).toEqual({ notes: [], unchecked: [UNCHECKED], hidden: 3 });
+});
+
+test('a note with a malformed line, or an event_id but no display, is not drawn but counted', () => {
+  const bad = [
+    { ...COVERED, lines: [{ text: 'x', sources: 'not a list' }] },
+    { ...COVERED, also_not_covered: [{ text: 7, sources: [] }] },
+    { key: 'usab_incident_report', text: 't', sources: [], event_id: EVENT },
+  ];
+  expect(answer([COVERED, ...bad])).toEqual({ notes: [COVERED], unchecked: [], hidden: 3 });
 });
 
 test('a note about another member is labelled with the name whoOf gives', () => {
@@ -151,6 +193,32 @@ test('no notes and nothing unchecked shows nothing; a note that cannot be drawn 
   draw(answer([COVERED, { ...PHYSICAL, display: 'sometimes' }, { ...PHYSICAL, sources: 'EXT' }]));
   expect(screen.getAllByTestId(/^app-note-/)).toHaveLength(1);
   expect(screen.getByText('2 notes could not be shown. That does not mean there are none.')).toBeTruthy();
+});
+
+// The same patterns as src/design/kioskTapFloor.test.tsx (SUB_FLOOR is not exported there).
+const SUB_FLOOR = /var\(\s*--t-(?:sm|xs)\s*\)|\btext-(?:xs|sm|base)\b|fontSize\s*:\s*['"`]?\d/;
+const TYPE_CLASSES = ['t-body', 't-label', 't-eyebrow'];
+
+/** Every element that holds text of its own, other than a button (btn), wears a type class. */
+function untypedText(root: HTMLElement): string[] {
+  return [...root.querySelectorAll('*')]
+    .filter((el) => el.tagName !== 'BUTTON' && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent?.trim()))
+    .filter((el) => !TYPE_CLASSES.some((name) => el.classList.contains(name)))
+    .map((el) => el.outerHTML.slice(0, 80));
+}
+
+test('every text element wears a type class, and the source has no sub-floor size', async () => {
+  serve({ status: 409 });
+  const { container } = draw(answer([COVERED, PHYSICAL, { ...PHYSICAL, key: 'masters_check', display: 'full', event_id: null },
+    { ...PHYSICAL, key: 'x', sources: 'bad' }], [UNCHECKED]), () => 'Marcus Webb');
+  fireEvent.click(within(screen.getByTestId('app-note-no_current_physical')).getByRole('button', { name: 'Read the note' }));
+  await tapSeen(screen.getByTestId('app-note-not_covered_usab'));
+  expect(container.textContent).toContain('Already marked seen.');
+  expect(untypedText(container)).toEqual([]);
+  draw('not_checked');
+  expect(untypedText(document.body)).toEqual([]);
+  const source = readFileSync(path.join(__dirname, 'AppNotesList.tsx'), 'utf8');
+  expect(source.split(/\r?\n/).filter((line) => SUB_FLOOR.test(line))).toEqual([]);
 });
 
 test('controls are floor-sized buttons; text uses the type classes', () => {
