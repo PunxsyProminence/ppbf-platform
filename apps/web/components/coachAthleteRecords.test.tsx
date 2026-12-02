@@ -128,17 +128,39 @@ describe('CoachBoutHistory', () => {
 });
 
 describe('CoachAthleteHistory', () => {
-  test('draws the sleep trend and bout history as two sections for the one athlete', async () => {
-    fetchMock.mockImplementation((url: string) => respond(200, {
+  test('draws the sleep trend, the bout history and the bout records for the one athlete', async () => {
+    fetchMock.mockImplementation((url: string) => respond(200, url.includes('bout-records') ? { ok: true, bouts: [] } : {
       items: url.includes('athlete-sleep-trend') ? [{ checked_in_on: '2026-09-22', sleep_hours: 6 }] : [LOSS],
     }));
     render(<CoachAthleteHistory athleteId="ath-1" athleteName="Marisol" />);
 
     expect(await screen.findByText('6 hours')).toBeTruthy();
     expect(await screen.findByText('Lost')).toBeTruthy();
+    expect(await screen.findByText('No bout recorded for this athlete.')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Sleep Trend' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Bout History: Marisol' })).toBeTruthy();
     expect(fetchMock.mock.calls.map(([url]) => String(url)).every((url) => url.endsWith('athlete_id=ath-1'))).toBe(true);
+  });
+
+  test('mounts the bout records for the same athlete (P8, BB2-9a)', async () => {
+    fetchMock.mockImplementation((url: string) => respond(200, url.includes('bout-records') ? { ok: true, bouts: [] } : { items: [] }));
+    render(<CoachAthleteHistory athleteId="ath-1" athleteName="Marisol" />);
+    expect(await screen.findByText('No bout recorded for this athlete.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Bout Records: Marisol' })).toBeTruthy();
+    expect(fetchMock.mock.calls.map(([url]) => String(url))).toContainEqual(expect.stringContaining('/api/pilot/coach/bout-records?athlete_id=ath-1'));
+  });
+
+  test("another athlete never shows the first one's bout records answer", async () => {
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes('bout-records?athlete_id=ath-2')) return new Promise(() => {});
+      if (url.includes('bout-records')) return respond(403, { error: 'Forbidden' });
+      return respond(200, { items: [] });
+    });
+    const { rerender } = render(<CoachAthleteHistory athleteId="ath-1" athleteName="Marisol" />);
+    expect(await screen.findByText(/athlete’s bout records/)).toBeTruthy();
+    rerender(<CoachAthleteHistory athleteId="ath-2" athleteName="Dev" />);
+    expect(screen.queryByText(/athlete’s bout records/)).toBeNull();
+    expect(screen.getByText('Loading the bout records...')).toBeTruthy();
   });
 });
 

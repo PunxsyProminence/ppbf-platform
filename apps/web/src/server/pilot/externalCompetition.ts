@@ -8,7 +8,7 @@ import {
   safeCount,
   type BoardCountMetric,
 } from './boardSummary';
-import { query, queryOne } from './db';
+import { query, queryOne, withTransaction } from './db';
 import { ConflictError } from './errors';
 
 /** On the caller's transaction when given (the entry path's, under its safety lock), else the pool. */
@@ -134,25 +134,52 @@ export async function setCompetitionStatus(input: {
   competitionId: string;
   status: CompetitionStatus;
 }): Promise<CompetitionRow | null> {
-  const current = await queryOne<CompetitionRow>(
-    `select ${COMPETITION_FIELDS} from pilot.external_competitions
-     where organization_id = $1 and competition_id = $2`,
-    [input.organizationId, input.competitionId],
-  );
-  if (!current) return null;
+  return withTransaction(async (client) => {
+    // The row stays locked through the move. A bout being recorded into this
+    // competition reads it `for share` (boutRecords.ts), which this lock
+    // conflicts with, so a cancel and a bout at the same moment cannot both
+    // commit: one waits for the other. `no key` (App Overwatch on #2328): an
+    // entry added meanwhile takes only the foreign key's `for key share` on
+    // this row, and does not wait.
+    const current = (await client.query<CompetitionRow>(
+      `select ${COMPETITION_FIELDS} from pilot.external_competitions
+       where organization_id = $1 and competition_id = $2
+       for no key update`,
+      [input.organizationId, input.competitionId],
+    )).rows[0];
+    if (!current) return null;
 
-  if (current.status !== input.status && !COMPETITION_TRANSITIONS[current.status].includes(input.status)) {
-    throw new Error(`Invalid status transition: ${current.status} -> ${input.status}`);
-  }
+    if (current.status !== input.status && !COMPETITION_TRANSITIONS[current.status].includes(input.status)) {
+      throw new Error(`Invalid status transition: ${current.status} -> ${input.status}`);
+    }
 
-  const row = await queryOne<CompetitionRow>(
-    `update pilot.external_competitions
-     set status = $3, updated_at = now()
-     where organization_id = $1 and competition_id = $2
-     returning ${COMPETITION_FIELDS}`,
-    [input.organizationId, input.competitionId, input.status],
-  );
-  return row;
+    // A recorded bout and a meet that never took place contradict each other
+    // (App Overwatch answer A on #2326). A statement of its own, after the
+    // lock: it reads a bout committed while this move waited.
+    if (input.status === 'cancelled' && current.status !== 'cancelled') {
+      const linked = await client.query(
+        `select 1 from pilot.bout_records b
+           join pilot.external_competition_entries e on e.organization_id = b.organization_id and e.entry_id = b.entry_id
+          where e.organization_id = $1 and e.competition_id = $2 and b.voided_at is null
+          limit 1`,
+        [input.organizationId, input.competitionId],
+      );
+      if (linked.rowCount) {
+        throw new ConflictError(
+          'This competition has a recorded bout. A gym admin marks that bout entered in error first.',
+          'COMPETITION_HAS_BOUT',
+        );
+      }
+    }
+
+    return (await client.query<CompetitionRow>(
+      `update pilot.external_competitions
+       set status = $3, updated_at = now()
+       where organization_id = $1 and competition_id = $2
+       returning ${COMPETITION_FIELDS}`,
+      [input.organizationId, input.competitionId, input.status],
+    )).rows[0] ?? null;
+  });
 }
 
 export async function addCompetitionEntry(input: {
