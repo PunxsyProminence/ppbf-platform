@@ -431,6 +431,10 @@ describe('recording', () => {
     view.again({ locked: true });
     expect(screen.getByRole('button', { name: 'Save USA Boxing record' }).matches(':disabled')).toBe(true);
     expect(screen.getByLabelText('Membership type').matches(':disabled')).toBe(true);
+    // jsdom delivers a click through a disabled fieldset; the save's own check still sends nothing.
+    choose('Membership type', 'masters');
+    await click('Save USA Boxing record');
+    expect(posts()).toHaveLength(0);
   });
 
   test('Cancel drops the edits', async () => {
