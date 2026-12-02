@@ -622,6 +622,32 @@ export const CONTACT_RESULTS_WITH_CONTACT: readonly ContactResult[] = [
   'non_target_contact',
 ];
 
+/* ------------------------------------------------------------------ *
+ * THE RECEIVED PUNCH (boxing-ontology-0.5)
+ * ------------------------------------------------------------------ */
+
+/** One event per contact a fighter TOOK, marked on that fighter's own body
+ * (OD-2026-12-02-005 item 5; OD-2026-10-03-006, Jason "1 and 3"). Only a 0.5
+ * set holds one: the calibration-received-punch migration holds that. */
+export const RECEIVED_PUNCH_EVENT_CLASS = 'received_punch' as const;
+
+/** The event classes of 0.5: 0.1's two, then the received punch.
+ * EVENT_CLASSES stays 0.1's and is never edited. */
+export const EVENT_CLASSES_0_5 = [...EVENT_CLASSES, RECEIVED_PUNCH_EVENT_CLASS] as const;
+export type EventClass05 = (typeof EVENT_CLASSES_0_5)[number];
+
+/** A received punch's result: one of the four that made contact. A miss is
+ * not a received punch (it stays on the punch), and "probably touched" is the
+ * event's certainty, not uncertain_contact (plan PR #2350, call 3). */
+export const RECEIVED_CONTACT_RESULTS: readonly ContactResult[] = CONTACT_RESULTS_WITH_CONTACT;
+
+/** Where a received punch landed: any CONTACT_ZONES value but 'none', since
+ * it reached something. 'unknown' stays: the coach saw it land and not where,
+ * which is never counted as head and never as zero (plan PR #2350). */
+export const RECEIVED_CONTACT_ZONES: readonly ContactZone[] = CONTACT_ZONES.filter(
+  (zone) => zone !== 'none',
+);
+
 /* Whose points: always the person whose action the event is. There is no
  * subject list and no "opponent": the other boxer is marked on their own event
  * (their defence, and later a received-punch event), never inside the
