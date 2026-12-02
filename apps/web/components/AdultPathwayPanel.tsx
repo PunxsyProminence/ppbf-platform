@@ -41,6 +41,7 @@ interface Placement {
   placement_id: string;
   stage_key: string;
   lane: string;
+  coach_note: string;
   set_by_name: string | null;
   set_at: string;
 }
@@ -106,7 +107,9 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
   // or overwrite a newer reading.
   const ticket = useRef(0);
 
-  const read = useCallback(async (quiet = false) => {
+  // `keepChoice` re-reads after a refused save without resetting the stage
+  // and lane the coach picked, so the refusal still refers to their choice.
+  const read = useCallback(async (quiet = false, keepChoice = false) => {
     const mine = ++ticket.current;
     if (!quiet) setReading({ state: 'loading' });
     try {
@@ -118,8 +121,10 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
       const data = (await res.json()) as PathwayReading;
       if (mine !== ticket.current) return;
       setReading({ state: 'loaded', data });
-      setStage(data.current?.stage_key ?? '');
-      setLane(data.current?.lane ?? 'standard');
+      if (!keepChoice) {
+        setStage(data.current?.stage_key ?? '');
+        setLane(data.current?.lane ?? 'standard');
+      }
     } catch {
       // Quiet or not: never leave controls on screen that no longer match
       // the server (after a save, a stale "Tick" would invite a repeat).
@@ -138,7 +143,8 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ athlete_id: athleteId, ...body }),
         });
-        if (!res.ok) {
+        const refused = !res.ok;
+        if (refused) {
           const payload = (await res.json().catch(() => null)) as { error?: string } | null;
           setError(payload?.error ?? 'That was not saved. Try again.');
         } else {
@@ -146,7 +152,7 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
         }
         // Re-read either way: a refusal often means someone else changed
         // this athlete since the last read.
-        await read(true);
+        await read(true, refused);
       } catch {
         setError('That was not saved. Try again.');
       } finally {
@@ -236,13 +242,19 @@ function PathwayBody(props: {
   const byKey = new Map(data.stages.map((s) => [s.stage_key, s]));
   const current = data.current;
   const currentStage = current ? byKey.get(current.stage_key) : undefined;
-  const reasonNeeded = props.stage !== '' && placementReasonNeeded(data.age_basis, props.stage);
   const unchanged = current !== null && props.stage === current.stage_key && props.lane === current.lane;
-  // Each goal set is headed by the spine stage it sits under (D2), or by its
-  // own name while that stage is not in this gym's list.
+  const currentNote = current?.coach_note?.trim() ?? '';
+  // A lane change on the same stage keeps the reason already on file (the
+  // server carries it to the new placement), so the box asks only for a new
+  // stage, or when no reason is on file.
+  const reasonOnFile = current !== null && props.stage === current.stage_key && currentNote !== '';
+  const reasonNeeded = props.stage !== '' && !unchanged && !reasonOnFile
+    && placementReasonNeeded(data.age_basis, props.stage);
+  // Each goal set is headed by the spine stage it sits under (D2): its label
+  // from this gym's list, or its key while that stage is not in the list.
   const goalHeading = (s: AdultPathwayStage) => {
     const spine = byKey.get(SPINE_STAGE_FOR_GOAL_SET[s.key]);
-    return spine ? pathwayStageLabel(spine) : s.name;
+    return spine ? pathwayStageLabel(spine) : SPINE_STAGE_FOR_GOAL_SET[s.key];
   };
 
   return (
@@ -253,6 +265,7 @@ function PathwayBody(props: {
             + `${isPlacementLane(current.lane) ? PLACEMENT_LANE_LABELS[current.lane] : current.lane} lane`
           : 'Not placed on a stage yet.'}
       </p>
+      {currentNote ? <p className="t-body mt-[var(--s1)]" data-pathway-reason="">Reason: {currentNote}</p> : null}
 
       {data.stages.length === 0 ? (
         <p className="t-body mt-[var(--s3)]" data-pathway-flag="no-stages">{NO_STAGES_LINE}</p>
@@ -264,7 +277,7 @@ function PathwayBody(props: {
             <option value="">—</option>
             {current && !currentStage ? <option value={current.stage_key}>{current.stage_key}</option> : null}
             {groupStagesBySegment(data.stages).map((group) => (
-              <optgroup key={group.segment} label={pathwaySegmentLabel(group.segment)}>
+              <optgroup key={group.stages[0].stage_key} label={pathwaySegmentLabel(group.segment)}>
                 {group.stages.map((s) => <option key={s.stage_key} value={s.stage_key}>{pathwayStageLabel(s)}</option>)}
               </optgroup>
             ))}

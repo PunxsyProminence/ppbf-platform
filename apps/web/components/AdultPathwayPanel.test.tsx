@@ -32,7 +32,7 @@ const STAGES = [
 const ADULT: Reading = {
   age_basis: 'adult',
   stages: STAGES,
-  current: { placement_id: 'pl-1', stage_key: 'T1', lane: 'standard', set_by_name: 'Coach A', set_at: '2026-10-01T15:00:00Z' },
+  current: { placement_id: 'pl-1', stage_key: 'T1', lane: 'standard', coach_note: '', set_by_name: 'Coach A', set_at: '2026-10-01T15:00:00Z' },
   checkpoints: [{ stage_key: 'foundation', goal_key: 'footwork', confirmed_by_name: 'Coach A', confirmed_at: '2026-10-02T15:00:00Z' }],
 };
 const MINOR: Reading = { ...ADULT, age_basis: 'under_18', current: null, checkpoints: [] };
@@ -160,6 +160,36 @@ describe('AdultPathwayPanel', () => {
     }]));
   });
 
+  it('a minor already on a stage: shows the reason on file, asks nothing until something changes', async () => {
+    const placed = { ...(ADULT.current as Reading), stage_key: 'T2', coach_note: 'Spars with adults.' };
+    serve({ ...MINOR, current: placed });
+    await openPanel();
+    expect(screen.getByText('Reason: Spars with adults.')).toBeInTheDocument();
+    expect(screen.queryByLabelText(REASON_LABEL)).toBeNull();
+    expect(setButton()).toBeDisabled();
+    // A lane change keeps the reason on file: no box, and no note is sent.
+    fireEvent.change(laneSelect(), { target: { value: 'non_contact' } });
+    expect(screen.queryByLabelText(REASON_LABEL)).toBeNull();
+    expect(setButton()).not.toBeDisabled();
+    // A new stage asks again.
+    fireEvent.change(stageSelect(), { target: { value: 'AM1' } });
+    expect(screen.getByLabelText(REASON_LABEL)).toBeInTheDocument();
+    expect(setButton()).toBeDisabled();
+    fireEvent.change(stageSelect(), { target: { value: 'T2' } });
+    fireEvent.click(setButton());
+    await waitFor(() => expect(posts).toEqual([{ athlete_id: 'ath-1', action: 'place', stage_key: 'T2', lane: 'non_contact' }]));
+  });
+
+  it('a minor on a stage with no reason on file: no box until the lane or stage changes', async () => {
+    serve({ ...MINOR, current: { ...(ADULT.current as Reading), stage_key: 'T2' } });
+    await openPanel();
+    expect(screen.queryByText(/^Reason: /)).toBeNull();
+    expect(screen.queryByLabelText(REASON_LABEL)).toBeNull();
+    fireEvent.change(laneSelect(), { target: { value: 'non_contact' } });
+    expect(screen.getByLabelText(REASON_LABEL)).toBeInTheDocument();
+    expect(setButton()).toBeDisabled();
+  });
+
   it("a minor's goals can be ticked: no age rule on ticking", async () => {
     serve(MINOR);
     await openPanel();
@@ -173,7 +203,7 @@ describe('AdultPathwayPanel', () => {
     expect(screen.queryByLabelText('Set stage')).toBeNull();
     expect(screen.getByText('Now: T1, Standard lane')).toBeInTheDocument();
     const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual(['Foundation', 'Intermediate', 'Advanced', 'Elite']);
+    expect(headings).toEqual(['T1', 'T2', 'AM1', 'AM2']);
     fireEvent.click(screen.getByRole('button', { name: 'Tick: Aerobic base' }));
     await waitFor(() => expect(posts[0]).toMatchObject({ action: 'confirm', stage_key: 'T1' }));
   });
@@ -249,8 +279,12 @@ describe('AdultPathwayPanel', () => {
     serve(MINOR, { ok: false, body: { error: 'This athlete is under 18.', code: 'PATHWAY_REASON_REQUIRED' } });
     await openPanel();
     fireEvent.change(stageSelect(), { target: { value: 'Y2' } });
+    fireEvent.change(laneSelect(), { target: { value: 'non_contact' } });
     fireEvent.click(setButton());
     expect(await screen.findByText('This athlete is under 18.')).toBeInTheDocument();
     await waitFor(() => expect(gets).toHaveLength(2));
+    // The re-read after a refusal keeps the coach's choice, so the refusal still refers to it.
+    expect(stageSelect().value).toBe('Y2');
+    expect(laneSelect().value).toBe('non_contact');
   });
 });

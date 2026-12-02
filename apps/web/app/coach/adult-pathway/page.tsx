@@ -96,7 +96,7 @@ function StageList() {
   return (
     <div className="mt-[var(--s3)] space-y-[var(--s5)]" data-pathway-ladder="">
       {groupStagesBySegment(stages).map((group) => (
-        <section key={group.segment} aria-label={pathwaySegmentLabel(group.segment)}>
+        <section key={group.stages[0].stage_key} aria-label={pathwaySegmentLabel(group.segment)}>
           <h3 className="t-eyebrow">{pathwaySegmentLabel(group.segment)}</h3>
           <ol className="mt-[var(--s2)] space-y-[var(--s3)]">
             {group.stages.map((stage) => {

@@ -288,8 +288,9 @@ export async function getAthletePathway(
  * a lane (default standard). Replaces any current placement (stamped
  * 'replaced', naming the new one); the same stage in another lane is a new
  * placement. D3: an under-18, or an athlete with no date of birth, placed
- * outside Y1-Y5, FT1 and RC1 needs the coach's short reason (the note).
- * An old adult key is taken through D2, so a screen loaded before this
+ * outside Y1-Y5, FT1 and RC1 needs the coach's short reason (the note); a
+ * lane change on the same stage keeps the reason already on file when no
+ * new one is given. An old adult key is taken through D2, so a screen loaded before this
  * release still saves.
  */
 export async function placeAthleteOnStage(input: {
@@ -313,31 +314,38 @@ export async function placeAthleteOnStage(input: {
   return withTransaction(async (tx) => {
     const { dob } = await lockAthlete(tx, org, input.athleteId);
 
+    // FOR SHARE: a catalog load cannot retire this stage until the placement commits.
     const stage = await tx.query(
       `select stage_key from pilot.pathway_stages
-        where organization_id = $1 and stage_key = $2 and active_flag = true`,
+        where organization_id = $1 and stage_key = $2 and active_flag = true
+        for share`,
       [org, stageKey],
     );
     if (stage.rows.length === 0) {
       throw new ValidationError(`${stageKey} is not a stage in this gym's pathway.`, 'PATHWAY_INVALID');
     }
 
-    if (placementReasonNeeded(pathwayAgeBasis(dob, input.now ?? new Date()), stageKey) && note.length === 0) {
-      throw new ValidationError(
-        'This athlete is under 18 (or has no date of birth on file). Give a short reason for this stage, then save.',
-        'PATHWAY_REASON_REQUIRED',
-      );
-    }
-
     const currentResult = await tx.query(
-      `select placement_id, stage_key, lane from pilot.athlete_pathway_stages
+      `select placement_id, stage_key, lane, coach_note from pilot.athlete_pathway_stages
         where organization_id = $1 and athlete_id = $2 and superseded_at is null
         for update`,
       [org, input.athleteId],
     );
-    const current = currentResult.rows[0] as { placement_id: string; stage_key: string; lane: string } | undefined;
-    if (current && spineStageKey(current.stage_key) === stageKey && current.lane === lane) {
+    const current = currentResult.rows[0] as
+      | { placement_id: string; stage_key: string; lane: string; coach_note: string }
+      | undefined;
+    const sameStage = current !== undefined && spineStageKey(current.stage_key) === stageKey;
+    if (sameStage && current.lane === lane) {
       throw new ValidationError('The athlete is already placed on this stage in this lane.', 'PATHWAY_ALREADY_PLACED');
+    }
+
+    // A lane change on the same stage keeps the reason already given for that stage.
+    const reason = note.length === 0 && sameStage ? current.coach_note.trim() : note;
+    if (placementReasonNeeded(pathwayAgeBasis(dob, input.now ?? new Date()), stageKey) && reason.length === 0) {
+      throw new ValidationError(
+        'This athlete is under 18 (or has no date of birth on file). Give a short reason for this stage, then save.',
+        'PATHWAY_REASON_REQUIRED',
+      );
     }
 
     const placementId = randomUUID();
@@ -356,7 +364,7 @@ export async function placeAthleteOnStage(input: {
          (organization_id, placement_id, athlete_id, stage_key, lane, coach_note, set_by_account_id, set_by_role, set_at)
        values ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp())
        returning ${PLACEMENT_FIELDS}`,
-      [org, placementId, input.athleteId, stageKey, lane, note, input.actor.accountId, role],
+      [org, placementId, input.athleteId, stageKey, lane, reason, input.actor.accountId, role],
     );
     return inserted.rows[0] as unknown as PathwayPlacementRow;
   });

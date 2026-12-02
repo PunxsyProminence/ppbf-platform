@@ -302,6 +302,18 @@ describe('adultPathway.ts against real rows', () => {
     expect(stages[0]).toEqual({ stage_key: 'Y1', segment: 'youth', ordinal: 1, name: 'Stage Y1', ppbf_name: 'NAME-Y1' });
     // The other gym has no catalog loaded: an empty list, not someone else's.
     expect(await listPathwayStages(OTHER_ADMIN)).toEqual([]);
+
+    // ...and its own athlete cannot be placed on this gym's T1.
+    await client.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+          emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, 'ath-path-elsewhere', 'Pathway Athlete', '1990-01-01', '100', 'active', 'contact', true, $2, now(), now())`,
+      [OTHER_ORG_ID, OTHER_ADMIN_ID],
+    );
+    await expect(placeAthleteOnStage({ actor: OTHER_ADMIN, athleteId: 'ath-path-elsewhere', stageKey: 'T1' }))
+      .rejects.toMatchObject({ code: 'PATHWAY_INVALID' });
+    expect((await client.query('select count(*)::int as n from pilot.athlete_pathway_stages')).rows[0]).toEqual({ n: 0 });
   });
 
   test('D3: an under-18 or an unknown dob needs a reason outside Y1-Y5, FT1 and RC1; an adult never does', async () => {
@@ -319,6 +331,9 @@ describe('adultPathway.ts against real rows', () => {
       actor: COACH, athleteId: MINOR_ID, stageKey: 'T2', note: ' Spars with adults; guardian agreed. ',
     });
     expect(withReason.coach_note).toBe('Spars with adults; guardian agreed.');
+    // A lane change on the same stage keeps the reason on file.
+    const laneOnly = await placeAthleteOnStage({ actor: COACH, athleteId: MINOR_ID, stageKey: 'T2', lane: 'non_contact' });
+    expect(laneOnly).toMatchObject({ stage_key: 'T2', lane: 'non_contact', coach_note: 'Spars with adults; guardian agreed.' });
     await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'PR5' });
     // pilot.athletes.dob is NOT NULL in this schema, so "no date of birth"
     // cannot be staged here; adultPathway.test.ts proves it counts as under 18.

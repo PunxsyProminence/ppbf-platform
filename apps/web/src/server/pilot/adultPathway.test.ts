@@ -20,7 +20,7 @@ const CATALOG = ['Y1', 'Y2', 'Y3', 'Y4', 'Y5', 'T1', 'T2', 'AM1', 'AM2', 'AM3', 
 const memberships = new Map<string, string>(); // accountId -> membership role here
 const dobs = new Map<string, string | null>(); // athleteId -> dob text
 const catalog = new Set<string>(); // active stage keys of the organization
-const placements = new Map<string, { placement_id: string; stage_key: string; lane: string }>();
+const placements = new Map<string, { placement_id: string; stage_key: string; lane: string; coach_note?: string }>();
 const executed: string[] = [];
 const insertParams: unknown[][] = [];
 
@@ -66,7 +66,7 @@ jest.mock('./db', () => ({
         }
         if (text.includes('select placement_id, stage_key, lane')) {
           const p = placements.get(athleteId);
-          return { rows: p ? [p] : [] };
+          return { rows: p ? [{ coach_note: '', ...p }] : [] };
         }
         if (text.includes('select 1 from pilot.athlete_pathway_checkpoints')) return { rows: [] };
         if (text.trim().startsWith('insert')) {
@@ -245,6 +245,30 @@ describe('the reason D3 asks for', () => {
     await placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'T2', now: NOW });
     const athleteRead = executed.find((t) => t.includes('from pilot.athletes'));
     expect(athleteRead).toMatch(/for update/);
+  });
+
+  it('a lane change on the same stage keeps the reason on file; a new one replaces it', async () => {
+    placements.set('ath-minor', { placement_id: 'pl-1', stage_key: 'T2', lane: 'standard', coach_note: 'Spars with adults.' });
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey: 'T2', lane: 'non_contact', now: NOW });
+    expect(placed(0)).toMatchObject({ stage: 'T2', lane: 'non_contact', note: 'Spars with adults.' });
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey: 'T2', lane: 'non_contact', note: 'Hand injury.', now: NOW });
+    expect(placed(1).note).toBe('Hand injury.');
+  });
+
+  it('a lane change asks for the reason when none is on file, and a move to another stage never carries it', async () => {
+    placements.set('ath-minor', { placement_id: 'pl-1', stage_key: 'T2', lane: 'standard', coach_note: '' });
+    await expect(placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey: 'T2', lane: 'non_contact', now: NOW }))
+      .rejects.toMatchObject({ code: 'PATHWAY_REASON_REQUIRED' });
+    placements.set('ath-minor', { placement_id: 'pl-1', stage_key: 'T1', lane: 'standard', coach_note: 'Spars with adults.' });
+    await expect(placeAthleteOnStage({ actor: coach, athleteId: 'ath-minor', stageKey: 'T2', now: NOW }))
+      .rejects.toMatchObject({ code: 'PATHWAY_REASON_REQUIRED' });
+    expect(inserts()).toHaveLength(0);
+  });
+
+  it('holds the catalog stage row until the placement commits', async () => {
+    await placeAthleteOnStage({ actor: coach, athleteId: 'ath-adult', stageKey: 'T2', now: NOW });
+    const stageRead = executed.find((t) => t.includes('from pilot.pathway_stages'));
+    expect(stageRead).toMatch(/for share/);
   });
 });
 
