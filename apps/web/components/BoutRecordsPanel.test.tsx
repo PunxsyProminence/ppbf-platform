@@ -4,16 +4,17 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import BoutRecordsPanel, { BOUT_TYPE_WORDS, METHOD_WORDS, PRESENTATION_WORDS, RESULT_WORDS } from './BoutRecordsPanel';
 
 /*
- * The staff panel for bout records (P8, BB2-9a: the list and the reading). The
- * route decides every rule (boutRecords.pg.test.ts); this asserts what the
+ * The staff panel for bout records (P8, BB2-9a and 9b). The route decides every rule
+ * (boutRecords.pg.test.ts, boutRecordsStore.pg.test.ts); this asserts what the
  * SURFACE promises: not recorded is never none, a linked bout's result is the
- * entry's, the third-knockout reading is shown with every figure and its source
- * and holds nothing, and a failed read is never "nothing recorded".
+ * entry's and is never sent, the third-knockout reading is shown with every
+ * figure and its source and holds nothing, each form sends what it was given,
+ * one write at a time, and a failed read is never "nothing recorded".
  */
 
 const FIGURES = [
@@ -31,14 +32,31 @@ function bout(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function entry(overrides: Record<string, unknown> = {}) {
+  return {
+    entry_id: 'en-1', competition_id: 'c-1', competition_name: 'Golden Gloves', competition_date: '2026-09-20',
+    competition_status: 'completed', location: '', sanctioning_body: 'USA Boxing', result: null, lesson_note: '', ...overrides,
+  };
+}
+
 let calls: Array<{ url: string; method: string; body?: Record<string, unknown> }>;
 
-function serve(bouts: unknown[] | 'fail' | 403 | 'throw') {
+function serve(
+  bouts: unknown[] | 'fail' | 403 | 'throw',
+  entries: unknown[] | 'fail' = [],
+  post: { status?: number; error?: string; hold?: boolean } = {},
+) {
   calls = [];
   global.fetch = jest.fn((url: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? 'GET';
     calls.push({ url: String(url), method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
     const reply = (status: number, body: unknown) => Promise.resolve({ ok: status < 300, status, json: async () => body } as Response);
+    if (method === 'POST') {
+      if (post.hold) return new Promise<Response>(() => {});
+      const status = post.status ?? 201;
+      return reply(status, status < 300 ? { ok: true } : { error: post.error });
+    }
+    if (String(url).includes('athlete-competition-history')) return entries === 'fail' ? reply(500, {}) : reply(200, { items: entries });
     if (bouts === 'throw') return Promise.reject(new TypeError('Failed to fetch'));
     if (bouts === 'fail') return reply(500, {});
     if (bouts === 403) return reply(403, { error: 'Forbidden' });
@@ -52,6 +70,15 @@ async function show(...args: Parameters<typeof serve>) {
     render(<BoutRecordsPanel athleteId="ath-1" athleteName="Rosa" />);
   });
 }
+
+const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.body);
+const choose = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const save = async () => {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save bout' }));
+  });
+};
+const openForm = () => fireEvent.click(screen.getByRole('button', { name: 'Record a bout' }));
 
 afterEach(() => {
   cleanup();
@@ -70,9 +97,12 @@ test("every list is the server's, in its order", () => {
   expect(source).toContain('export const GLOVE_OZ = [10, 12, 16] as const;');
 });
 
-test('reads the bouts of the member', async () => {
+test('reads the bouts and the competition entries of the member', async () => {
   await show([]);
-  expect(calls.map((c) => c.url)).toEqual([expect.stringContaining('/api/pilot/coach/bout-records?athlete_id=ath-1')]);
+  expect(calls.map((c) => c.url)).toEqual([
+    expect.stringContaining('/api/pilot/coach/bout-records?athlete_id=ath-1'),
+    expect.stringContaining('/api/pilot/coach/athlete-competition-history?athlete_id=ath-1'),
+  ]);
   expect(screen.getByText('No bout recorded for this athlete.')).toBeTruthy();
 });
 
@@ -133,6 +163,7 @@ describe('the third-knockout reading', () => {
     for (const figure of FIGURES) expect(reading.textContent).toContain(`${figure.text} Source: ${figure.source}.`);
     expect(reading.textContent).toContain('Counted from bout records only.');
     expect(within(reading).queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Record a bout' })).toBeTruthy();
   });
 });
 
@@ -143,14 +174,167 @@ describe('reading fails', () => {
     expect(screen.queryByText('No bout recorded for this athlete.')).toBeNull();
   });
 
-  test('a 403 says who may see them', async () => {
+  test('a 403 says who may see them, and nothing can be recorded', async () => {
     await show(403);
     expect(screen.getByRole('alert').textContent).toContain('You don’t have access to this athlete’s bout records.');
+    expect((screen.getByRole('button', { name: 'Record a bout' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   test('a row it cannot draw whole is counted, never drawn', async () => {
     await show([bout({ bout_id: 'a', glove_oz: '10' }), bout({ bout_id: 'b', third_knockout: { status: 'third' } }), bout({ bout_id: 'c' })]);
     expect(screen.getAllByTestId('bout-record')).toHaveLength(1);
     expect(screen.getByTestId('bout-records-hidden').textContent).toContain('2 bout records could not be shown.');
+  });
+
+  test('the entries not read leave an unlinked bout possible, and say so', async () => {
+    await show([], 'fail');
+    openForm();
+    expect(screen.getByText('The competition entries could not be read; a bout can still be recorded unlinked.')).toBeTruthy();
+    expect(screen.getByLabelText('Bout date')).toBeTruthy();
+  });
+});
+
+describe('recording', () => {
+  test('an unlinked bout sends exactly what was given; not known is not sent', async () => {
+    await show([]);
+    openForm();
+    choose('Bout date', '2026-10-01');
+    choose('Sanctioning body', ' USA Boxing ');
+    choose('Result', 'lost');
+    choose('Lesson (needed on a loss)', 'Jab first.');
+    choose('Bout type', 'competitive');
+    choose('Method', 'rsc');
+    choose('Rounds scheduled', '3');
+    choose('Rounds completed', '2');
+    choose('Round length (seconds)', '120');
+    choose('Glove weight', '12');
+    await save();
+    expect(posts()).toEqual([{
+      action: 'record', athlete_id: 'ath-1', bout_type: 'competitive', method: 'rsc', rounds_completed: 2, bout_date: '2026-10-01',
+      sanctioning_body: 'USA Boxing', result: 'lost', lesson_note: 'Jab first.', scheduled_rounds: 3, round_length_sec: 120, glove_oz: 12,
+    }]);
+    expect(screen.getByRole('status').textContent).toBe('Bout saved.');
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(4);
+    expect(screen.queryByRole('button', { name: 'Save bout' })).toBeNull();
+  });
+
+  test('a linked bout sends the entry and no date, result or lesson; a cancelled or already-read entry is not offered', async () => {
+    await show(
+      [bout({ bout_id: 'a', entry_id: 'en-2' }), bout({ bout_id: 'b', entry_id: 'en-4', voided_at: '2026-10-04T00:00:00Z' })],
+      [entry(), entry({ entry_id: 'en-2', competition_name: 'Already read' }), entry({ entry_id: 'en-3', competition_name: 'Called off', competition_status: 'cancelled' }),
+        entry({ entry_id: 'en-4', competition_name: 'Voided bout' })],
+    );
+    openForm();
+    const options = within(screen.getByLabelText('Competition entry')).getAllByRole('option').map((o) => o.textContent);
+    expect(options).toEqual(['Not linked to a competition entry', 'Sep 20, 2026 · Golden Gloves', 'Sep 20, 2026 · Voided bout']);
+    choose('Competition entry', 'en-1');
+    expect(screen.queryByLabelText('Bout date')).toBeNull();
+    expect(screen.queryByLabelText('Result')).toBeNull();
+    expect(screen.queryByLabelText(/Sanctioning body/)).toBeNull();
+    expect(screen.getByText(/The result is the entry's: record it on the competition entry\./)).toBeTruthy();
+    choose('Bout type', 'competitive');
+    choose('Method', 'wp_split');
+    choose('Rounds completed', '3');
+    await save();
+    expect(posts()).toEqual([{ action: 'record', athlete_id: 'ath-1', bout_type: 'competitive', method: 'wp_split', rounds_completed: 3, entry_id: 'en-1' }]);
+  });
+
+  test('a linked competition with no body on file asks for one', async () => {
+    await show([], [entry({ sanctioning_body: '' })]);
+    openForm();
+    choose('Competition entry', 'en-1');
+    choose('Sanctioning body (the competition has none on file)', 'USA Boxing');
+    choose('Bout type', 'competitive');
+    choose('Method', 'wp_split');
+    choose('Rounds completed', '3');
+    await save();
+    expect(posts()[0]).toMatchObject({ entry_id: 'en-1', sanctioning_body: 'USA Boxing' });
+  });
+
+  test.each([
+    ['ko', 'Was a restriction issued after this knockout?'],
+    ['rsc', 'Did the ringside physician issue a Restriction Affidavit?'],
+    ['rsc_i', 'Did the ringside physician issue a Restriction Affidavit?'],
+  ])('on %s the restriction question is asked; not known is not sent, an answer is', async (method, label) => {
+    await show([], [entry()]);
+    openForm();
+    choose('Competition entry', 'en-1');
+    choose('Bout type', 'competitive');
+    choose('Method', method);
+    choose('Rounds completed', '1');
+    expect((screen.getByLabelText(label) as HTMLSelectElement).value).toBe('');
+    await save();
+    expect(posts()[0]).not.toHaveProperty('restriction_issued');
+    openForm();
+    choose('Competition entry', 'en-1');
+    choose('Bout type', 'competitive');
+    choose('Method', method);
+    choose('Rounds completed', '1');
+    choose(label, 'yes');
+    await save();
+    expect(posts()[1]).toMatchObject({ restriction_issued: 'yes' });
+  });
+
+  test('the restriction question is not asked on a points bout', async () => {
+    await show([]);
+    openForm();
+    choose('Method', 'wp_unanimous');
+    expect(screen.queryByLabelText(/restriction/i)).toBeNull();
+  });
+
+  test.each([
+    ['nothing chosen', {}, 'Choose the bout type and the method, and enter the rounds completed; Save needs all three.'],
+    ['an unlinked bout without its result', { 'Bout type': 'competitive', Method: 'ko', 'Rounds completed': '1', 'Bout date': '2026-10-01', 'Sanctioning body': 'USA Boxing' },
+      'A bout not linked to a competition entry needs its date, sanctioning body and result.'],
+    ['a loss without its lesson', { 'Bout type': 'competitive', Method: 'ko', 'Rounds completed': '1', 'Bout date': '2026-10-01', 'Sanctioning body': 'USA Boxing', Result: 'lost' },
+      'A loss needs its lesson.'],
+    ['a round count that is not whole', { 'Bout type': 'competitive', Method: 'ko', 'Rounds completed': '2.5' }, 'Rounds and round length are whole numbers.'],
+  ] as const)('%s is refused here, with nothing sent', async (_what, fields, words) => {
+    await show([]);
+    openForm();
+    for (const [label, value] of Object.entries(fields)) choose(label, value);
+    await save();
+    expect(posts()).toEqual([]);
+    expect(screen.getByRole('alert').textContent).toContain(words);
+    expect(screen.getByRole('button', { name: 'Save bout' })).toBeTruthy();
+  });
+
+  const fillLinked = () => {
+    openForm();
+    choose('Competition entry', 'en-1');
+    choose('Bout type', 'competitive');
+    choose('Method', 'wp_split');
+    choose('Rounds completed', '3');
+  };
+
+  test("a refusal is \"Not saved\" in the server's words, and the form stays open", async () => {
+    await show([], [entry()], { status: 409, error: 'This competition entry already has a recorded bout. Record another bout of the same competition unlinked.' });
+    fillLinked();
+    await save();
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('Not saved');
+    expect(alert.textContent).toContain('This competition entry already has a recorded bout.');
+    expect(screen.getByRole('button', { name: 'Save bout' })).toBeTruthy();
+  });
+
+  test('a 5xx or no answer is "not known if saved", never "not saved"; the form closes and the list is read again', async () => {
+    await show([], [entry()], { status: 504 });
+    fillLinked();
+    await save();
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('Not known if saved');
+    expect(alert.textContent).toContain('Check what the screen shows before trying again.');
+    expect(alert.textContent).not.toContain('Not saved');
+    expect(screen.queryByRole('button', { name: 'Save bout' })).toBeNull();
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(4);
+  });
+
+  test('one write at a time: a second tap while one is out sends nothing', async () => {
+    await show([], [entry()], { hold: true });
+    fillLinked();
+    await save();
+    await save();
+    expect(posts()).toHaveLength(1);
+    expect((screen.getByRole('button', { name: 'Save bout' }) as HTMLButtonElement).closest('fieldset')?.disabled).toBe(true);
   });
 });
