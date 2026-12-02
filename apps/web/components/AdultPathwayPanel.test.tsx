@@ -10,7 +10,8 @@ import AdultPathwayPanel from './AdultPathwayPanel';
 // Written out here rather than imported, so an edit to the panel's text fails
 // this file.
 const NO_STAGES_LINE = "This gym's stage list is not loaded yet, so no stage can be set.";
-const REASON_LABEL = 'Reason (needed for under 18 on this stage)';
+// PROPOSED copy; names both under 18 and no date of birth (OD-2026-10-04-010).
+const REASON_LABEL = 'Reason (needed for under 18, or no date of birth on file, on this stage)';
 
 // The panel sends what the coach chose and shows what the server answers.
 // The rules themselves are the server's (adultPathway.ts); here: the stage

@@ -103,6 +103,14 @@ describe('pushKeys: no push until all three settings are set as web-push 3.6.7 n
     PPBF_WEB_PUSH_SUBJECT: 'https://www.example.test/contact',
   };
 
+  test('a fixed key pair whose private key starts with a zero byte: the 32-byte form passes, node\'s 31-byte form is refused', () => {
+    const fixed = createECDH('prime256v1');
+    fixed.setPrivateKey(Buffer.from(`00${'11'.repeat(31)}`, 'hex'));
+    const env = { ...good, PPBF_WEB_PUSH_VAPID_PUBLIC_KEY: fixed.getPublicKey().toString('base64url') };
+    expect(pushKeys({ ...env, PPBF_WEB_PUSH_VAPID_PRIVATE_KEY: privateKeyOf(fixed) })).toEqual({ publicKey: env.PPBF_WEB_PUSH_VAPID_PUBLIC_KEY });
+    expect(pushKeys({ ...env, PPBF_WEB_PUSH_VAPID_PRIVATE_KEY: fixed.getPrivateKey().toString('base64url') })).toBeNull();
+  });
+
   test.each([
     ['a public key set with a newline after it', { ...good, PPBF_WEB_PUSH_VAPID_PUBLIC_KEY: `${good.PPBF_WEB_PUSH_VAPID_PUBLIC_KEY}\n` }],
     ['a private key set with a space before it', { ...good, PPBF_WEB_PUSH_VAPID_PRIVATE_KEY: ` ${good.PPBF_WEB_PUSH_VAPID_PRIVATE_KEY}` }],
