@@ -2,8 +2,15 @@ import {
   ADULT_PATHWAY_CAVEAT,
   ADULT_PATHWAY_STAGES,
   ADULT_PATHWAY_STAGE_KEYS,
+  NO_REASON_STAGE_KEYS,
+  PLACEMENT_LANES,
+  SPINE_STAGE_FOR_GOAL_SET,
   adultPathwayStage,
+  goalSetForStage,
   isAdultPathwayStageKey,
+  isPlacementLane,
+  placementReasonNeeded,
+  spineStageKey,
 } from './adultPathwayStages';
 
 describe('adult pathway stages', () => {
@@ -57,7 +64,7 @@ describe('adult pathway stages', () => {
     expect(elite.goals.some((g) => /not guaranteed/.test(g.text))).toBe(true);
   });
 
-  // Rule 3 of the header: nothing here can promote anyone. A stage or goal that
+  // Rule 2 of the header: nothing here can promote anyone. A stage or goal that
   // grows an hours, sessions, level, date or threshold field is the first step
   // towards computing a stage, so the allowed shape is pinned.
   it('holds nothing a stage could be computed from', () => {
@@ -78,5 +85,51 @@ describe('adult pathway stages', () => {
     expect(isAdultPathwayStageKey('foundation')).toBe(true);
     expect(isAdultPathwayStageKey('youth')).toBe(false);
     expect(isAdultPathwayStageKey(undefined)).toBe(false);
+  });
+});
+
+describe('the four goal sets on the spine (D2, Jason 2026-10-24)', () => {
+  it('maps each old stage to its spine stage, word for word as ruled', () => {
+    expect(SPINE_STAGE_FOR_GOAL_SET).toEqual({ foundation: 'T1', intermediate: 'T2', advanced: 'AM1', elite: 'AM2' });
+  });
+
+  it('reads an old key as its spine key and leaves a spine key alone', () => {
+    expect(ADULT_PATHWAY_STAGE_KEYS.map(spineStageKey)).toEqual(['T1', 'T2', 'AM1', 'AM2']);
+    for (const key of ['Y1', 'T1', 'AM3', 'PR5', 'RC1', 'FT1', 'EX1']) expect(spineStageKey(key)).toBe(key);
+  });
+
+  it('shows a goal set under T1, T2, AM1 and AM2 only; every other stage has none', () => {
+    expect(goalSetForStage('T1')?.key).toBe('foundation');
+    expect(goalSetForStage('T2')?.key).toBe('intermediate');
+    expect(goalSetForStage('AM1')?.key).toBe('advanced');
+    expect(goalSetForStage('AM2')?.key).toBe('elite');
+    expect(goalSetForStage('foundation')?.key).toBe('foundation');
+    for (const key of ['Y1', 'Y5', 'AM3', 'PR1', 'RC1', 'FT1', 'EX1', '']) expect(goalSetForStage(key)).toBeNull();
+  });
+});
+
+describe('when placing asks for a reason (D3, Jason 2026-10-24)', () => {
+  it("holds D3's own list of stages that need no reason", () => {
+    expect([...NO_REASON_STAGE_KEYS]).toEqual(['Y1', 'Y2', 'Y3', 'Y4', 'Y5', 'FT1', 'RC1']);
+  });
+
+  it('asks for an under-18 or an unknown date of birth outside that list, never for an adult', () => {
+    for (const stage of ['T1', 'T2', 'AM1', 'AM2', 'AM3', 'PR1', 'PR5', 'EX1', 'foundation']) {
+      expect(placementReasonNeeded('under_18', stage)).toBe(true);
+      expect(placementReasonNeeded('no_date_of_birth', stage)).toBe(true);
+      expect(placementReasonNeeded('adult', stage)).toBe(false);
+    }
+    for (const stage of NO_REASON_STAGE_KEYS) {
+      expect(placementReasonNeeded('under_18', stage)).toBe(false);
+      expect(placementReasonNeeded('no_date_of_birth', stage)).toBe(false);
+    }
+  });
+});
+
+describe('the placement lane (P3)', () => {
+  it('is standard or non_contact, nothing else', () => {
+    expect([...PLACEMENT_LANES]).toEqual(['standard', 'non_contact']);
+    expect(isPlacementLane('non_contact')).toBe(true);
+    for (const value of ['', 'Standard', 'contact', 'none', undefined, null]) expect(isPlacementLane(value)).toBe(false);
   });
 });

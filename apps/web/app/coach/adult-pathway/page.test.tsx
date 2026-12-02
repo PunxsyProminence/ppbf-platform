@@ -6,7 +6,7 @@ import '@testing-library/jest-dom';
 import { render, screen, waitFor, within } from '@testing-library/react';
 
 import CoachAdultPathwayPage from './page';
-import { ADULT_PATHWAY_CAVEAT, ADULT_PATHWAY_SCOPE, ADULT_PATHWAY_STAGES } from '@/src/shared/adultPathwayStages';
+import { ADULT_PATHWAY_STAGES } from '@/src/shared/adultPathwayStages';
 
 const gateRoles: string[][] = [];
 
@@ -25,24 +25,48 @@ jest.mock('next/link', () => ({
   ),
 }));
 
-jest.mock('@/components/AdultPathwayPanel', () => ({
-  __esModule: true,
-  default: ({ athleteId }: { athleteId: string }) => <div data-panel-for={athleteId} />,
-}));
+jest.mock('@/components/AdultPathwayPanel', () => {
+  const actual = jest.requireActual('@/components/AdultPathwayPanel');
+  return {
+    ...actual,
+    __esModule: true,
+    default: ({ athleteId }: { athleteId: string }) => <div data-panel-for={athleteId} />,
+  };
+});
 
 const ROSTER = [
   { athlete_id: 'ath-1', full_name: 'Ana Adult' },
   { athlete_id: 'ath-2', full_name: 'Not Mine' },
 ];
 
+const STAGES = [
+  { stage_key: 'Y1', segment: 'youth', ordinal: 1, name: 'Introduction / Movement & Coordination', ppbf_name: 'AURORA' },
+  { stage_key: 'T1', segment: 'trunk', ordinal: 6, name: 'Foundation', ppbf_name: 'RADIX' },
+  { stage_key: 'T2', segment: 'trunk', ordinal: 7, name: 'Competitive Amateur', ppbf_name: 'SURGENS' },
+  { stage_key: 'AM1', segment: 'amateur', ordinal: 8, name: 'National Amateur', ppbf_name: 'EMINENS' },
+  { stage_key: 'AM2', segment: 'amateur', ordinal: 9, name: 'International Amateur', ppbf_name: 'EXCELSIOR' },
+  { stage_key: 'AM3', segment: 'amateur', ordinal: 10, name: 'Masters', ppbf_name: 'PERENNIS' },
+  { stage_key: 'FT1', segment: 'recreational', ordinal: 17, name: 'Fitness', ppbf_name: null },
+];
+
 const batches: string[][] = [];
 
-function mockFetch(opts: { rosterOk?: boolean; allowedOk?: boolean; roster?: typeof ROSTER } = {}) {
+function mockFetch(opts: {
+  rosterOk?: boolean;
+  allowedOk?: boolean;
+  roster?: typeof ROSTER;
+  stagesOk?: boolean;
+  stages?: typeof STAGES;
+} = {}) {
   batches.length = 0;
   const roster = opts.roster ?? ROSTER;
   global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/api/pilot/athletes/list')) {
       return { ok: opts.rosterOk ?? true, json: async () => ({ items: roster }) } as Response;
+    }
+    if (init?.method === 'GET') {
+      expect(url.endsWith('/api/pilot/coach/adult-pathway')).toBe(true);
+      return { ok: opts.stagesOk ?? true, json: async () => ({ ok: true, stages: opts.stages ?? STAGES }) } as Response;
     }
     const body = JSON.parse(String(init?.body ?? '{}')) as { action: string; athlete_ids: string[] };
     expect(body.action).toBe('accessible_athletes');
@@ -55,33 +79,54 @@ function mockFetch(opts: { rosterOk?: boolean; allowedOk?: boolean; roster?: typ
 
 beforeEach(() => mockFetch());
 
-/** Renders and waits for the roster fetch to settle, so no state update lands after the test. */
+/** Renders and waits for the roster and stage fetches to settle, so no state update lands after the test. */
 async function renderSettled() {
   const result = render(<CoachAdultPathwayPage />);
   await screen.findByText('Ana Adult');
+  await waitFor(() => expect(result.container.querySelector('[data-pathway-ladder]')).not.toBeNull());
   return result;
 }
 
 describe('/coach/adult-pathway', () => {
-  it('shows the adults-only scope and the rough-estimate caveat', async () => {
+  it('is headed Pathway, with no adults-only line and no time-range caveat (D1)', async () => {
     await renderSettled();
-    expect(screen.getByText(ADULT_PATHWAY_SCOPE)).toBeInTheDocument();
-    expect(screen.getByText(ADULT_PATHWAY_CAVEAT)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Pathway');
+    expect(screen.queryByText(/written for adults/)).toBeNull();
+    expect(screen.queryByText(/rough estimates/)).toBeNull();
   });
 
-  it('shows every stage in order with its range and every checkpoint', async () => {
+  it("shows the gym's stages by segment, PPBF name and English name", async () => {
     const { container } = await renderSettled();
     const ladder = container.querySelector('[data-pathway-ladder]') as HTMLElement;
-    const headings = within(ladder).getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual(ADULT_PATHWAY_STAGES.map((s) => s.name));
+    expect(within(ladder).getAllByRole('heading', { level: 3 }).map((h) => h.textContent))
+      .toEqual(['Youth', 'Trunk', 'Amateur', 'Recreational']);
+    expect(within(ladder).getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual([
+      'AURORA — Introduction / Movement & Coordination', 'RADIX — Foundation', 'SURGENS — Competitive Amateur',
+      'EMINENS — National Amateur', 'EXCELSIOR — International Amateur', 'PERENNIS — Masters', 'Fitness',
+    ]);
+  });
 
-    const stageItems = within(ladder).getAllByRole('listitem').filter((li) => li.parentElement === ladder);
-    expect(stageItems).toHaveLength(ADULT_PATHWAY_STAGES.length);
+  it('lists the four goal sets under T1, T2, AM1 and AM2 only, as coach-confirmed checkpoints', async () => {
+    const { container } = await renderSettled();
+    const ladder = container.querySelector('[data-pathway-ladder]') as HTMLElement;
+    expect(within(ladder).getAllByText('Checkpoints a coach confirms')).toHaveLength(4);
+    const items = within(ladder).getAllByRole('heading', { level: 4 }).map((h) => h.closest('li') as HTMLElement);
+    const [y1, t1, t2, am1, am2, am3, ft1] = items;
     ADULT_PATHWAY_STAGES.forEach((stage, i) => {
-      const item = within(stageItems[i]);
-      expect(item.getByText(stage.typicalRange)).toBeInTheDocument();
+      const item = within([t1, t2, am1, am2][i]);
       for (const goal of stage.goals) expect(item.getByText(goal.text)).toBeInTheDocument();
     });
+    for (const item of [y1, am3, ft1]) expect(within(item).queryByText('Checkpoints a coach confirms')).toBeNull();
+  });
+
+  it('says the stage list is not loaded, or could not be loaded, in words', async () => {
+    mockFetch({ stages: [] });
+    render(<CoachAdultPathwayPage />);
+    expect(await screen.findByText("This gym's stage list is not loaded yet.")).toBeInTheDocument();
+    mockFetch({ stagesOk: false });
+    render(<CoachAdultPathwayPage />);
+    expect(await screen.findByText('The stage list could not be loaded. Reload to try again.')).toBeInTheDocument();
+    await screen.findAllByText('Ana Adult');
   });
 
   it('is gated to coaches and admins only', async () => {
@@ -90,14 +135,8 @@ describe('/coach/adult-pathway', () => {
     expect(gateRoles).toEqual([['coach', 'admin']]);
   });
 
-  it('labels goals as coach-confirmed checkpoints, not automatic steps', async () => {
-    await renderSettled();
-    expect(screen.getAllByText('Checkpoints a coach confirms')).toHaveLength(ADULT_PATHWAY_STAGES.length);
-  });
-
   it('lists only the athletes the pathway route will open, each with a panel', async () => {
-    const { container } = render(<CoachAdultPathwayPage />);
-    await waitFor(() => expect(container.querySelector('[data-pathway-roster]')).not.toBeNull());
+    const { container } = await renderSettled();
     expect(screen.getByText('Ana Adult')).toBeInTheDocument();
     expect(screen.queryByText('Not Mine')).toBeNull();
     expect(container.querySelector('[data-panel-for="ath-1"]')).not.toBeNull();
@@ -106,9 +145,10 @@ describe('/coach/adult-pathway', () => {
 
   it.each([{ rosterOk: false }, { allowedOk: false }])('says a roster that failed to load failed, never "no athletes" (%o)', async (opts) => {
     mockFetch(opts);
-    render(<CoachAdultPathwayPage />);
+    const { container } = render(<CoachAdultPathwayPage />);
     expect(await screen.findByText('Your roster could not be loaded. Reload to try again.')).toBeInTheDocument();
     expect(screen.queryByText('No athletes you can open.')).toBeNull();
+    await waitFor(() => expect(container.querySelector('[data-pathway-ladder]')).not.toBeNull());
   });
 
   it('asks about a large gym in batches the route accepts', async () => {
