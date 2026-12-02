@@ -20,8 +20,15 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-02-003 | 2026-12-02 | Embeddings backfill built as a workflow, not run from the laptop; production backfill approved (EMB-1) | RECONSTRUCTED |  |  |
+| OD-2026-12-02-002 | 2026-12-02 | R8 quotes load: ACSM passage picks (Q-R8-5 B) and the load into staging and production | RECONSTRUCTED |  |  |
+| OD-2026-12-02-001 | 2026-12-02 | Codex review off for every lane PR; the OW37 backlog queue is cancelled | RECONSTRUCTED |  |  |
+| OD-2026-12-01-003 | 2026-12-01 | Production data loads of 2026-12-01: drill library, DOC-154 track v2, R8 rights, R8 registration | RECONSTRUCTED |  |  |
+| OD-2026-12-01-002 | 2026-12-01 | Future lanes run as cloud sessions on the Claude desktop (Overwatch) account | RECONSTRUCTED |  |  |
+| OD-2026-12-01-001 | 2026-12-01 | Release of main `5cde9d2c` to production: "A use the clouse in this account" (release, content load and R8 production; no migration) | RECONSTRUCTED |  |  |
+| OD-2026-11-30-004 | 2026-11-30 | Release of main `504b3af0` to production: "release" (no migration) | RECONSTRUCTED |  |  |
 | OD-2026-11-30-003 | 2026-11-30 | 2026-11-30 answers: delete the test classes from production (B6 done), drop the todo-list sync, building does not wait for the gym walks, the 12 design items and neeko@ read as A | PRIMARY |  | yes |
-| OD-2026-11-30-002 | 2026-11-30 | Errata files for five findings, and the ChatGPT Business banked reset and Fast mode for Codex reviews (OW37-01, OW37-02) | RECONSTRUCTED |  |  |
+| OD-2026-11-30-002 | 2026-11-30 | Errata files for five findings, and the ChatGPT Business banked reset and Fast mode for Codex reviews (OW37-01, OW37-02) | RECONSTRUCTED | partly replaced by OD-2026-12-02-001 (no Codex review for lane PRs and the OW37 backlog queue is cancelled; OW37-01 A stands) (2026-12-02) |  |
 | OD-2026-11-30-001 | 2026-11-30 | Build lanes may run on neeko@ in the in-app browser of the desktop app, not only on admin@ | RECONSTRUCTED |  | yes |
 | OD-2026-11-29-006 | 2026-11-29 | Release of main `d5991766` to production: "Release now" (W6-TRK's athletes-on-plan list and review fixes; no migration) | PRIMARY |  |  |
 | OD-2026-11-29-005 | 2026-11-29 | Release of main `7d9b6ce4` to production: "B: Release main now" and "Passed, release" (W6-TRK's two migrations) | PRIMARY |  |  |
@@ -700,6 +707,100 @@ and should not try to.
 
 ---
 
+## OD-2026-12-02-003 -- Embeddings backfill built as a workflow, not run from the laptop; production backfill approved (EMB-1)
+
+**Provenance: RECONSTRUCTED.** Jason's words were typed in the App Overwatch session on 2026-12-02; this entry was written from App Overwatch's brief to the records writer, not from the transcript (not read here; transcript path not recorded). New; edits no earlier entry.
+
+**Choice as put to him:** a local run that needs a temporary database firewall rule, or a workflow. **Jason (2026-12-02, time not recorded):** *"No, build workflow"*
+
+**Built:** PR #2304 (EMB-1), merged as `72c80973`: `.github/workflows/backfill-chunk-embeddings.yml`. The same PR fixed a time-bomb test: `app/api/pilot/staff-credentials/route.test.ts` used a fixed expiry date that fell inside the 30-day expiring-soon window on 2026-12-02.
+
+**Runs (run numbers REPORTED by App Overwatch, not re-read by this writer):**
+- Staging: dry run 46817417971; apply 46817680709 (1474 embedded, 0 of 1519 left).
+- Production, on **Jason (2026-12-02, time not recorded): *"Approve"*** (dry run 46818453310: 281 of 1503 needed) and **Jason (2026-12-02, time not recorded): *"Approve"*** (apply 46819208816: 281 embedded, 0 of 1503 left).
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-002 -- R8 quotes load: ACSM passage picks (Q-R8-5 B) and the load into staging and production
+
+**Provenance: RECONSTRUCTED.** From App Overwatch's brief to the records writer; Jason's words were typed in the App Overwatch session (transcript not read here; times not recorded). New; edits no earlier entry.
+
+**Picks (App Overwatch's, under Jason's Q-R8-5 answer B):** the 20 of ACSM 2021's 24 passages with the most instances in R8P table 3, ties to the lower passage_id (out: P011, P015, P016, P017). The picks file (hashes only) is kept outside the repo.
+
+**Converter at main `583474ce`:** 287 rows, 2 duplicates written once, 0 held out, 178 files, 281 excerpts (open_licence 115, licensed_excerpt_only 16, unknown 150).
+
+**Runs (REPORTED by App Overwatch):** staging dry run 46802040440, apply 46802366724, confirming dry run 46803277563 (178 complete). Production: **Jason (2026-12-02): *"Reviewed, Approve"*** (dry run 46804056318) and **Jason (2026-12-02): *"Approve"*** (apply 46804392243). Result: 178 documents and 281 excerpt chunks on the platform shelf.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-001 -- Codex review off for every lane PR; the OW37 backlog queue is cancelled
+
+**Provenance: RECONSTRUCTED.** Jason typed these in the R8-5 lane session, relayed on PR #2303 comments 7333135818, 7333715910 and 7333734442 (comments not read by this writer; the words come from App Overwatch's brief). New; edits no earlier entry.
+
+**Jason (2026-12-02):** *"skip codex then"*. Asked whether that covered R8-5 only: *"all lanes"*. Asked whether it also cancels the merged-PR backlog queued under OW37-02 A: *"yes skip the backlog too"*
+
+**Ruling:** no Codex review is requested or waited for on any lane PR, and the OW37 backlog queue (`CODEX_QUEUE_OW37_2026-11-30.md`) is cancelled.
+
+**How it bears on earlier rulings (App Overwatch's application, not his words):** it changes OD-2026-11-30-002 (OW37-02 A) for lane PRs and the backlog queue (OW37-01 A is untouched); it answers the open point in OD-2026-11-28-001 (whether Codex's reviews resume once Codex's limit resets): they do not resume for lanes. `docs/current/CLOUD_LANE_RULES.md` "Done for each PR" no longer requires Codex's review.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-01-003 -- Production data loads of 2026-12-01: drill library, DOC-154 track v2, R8 rights, R8 registration
+
+**Provenance: RECONSTRUCTED.** From App Overwatch's brief to the records writer; each production gate was approved by PunxsyProminence on Jason's per-run *"Approve"* (his words, times and transcript not read here). New; edits no earlier entry.
+
+**Loads (run numbers REPORTED by App Overwatch, not re-read by this writer):**
+- Drill library: 578 (71 new, 507 new version); import imp_28a184f0; apply run 46723634140.
+- DOC-154 track v2: import imp_b21bf03b; run 46723673654.
+- R8 rights: 317; run 46723593202.
+- R8 registration: 83 new, 2 on the shelf, 1 shelf rights raised; run 46772481821.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-01-002 -- Future lanes run as cloud sessions on the Claude desktop (Overwatch) account
+
+**Provenance: RECONSTRUCTED.** Part of the same words as OD-2026-12-01-001 (*"A use the clouse in this account"*, 2026-12-01); recorded from App Overwatch's brief, transcript not read here. New; edits no earlier entry.
+
+**Ruling (App Overwatch's reading, not his words):** future lanes run as cloud sessions on the Claude desktop (Overwatch) account.
+
+**How it bears on earlier rulings:** it changes where lanes run under OD-2026-11-27-002 (lanes stay in the admin@ cloud) and OD-2026-11-30-001 (lanes may also run on neeko@). No Status line is added to those entries here; App Overwatch decides whether to.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-01-001 -- Release of main `5cde9d2c` to production: "A use the clouse in this account" (release, content load and R8 production; no migration)
+
+**Provenance: RECONSTRUCTED.** From App Overwatch's brief to the records writer; transcript and time not read here (about 19:00Z 2026-12-01). New; edits no earlier entry.
+
+**Jason (2026-12-01):** *"A use the clouse in this account"*. App Overwatch's reading: A = release, the content load and R8 production.
+
+**Live (REPORTED by App Overwatch, not re-read by this writer):** deploy-staging 46717937461, staging revision 0000334, image `sha256:1d326ee8770d7992f8282d535c1d9c658b1ac515e081d67fff7b3fa2e9fe8ac7`; deploy-production 46719435694; production revision `app-ppbf-production--0000230`. No migration. The loads are in OD-2026-12-01-003; where lanes run is in OD-2026-12-01-002.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-11-30-004 -- Release of main `504b3af0` to production: "release" (no migration)
+
+**Provenance: RECONSTRUCTED.** From App Overwatch's brief (sourced to STATUS.md and the handover); transcript not read here. New; edits no earlier entry.
+
+**Jason (2026-11-30, about 14:00Z):** *"release"*
+
+**Live (REPORTED, not re-read by this writer):** staging revision 0000333; deploy run 46432945901; production revision `app-ppbf-production--0000229`, image `sha256:ffed2b92d20f2ff8ee256003282f7df27923e9089446289812983e2f5542d856`. No migration. The commit list is not recorded here.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
 ## OD-2026-11-30-003 -- 2026-11-30 answers: delete the test classes from production (B6 done), drop the todo-list sync, building does not wait for the gym walks, the 12 design items and neeko@ read as A
 
 **Provenance: PRIMARY.** Jason typed these in the App Overwatch session on Jason's PC (Claude Code desktop app); the UTC times are from that session's transcript (`984c6c21-d494-4f1f-b7b7-55162a902d6b`). New; edits no earlier entry.
@@ -756,6 +857,8 @@ and should not try to.
 **Not known (UNVERIFIED, per note 55):** whether Codex reviews a PR after it is merged; whether Codex's GitHub reviews offer Fast mode; the reset's expiry. The offer's terms are REPORTED from an X post and secondary sites, not an OpenAI page.
 
 **Status:** recorded 2026-11-30 by PR.
+
+**Status, 2026-12-02:** partly replaced by OD-2026-12-02-001 (no Codex review for lane PRs and the OW37 backlog queue is cancelled; OW37-01 A stands)
 
 ---
 
