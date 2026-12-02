@@ -284,10 +284,12 @@ describe('sparring log submission status', () => {
         .filter((observation) => observation.value !== null)).toEqual([]);
     });
 
-    test('the focus box: untouched sends null, ticked sends 1', async () => {
+    test('the focus box, untouched, sends null', async () => {
       await renderAndSubmitWith();
       expect(sent('focus_achieved').map((observation) => observation.value)).toEqual([null]);
+    });
 
+    test('the focus box, ticked, sends 1', async () => {
       await renderAndSubmitWith(() => {
         fireEvent.click(screen.getByLabelText('I did the thing we were working on'));
       });
