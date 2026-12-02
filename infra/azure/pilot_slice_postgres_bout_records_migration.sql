@@ -175,7 +175,7 @@ create table if not exists pilot.bout_records (
     (voided_at is null and voided_by_account_id is null and voided_by_role is null and void_reason is null)
     or (voided_at is not null
       and voided_by_account_id is not null
-      and voided_by_role in ('organization_admin', 'admin')
+      and coalesce(voided_by_role in ('organization_admin', 'admin'), false)
       and void_reason is not null
       and length(btrim(void_reason)) between 1 and 500)
   )
@@ -271,6 +271,16 @@ begin
             old.restriction_id, old.restriction_linked_by_account_id, old.restriction_linked_at,
             old.voided_at, old.voided_by_account_id, old.voided_by_role, old.void_reason) then
       raise exception 'BOUT_RECORD_VOIDED: the record is marked entered in error and takes nothing more';
+    end if;
+    -- The UPDATE that marks a record entered in error changes nothing else
+    -- (Codex review on PR #2311, the same hole here).
+    if old.voided_at is null and new.voided_at is not null
+       and (new.restriction_issued, new.restriction_answered_by_account_id, new.restriction_answered_at,
+            new.restriction_id, new.restriction_linked_by_account_id, new.restriction_linked_at)
+           is distinct from
+           (old.restriction_issued, old.restriction_answered_by_account_id, old.restriction_answered_at,
+            old.restriction_id, old.restriction_linked_by_account_id, old.restriction_linked_at) then
+      raise exception 'BOUT_RECORD_VOID_ONLY: marking a record entered in error changes nothing else; answer or link first';
     end if;
     if new.restriction_issued is distinct from old.restriction_issued then
       if old.restriction_issued is distinct from 'unknown' then

@@ -792,6 +792,20 @@ describe('bout records: restriction link, fixed facts, void, delete, tenancy', (
         );
       await expect(voidAs('coach', 'wrong member')).rejects.toThrow(/pilot_bout_records_void_check/);
       await expect(voidAs('organization_admin', '   ')).rejects.toThrow(/pilot_bout_records_void_check/);
+      // A void with no role is refused (`role in (...)` alone is null, and a CHECK passes on null).
+      await expect(
+        updateBout(client, id, `voided_at = clock_timestamp(), voided_by_account_id = '${ADMIN_ID}', voided_by_role = null, void_reason = 'wrong member'`),
+      ).rejects.toThrow(/pilot_bout_records_void_check/);
+      // The UPDATE that voids changes nothing else (Codex review on #2311).
+      const voidSet = `voided_at = clock_timestamp(), voided_by_account_id = '${ADMIN_ID}', voided_by_role = 'organization_admin', void_reason = 'wrong member'`;
+      const restrictionForVoid = await insertRestriction(client);
+      for (const extra of [
+        `restriction_issued = 'no', restriction_answered_by_account_id = '${ADMIN_ID}', restriction_answered_at = clock_timestamp()`,
+        `restriction_issued = 'yes', restriction_answered_by_account_id = '${ADMIN_ID}', restriction_answered_at = clock_timestamp(),
+         restriction_id = '${restrictionForVoid}'::uuid, restriction_linked_by_account_id = '${ADMIN_ID}', restriction_linked_at = clock_timestamp()`,
+      ]) {
+        await expect(updateBout(client, id, `${voidSet}, ${extra}`)).rejects.toThrow(/BOUT_RECORD_VOID_ONLY/);
+      }
       await voidAs('organization_admin', 'recorded against the wrong member');
       await expect(answerRestriction(client, id, 'no')).rejects.toThrow(/BOUT_RECORD_VOIDED/);
       await expect(voidAs('admin', 'second reason')).rejects.toThrow(/BOUT_RECORD_VOIDED/);
