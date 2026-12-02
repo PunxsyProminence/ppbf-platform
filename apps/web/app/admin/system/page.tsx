@@ -69,6 +69,7 @@ const SYSTEM_JOBS: readonly SystemJob[] = [
   { file: 'apply-migrations.yml', name: 'apply-migrations', purpose: 'Applies database migrations.', runsOn: ['manual'] },
   { file: 'approve-library-baseline.yml', name: 'approve-library-baseline', purpose: "Clears the SHADOW evidence review gate for one organization's library.", runsOn: ['manual'] },
   { file: 'azure-static-web-apps-purple-bush-04c73e010.yml', name: 'legacy-static-web-apps-manual', purpose: 'Legacy Azure Static Web Apps deployment.', runsOn: ['manual'] },
+  { file: 'backfill-chunk-embeddings.yml', name: 'backfill-chunk-embeddings', purpose: 'Embeds SHADOW Library chunks that have no embedding or one from another model, dry run first.', runsOn: ['manual'] },
   { file: 'backup.yml', name: 'backup', purpose: 'Backs up the pilot schema.', runsOn: ['schedule', 'manual'] },
   { file: 'branch-cleanup.yml', name: 'branch-cleanup', purpose: 'Deletes a pasted list of branches. Never main.', runsOn: ['manual'] },
   { file: 'build-runner-image.yml', name: 'build-runner-image', purpose: 'Builds the self-hosted runner image in Azure (manual, main only).', runsOn: ['manual'] },

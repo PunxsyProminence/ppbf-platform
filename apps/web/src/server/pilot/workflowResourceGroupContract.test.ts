@@ -46,6 +46,7 @@ const COVERED = [
   'apply-library-rights.yml',
   'apply-migrations.yml',
   'approve-library-baseline.yml',
+  'backfill-chunk-embeddings.yml',
   'backup.yml',
   'check-database.yml',
   'cleanup-audit-test-records.yml',
