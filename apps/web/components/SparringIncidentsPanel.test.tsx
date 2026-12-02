@@ -374,16 +374,25 @@ describe('review A: state and integrity', () => {
     expect(screen.getAllByTestId('spar-incident')).toHaveLength(1);
   });
 
-  test.each(['partner', 'both'])(
-    "a deleted athlete's round where the partner was hurt (%s) takes the partner's follow-up and report date, never the void",
-    async (involved) => {
-      createPersistentRoleSession('admin');
+  test.each([
+    ['a gym admin', 'admin', 'partner', true, "These days count toward this member's days lost."],
+    ['a gym admin', 'admin', 'both', false, 'Both were involved: these days are not counted against one person.'],
+    ['a coach', 'coach', 'partner', true, "These days count toward this member's days lost."],
+  ] as const)(
+    "%s, on a deleted athlete's round where the partner was hurt (%s), is offered the follow-up and the report tap, never the void",
+    async (_who, role, involved, counts, whose) => {
+      createPersistentRoleSession(role);
       const id = '22222222-2222-4222-8222-222222222222';
-      await show([incident({ incident_id: id, athlete_id: null, member_side: 'partner', involved, incident_type: 'H2_knockdown_or_count', notes: [USAB] })]);
+      await show([incident({
+        incident_id: id, athlete_id: null, member_side: 'partner', involved, days_lost_count_for_member: counts,
+        incident_type: 'H2_knockdown_or_count', notes: [USAB],
+      })]);
       const row = screen.getByTestId('spar-incident');
       expect(row.textContent).toContain(
-        "That segment's athlete was deleted. The partner's follow-up and report date can still be recorded; it can no longer be marked entered in error.",
+        "That segment's athlete was deleted. Its follow-up can still be recorded here; it can no longer be marked entered in error.",
       );
+      expect(row.textContent).toContain(whose);
+      expect(row.textContent).not.toContain("the partner's follow-up");
       expect(within(row).queryByRole('button', { name: 'Mark entered in error' })).toBeNull();
       expect(within(row).queryByLabelText(/Entered in error\?/)).toBeNull();
       await act(async () => {
@@ -400,6 +409,23 @@ describe('review A: state and integrity', () => {
     },
   );
 
+  test('a voided record offers nothing to a gym admin, a deleted athlete\'s round included, and has no deleted line', async () => {
+    createPersistentRoleSession('admin');
+    const voided = { voided_at: '2026-10-04T00:00:00Z', void_reason: 'Wrong member', days_lost: { status: 'voided' }, notes: [USAB] };
+    await show([
+      incident({ incident_id: 'a', ...voided, incident_type: 'H2_knockdown_or_count' }),
+      incident({ incident_id: 'b', ...voided, incident_type: 'H2_knockdown_or_count', athlete_id: null, member_side: 'partner', involved: 'partner' }),
+    ]);
+    const rows = screen.getAllByTestId('spar-incident');
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(within(row).queryAllByRole('button')).toHaveLength(0);
+      expect(within(row).queryAllByRole('textbox')).toHaveLength(0);
+      expect(row.textContent).not.toContain('was deleted');
+    }
+  });
+
+  // The list sends a partner-side row only when the partner was hurt; this guards the panel if one ever came.
   test("a deleted athlete's round where only that athlete was hurt is read, and nothing is offered to change it", async () => {
     createPersistentRoleSession('admin');
     await show([incident({ athlete_id: null, member_side: 'partner', involved: 'athlete', incident_type: 'H2_knockdown_or_count', notes: [USAB] })]);

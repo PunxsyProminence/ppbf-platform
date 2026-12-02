@@ -380,7 +380,7 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
                   {open && ownerDeleted(row) && (
                     <p className="t-body">
                       {canWrite
-                        ? "That segment's athlete was deleted. The partner's follow-up and report date can still be recorded; it can no longer be marked entered in error."
+                        ? "That segment's athlete was deleted. Its follow-up can still be recorded here; it can no longer be marked entered in error."
                         : "That segment's athlete was deleted: this record can be read, not changed."}
                     </p>
                   )}
