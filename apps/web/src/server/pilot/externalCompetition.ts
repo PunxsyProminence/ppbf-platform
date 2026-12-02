@@ -9,6 +9,7 @@ import {
   type BoardCountMetric,
 } from './boardSummary';
 import { query, queryOne } from './db';
+import { ConflictError } from './errors';
 
 /** On the caller's transaction when given (the entry path's, under its safety lock), else the pool. */
 async function rowsOn<T extends QueryResultRow>(client: PoolClient | undefined, text: string, params: unknown[]): Promise<T[]> {
@@ -235,6 +236,18 @@ export async function recordEntryResult(input: {
   return listed.find((entry) => entry.entry_id === input.entryId) ?? null;
 }
 
+/** The bout-records guard (BB2-2; App Overwatch answer A on #2312) in words the staff page shows. */
+function entryHasBoutWords(error: unknown): unknown {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  if (code === 'P0001' && typeof message === 'string' && message.startsWith('COMPETITION_ENTRY_HAS_BOUT')) {
+    return new ConflictError(
+      'This entry has a recorded bout, so it stays entered. A gym admin marks that bout entered in error first.',
+      'COMPETITION_ENTRY_HAS_BOUT',
+    );
+  }
+  return error;
+}
+
 /** Withdraws an entered athlete from a competition. Only an entered entry
  * can withdraw -- an already-withdrawn entry reads as not-found, same as a
  * result write refuses a withdrawn entry. There is no path back from
@@ -244,13 +257,18 @@ export async function withdrawCompetitionEntry(input: {
   organizationId: string;
   entryId: string;
 }): Promise<CompetitionEntryRow | null> {
-  const row = await queryOne<{ entry_id: string; competition_id: string }>(
-    `update pilot.external_competition_entries
-     set status = 'withdrawn', updated_at = now()
-     where organization_id = $1 and entry_id = $2 and status = 'entered'
-     returning entry_id, competition_id`,
-    [input.organizationId, input.entryId],
-  );
+  let row;
+  try {
+    row = await queryOne<{ entry_id: string; competition_id: string }>(
+      `update pilot.external_competition_entries
+       set status = 'withdrawn', updated_at = now()
+       where organization_id = $1 and entry_id = $2 and status = 'entered'
+       returning entry_id, competition_id`,
+      [input.organizationId, input.entryId],
+    );
+  } catch (error) {
+    throw entryHasBoutWords(error);
+  }
   if (!row) return null;
 
   const listed = await listCompetitionEntries(input.organizationId, row.competition_id);

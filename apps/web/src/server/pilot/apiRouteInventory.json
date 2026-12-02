@@ -4893,6 +4893,66 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/sparring-incidents/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/sparring-incidents",
+    "gate": "requirePrincipal + requireRole(SPARRING_INCIDENT_WRITER_ROLES) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lists the hard incidents (P20) on one athlete's own sparring segments for staff of that gym, with days lost read from the two dates and whose days they are; assertActorCanAccessAthlete on the athlete_id.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...SPARRING_INCIDENT_WRITER_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/sparring-incidents/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/sparring-incidents",
+    "gate": "requirePrincipal + requireRole(SPARRING_INCIDENT_WRITER_ROLES) + assertActorCanAccessAthlete (record: on the segment's athlete; follow_up/usab_report/void: on the stored incident's athlete; follow_up/usab_report on a deleted athlete's round: on the partner, when the partner was hurt); void also requires organization_admin/admin by the session's role",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Records a P20 hard incident on a sparring segment (returns its notes; never holds a save), its follow-up dates and note, the USA Boxing report date, or (gym admin only) marks it entered in error; set-once writes in sparringIncidents.ts.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...SPARRING_INCIDENT_WRITER_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/athlete-drill-exposure/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/athlete-drill-exposure",

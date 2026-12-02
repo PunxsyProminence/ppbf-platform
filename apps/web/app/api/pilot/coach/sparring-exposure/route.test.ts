@@ -313,6 +313,8 @@ describe('POST /api/pilot/coach/sparring-exposure', () => {
       roundEquivalent: 2,
       partnerAthleteId: null,
       headgearWorn: true,
+      // Not sent: not recorded, never yes (P20).
+      mouthpieceWorn: 'unknown',
       gloveOz: 16,
       coachObservedIntensity: 'light',
       coachObservedHeadContact: 'incidental',
@@ -325,6 +327,26 @@ describe('POST /api/pilot/coach/sparring-exposure', () => {
     // Unlinked and auto-numbered: no activity row, no caller-chosen segment.
     expect('activityId' in input).toBe(false);
     expect('segmentNumber' in input).toBe(false);
+  });
+
+  test('mouthpiece_worn: yes, no and unknown are stored as sent; anything else is refused before the save (P20)', async () => {
+    mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+    for (const value of ['yes', 'no', 'unknown']) {
+      mockRecord.mockClear();
+      const response = await POST(postRequest({ ...VALID_BODY, mouthpiece_worn: value }));
+      expect(response.status).toBe(201);
+      expect(mockRecord.mock.calls[0][0].mouthpieceWorn).toBe(value);
+    }
+    // Sent as null: not recorded.
+    mockRecord.mockClear();
+    expect((await POST(postRequest({ ...VALID_BODY, mouthpiece_worn: null }))).status).toBe(201);
+    expect(mockRecord.mock.calls[0][0].mouthpieceWorn).toBe('unknown');
+    for (const value of [true, 'maybe', '']) {
+      mockRecord.mockClear();
+      const response = await POST(postRequest({ ...VALID_BODY, mouthpiece_worn: value }));
+      expect(response.status).toBe(400);
+      expect(mockRecord).not.toHaveBeenCalled();
+    }
   });
 
   test.each([

@@ -38,6 +38,8 @@ export type CoachObservedHeadContact = 'none' | 'incidental' | 'regular' | 'freq
 export type AthletePresentation = 'normal' | 'slowed' | 'unsteady' | 'withdrawn' | 'other_concern';
 export type SessionLoadRatedBy = 'athlete' | 'coach_proxy';
 export type NextSessionQuality = 'better' | 'same' | 'slightly_down' | 'clearly_down' | 'not_assessed';
+/** Backbone P20 (D-X01). 'unknown' = not recorded, never yes; every segment saved before the field reads it. */
+export type MouthpieceWorn = 'yes' | 'no' | 'unknown';
 
 export interface SparringExposureRow {
   organization_id: string;
@@ -54,6 +56,7 @@ export interface SparringExposureRow {
   round_equivalent: string | null;
   partner_athlete_id: string | null;
   headgear_worn: boolean | null;
+  mouthpiece_worn: MouthpieceWorn;
   glove_oz: number | null;
   coach_observed_intensity: CoachObservedIntensity;
   coach_observed_head_contact: CoachObservedHeadContact;
@@ -88,7 +91,7 @@ export interface SessionLoadRow {
 
 const EXPOSURE_FIELDS =
   'organization_id, exposure_id, activity_id, session_date::text as session_date, athlete_id, segment_number, sparring_type, contact_stage, '
-  + 'time_under_impact_sec, round_equivalent, partner_athlete_id, headgear_worn, glove_oz, '
+  + 'time_under_impact_sec, round_equivalent, partner_athlete_id, headgear_worn, mouthpiece_worn, glove_oz, '
   + 'coach_observed_intensity, coach_observed_head_contact, athlete_presentation, coach_note, '
   + 'supervising_coach_account_id, stopped_early, stop_rule_id, stop_reason, device_type, '
   + 'device_event_count, device_note, created_at';
@@ -117,6 +120,8 @@ export interface RecordSparringExposureInput {
   roundEquivalent?: number | null;
   partnerAthleteId?: string | null;
   headgearWorn?: boolean | null;
+  /** Omitted = 'unknown' (not recorded). */
+  mouthpieceWorn?: MouthpieceWorn;
   gloveOz?: number | null;
   coachObservedIntensity: CoachObservedIntensity;
   coachObservedHeadContact: CoachObservedHeadContact;
@@ -213,7 +218,7 @@ async function insertSparringExposure(input: RecordSparringExposureInput): Promi
           time_under_impact_sec, round_equivalent, partner_athlete_id, headgear_worn, glove_oz,
           coach_observed_intensity, coach_observed_head_contact, athlete_presentation, coach_note,
           supervising_coach_account_id, stopped_early, stop_rule_id, stop_reason, device_type,
-          device_event_count, device_note, session_date, contact_stage)
+          device_event_count, device_note, session_date, contact_stage, mouthpiece_worn)
        values ($1,$2,$3,$4,
                coalesce($5::integer, (
                  select coalesce(max(prior.segment_number), 0) + 1
@@ -222,7 +227,7 @@ async function insertSparringExposure(input: RecordSparringExposureInput): Promi
                    and prior.athlete_id = $4
                    and (($3::text is not null and prior.activity_id = $3)
                      or ($3::text is null and prior.activity_id is null and prior.session_date = $23::date)))),
-               $6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23::date,$24)
+               $6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23::date,$24,$25)
        returning ${EXPOSURE_FIELDS}`,
       [
         input.organizationId,
@@ -249,6 +254,7 @@ async function insertSparringExposure(input: RecordSparringExposureInput): Promi
         input.deviceNote ?? null,
         input.sessionDate ?? null,
         input.contactStage ?? null,
+        input.mouthpieceWorn ?? 'unknown',
       ],
     );
     if (!row) {

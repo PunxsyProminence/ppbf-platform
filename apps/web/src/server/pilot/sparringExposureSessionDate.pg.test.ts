@@ -87,6 +87,7 @@ let activityLogSql: string;
 let sparringSql: string;
 let sessionDateSql: string;
 let contactStageSql: string;
+let sparringIncidentsSql: string;
 let stopRuleSchemaSql: string;
 let applyActivityLog: ApplyFn;
 let applySparring: ApplyFn;
@@ -165,10 +166,12 @@ async function freshDatabase(name: string, options: { sessionDate?: boolean } = 
 
   if (options.sessionDate !== false) {
     await applySessionDate(client, sessionDateSql);
-    // The module reads contact_stage on every row; production applies the
-    // contact-stage migration after this one. Its own suite is
-    // sparringExposureContactStage.pg.test.ts.
+    // The module reads contact_stage and mouthpiece_worn on every row;
+    // production applies the contact-stage and sparring-incidents migrations
+    // after this one. Their own suites are sparringExposureContactStage.pg.test.ts
+    // and sparringIncidentsMigration.pg.test.ts.
     await client.query(contactStageSql);
+    await client.query(sparringIncidentsSql);
   }
   activeClient = client;
   return client;
@@ -229,6 +232,7 @@ beforeAll(async () => {
   sparringSql = await read('pilot_slice_postgres_sparring_exposure_and_load_migration.sql');
   sessionDateSql = await read('pilot_slice_postgres_sparring_exposure_session_date_migration.sql');
   contactStageSql = await read('pilot_slice_postgres_sparring_exposure_contact_stage_migration.sql');
+  sparringIncidentsSql = await read('pilot_slice_postgres_sparring_incidents_migration.sql');
   // pilot.universal_stop_rules, built the way drillLibraryV3.pg.test.ts builds
   // it: the content-import migration and what it refuses to run without, in
   // the workflow's `all` order.
