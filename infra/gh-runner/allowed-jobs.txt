@@ -12,6 +12,8 @@ check-database.yml:check
 cleanup-audit-test-records.yml:cleanup
 cleanup-intake-research-requirements.yml:cleanup
 cleanup-membership-orphans.yml:cleanup
+cleanup-test-logins.yml:report
+cleanup-test-logins.yml:apply
 deploy-production.yml:build-and-deploy
 import-shadow-research.yml:import
 load-licensed-excerpts.yml:load
