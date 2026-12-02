@@ -641,6 +641,8 @@ jobs:
       - name: Run PDF reader tests (real pdf-parse)
         run: npm --workspace web run test:pdf-text
 
+  # timeout-minutes 45 (was 30, 2026-12-02): shard 2 reached 28m48s on #2315
+  # and was cancelled at 30 min on #2317 and #2318 with every suite passed.
   # The PostgreSQL suite, split by run-migration-suites.mjs --shard (round-
   # robin in package.json order). fail-fast stops the other shards at the
   # first failure, as the serial runner stopped at its first failing suite.
@@ -650,7 +652,7 @@ jobs:
     needs: classify
     if: needs.classify.outputs.docs_only != 'true' && needs.classify.outputs.migrations == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: true
       matrix:
