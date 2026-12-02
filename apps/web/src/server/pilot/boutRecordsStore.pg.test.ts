@@ -33,6 +33,8 @@ import { Client } from 'pg';
 let activeClient: Client | null = null;
 /** The client object the last transaction handed to the store. */
 let mockLastTransaction: unknown = null;
+/** When set, the next transaction to start stops before its COMMIT, says so, and waits for `release`. */
+let mockHold: { atCommit: () => void; release: Promise<void> } | null = null;
 
 jest.mock('./audit', () => {
   const actual = jest.requireActual('./audit');
@@ -54,10 +56,16 @@ jest.mock('./db', () => {
     withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => {
       if (!activeClient) throw new Error('test bug: no active embedded client');
       const client = activeClient;
+      const hold = mockHold;
+      mockHold = null;
       await client.query('BEGIN');
       try {
         mockLastTransaction = { query: (text: string, values: unknown[]) => client.query(text, values) };
         const result = await fn(mockLastTransaction);
+        if (hold) {
+          hold.atCommit();
+          await hold.release;
+        }
         await client.query('COMMIT');
         return result;
       } catch (error) {
@@ -79,7 +87,7 @@ import {
 } from './boutRecords';
 import { writePilotAuditEvent } from './audit';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
-import { recordEntryResult, withdrawCompetitionEntry } from './externalCompetition';
+import { recordEntryResult, setCompetitionStatus, withdrawCompetitionEntry } from './externalCompetition';
 
 jest.setTimeout(180_000);
 
@@ -180,6 +188,42 @@ async function competitionEntry(opts: { daysAgo?: number; status?: string; body?
  * its lock (still pending after half a second), then read what was committed.
  * Returns what `call` resolved or threw.
  */
+/**
+ * Runs `call` (the app's own code) on a connection of its own; its transaction
+ * stops before COMMIT. Returns once it is there, with `commit` to let it finish.
+ */
+async function heldOnAnotherConnection(call: () => Promise<unknown>): Promise<{ commit: () => Promise<unknown> }> {
+  const other = new Client({ connectionString: `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${currentDatabase}` });
+  await other.connect();
+  let atCommit!: () => void;
+  const reached = new Promise<void>((resolve) => { atCommit = resolve; });
+  let release!: () => void;
+  mockHold = { atCommit, release: new Promise<void>((resolve) => { release = resolve; }) };
+  const main = activeClient;
+  activeClient = other; // the transaction takes its connection as it starts, synchronously
+  const result = call().then((value) => value, (error) => error);
+  activeClient = main;
+  await Promise.race([reached, result]); // a call refused before its COMMIT does not hang the test
+  return {
+    commit: async () => {
+      release();
+      const value = await result;
+      await other.end();
+      return value;
+    },
+  };
+}
+
+/** `call` on the main connection; still pending after half a second, then what it resolved or threw once `unblock` runs. */
+async function waitsFor(call: () => Promise<unknown>, unblock: () => Promise<unknown>): Promise<unknown> {
+  let settled = false;
+  const pending = call().then((value) => value, (error) => error).finally(() => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(settled).toBe(false);
+  await unblock();
+  return pending;
+}
+
 async function whileAnotherSessionHolds(sql: string, params: unknown[], call: () => Promise<unknown>): Promise<unknown> {
   const other = new Client({ connectionString: `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${currentDatabase}` });
   await other.connect();
@@ -493,4 +537,53 @@ test('the share locks: a cancel, a withdrawal or a restriction void not yet comm
   expect(afterVoid).toBeInstanceOf(ValidationError);
   expect((afterVoid as Error).message).toBe('Unsupported restriction_id: that restriction is marked entered in error');
   expect(await listBouts(ORG_ID, ATHLETE_ID)).toEqual([expect.objectContaining({ bout_id: ko.bout_id, restriction_id: null })]);
+});
+
+describe('cancelling a competition with a recorded bout (App Overwatch answer A on #2326)', () => {
+  const cancel = (competitionId: string) => setCompetitionStatus({ organizationId: ORG_ID, competitionId, status: 'cancelled' });
+  const statusOf = async (competitionId: string) => (await activeClient!.query(
+    `select status from pilot.external_competitions where organization_id = $1 and competition_id = $2`, [ORG_ID, competitionId],
+  )).rows[0].status;
+  const linkedBout = (entryId: string) => recordBout(boutInput({ entryId, result: null, boutDate: null, sanctioningBody: null }));
+
+  test('refused in words while a live bout links an entry; allowed once it is entered in error, and with no bout; completing is unaffected', async () => {
+    await freshDatabase('bouts_cancel_guard');
+    const meet = await competitionEntry({ status: 'planned' });
+    const bout = await linkedBout(meet.entryId);
+    const refused = await cancel(meet.competitionId).catch((e) => e);
+    expect(refused).toBeInstanceOf(ConflictError);
+    expect(refused).toMatchObject({ status: 409, code: 'COMPETITION_HAS_BOUT' });
+    expect(refused.message).toBe('This competition has a recorded bout. A gym admin marks that bout entered in error first.');
+    expect(await statusOf(meet.competitionId)).toBe('planned');
+    await voidBout({ ...actor, actorAccountId: ADMIN_ID, actorRole: 'organization_admin', boutId: bout.bout_id, reason: 'test' });
+    expect(await cancel(meet.competitionId)).toMatchObject({ status: 'cancelled' });
+
+    const empty = await competitionEntry({ status: 'planned' });
+    expect(await cancel(empty.competitionId)).toMatchObject({ status: 'cancelled' });
+
+    const held = await competitionEntry({ status: 'planned' });
+    await linkedBout(held.entryId);
+    expect(await setCompetitionStatus({ organizationId: ORG_ID, competitionId: held.competitionId, status: 'completed' }))
+      .toMatchObject({ status: 'completed' });
+  });
+
+  test('a bout and a cancel at the same moment cannot both commit, in either order', async () => {
+    await freshDatabase('bouts_cancel_race');
+    // The bout first: the cancel waits on it, then reads it and is refused.
+    const first = await competitionEntry({ status: 'planned' });
+    const bout = await heldOnAnotherConnection(() => linkedBout(first.entryId));
+    const cancelAfterBout = await waitsFor(() => cancel(first.competitionId), bout.commit);
+    expect(cancelAfterBout).toBeInstanceOf(ConflictError);
+    expect(await statusOf(first.competitionId)).toBe('planned');
+    expect(await listBouts(ORG_ID, ATHLETE_ID)).toHaveLength(1);
+
+    // The cancel first: the bout waits on it, then reads the competition cancelled and is refused.
+    const second = await competitionEntry({ status: 'planned' });
+    const cancelled = await heldOnAnotherConnection(() => cancel(second.competitionId));
+    const boutAfterCancel = await waitsFor(() => linkedBout(second.entryId), cancelled.commit);
+    expect(boutAfterCancel).toBeInstanceOf(ValidationError);
+    expect((boutAfterCancel as Error).message).toBe('Unsupported entry_id: the competition was cancelled');
+    expect(await statusOf(second.competitionId)).toBe('cancelled');
+    expect(await listBouts(ORG_ID, ATHLETE_ID)).toHaveLength(1);
+  });
 });
