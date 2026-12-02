@@ -19,6 +19,7 @@ import {
   type SparringIncidentVoidRole,
   type SparringIncidentWriterRole,
   daysLostCountAgainst,
+  daysLostCountForMember,
   getSparringIncidentById,
   listSparringIncidents,
   notesForIncident,
@@ -52,7 +53,8 @@ export const runtime = 'nodejs';
 //   void         -- marks a record entered in error, with a reason. Gym admin
 //                   only, by the session's own role, checked before the row is
 //                   read; the row stays and reads as voided.
-// There is no delete and no edit.
+// There is no delete and no edit. GET lists both sides: the member's own
+// rounds and a round where they were the partner and were hurt (member_side).
 //
 // An action on an id reads the row in the principal's own organization first,
 // then checks standing on THAT row's athlete. "Not yours" and "not real" are
@@ -96,7 +98,10 @@ function optionalDay(value: unknown, field: string): string | undefined {
 }
 
 /** The row with what staff read from it: days lost, whose days they are, and its notes. */
-function withReadings(row: SparringIncidentRow, today: string) {
+function withReadings<T extends Pick<SparringIncidentRow, 'time_loss_from' | 'fully_available_on' | 'voided_at' | 'involved' | 'incident_type'>>(
+  row: T,
+  today: string,
+) {
   return {
     ...row,
     days_lost: readDaysLost(row, today),
@@ -142,7 +147,14 @@ export async function GET(request: NextRequest) {
     const today = gymToday();
     const rows = await listSparringIncidents(principal.organizationId, athleteId);
     return NextResponse.json(
-      { ok: true, today, incidents: rows.map((row) => withReadings(row, today)) },
+      {
+        ok: true,
+        today,
+        // Both sides: the member's own rounds and, from the partner side, a
+        // round where they were hurt. days_lost_count_for_member reads whose
+        // days for the member asked about.
+        incidents: rows.map((row) => ({ ...withReadings(row, today), days_lost_count_for_member: daysLostCountForMember(row) })),
+      },
       { headers: NO_STORE },
     );
   } catch (error) {

@@ -413,7 +413,7 @@ describe('sparring incidents: follow-up, the report tap, void, the list', () => 
     expect((await post({ action: 'usab_report', incident_id: id })).status).toBe(409);
   });
 
-  test('the list: the member\'s own segments, newest first, with whose days they are; a deleted partner reads null; ids cannot be probed', async () => {
+  test("the list, both sides: the member's own rounds, and the partner's list shows where the partner was hurt; whose days per member; a deleted partner reads null; ids cannot be probed", async () => {
     await freshDatabase('incidents_list');
     const seg = await segment();
     const athleteRow = (await recordIncident(seg.exposure_id, { involved: 'athlete' })).incident.incident_id;
@@ -423,10 +423,20 @@ describe('sparring incidents: follow-up, the report tap, void, the list', () => 
     const listed = await (await get(`?athlete_id=${ATHLETE_ID}`)).json();
     expect(listed.incidents.map((row: { incident_id: string }) => row.incident_id)).toEqual([bothRow, partnerRow, athleteRow]);
     expect(listed.incidents.map((row: { days_lost_count_against: string | null }) => row.days_lost_count_against)).toEqual([null, 'partner', 'athlete']);
+    type Listed = { incident_id: string; member_side: string; days_lost_count_for_member: boolean };
+    const sides = (rows: Listed[]) => rows.map((row) => [row.incident_id, row.member_side, row.days_lost_count_for_member]);
+    expect(sides(listed.incidents)).toEqual([[bothRow, 'athlete', false], [partnerRow, 'athlete', false], [athleteRow, 'athlete', true]]);
     // Each listed incident carries its notes, so a reloaded page still shows the report tap.
     expect(listed.incidents.every((row: { notes: unknown[] }) => Array.isArray(row.notes))).toBe(true);
-    // The partner's own list does not carry incidents on the athlete's segment.
-    expect((await (await get(`?athlete_id=${PARTNER_ID}`)).json()).incidents).toEqual([]);
+    // The partner's list shows the rounds where the partner was hurt (partner
+    // or both), not the athlete's own injury; the partner's days are theirs.
+    expect(sides((await (await get(`?athlete_id=${PARTNER_ID}`)).json()).incidents)).toEqual([
+      [bothRow, 'partner', false], [partnerRow, 'partner', true],
+    ]);
+    // Followed up from the partner's page: the partner's list reads it.
+    expect((await post({ action: 'follow_up', incident_id: partnerRow, time_loss_from: addDays(today, -9) })).status).toBe(200);
+    const partnersView = (await (await get(`?athlete_id=${PARTNER_ID}`)).json()).incidents[1];
+    expect(partnersView).toMatchObject({ incident_id: partnerRow, days_lost: { status: 'still_out', first_day_lost: addDays(today, -9) } });
 
     await activeClient!.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_ID, PARTNER_ID]);
     const afterDelete = await (await get(`?athlete_id=${ATHLETE_ID}`)).json();
