@@ -33,6 +33,7 @@ import {
   BOXING_ONTOLOGY_VERSION_0_2,
   BOXING_ONTOLOGY_VERSION_0_3,
   BOXING_ONTOLOGY_VERSION_0_4,
+  BOXING_ONTOLOGY_VERSION_0_5,
   FIGHTER_TRACKS,
   fighterLabel,
   CALIBRATION_PROJECT_STATUSES,
@@ -102,6 +103,7 @@ describe('boxing-ontology-0.1 is closed and well formed', () => {
     expect(BOXING_ONTOLOGY_VERSION_0_2).toBe('boxing-ontology-0.2');
     expect(BOXING_ONTOLOGY_VERSION_0_3).toBe('boxing-ontology-0.3');
     expect(BOXING_ONTOLOGY_VERSION_0_4).toBe('boxing-ontology-0.4');
+    expect(BOXING_ONTOLOGY_VERSION_0_5).toBe('boxing-ontology-0.5');
   });
 
   test.each(ALL_VOCABULARIES)('%s has no duplicate members', (_name, vocabulary) => {
@@ -348,12 +350,13 @@ describe('which version answers which question', () => {
   // relationships the call sites rely on, so a later edit to one constant
   // cannot quietly strand a study.
 
-  test('the build knows 0.1, 0.2, 0.3 and 0.4, in that order', () => {
+  test('the build knows 0.1, 0.2, 0.3, 0.4 and 0.5, in that order', () => {
     expect([...SUPPORTED_BOXING_ONTOLOGY_VERSIONS]).toEqual([
       'boxing-ontology-0.1',
       'boxing-ontology-0.2',
       'boxing-ontology-0.3',
       'boxing-ontology-0.4',
+      'boxing-ontology-0.5',
     ]);
   });
 
@@ -375,7 +378,15 @@ describe('which version answers which question', () => {
       BOXING_ONTOLOGY_VERSION_0_2,
       BOXING_ONTOLOGY_VERSION_0_3,
       BOXING_ONTOLOGY_VERSION_0_4,
+      BOXING_ONTOLOGY_VERSION_0_5,
     ]);
+  });
+
+  test('0.5 is known and carries body points, but is not labelled or stamped yet (plan #2350, RP-1a)', () => {
+    // The received-punch class and its rules arrive in a later migration
+    // (plan PR #2350, RP-1b); the page opens 0.5 in RP-4.
+    expect(ANNOTATABLE_ONTOLOGY_VERSIONS).not.toContain(BOXING_ONTOLOGY_VERSION_0_5);
+    expect(PROJECT_CREATION_ONTOLOGY_VERSION).not.toBe(BOXING_ONTOLOGY_VERSION_0_5);
   });
 
   test('0.4 is labelled and every new study is created on it (OD-2026-10-04-024; TEACH-T T-1)', () => {
@@ -447,6 +458,8 @@ describe('boxing-ontology-0.2 body points', () => {
     expect(BODY_POINTS_BY_VERSION[BOXING_ONTOLOGY_VERSION_0_2]).toBe(BODY_POINTS_0_2);
     expect(BODY_POINTS_BY_VERSION[BOXING_ONTOLOGY_VERSION_0_3]).toBe(BODY_POINTS_0_3);
     expect(BODY_POINTS_BY_VERSION[BOXING_ONTOLOGY_VERSION_0_4]).toBe(BODY_POINTS_0_4);
+    // 0.5 changes the event classes, not the body: exactly 0.4's 23.
+    expect(BODY_POINTS_BY_VERSION[BOXING_ONTOLOGY_VERSION_0_5]).toBe(BODY_POINTS_0_4);
     const known = new Set(Object.values(BODY_POINTS_BY_VERSION).flat());
     expect([...BODY_POINTS].sort()).toEqual([...known].sort());
   });
