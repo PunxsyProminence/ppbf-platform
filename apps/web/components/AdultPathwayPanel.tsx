@@ -88,7 +88,9 @@ export function groupStagesBySegment(
 }
 
 export const NO_STAGES_LINE = "This gym's stage list is not loaded yet, so no stage can be set.";
-export const REASON_LABEL = 'Reason (needed for under 18 on this stage)';
+// PROPOSED copy (Jason may change it): covers under 18 and an unknown date of
+// birth, which is treated as a minor (OD-2026-10-04-010).
+export const REASON_LABEL = 'Reason (needed for under 18, or no date of birth on file, on this stage)';
 
 const ENDPOINT = '/api/pilot/coach/adult-pathway';
 
