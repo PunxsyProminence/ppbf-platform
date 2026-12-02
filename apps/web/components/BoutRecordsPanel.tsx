@@ -160,7 +160,7 @@ const EMPTY = {
 
 const NOT_LINKED = 'none';
 const NOT_KNOWN = 'The answer did not come back, so this bout may or may not have saved. The list was read again: check it before recording this bout again.';
-const ROW_NOT_KNOWN = 'The answer did not come back, so this may or may not have saved. The list was read again: check it before trying again.';
+const ROW_NOT_KNOWN = 'No reply came back, so this may or may not have saved. The list was read again: check it before trying again.';
 /** The route's ranges (recordInput), in words: mirrored, never stricter. */
 const RANGES: ReadonlyArray<readonly ['scheduled' | 'completed' | 'length', number, number, string]> = [
   ['scheduled', 1, 15, 'Rounds scheduled is a whole number from 1 to 15.'],
@@ -246,7 +246,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
    * known. `settle` runs unless refused; the list is read again either way.
    */
   const post = async (body: Record<string, unknown>, done: string, at: string | null, notKnown: string, settle: () => void) => {
-    if (writing.current) return;
+    if (writing.current) return 'busy';
     writing.current = true;
     setBusy(true);
     setRefusal(null);
@@ -283,6 +283,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
       writing.current = false;
       if (live.current) setBusy(false);
     }
+    return outcome;
   };
   // A new method asks its own restriction question afresh.
   const set = (field: keyof typeof EMPTY, value: string) =>
@@ -375,25 +376,25 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
   // Each row's own inputs, by bout.
   const typed = (id: string, field: string) => inputs[`${id}:${field}`] ?? '';
   const enter = (id: string, field: string, value: string) => setInputs((all) => ({ ...all, [`${id}:${field}`]: value }));
-  const forget = (id: string) => setInputs((all) => Object.fromEntries(Object.entries(all).filter(([k]) => !k.startsWith(`${id}:`))));
-  const close = (id: string) => { forget(id); setActing(null); };
+  const forget = (id: string, field: string) => setInputs((all) => Object.fromEntries(Object.entries(all).filter(([k]) => k !== `${id}:${field}`)));
+  const close = (id: string, field: string) => { forget(id, field); setActing(null); };
   // The route's link rule: live, the member's, starting on or after the bout.
   const offered = (bout: StaffBout) =>
-    (Array.isArray(restrictions) ? restrictions.filter((r) => !r.voided_at && r.start_date >= bout.bout_date) : []);
+    (Array.isArray(restrictions) ? restrictions.filter((r) => !r.voided_at && r.start_date >= bout.bout_date) : [])
+      .sort((x, y) => x.start_date.localeCompare(y.start_date));
 
   const answer = async (bout: StaffBout) => {
+    if (writing.current) return;
     const value = typed(bout.bout_id, 'answer');
     if (value !== 'yes' && value !== 'no') {
       refuse('Choose yes or no first.', bout.bout_id);
       return;
     }
     await post({ action: 'answer_restriction', bout_id: bout.bout_id, restriction_issued: value }, 'Answer saved.', bout.bout_id,
-      ROW_NOT_KNOWN, () => forget(bout.bout_id));
+      ROW_NOT_KNOWN, () => forget(bout.bout_id, 'answer'));
   };
 
-  const openLink = async (id: string) => {
-    clearOutcome();
-    setActing({ id, kind: 'link' });
+  const readRestrictions = async () => {
     setRestrictions('loading');
     const seq = ++restrictionSeq.current;
     const current = () => live.current && seq === restrictionSeq.current;
@@ -409,25 +410,34 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
       if (current()) setRestrictions('failed');
     }
   };
+  const openLink = (id: string) => {
+    clearOutcome();
+    setActing({ id, kind: 'link' });
+    void readRestrictions();
+  };
 
   const link = async (bout: StaffBout) => {
+    if (writing.current) return;
     const id = typed(bout.bout_id, 'link');
     if (!offered(bout).some((r) => r.restriction_id === id)) {
       refuse('Choose the restriction first.', bout.bout_id);
       return;
     }
-    await post({ action: 'link_restriction', bout_id: bout.bout_id, restriction_id: id }, 'Restriction linked.', bout.bout_id,
-      ROW_NOT_KNOWN, () => close(bout.bout_id));
+    const outcome = await post({ action: 'link_restriction', bout_id: bout.bout_id, restriction_id: id }, 'Restriction linked.',
+      bout.bout_id, ROW_NOT_KNOWN, () => close(bout.bout_id, 'link'));
+    // A refusal may mean the list changed since it was read (a restriction marked entered in error): read it again.
+    if (outcome === 'refused' && live.current) void readRestrictions();
   };
 
   const markVoid = async (bout: StaffBout) => {
+    if (writing.current) return;
     const reason = typed(bout.bout_id, 'void').trim();
     if (!reason) {
       refuse('Say why this record was entered in error.', bout.bout_id);
       return;
     }
     await post({ action: 'void', bout_id: bout.bout_id, reason }, 'Marked entered in error.', bout.bout_id, ROW_NOT_KNOWN,
-      () => close(bout.bout_id));
+      () => close(bout.bout_id, 'void'));
   };
 
   const select = (id: string, label: string, field: keyof typeof EMPTY, options: ReadonlyArray<readonly [string, string]>, blank: string) => (
@@ -469,7 +479,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
     </>
   );
   // A row's outcome shows in its row; one whose row is not on screen shows below.
-  const outcomeBelow = outcomeAt === null || !(bouts ?? []).some((b) => b.bout_id === outcomeAt);
+  const outcomeBelow = outcomeAt === null || readError !== null || !(bouts ?? []).some((b) => b.bout_id === outcomeAt);
 
   /** What a live bout takes: the restriction answer, a link, a void (gym admin), and on a KO the way to record one. */
   const actions = (bout: StaffBout) => {
@@ -480,10 +490,11 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
     const canLink = !bout.restriction_id && (bout.restriction_issued === null || bout.restriction_issued === 'yes');
     const choices = offered(bout);
     const cancel = (
-      <button type="button" className="btn btn--ghost" onClick={() => { close(id); clearOutcome(); }}>Cancel</button>
+      <button type="button" className="btn btn--ghost" onClick={() => { close(id, voiding ? 'void' : 'link'); clearOutcome(); }}>Cancel</button>
     );
     return (
-      <fieldset disabled={busy} className="border-0 p-0 m-0 space-y-[var(--s2)]">
+      <fieldset disabled={busy} className="border-0 p-0 m-0 space-y-[var(--s2)]"
+        aria-label={`The bout of ${formatCalendarDay(bout.bout_date)}${bout.competition_name ? `, ${bout.competition_name}` : ''}`}>
         {bout.restriction_issued === 'unknown' && (
           <div className="flex flex-wrap items-end gap-[var(--s3)]">
             <div className="field">
@@ -495,13 +506,19 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
                 <option value="no">No</option>
               </select>
             </div>
-            <button type="button" className="btn btn--ghost" onClick={() => void answer(bout)}>Save answer</button>
+            <button type="button" className="btn btn--ghost" onClick={() => void answer(bout)}>
+              {typed(id, 'answer') === 'yes' ? 'Save answer: Yes' : typed(id, 'answer') === 'no' ? 'Save answer: No' : 'Save answer'}
+            </button>
           </div>
         )}
         <div className="flex flex-wrap gap-[var(--s3)]">
-          {bout.method === 'ko' && !bout.restriction_id && (
-            <Link href={`${ATHLETE_SAFETY_PAGE}#medical-restrictions`} className="btn btn--ghost"
-              onClick={(event) => { if (isPlainClick(event)) handOffArrivalAthlete(athleteId, ATHLETE_SAFETY_PAGE); }}>
+          {bout.method === 'ko' && bout.result !== 'won' && !bout.restriction_id && (
+            <Link href={`${ATHLETE_SAFETY_PAGE}#medical-restrictions`} className="btn btn--ghost" aria-disabled={busy || undefined}
+              onClick={(event) => {
+                // While a write is out, leaving would hide its outcome.
+                if (busy) event.preventDefault();
+                else if (isPlainClick(event)) handOffArrivalAthlete(athleteId, ATHLETE_SAFETY_PAGE);
+              }}>
               Record the restriction
             </Link>
           )}
@@ -514,7 +531,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
             </button>
           )}
         </div>
-        {linking && (restrictions === 'loading' ? (
+        {linking && canLink && (restrictions === 'loading' ? (
           <p className="t-muted">Loading the medical restrictions…</p>
         ) : restrictions === 'failed' ? (
           <div className="space-y-[var(--s2)]">
@@ -523,7 +540,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
           </div>
         ) : choices.length === 0 ? (
           <div className="space-y-[var(--s2)]">
-            <p className="t-body">No medical restriction of this member starts on or after this bout, so none can be linked yet.</p>
+            <p className="t-body">No medical restriction of this athlete starts on or after this bout, so none can be linked.</p>
             {cancel}
           </div>
         ) : (
@@ -535,7 +552,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
                 <option value="">Choose the restriction</option>
                 {choices.map((r) => (
                   <option key={r.restriction_id} value={r.restriction_id}>
-                    From {formatCalendarDay(r.start_date)} · {words(SOURCE_WORDS, r.source)} · at least until {formatCalendarDay(r.minimum_end_date)}
+                    From {formatCalendarDay(r.start_date)} · {words(SOURCE_WORDS, r.source)} · minimum end date {formatCalendarDay(r.minimum_end_date)}
                   </option>
                 ))}
               </select>
@@ -572,7 +589,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
           )}
         </div>
       ) : bouts === null ? (
-        <p className="t-muted">Loading the bout records...</p>
+        <p className="t-muted">Loading the bout records…</p>
       ) : (
         <>
           {hidden > 0 && (
