@@ -453,6 +453,40 @@ test('a write another session has not committed: the save waits, then a row made
   expect(await auditRows()).toEqual([]);
 });
 
+test("no lost update: a save read before another session's uncommitted save waits on the row, then is a 409; the other save stands", async () => {
+  await freshDatabase('usab_route_lost_update');
+  const first = await save(FULL);
+  mockPrincipal.mockResolvedValue(COACH);
+  await refusal(await whileAnotherSessionHolds(
+    `update pilot.club_members set usab_status = 'medical_suspension', passbook_status = 'with_member',
+            usab_recorded_by_account_id = $3, usab_recorded_at = clock_timestamp()
+      where organization_id = $1 and athlete_id = $2`,
+    [ORG_ID, ATHLETE_ID, ADMIN_ID],
+    () => post(recordBody({ ...FULL, usab_status: 'suspended', expected_recorded_at: first.usab_recorded_at })),
+  ), 409, STALE);
+  const after = await read();
+  expect(after).toMatchObject({ usab_status: 'medical_suspension', passbook_status: 'with_member', usab_recorded_by_account_id: ADMIN_ID });
+  expect(after!.usab_recorded_at! > first.usab_recorded_at!).toBe(true);
+  expect(await auditRows()).toHaveLength(1);
+});
+
+test("an update touches this gym's roster entry only, when another gym's entry has the same id", async () => {
+  await freshDatabase('usab_route_gym_scope');
+  // ATHLETE_ID names a different child in each gym, so each gym's entry has member_id = ATHLETE_ID.
+  const elsewhere = await save({ ...FULL, usab_member_id: 'Z9999999', usab_status: 'suspended' }, OTHER_COACH);
+  const theirs = await dbRow(ATHLETE_ID, OTHER_ORG_ID);
+  expect(theirs).toMatchObject({ member_id: ATHLETE_ID, usab_member_id: 'Z9999999', usab_status: 'suspended' });
+  const created = await save(FULL);
+  expect(await save({ ...FULL, usab_status: 'in_progress', passbook_status: 'not_issued', expected_recorded_at: created.usab_recorded_at }))
+    .toMatchObject({ member_id: ATHLETE_ID, usab_status: 'in_progress', passbook_status: 'not_issued' });
+  expect(await dbRow(ATHLETE_ID, OTHER_ORG_ID)).toEqual(theirs);
+  // And the other way round.
+  const mine = await dbRow();
+  expect(await save({ ...FULL, usab_status: 'active', expected_recorded_at: elsewhere.usab_recorded_at }, OTHER_COACH))
+    .toMatchObject({ usab_member_id: 'A1234567', usab_status: 'active' });
+  expect(await dbRow()).toEqual(mine);
+});
+
 test('strict bodies: every field is sent, null is not recorded; every rule is a 400 with nothing saved', async () => {
   await freshDatabase('usab_route_rules');
   mockPrincipal.mockResolvedValue(COACH);
