@@ -4525,7 +4525,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads an athlete pathway (stage, eligibility, allowance). Roles coach/organization_admin/admin (adultPathway.ts:62); getAthletePathway calls assertPathwayAccess (adultPathway.ts:173,252) which uses membership role + assertActorCanAccessAthlete.",
+    "notes": "Reads this gym's stages, or with athlete_id the athlete's age basis, placement, history and goal ticks. Roles coach/organization_admin/admin (adultPathway.ts:66); getAthletePathway calls assertPathwayAccess (adultPathway.ts:250) which uses membership role + assertActorCanAccessAthlete.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -4542,7 +4542,7 @@
     "id": "app/api/pilot/coach/adult-pathway/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/coach/adult-pathway",
-    "gate": "requirePrincipal + requireRole(PATHWAY_WRITE_ROLES) + assertPathwayAccess (place/confirm/withdraw/allowance); pathwayAccessibleAthleteIds for roster action",
+    "gate": "requirePrincipal + requireRole(PATHWAY_WRITE_ROLES) + assertPathwayAccess (place/confirm/withdraw_checkpoint); pathwayAccessibleAthleteIds for roster action",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4554,7 +4554,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Actions place/confirm/withdraw_checkpoint/grant_allowance/withdraw_allowance each call assertPathwayAccess (adultPathway.ts:309,359,389,407,437); accessible_athletes filters via accessibleAthleteIds (adultPathway.ts:187-194). Includes granting a minor allowance.",
+    "notes": "Actions place/confirm/withdraw_checkpoint each call assertPathwayAccess (adultPathway.ts:311,389,419); accessible_athletes filters via pathwayAccessibleAthleteIds (adultPathway.ts:185-191). The minor allowance actions are gone (D3); a placement outside Y1-Y5, FT1 and RC1 for an under-18 or no-date-of-birth athlete needs a short reason.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
