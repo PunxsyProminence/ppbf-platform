@@ -151,6 +151,7 @@ const FLOOR_ROUTES = [
   // Injury Record and Medical Restrictions (OD-2026-11-17-009 ruling 4, OW25-37 A)
   // are sections of Athlete Safety now (lane AS-5); their old addresses redirect.
   'coach/athlete-safety',
+  'coach/usa-boxing', // Backbone P12, in the clinic beside Athlete Safety (lane BB-2, BB2-11)
   // Sparring Caps and Athlete Limits are sections of Sparring and Limits
   // (coach/sparring-exposure, above) now (lane AS-5); their old addresses redirect.
   'coach/drills', // OD-2026-11-17-009 ruling 4 (OW25-37 A)
