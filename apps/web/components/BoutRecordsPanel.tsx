@@ -7,9 +7,9 @@ import { apiBase } from '@/src/lib/apiBase';
 import { NOT_SURE, refusalWords } from '@/src/lib/serverRefusalWords';
 
 // Bout records, the staff record (Backbone P8; lane BB-2), under Bout History
-// for the athlete the coach picked. CoachWorkspace remounts it (a key) for
-// another athlete. BB2-9a: the list and the reading; BB2-9b: recording;
-// answer, link and void are BB2-9c.
+// for the athlete the coach picked, remounted (a key) for another athlete.
+// BB2-9a: the list and the reading; BB2-9b: recording; answer, link and void
+// are BB2-9c.
 //
 // A LINKED bout reads its competition entry's result and is dated the
 // competition's day under its sanctioning body (plan Q5 A); the result is
@@ -23,7 +23,7 @@ import { NOT_SURE, refusalWords } from '@/src/lib/serverRefusalWords';
 // and every rule; this sends the form and shows what the server answered.
 
 const NO_ACCESS = 'You don’t have access to this athlete’s bout records. They are shown to the coaches and organization admins of the athlete’s own gym.';
-const NOT_READ = 'The bout records could not be read. Nothing is shown as none because of it.';
+const NOT_READ = 'The bout records could not be loaded. This does not mean there are none.';
 
 export const BOUT_TYPE_WORDS: ReadonlyArray<readonly [string, string]> = [['competitive', 'Competitive'], ['developmental', 'Developmental']];
 export const METHOD_WORDS: ReadonlyArray<readonly [string, string]> = [
@@ -112,7 +112,7 @@ const isEntry = (value: unknown): value is Entry => {
 /** The facts of one bout, in words. Not recorded is never none. */
 export function boutFacts(bout: StaffBout): string[] {
   const rounds = bout.scheduled_rounds === null
-    ? `${plural(bout.rounds_completed, 'round')} completed of a number not recorded`
+    ? `${plural(bout.rounds_completed, 'round')} completed (rounds scheduled not recorded)`
     : `${bout.rounds_completed} of ${plural(bout.scheduled_rounds, 'round')} completed`;
   const length = bout.round_length_sec === null ? 'round length not recorded' : `${bout.round_length_sec}-second rounds`;
   const headgear = bout.headgear === 'yes' ? 'headgear' : bout.headgear === 'no' ? 'no headgear' : 'headgear not recorded';
@@ -160,11 +160,12 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
     const seq = ++readSeq.current;
     const current = () => live.current && seq === readSeq.current;
     const q = `athlete_id=${encodeURIComponent(athleteId)}`;
+    const parsed = async (r: Response) => ((await r.json().catch(() => null)) ?? {}) as { error?: string; bouts?: unknown; items?: unknown };
     const [boutAnswer, entryAnswer] = await Promise.allSettled([
       fetch(`${apiBase()}/api/pilot/coach/bout-records?${q}`, { method: 'GET', credentials: 'include' })
-        .then(async (r) => ({ status: r.status, ok: r.ok, payload: (await r.json().catch(() => ({}))) as { error?: string; bouts?: unknown } })),
+        .then(async (r) => ({ status: r.status, ok: r.ok, payload: await parsed(r) })),
       fetch(`${apiBase()}/api/pilot/coach/athlete-competition-history?${q}`, { method: 'GET', credentials: 'include' })
-        .then(async (r) => (r.ok ? ((await r.json().catch(() => ({}))) as { items?: unknown }).items : undefined)),
+        .then(async (r) => (r.ok ? (await parsed(r)).items : undefined)),
     ]);
     if (!current()) return;
     const items = entryAnswer.status === 'fulfilled' ? entryAnswer.value : undefined;
@@ -297,26 +298,41 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
     </div>
   );
 
+  const retry = () => {
+    setReadError(null);
+    setBouts(null);
+    void read();
+  };
+
   return (
     <section className="md:col-span-2 mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]"
       aria-label={`Bout records: ${athleteName}`} data-testid="bout-records">
       <h3 className="t-eyebrow">Bout Records: {athleteName}</h3>
 
       {readError ? (
-        <p className="t-body" role="alert">{readError}</p>
+        <div className="space-y-[var(--s2)]">
+          <p className="t-body" role="alert">{readError}</p>
+          {readError === NOT_READ && (
+            <button type="button" className="btn btn--ghost" onClick={retry} aria-label="Try loading the bout records again">Try again</button>
+          )}
+        </div>
       ) : bouts === null ? (
         <p className="t-muted">Loading the bout records...</p>
       ) : (
         <>
           {hidden > 0 && (
             <p className="t-body" data-testid="bout-records-hidden">
-              {plural(hidden, 'bout record')} could not be shown. Nothing is shown as none because of it.
+              {plural(hidden, 'bout record')} could not be shown, so this list is not complete.
             </p>
           )}
           {bouts.length === 0 && hidden === 0 && <p className="t-body">No bout recorded for this athlete.</p>}
           <ul className="space-y-[var(--s3)]">
             {bouts.map((bout) => {
               const tk = bout.voided_at ? null : bout.third_knockout;
+              const restriction = [
+                bout.restriction_issued && `Restriction issued: ${ANSWER_WORDS[bout.restriction_issued] ?? bout.restriction_issued}.`,
+                bout.restriction_id && 'A medical restriction is linked to this bout; Medical restrictions shows its current state.',
+              ].filter(Boolean).join(' ');
               return (
                 <li key={bout.bout_id} data-testid="bout-record"
                   className="rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s3)] space-y-[var(--s2)]">
@@ -324,28 +340,27 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
                     {formatCalendarDay(bout.bout_date)} · {bout.competition_name ?? 'Not linked to a competition'} · {bout.sanctioning_body}
                   </p>
                   {bout.voided_at ? (
-                    <p className="t-body">Marked entered in error{bout.void_reason ? `: ${bout.void_reason}` : ''}.</p>
+                    <p className="t-body">Marked entered in error{bout.void_reason ? `: ${bout.void_reason}` : ''}. What was entered is kept below.</p>
                   ) : (
                     <p className="t-body">{resultWords(bout)}</p>
                   )}
                   {boutFacts(bout).map((line) => <p key={line} className="t-body">{line}</p>)}
-                  {bout.restriction_issued && (
-                    <p className="t-body">
-                      Restriction issued: {ANSWER_WORDS[bout.restriction_issued] ?? bout.restriction_issued}
-                      {bout.restriction_id ? '; the restriction is linked.' : '.'}
-                    </p>
-                  )}
+                  {restriction && <p className="t-body">{restriction}</p>}
                   {bout.lesson_note && <p className="t-body whitespace-pre-wrap">Lesson: {bout.lesson_note}</p>}
                   {bout.coach_note && <p className="t-body whitespace-pre-wrap text-[color:var(--bone-300)]">{bout.coach_note}</p>}
                   {tk && (
                     <div className="mat-paper rounded-[var(--r-md)] p-[var(--s3)] space-y-[var(--s2)]" data-testid="bout-third-knockout">
                       <p className="t-label">
-                        {tk.status === 'third' ? 'Third knockout loss in 365 days' : 'Whether this is a third knockout loss is not known'}
+                        {tk.status === 'third'
+                          ? 'Three or more knockout losses in the 365 days ending on this bout'
+                          : 'Knockout losses in the 365 days ending on this bout: not every result is known'}
                       </p>
                       <p className="t-body">
                         From {formatCalendarDay(tk.from)} to {formatCalendarDay(tk.to)}: {plural(tk.ko_losses, 'KO loss', 'KO losses')}
-                        {tk.ko_result_not_recorded > 0 ? `, and ${plural(tk.ko_result_not_recorded, 'KO bout')} whose result is not known` : ''}.
-                        USA Boxing&apos;s documents give different periods; none is picked here.
+                        {tk.ko_result_not_recorded > 0
+                          ? `, and ${plural(tk.ko_result_not_recorded, 'KO bout')} whose record does not say who was knocked out (result not recorded, draw, no decision or no contest)`
+                          : ''}.
+                        USA Boxing&apos;s documents give different periods, listed below; none is picked here.
                       </p>
                       <ul className="space-y-[var(--s1)]">
                         {tk.figures.map((figure) => (
