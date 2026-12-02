@@ -78,7 +78,7 @@ const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.body);
 const choose = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const save = async () => {
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: /^(Save bout|Saving\.\.\.)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Save bout|Saving…)$/ }));
   });
 };
 const openForm = () => fireEvent.click(screen.getByRole('button', { name: 'Record a bout' }));
@@ -535,6 +535,6 @@ describe('recording', () => {
     await save();
     await save();
     expect(posts()).toHaveLength(1);
-    expect((screen.getByRole('button', { name: 'Saving...' }) as HTMLButtonElement).closest('fieldset')?.disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Saving…' }) as HTMLButtonElement).closest('fieldset')?.disabled).toBe(true);
   });
 });

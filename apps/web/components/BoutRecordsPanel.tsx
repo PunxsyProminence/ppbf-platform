@@ -491,7 +491,7 @@ export default function BoutRecordsPanel({ athleteId, athleteName }: { athleteId
               onChange={(event) => set('note', event.target.value)} />
           </div>
           <div className="flex flex-wrap gap-[var(--s3)]">
-            <button type="button" className="btn" onClick={() => void submit()}>{busy ? 'Saving...' : 'Save bout'}</button>
+            <button type="button" className="btn" onClick={() => void submit()}>{busy ? 'Saving…' : 'Save bout'}</button>
             <button type="button" className="btn btn--ghost" onClick={() => { setOpen(false); setForm(EMPTY); clearOutcome(); }}>Cancel</button>
           </div>
         </fieldset>
