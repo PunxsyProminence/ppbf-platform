@@ -288,6 +288,8 @@ test('each form read back: expires_on 12 months on in SQL (29 February included)
   expect(leap).toMatchObject({ expires_on: '2025-02-28', eye_exam_expires_on: '2029-02-28' });
   expect(leap.expires_on).toBe(await sqlDay('12 months', '2024-02-29'));
   expect(leap.eye_exam_expires_on).toBe(await sqlDay('5 years', '2024-02-29'));
+  // A year that spans 29 February is 366 days: 12 months on, not 365 days on.
+  expect(await recordPhysical(physicalInput({ examDate: '2024-01-10' }))).toMatchObject({ expires_on: '2025-01-10' });
   // Today is a valid exam date.
   expect(await recordPhysical(physicalInput({ examDate: today }))).toMatchObject({ exam_date: today });
 });
