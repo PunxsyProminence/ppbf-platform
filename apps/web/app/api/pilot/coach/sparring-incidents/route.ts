@@ -22,6 +22,7 @@ import {
   daysLostCountForMember,
   getSparringIncidentById,
   getSparringIncidentForPartnerWrite,
+  type SparringIncidentForWrite,
   listSparringIncidents,
   notesForIncident,
   readDaysLost,
@@ -58,8 +59,10 @@ export const runtime = 'nodejs';
 // rounds and a round where they were the partner and were hurt (member_side).
 //
 // An action on an id reads the row in the principal's own organization first,
-// then checks standing on THAT row's athlete. "Not yours" and "not real" are
-// the same 404, so ids cannot be probed.
+// then checks standing on THAT row's athlete -- or, for follow_up and
+// usab_report on a round whose athlete was deleted, on the partner when the
+// partner was hurt (App Overwatch answer B on #2324). "Not yours" and "not
+// real" are the same 404, so ids cannot be probed.
 //
 // STRICT BODY: every key must be one this route knows for that action.
 
@@ -142,25 +145,27 @@ async function incidentForActor(
  * The follow-up and the report tap (App Overwatch answer B on #2324): as
  * incidentForActor, and also a round whose athlete was deleted, when the
  * partner was hurt (involved partner or both) and the caller has standing on
- * the partner -- so the hurt member's days lost can still be recorded. Void
- * and the reads keep incidentForActor's rule.
+ * the partner -- so the partner's own facts can still be recorded. (On a
+ * "both" row the dates count for no one person, as before.) Void and the
+ * reads keep incidentForActor's rule. `member` is whom the standing was
+ * checked on: the store holds that member live until the write commits.
  */
 async function incidentForFollowUp(
   principal: Parameters<typeof assertActorCanAccessAthlete>[0],
   incidentIdRaw: unknown,
-): Promise<{ row: SparringIncidentRow; ownerDeleted: boolean }> {
+): Promise<{ row: SparringIncidentForWrite; member: string; ownerDeleted: boolean }> {
   const incidentId = requiredText(incidentIdRaw, 'incident_id');
   const notFound = new NotFoundError('Not found: no such sparring incident');
   if (!UUID.test(incidentId)) throw notFound;
   const row = await getSparringIncidentForPartnerWrite(principal.organizationId, incidentId);
   if (!row) throw notFound;
-  if (!row.athlete_deleted) {
+  if (!row.athlete_deleted && row.athlete_id) {
     await standingOr404(principal, row.athlete_id, notFound);
-    return { row, ownerDeleted: false };
+    return { row, member: row.athlete_id, ownerDeleted: false };
   }
   if (!row.partner_athlete_id || row.involved === 'athlete') throw notFound;
   await standingOr404(principal, row.partner_athlete_id, notFound);
-  return { row, ownerDeleted: true };
+  return { row, member: row.partner_athlete_id, ownerDeleted: true };
 }
 
 export async function GET(request: NextRequest) {
@@ -251,7 +256,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, incident: withReadings(row, today) }, { headers: NO_STORE });
     }
 
-    const { row: existing, ownerDeleted } = await incidentForFollowUp(principal, input.incident_id);
+    const { row: existing, member, ownerDeleted } = await incidentForFollowUp(principal, input.incident_id);
     // A deleted segment athlete's id is not given back (deletion scope B), as on the list.
     const answer = (row: SparringIncidentRow) => NextResponse.json(
       { ok: true, incident: { ...withReadings(row, today), ...(ownerDeleted ? { athlete_id: null } : {}) } },
@@ -262,6 +267,7 @@ export async function POST(request: NextRequest) {
       const row = await recordIncidentFollowUp({
         ...actor,
         incidentId: existing.incident_id,
+        member,
         timeLossFrom: optionalDay(input.time_loss_from, 'time_loss_from'),
         fullyAvailableOn: optionalDay(input.fully_available_on, 'fully_available_on'),
         followUpNote: optionalText(input.follow_up_note, 'follow_up_note', INCIDENT_NOTE_MAX) || undefined,
@@ -274,6 +280,7 @@ export async function POST(request: NextRequest) {
     const row = await recordUsabReport({
       ...actor,
       incidentId: existing.incident_id,
+      member,
       filedOn: optionalDay(input.usab_report_filed_on, 'usab_report_filed_on') ?? null,
     });
     if (!row) throw new NotFoundError('Not found: no such sparring incident');
