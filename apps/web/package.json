@@ -358,6 +358,7 @@
     "test:migrations:scheduler-class-plan": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/schedulerClassPlanMigration.pg.test.ts --testTimeout=300000",
     "test:migrations:sparring-incidents": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sparringIncidentsMigration.pg.test.ts --testTimeout=300000",
     "test:migrations:sparring-incidents-store": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sparringIncidentsStore.pg.test.ts --testTimeout=300000",
+    "test:migrations:sparring-incidents-route": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sparringIncidents.pg.test.ts --testTimeout=300000",
     "test:migrations:bout-records": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/boutRecordsMigration.pg.test.ts --testTimeout=300000",
     "test:migrations:usab-membership": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/usabMembershipMigration.pg.test.ts --testTimeout=300000",
     "test:migrations:athlete-physicals": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/athletePhysicalsMigration.pg.test.ts --testTimeout=300000",

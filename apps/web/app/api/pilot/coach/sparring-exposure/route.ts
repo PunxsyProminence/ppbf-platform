@@ -28,6 +28,7 @@ import {
   getSparringExposureCounts,
   listActiveUniversalStopRules,
   listSparringExposure,
+  type MouthpieceWorn,
   type RecordSparringExposureInput,
   recordSparringExposure,
   sparringExposureDay,
@@ -81,6 +82,8 @@ const SPARRING_TYPES: readonly SparringType[] = ['hard', 'play', 'technical', 'g
 const INTENSITIES: readonly CoachObservedIntensity[] = ['light', 'moderate', 'firm', 'unclear'];
 const HEAD_CONTACT: readonly CoachObservedHeadContact[] = ['none', 'incidental', 'regular', 'frequent', 'unclear'];
 const PRESENTATIONS: readonly AthletePresentation[] = ['normal', 'slowed', 'unsteady', 'withdrawn', 'other_concern'];
+// Backbone P20 (D-X01). Omitted = 'unknown', not recorded.
+const MOUTHPIECE: readonly MouthpieceWorn[] = ['yes', 'no', 'unknown'];
 
 const ENTRY_FIELDS: ReadonlySet<string> = new Set([
   'athlete_id',
@@ -91,6 +94,7 @@ const ENTRY_FIELDS: ReadonlySet<string> = new Set([
   'round_equivalent',
   'partner_athlete_id',
   'headgear_worn',
+  'mouthpiece_worn',
   'glove_oz',
   'coach_observed_intensity',
   'coach_observed_head_contact',
@@ -280,6 +284,9 @@ function parseEntry(body: Record<string, unknown>): ParsedEntry {
     roundEquivalent,
     partnerAthleteId,
     headgearWorn: optionalBoolean(body.headgear_worn, 'headgear_worn'),
+    mouthpieceWorn: body.mouthpiece_worn === undefined || body.mouthpiece_worn === null
+      ? 'unknown'
+      : requiredEnum(body.mouthpiece_worn, 'mouthpiece_worn', MOUTHPIECE),
     gloveOz,
     coachObservedIntensity: requiredEnum(body.coach_observed_intensity, 'coach_observed_intensity', INTENSITIES),
     coachObservedHeadContact: requiredEnum(body.coach_observed_head_contact, 'coach_observed_head_contact', HEAD_CONTACT),
