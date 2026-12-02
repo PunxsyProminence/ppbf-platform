@@ -736,6 +736,9 @@ export const BUILDING: readonly Door[] = [
   { href: '/coach/athlete-safety', label: 'Athlete Safety', room: 'clinic', roles: ['coach', 'admin'],
     keywords: 'injury injuries sprain strain fracture cut head time lost return reported clinician usa boxing medical restriction affidavit knockout release physician lbc sparring family',
     hint: "Record what an athlete, parent, coach or clinician reported about an injury, and link its hold or return plan. Record a USA Boxing medical restriction, the date the physician's release was signed, and the LBC date." },
+  { href: '/coach/usa-boxing', label: 'USA Boxing and Physicals', room: 'clinic', roles: ['coach', 'admin'],
+    keywords: 'usa boxing membership member id status expiry passbook masters professional physical exam signer md do np pa cleared fit to box rescinded eye exam ekg commission',
+    hint: "Record a member's USA Boxing membership (type, member id, status, expiry, passbook) and their physicals as the form prints them. The app stores the details, never the form." },
   // Sparring Record, Sparring Caps and Athlete Limits are one page now (lane
   // AS-5, S2-3 A), in the clinic (#2131 QR2 = A). The three doors' words are kept.
   { href: '/coach/sparring-exposure', label: 'Sparring and Limits', room: 'clinic', roles: ['coach', 'admin'],
