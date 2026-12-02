@@ -59,6 +59,7 @@ import type { AthleteDrillDetail } from '@/src/server/pilot/drillLibraryV3';
 import { NO_ATHLETE_NOTE_PLACEHOLDER, isSystemCheckInNote } from '@/src/shared/sessionNoteSemantics';
 import AthleteImHere, { useTodaySchedulerRead, type TodaySchedulerRead } from './AthleteImHere';
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
+import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE } from './saveFailureWords';
 import { useTabParam } from './useTabParam';
 
 type TabID = 'my-dashboard' | 'athlete-floor' | 'smart-goals' | 'attempt-log' | 'tracks' | 'assessments' | 'bio-checkin' | 'drill-library' | 'rabbit-holes' | 'message-coach' | 'schedule-session' | 'shadow';
@@ -2705,8 +2706,9 @@ export default function AthleteWorkspace() {
       });
 
       if (!response.ok) {
-        throw new Error('Pain report was not saved and no coach was told. Report it again, '
-          + 'and tell a coach in person.');
+        // The server answered with an error status: known not to have saved.
+        setPainSaveMessage(PAIN_REPORT_DID_NOT_SAVE_LINE);
+        return;
       }
 
       const payload = (await response.json().catch(() => ({}))) as {
@@ -2772,15 +2774,15 @@ export default function AthleteWorkspace() {
       setCurrentPainType(null);
       setCurrentPainSeverity(null);
       setCurrentPainNote('');
-    } catch (error) {
+    } catch {
       /* A-FIN-07. The modal deliberately stays open. This message renders
          inside it (role="alert"); it used to render only in the card behind
          the modal's own fixed overlay, so a failed pain report looked to the
          athlete exactly like nothing happening at all. The answers stay on
          screen so the retry costs one tap, not the whole form again. */
-      setPainSaveMessage(error instanceof Error
-        ? error.message
-        : 'That pain report did not save. Report it again, and tell a coach in person.');
+      /* Network drop, timeout or no answer: not known either way. The plain
+         line is shown, never error.message (the browser's own text). */
+      setPainSaveMessage(PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE);
     } finally {
       painSavingRef.current = false;
       setIsSavingPain(false);
