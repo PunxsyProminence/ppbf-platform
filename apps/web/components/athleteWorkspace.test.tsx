@@ -1182,7 +1182,7 @@ describe('athlete safety reporting', () => {
 
       const alert = await screen.findByTestId('pain-modal-alert');
       expect(alert.getAttribute('role')).toBe('alert');
-      expect(alert.textContent).toMatch(/did not save and no coach was told/i);
+      expect(alert.textContent).toMatch(/did not save\. Report it again/i);
 
       // Still open -- so the alert above is on top of the overlay, not under it.
       expect(screen.getByRole('heading', { name: /soreness details/i })).toBeTruthy();
@@ -1298,7 +1298,7 @@ describe('athlete safety reporting', () => {
     painObservationResponse = jsonResponse({}, false);
     await openPainReport();
 
-    await screen.findByText(/did not save and no coach was told/);
+    await screen.findByText(/did not save\. Report it again/);
     expect(screen.queryByText(/saved locally/i)).toBeNull();
   });
 
@@ -1315,6 +1315,9 @@ describe('athlete safety reporting', () => {
     expect(alert.textContent).not.toMatch(/did not save/);
     expect(alert.textContent).not.toContain(failure.message);
     expect(screen.queryByTestId('pain-reported-indicator')).toBeNull();
+    // Saving state resets: Save is usable again for the retry.
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
   });
 
   test('a known failure (server error status) says "did not save", not "may not have saved"', async () => {
@@ -1322,15 +1325,17 @@ describe('athlete safety reporting', () => {
     await openPainReport();
 
     const alert = await screen.findByTestId('pain-modal-alert');
-    expect(alert.textContent).toMatch(/did not save and no coach was told/);
+    expect(alert.textContent).toMatch(/did not save\. Report it again/);
     expect(alert.textContent).not.toMatch(/may not have saved/);
+    expect(screen.queryByTestId('pain-reported-indicator')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   test('a rejected pain report lights NO indicator and leaves NO last-report line', async () => {
     painObservationResponse = jsonResponse({}, false);
     await openPainReport();
 
-    await screen.findByText(/did not save and no coach was told/);
+    await screen.findByText(/did not save\. Report it again/);
     /* The blocker this pins: the optimistic painLog/injuryFlag writes used to
        precede the fetch and survive its failure, so the card said "Pain
        reported this session. A coach has been told." directly above the
