@@ -393,7 +393,7 @@ export const BUILDING: readonly Door[] = [
   { href: '/coach/cohorts', label: 'Cohorts', room: 'office', roles: ['coach', 'admin'],
     keywords: 'cohort group room competence level tenure ladder who fits where grouping',
     hint: 'Which room an athlete stands in, by what they can do and how long they have trained.' },
-  { href: '/coach/adult-pathway', label: 'Adult Pathway', room: 'office', roles: ['coach', 'admin'],
+  { href: '/coach/adult-pathway', label: 'Pathway', room: 'office', roles: ['coach', 'admin'],
     keywords: 'adult pathway stage foundation intermediate advanced elite checkpoint goals long term development',
     hint: 'Four stages for adult boxers, rough time ranges, and the goals a coach checks off.' },
   { href: '/coach/disciplines', label: 'Disciplines', room: 'office', roles: ['coach', 'admin'],

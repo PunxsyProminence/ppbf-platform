@@ -1,23 +1,28 @@
 /**
- * THE ADULT PATHWAY — four stages an adult boxer may move through.
+ * THE FOUR ADULT GOAL SETS, and where they sit on the Backbone spine.
  *
  * Owner decision (Jason, 2026-10-03, asked in the adult-pathway lane): stage
  * names Foundation / Intermediate / Advanced / Elite "Use as-is"; goals and
  * caveat wording "Approve", each goal "ticked only by a coach"; stage is
  * "Coach-set". Source material: the elite-boxing research synthesis
- * (overwatch lane-inbox file dated 2026-10-04; adult scope; youth out of scope
- * until a separate youth pass).
+ * (overwatch lane-inbox file dated 2026-10-04; adult scope).
  *
- * THREE RULES THIS FILE OBEYS
+ * SINCE THE BACKBONE (Jason, 2026-10-24): the 18-stage spine in
+ * pilot.pathway_stages replaces these four as the stages a coach places an
+ * athlete on (D1). D2 puts each old stage on the spine (foundation T1,
+ * intermediate T2, advanced AM1, elite AM2), and these goal sets show under
+ * those four spine stages only; every other stage has no goal section until
+ * a goals catalog exists (P4, FUTURE; Overwatch's answer Q4 on PR #2308).
+ * D3: an under-18 placed outside Y1-Y5, FT1 and RC1 needs a short reason
+ * from the coach, then saves.
  *
- * 1. ADULTS ONLY. The synthesis this comes from is scoped to healthy adults.
- *    Nothing here is shown for, or applied to, a minor.
+ * TWO RULES THIS FILE OBEYS
  *
- * 2. TIME RANGES ARE ROUGH ESTIMATES. The synthesis tags every timeline
- *    [AI-H] — an uncited heuristic. They are stored as ranges and always shown
- *    beside ADULT_PATHWAY_CAVEAT, never as a single number or a due date.
+ * 1. TIME RANGES ARE ROUGH ESTIMATES. The synthesis tags every timeline
+ *    [AI-H] -- an uncited heuristic. They are stored as ranges and only ever
+ *    shown beside ADULT_PATHWAY_CAVEAT, never as a single number or a due date.
  *
- * 3. NOTHING HERE PROMOTES ANYONE. A stage holds no hours, sessions, levels,
+ * 2. NOTHING HERE PROMOTES ANYONE. A stage holds no hours, sessions, levels,
  *    dates or thresholds, so nothing can compute "this athlete is now
  *    Intermediate" from it. Each goal is a checkpoint a coach confirms; a coach
  *    decides when a stage is reached. adultPathwayStages.test.ts fails if a
@@ -103,4 +108,53 @@ export function adultPathwayStage(key: AdultPathwayStageKey): AdultPathwayStage 
   const stage = ADULT_PATHWAY_STAGES.find((s) => s.key === key);
   if (!stage) throw new Error(`Unknown adult pathway stage: ${key}`);
   return stage;
+}
+
+/** D2 (Jason, 2026-10-24): each old adult stage's place on the spine. */
+export const SPINE_STAGE_FOR_GOAL_SET: Readonly<Record<AdultPathwayStageKey, string>> = {
+  foundation: 'T1',
+  intermediate: 'T2',
+  advanced: 'AM1',
+  elite: 'AM2',
+};
+
+/**
+ * A stage key as the spine names it: an old adult key goes through D2, any
+ * other key is returned as given. Placements written before migration B
+ * (BB-1c) still hold old keys; this is how they read.
+ */
+export function spineStageKey(key: string): string {
+  return isAdultPathwayStageKey(key) ? SPINE_STAGE_FOR_GOAL_SET[key] : key;
+}
+
+/** The goal set shown under a spine stage (or an old key), or null: most stages have none. */
+export function goalSetForStage(key: string): AdultPathwayStage | null {
+  const spine = spineStageKey(key);
+  return ADULT_PATHWAY_STAGES.find((s) => SPINE_STAGE_FOR_GOAL_SET[s.key] === spine) ?? null;
+}
+
+/** D3's own list: an under-18 placed on one of these needs no reason. */
+export const NO_REASON_STAGE_KEYS = ['Y1', 'Y2', 'Y3', 'Y4', 'Y5', 'FT1', 'RC1'] as const;
+
+/** An athlete's age as the pathway reads it. No date of birth is its own answer, never "adult". */
+export type PathwayAgeBasis = 'adult' | 'under_18' | 'no_date_of_birth';
+
+/**
+ * D3: whether placing this athlete on this stage needs the coach's short
+ * reason. An unknown date of birth counts as under 18 (OD-2026-10-04-010).
+ */
+export function placementReasonNeeded(ageBasis: PathwayAgeBasis, stageKey: string): boolean {
+  return ageBasis !== 'adult' && !(NO_REASON_STAGE_KEYS as readonly string[]).includes(spineStageKey(stageKey));
+}
+
+/** The lane a coach places an athlete in (Backbone P3). Stored and shown; nothing reads it to limit contact. */
+export const PLACEMENT_LANES = ['standard', 'non_contact'] as const;
+export type PlacementLane = (typeof PLACEMENT_LANES)[number];
+export const PLACEMENT_LANE_LABELS: Readonly<Record<PlacementLane, string>> = {
+  standard: 'Standard',
+  non_contact: 'Non-contact',
+};
+
+export function isPlacementLane(value: unknown): value is PlacementLane {
+  return typeof value === 'string' && (PLACEMENT_LANES as readonly string[]).includes(value);
 }
