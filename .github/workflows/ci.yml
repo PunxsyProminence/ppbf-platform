@@ -641,6 +641,13 @@ jobs:
       - name: Run PDF reader tests (real pdf-parse)
         run: npm --workspace web run test:pdf-text
 
+  # Measured 2026-12-02, runs on main (job timings, 4 pg legs each): mean leg
+  # time 22.6 / 24.6 / 22.7 / 23.7 min for shards 1-4 (about 27 legs each, min
+  # 14, max 32). Shard 2 is only 1-2 min above the rest; ALL shards grew. Each
+  # leg runs 110 suites (440 in all, 314 when the 10.5 min figure above was
+  # measured). No suite hangs: the longest is 195 s, the sum of a leg's suites
+  # is 1230-1800 s. Rebalancing cannot fix this; only more shards, or fewer
+  # or faster suites, lowers it.
   # timeout-minutes 45 (was 30, 2026-12-02): shard 2 reached 28m48s on #2315
   # and was cancelled at 30 min on #2317 and #2318 with every suite passed.
   # The PostgreSQL suite, split by run-migration-suites.mjs --shard (round-
