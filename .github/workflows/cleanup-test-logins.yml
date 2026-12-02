@@ -28,8 +28,9 @@ name: cleanup-test-logins
 #
 # The held logins (the hold list, active accounts on no list, parents) are in
 # the private report too and are NOT retired by this workflow: naming one needs
-# a login or account id, which a public run input must not carry. Whether the
-# re-homed parent test login counts as a test login is not ruled (D16).
+# a login or account id, which a public run input must not carry. The re-homed
+# parent test login stays on the keep list (App Overwatch, #2335); parents are
+# held by the policy and are never retired here.
 #
 # WHERE IT RUNS: as cleanup-audit-test-records.yml does it (the `launch` job
 # at the end). The Azure runner admits a job only once
@@ -220,6 +221,10 @@ jobs:
           rm -f "$RUNNER_TEMP/d16-private-report.json"
           echo "blob=$BACKUP_CONTAINER/$BLOB_NAME" >> "$GITHUB_OUTPUT"
 
+      - name: Remove The Local Report
+        if: always()
+        run: rm -f "$RUNNER_TEMP/d16-private-report.json"
+
       - name: Record The Result
         if: always() && steps.guard.outcome == 'success'
         env:
@@ -237,7 +242,7 @@ jobs:
             echo "- target: \`$TARGET\`"
             echo "- result: \`$JOB_STATUS\`"
             echo "- expected fingerprint: \`${EXPECTED_FINGERPRINT:-none}\`"
-            echo "- private report: \`${BLOB:-none}\`"
+            if [ -n "$BLOB" ]; then echo "- private report: \`$BLOB\`"; fi
             echo ''
             for LINE in "$RESULT" "$DONE" "$REFUSED"; do
               if [ -n "$LINE" ]; then
@@ -364,6 +369,10 @@ jobs:
         run: |
           npm run pilot:cleanup-accounts 2>&1 | tee -a "$RUNNER_TEMP/tool-output.txt"
 
+      - name: Remove The Local Report
+        if: always()
+        run: rm -f "$RUNNER_TEMP/d16-private-report.json"
+
       - name: Record The Result
         if: always() && steps.guard.outcome == 'success'
         env:
@@ -381,7 +390,7 @@ jobs:
             echo "- target: \`$TARGET\`"
             echo "- result: \`$JOB_STATUS\`"
             echo "- expected fingerprint: \`${EXPECTED_FINGERPRINT:-none}\`"
-            echo "- private report: \`${BLOB:-none}\`"
+            if [ -n "$BLOB" ]; then echo "- private report: \`$BLOB\`"; fi
             echo ''
             for LINE in "$RESULT" "$DONE" "$REFUSED"; do
               if [ -n "$LINE" ]; then
