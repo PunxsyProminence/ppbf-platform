@@ -178,17 +178,19 @@ export async function readSnapshot(client, options, { lock = false } = {}) {
   if (unknown.length + unknownDrill.length > 0) return { refusal: 'UNKNOWN_FOREIGN_KEY', foreign_keys: [...unknown, ...unknownDrill] };
   const readerFks = libraryFks.filter((fk) => !OWNED_FOREIGN_KEYS.includes(fk.conname));
   const hasTrackBlocks = (await client.query("select to_regclass('pilot.track_blocks') is not null as present")).rows[0]?.present === true;
+  const lockTables = new Set(['drill_library', 'drills', ...libraryFks.map((fk) => fk.tbl), ...drillFks.map((fk) => fk.tbl),
+    ...(hasTrackBlocks ? ['track_blocks'] : [])]);
   if (lock) {
     // Every table the delete can reach or that can hold a reader, the cascaded ones included.
-    const tables = new Set(['drill_library', 'drills', ...libraryFks.map((fk) => fk.tbl), ...drillFks.map((fk) => fk.tbl),
-      ...(hasTrackBlocks ? ['track_blocks'] : [])]);
-    await client.query(`lock table ${[...tables].sort().map((t) => `pilot.${ident(t)}`).join(', ')} in share mode`);
-    const triggers = (await client.query(
+    await client.query(`lock table ${[...lockTables].sort().map((t) => `pilot.${ident(t)}`).join(', ')} in share mode`);
+  }
+  // A row trigger that fires on delete could act on what the delete removes or cascades to (an insert
+  // trigger, as pilot_drills_default_lineage_id, cannot). The report runs it too, so it shows early.
+  const triggers = (await client.query(
       `select c.relname::text || '.' || t.tgname::text as name from pg_catalog.pg_trigger t join pg_catalog.pg_class c on c.oid = t.tgrelid
         join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-       where n.nspname = 'pilot' and not t.tgisinternal and c.relname = any($1::text[]) order by 1`, [[...tables]])).rows;
-    if (triggers.length > 0) return { refusal: 'UNKNOWN_TRIGGER', triggers: triggers.map((t) => t.name) };
-  }
+       where n.nspname = 'pilot' and not t.tgisinternal and (t.tgtype & 8) <> 0 and c.relname = any($1::text[]) order by 1`, [[...lockTables]])).rows;
+  if (triggers.length > 0) return { refusal: 'UNKNOWN_TRIGGER', triggers: triggers.map((t) => t.name) };
   const ids = {};
   const readers = {};
   const content = {};

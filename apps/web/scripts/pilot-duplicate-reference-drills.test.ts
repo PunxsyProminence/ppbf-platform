@@ -41,7 +41,11 @@ function fake(s) {
       if (sql.includes('current_database')) return { rows: [{ name: 'db1' }] };
       if (sql.includes('track_blocks b')) return { rows: s.trackBlocks.map(([org, id]) => ({ org, id, n: 1 })) };
       if (sql.includes('pg_constraint')) return { rows: params[0] === 'pilot.drill_library' ? s.libraryFks : s.drillFks };
-      if (sql.includes('pg_trigger')) return { rows: s.triggers.map((name) => ({ name })) };
+      if (sql.includes('pg_trigger')) {
+        // the real query keeps only triggers that fire on delete (tgtype & 8)
+        const keep = sql.includes('tgtype & 8') ? s.triggers.filter((t) => t.onDelete) : s.triggers;
+        return { rows: keep.map((t) => ({ name: t.name })) };
+      }
       if (sql.includes('from pilot."drill_floor_validations"')) return { rows: s.floorValidations.map(([org, id]) => ({ org, id, n: 1 })) };
       if (sql.includes('from pilot.drill_library d where organization_id = any')) {
         return { rows: params[0].flatMap((o) => s.ids[o].map((id) => ({ org: o, id, digest: s.digests[o + id] ?? 'same' }))) };
@@ -125,9 +129,17 @@ s = base();
 const lockRun = await m.applyDuplicateReferenceDrills(fake(s), applyOpts(sameContent.plan_fingerprint), { log: quiet });
 out.lock = { status: lockRun.status, sql: s.locks[0] };
 s = base();
-s.triggers.push('drill_scale_levels.t1');
+s.triggers.push({ name: 'drill_scale_levels.t1', onDelete: true });
 const trig = await m.applyDuplicateReferenceDrills(fake(s), applyOpts(sameContent.plan_fingerprint), { log: quiet });
 out.trigger = { reason: trig.reason, deleted: s.deleted ?? null };
+s = base();
+s.triggers.push({ name: 'drills.pilot_drills_default_lineage_id', onDelete: false });
+const insertTrig = await m.applyDuplicateReferenceDrills(fake(s), applyOpts(sameContent.plan_fingerprint), { log: quiet });
+out.insertTrigger = insertTrig.status;
+s = base();
+s.triggers.push({ name: 'drill_scale_levels.t1', onDelete: true });
+const trigReport = await m.reportDuplicateReferenceDrills(fake(s), opts(), { log: quiet });
+out.trigReport = trigReport.reason;
 
 // 8. Option checks.
 out.options = {
@@ -188,6 +200,11 @@ describe('duplicate reference drills: review findings', () => {
 
   test('a trigger on any locked table refuses before a delete', () => {
     expect(out.trigger).toEqual({ reason: 'UNKNOWN_TRIGGER', deleted: null });
+    expect(out.trigReport).toBe('UNKNOWN_TRIGGER');
+  });
+
+  test('a before-insert trigger (drills default lineage id) does not refuse', () => {
+    expect(out.insertTrigger).toBe('applied');
   });
 });
 
