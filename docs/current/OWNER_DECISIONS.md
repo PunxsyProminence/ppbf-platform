@@ -20,6 +20,10 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-02-009 | 2026-12-02 | Overwatch's application, NOT a new ruling of Jason's: the minor allowance rulings lapse under D3; the quotes load rules; a database guard on withdrawing an entry; the contact choice stays four buttons; the save-failure line (notes 60-66, #2308, #2312, #2307) | App |  |  |
+| OD-2026-12-02-008 | 2026-12-02 | OW37-03: the gym TV and the quotes library credit "Embrace the suck" and "Hold fast" to their origin, with no personal name; "Be there first" stays "- Jason" | RECONSTRUCTED |  |  |
+| OD-2026-12-02-007 | 2026-12-02 | B7 real roster: Jason and the coaches enter the people by hand; Overwatch checks counts and fixes anything that did not save | PRIMARY |  |  |
+| OD-2026-12-02-006 | 2026-12-02 | Jason: "start the three lanes" (SPAR-FIX, BB-1 and BB-2 started as local sessions) | PRIMARY |  |  |
 | OD-2026-12-02-005 | 2026-12-02 | Overwatch's application, NOT a new ruling of Jason's: calls on the Backbone list's research (P8, P12, P14, P20 facts; D17 variations; received punch; Q30; the sparring form's untouched counts) | App |  |  |
 | OD-2026-12-02-004 | 2026-12-02 | The staging walkthroughs are taken as done for planning; what the Backbone says is left goes on Claude Code's build list, each item researched and validated as it is passed on | RECONSTRUCTED |  | yes |
 | OD-2026-12-02-003 | 2026-12-02 | Embeddings backfill built as a workflow, not run from the laptop; production backfill approved (EMB-1) | RECONSTRUCTED |  |  |
@@ -409,7 +413,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-10-04-030 | 2026-10-04 | PR #1206, #1207 and #1208 (started in the Fable session): reviewed and merged from the overwatch thread, after the current release | PRIMARY |  |  |
 | OD-2026-10-04-029 | 2026-10-04 | Body mass: the athlete or their coach may correct a mistyped weight; the original stays on record (extends OD-2026-10-04-016) | PRIMARY |  |  |
 | OD-2026-10-04-028 | 2026-10-04 | Mental skills: an athlete's removed entry is hidden from everyone with no marker, and removing the current cue brings back the previous one (extends OD-2026-10-04-023) | PRIMARY |  |  |
-| OD-2026-10-04-027 | 2026-10-04 | Adult pathway: a date-of-birth correction flags and freezes the placement; the coach screen wording, helper labels and the under-18 line are approved (extends OD-2026-10-04-010, -018 and -019) | PRIMARY |  |  |
+| OD-2026-10-04-027 | 2026-10-04 | Adult pathway: a date-of-birth correction flags and freezes the placement; the coach screen wording, helper labels and the under-18 line are approved (extends OD-2026-10-04-010, -018 and -019) | PRIMARY | partly replaced by OD-2026-12-02-009 (the date-of-birth flag and freeze lapses with the minor allowance under D3; BB-1 #2308 Q3 A; the entry's wording approvals are not addressed) (2026-12-02) |  |
 | OD-2026-10-04-026 | 2026-10-04 | Mental skills: the three "who can see this" lines are approved as written (extends OD-2026-10-04-023) | PRIMARY |  |  |
 | OD-2026-10-04-023 | 2026-10-04 | Mental skills track: the athlete-facing imagery steps and the self-talk explainer are approved as written, and athletes may remove their own entries (extends OD-2026-10-04-011) | PRIMARY |  |  |
 | OD-2026-10-04-024 | 2026-10-04 | Body-point ontology 0.4: not annotatable yet, and older marks are kept exactly as made under their own version (extends OD-2026-10-04-021) | PRIMARY |  |  |
@@ -418,7 +422,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-10-04-022 | 2026-10-04 | PR #941 (drill library "cabinet") closed; the #1197 release check is run by Jason | PRIMARY |  |  |
 | OD-2026-10-04-025 | 2026-10-04 | New lane sessions ("chips") are started from the Fable session on the Fable account, so lanes run on its budget; overwatch still merges | PRIMARY |  |  |
 | OD-2026-10-04-019 | 2026-10-04 | Adult pathway write roles: coaches and organization admins may place stages, tick goals and switch the minor allowance (extends OD-2026-10-04-002 to organization admins) | PRIMARY |  |  |
-| OD-2026-10-04-018 | 2026-10-04 | Adult pathway: switching a minor's allowance off ends their placement automatically, with who and when recorded (extends OD-2026-10-04-010) | PRIMARY |  |  |
+| OD-2026-10-04-018 | 2026-10-04 | Adult pathway: switching a minor's allowance off ends their placement automatically, with who and when recorded (extends OD-2026-10-04-010) | PRIMARY | replaced by OD-2026-12-02-009 (2026-12-02) |  |
 | OD-2026-10-04-017 | 2026-10-04 | Sparring cap editor: its own coach page, not the Sports Medicine board (supersedes the placement part of OD-2026-10-04-013) | PRIMARY |  |  |
 | OD-2026-10-04-016 | 2026-10-04 | Body mass fast-change flag: the flag sentence has no disclaimer, and it also fires on any two weigh-ins within 7 days that differ by more than 5% (extends OD-2026-10-04-006) | PRIMARY |  |  |
 | OD-2026-10-04-015 | 2026-10-04 | Load-up plus wellness-down coach prompt (Rule 7): energy or soreness is the "down" signal, "Consider whether a lighter week fits" wording, new "recovery" gap type, database change first | PRIMARY |  |  |
@@ -706,6 +710,76 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-02-009 -- Overwatch's application, NOT a new ruling of Jason's: the minor allowance rulings lapse under D3; the quotes load rules; a database guard on withdrawing an entry; the contact choice stays four buttons; the save-failure line (notes 60-66, #2308, #2312, #2307)
+
+**Provenance: App Overwatch's own calls**, not Jason's words. They are decided as technical, data-integrity and content-accuracy calls under OD-2026-10-10-007 ruling 3 (decided in the direction he ruled: teach; do not block, flag, warn or hold) and OD-2026-10-27-001 (the Backbone wins where it conflicts with the app). Sources: the OVERWATCH comments on PRs #2308, #2312 and #2307 (read with `gh pr view N --comments`); notes 60, 62, 63 and 64 in OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\TO_APP_OVERWATCH.md` (sha256[:16] `1d9b99d1bde49ca3` when read); and App Overwatch's reply in `Documents\PPBF-overwatch\backbone-crossover\TO_BACKBONE.md` dated 2026-12-02T08:55Z. Jason was told item 1 in one line on 2026-12-02. New; edits no earlier entry except the two Status lines it adds under OD-2026-10-04-018 and OD-2026-10-04-027.
+
+**Calls:**
+1. **BB-1 (#2308) Q3: the allowance rulings lapse.** BB-1's question, word for word: *"Q3. When D3 replaces the minor allowance, what happens to the allowance controls and the two rulings that hang on it?"* Its option A: *"OD-2026-10-04-018 (switching the allowance off ends a minor's placement) and OD-2026-10-04-027 (a date-of-birth correction flags and freezes the placement) lapse, because there is no allowance left to switch or to be missing."* OVERWATCH's answer, word for word: *"Q3: A. My call under OD-2026-10-10-007 ruling 3 (in the ruled direction: no added block or freeze) and OD-2026-10-27-001 (the Backbone wins where it conflicts). D3 replaced the allowance, so OD-2026-10-04-018 and -027 lapse with it; I record that in OWNER_DECISIONS with a Status line and tell Jason in one line. The allowance actions and screen section go; the table stays as untouched, unshown history; existing placements stay as they are."* D3 is Jason's 2026-10-24 pathway-schema ruling, folded into OD-2026-11-10-001 (`:5894-5895`): "no minor allowance for Y1-Y5, FT1 and RC1; placing an under-18 in any other stage asks the coach for a short reason, then saves". Status lines are added under OD-2026-10-04-018 and OD-2026-10-04-027.
+2. **Quotes load (notes 60, 62, 63).** Load the rows the attribution check marks SUPPORTED and WORDING DIFFERS, with the file's wall wording and speaker line and each citation in the quote's source field. Lines for named people that are UNVERIFIED go in switched off, or are left out, until a library check (the library switches lines off rather than deleting them, `orgQuotes.ts`). "Impossible is nothing" (Adidas copy, 2004) and "pebble in your shoe" (an anonymous 1916 line) are not credited to Ali. "Float like a butterfly" is credited to Ali and Drew Bundini Brown. The youth board keeps off "No pain, no gain", Dempsey's "gets up when he can't", the long Corbett passage, Frazier's "undertaker" and Marciano's "waltz" (note 60 item 4). Jason is told; he is not asked (note 60 item 2, an INFERRED reading of his "Approve as gathered", D23, OD-2026-10-08-009: that list was approved as verified, and 9 of its 15 boxing quotes are not). The research file is `docs/research/claude-science/2026-12-02-quotes-starting-list-attribution-check.md` (sha256[:16] `3b5d4707b9862383`, the corrected copy named in note 62). The speaker lines for the three sayings are OD-2026-12-02-008.
+   **The gym-tv-timer "no stock boxing quote" rule, checked 2026-12-02 on main `3e515c046` (OBSERVED):** `apps/web/components/gymSayings.ts:1-2` re-exports the sayings from the gym-tv-timer package. The test that forbids stock quotes, `apps/web/components/wordsOnTheWall.test.tsx:62-70` ("has no stock boxing quote hiding in it"), is about the local `GYM_SAYINGS` file and says in its own comment that attributed boxing quotes are allowed on the chalkboard and the TV (OD-2026-10-03-015) and arrive through the editable library. `WallDisplay.tsx:1377` says the loading-screen saying comes from `GYM_SAYINGS`, never a stock quote. No conflict: the library load is the route OD-2026-10-03-015 ("Q3 B") ruled. The gym-tv-timer package source itself is not in this repo and was not read.
+3. **Database guard on withdrawing an entry (#2312, BB2-2).** OVERWATCH's answer, word for word: *"A"*. Option A as put: *"This PR adds a database guard on `pilot.external_competition_entries`: withdrawing an entry is refused while a live (not voided) bout links it, and marking the bout entered in error releases it. BB2-8's allowlist gains `externalCompetition.ts` and its route, to turn the refusal into a readable message."* Reason given: *"losing a recorded result and its lesson is a data-integrity loss (hard floor), so the guard belongs in the database, not only the app."* OD-2026-10-05-024 item 6 (a withdrawn entry can be re-entered) stays true for every entry without a live bout. Migrations still ship only in a release on Jason's word.
+4. **Contact choice stays four buttons (#2307, SPAR-FIX Q4).** OVERWATCH's answer: *"A, leave as built."* Reason given: *"Q2 A ruled the four choices; a fifth "Not sure" button is a design change that would go to Jason, and nothing here needs it: an untouched contact still sends blank (null), so an unknown never reads as a value (OD-2026-12-02-005 item 7), and a mis-tap is fixed by tapping the right level."* If floor use shows athletes need to clear it, that is a follow-up item.
+5. **Pain-report save failure (note 64 item 1).** A defect, Overwatch's call under OD-2026-10-10-007 ruling 3. App Overwatch's wording (TO_BACKBONE.md, 2026-12-02T08:55Z): *"a failed or unknown save shows the plain PPBF line ("did not save" only when it is known not to have saved, otherwise "may not have saved"), never error.message."* The Backbone thread's OBSERVED code reading: the pain report's catch shows `error.message` (`apps/web/components/AthleteWorkspace.tsx:2775-2783` at `5cde9d2c`), so a wifi drop shows the browser's own text. Its findings file `2026-11-19-save-failure-check.md` traced 17 floor writes (7 showing browser text, 5 saying "not saved" when the truth is "not known"); that stays REPORTED until the fix lane re-checks each in code. A fix lane follows, pain report first (ACTIVE_WORK row "Backbone list of what is left").
+
+**Ruling:** none by Jason.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-008 -- OW37-03: the gym TV and the quotes library credit "Embrace the suck" and "Hold fast" to their origin, with no personal name; "Be there first" stays "- Jason"
+
+**Provenance: RECONSTRUCTED.** Jason answered the Backbone Overwatch 37 thread's card OW37-03 (Claude Science on Jason's PC). That transcript is not readable from this repo's sessions; the card and his answer are copied from OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\CARDS_OW37.md` (section "OW37-03") and note 63 in `TO_APP_OVERWATCH.md` (sha256[:16] `1d9b99d1bde49ca3` when read). New; edits no earlier entry.
+
+**Checked first by that thread (OD-2026-11-28-007):** his approved quotes starting list (D23 "Approve as gathered", OD-2026-10-08-009) shows the three sayings as "Jason"; no later answer on the speaker line. Raised by the quotes attribution research (`docs/research/claude-science/2026-12-02-quotes-starting-list-attribution-check.md`).
+
+**Card as put to him (word for word, from CARDS_OW37.md):**
+> **OW37-03 (official):** how the gym TV credits two of your three sayings. Your approved list shows "Embrace the suck", "Be there first" and "Hold fast" as "- Jason". Two are older: "Embrace the suck" is US military slang (in print 2003); "Hold fast" is in the 1611 King James Bible and in Langston Hughes (1932). No earlier origin was found for "Be there first"; it stays "- Jason".
+> - **A (Recommended):** show the origin, no personal name: "Embrace the suck. - US military saying"; "Hold fast. - old phrase".
+> - **B:** "- Coach Jason", with a small "older saying" tag.
+> - **C:** keep "- Jason", as approved.
+>
+> *Plain English:* you didn't coin those two. A keeps the TV from looking like you did; the words stay exactly yours.
+
+**Jason (2026-12-02, between 02:26 and 03:11 US Eastern by the thread's clock reads; typed, REPORTED):** *"A"*
+
+**Ruling: A.** The gym TV and the quotes library show "Embrace the suck. - US military saying" and "Hold fast. - old phrase", with no personal name. "Be there first" stays "- Jason". The wording of all three is unchanged. Applied by note 63 (2026-12-02 03:12 US Eastern), which lifts the hold from note 62; the rest of note 60 stands (see OD-2026-12-02-009 item 2).
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-007 -- B7 real roster: Jason and the coaches enter the people by hand; Overwatch checks counts and fixes anything that did not save
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/52409b54-5cb4-4b86-9ddf-35bc7a116fae.jsonl`: Jason's first message at line 720 (2026-12-02T07:21:16.278Z), the question put at line 812, his answer at line 828 (2026-12-02T07:23:54.291Z). The applied wording is from `Documents\PPBF-overwatch\OVERWATCH-HANDOFF-LIVE.md` line 46 and the STATUS.md line of 2026-12-02T07:24Z. New; edits no earlier entry. It carries out the method already ruled in OD-2026-11-28-009 ("manually bring people to add to roster").
+
+**Jason (2026-12-02 07:21:16 UTC, App Overwatch session):** *"add the real roster next"*
+
+**Question put to him** (the question card, line 812: "Who enters the real roster: me from your list, or you and the coaches at the gym?"; the handoff records the options as A: Overwatch enters it from his list, recommended, and B: he and the coaches enter it at the gym). The app already has the manual path: Gym Office > People > "Add an athlete", plus a parent/guardian form (OBSERVED by App Overwatch at main `d553dd23`).
+
+**Jason (2026-12-02 07:23:54 UTC, picking B):** *"We enter it"*
+
+**Rulings (App Overwatch's application of his answer, per the handoff):**
+1. Jason and the coaches enter the real people by hand at Gym Office > People > Add an athlete, plus Parent/Guardian, as OD-2026-11-28-009 ruled.
+2. Overwatch does no data entry. When Jason says a batch is in, Overwatch checks the counts read-only and fixes anything that did not save.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-006 -- Jason: "start the three lanes" (SPAR-FIX, BB-1 and BB-2 started as local sessions)
+
+**Provenance: PRIMARY.** Read by script from the old App Overwatch session transcript `~/.claude/projects/C--Dev/94b482a5-dbde-4a98-8eac-9788ddb052f9.jsonl`, line 2016, 2026-12-02T06:53:29.525Z (the message follows a linked-sessions notice and carries a leading space). What was started is from the STATUS.md line of 2026-12-02T06:54Z in `Documents\PPBF-overwatch\backbone-crossover\STATUS.md`. New; edits no earlier entry.
+
+**Jason (2026-12-02 06:53 UTC):** *"start the three lanes"*
+
+**Done (STATUS.md, 2026-12-02T06:54Z, old App Overwatch CLI 94b482a5):** it started three LOCAL lane sessions, because starting them in the cloud was unavailable (the window was not on screen): BB-1 `local_02e74153` (worktree `C:\Dev_WORKTREES\bb-1`), BB-2 `local_0e3609b2` (`bb-2`) and SPAR-FIX `local_c44d9b18` (`spar-fix`), each from its `cloud\CLOUD_BRIEF_*.md`. They answer to App Overwatch through PR comments. Their PRs: SPAR-FIX #2307 (merged `8db6ee7e`), BB-1 #2308 and #2310 (BB-1a, merged `3e515c04`), BB-2 #2309 and #2312.
+
+**Status:** recorded 2026-12-02 by PR.
 
 ---
 
@@ -11025,6 +11099,8 @@ Jason chose *"Approve (Recommended)"*, option text "Use the line as drafted."
 Switch the allowance on, with a reason, before setting a stage or ticking goals." is
 approved as written.** The other option was "Edit wording".
 
+**Status, 2026-12-02:** partly replaced by OD-2026-12-02-009 (the date-of-birth flag and freeze lapses with the minor allowance under D3; BB-1 #2308 Q3 A; the entry's wording approvals are not addressed)
+
 ---
 
 ## OD-2026-10-04-026 -- Mental skills: the three "who can see this" lines are approved as written (extends OD-2026-10-04-023)
@@ -11279,6 +11355,8 @@ ladder; who and when are recorded; past stages and ticks stay in history."
 minor's current stage placement ends automatically, stamped with who withdrew
 it and when; past stages and goal ticks stay in history.** The other options
 were "B) Frozen in place" and "C) Coach chooses each time".
+
+**Status, 2026-12-02:** replaced by OD-2026-12-02-009 (the minor allowance it hangs on lapses under D3; BB-1 #2308 Q3 A)
 
 ---
 
