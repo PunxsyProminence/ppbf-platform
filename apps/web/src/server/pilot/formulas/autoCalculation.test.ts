@@ -351,19 +351,38 @@ describe('satisfied formula input detection', () => {
     expect(detected.map((item) => item.formulaId)).toEqual(['MVP-03']);
   });
 
-  test('a missing value still fires -- an unavailable result must be persisted, not suppressed', () => {
-    // calculateConnectDifferential hard-blocks MISSING_ABSORBED and returns an
-    // `insufficient` result. The manual /results path persists that result, so
-    // this path must produce it too. Filtering null values here would make the
-    // two paths disagree about the same observations.
-    const detected = detectSatisfiedFormulaInputs([...sparringContext(), ...wholeSession()].map((item) => (
-      item.kind === 'punch_absorbed' ? { ...item, value: null } : item
-    )));
+  // OD-2026-12-02-005 item 7: the sparring page now sends a blank "Punches you
+  // took" and blank per-type counts as null, never as 0. Like a blank "Whole
+  // session" box, a blank is not counted, so MVP-03 and MVP-04 run only on
+  // numbers that were filled in (Overwatch Q1 A on #2307). This replaces the
+  // earlier pin that a null punch_absorbed still ran MVP-04 into an
+  // `insufficient` row. A null on a kind no formula lists still passes
+  // through (MVP-10 above counts blank boxes).
+  test('a blank "Punches you took" (null) does not run MVP-04; a 0 does', () => {
+    const withAbsorbed = (value: number | null) => detectSatisfiedFormulaInputs(
+      [...sparringContext(), ...wholeSession()].map((item) => (
+        item.kind === 'punch_absorbed' ? { ...item, value } : item
+      )),
+    ).map((item) => item.formulaId);
 
-    expect(detected).toContainEqual({
-      formulaId: 'MVP-04',
-      observationIds: ['sparring_1-absorbed', 'sparring_1-all-landed'],
-    });
+    expect(withAbsorbed(null)).not.toContain('MVP-04');
+    expect(withAbsorbed(null)).toEqual(['MVP-02', 'MVP-03', 'MVP-05', 'MVP-10']);
+    expect(withAbsorbed(0)).toContain('MVP-04');
+  });
+
+  test('blank per-type counts (null) do not run MVP-03; 0s do', () => {
+    const withPerType = (attempted: number | null, landed: number | null) => detectSatisfiedFormulaInputs(
+      sparringContext().map((item) => (
+        item.kind === 'punch_attempted' ? { ...item, value: attempted }
+          : item.kind === 'punch_landed' ? { ...item, value: landed }
+            : item
+      )),
+    ).map((item) => item.formulaId);
+
+    expect(withPerType(null, null)).toEqual([]);
+    expect(withPerType(40, null)).toEqual([]);
+    expect(withPerType(null, 18)).toEqual([]);
+    expect(withPerType(0, 0)).toEqual(['MVP-03']);
   });
 
   test('is deterministic regardless of the order observations arrive in', () => {

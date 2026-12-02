@@ -108,8 +108,10 @@ export interface FormulaInputRequirement {
    * Kinds whose observation counts only when it carries a value. The sparring
    * page sends a blank "Whole session" box as null (it is a gap MVP-10
    * counts), and MVP-02/04/05 run only when the box was filled in (Overwatch,
-   * MVP-04: "only when filled in"). Every other kind still passes a null
-   * through to an explicit `insufficient` result, as before.
+   * MVP-04: "only when filled in"). Since OD-2026-12-02-005 item 7 the
+   * per-type counts and "Punches you took" are sent blank as null too, so
+   * MVP-03 and MVP-04 likewise run only on them filled in. Every other kind
+   * still passes a null through to an explicit `insufficient` result.
    */
   readonly nonNullKinds: readonly ObservationKind[];
   /** The policy a policy formula runs under, or null for the others. */
@@ -192,7 +194,10 @@ export const FORMULA_INPUT_REQUIREMENTS: readonly FormulaInputRequirement[] = Ob
     requiredDimensionKeys: Object.freeze(['punchType']),
     groupByDimensionKey: 'punchType',
     dimensionValues: Object.freeze({}),
-    nonNullKinds: Object.freeze([]),
+    // A blank per-type box is sent as null (OD-2026-12-02-005 item 7): no
+    // accuracy is worked out unless both counts were filled in (Overwatch Q1 A
+    // on #2307), rather than an "insufficient" row on every blank log.
+    nonNullKinds: Object.freeze(['punch_landed', 'punch_attempted'] as const),
     policy: null,
   }),
   Object.freeze({
@@ -207,7 +212,9 @@ export const FORMULA_INPUT_REQUIREMENTS: readonly FormulaInputRequirement[] = Ob
     requiredDimensionKeys: Object.freeze([]),
     groupByDimensionKey: null,
     dimensionValues: Object.freeze({ punch_landed: SESSION_TOTAL_DIMENSIONS }),
-    nonNullKinds: Object.freeze(['punch_landed'] as const),
+    // "Punches you took" left blank is sent as null (OD-2026-12-02-005 item 7),
+    // so MVP-04 runs only when both halves were filled in.
+    nonNullKinds: Object.freeze(['punch_landed', 'punch_absorbed'] as const),
     policy: null,
   }),
   Object.freeze({

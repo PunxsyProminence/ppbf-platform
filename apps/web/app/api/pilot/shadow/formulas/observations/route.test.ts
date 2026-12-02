@@ -517,6 +517,32 @@ describe('non-contact observations are not gated', () => {
     expect(mockQueryOne).not.toHaveBeenCalled();
     expect(mockSaveObservation).toHaveBeenCalledTimes(1);
   });
+
+  // OD-2026-12-02-005 item 7: the sparring log now sends a box left blank --
+  // a contact level nobody chose, "Punches you took" not counted -- as null.
+  // Unknown is not contact, and it is stored as null, never as a number.
+  test.each(['contact_level', 'contact_rounds', 'punch_absorbed'])(
+    'a blank (null) %s is not treated as contact, and is stored as null',
+    async (kind) => {
+      mockMedicalStatus.mockResolvedValue(null);
+      mockQueryOne.mockResolvedValue(contactBlockingHold);
+
+      const response = await postObservation(jsonRequest({
+        ...contactObservationBody,
+        kind,
+        unit: kind === 'contact_level' ? 'level_0_3' : 'count',
+        value: null,
+        idempotencyKey: `sparring-2026-08-18-${kind}-blank`,
+      }));
+
+      expect(response.status).toBe(200);
+      expect(mockFlagNearMiss).not.toHaveBeenCalled();
+      expect(mockMedicalStatus).not.toHaveBeenCalled();
+      expect(mockQueryOne).not.toHaveBeenCalled();
+      expect(mockSaveObservation).toHaveBeenCalledTimes(1);
+      expect(mockSaveObservation).toHaveBeenCalledWith(expect.objectContaining({ kind, value: null }));
+    },
+  );
 });
 
 describe('every contact kind reaches both gates', () => {
@@ -1034,6 +1060,23 @@ describe('P22b: the medical restriction gate on the sparring log', () => {
     const rpe = await postObservation(jsonRequest(nonContactObservationBody));
     expect((await rpe.json()).medical_restriction_note).toBeUndefined();
     expect(mockAssert).not.toHaveBeenCalled();
+  });
+
+  test('a blank (null) contact box is never refused for a restriction, and is stored', async () => {
+    // OD-2026-12-02-005 item 7: a box left blank on the log is sent as null.
+    mockAssert.mockRejectedValue(new Error('a null must never reach the restriction gate'));
+    for (const kind of ['contact_level', 'contact_rounds', 'punch_absorbed']) {
+      const blank = await postObservation(jsonRequest({
+        ...contactObservationBody,
+        kind,
+        unit: kind === 'contact_level' ? 'level_0_3' : 'count',
+        value: null,
+        idempotencyKey: `sparring-2026-08-18-${kind}-blank`,
+      }));
+      expect(blank.status).toBe(200);
+    }
+    expect(mockAssert).not.toHaveBeenCalled();
+    expect(mockSaveObservation).toHaveBeenCalledTimes(3);
   });
 
   test('a correction is gated only when it raises the value it replaces', async () => {
