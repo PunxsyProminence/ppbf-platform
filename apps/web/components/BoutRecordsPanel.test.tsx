@@ -520,6 +520,15 @@ describe('recording', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  test('a fresh form after "not known if saved" starts with no old outcome', async () => {
+    await show([], [entry()], { status: 504 });
+    fillLinked();
+    await save();
+    expect(screen.getByRole('alert').textContent).toContain('Not known if saved');
+    openForm();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   test('one write at a time: a second tap while one is out sends nothing', async () => {
     await show([], [entry()], { hold: true });
     fillLinked();
