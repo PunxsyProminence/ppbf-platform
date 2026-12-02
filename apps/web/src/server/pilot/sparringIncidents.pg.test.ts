@@ -453,6 +453,62 @@ describe('sparring incidents: follow-up, the report tap, void, the list', () => 
   });
 });
 
+describe("the hurt partner's follow-up when the round's athlete is deleted (App Overwatch answer B on #2324)", () => {
+  const deleteMember = (athleteId: string) => activeClient!.query(
+    `update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_ID, athleteId],
+  );
+  type Listed = { incident_id: string } & Record<string, unknown>;
+
+  test('partner hurt, standing on the partner: the follow-up and the report tap write; the deleted id is not given back', async () => {
+    await freshDatabase('incidents_partner_write');
+    const seg = await segment();
+    const partnerRow = (await recordIncident(seg.exposure_id, { incident_type: 'H2_knockdown_or_count', involved: 'partner' })).incident.incident_id;
+    const bothRow = (await recordIncident(seg.exposure_id, { involved: 'both' })).incident.incident_id;
+    const athleteRow = (await recordIncident(seg.exposure_id, { involved: 'athlete' })).incident.incident_id;
+    await deleteMember(ATHLETE_ID);
+    mockPrincipal.mockResolvedValue(COACH);
+    const followUp = await post({
+      action: 'follow_up', incident_id: partnerRow, time_loss_from: addDays(today, -9), fully_available_on: addDays(today, -2),
+    });
+    expect(followUp.status).toBe(200);
+    expect((await followUp.json()).incident).toMatchObject({ athlete_id: null, days_lost: { status: 'returned', days: 7 } });
+    const report = await post({ action: 'usab_report', incident_id: partnerRow });
+    expect(report.status).toBe(200);
+    expect((await report.json()).incident).toMatchObject({ athlete_id: null, usab_report_filed_on: today });
+    expect((await post({ action: 'follow_up', incident_id: bothRow, follow_up_note: 'Seen by the doctor.' })).status).toBe(200);
+    // The partner's list reads what was written.
+    const listed: Listed[] = (await (await get(`?athlete_id=${PARTNER_ID}`)).json()).incidents;
+    expect(listed.find((row) => row.incident_id === partnerRow)).toMatchObject({
+      athlete_id: null, member_side: 'partner', usab_report_filed_on: today, days_lost: { status: 'returned', days: 7 },
+    });
+    expect(listed.find((row) => row.incident_id === bothRow)).toMatchObject({ follow_up_note: 'Seen by the doctor.' });
+    // The partner was not hurt (involved = athlete): still refused, like an id the caller cannot reach.
+    expect((await post({ action: 'follow_up', incident_id: athleteRow, follow_up_note: 'x' })).status).toBe(404);
+    expect((await post({ action: 'usab_report', incident_id: athleteRow })).status).toBe(404);
+  });
+
+  test('void, another gym, and no standing on the partner keep the old rule; nothing is written', async () => {
+    await freshDatabase('incidents_partner_write_refused');
+    const seg = await segment();
+    const partnerRow = (await recordIncident(seg.exposure_id, { incident_type: 'H2_knockdown_or_count', involved: 'partner' })).incident.incident_id;
+    await deleteMember(ATHLETE_ID);
+    // Void is unchanged: the same 404 a gym admin got before this change.
+    mockPrincipal.mockResolvedValue(ADMIN);
+    expect((await post({ action: 'void', incident_id: partnerRow, reason: 'Wrong member' })).status).toBe(404);
+    mockPrincipal.mockResolvedValue(OTHER_COACH);
+    expect((await post({ action: 'follow_up', incident_id: partnerRow, follow_up_note: 'x' })).status).toBe(404);
+    // No standing on the partner: staff reach every live member of their gym, so the partner deleted too.
+    await deleteMember(PARTNER_ID);
+    mockPrincipal.mockResolvedValue(COACH);
+    expect((await post({ action: 'follow_up', incident_id: partnerRow, follow_up_note: 'x' })).status).toBe(404);
+    expect((await post({ action: 'usab_report', incident_id: partnerRow })).status).toBe(404);
+    const stored = (await activeClient!.query(
+      `select follow_up_note, usab_report_filed_on, voided_at from pilot.sparring_incidents where incident_id = $1::uuid`, [partnerRow],
+    )).rows[0];
+    expect(stored).toEqual({ follow_up_note: '', usab_report_filed_on: null, voided_at: null });
+  });
+});
+
 describe('the mouthpiece on a segment', () => {
   test('stored as sent; not sent reads unknown', async () => {
     await freshDatabase('incidents_mouthpiece');

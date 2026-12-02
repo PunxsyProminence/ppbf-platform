@@ -475,6 +475,22 @@ export async function getSparringIncidentById(organizationId: string, incidentId
   );
 }
 
+/**
+ * For the hurt partner's follow-up and report tap only (App Overwatch answer B
+ * on #2324): the row even when the segment's athlete is deleted, saying so.
+ * The route then needs standing on the partner, who must be the hurt side.
+ */
+export async function getSparringIncidentForPartnerWrite(
+  organizationId: string,
+  incidentId: string,
+): Promise<(SparringIncidentRow & { athlete_deleted: boolean }) | null> {
+  return queryOne<SparringIncidentRow & { athlete_deleted: boolean }>(
+    `${selectSql('e.athlete_id', `\n         ${deletedMember('e.athlete_id')} as athlete_deleted,`)}
+      where i.organization_id = $1 and i.incident_id = $2::uuid`,
+    [organizationId, incidentId],
+  );
+}
+
 /** The athlete a segment belongs to, in this gym; null when there is no such segment. */
 export async function sparringSegmentAthlete(organizationId: string, exposureId: string): Promise<string | null> {
   const row = await queryOne<{ athlete_id: string }>(

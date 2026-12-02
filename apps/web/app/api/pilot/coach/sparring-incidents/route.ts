@@ -21,6 +21,7 @@ import {
   daysLostCountAgainst,
   daysLostCountForMember,
   getSparringIncidentById,
+  getSparringIncidentForPartnerWrite,
   listSparringIncidents,
   notesForIncident,
   readDaysLost,
@@ -137,6 +138,31 @@ async function incidentForActor(
   return row;
 }
 
+/**
+ * The follow-up and the report tap (App Overwatch answer B on #2324): as
+ * incidentForActor, and also a round whose athlete was deleted, when the
+ * partner was hurt (involved partner or both) and the caller has standing on
+ * the partner -- so the hurt member's days lost can still be recorded. Void
+ * and the reads keep incidentForActor's rule.
+ */
+async function incidentForFollowUp(
+  principal: Parameters<typeof assertActorCanAccessAthlete>[0],
+  incidentIdRaw: unknown,
+): Promise<{ row: SparringIncidentRow; ownerDeleted: boolean }> {
+  const incidentId = requiredText(incidentIdRaw, 'incident_id');
+  const notFound = new NotFoundError('Not found: no such sparring incident');
+  if (!UUID.test(incidentId)) throw notFound;
+  const row = await getSparringIncidentForPartnerWrite(principal.organizationId, incidentId);
+  if (!row) throw notFound;
+  if (!row.athlete_deleted) {
+    await standingOr404(principal, row.athlete_id, notFound);
+    return { row, ownerDeleted: false };
+  }
+  if (!row.partner_athlete_id || row.involved === 'athlete') throw notFound;
+  await standingOr404(principal, row.partner_athlete_id, notFound);
+  return { row, ownerDeleted: true };
+}
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -225,7 +251,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, incident: withReadings(row, today) }, { headers: NO_STORE });
     }
 
-    const existing = await incidentForActor(principal, input.incident_id);
+    const { row: existing, ownerDeleted } = await incidentForFollowUp(principal, input.incident_id);
+    // A deleted segment athlete's id is not given back (deletion scope B), as on the list.
+    const answer = (row: SparringIncidentRow) => NextResponse.json(
+      { ok: true, incident: { ...withReadings(row, today), ...(ownerDeleted ? { athlete_id: null } : {}) } },
+      { headers: NO_STORE },
+    );
 
     if (action === 'follow_up') {
       const row = await recordIncidentFollowUp({
@@ -236,7 +267,7 @@ export async function POST(request: NextRequest) {
         followUpNote: optionalText(input.follow_up_note, 'follow_up_note', INCIDENT_NOTE_MAX) || undefined,
       });
       if (!row) throw new NotFoundError('Not found: no such sparring incident');
-      return NextResponse.json({ ok: true, incident: withReadings(row, today) }, { headers: NO_STORE });
+      return answer(row);
     }
 
     // usab_report. No date: the database writes the gym's today by its own clock.
@@ -246,7 +277,7 @@ export async function POST(request: NextRequest) {
       filedOn: optionalDay(input.usab_report_filed_on, 'usab_report_filed_on') ?? null,
     });
     if (!row) throw new NotFoundError('Not found: no such sparring incident');
-    return NextResponse.json({ ok: true, incident: withReadings(row, today) }, { headers: NO_STORE });
+    return answer(row);
   } catch (error) {
     return jsonError(error);
   }
