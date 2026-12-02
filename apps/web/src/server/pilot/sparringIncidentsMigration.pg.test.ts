@@ -331,6 +331,13 @@ describe('sparring-incidents migration: apply and readiness', () => {
       await client.query('alter table pilot.sparring_incidents disable trigger trg_sparring_incidents_guard');
       await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(/SPARRING_INCIDENTS_TABLE_NOT_READY/);
       await client.query('alter table pilot.sparring_incidents enable trigger trg_sparring_incidents_guard');
+      // A replica-only trigger does not fire on ordinary writes.
+      await client.query('alter table pilot.sparring_incidents enable replica trigger trg_sparring_incidents_guard');
+      await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(/SPARRING_INCIDENTS_TABLE_NOT_READY/);
+      await client.query('alter table pilot.sparring_incidents enable always trigger trg_sparring_incidents_guard');
+      await applyMigrationTransaction(client, 'select 1');
+      await client.query('alter table pilot.sparring_incidents enable trigger trg_sparring_incidents_guard');
+      await applyMigrationTransaction(client, 'select 1');
 
       await client.query('drop index pilot.idx_sparring_incidents_exposure');
       await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(/SPARRING_INCIDENTS_TABLE_NOT_READY/);
@@ -631,6 +638,20 @@ describe('sparring incidents: fixed facts, set-once follow-up, void, delete, ten
         );
       await expect(voidAs('coach', 'wrong member')).rejects.toThrow(/pilot_sparring_incidents_void_check/);
       await expect(voidAs('organization_admin', '   ')).rejects.toThrow(/pilot_sparring_incidents_void_check/);
+      // A void with no role is refused (`role in (...)` alone is null, and a CHECK passes on null).
+      await expect(
+        updateIncident(client, id, `voided_at = clock_timestamp(), voided_by_account_id = '${ADMIN_ID}', voided_by_role = null, void_reason = 'wrong member'`),
+      ).rejects.toThrow(/pilot_sparring_incidents_void_check/);
+      // The UPDATE that voids changes nothing else (Codex review on #2311).
+      const voidSet = `voided_at = clock_timestamp(), voided_by_account_id = '${ADMIN_ID}', voided_by_role = 'organization_admin', void_reason = 'wrong member'`;
+      for (const extra of [
+        `time_loss_from = '${addDays(SPAR_DAY, 1)}'::date, time_loss_recorded_by_account_id = '${ADMIN_ID}', time_loss_recorded_at = clock_timestamp()`,
+        `fully_available_on = '${SPAR_DAY}'::date, return_recorded_by_account_id = '${ADMIN_ID}', return_recorded_at = clock_timestamp()`,
+        `follow_up_note = 'late note', follow_up_recorded_by_account_id = '${ADMIN_ID}', follow_up_recorded_at = clock_timestamp()`,
+        `usab_report_filed_on = '${TODAY}'::date, usab_report_recorded_by_account_id = '${ADMIN_ID}', usab_report_recorded_at = clock_timestamp()`,
+      ]) {
+        await expect(updateIncident(client, id, `${voidSet}, ${extra}`)).rejects.toThrow(/SPARRING_INCIDENT_VOID_ONLY/);
+      }
       await voidAs('organization_admin', 'recorded against the wrong member');
       for (const [group, value] of [
         ['time_loss', addDays(SPAR_DAY, 1)],

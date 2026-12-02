@@ -86,7 +86,7 @@ const READINESS_QUERY = `
       select 1 from pg_trigger
       where tgrelid = to_regclass('pilot.sparring_incidents')
         and tgname = 'trg_sparring_incidents_guard'
-        and not tgisinternal and tgenabled <> 'D'
+        and not tgisinternal and tgenabled in ('O', 'A')
     ) as guard_trigger_ready,
     exists (
       select 1 from information_schema.columns

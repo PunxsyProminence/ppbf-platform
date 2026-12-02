@@ -178,7 +178,7 @@ create table if not exists pilot.sparring_incidents (
     (voided_at is null and voided_by_account_id is null and voided_by_role is null and void_reason is null)
     or (voided_at is not null
       and voided_by_account_id is not null
-      and voided_by_role in ('organization_admin', 'admin')
+      and coalesce(voided_by_role in ('organization_admin', 'admin'), false)
       and void_reason is not null
       and length(btrim(void_reason)) between 1 and 500)
   )
@@ -240,6 +240,20 @@ begin
             old.usab_report_filed_on, old.usab_report_recorded_by_account_id, old.usab_report_recorded_at,
             old.voided_at, old.voided_by_account_id, old.voided_by_role, old.void_reason) then
       raise exception 'SPARRING_INCIDENT_VOIDED: the record is marked entered in error and takes nothing more';
+    end if;
+    -- The UPDATE that marks a record entered in error changes nothing else:
+    -- no follow-up fact rides on it (Codex review on PR #2311).
+    if old.voided_at is null and new.voided_at is not null
+       and (new.time_loss_from, new.time_loss_recorded_by_account_id, new.time_loss_recorded_at,
+            new.fully_available_on, new.return_recorded_by_account_id, new.return_recorded_at,
+            new.follow_up_note, new.follow_up_recorded_by_account_id, new.follow_up_recorded_at,
+            new.usab_report_filed_on, new.usab_report_recorded_by_account_id, new.usab_report_recorded_at)
+           is distinct from
+           (old.time_loss_from, old.time_loss_recorded_by_account_id, old.time_loss_recorded_at,
+            old.fully_available_on, old.return_recorded_by_account_id, old.return_recorded_at,
+            old.follow_up_note, old.follow_up_recorded_by_account_id, old.follow_up_recorded_at,
+            old.usab_report_filed_on, old.usab_report_recorded_by_account_id, old.usab_report_recorded_at) then
+      raise exception 'SPARRING_INCIDENT_VOID_ONLY: marking a record entered in error changes nothing else; record a follow-up first';
     end if;
     -- Each follow-up group, once on file, never changes: not its fact, not its recorder.
     if (old.time_loss_from is not null
