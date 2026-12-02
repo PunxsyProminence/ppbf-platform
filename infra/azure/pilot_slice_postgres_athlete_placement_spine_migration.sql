@@ -39,7 +39,7 @@
 -- (apps/web/scripts/pilot-apply-athlete-placement-spine-migration.mjs) opens
 -- the transaction itself and sets lock_timeout. Idempotent: every statement
 -- reads first and changes only what is not yet done, so a re-run of a
--- finished migration takes no lock on either table.
+-- finished migration takes no write lock on either table (reads only).
 
 do $$
 begin

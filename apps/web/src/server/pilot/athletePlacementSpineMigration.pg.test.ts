@@ -154,12 +154,12 @@ async function addGym(client: Client, org: string, coach: string): Promise<void>
   );
 }
 
-async function addAthlete(client: Client, org: string, athlete: string, coach: string): Promise<void> {
+async function addAthlete(client: Client, org: string, athlete: string, coach: string, dob = '1990-01-01'): Promise<void> {
   await client.query(
     `insert into pilot.athletes
        (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
-     values ($1, $2, 'Spine Athlete', '1990-01-01', '150', 'active', 'contact', true, $3, now(), now())`,
-    [org, athlete, coach],
+     values ($1, $2, 'Spine Athlete', $4, '150', 'active', 'contact', true, $3, now(), now())`,
+    [org, athlete, coach, dob],
   );
 }
 
@@ -216,13 +216,17 @@ async function replace(client: Client, org: string, athlete: string, stageKey: s
 /**
  * One gym with its catalog loaded. Placements as the old code wrote them (a
  * history foundation -> intermediate -> advanced; a current 'elite' in the
- * non-contact lane with a note) and one the new code wrote (T2). A row in
- * each of the other two pathway tables.
+ * non-contact lane with a note, for an UNDER-18 holding a minor allowance --
+ * the case a migration might be tempted to end or annotate, and must not:
+ * Overwatch Q3, existing placements stay as they are) and one the new code
+ * wrote (T2). A row in each of the other two pathway tables.
  */
 async function seed(client: Client): Promise<void> {
   await addGym(client, ORG, COACH);
   await loadCatalog(client, ORG);
-  for (const athlete of [HISTORY_ATHLETE, ELITE_ATHLETE, SPINE_ATHLETE]) await addAthlete(client, ORG, athlete, COACH);
+  await addAthlete(client, ORG, HISTORY_ATHLETE, COACH);
+  await addAthlete(client, ORG, ELITE_ATHLETE, COACH, '2012-01-01');
+  await addAthlete(client, ORG, SPINE_ATHLETE, COACH);
   await place(client, ORG, HISTORY_ATHLETE, 'foundation');
   await replace(client, ORG, HISTORY_ATHLETE, 'intermediate');
   await replace(client, ORG, HISTORY_ATHLETE, 'advanced');
@@ -267,7 +271,13 @@ async function shape(client: Client, table: string) {
     `select indexdef from pg_indexes where schemaname || '.' || tablename = $1 order by indexname`,
     [table],
   );
-  return { columns: columns.rows, constraints: constraints.rows, indexes: indexes.rows };
+  // Triggers a migration wrote (a foreign key's own RI triggers are internal and left out).
+  const triggers = await client.query(
+    `select tgname, pg_get_triggerdef(oid) as def from pg_trigger
+      where tgrelid = $1::regclass and not tgisinternal order by tgname`,
+    [table],
+  );
+  return { columns: columns.rows, constraints: constraints.rows, indexes: indexes.rows, triggers: triggers.rows };
 }
 
 /** Constraints in a fixed order, whatever the database collation does with underscores. */
@@ -425,6 +435,7 @@ describe('the migration changes only what it says', () => {
       for (const table of UNTOUCHED) untouchedBefore.push({ shape: await shape(client, table), rows: await rows(client, table, '1') });
       for (const { rows: seeded } of untouchedBefore) expect(seeded).toHaveLength(1);
       const catalogBefore = await rows(client, 'pilot.pathway_stages', 'organization_id, stage_key');
+      const catalogShapeBefore = await shape(client, 'pilot.pathway_stages');
 
       await expect(applyMigrationTransaction(client, migrationSql)).resolves.toEqual({ validated: true, rowsWithoutCatalogStage: 0 });
 
@@ -436,6 +447,7 @@ describe('the migration changes only what it says', () => {
       const stagesShapeAfter = await shape(client, STAGES_TABLE);
       expect(stagesShapeAfter.columns).toEqual(stagesShapeBefore.columns);
       expect(stagesShapeAfter.indexes).toEqual(stagesShapeBefore.indexes);
+      expect(stagesShapeAfter.triggers).toEqual(stagesShapeBefore.triggers);
       // Every constraint that was there is the same constraint (definition and validation); the key is the one addition.
       expect(byName(stagesShapeAfter.constraints)).toEqual(byName([
         ...stagesShapeBefore.constraints,
@@ -449,6 +461,7 @@ describe('the migration changes only what it says', () => {
       for (const table of UNTOUCHED) untouchedAfter.push({ shape: await shape(client, table), rows: await rows(client, table, '1') });
       expect(untouchedAfter).toEqual(untouchedBefore);
       expect(await rows(client, 'pilot.pathway_stages', 'organization_id, stage_key')).toEqual(catalogBefore);
+      expect(await shape(client, 'pilot.pathway_stages')).toEqual(catalogShapeBefore);
 
       // The `all` chain re-runs every migration on every dispatch.
       const beforeRerun = { rows: await rows(client, STAGES_TABLE, 'placement_id'), shape: await shape(client, STAGES_TABLE) };
@@ -481,6 +494,44 @@ describe('the migration changes only what it says', () => {
   });
 });
 
+describe("the runner's transaction", () => {
+  test('a run readiness refuses leaves nothing applied', async () => {
+    const client = await cloneOf(BEFORE);
+    try {
+      const placementsBefore = await rows(client, STAGES_TABLE, 'placement_id');
+      const broken = `${migrationSql}
+        alter table pilot.athlete_pathway_stages drop constraint pilot_athlete_pathway_stages_stage_key_shape_check;`;
+      await expect(applyMigrationTransaction(client, broken)).rejects.toThrow(
+        /ATHLETE_PLACEMENT_SPINE_NOT_READY: stage_key_shape_check_kept$/,
+      );
+      expect(await rows(client, STAGES_TABLE, 'placement_id')).toEqual(placementsBefore);
+      expect(await fkey(client)).toBeUndefined();
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a first run behind a long lock gives up after lock_timeout instead of queueing, and changes nothing', async () => {
+    const client = await cloneOf(BEFORE);
+    const holder = new Client({ connectionString: connectionStringFor(lastClone) });
+    await holder.connect();
+    try {
+      const placementsBefore = await rows(client, STAGES_TABLE, 'placement_id');
+      await holder.query('BEGIN');
+      await holder.query('lock table pilot.athlete_pathway_stages in exclusive mode');
+      const started = Date.now();
+      await expect(applyMigrationTransaction(client, migrationSql)).rejects.toMatchObject({ code: '55P03' });
+      expect(Date.now() - started).toBeLessThan(15_000);
+      await holder.query('ROLLBACK');
+      expect(await rows(client, STAGES_TABLE, 'placement_id')).toEqual(placementsBefore);
+      expect(await fkey(client)).toBeUndefined();
+    } finally {
+      await holder.end();
+      await client.end();
+    }
+  });
+});
+
 describe('a gym whose catalog is not loaded', () => {
   test('its rows are kept under the key NOT VALID, new rows are checked, and a re-run validates once the catalog is loaded', async () => {
     const client = await cloneOf(BEFORE);
@@ -506,8 +557,10 @@ describe('a gym whose catalog is not loaded', () => {
       // A re-run before the catalog is loaded leaves it as it is.
       await expect(applyMigrationTransaction(client, migrationSql)).resolves.toEqual({ validated: false, rowsWithoutCatalogStage: 1 });
 
-      // Once the catalog is loaded, a key left NOT VALID is refused by readiness, and the re-run validates it.
+      // Once the catalog is loaded, a key left NOT VALID is refused by readiness, and the re-run
+      // validates it -- even with the row's stage already retired: retired is still a stage.
       await loadCatalog(client, BARE_ORG);
+      await client.query(`update pilot.pathway_stages set active_flag = false where organization_id = $1 and stage_key = 'T1'`, [BARE_ORG]);
       await expect(readinessOnly(client)).rejects.toThrow(/ATHLETE_PLACEMENT_SPINE_NOT_READY: stage_fkey_validated_when_possible$/);
       await expect(applyMigrationTransaction(client, migrationSql)).resolves.toEqual({ validated: true, rowsWithoutCatalogStage: 0 });
       expect((await fkey(client))?.convalidated).toBe(true);
@@ -574,6 +627,12 @@ describe('the runner refuses a database that does not hold every rule', () => {
     ['the key on the organization alone', `${drop}
        alter table pilot.athlete_pathway_stages add constraint ${FKEY}
          foreign key (organization_id) references pilot.organizations (organization_id);`, 'stage_fkey_ready'],
+    ['the key on another column', `${drop}
+       alter table pilot.athlete_pathway_stages add constraint ${FKEY}
+         foreign key (organization_id, lane) references pilot.pathway_stages (organization_id, stage_key) not valid;`,
+    'stage_fkey_ready'],
+    ['the key deferrable', `${drop} ${add('deferrable initially deferred')}`, 'stage_fkey_ready'],
+    ['the key not enforced (PostgreSQL 18)', `${drop} ${add('not enforced')}`, 'stage_fkey_ready'],
     ['the key cascading deletes', `${drop} ${add('on delete cascade')}`, 'stage_fkey_ready'],
     ['the key cascading updates', `${drop} ${add('on update cascade')}`, 'stage_fkey_ready'],
     ['the key left NOT VALID with every row on a catalog stage', `${drop} ${add('not valid')}`, 'stage_fkey_validated_when_possible'],
@@ -592,6 +651,16 @@ describe('the runner refuses a database that does not hold every rule', () => {
       'stage_key_shape_check_kept',
     ],
   ];
+
+  test('accepts a correct database when pilot is on the search_path (printed definitions drop the prefix)', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      await client.query('set search_path to pilot, public');
+      await expect(readinessOnly(client)).resolves.toEqual({ validated: true, rowsWithoutCatalogStage: 0 });
+    } finally {
+      await client.end();
+    }
+  });
 
   test.each(loosened)('%s', async (_label, loosen, key) => {
     const client = await cloneOf(AFTER);

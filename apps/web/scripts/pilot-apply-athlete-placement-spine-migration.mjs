@@ -20,8 +20,18 @@ function sslConfig() {
 const STAGES = `to_regclass('pilot.athlete_pathway_stages')`;
 const CATALOG = `to_regclass('pilot.pathway_stages')`;
 const FKEY = 'pilot_athlete_pathway_stages_stage_fkey';
+// Printed with search_path pinned to pg_catalog (below), so `pilot.` is always there.
 const FKEY_DEFINITION =
   'FOREIGN KEY (organization_id, stage_key) REFERENCES pilot.pathway_stages(organization_id, stage_key)';
+
+/** The names of the columns in `keys` (conkey or confkey) of table `rel`, IN KEY ORDER. */
+function keyColumns(keys, rel) {
+  return `(
+    select array_agg(a.attname::text order by k.ord)
+      from unnest(${keys}) with ordinality as k(attnum, ord)
+      join pg_attribute a on a.attrelid = ${rel} and a.attnum = k.attnum
+  )`;
+}
 
 /** A placement row whose (organization, stage) is not in the catalog. */
 const ORPHANS = `
@@ -32,9 +42,14 @@ const ORPHANS = `
    )`;
 
 // Readiness asserts the result, not the attempt: every rule the migration leaves is read back from
-// the catalog. Refused: an old adult key still stored; a missing key, one with other columns,
-// another target, or an action other than NO ACTION; a key left NOT VALID while every row already
-// names a catalog stage; migration A's shape check gone or loosened.
+// the catalog. Refused: an old adult key still stored; a missing key, one with other columns or
+// another column order, another target, an action other than NO ACTION, MATCH FULL or deferrable;
+// a key left NOT VALID while every row already names a catalog stage; migration A's shape check
+// gone or loosened. The key's columns are read from pg_constraint itself (the form
+// pilot-apply-session-run-athletes-migration.mjs uses), and its printed text is compared too, with
+// search_path pinned to pg_catalog: printed under a search_path holding pilot, the text drops the
+// `pilot.` prefix and a correct database would be refused; and the text is what refuses a key
+// PostgreSQL 18 marks NOT ENFORCED (pg_constraint.conenforced does not exist on 16 or 17).
 const READINESS_QUERY = `
   select
     ${STAGES} is not null and ${CATALOG} is not null as tables_ready,
@@ -46,7 +61,9 @@ const READINESS_QUERY = `
       select 1 from pg_constraint c
        where c.conrelid = ${STAGES} and c.conname = '${FKEY}' and c.contype = 'f'
          and c.confrelid = ${CATALOG}
-         and c.confupdtype = 'a' and c.confdeltype = 'a' and c.confmatchtype = 's'
+         and c.confupdtype = 'a' and c.confdeltype = 'a' and c.confmatchtype = 's' and not c.condeferrable
+         and ${keyColumns('c.conkey', 'c.conrelid')} = array['organization_id', 'stage_key']::text[]
+         and ${keyColumns('c.confkey', 'c.confrelid')} = array['organization_id', 'stage_key']::text[]
          and pg_get_constraintdef(c.oid) in ('${FKEY_DEFINITION}', '${FKEY_DEFINITION} NOT VALID')
     ) as stage_fkey_ready,
     exists (
@@ -75,9 +92,12 @@ export async function applyMigrationTransaction(client, sql) {
     // The first apply rewrites old keys and adds the key (a SHARE ROW EXCLUSIVE lock on both
     // tables). Rather than queue behind a long transaction already holding a lock on either, give
     // up and let the operator re-run in a quieter moment. Nothing is half-applied: it is one
-    // transaction. A re-run of a finished migration reads the catalog and takes none of these locks.
+    // transaction. A re-run of a finished migration only reads (ACCESS SHARE); a re-run that
+    // validates a NOT VALID key takes SHARE UPDATE EXCLUSIVE on the placements and ROW SHARE on
+    // the catalog, neither of which blocks a coach's save.
     await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
+    await client.query('set local search_path to pg_catalog');
     const readiness = await client.query(READINESS_QUERY);
     const row = readiness.rows[0];
     const missing = row ? Object.entries(row).filter(([, value]) => value !== true).map(([key]) => key) : ['readiness'];
