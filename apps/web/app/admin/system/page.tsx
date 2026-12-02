@@ -81,6 +81,7 @@ const SYSTEM_JOBS: readonly SystemJob[] = [
   { file: 'cleanup-test-logins.yml', name: 'cleanup-test-logins', purpose: 'Reports the test logins to a private blob (writes nothing), or retires the reported set after approval.', runsOn: ['manual'] },
   { file: 'deploy-production.yml', name: 'deploy-production', purpose: 'Production deployment, schema before code.', runsOn: ['manual'] },
   { file: 'deploy-staging.yml', name: 'deploy-staging', purpose: 'Staging deployment.', runsOn: ['manual'] },
+  { file: 'duplicate-reference-drills.yml', name: 'duplicate-reference-drills', purpose: 'Reports what reads each copy of the duplicated reference drills (read-only), or deletes the unread copy of a pair.', runsOn: ['manual'] },
   { file: 'evidence-corpus.yml', name: 'evidence-corpus', purpose: "Checks the SHADOW evidence corpus against its published tier spec.", runsOn: ['pull request', 'push', 'manual'] },
   { file: 'import-shadow-research.yml', name: 'import-shadow-research', purpose: 'Imports the SHADOW research corpus.', runsOn: ['manual'] },
   { file: 'load-licensed-excerpts.yml', name: 'load-licensed-excerpts', purpose: 'Loads licensed research excerpts into the SHADOW Library.', runsOn: ['manual'] },

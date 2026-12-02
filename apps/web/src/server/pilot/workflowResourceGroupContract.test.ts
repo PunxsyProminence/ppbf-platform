@@ -50,6 +50,7 @@ const COVERED = [
   'backup.yml',
   'check-database.yml',
   'cleanup-audit-test-records.yml',
+  'duplicate-reference-drills.yml',
   'cleanup-intake-research-requirements.yml',
   'cleanup-membership-orphans.yml',
   'cleanup-test-logins.yml',
