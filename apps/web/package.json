@@ -129,6 +129,7 @@
     "pilot:cleanup-membership-orphans": "node scripts/pilot-cleanup-membership-orphans.mjs",
     "pilot:cleanup-intake-research-requirements": "node scripts/pilot-cleanup-intake-research-requirements.mjs",
     "pilot:cleanup-audit-test-records": "node scripts/pilot-cleanup-audit-test-records.mjs",
+    "pilot:duplicate-reference-drills": "node scripts/pilot-duplicate-reference-drills.mjs",
     "pilot:redact-intake-upload-audit": "node scripts/pilot-redact-intake-upload-audit.mjs",
     "pilot:approve-library-baseline": "node scripts/pilot-approve-library-baseline.mjs",
     "pilot:rescope-library-baseline": "node scripts/pilot-rescope-library-baseline.mjs",

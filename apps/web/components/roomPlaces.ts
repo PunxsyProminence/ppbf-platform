@@ -118,7 +118,7 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
   clinic: [
     '/admin/feedback', '/admin/safety-flags', '/admin/escalations', '/admin/athlete-consent', '/admin/waiver-status',
     '/admin/safety-review', '/admin/video-compliance', '/coach/sports-medicine', '/coach/athlete-safety',
-    '/coach/sparring-exposure', '/admin/compliance-center',
+    '/coach/usa-boxing', '/coach/sparring-exposure', '/admin/compliance-center',
   ],
   'file-room': [
     '/simulator', '/research', '/research/chat', '/research/review', '/evidence', '/knowledge-graph', '/audit',
