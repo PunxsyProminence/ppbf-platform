@@ -1,7 +1,13 @@
-import { type PhysicalReadingRow, physicalReading } from './athletePhysicals';
+import { randomUUID } from 'node:crypto';
+
+import { type PhysicalReadingRow, listPhysicalsIfApplied, physicalReading } from './athletePhysicals';
 import { ageOnGymDay } from './competenceCohorts';
-import type { IncidentNote } from './sparringIncidents';
-import type { UsabMembershipRow } from './usabMembership';
+import { queryOne, withTransaction } from './db';
+import { athleteNotDeletedSql } from './deletedAthletes';
+import { ConflictError } from './errors';
+import type { SparringExposureRow } from './sparringExposure';
+import { type IncidentNote, type IncidentType, type Involved, notesForIncident } from './sparringIncidents';
+import { type UsabMembershipRow, readMembershipIfApplied } from './usabMembership';
 
 /**
  * The P14 notes engine (Backbone spine.json app_notes; plan PR #2309 "P14";
@@ -328,4 +334,209 @@ export function sparringNotes(facts: SparringNoteFacts): { notes: AppNote[]; unc
   }
 
   return { notes, unchecked };
+}
+
+// ---------------------------------------------------------------------------
+// Reading the facts, and recording the showings. Nothing here throws.
+
+function logFailure(event: string, error: unknown): void {
+  console.error({ event, name: error instanceof Error ? error.name : 'unknown', code: (error as { code?: unknown } | null)?.code ?? null });
+}
+
+/** A read for a note: a migration not yet applied, or any failure, reads as unreadable -- never as none. */
+async function readOr<T>(event: string, read: () => Promise<T | 'not_applied'>): Promise<T | Unreadable> {
+  try {
+    const value = await read();
+    return value === 'not_applied' ? UNREADABLE : value;
+  } catch (error) {
+    logFailure(event, error);
+    return UNREADABLE;
+  }
+}
+
+async function readDob(organizationId: string, athleteId: string): Promise<string> {
+  const row = await queryOne<{ dob: string }>(
+    `select to_char(a.dob, 'YYYY-MM-DD') as dob from pilot.athletes a
+      where a.organization_id = $1 and a.athlete_id = $2 and a.deleted_at is null`,
+    [organizationId, athleteId],
+  );
+  if (!row) throw new Error('APP_NOTES_MEMBER_NOT_FOUND');
+  return row.dob;
+}
+
+interface ShowingContext {
+  organizationId: string;
+  shownToAccountId: string;
+  sourceKind: 'sparring_exposure' | 'sparring_incident';
+  sourceId: string;
+}
+
+// PK-01 in one statement: full unless a full showing of this key for this
+// member was recorded in the rolling 7 days before. The table's guard stamps
+// shown_at by the database's clock.
+const RECORD_SQL = `
+  insert into pilot.app_note_events
+    (organization_id, event_id, note_key, athlete_id, source_kind, source_id, display, shown_to_account_id)
+  select $1, $2::uuid, $3, $4, $5, $6,
+         case when exists (select 1 from pilot.app_note_events prior
+                            where prior.organization_id = $1 and prior.athlete_id = $4 and prior.note_key = $3
+                              and prior.display = 'full' and prior.shown_at > clock_timestamp() - interval '7 days')
+              then 'badge' else 'full' end,
+         $7
+  returning display`;
+
+/**
+ * Records each showing under its own savepoint, so a table not applied yet (or
+ * any refused row) leaves that note unrecorded and shown in full, and the
+ * others still record. Never throws.
+ */
+export async function recordShowings<T extends { key: AppNoteKey; athlete_id: string }>(
+  context: ShowingContext,
+  notes: readonly T[],
+): Promise<Array<T & Showing>> {
+  const unrecorded = (note: T): T & Showing => ({ ...note, display: 'full', event_id: null });
+  if (!notes.length) return [];
+  try {
+    return await withTransaction(async (client) => {
+      // Bounded waits (libraryRightsApply.ts precedent): a locked or slow table leaves the notes unrecorded, in full.
+      await client.query(`set local lock_timeout = '2s'`);
+      await client.query(`set local statement_timeout = '5s'`);
+      const shown: Array<T & Showing> = [];
+      for (const note of notes) {
+        const eventId = randomUUID();
+        await client.query('SAVEPOINT app_note_showing');
+        try {
+          const result = await client.query<{ display: 'full' | 'badge' }>(RECORD_SQL, [context.organizationId, eventId, note.key,
+            note.athlete_id, context.sourceKind, context.sourceId, context.shownToAccountId]);
+          await client.query('RELEASE SAVEPOINT app_note_showing');
+          shown.push({ ...note, display: result.rows[0]?.display ?? 'full', event_id: result.rows[0] ? eventId : null });
+        } catch (error) {
+          await client.query('ROLLBACK TO SAVEPOINT app_note_showing');
+          logFailure('app-note-showing-not-recorded', error);
+          shown.push(unrecorded(note));
+        }
+      }
+      return shown;
+    });
+  } catch (error) {
+    logFailure('app-note-showings-not-recorded', error);
+    return notes.map(unrecorded);
+  }
+}
+
+/**
+ * The notes on a coach Sparring Exposure save, after it committed: evaluated
+ * for the entry's member (the partner for the pairing only) and recorded.
+ * Never throws.
+ */
+export async function sparringExposureNotes(input: {
+  organizationId: string;
+  shownToAccountId: string;
+  exposure: Pick<SparringExposureRow, 'exposure_id' | 'athlete_id' | 'partner_athlete_id'>;
+  /** The entry's day (sparringExposureDay: session_date, else the linked activity's), else the gym's today. */
+  day: string;
+}): Promise<SparringNotesResult> {
+  const { organizationId, exposure } = input;
+  try {
+    const partnerId = exposure.partner_athlete_id;
+    const [dob, membership, physicals, partnerMembership] = await Promise.all([
+      readOr('app-notes-dob-read-failed', () => readDob(organizationId, exposure.athlete_id)),
+      readOr('app-notes-membership-read-failed', () => readMembershipIfApplied(organizationId, exposure.athlete_id)),
+      readOr('app-notes-physicals-read-failed', () => listPhysicalsIfApplied(organizationId, exposure.athlete_id)),
+      partnerId ? readOr('app-notes-partner-read-failed', () => readMembershipIfApplied(organizationId, partnerId)) : UNREADABLE,
+    ]);
+    const evaluated = sparringNotes({
+      day: input.day,
+      athleteId: exposure.athlete_id,
+      dob,
+      membership,
+      physicals,
+      partner: partnerId ? { athleteId: partnerId, membership: partnerMembership } : null,
+    });
+    const notes = await recordShowings(
+      { organizationId, shownToAccountId: input.shownToAccountId, sourceKind: 'sparring_exposure', sourceId: exposure.exposure_id },
+      evaluated.notes,
+    );
+    return { notes, unchecked: evaluated.unchecked };
+  } catch (error) {
+    logFailure('app-notes-evaluation-failed', error);
+    return {
+      notes: [],
+      unchecked: SPARRING_NOTE_KEYS.map((key) => ({ key, athlete_id: exposure.athlete_id, reason: 'could_not_read' as const, detail: 'The notes could not be checked.' })),
+    };
+  }
+}
+
+/**
+ * P20's notes on a sparring-incident save (usab_incident_report on H2-H4,
+ * concussion_information on H3), each recorded once, against the hurt member
+ * (PK-01 counts per member): the partner when involved is 'partner' and the
+ * partner is a member on file; otherwise ('athlete', 'both', or a partner with
+ * no member id) the segment's member. Never throws.
+ */
+export async function sparringIncidentNotes(input: {
+  organizationId: string;
+  shownToAccountId: string;
+  incident: { incident_id: string; athlete_id: string; partner_athlete_id: string | null; involved: Involved; incident_type: IncidentType };
+}): Promise<Array<IncidentNote & { athlete_id: string } & Showing>> {
+  const { incident } = input;
+  const hurt = incident.involved === 'partner' && incident.partner_athlete_id ? incident.partner_athlete_id : incident.athlete_id;
+  const notes = notesForIncident(incident.incident_type).map((note) => ({ ...note, athlete_id: hurt }));
+  return recordShowings(
+    { organizationId: input.organizationId, shownToAccountId: input.shownToAccountId, sourceKind: 'sparring_incident', sourceId: incident.incident_id },
+    notes,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The one-tap "seen": who and when, set once, no reason.
+
+export interface NoteEventRow {
+  event_id: string;
+  note_key: AppNoteKey;
+  athlete_id: string;
+  source_kind: string;
+  source_id: string;
+  display: 'full' | 'badge';
+  shown_at: string;
+  shown_to_account_id: string;
+  seen_by_account_id: string | null;
+  seen_at: string | null;
+}
+
+const ISO_UTC = `'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'`;
+const EVENT_SQL = `
+  select e.event_id::text as event_id, e.note_key, e.athlete_id, e.source_kind, e.source_id, e.display,
+         to_char(e.shown_at at time zone 'UTC', ${ISO_UTC}) as shown_at, e.shown_to_account_id,
+         e.seen_by_account_id, to_char(e.seen_at at time zone 'UTC', ${ISO_UTC}) as seen_at
+    from pilot.app_note_events e`;
+
+/** One showing in this gym, or null: none, a deleted member's, or the table not applied yet. */
+export async function getNoteEvent(organizationId: string, eventId: string): Promise<NoteEventRow | null> {
+  try {
+    return await queryOne<NoteEventRow>(
+      `${EVENT_SQL} where e.organization_id = $1 and e.event_id = $2::uuid and ${athleteNotDeletedSql('e')}`,
+      [organizationId, eventId],
+    );
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === '42P01') return null;
+    throw error;
+  }
+}
+
+/**
+ * The tap. The table's guard stamps seen_at and refuses a second change; a
+ * showing already seen is a conflict. Null when the showing is gone.
+ */
+export async function markNoteSeen(input: { organizationId: string; eventId: string; accountId: string }): Promise<NoteEventRow | null> {
+  const updated = await queryOne<{ event_id: string }>(
+    `update pilot.app_note_events e set seen_by_account_id = $3
+      where e.organization_id = $1 and e.event_id = $2::uuid and e.seen_by_account_id is null and ${athleteNotDeletedSql('e')}
+      returning e.event_id::text as event_id`,
+    [input.organizationId, input.eventId, input.accountId],
+  );
+  const row = await getNoteEvent(input.organizationId, input.eventId);
+  if (!row) return null;
+  if (!updated) throw new ConflictError('This note is already marked seen.', 'APP_NOTE_ALREADY_SEEN');
+  return row;
 }

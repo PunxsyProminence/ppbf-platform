@@ -297,6 +297,21 @@ export async function listPhysicals(organizationId: string, athleteId: string): 
   );
 }
 
+/**
+ * listPhysicals for a save path (P14 notes, BB2-12): 'not_applied' while the
+ * athlete-physicals migration is not (42P01 table, 42703 column), so a save
+ * keeps working before the release. Any other failure throws.
+ */
+export async function listPhysicalsIfApplied(organizationId: string, athleteId: string): Promise<AthletePhysicalRow[] | 'not_applied'> {
+  try {
+    return await listPhysicals(organizationId, athleteId);
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === '42P01' || code === '42703') return 'not_applied';
+    throw error;
+  }
+}
+
 export async function getPhysicalById(organizationId: string, physicalId: string): Promise<AthletePhysicalRow | null> {
   return queryOne<AthletePhysicalRow>(
     `${SELECT_SQL} where p.organization_id = $1 and p.physical_id = $2::uuid and ${athleteNotDeletedSql('p')}`,

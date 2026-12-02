@@ -100,6 +100,21 @@ export async function readMembership(organizationId: string, athleteId: string):
   );
 }
 
+/**
+ * readMembership for a save path (P14 notes, BB2-12): 'not_applied' while the
+ * usab-membership migration is not (a missing column, 42703, or table, 42P01),
+ * so a save keeps working before the release. Any other failure throws.
+ */
+export async function readMembershipIfApplied(organizationId: string, athleteId: string): Promise<UsabMembershipRow | null | 'not_applied'> {
+  try {
+    return await readMembership(organizationId, athleteId);
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === '42703' || code === '42P01') return 'not_applied';
+    throw error;
+  }
+}
+
 export interface RecordMembershipInput {
   organizationId: string;
   athleteId: string;
