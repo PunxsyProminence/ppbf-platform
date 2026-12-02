@@ -20,6 +20,8 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-02-005 | 2026-12-02 | Overwatch's application, NOT a new ruling of Jason's: calls on the Backbone list's research (P8, P12, P14, P20 facts; D17 variations; received punch; Q30; the sparring form's untouched counts) | App |  |  |
+| OD-2026-12-02-004 | 2026-12-02 | The staging walkthroughs are taken as done for planning; what the Backbone says is left goes on Claude Code's build list, each item researched and validated as it is passed on | RECONSTRUCTED |  | yes |
 | OD-2026-12-02-003 | 2026-12-02 | Embeddings backfill built as a workflow, not run from the laptop; production backfill approved (EMB-1) | RECONSTRUCTED |  |  |
 | OD-2026-12-02-002 | 2026-12-02 | R8 quotes load: ACSM passage picks (Q-R8-5 B) and the load into staging and production | RECONSTRUCTED |  |  |
 | OD-2026-12-02-001 | 2026-12-02 | Codex review off for every lane PR; the OW37 backlog queue is cancelled | RECONSTRUCTED |  |  |
@@ -29,7 +31,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-11-30-004 | 2026-11-30 | Release of main `504b3af0` to production: "release" (no migration) | RECONSTRUCTED |  |  |
 | OD-2026-11-30-003 | 2026-11-30 | 2026-11-30 answers: delete the test classes from production (B6 done), drop the todo-list sync, building does not wait for the gym walks, the 12 design items and neeko@ read as A | PRIMARY |  | yes |
 | OD-2026-11-30-002 | 2026-11-30 | Errata files for five findings, and the ChatGPT Business banked reset and Fast mode for Codex reviews (OW37-01, OW37-02) | RECONSTRUCTED | partly replaced by OD-2026-12-02-001 (no Codex review for lane PRs and the OW37 backlog queue is cancelled; OW37-01 A stands) (2026-12-02) |  |
-| OD-2026-11-30-001 | 2026-11-30 | Build lanes may run on neeko@ in the in-app browser of the desktop app, not only on admin@ | RECONSTRUCTED |  | yes |
+| OD-2026-11-30-001 | 2026-11-30 | Build lanes may run on neeko@ in the in-app browser of the desktop app, not only on admin@ | RECONSTRUCTED | replaced by OD-2026-12-01-002 (2026-12-02) | yes |
 | OD-2026-11-29-006 | 2026-11-29 | Release of main `d5991766` to production: "Release now" (W6-TRK's athletes-on-plan list and review fixes; no migration) | PRIMARY |  |  |
 | OD-2026-11-29-005 | 2026-11-29 | Release of main `7d9b6ce4` to production: "B: Release main now" and "Passed, release" (W6-TRK's two migrations) | PRIMARY |  |  |
 | OD-2026-11-29-004 | 2026-11-29 | Overwatch's application, NOT a new ruling of Jason's: R8P's rights questions Q-R8P-1 to Q-R8P-3 decided A, and Q-R8PV-1 decided A (count by Library source) | App |  |  |
@@ -52,7 +54,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-11-27-005 | 2026-11-27 | neeko@ runs cloud lanes for work not tied to admin@: W5-FU, then dependency updates plus small bug fixes | PRIMARY |  | yes |
 | OD-2026-11-27-004 | 2026-11-27 | A stack of PRs merges as one combined merge | PRIMARY |  |  |
 | OD-2026-11-27-003 | 2026-11-27 | Release of main `77db0130` to production while admin@'s lanes wait on usage | PRIMARY |  |  |
-| OD-2026-11-27-002 | 2026-11-27 | Lanes stay in the admin@ cloud; the team's monthly API credit is not used for lane work | PRIMARY | partly replaced by OD-2026-11-30-001 (lanes stay in the admin@ cloud: build lanes may also run on neeko@; the API-credit half stands) (2026-11-30) |  |
+| OD-2026-11-27-002 | 2026-11-27 | Lanes stay in the admin@ cloud; the team's monthly API credit is not used for lane work | PRIMARY | partly replaced by OD-2026-11-30-001 (lanes stay in the admin@ cloud: build lanes may also run on neeko@; the API-credit half stands) (2026-11-30); partly replaced by OD-2026-12-01-002 (where lanes run: future lanes run as cloud sessions on the Claude desktop account; the API-credit half stands) (2026-12-02) |  |
 | OD-2026-11-27-001 | 2026-11-27 | Team usage-credit spend limits: team $500, admin@ $200, Neeko $200; fast mode for admin@'s new sessions | PRIMARY |  |  |
 | OD-2026-11-26-002 | 2026-11-26 | Release of main `94d3b99d` to production while admin@'s lanes wait on usage: PM-2, SP-1b and SP-2a | PRIMARY |  |  |
 | OD-2026-11-26-001 | 2026-11-26 | Release of main `13a17485` to production now, with no screen changed since the last release | PRIMARY |  |  |
@@ -707,6 +709,42 @@ and should not try to.
 
 ---
 
+## OD-2026-12-02-005 -- Overwatch's application, NOT a new ruling of Jason's: calls on the Backbone list's research (P8, P12, P14, P20 facts; D17 variations; received punch; Q30; the sparring form's untouched counts)
+
+**Provenance: App Overwatch's own calls**, not Jason's words. They are decided as safety, compliance and technical calls under OD-2026-10-10-007 ruling 3 (decided in the direction he ruled: teach; do not block, flag, warn, banner, log for staff or hold for extra review). The questions come from the Backbone Overwatch 37 thread's notes 57, 58 and 59 in OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\TO_APP_OVERWATCH.md` (sha256[:16] `99fcb1dc27b2469e` when read) and the two research files they cite, copied into this repo as `docs/research/claude-science/2026-12-02-usab-design-items-validation.md` (sha256[:16] `82aa58aff309f5c3`) and `docs/research/claude-science/2026-12-02-d17-punch-variations.md` (sha256[:16] `b49199ba1cfbc352`). The Backbone thread put none of them to Jason; it checked them against his earlier answers (OD-2026-11-28-007). New; edits no earlier entry.
+
+**Calls:**
+1. **P8, P12, P14, P20 facts:** option A of the USA Boxing file's section 2. The build lanes use the corrected facts and the section 4 changes for P8, P12, P14 and P20, and show USA Boxing's own conflicts (who may sign a physical, what goes in the passbook, the period after a third knockout) on screen as conflicts, each figure with its source, never one number picked. This is accuracy, not a new design.
+2. **P12 physical signer:** option A of the same file. The athlete form accepts MD, DO, NP or PA, as the June 2026 form prints; the Masters form accepts MD or DO only. A note says the May 2026 Medical Handbook names MD or DO. A physical is never refused for the clash.
+3. **What the section 4 proposals add, in or out:** in: the Masters eye-exam date (every 5 years, a USA Boxing rule) and the exercise EKG result with its date in P12; P14's three further sourced reasons (no coach present or not organised practice; braces; LASIK), each with its source line; P20's days lost computed from two dates with a "still out" mark, not typed. Out for now (FUTURE): the note when a head or face injury is logged without a mouthpiece or headgear; a separate "competed in an unsanctioned event" flag (P8's "other / non-USA Boxing" method value records the body).
+4. **D17 punch variations (D17-V1 and D17-V2):** A on each. The six families and the six `PUNCH_TYPES` stay; a body target goes to Body Attack (the D17 map he approved, OD-2026-10-08-009); named variations are coach labels, not recognizer classes. A counter attack, thrown after a defence, goes to Defense-to-Counter; a counter thrown into the opponent's punch with no defence first goes to the family of the punch thrown. Body straights, body uppercuts and counters each get one family by that rule in `seed_training_tracks.csv`.
+5. **"Received punch" (OD-2026-10-03-006 follow-up):** A. One receiver-side event per contact, reusing `CONTACT_RESULTS` and `CONTACT_ZONES` and linked to the puncher's event when both are labelled, so every head contact is counted, blocked and glancing included, and clean target hits are a separate count.
+6. **Q30, a free-text workout step with no linked drill:** the step shows "Contact level: not set". It never reads as no contact, never blocks, and carries no further warning.
+7. **The athlete sparring form's untouched counts:** an untouched count is unknown, not zero (the binding rule that an unknown value never looks complete or zero). OBSERVED by App Overwatch in `apps/web/app/athlete/dashboard/sparring/page.tsx` at `a49b2f13`: the per-type attempted, landed and taken counts start at 0 (:544-546) and are always sent as values (:104-106); contact level starts at 1 (:542) and is sent with the rounds box, which starts at 6 (:539, :98-103); the whole-session boxes already send a blank as null (:110-120). REPORTED by App Overwatch's code-reading agent: the observations route and repository store the value as sent, and MVP-04 has no null guard on `punch_absorbed`. This is a data defect to fix (a blank is sent as null, as the whole-session boxes do), not a ruling.
+
+**Ruling:** none by Jason.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-004 -- The staging walkthroughs are taken as done for planning; what the Backbone says is left goes on Claude Code's build list, each item researched and validated as it is passed on
+
+**Provenance: RECONSTRUCTED.** Jason typed these in the Backbone Overwatch 37 thread (Claude Science on Jason's PC). That transcript is not readable from this repo's sessions; the words are copied from note 57 in OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\TO_APP_OVERWATCH.md` (sha256[:16] `99fcb1dc27b2469e` when read). New; edits no earlier entry.
+
+**Jason (2026-12-02, before 00:33 US Eastern by the Backbone thread's clock, RECONSTRUCTED):** *"assume the staging walk throughs are done get all that on the the list for clade code to get working on conduct research and validate each as you pass it on"*
+
+**Rulings (the Backbone thread's reading in note 57, INFERRED and open to his correction; App Overwatch applies it):**
+1. The staging walkthroughs (the B9 walk, the Class plans look, the `SIGN_OFF_WALKTHROUGH.md` tries, the W6-TRK browser check of Class plans) count as done for planning, and nothing waits on them. They are recorded as "assumed done, Jason 2026-12-02", not as signed off, because no person tried them.
+2. What the Backbone thread lists as left goes on the Build list for Claude Code lanes (`docs/current/ACTIVE_WORK.md`, row "Backbone list of what is left").
+3. The Backbone thread researches and validates each item before passing it on. Notes 58 and 59 did so for P8, P12, P14 and P20, D17 and "received punch"; the files are in `docs/research/claude-science/` and App Overwatch's calls on them are OD-2026-12-02-005.
+
+**Not ruled here:** the real-TV run and the Research Archive wording (#1862), which are not walkthroughs and stay with him at the gym (OD-2026-11-30-003 item 6); each production run on the list (removing test logins, moving the SHADOW Quick Round model, deleting the duplicate reference drills, the public wall's default gym setting), which still needs his word for that run.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
 ## OD-2026-12-02-003 -- Embeddings backfill built as a workflow, not run from the laptop; production backfill approved (EMB-1)
 
 **Provenance: RECONSTRUCTED.** Jason's words were typed in the App Overwatch session on 2026-12-02; this entry was written from App Overwatch's brief to the records writer, not from the transcript (not read here; transcript path not recorded). New; edits no earlier entry.
@@ -881,6 +919,8 @@ and should not try to.
 **Not ruled here:** which lanes run on neeko@, their prompts and their order (App Overwatch with Jason); the go for R8's production rights apply run, which stays his after the R8 build lane's dry run.
 
 **Status:** recorded 2026-11-30 by PR.
+
+**Status, 2026-12-02:** replaced by OD-2026-12-01-002 (future lanes run as cloud sessions on the Claude desktop account, not on neeko@ in the in-app browser)
 
 ---
 
@@ -1395,6 +1435,8 @@ He typed it after an App Overwatch status check. Codex had answered "You have re
 **Status:** recorded 2026-11-28 by PR.
 
 **Status, 2026-11-30:** partly replaced by OD-2026-11-30-001 (lanes stay in the admin@ cloud: build lanes may also run on neeko@; the API-credit half stands)
+
+**Status, 2026-12-02:** partly replaced by OD-2026-12-01-002 (where lanes run: future lanes run as cloud sessions on the Claude desktop account; the API-credit half stands)
 
 ---
 
