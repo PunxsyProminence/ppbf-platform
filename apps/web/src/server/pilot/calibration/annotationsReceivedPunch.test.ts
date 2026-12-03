@@ -362,3 +362,191 @@ describe('editing in place', () => {
     expect(refusal?.message).toMatch(expected);
   });
 });
+
+/* What a counter or a defense may name (plan #2350, RP-6). The client routes
+ * each statement by its text: the stored row, the set's status, the class of
+ * the event a link names, whether a link names the edited event, and the
+ * write. calibrationAnnotations.pg.test.ts holds the same rules, and the
+ * locking, against a real database. */
+describe('what a counter or a defense may name (RP-6)', () => {
+  const COUNTER_REFUSED = 'Missing counter_against_event_id: a counter answers a punch or a defense, never a received punch';
+  const DEFENDS_REFUSED = 'Missing defends_against_event_id: a defense defends against a punch';
+  const CLASSES: Record<string, string> = {
+    'evt-punch': 'punch', 'evt-block': 'defense', 'evt-received': 'received_punch',
+  };
+  const punch = (overrides: Partial<RecordAnnotationEventInput> = {}) => received({
+    eventId: 'evt-new', eventClass: 'punch', actorTrack: 'fighter_1', opponentTrack: 'fighter_2', physicalHand: 'left',
+    handRole: 'lead', punchType: 'lead_straight', targetZone: 'head', contactZone: null, receivedFromEventId: null,
+    ...overrides,
+  });
+  const defense = (overrides: Partial<RecordAnnotationEventInput> = {}) => received({
+    eventId: 'evt-new', eventClass: 'defense', defenseType: 'block', contactResult: null, contactZone: null,
+    contactMs: null, receivedFromEventId: null, ...overrides,
+  });
+
+  let statements: Array<[string, unknown[]]> = [];
+  function clientFor(stored: AnnotationEventRow | null, linksToIt = { by_counter: false, by_defense: false }) {
+    statements = [];
+    return {
+      query: jest.fn(async (sql: string, params: unknown[]) => {
+        statements.push([sql, params]);
+        if (sql.includes('for no key update')) return { rows: stored ? [stored] : [] };
+        if (sql.includes('calibration_annotation_sets')) return { rows: [{ status: 'in_progress' }] };
+        if (sql.includes('select event_class')) {
+          const eventClass = CLASSES[params[2] as string];
+          return { rows: eventClass ? [{ event_class: eventClass }] : [] };
+        }
+        if (sql.includes('as by_counter')) return { rows: [linksToIt] };
+        return { rows: [stored ?? { event_id: 'evt-new' }], rowCount: 1 };
+      }),
+    };
+  }
+  const reads = () => statements.filter(([sql]) => sql.includes('select event_class'));
+  const wrote = () => statements.some(([sql]) => /^\s*(insert|update)/.test(sql));
+
+  async function recordLinked(version: string, input: RecordAnnotationEventInput) {
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce(contextOf(version) as never);
+    mockWithTransaction.mockReset();
+    const client = clientFor(null);
+    mockWithTransaction.mockImplementation((async (work: (c: typeof client) => unknown) => work(client)) as never);
+    return recordAnnotationEvent(input).then(() => null, (error: Error) => error);
+  }
+
+  describe('recording', () => {
+    test.each([
+      ['a punch', 'evt-punch'],
+      ['a defense', 'evt-block'],
+    ])('a counter may answer %s; the event named is read FOR SHARE before the insert, in its transaction', async (_label, target) => {
+      expect(await recordLinked(V05, punch({ counterAgainstEventId: target }))).toBeNull();
+      expect(reads()).toHaveLength(1);
+      const [sql, params] = reads()[0];
+      expect(sql).toMatch(/for share/);
+      expect(params).toEqual(['org-1', 'set-1', target]);
+      expect(wrote()).toBe(true);
+      expect(statements.findIndex(([s]) => s.includes('insert'))).toBeGreaterThan(statements.indexOf(reads()[0]));
+      expect(mockQueryOne).toHaveBeenCalledTimes(1);
+    });
+
+    test('a counter to a received punch is refused by name, and nothing is written', async () => {
+      expect((await recordLinked(V05, punch({ counterAgainstEventId: 'evt-received' })))?.message).toBe(COUNTER_REFUSED);
+      expect(wrote()).toBe(false);
+    });
+
+    test('a defense may defend against a punch', async () => {
+      expect(await recordLinked(V05, defense({ defendsAgainstEventId: 'evt-punch' }))).toBeNull();
+      expect(wrote()).toBe(true);
+    });
+
+    test.each(['evt-block', 'evt-received'])('a defense against %s is refused by name, and nothing is written', async (target) => {
+      expect((await recordLinked(V05, defense({ defendsAgainstEventId: target })))?.message).toBe(DEFENDS_REFUSED);
+      expect(wrote()).toBe(false);
+    });
+
+    test('the defends rule holds on a 0.4 set too', async () => {
+      expect((await recordLinked('boxing-ontology-0.4', defense({ defendsAgainstEventId: 'evt-block' })))?.message)
+        .toBe(DEFENDS_REFUSED);
+    });
+
+    test.each([
+      ['counter_against_event_id', punch({ counterAgainstEventId: 'evt-gone' })],
+      ['defends_against_event_id', defense({ defendsAgainstEventId: 'evt-gone' })],
+    ])('%s naming no event of this set is refused by name', async (field, input) => {
+      expect((await recordLinked(V05, input))?.message).toBe(`Missing ${field}: no such event in this annotation set`);
+      expect(wrote()).toBe(false);
+    });
+
+    test('with no counter or defends link nothing is read, and the insert runs alone', async () => {
+      mockWithTransaction.mockReset();
+      expect(await attempt(V05, punch())).toBeNull();
+      expect(inserted()).toBe(true);
+      expect(mockWithTransaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('editing in place', () => {
+    const STORED_PUNCH: AnnotationEventRow = {
+      organization_id: 'org-1', event_id: 'evt-edited', annotation_set_id: 'set-1', calibration_clip_id: 'clip-1',
+      clip_start_ms: 0, clip_end_ms: 20_000, event_class: 'punch', actor_track: 'fighter_1', opponent_track: 'fighter_2',
+      start_ms: 1_100, end_ms: 1_500, contact_ms: 1_200, peak_ms: null, physical_hand: 'left', hand_role: 'lead',
+      stance: null, punch_type: 'lead_straight', target_zone: 'head', contact_result: 'clean_target_contact',
+      contact_zone: null, defense_type: null, visibility: 'clear', certainty: 'clear', combination_group: null,
+      sequence_order: null, counter_against_event_id: null, defends_against_event_id: null,
+      received_from_event_id: null, created_at: '2026-12-02T00:00:00Z',
+    };
+    const STORED_DEFENSE: AnnotationEventRow = {
+      ...STORED_PUNCH, event_class: 'defense', actor_track: 'fighter_2', opponent_track: 'fighter_1',
+      contact_ms: null, physical_hand: null, hand_role: null, punch_type: null, target_zone: null,
+      contact_result: null, defense_type: 'block',
+    };
+    const TO_RECEIVED = {
+      eventClass: 'received_punch', physicalHand: null, handRole: null, punchType: null, targetZone: null,
+      contactZone: 'head',
+    } as Partial<UpdateAnnotationEventInput>;
+    const TO_DEFENSE = {
+      eventClass: 'defense', defenseType: 'block', punchType: null, targetZone: null, contactResult: null,
+      contactZone: null, contactMs: null,
+    } as Partial<UpdateAnnotationEventInput>;
+
+    async function edit(
+      stored: AnnotationEventRow,
+      changes: Partial<UpdateAnnotationEventInput>,
+      linksToIt = { by_counter: false, by_defense: false },
+    ) {
+      mockQueryOne.mockReset();
+      mockQueryOne.mockResolvedValueOnce(contextOf(V05) as never);
+      const client = clientFor(stored, linksToIt);
+      mockWithTransaction.mockImplementation((async (work: (c: typeof client) => unknown) => work(client)) as never);
+      return updateAnnotationEvent({
+        organizationId: 'org-1', annotationSetId: 'set-1', eventId: stored.event_id, ...changes,
+      }).then(() => null, (error: Error) => error);
+    }
+    const askedLinksToIt = () => statements.some(([sql]) => sql.includes('as by_counter'));
+
+    test('a counter to a received punch, or a defense against a non-punch, is refused before the update', async () => {
+      expect((await edit(STORED_PUNCH, { counterAgainstEventId: 'evt-received' }))?.message).toBe(COUNTER_REFUSED);
+      expect(wrote()).toBe(false);
+      expect((await edit(STORED_DEFENSE, { defendsAgainstEventId: 'evt-block' }))?.message).toBe(DEFENDS_REFUSED);
+      expect(wrote()).toBe(false);
+    });
+
+    test('a stored link is checked again on an edit that does not send it', async () => {
+      expect((await edit({ ...STORED_DEFENSE, defends_against_event_id: 'evt-block' }, { certainty: 'probable' }))?.message)
+        .toBe(DEFENDS_REFUSED);
+      expect(wrote()).toBe(false);
+    });
+
+    test('allowed links are written', async () => {
+      expect(await edit(STORED_PUNCH, { counterAgainstEventId: 'evt-block' })).toBeNull();
+      expect(wrote()).toBe(true);
+      expect(await edit(STORED_DEFENSE, { defendsAgainstEventId: 'evt-punch' })).toBeNull();
+      expect(wrote()).toBe(true);
+    });
+
+    test('a punch a counter answers cannot become a received punch, but may become a defense', async () => {
+      const counted = { by_counter: true, by_defense: false };
+      expect((await edit(STORED_PUNCH, TO_RECEIVED, counted))?.message)
+        .toMatch(/^Missing event_class: a counter in this set answers this event, so it cannot become a received punch/);
+      expect(wrote()).toBe(false);
+      expect(await edit(STORED_PUNCH, TO_DEFENSE, counted)).toBeNull();
+      expect(wrote()).toBe(true);
+    });
+
+    test.each([['a defense', TO_DEFENSE], ['a received punch', TO_RECEIVED]])(
+      'a punch a defense defends against cannot become %s',
+      async (_label, changes) => {
+        expect((await edit(STORED_PUNCH, changes, { by_counter: false, by_defense: true }))?.message)
+          .toMatch(/^Missing event_class: a defense in this set defends against this event, so it stays a punch/);
+        expect(wrote()).toBe(false);
+      },
+    );
+
+    test('a class change with no link naming the event is written; the question is asked only when the class changes', async () => {
+      expect(await edit(STORED_PUNCH, TO_RECEIVED)).toBeNull();
+      expect(askedLinksToIt()).toBe(true);
+      expect(wrote()).toBe(true);
+      expect(await edit(STORED_PUNCH, { certainty: 'probable' })).toBeNull();
+      expect(askedLinksToIt()).toBe(false);
+    });
+  });
+});

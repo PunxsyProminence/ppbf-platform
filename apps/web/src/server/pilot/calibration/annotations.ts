@@ -663,8 +663,7 @@ export async function recordAnnotationEvent(
     throw new Error('Missing received_from_event_id: an event cannot point at itself');
   }
 
-  const row = await queryOne<AnnotationEventRow>(
-    `insert into pilot.calibration_annotation_events
+  const insertSql = `insert into pilot.calibration_annotation_events
        (organization_id, event_id, annotation_set_id, calibration_clip_id,
         clip_start_ms, clip_end_ms, event_class, actor_track, opponent_track,
         start_ms, end_ms, contact_ms, peak_ms,
@@ -675,37 +674,48 @@ export async function recordAnnotationEvent(
         counter_against_event_id, defends_against_event_id, received_from_event_id)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
              $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
-     returning ${EVENT_COLUMNS}`,
-    [
-      input.organizationId,
-      requireNonEmpty(input.eventId, 'event_id'),
-      context.annotation_set_id,
-      context.calibration_clip_id,
-      context.clip_start_ms,
-      context.clip_end_ms,
-      eventClass,
-      requireNonEmpty(input.actorTrack, 'actor_track'),
-      input.opponentTrack ?? null,
-      startMs,
-      endMs,
-      contactMs,
-      peakMs,
-      shape.physicalHand,
-      shape.handRole,
-      stance,
-      shape.punchType,
-      shape.targetZone,
-      shape.contactResult,
-      shape.contactZone,
-      shape.defenseType,
-      visibility,
-      certainty,
-      shape.combinationGroup,
-      shape.sequenceOrder,
-      shape.counterAgainstEventId,
-      shape.defendsAgainstEventId,
-      shape.receivedFromEventId,
-    ],
+     returning ${EVENT_COLUMNS}`;
+  const params = [
+    input.organizationId,
+    requireNonEmpty(input.eventId, 'event_id'),
+    context.annotation_set_id,
+    context.calibration_clip_id,
+    context.clip_start_ms,
+    context.clip_end_ms,
+    eventClass,
+    requireNonEmpty(input.actorTrack, 'actor_track'),
+    input.opponentTrack ?? null,
+    startMs,
+    endMs,
+    contactMs,
+    peakMs,
+    shape.physicalHand,
+    shape.handRole,
+    stance,
+    shape.punchType,
+    shape.targetZone,
+    shape.contactResult,
+    shape.contactZone,
+    shape.defenseType,
+    visibility,
+    certainty,
+    shape.combinationGroup,
+    shape.sequenceOrder,
+    shape.counterAgainstEventId,
+    shape.defendsAgainstEventId,
+    shape.receivedFromEventId,
+  ];
+
+  // A counter or defends link is checked against what it names, in the
+  // insert's own transaction (assertLinkTargets). With no such link there is
+  // nothing to read, and the insert runs alone as it always has.
+  const linked = shape.counterAgainstEventId !== null || shape.defendsAgainstEventId !== null;
+  const row = await (linked
+    ? withTransaction(async (client) => {
+      await assertLinkTargets(client, input.organizationId, context.annotation_set_id, shape);
+      return (await client.query<AnnotationEventRow>(insertSql, params)).rows[0] ?? null;
+    })
+    : queryOne<AnnotationEventRow>(insertSql, params)
   ).catch((error: unknown) => translateReceivedPunchRefusal(error));
 
   if (!row) {
@@ -794,6 +804,98 @@ function assertVersionEventRules(ontologyVersion: string, fields: ResolvedEventF
     && isInVocabulary(CONTACT_RESULTS_WITH_CONTACT, fields.shape.contactResult) !== (fields.contactMs !== null)
   ) {
     throw new Error(`Missing contact_ms: in ${ontologyVersion} a punch carries a contact time exactly when its result made contact`);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * WHAT A COUNTER OR A DEFENSE MAY NAME (plan #2350, RP-6)
+ *
+ * A counter answers a punch or a defense, never a received punch: the contact
+ * on the receiver is not a thing thrown. A defense defends against a punch.
+ * The database holds only that the event named is in the same set (the
+ * composite foreign keys); the kind of event was the page's pickers' alone,
+ * so a direct call could write either. Both ends are held here: the event
+ * that carries the link (assertLinkTargets) and the event it names, whose
+ * class an edit in place could change (assertClassKeepsLinksToIt).
+ *
+ * The event named is read FOR SHARE, on the writer's connection. An edit in
+ * place locks its row FOR NO KEY UPDATE before it reads it, and the two
+ * conflict: a change of the named event's class either committed before the
+ * read (and is seen) or waits for this write (and then sees the link). The
+ * received-punch guard reads the punch it links to the same way.
+ * ------------------------------------------------------------------ */
+
+const LINK_TARGET_RULES = [
+  {
+    field: 'counter_against_event_id',
+    target: (shape: ResolvedEventShape) => shape.counterAgainstEventId,
+    allows: (eventClass: string) => eventClass !== RECEIVED_PUNCH_EVENT_CLASS,
+    words: 'a counter answers a punch or a defense, never a received punch',
+  },
+  {
+    field: 'defends_against_event_id',
+    target: (shape: ResolvedEventShape) => shape.defendsAgainstEventId,
+    allows: (eventClass: string) => eventClass === 'punch',
+    words: 'a defense defends against a punch',
+  },
+] as const;
+
+/** The events a counter or defends link names exist in this set and are of a
+ * kind the link may name; refused naming the field. */
+async function assertLinkTargets(
+  client: PoolClient,
+  organizationId: string,
+  annotationSetId: string,
+  shape: ResolvedEventShape,
+): Promise<void> {
+  for (const rule of LINK_TARGET_RULES) {
+    const target = rule.target(shape);
+    if (target === null) continue;
+    const named = (await client.query<{ event_class: string }>(
+      `select event_class from pilot.calibration_annotation_events
+        where organization_id = $1 and annotation_set_id = $2 and event_id = $3
+        for share`,
+      [organizationId, annotationSetId, target],
+    )).rows[0];
+    if (!named) {
+      throw new Error(`Missing ${rule.field}: no such event in this annotation set`);
+    }
+    if (!rule.allows(named.event_class)) {
+      throw new Error(`Missing ${rule.field}: ${rule.words}`);
+    }
+  }
+}
+
+/** An edit in place that changes an event's class keeps every counter or
+ * defends link in its set that names it valid. */
+async function assertClassKeepsLinksToIt(
+  client: PoolClient,
+  organizationId: string,
+  annotationSetId: string,
+  eventId: string,
+  eventClass: EventClass05,
+): Promise<void> {
+  const named = (await client.query<{ by_counter: boolean; by_defense: boolean }>(
+    `select
+       exists (select 1 from pilot.calibration_annotation_events
+                where organization_id = $1 and annotation_set_id = $2
+                  and counter_against_event_id = $3) as by_counter,
+       exists (select 1 from pilot.calibration_annotation_events
+                where organization_id = $1 and annotation_set_id = $2
+                  and defends_against_event_id = $3) as by_defense`,
+    [organizationId, annotationSetId, eventId],
+  )).rows[0];
+  if (named?.by_counter && !LINK_TARGET_RULES[0].allows(eventClass)) {
+    throw new Error(
+      'Missing event_class: a counter in this set answers this event, so it cannot become a received punch. '
+      + 'Clear that counter first.',
+    );
+  }
+  if (named?.by_defense && !LINK_TARGET_RULES[1].allows(eventClass)) {
+    throw new Error(
+      'Missing event_class: a defense in this set defends against this event, so it stays a punch. '
+      + 'Clear what that defense defends against first.',
+    );
   }
 }
 
@@ -985,7 +1087,8 @@ export async function updateAnnotationEvent(
 
     // A relationship never points at the event itself. That it stays inside
     // this set is the composite foreign keys' to hold; their refusal is
-    // translated below.
+    // translated below. (For a counter or defends link it is also read first,
+    // with the kind of event named, by assertLinkTargets.)
     for (const [field, target] of [
       ['counter_against_event_id', fields.shape.counterAgainstEventId],
       ['defends_against_event_id', fields.shape.defendsAgainstEventId],
@@ -994,6 +1097,11 @@ export async function updateAnnotationEvent(
       if (target !== null && requireNonEmpty(target, field) === eventId) {
         throw new Error(`Missing ${field}: an event cannot point at itself`);
       }
+    }
+    // What a counter or defends link names, at both ends (RP-6).
+    await assertLinkTargets(client, input.organizationId, annotationSetId, fields.shape);
+    if (fields.eventClass !== current.event_class) {
+      await assertClassKeepsLinksToIt(client, input.organizationId, annotationSetId, eventId, fields.eventClass);
     }
 
     moved.push(...([
