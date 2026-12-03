@@ -15,10 +15,10 @@ All counts are OBSERVED unless labelled: read from `apps/web/scripts/pilot-apply
 | Strongest lock the runner's SQL takes | Runners |
 |---|---|
 | 1. ALTER TABLE on an existing table | 92 |
-| 2. CREATE INDEX (non-concurrent) on an existing table, nothing stronger | 7 |
+| 2. CREATE INDEX (non-concurrent) on an existing table, nothing stronger | 8 |
 | 3. data write on an existing table, nothing stronger | 5 |
 | 4. new tables with FK to existing tables, or function/view/trigger DDL, nothing stronger | 82 |
-| 5. new tables only, no reference to an existing table | 2 |
+| 5. new tables only, no reference to an existing table | 1 |
 | Total | 188 |
 
 Tiers 1 and 2 are the ones where a lock wait can block other work (ACCESS EXCLUSIVE / SHARE queue behind any open transaction on the table, and every later query on the table then queues behind the migration). Tier 3 only waits behind a conflicting DDL lock. Tier 4's FK case waits behind writers to the referenced table. Tier 5 takes no lock anything else holds.
@@ -29,13 +29,13 @@ Add a one-line `lock_timeout` to the runners, in one of three cuts. Costs are fi
 
 | Option | Files | Lines added | Covers |
 |---|---|---|---|
-| A. Tiers 1-2 only (alter or index an existing table) | 99 | about 99 | every runner that takes ACCESS EXCLUSIVE or SHARE on an existing table |
-| B. A plus tiers 3-4 | 186 | about 186 | adds data writes, FK-to-existing-table creates, trigger/view DDL |
-| C. All 188 | 188 | about 188 | adds the 2 new-table-only runners (nothing to wait on) |
+| A. Tiers 1-2 only (alter or index an existing table) | 100 | about 100 | every runner that takes ACCESS EXCLUSIVE or SHARE on an existing table |
+| B. A plus tiers 3-4 | 187 | about 187 | adds data writes, FK-to-existing-table creates, trigger/view DDL |
+| C. All 188 | 188 | about 188 | adds the 1 new-table-only runner (nothing to wait on) |
 
 Each added line is the same one #2345 and #2361 used, right after `BEGIN` (`await client.query("set local lock_timeout = '10s'");`, `pilot-apply-pathway-catalog-migration.mjs:133`). For the 11 self-transacting runners the line is session-level (`set lock_timeout = '10s'`) before `client.query(sql)`; they are listed in the table below ("self-txn"). The runner for shadow-runtime applies seven SQL files in one runner (listed in its row), so it needs one line, not seven.
 
-**Recommended: C, all 188 runners, one mechanical code PR (188 files, about 188 added lines, under the 400-line size rule).** Reason (INFERRED from the documented lock modes): tiers 1-2 take ACCESS EXCLUSIVE or SHARE and are the worst case, but tier 4 is not harmless (a new table with a foreign key takes SHARE ROW EXCLUSIVE on the referenced table, which conflicts with ordinary writers, and 82 runners are in that tier), and tier 3 can wait behind DDL. Because `all` re-runs every runner, the difference between A (99 files) and C (188 files) is 89 identical one-line edits, and C leaves a rule a test can enforce ("every runner sets lock_timeout"), where A leaves 89 exceptions to explain. If App Overwatch wants a smaller first step, A is the cut by risk. A shared helper would not be cheaper: every runner would still need its import and call changed, so it touches the same 188 files plus a new file, and it would rewrite applied production runners (the `pilot-apply-shadow-runtime-migration.mjs` header explicitly warns against refactoring an applied runner as a side effect). A database-level setting on the migration role would cover all runners with no file changes, but it is a database change and is UNVERIFIED (not checked whether the runners use a dedicated role); that is a question for Jason, not this lane.
+**Recommended: C, all 188 runners, one mechanical code PR (188 files, about 188 added lines, under the 400-line size rule).** Reason (INFERRED from the documented lock modes): tiers 1-2 take ACCESS EXCLUSIVE or SHARE and are the worst case, but tier 4 is not harmless (a new table with a foreign key takes SHARE ROW EXCLUSIVE on the referenced table, which conflicts with ordinary writers, and 82 runners are in that tier), and tier 3 can wait behind DDL. Because `all` re-runs every runner, the difference between A (100 files) and C (188 files) is 88 identical one-line edits, and C leaves a rule a test can enforce ("every runner sets lock_timeout"), where A leaves 88 exceptions to explain. If App Overwatch wants a smaller first step, A is the cut by risk (100 files). A shared helper would not be cheaper: every runner would still need its import and call changed, so it touches the same 188 files plus a new file, and it would rewrite applied production runners (the `pilot-apply-shadow-runtime-migration.mjs` header explicitly warns against refactoring an applied runner as a side effect). A database-level setting on the migration role would cover all runners with no file changes, but it is a database change and is UNVERIFIED (not checked whether the runners use a dedicated role); that is a question for Jason, not this lane.
 
 Open question left for App Overwatch, not guessed: the lock_timeout value. #2345 and #2361 use 10s; this document assumes the same.
 
@@ -140,7 +140,7 @@ Columns: runner (all under `apps/web/scripts/`), SQL file (under `infra/azure/`,
 | `waiver-status-check` | `waiver_status_check_migration.sql` | ALTER TABLE on existing pilot.waivers (ACCESS EXCLUSIVE for most forms; ADD FOREIGN KEY is SHARE ROW EXCLUSIVE) |  |
 | `workout-template-details` | `workout_template_details_migration.sql` | ALTER TABLE/DROP on existing pilot.workout_templates, pilot.workout_template_items (ACCESS EXCLUSIVE for most forms; ADD FOREIGN KEY is SHARE ROW EXCLUSIVE) |  |
 
-### Tier 2: CREATE INDEX (non-concurrent) on an existing table, nothing stronger (7)
+### Tier 2: CREATE INDEX (non-concurrent) on an existing table, nothing stronger (8)
 
 | Runner | SQL | Strongest lock | Notes |
 |---|---|---|---|
@@ -151,6 +151,7 @@ Columns: runner (all under `apps/web/scripts/`), SQL file (under `infra/azure/`,
 | `scheduler-race` | `scheduler_registration_race_migration.sql` | CREATE INDEX (non-concurrent) on existing pilot.scheduler_registrations (SHARE) |  |
 | `session-objective-link` | `session_objective_link_migration.sql` | CREATE INDEX (non-concurrent) on existing pilot.athlete_development_block_objectives (SHARE) |  |
 | `video-clip-tags` | `video_clip_tags_migration.sql` | CREATE INDEX (non-concurrent) on existing pilot.video_sessions (SHARE) |  |
+| `rate-limit` | `rate_limit_migration.sql` | CREATE INDEX (non-concurrent) on pilot.auth_rate_limit_buckets (SHARE); the SQL header says the table already exists in every deployed environment | |
 
 ### Tier 3: data write on an existing table, nothing stronger (5)
 
@@ -249,16 +250,15 @@ Columns: runner (all under `apps/web/scripts/`), SQL file (under `infra/azure/`,
 | `workout-templates-v2` | `workout_templates_v2_migration.sql` | CREATE TABLE with a foreign key to an existing table (SHARE ROW EXCLUSIVE on the referenced table) |  |
 | `wrestling-league` | `wrestling_league_migration.sql` | CREATE TABLE with a foreign key to an existing table (SHARE ROW EXCLUSIVE on the referenced table) |  |
 
-### Tier 5: new tables only, no reference to an existing table (2)
+### Tier 5: new tables only, no reference to an existing table (1)
 
 | Runner | SQL | Strongest lock | Notes |
 |---|---|---|---|
 | `method-naming` | `method_naming_migration.sql` | CREATE TABLE pilot.methods + INSERT into it (new table only) |  |
-| `rate-limit` | `rate_limit_migration.sql` | CREATE TABLE + CREATE INDEX on it (new table only) |  |
 
 ## How this was measured
 
 1. `git grep -L lock_timeout` over `apps/web/scripts/pilot-apply-*-migration.mjs` for the list; `git grep -l` for the 34 that have it.
 2. For each runner, the SQL file name(s) read from the runner's `infra/azure/...sql` path string; comments stripped from the SQL.
-3. Regex classification of the SQL: `ALTER TABLE` / `DROP` on a table the same file did not `CREATE`; `CREATE INDEX` without `CONCURRENTLY` on such a table; `UPDATE`/`DELETE` on such a table; `CREATE TABLE` with `REFERENCES` to a table the file did not create; function/view/trigger DDL. Five rows were corrected by reading the SQL (aliased `UPDATE`, seed `INSERT`s). Limits: a regex does not see statements built inside a function body or a `DO` block, and an `ALTER TABLE` on a table created by an earlier migration is counted as "existing" even on a fresh database, where it would not contend. No `CREATE INDEX CONCURRENTLY` was found in any of the 188.
+3. Regex classification of the SQL: `ALTER TABLE` / `DROP` on a table the same file did not `CREATE`; `CREATE INDEX` without `CONCURRENTLY` on such a table; `UPDATE`/`DELETE` on such a table; `CREATE TABLE` with `REFERENCES` to a table the file did not create; function/view/trigger DDL. Five rows were corrected by reading the SQL (aliased `UPDATE`, seed `INSERT`s), and `rate-limit` was moved to tier 2 after review because its SQL header says the table already exists in deployed environments. Limits: a regex does not see statements built inside a function body or a `DO` block, and an `ALTER TABLE` on a table created by an earlier migration is counted as "existing" even on a fresh database, where it would not contend. No `CREATE INDEX CONCURRENTLY` was found in any of the 188.
 4. No database was contacted.
