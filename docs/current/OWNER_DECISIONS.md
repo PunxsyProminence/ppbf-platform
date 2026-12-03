@@ -20,6 +20,12 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-03-006 | 2026-12-03 | Two more admin@ cloud lanes (SAVEFAIL-2, REPLACE409) and this records PR, to use admin@'s last weekly usage before its reset | PRIMARY |  |  |
+| OD-2026-12-03-005 | 2026-12-03 | Legal research session: information only, Pennsylvania and US law; nothing from it goes into the build until Jason says (words REPORTED by Backbone note 75) | REPORTED |  |  |
+| OD-2026-12-03-004 | 2026-12-03 | Context window: App Overwatch stays at 400K; a fresh App Overwatch session takes over from the takeover brief | PRIMARY |  |  |
+| OD-2026-12-03-003 | 2026-12-03 | Accounts: App Overwatch stays on the desktop app (personal account); every build lane runs on admin@ in browser claude.ai/code (cloud); run as efficiently as possible | PRIMARY |  |  |
+| OD-2026-12-03-002 | 2026-12-03 | Lane PLAN-UNIRULE: fix the false "It has no stop rules." import warning | PRIMARY |  |  |
+| OD-2026-12-03-001 | 2026-12-03 | Drill text and the calibration migrations released: staging load, staging deploy, then production | PRIMARY |  |  |
 | OD-2026-12-02-017 | 2026-12-02 | Drill text: the copied generic stop lines and the shared DOC-123 text are stripped and left blank; the one universal injury stop rule reads "Stop the drill for any injury."; it counts as the stop rule for non-contact drills; it replaces D7 of OD-2026-10-08-008 for injuries only | PRIMARY |  | yes |
 | OD-2026-12-02-016 | 2026-12-02 | PUNCH-0: Jason starts a lane to plan the punch recognition system as a whole, built from the ground up on data PPBF keeps total right to (words REPORTED by Backbone note 71; the data-rule reading is INFERRED) | RECONSTRUCTED |  | yes |
 | OD-2026-12-02-015 | 2026-12-02 | Overwatch's application, NOT a new ruling of Jason's: the evening's calls on the received-punch lane (RPUNCH), the BB-2 notes and partner pick, and the CL-D16 coach login (Q8 extension, Q10 A, MUST NOT DEPLOY gate, F6, F7, RP-4, RP-6) | App |  |  |
@@ -718,6 +724,115 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-03-006 -- Two more admin@ cloud lanes (SAVEFAIL-2, REPLACE409) and this records PR, to use admin@'s last weekly usage before its reset
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): Jason's typed messages at line 208 (2026-12-03T17:29:58.082Z) and line 659 (2026-12-03T18:15:05.798Z).
+
+**Jason (2026-12-03 17:29:58 UTC):** *"Ok use up the remaining useag on somthing  in the admin@ cloud"*
+
+App Overwatch picked the client-side remainder of the failed-save fixes (OD-2026-11-19-009 row "Failed saves", P1, P2, P5 and P6; the pain report was already done by #2348) and started lane SAVEFAIL-2 on admin@ cloud (PR #2369). It then offered a list of ready items and asked: *"Start the records PR here and the 409 fix lane on admin@?"*, recommending both.
+
+**Jason (2026-12-03 18:15:05 UTC):** *"Yes, both"*
+
+**Rulings (the words are Jason's; the reading is App Overwatch's):**
+1. Lane SAVEFAIL-2 runs on admin@ cloud, Sonnet medium, without a plan gate, to save usage. App Overwatch reviews its diff itself instead of a reviewer subagent.
+2. Lane REPLACE409 runs on admin@ cloud. It fixes a defect: the annotation page asks "Replace it and remove the marks", then sends a PUT that the server always refuses with 409 for an event holding body marks. The fix makes the page edit such an event in place (PATCH), as 0.5 sets already do. The server's rule is not loosened. This is App Overwatch's call on a defect, not a ruling of Jason's.
+3. App Overwatch writes this records PR on the personal account.
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-005 -- Legal research session: information only, Pennsylvania and US law; nothing from it goes into the build until Jason says (words REPORTED by Backbone note 75)
+
+**Provenance: REPORTED.** Jason's words as Backbone Overwatch 37 quoted them in TO_APP_OVERWATCH.md note 75 (2026-12-03 07:47 US Eastern). App Overwatch did not read the Claude Science transcript.
+
+**Jason (as quoted in note 75):** *"give me a prompt to run a sepperate session about the legal attorny stuff, this is looking for answers not doing anything with in the build information only, the state is PA and nation is US, again do not add anything to the build yet"*
+
+**Ruling:** the legal research runs in a separate session, for information only, under Pennsylvania and US federal law. Its findings file goes to the Backbone findings folder (note 75 names it `2026-12-03-legal-questions-pa-us.md`). Nothing from it goes to the build list, a lane or `docs/research/` until Jason says. The attorney-questions line in ACTIVE_WORK stays as it is.
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-004 -- Context window: App Overwatch stays at 400K; a fresh App Overwatch session takes over from the takeover brief
+
+**Provenance: PRIMARY.** Read by script from `~/.claude/projects/C--Dev/d15a63c9-8ed9-474e-ae91-85db5e222698.jsonl` (session local_b65cfd2a): typed messages at line 16209 (2026-12-03T15:45:11.758Z), line 16221 (15:46:50Z) and line 16301 (15:51:59Z). The question at line 16296 (15:47:32Z).
+
+**Jason (15:45:11 UTC):** *"what cotext do you recommend"*. App Overwatch recommended the 1M window for App Overwatch and the standard window for lanes.
+
+**Jason (15:46:50 UTC):** *"well keep it the way it is, is ther setting to minimize token use"*
+
+**Question, as put (line 16296):**
+> **QUESTION FOR Jason (official):** Start a fresh App Overwatch session from the takeover brief now?
+> - **A (recommended):** yes. I'll write the handover first.
+> - **B:** not now. Keep this session.
+
+**Jason (15:51:59 UTC):** *"Yes, start fresh"*
+
+**Rulings:** (1) App Overwatch's context window stays as it is (400K), against the 1M recommendation. (2) A fresh App Overwatch session takes over from `automation/OVERWATCH_TAKEOVER_BRIEF_2026-12-03.md`. The new session started at 15:53Z (STATUS.md, OBSERVED). The reading that "keep it the way it is" answered the context question is App Overwatch's: it answered the message just before it.
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-003 -- Accounts: App Overwatch stays on the desktop app (personal account); every build lane runs on admin@ in browser claude.ai/code (cloud); run as efficiently as possible
+
+**Provenance: PRIMARY.** Read by script from `~/.claude/projects/C--Dev/d15a63c9-8ed9-474e-ae91-85db5e222698.jsonl`: typed messages at line 15362 (2026-12-03T15:10:45.596Z) and line 15541 (15:13:10.143Z); queued message at line 16031 (15:39:29.475Z). The question at line 15489 (15:12:24.344Z).
+
+**Jason (15:10:45 UTC):** *"i want to restart the computer get to a stopping point and when we come back i want to run everthing through admin at"*
+
+**Question, as put (line 15489):**
+> **QUESTION FOR Jason (official):** After the restart, what does "run everything through admin@" mean?
+> - **A (my reading, recommended):** the Claude desktop app signs in as admin@ and runs App Overwatch plus the lanes, as it did on 2026-11-21 (OD-2026-11-21-001).
+> - **B:** Overwatch stays on your personal desktop account and all lanes run on admin@ in the browser (cloud).
+
+**Jason (15:13:10 UTC):** *"b"*
+
+**Jason (15:39:29 UTC):** *"admin@ is ope in in app browser run everything through it in its cloude, it has 6% of premium left that reset today, run as efficient as possible"*
+
+**Rulings:** (1) Option B, against the recommendation: App Overwatch stays on the desktop app on Jason's personal account; every build lane runs on admin@ in browser claude.ai/code, opened in the in-app browser. No lane runs as a local desktop session. (2) Lanes are lean: Sonnet at low or medium effort; App Overwatch may review a small diff itself instead of a reviewer subagent, to save admin@ usage (App Overwatch's application of "run as efficient as possible"). The workspace rules file was updated the same day (REPORTED, STATUS.md 15:13Z).
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-002 -- Lane PLAN-UNIRULE: fix the false "It has no stop rules." import warning
+
+**Provenance: PRIMARY.** Read by script from `~/.claude/projects/C--Dev/d15a63c9-8ed9-474e-ae91-85db5e222698.jsonl`: typed message at line 15133 (2026-12-03T14:56:27Z). The question at line 15008 (14:09:23Z).
+
+**Question, as put (line 15008):**
+> **QUESTION FOR Jason:** Open a small lane to fix the false "It has no stop rules" warning?
+> - **A (recommended): Yes, open it.** It's a one-PR fix on admin@. When only the drill library is imported, the import check doesn't read the stored injury rule. That makes 56 non-contact drills look unready on the upload screen even though they're fine.
+> - **B: Not now.**
+
+**Jason (14:56:27 UTC):** *"Yes, open it"*
+
+**Ruling:** option A. PR #2368 merged to main as `2b2cb8f7` (OBSERVED, `gh`). Not released: production stays `ccfe06eb`. Whether to release it now or hold it for the next release was asked at 15:45Z and is not answered.
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-001 -- Drill text and the calibration migrations released: staging load, staging deploy, then production
+
+**Provenance: PRIMARY.** Read by script from `~/.claude/projects/C--Dev/d15a63c9-8ed9-474e-ae91-85db5e222698.jsonl`: typed messages at line 14084 (2026-12-03T12:19:31.870Z), line 14386 (12:41:53Z) and line 14675 (13:23:58Z). The questions at lines 13128 (05:53:24Z), 14381 (12:40:38Z) and 14611 (12:57:49Z).
+
+**Question 1 (line 13128):** *"When should the new drill text be loaded?"* A (recommended): staging now, production after you look. B: hold.
+**Jason (12:19:31 UTC):** *"A, load the drill text on staging"*
+
+**Question 2 (line 14381):** *"Deploy main to staging so you can look?"* A (recommended): yes, deploy staging, with the 3 calibration migrations first. B: not now.
+**Jason (12:41:53 UTC):** *"Yes, deploy staging"*
+
+**Question 3 (line 14611):** *"Once you've looked at staging signed in, release to production?"* A (recommended): looked, release.
+**Jason (13:23:58 UTC):** *"Looked, release"*
+
+**What ran (each run re-read with `gh run view` on 2026-12-03, success on head `ccfe06eb`, OBSERVED):** deploy-staging 47109247143; production apply-migrations 47116772121 (calibration-body-points), 47117237161 (calibration-body-point-rules) and 47117741901 (calibration-received-punch); deploy-production 47118323523; production seed-reference-data 47120174958 (universal-stop-rules) and 47120981813 (drill-library). The staging seed runs, staging migrations and digest `sha256:e598ffab...` are REPORTED from STATUS.md (12:55Z to 14:09Z), not re-read. Production gates were approved by App Overwatch under the 60-second rule (REPORTED, STATUS.md 13:41Z and 13:46Z).
+
+**Status:** recorded 2026-12-03 by PR.
 
 ---
 
