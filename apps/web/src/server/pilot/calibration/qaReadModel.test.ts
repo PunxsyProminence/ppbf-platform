@@ -450,6 +450,7 @@ describe('stratification', () => {
 
   describe('a received punch (boxing-ontology-0.5)', () => {
     const V05 = 'boxing-ontology-0.5';
+    // No event stance on any 0.5 row: the body-point rules refuse it.
     const HIT: Partial<AnnotationEventRow> = {
       event_class: 'received_punch',
       actor_track: 'blue',
@@ -457,6 +458,7 @@ describe('stratification', () => {
       contact_ms: 1_200,
       physical_hand: null,
       hand_role: null,
+      stance: null,
       punch_type: null,
       target_zone: null,
       contact_result: 'clean_target_contact',
@@ -473,13 +475,13 @@ describe('stratification', () => {
       const setA = { ...makeSet(clipId, 'a'), ontology_version: V05 };
       const setB = { ...makeSet(clipId, 'b'), ontology_version: V05 };
       const eventsA = [
-        makeEvent(clipId, 'a', { contact_ms: 1_200 }),
+        makeEvent(clipId, 'a', { contact_ms: 1_200, stance: null }),
         makeEvent(clipId, 'a', {
           ...HIT, event_id: `${clipId}-hit-a`, received_from_event_id: `${clipId}-evt-a`, ...hitA,
         }),
       ];
       const eventsB = [
-        makeEvent(clipId, 'b', { contact_ms: 1_200 }),
+        makeEvent(clipId, 'b', { contact_ms: 1_200, stance: null }),
         makeEvent(clipId, 'b', {
           ...HIT, event_id: `${clipId}-hit-b`, received_from_event_id: `${clipId}-evt-b`, ...hitB,
         }),
@@ -516,7 +518,9 @@ describe('stratification', () => {
       expect(report.strata.byEventClass.punch).toBeUndefined();
       expect(report.disagreementCounts.CONTACT_ZONE).toBe(CALIBRATION_MINIMUM_COMPARISONS);
       // Every pair matched -- jab with jab, hit with hit -- so the rate is over
-      // two matched pairs per clip.
+      // two matched pairs per clip. As for defences, the denominator is every
+      // matched pair, of any class (a per-class denominator is a follow-up for
+      // App Overwatch, not this step).
       expect(report.disagreementRates.CONTACT_ZONE).toEqual({
         count: CALIBRATION_MINIMUM_COMPARISONS,
         denominator: CALIBRATION_MINIMUM_COMPARISONS * 2,
@@ -544,10 +548,10 @@ describe('stratification', () => {
           stagedExchange(`clip-unseen-${index}`, { contact_zone: 'unknown' }, { contact_zone: 'unknown' })),
       );
 
-      // Per clip: the jab records five unknown-bearing values in each reading
-      // (hand, role, stance, target, zone) and the hit two (stance, zone).
+      // Per clip: the jab records four unknown-bearing values in each reading
+      // (hand, role, target, zone) and the hit one (zone).
       expect(report.unknownRate.count).toBe(CALIBRATION_MINIMUM_COMPARISONS * 2);
-      expect(report.unknownRate.denominator).toBe(CALIBRATION_MINIMUM_COMPARISONS * 2 * (5 + 2));
+      expect(report.unknownRate.denominator).toBe(CALIBRATION_MINIMUM_COMPARISONS * 2 * (4 + 1));
       expect(report.disagreementCounts.EVENT_MISSED).toBe(0);
     });
   });

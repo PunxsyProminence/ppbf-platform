@@ -392,7 +392,8 @@ describe('a received punch (boxing-ontology-0.5)', () => {
   });
 
   /** The hit blue took from red's jab: the receiver is the actor, and no punch
-   * field is filled (the shape CHECK refuses them). */
+   * field is filled (the shape CHECK refuses them). No event stance: a 0.5 row
+   * holds none (the body-point rules refuse it). */
   const HIT: Partial<AnnotationEventRow> = {
     event_class: 'received_punch',
     actor_track: 'blue',
@@ -400,13 +401,14 @@ describe('a received punch (boxing-ontology-0.5)', () => {
     contact_ms: 1_200,
     physical_hand: null,
     hand_role: null,
+    stance: null,
     punch_type: null,
     target_zone: null,
     contact_result: 'clean_target_contact',
     contact_zone: 'head',
   };
-  const jabA = makeEvent({ event_id: 'a-jab', contact_ms: 1_200 });
-  const jabB = inB({ event_id: 'b-jab', contact_ms: 1_200 });
+  const jabA = makeEvent({ event_id: 'a-jab', contact_ms: 1_200, stance: null });
+  const jabB = inB({ event_id: 'b-jab', contact_ms: 1_200, stance: null });
   const hitA = (overrides: Partial<AnnotationEventRow> = {}) =>
     makeEvent({ ...HIT, event_id: 'a-hit', ...overrides });
   const hitB = (overrides: Partial<AnnotationEventRow> = {}) =>
@@ -488,8 +490,8 @@ describe('a received punch (boxing-ontology-0.5)', () => {
   });
 
   test('links to punches that did not match each other disagree, even though both annotators linked one', () => {
-    const crossA = makeEvent({ event_id: 'a-cross', start_ms: 1_600, end_ms: 1_900, contact_ms: 1_800 });
-    const crossB = inB({ event_id: 'b-cross', start_ms: 1_600, end_ms: 1_900, contact_ms: 1_800 });
+    const crossA = makeEvent({ event_id: 'a-cross', start_ms: 1_600, end_ms: 1_900, contact_ms: 1_800, stance: null });
+    const crossB = inB({ event_id: 'b-cross', start_ms: 1_600, end_ms: 1_900, contact_ms: 1_800, stance: null });
 
     const result = compareAnnotationSets(
       SET_A_05,
@@ -507,9 +509,9 @@ describe('a received punch (boxing-ontology-0.5)', () => {
     // A marked one long jab where B marked two short punches inside it: no
     // honest pairing of the punches, so neither hit's link can be shown to
     // name the same moment -- the counter rule, applied unchanged.
-    const longJabA = makeEvent({ event_id: 'a-jab', start_ms: 1_000, end_ms: 1_900, contact_ms: 1_200 });
-    const shortB1 = inB({ event_id: 'b-jab', start_ms: 1_000, end_ms: 1_300, contact_ms: 1_200 });
-    const shortB2 = inB({ event_id: 'b-jab2', start_ms: 1_500, end_ms: 1_800, contact_ms: 1_700 });
+    const longJabA = makeEvent({ event_id: 'a-jab', start_ms: 1_000, end_ms: 1_900, contact_ms: 1_200, stance: null });
+    const shortB1 = inB({ event_id: 'b-jab', start_ms: 1_000, end_ms: 1_300, contact_ms: 1_200, stance: null });
+    const shortB2 = inB({ event_id: 'b-jab2', start_ms: 1_500, end_ms: 1_800, contact_ms: 1_700, stance: null });
 
     const result = compareAnnotationSets(
       SET_A_05,
