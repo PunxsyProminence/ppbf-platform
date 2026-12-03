@@ -101,6 +101,22 @@ function groupBy(file: ParsedFile, column: string): Map<string, Record<string, s
 }
 
 const drillRows = committedFile('drill-library', 'seed_drill_library.csv');
+// The gym's stored-once rules, when a file is committed: what getDrillWithDetail reads for a drill is the
+// rules that apply to its contact level (blank = every drill). No file, no rule (a fresh load before the first).
+const universalRules: Record<string, string>[] = fs.existsSync(path.join(SEED_DATA, 'drill-library/seed_universal_stop_rules.csv'))
+  ? (() => {
+      const spec = datasetSpec('universal-stop-rules').files[0];
+      const relative = committedPath(spec);
+      const { file: parsed, findings } = parseFile(relative, spec, fs.readFileSync(path.join(SEED_DATA, relative), 'utf8'));
+      if (findings.length > 0) throw new Error(`${relative} did not parse: ${findings[0].message}`);
+      return parsed.rows.map((row) => ({ ...row.values }));
+    })()
+  : [];
+const universalFor = (contactLevel: string) =>
+  universalRules.filter((rule) => {
+    const levels = (rule.applies_to_contact_levels ?? '').split('|').filter(Boolean);
+    return levels.length === 0 || levels.includes(contactLevel);
+  });
 const scaleByDrill = groupBy(committedFile('drill-library', 'seed_drill_scale_levels.csv'), 'drill_id');
 const stopByDrill = groupBy(committedFile('drill-library', 'seed_drill_stop_rules.csv'), 'drill_id');
 const cuesByDrill = groupBy(committedFile('drill-library', 'seed_drill_cues.csv'), 'drill_id');
@@ -135,7 +151,7 @@ const library = new Map<string, LibraryDrill>(
         is_starting_point: parseBoolean(level.is_starting_point) === true,
       })),
       stop_rules: stopByDrill.get(values.drill_id) ?? [],
-      universal_stop_rules: [],
+      universal_stop_rules: universalFor(values.contact_level),
       cues: cuesByDrill.get(values.drill_id) ?? [],
       secondary_skills: [],
     },
