@@ -83,7 +83,7 @@ const PLAIN: Record<string, string> = {
   CONTACT_ZONE: 'where it landed',
   DEFENSE_TYPE: 'which defense it was',
   COMBINATION: 'which actions belonged together',
-  COUNTER: 'what it answered, as a counter or a defense',
+  COUNTER: 'what it answered, as a counter or a defense, or which punch landed a hit',
   VISIBILITY: 'how clearly it could be seen',
   CERTAINTY: 'how sure the coach was',
   OTHER: 'something else',

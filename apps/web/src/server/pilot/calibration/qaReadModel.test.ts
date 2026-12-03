@@ -448,6 +448,114 @@ describe('stratification', () => {
     expect(report.strata.byVisibility.partially_occluded.VISIBILITY).toBeGreaterThan(0);
   });
 
+  describe('a received punch (boxing-ontology-0.5)', () => {
+    const V05 = 'boxing-ontology-0.5';
+    // No event stance on any 0.5 row: the body-point rules refuse it.
+    const HIT: Partial<AnnotationEventRow> = {
+      event_class: 'received_punch',
+      actor_track: 'blue',
+      opponent_track: 'red',
+      contact_ms: 1_200,
+      physical_hand: null,
+      hand_role: null,
+      stance: null,
+      punch_type: null,
+      target_zone: null,
+      contact_result: 'clean_target_contact',
+      contact_zone: 'head',
+    };
+
+    /** One clip: red's jab and the hit blue took from it, in both readings.
+     * The two readings agree on the jab and differ on the hit as staged. */
+    function stagedExchange(
+      clipId: string,
+      hitA: Partial<AnnotationEventRow> = {},
+      hitB: Partial<AnnotationEventRow> = {},
+    ) {
+      const setA = { ...makeSet(clipId, 'a'), ontology_version: V05 };
+      const setB = { ...makeSet(clipId, 'b'), ontology_version: V05 };
+      const eventsA = [
+        makeEvent(clipId, 'a', { contact_ms: 1_200, stance: null }),
+        makeEvent(clipId, 'a', {
+          ...HIT, event_id: `${clipId}-hit-a`, received_from_event_id: `${clipId}-evt-a`, ...hitA,
+        }),
+      ];
+      const eventsB = [
+        makeEvent(clipId, 'b', { contact_ms: 1_200, stance: null }),
+        makeEvent(clipId, 'b', {
+          ...HIT, event_id: `${clipId}-hit-b`, received_from_event_id: `${clipId}-evt-b`, ...hitB,
+        }),
+      ];
+      return {
+        clip: { calibration_clip_id: clipId, primary_sampling_reason: 'isolated_punch' },
+        sets: [setA, setB],
+        events: [...eventsA, ...eventsB],
+        comparison: compareAnnotationSets(setA, eventsA, setB, eventsB),
+      };
+    }
+
+    function exchangeStudy(staged: ReturnType<typeof stagedExchange>[]) {
+      return buildCalibrationQaReport({
+        organizationId: ORG,
+        calibrationProjectId: PROJECT,
+        ontologyVersion: V05,
+        clips: staged.map((entry) => entry.clip),
+        sets: staged.flatMap((entry) => entry.sets),
+        events: staged.flatMap((entry) => entry.events),
+        comparisons: staged.map((entry) => entry.comparison),
+        adjudications: [],
+      });
+    }
+
+    test('is its own stratum: a difference about the hit is never counted under punch', () => {
+      const report = exchangeStudy(
+        Array.from({ length: CALIBRATION_MINIMUM_COMPARISONS }, (_unused, index) =>
+          stagedExchange(`clip-hit-${index}`, {}, { contact_zone: 'glove' })),
+      );
+
+      expect(report.strata.byEventClass.received_punch.CONTACT_ZONE).toBe(CALIBRATION_MINIMUM_COMPARISONS);
+      // The jab both readings agreed on raises nothing, so punch has no stratum.
+      expect(report.strata.byEventClass.punch).toBeUndefined();
+      expect(report.disagreementCounts.CONTACT_ZONE).toBe(CALIBRATION_MINIMUM_COMPARISONS);
+      // Every pair matched -- jab with jab, hit with hit -- so the rate is over
+      // two matched pairs per clip. As for defences, the denominator is every
+      // matched pair, of any class (a per-class denominator is a follow-up for
+      // App Overwatch, not this step).
+      expect(report.disagreementRates.CONTACT_ZONE).toEqual({
+        count: CALIBRATION_MINIMUM_COMPARISONS,
+        denominator: CALIBRATION_MINIMUM_COMPARISONS * 2,
+        denominatorKind: 'matched pairs',
+        rate: 0.5,
+      });
+    });
+
+    test('a link one reading gave and the other did not is counted under COUNTER, in the received stratum', () => {
+      const report = exchangeStudy([
+        ...Array.from({ length: CALIBRATION_MINIMUM_COMPARISONS - 1 }, (_unused, index) =>
+          stagedExchange(`clip-agree-${index}`)),
+        stagedExchange('clip-unlinked', {}, { received_from_event_id: null }),
+      ]);
+
+      expect(report.disagreementCounts.COUNTER).toBe(1);
+      expect(report.strata.byEventClass).toEqual({
+        received_punch: expect.objectContaining({ COUNTER: 1 }),
+      });
+    });
+
+    test('a hit whose place was not seen counts as unknown; it is never a miss', () => {
+      const report = exchangeStudy(
+        Array.from({ length: CALIBRATION_MINIMUM_COMPARISONS }, (_unused, index) =>
+          stagedExchange(`clip-unseen-${index}`, { contact_zone: 'unknown' }, { contact_zone: 'unknown' })),
+      );
+
+      // Per clip: the jab records four unknown-bearing values in each reading
+      // (hand, role, target, zone) and the hit one (zone).
+      expect(report.unknownRate.count).toBe(CALIBRATION_MINIMUM_COMPARISONS * 2);
+      expect(report.unknownRate.denominator).toBe(CALIBRATION_MINIMUM_COMPARISONS * 2 * (4 + 1));
+      expect(report.disagreementCounts.EVENT_MISSED).toBe(0);
+    });
+  });
+
   test('stance matchup is reported as not capturable, not computed from a biased subset', () => {
     // An event records only the ACTOR's stance. The opponent's lives on the
     // opponent's own event, which the other annotator may never have made --
