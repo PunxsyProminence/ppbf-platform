@@ -279,9 +279,9 @@ describe('GET /api/pilot/progression/assignments: the shape of an issued workout
     stepRow(3, { scale_level: 'C', contact_level: 'controlled_sparring', coach_note: 'Two rounds, coach watching.' }),
   ];
   const STEPS = [
-    { ordinal: 1, block: 'warmup', scale_level: 'A', contact_level: 'none', coach_note: 'Easy pace.', assignment_id: 'asg-1' },
-    { ordinal: 2, block: 'technical', scale_level: null, contact_level: 'light_technical', coach_note: null, assignment_id: 'asg-2' },
-    { ordinal: 3, block: 'technical', scale_level: 'C', contact_level: 'controlled_sparring', coach_note: 'Two rounds, coach watching.', assignment_id: 'asg-3' },
+    { ordinal: 1, block: 'warmup', scale_level: 'A', contact_level: 'none', coach_note: 'Easy pace.', assignment_id: 'asg-1', free_text_step: false },
+    { ordinal: 2, block: 'technical', scale_level: null, contact_level: 'light_technical', coach_note: null, assignment_id: 'asg-2', free_text_step: false },
+    { ordinal: 3, block: 'technical', scale_level: 'C', contact_level: 'controlled_sparring', coach_note: 'Two rounds, coach watching.', assignment_id: 'asg-3', free_text_step: false },
   ];
 
   beforeEach(() => {
@@ -335,10 +335,18 @@ describe('GET /api/pilot/progression/assignments: the shape of an issued workout
 
     expect(workout.steps[1]).toMatchObject({ scale_level: null, contact_level: 'light_technical' });
     expect(workout.steps[2]).toMatchObject({ contact_level: 'controlled_sparring' });
-    // Nothing is added beside what the coach wrote: no flag, warning or verdict key.
+    // Nothing is added beside what the coach wrote: no warning or verdict key. The one fact
+    // beside it is free_text_step (a step with no linked drill; OD-2026-12-02-005 item 6).
     expect(Object.keys(workout.steps[2]).sort()).toEqual(
-      ['assignment_id', 'block', 'coach_note', 'contact_level', 'ordinal', 'scale_level'],
+      ['assignment_id', 'block', 'coach_note', 'contact_level', 'free_text_step', 'ordinal', 'scale_level'],
     );
+  });
+
+  test('a step with no linked drill is passed as free_text_step true', async () => {
+    const rows = [stepRow(1, { free_text_step: true }), stepRow(2, {}), stepRow(3, {})];
+    const { body } = await read('athlete', ASSIGNMENTS, rows);
+    const [workout] = body.workouts as Array<{ steps: Array<Record<string, unknown>> }>;
+    expect(workout.steps.map((step) => step.free_text_step)).toEqual([true, false, false]);
   });
 
   test.each(['coach', 'organization_admin', 'admin'] as const)(
