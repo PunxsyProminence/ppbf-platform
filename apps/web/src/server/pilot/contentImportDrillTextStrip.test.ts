@@ -74,6 +74,18 @@ describe('the copied generic drill text is stripped (DRILLTEXT)', () => {
     }
   });
 
+  it('a cited number belongs to the rule whose words precede it, and the row counts are what the strip leaves', () => {
+    expect(stops).toHaveLength(1680 - 595);
+    for (const drill of library) {
+      const own = stopsOf.get(drill.drill_id) ?? [];
+      for (const [, text, number] of drill.correction_path.matchAll(/(?:^|[:.] )([^.\n]*?) \(stop rule (\d+)\)\./g)) {
+        const rule = own.find((candidate) => candidate.condition_text.replace(/\.$/, '') === text);
+        if (rule) expect({ drill: drill.name, text, number }).toEqual({ drill: drill.name, text, number: rule.ordinal });
+      }
+      expect({ drill: drill.name, emptyStopLine: /^\d+\. (Stop first|Still not fixed): ?$/m.test(drill.correction_path) }).toEqual({ drill: drill.name, emptyStopLine: false });
+    }
+  });
+
   it('a drill with no stop rule row is named empty in seed_drill_empty_children.csv, and only those are', () => {
     const empty = library.filter((drill) => (stopsOf.get(drill.drill_id) ?? []).length === 0).map((drill) => drill.drill_id).sort();
     const named = manifest.filter((row) => row.child_file === 'seed_drill_stop_rules.csv').map((row) => row.drill_id).sort();
