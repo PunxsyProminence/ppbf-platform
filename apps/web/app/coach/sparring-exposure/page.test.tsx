@@ -1111,6 +1111,12 @@ describe('P14 notes on the save (BB2-13)', () => {
     expect(screen.getByTestId('app-notes').outerHTML).not.toContain('ath-2');
   });
 
+  test('a note about a member not on the roster says "the partner", never the id', async () => {
+    await save({ postNotes: { notes: [{ ...PAIRING, athlete_id: 'ath-off-roster', display: 'full' }], unchecked: [] } });
+    expect(screen.getByTestId('app-note-usab_pairing').textContent).toContain('About the partner.');
+    expect(screen.getByTestId('app-notes').outerHTML).not.toContain('ath-off-roster');
+  });
+
   test('a 201 whose body cannot be read says the notes could not be checked', async () => {
     await save({ postBodyFails: true });
     expect(screen.getByRole('status').textContent).toBe('Saved.');
