@@ -20,6 +20,7 @@ const DRILLS = 'drill-library/seed_drill_library.csv';
 const SCALES = 'drill-library/seed_drill_scale_levels.csv';
 const STOPS = 'drill-library/seed_drill_stop_rules.csv';
 const CUES = 'drill-library/seed_drill_cues.csv';
+const UNIVERSAL = 'drill-library/seed_universal_stop_rules.csv';
 // The six drills lane HW wrote for the typed steps (Overwatch GO, Q4 A), by the draft's item title.
 const HW_DRILLS: Record<string, string> = {
   'Floor Y and T raises (on the towel)': 'drl_7bcdd061b3f789', 'Forearm plank': 'drl_563b857233c3ee', 'Reverse lunge': 'drl_aeb2cbd5cc593d',
@@ -159,6 +160,8 @@ describe('lane HW: the six PPBF home sessions', () => {
     const scales = rows(SCALES);
     const stops = rows(STOPS);
     const cues = rows(CUES);
+    // The stored-once universal rules (blank contact levels = every level), as getDrillWithDetail narrows them.
+    const universal = rows(UNIVERSAL).map((row) => ({ applies_to_contact_levels: row.applies_to_contact_levels ? row.applies_to_contact_levels.split(',').map((level) => level.trim()) : null }));
     const truthy = (value: string) => value.trim().toLowerCase() === 'true';
     const verdicts = [...new Set(items.map((item) => item.drill_id))].map((id) => {
       const drill = library.find((row) => (row.lineage_id || row.drill_id) === id && row.superseded_at === '') as Row;
@@ -168,6 +171,8 @@ describe('lane HW: the six PPBF home sessions', () => {
         execution: drill.execution, what_good_looks_like: drill.what_good_looks_like,
         scale_levels: scales.filter((row) => row.drill_id === id).map((row) => ({ scale_level: row.scale_level, is_starting_point: truthy(row.is_starting_point) })),
         stop_rules: stops.filter((row) => row.drill_id === id),
+        contact_level: drill.contact_level,
+        universal_stop_rules: universal,
         cues: cues.filter((row) => row.drill_id === id).map((row) => ({ cue_text: row.cue_text })),
         field_provenance: drill.field_provenance,
         floor_tested_by_this_gym: true,
