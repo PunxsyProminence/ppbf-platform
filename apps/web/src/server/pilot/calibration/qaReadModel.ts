@@ -136,6 +136,10 @@ export interface CalibrationQaReport {
   strata: {
     bySamplingReason: Record<string, Record<DisagreementCategory, number>>;
     byVisibility: Record<string, Record<DisagreementCategory, number>>;
+    /** Keyed by the event class as stored. A received punch (0.5) is its own
+     * stratum, never folded into punch: two readings of a hit pair only with
+     * each other (comparison.ts matches only events of one class), so its
+     * differences belong to the receiver's side of the exchange. */
     byEventClass: Record<string, Record<DisagreementCategory, number>>;
     /** NOT DERIVABLE IN v0.1. An event records only the ACTOR's stance; the
      * opponent's stance lives on the opponent's own event, which the other

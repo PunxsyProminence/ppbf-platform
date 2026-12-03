@@ -383,6 +383,159 @@ describe('relationships are compared by what they point at, not by id', () => {
   });
 });
 
+describe('a received punch (boxing-ontology-0.5)', () => {
+  const SET_A_05 = makeSet({ ontology_version: 'boxing-ontology-0.5' });
+  const SET_B_05 = makeSet({
+    annotation_set_id: 'set-b',
+    annotator_account_id: 'acct-b',
+    ontology_version: 'boxing-ontology-0.5',
+  });
+
+  /** The hit blue took from red's jab: the receiver is the actor, and no punch
+   * field is filled (the shape CHECK refuses them). */
+  const HIT: Partial<AnnotationEventRow> = {
+    event_class: 'received_punch',
+    actor_track: 'blue',
+    opponent_track: 'red',
+    contact_ms: 1_200,
+    physical_hand: null,
+    hand_role: null,
+    punch_type: null,
+    target_zone: null,
+    contact_result: 'clean_target_contact',
+    contact_zone: 'head',
+  };
+  const jabA = makeEvent({ event_id: 'a-jab', contact_ms: 1_200 });
+  const jabB = inB({ event_id: 'b-jab', contact_ms: 1_200 });
+  const hitA = (overrides: Partial<AnnotationEventRow> = {}) =>
+    makeEvent({ ...HIT, event_id: 'a-hit', ...overrides });
+  const hitB = (overrides: Partial<AnnotationEventRow> = {}) =>
+    inB({ ...HIT, event_id: 'b-hit', ...overrides });
+
+  function pairingOf(result: AnnotationSetComparison, eventIdA: string) {
+    return result.pairings.find((pairing) => pairing.eventA?.event_id === eventIdA);
+  }
+
+  test('two readings of the same hit match, and the punch that landed it matches its own reading', () => {
+    const result = compareAnnotationSets(
+      SET_A_05,
+      [jabA, hitA({ received_from_event_id: 'a-jab' })],
+      SET_B_05,
+      [jabB, hitB({ received_from_event_id: 'b-jab' })],
+    );
+
+    expect(result.pairings.map((pairing) => [pairing.eventA?.event_id, pairing.eventB?.event_id, pairing.outcome]))
+      .toEqual([
+        ['a-hit', 'b-hit', 'MATCHED'],
+        ['a-jab', 'b-jab', 'MATCHED'],
+      ]);
+    expect(categoriesOf(result)).toEqual([]);
+  });
+
+  test.each([
+    ['a punch', { event_class: 'punch', punch_type: 'lead_straight', physical_hand: 'left', hand_role: 'lead', target_zone: 'head' }],
+    ['a defence', { event_class: 'defense', defense_type: 'slip', contact_result: null, contact_zone: null }],
+  ])('a received punch pairs only with a received punch: never with %s by the same fighter over the same span', (_label, other) => {
+    const result = compareAnnotationSets(SET_A_05, [hitA()], SET_B_05, [hitB(other as Partial<AnnotationEventRow>)]);
+
+    expect(result.pairings.map((pairing) => pairing.outcome).sort()).toEqual(['ONLY_IN_A', 'ONLY_IN_B']);
+    expect(categoriesOf(result)).toEqual(['EVENT_MISSED', 'EVENT_MISSED']);
+  });
+
+  test('a received punch never pairs with the punch it is linked to: another fighter and another class', () => {
+    const result = compareAnnotationSets(SET_A_05, [hitA()], SET_B_05, [jabB]);
+    expect(result.pairings.every((pairing) => pairing.outcome !== 'MATCHED')).toBe(true);
+  });
+
+  test.each([
+    ['contact_result', 'glancing_contact', 'CONTACT_RESULT'],
+    ['contact_result', 'guard_contact', 'CONTACT_RESULT'],
+    ['contact_zone', 'torso', 'CONTACT_ZONE'],
+    ['contact_zone', 'unknown', 'CONTACT_ZONE'],
+    ['certainty', 'probable', 'CERTAINTY'],
+    ['visibility', 'partially_occluded', 'VISIBILITY'],
+  ])('on a matched hit, a difference in %s (%s) is categorised %s', (field, valueB, expected) => {
+    const result = compareAnnotationSets(SET_A_05, [hitA()], SET_B_05, [
+      hitB({ [field]: valueB } as Partial<AnnotationEventRow>),
+    ]);
+    expect(categoriesOf(result)).toEqual([expected]);
+  });
+
+  test('the time the hit landed is compared as a boundary, inside the window and beyond it', () => {
+    const near = compareAnnotationSets(SET_A_05, [hitA()], SET_B_05, [hitB({ contact_ms: 1_260 })]);
+    expect(categoriesOf(near)).toEqual([]);
+    expect(near.pairings[0].boundaryDeltas).toEqual([{ field: 'contact_ms', deltaMs: -60 }]);
+
+    const far = compareAnnotationSets(SET_A_05, [hitA()], SET_B_05, [hitB({ contact_ms: 1_350 })]);
+    expect(far.pairings[0].disagreements).toEqual([
+      { category: 'BOUNDARY', field: 'contact_ms', valueA: '1200', valueB: '1350', deltaMs: -150 },
+    ]);
+  });
+
+  test('one annotator linking the hit to a punch and the other leaving it unlinked is a COUNTER disagreement on received_from_event_id', () => {
+    const result = compareAnnotationSets(
+      SET_A_05,
+      [jabA, hitA({ received_from_event_id: 'a-jab' })],
+      SET_B_05,
+      [jabB, hitB()],
+    );
+
+    expect(pairingOf(result, 'a-hit')?.disagreements).toEqual([
+      { category: 'COUNTER', field: 'received_from_event_id', valueA: 'a-jab', valueB: null },
+    ]);
+    expect(pairingOf(result, 'a-jab')?.disagreements).toEqual([]);
+    expect(countDisagreementsByCategory(result).COUNTER).toBe(1);
+  });
+
+  test('links to punches that did not match each other disagree, even though both annotators linked one', () => {
+    const crossA = makeEvent({ event_id: 'a-cross', start_ms: 1_600, end_ms: 1_900, contact_ms: 1_800 });
+    const crossB = inB({ event_id: 'b-cross', start_ms: 1_600, end_ms: 1_900, contact_ms: 1_800 });
+
+    const result = compareAnnotationSets(
+      SET_A_05,
+      [jabA, crossA, hitA({ received_from_event_id: 'a-jab' })],
+      SET_B_05,
+      [jabB, crossB, hitB({ received_from_event_id: 'b-cross' })],
+    );
+
+    expect(pairingOf(result, 'a-hit')?.disagreements).toEqual([
+      { category: 'COUNTER', field: 'received_from_event_id', valueA: 'a-jab', valueB: 'b-cross' },
+    ]);
+  });
+
+  test('a link to a punch whose pairing was ambiguous cannot be confirmed, so it is reported', () => {
+    // A marked one long jab where B marked two short punches inside it: no
+    // honest pairing of the punches, so neither hit's link can be shown to
+    // name the same moment -- the counter rule, applied unchanged.
+    const longJabA = makeEvent({ event_id: 'a-jab', start_ms: 1_000, end_ms: 1_900, contact_ms: 1_200 });
+    const shortB1 = inB({ event_id: 'b-jab', start_ms: 1_000, end_ms: 1_300, contact_ms: 1_200 });
+    const shortB2 = inB({ event_id: 'b-jab2', start_ms: 1_500, end_ms: 1_800, contact_ms: 1_700 });
+
+    const result = compareAnnotationSets(
+      SET_A_05,
+      [longJabA, hitA({ received_from_event_id: 'a-jab' })],
+      SET_B_05,
+      [shortB1, shortB2, hitB({ received_from_event_id: 'b-jab' })],
+    );
+
+    expect(pairingOf(result, 'a-jab')?.outcome).toBe('MATCH_AMBIGUOUS');
+    expect(pairingOf(result, 'a-hit')?.disagreements.map((d) => [d.category, d.field])).toEqual([
+      ['COUNTER', 'received_from_event_id'],
+    ]);
+  });
+
+  test('two unlinked readings of a hit agree on its link: both say "no punch named"', () => {
+    const result = compareAnnotationSets(SET_A_05, [hitA()], SET_B_05, [hitB()]);
+    expect(categoriesOf(result)).toEqual([]);
+  });
+
+  test('no new category: the link difference is counted under the owner\'s list as it stands', () => {
+    expect(DISAGREEMENT_CATEGORIES).toHaveLength(15);
+    expect(DISAGREEMENT_CATEGORIES).toContain('COUNTER');
+    expect(DISAGREEMENT_CATEGORIES.some((category) => /RECEIVED/.test(category))).toBe(false);
+  });
+});
+
 describe('comparisons that are refused rather than answered', () => {
   test.each([
     ['CROSS_ORGANIZATION', makeSet({ annotation_set_id: 'set-b', annotator_account_id: 'acct-b', organization_id: 'other-org' })],
