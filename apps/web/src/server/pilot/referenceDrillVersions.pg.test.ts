@@ -659,9 +659,14 @@ describe('stop rules on drill detail: the drill\'s own and the gym\'s stored-onc
       expect(athleteShadow?.stop_rules).toEqual([]);
     }
 
-    // The gym's stored-once rules never make a drill adoptable on their own
-    // (R3; drillAdoptionReadiness.ts): two apply here, none is the drill's.
-    expect(adoptionReadiness({ ...coachShadow!, floor_tested_by_this_gym: true }).missing).toContain('It has no stop rules.');
+    // The gym's stored-once rules count for a contact_level 'none' drill with no rule
+    // of its own and for no other (Jason 2026-12-03 "Yes", option A; drillAdoptionReadiness.ts).
+    // Two apply to the shadow drill (contact none), so its stop-rule line is gone; the sparring
+    // drill has three applying and no rule of its own, and still has none.
+    expect(adoptionReadiness({ ...coachShadow!, floor_tested_by_this_gym: true }).missing).not.toContain('It has no stop rules.');
+    expect(adoptionReadiness({ ...coachSpar!, floor_tested_by_this_gym: true }).missing).toContain('It has no stop rules.');
+    // With the gym's rules gone, the no-contact drill is refused again.
+    expect(adoptionReadiness({ ...coachShadow!, universal_stop_rules: [], floor_tested_by_this_gym: true }).missing).toContain('It has no stop rules.');
   });
 
   test("legacy scope='universal' per-drill rows appear as the drill's own", async () => {
