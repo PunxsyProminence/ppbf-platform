@@ -106,6 +106,7 @@ const SUMMARY_QUERY = `
 
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
+  await client.query("set local lock_timeout = '10s'");
   try {
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);

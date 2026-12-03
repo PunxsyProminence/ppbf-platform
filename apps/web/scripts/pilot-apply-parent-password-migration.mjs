@@ -121,6 +121,7 @@ function sslConfig() {
 // all. Exported so the pg suite runs exactly this against a disposable database.
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
+  await client.query("set local lock_timeout = '10s'");
   try {
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);

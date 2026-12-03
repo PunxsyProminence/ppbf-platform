@@ -78,6 +78,7 @@ function resolveSslConfig() {
 // against a disposable database, without invoking the CLI entry point below.
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
+  await client.query("set local lock_timeout = '10s'");
   try {
     await client.query(sql);
     await client.query('COMMIT');
