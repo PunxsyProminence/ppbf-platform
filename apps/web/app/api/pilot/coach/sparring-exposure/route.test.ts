@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { GET, POST } from './route';
+import { sparringExposureNotes } from '@/src/server/pilot/appNotes';
 import { readCapForEntry } from '@/src/server/pilot/athleteContactCaps';
 import { queryOne } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
@@ -62,9 +63,13 @@ jest.mock('@/src/server/pilot/sparringExposure', () => ({
   listSparringExposure: jest.fn(),
   getSparringExposureCounts: jest.fn(),
   listActiveUniversalStopRules: jest.fn(),
-  // The day the medical restriction note is read for (lane P22b); a plain
-  // function so a mock reset never turns it into undefined.
-  sparringExposureDay: async (input: { sessionDate?: string | null }) => input.sessionDate ?? null,
+  // The day the medical restriction note and the P14 notes are read for
+  // (lane P22b, BB2-12); a plain function so a mock reset never turns it
+  // into undefined. mockEntryDay stands in for an activity-linked entry.
+  sparringExposureDay: async (input: { sessionDate?: string | null }) => {
+    mockEntryDayCalls += 1;
+    return mockEntryDay === undefined ? input.sessionDate ?? null : mockEntryDay;
+  },
 }));
 
 // The linked-clip read is mocked; its SQL and consent filter are proven in
@@ -79,7 +84,19 @@ jest.mock('@/src/server/pilot/athleteContactCaps', () => {
   return { ...actual, readCapForEntry: jest.fn() };
 });
 
+// The P14 notes engine (BB2-12) is mocked: its rules are proven in
+// appNotes.test.ts, its SQL and the routes in appNotes.pg.test.ts and
+// appNotesRoutes.pg.test.ts. Here: when the route asks, and what it returns.
+jest.mock('@/src/server/pilot/appNotes', () => ({ sparringExposureNotes: jest.fn() }));
+let mockEntryDay: string | null | undefined;
+let mockEntryDayCalls = 0;
+
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
+const mockNotes = sparringExposureNotes as jest.Mock;
+const APP_NOTES = {
+  notes: [{ key: 'under_8_contact', athlete_id: 'ath-kid', text: 't', sources: [], lines: [], display: 'full', event_id: 'ev-1' }],
+  unchecked: [],
+};
 const mockReadCap = readCapForEntry as jest.Mock;
 const mockCountDays = countHardOrOpenSparringDays as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
@@ -198,6 +215,7 @@ beforeEach(() => {
   mockReadCap.mockResolvedValue({ state: 'none', cap: null });
   mockCountDays.mockResolvedValue(0);
   mockLinkedClips.mockResolvedValue(new Map());
+  mockNotes.mockResolvedValue(APP_NOTES);
 });
 
 afterEach(() => {
@@ -533,6 +551,60 @@ describe('POST /api/pilot/coach/sparring-exposure', () => {
     mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
     mockRecord.mockRejectedValue(new Error('SPARRING_EXPOSURE_SEGMENT_DUPLICATE'));
     expect((await POST(postRequest(VALID_BODY))).status).toBe(409);
+  });
+});
+
+describe('P14 notes (BB2-12): after the save, never holding it', () => {
+  test('evaluated on the saved row, for the person saving, after the save; returned beside the entry and the cap check', async () => {
+    mockRequirePrincipal.mockResolvedValue(COVERING_COACH);
+    mockRecord.mockResolvedValueOnce({ exposure_id: 'new', athlete_id: 'ath-kid', session_date: GYM_DAY, partner_athlete_id: null });
+    const response = await POST(postRequest(VALID_BODY));
+    expect(response.status).toBe(201);
+    expect(mockNotes).toHaveBeenCalledTimes(1);
+    expect(mockNotes).toHaveBeenCalledWith({
+      organizationId: ORG,
+      shownToAccountId: 'coach-cover',
+      exposure: { exposure_id: 'new', athlete_id: 'ath-kid', session_date: GYM_DAY, partner_athlete_id: null },
+      day: GYM_DAY,
+    });
+    expect(mockNotes.mock.invocationCallOrder[0]).toBeGreaterThan(mockRecord.mock.invocationCallOrder[0]);
+    const body = await response.json();
+    expect(Object.keys(body).sort()).toEqual(['app_notes', 'cap_check', 'entry']);
+    expect(body.app_notes).toEqual(APP_NOTES);
+  });
+
+  test('a notes failure never fails the save: app_notes is null ("could not check"), the entry is returned', async () => {
+    mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+    mockNotes.mockRejectedValue(new Error('connection terminated'));
+    const response = await POST(postRequest(VALID_BODY));
+    expect(response.status).toBe(201);
+    const body = await response.json();
+    expect(body.app_notes).toBeNull();
+    expect(body.entry.exposure_id).toBe('new');
+  });
+
+  test('judged on the entry day (an activity-linked entry: the activity day), read once; today only when it has none', async () => {
+    mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+    try {
+      for (const [entryDay, judged] of [['2026-09-20', '2026-09-20'], [null, GYM_DAY]] as const) {
+        mockEntryDay = entryDay;
+        mockEntryDayCalls = 0;
+        mockNotes.mockClear();
+        expect((await POST(postRequest(VALID_BODY))).status).toBe(201);
+        expect(mockNotes).toHaveBeenCalledWith(expect.objectContaining({ day: judged }));
+        expect(mockEntryDayCalls).toBe(1);
+      }
+    } finally {
+      mockEntryDay = undefined;
+    }
+  });
+
+  test('a refused or failed save evaluates no notes', async () => {
+    mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD);
+    expect((await POST(postRequest({ ...VALID_BODY, stopped_early: true }))).status).toBe(400);
+    mockRecord.mockRejectedValueOnce(new Error('SPARRING_EXPOSURE_SEGMENT_DUPLICATE'));
+    expect((await POST(postRequest(VALID_BODY))).status).toBe(409);
+    expect(mockNotes).not.toHaveBeenCalled();
   });
 });
 

@@ -7,6 +7,7 @@ import {
   isOrganizationAdminRole,
   requireRole,
 } from '@/src/server/pilot/access';
+import { sparringExposureNotes } from '@/src/server/pilot/appNotes';
 import {
   CONTACT_STAGES,
   type CapReading,
@@ -417,14 +418,16 @@ export async function POST(request: NextRequest) {
     // failed read saves nothing; recordSparringExposure enforces the refusal
     // itself. An entry below sparring for a restricted member saves and says
     // why the member is held back.
+    // The entry's day, read once: the restriction note and the P14 notes use it.
+    const entryDay = await sparringExposureDay({
+      organizationId: principal.organizationId,
+      activityId: entry.activityId,
+      sessionDate: entry.sessionDate,
+    });
     const restrictionNote = await medicalRestrictionNote({
       organizationId: principal.organizationId,
       athleteId: entry.athleteId,
-      entryDay: await sparringExposureDay({
-        organizationId: principal.organizationId,
-        activityId: entry.activityId,
-        sessionDate: entry.sessionDate,
-      }),
+      entryDay,
     });
 
     try {
@@ -438,8 +441,23 @@ export async function POST(request: NextRequest) {
         contactStage: saved.contact_stage,
         sparringType: saved.sparring_type,
       });
+      // Backbone P14 notes (BB2-12), also after the save: they inform and
+      // never block. app_notes is { notes, unchecked }: a client renders
+      // unchecked too (could not be checked, never "no note"). null only when
+      // the notes call itself failed. Judged on the entry's day, else today.
+      const appNotes = await sparringExposureNotes({
+        organizationId: principal.organizationId,
+        shownToAccountId: principal.accountId,
+        exposure: saved,
+        day: entryDay ?? gymToday(),
+      }).catch(() => null);
       return NextResponse.json(
-        { entry: saved, cap_check: check, ...(restrictionNote ? { medical_restriction_note: restrictionNote } : {}) },
+        {
+          entry: saved,
+          cap_check: check,
+          ...(restrictionNote ? { medical_restriction_note: restrictionNote } : {}),
+          app_notes: appNotes,
+        },
         { status: 201 },
       );
     } catch (error) {

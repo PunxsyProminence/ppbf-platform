@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete, isOrganizationAdminRole, requireRole } from '@/src/server/pilot/access';
+import { sparringIncidentNotes } from '@/src/server/pilot/appNotes';
 import { gymToday } from '@/src/server/pilot/competenceCohorts';
 import { ForbiddenError, NotFoundError, ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
@@ -234,7 +235,17 @@ export async function POST(request: NextRequest) {
       if (!athleteId) throw notFound;
       await standingOr404(principal, athleteId, notFound);
       const row = await recordSparringIncident({ ...actor, exposureId, incidentType, involved, bodyArea, coachNote });
-      return NextResponse.json({ ok: true, incident: withReadings(row, today) }, { status: 201, headers: NO_STORE });
+      // Backbone P14 (BB2-12): each note's showing recorded, full or badge. A
+      // failure keeps the notes as they were and never fails the save.
+      const notes = await sparringIncidentNotes({
+        organizationId: principal.organizationId,
+        shownToAccountId: principal.accountId,
+        incident: row,
+      }).catch(() => null);
+      return NextResponse.json(
+        { ok: true, incident: { ...withReadings(row, today), ...(notes ? { notes } : {}) } },
+        { status: 201, headers: NO_STORE },
+      );
     }
 
     if (action === 'void') {
