@@ -47,10 +47,21 @@ export interface AdoptionReadinessInput {
   /**
    * The drill's OWN stop rules only -- DrillWithDetail.stop_rules, every
    * pilot.drill_stop_rules row of this version. The gym's stored-once rules
-   * (DrillWithDetail.universal_stop_rules) are deliberately not an input: see
-   * the safety rule below.
+   * (DrillWithDetail.universal_stop_rules) never count here; they are a separate
+   * input, and count only for a contact_level 'none' drill: see the safety rule below.
    */
   stop_rules: unknown[];
+  /**
+   * The drill's contact level (pilot.drill_library.contact_level). Read only by the
+   * universal-rule exception below; a caller that leaves it out gets the old rule.
+   */
+  contact_level?: string;
+  /**
+   * The gym's stored-once stop rules that apply to this drill -- DrillWithDetail.universal_stop_rules,
+   * current and active, already narrowed to the drill's contact level by the reader. Read only by
+   * the universal-rule exception below; a caller that leaves it out gets the old rule.
+   */
+  universal_stop_rules?: { applies_to_contact_levels?: readonly string[] | null }[];
   /** The drill's cues (pilot.drill_cues rows); blank text does not count. */
   cues: { cue_text: string }[];
   /** A pilot_drill_library_field_provenance_check literal; the two DRAFT values need a floor test. */
@@ -66,6 +77,15 @@ export interface AdoptionReadiness {
 }
 
 const blank = (value: string | null | undefined) => !(value ?? '').trim();
+
+/** A drill with no contact, and an active universal rule that applies to contact level 'none'. */
+function universalRuleCoversContactNone(drill: AdoptionReadinessInput): boolean {
+  if (drill.contact_level !== 'none') return false;
+  return (drill.universal_stop_rules ?? []).some((rule) => {
+    const levels = rule.applies_to_contact_levels;
+    return !levels || levels.length === 0 || levels.includes('none');
+  });
+}
 
 export function adoptionReadiness(drill: AdoptionReadinessInput): AdoptionReadiness {
   const missing: string[] = [];
@@ -97,14 +117,19 @@ export function adoptionReadiness(drill: AdoptionReadinessInput): AdoptionReadin
   // Contact level and the coach-authorization flag are required columns with
   // defaults, so checking them here would prove nothing.
   //
-  // THE GYM'S STORED-ONCE RULES NEVER COUNT (owner ruling R3; flagged default:
-  // a drill needs at least one rule of its own). They apply to every drill, so
-  // counting them would make every drill "have stop rules" the moment one
-  // injury rule was loaded, and this check would stop checking anything. The
-  // legacy per-drill rows labelled scope='universal' DO count: under R3 they are
-  // the drill's own, and they are what keeps today's 119 seeded drills
-  // adoptable. contentImport/warnings.ts judges new drills the same way.
-  if (drill.stop_rules.length === 0) missing.push('It has no stop rules.');
+  // THE GYM'S STORED-ONCE RULES COUNT FOR ONE KIND OF DRILL ONLY (owner ruling,
+  // Jason 2026-12-03 "Yes", option A; before it, they never counted). R3 flagged the
+  // default that a drill needs at least one rule of its own, and the stored-once
+  // rules were kept out so that loading one injury rule would not make every drill
+  // "have stop rules" and this check stop checking anything. The exception keeps that
+  // for every drill that touches an athlete: a drill with contact_level 'none' and no
+  // rule of its own is ready only when at least one active universal rule applies to
+  // it (applies_to_contact_levels blank, or naming 'none'). A contact drill still
+  // needs a rule of its own, whatever universal rules exist. With no universal rule
+  // loaded the old message stands. The legacy per-drill rows labelled
+  // scope='universal' count, as before: under R3 they are the drill's own.
+  // contentImport/warnings.ts judges new drills the same way.
+  if (drill.stop_rules.length === 0 && !universalRuleCoversContactNone(drill)) missing.push('It has no stop rules.');
 
   // Coaching: a technique drill needs at least one cue; conditioning does not.
   if (breaksCueRule({ conditioning: isConditioningLabel(drill.discipline), cues: drill.cues })) {

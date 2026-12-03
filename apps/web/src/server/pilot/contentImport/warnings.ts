@@ -145,10 +145,29 @@ function nearDuplicateNames(file: ParsedFile, baseline: ParsedPackage | undefine
   }
 }
 
-function readinessInput(unit: UnitContent) {
+/** A universal rule as readiness reads it: the contact levels it names, or null for every drill. */
+type UniversalRuleView = { applies_to_contact_levels: string[] | null };
+
+/**
+ * The gym's stored-once rules as the package would leave them: the package's
+ * seed_universal_stop_rules.csv when it sends one, else the baseline's. A rule
+ * the file lists is current and active; withdrawing is a separate action.
+ */
+function universalRulesOf(parsed: ParsedPackage, baseline: ParsedPackage | undefined): UniversalRuleView[] {
+  const named = (pkg: ParsedPackage | undefined) => pkg?.files.find((file) => file.spec.file === 'seed_universal_stop_rules.csv');
+  const file = named(parsed) ?? named(baseline);
+  return (file?.rows ?? []).map((row) => {
+    const levels = (row.values.applies_to_contact_levels ?? '').split('|').map((level) => level.trim()).filter(Boolean);
+    return { applies_to_contact_levels: levels.length > 0 ? levels : null };
+  });
+}
+
+function readinessInput(unit: UnitContent, universal: UniversalRuleView[], emptiedStopRules: boolean) {
   const root = (unit.root ?? {}) as Record<string, string>;
   const scale = (unit.children['seed_drill_scale_levels.csv'] ?? []) as Record<string, string>[];
-  const stops = unit.children['seed_drill_stop_rules.csv'] ?? [];
+  // A drill the package names empty in the stop-rule file (seed_drill_empty_children.csv) has none,
+  // whatever the baseline still holds for it.
+  const stops = emptiedStopRules ? [] : unit.children['seed_drill_stop_rules.csv'] ?? [];
   const cues = (unit.children['seed_drill_cues.csv'] ?? []) as Record<string, string>[];
   return {
     active: true,
@@ -166,6 +185,10 @@ function readinessInput(unit: UnitContent) {
     // ones included (R3: treated as the drill's own). Gym-wide rules from the
     // universal file do NOT make a drill ready on their own.
     stop_rules: [...stops],
+    // The universal rules count for a contact_level 'none' drill with none of its own
+    // (drillAdoptionReadiness.ts, Jason 2026-12-03 "Yes"); the function decides by contact level.
+    contact_level: root.contact_level ?? '',
+    universal_stop_rules: universal,
     // The cue rule (OD-2026-10-06-026): a technique drill needs one, a
     // conditioning drill (by discipline) does not.
     cues: cues.map((row) => ({ cue_text: row.cue_text ?? '' })),
@@ -190,6 +213,16 @@ function adoptionGaps(parsed: ParsedPackage, baseline: ParsedPackage | undefined
   const before = datasetUnits(dataset, baseline);
   const after = datasetUnits(dataset, baseline, parsed);
   const drillFile = parsed.files.find((file) => file.spec.file === 'seed_drill_library.csv')?.path ?? 'drill-library';
+  const universal = universalRulesOf(parsed, baseline);
+  // Rows win over the name, as the loader has it (datasets/drills.ts).
+  const withStopRows = new Set(
+    parsed.files.filter((file) => file.spec.file === 'seed_drill_stop_rules.csv').flatMap((file) => file.rows.map((row) => row.values.drill_id)),
+  );
+  const emptied = new Set(
+    parsed.files
+      .filter((file) => file.spec.file === 'seed_drill_empty_children.csv')
+      .flatMap((file) => file.rows.filter((row) => row.values.child_file === 'seed_drill_stop_rules.csv').map((row) => row.values.drill_id)),
+  );
 
   for (const id of touched) {
     const unit = after.get(id);
@@ -197,7 +230,7 @@ function adoptionGaps(parsed: ParsedPackage, baseline: ParsedPackage | undefined
     const previous = before.get(id);
     const status = !previous?.root ? 'new' : unitContentHash(dataset, previous) !== unitContentHash(dataset, unit) ? 'changed' : null;
     if (!status) continue;
-    const readiness = adoptionReadiness(readinessInput(unit));
+    const readiness = adoptionReadiness(readinessInput(unit, universal, emptied.has(id) && !withStopRows.has(id)));
     if (readiness.ready) continue;
     out.push({
       code: 'adoption_readiness',
