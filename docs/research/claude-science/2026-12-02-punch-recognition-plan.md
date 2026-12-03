@@ -1,15 +1,15 @@
 STATUS: NOT APP SOURCE — research for Jason's review
 TOPIC: PUNCH-0 plan: punch recognition from the ground up (what we have, outside research, data-rights register, build plan, questions)
-DATE: 2026-12-02
+DATE: 2026-12-03
 ASKED BY: Jason, through Backbone Overwatch 37's lane prompt PUNCH-0 (2026-12-02 13:53 US Eastern); reports to App Overwatch
 
 ## 1. Answer
 
-1. The human half of a recognizer is built, with tests (read, not run). That covers filming adult takes, cutting clips, coaches hand-marking 23 body points at start, contact and end, and event agreement and adjudication. The "received punch" event, including its marking screen, landed in code today (lane RPUNCH). New studies now use ontology 0.5: 23 points plus the received punch. The machine half is not built: no export, training, model, on-device runtime, body-point agreement, whole-boxer hold-out or adults-only mark.
-2. Jason allows "any boxing photage that we have rights to" (2026-12-02). No outside boxing video found so far is both clearly licensed and adults-only, so PPBF's own adult footage is the only source found.
-3. The plan: build the missing data pieces and mark adult events now. Then train small models on Jason's laptop with whole boxers held out. Judge each point against how well two coaches agree with each other, and put a model on the tablet only after it passes.
+1. The human half of a recognizer is built, with tests (read, not run). That covers filming adult takes, cutting clips, coaches hand-marking 23 body points at start, contact and end, and event agreement and adjudication. The "received punch" event, including its marking screen, landed in code on 2026-12-02 US Eastern (2026-12-03 UTC; lane RPUNCH), and the record says its tables reached production on 2026-12-03 with the body-point tables (OD-2026-12-03-001). New studies now use ontology 0.5: 23 points plus the received punch. The machine half is not built: no export, training, model, on-device runtime, body-point agreement, whole-boxer hold-out or adults-only mark.
+2. Jason allows "any boxing photage that we have rights to" (2026-12-02; reading INFERRED, 2.2; not yet recorded in OWNER_DECISIONS, 3.5-14). No outside boxing video found so far is both clearly licensed and adults-only, so PPBF's own adult footage is the only source found.
+3. The plan: build the missing data pieces and mark adult events now. Then train small models on Jason's laptop with whole boxers held out. Judge each point against how well two coaches agree with each other, and put a model on the tablet only after it passes. Marking stays in the app; training stays outside it, and only a checked model file comes back (REPORTED from the 2026-12-03 findings).
 4. Success is NOT SURE. PPBF's draft estimate is about 10,000 marked frames (280–500 coach-hours) before a model is worth judging, and that figure is disputed. Lab-animal models built from nothing reached most of their accuracy with 100–200 frames. On new horses, though, they stayed behind pretrained models, which PPBF may not use. Boxing coders agree only fairly to moderately with each other.
-5. Jason has no open question; his 2026-12-02 answer on footage is applied (section 2.2). Licence and privacy points go to App Overwatch and the attorney list, not to him.
+5. Jason has no open question; his 2026-12-02 answer on footage is applied (section 2.2), though the record has not yet recorded it (3.5-14). Licence and privacy points go to App Overwatch and the attorney list, not to him. New since v3: cloud-only build lanes (OD-2026-12-03-003) meet laptop training; App Overwatch reads that before 4.5 item 9, the off-repo harness (2.4 item 9).
 
 ## 2. Recommendation
 
@@ -32,13 +32,13 @@ Each was checked first for an earlier answer in any wording (OD-2026-11-28-007).
 The first draft had a Q1: "does the rule also cover code tools and published methods?" The adversarial review withdrew it. Its choice turned on what NVIDIA's licence and possible patents mean, which is a legal matter, and App Overwatch already makes licence calls under ruling 3 (OD-2026-11-29-002, R8 Q2–Q4). Its legal half (CUDA, patents) is now item 1 of 2.4. Its methods half is answered by the ruling (2.3).
 
 **Answered by Jason during this session; no open question.**
-- Jason, typed in this research session on 2026-12-02 (US Eastern), right after the prepared pretraining question was shown to him: *"we can use any boxing photage that we have rights to"*. OBSERVED.
+- Jason, typed in this research session on 2026-12-02 (US Eastern), right after the prepared pretraining question was shown to him: *"we can use any boxing photage that we have rights to"*. OBSERVED by this lane in its own session; the exact time was not kept. Overwatch can confirm it with Jason directly (3.5-14).
 - **Reading** (INFERRED, open to his correction):
   - Any boxing footage PPBF has rights to may be used, marked or unmarked. That includes first pretraining PPBF's own blank model on unmarked footage, so the prepared change request is answered "yes".
   - The footage need not be filmed by PPBF.
   - Still no outside pretrained model, weights or pose tool (OD-2026-10-02-011 s2; SH-07 C).
   - Adults only still applies to training (OD-2026-10-03-019), which he did not change.
-- It widens the recorded "trained only on its own labelled footage" (OD-2026-10-02-011 s2) and is for Overwatch to record.
+- It widens the recorded "trained only on its own labelled footage" (OD-2026-10-02-011 s2). The record has not recorded it (OD-2026-12-02-016; 3.5-14); until it does, s2's wording stands in the record.
 - Whether a given licence gives PPBF "rights" is a legal reading (ATT-5), not a question for Jason (OD-2026-10-10-007).
 
 ### 2.3 Applied from earlier answers, not asked again
@@ -46,12 +46,13 @@ The first draft had a Q1: "does the rule also cover code tools and published met
   - OD-2026-10-07-007 ruling 3 said the teach-AI piece "waits for when he has the best time to focus".
   - SH-04 was answered "B: Start now, alongside patterns". Whether "Start now" meant today is recorded as "a reading by the SHADOW lane and Backbone Overwatch, not Jason's words" (OD-2026-11-20-002).
 - **From nothing, with no outside model even as a yardstick.** OD-2026-10-02-011 section 2; SH-07 "C: Keep from nothing" (OD-2026-11-20-002).
-- **Where training runs.** Jason's own laptop for gate 3 (OD-2026-10-03-020). The question that ruling answered said "decide again at gate 4 with real data sizes" (OD-2026-10-03-019, question text).
+- **Where training runs.** Jason's own laptop for gate 3 (OD-2026-10-03-020). The question that ruling answered said "decide again at gate 4 with real data sizes" (OD-2026-10-03-019, question text). Since 2026-12-03, build lanes run in the browser cloud on the admin@ account, and "No lane runs as a local desktop session" (OD-2026-12-03-003). Who starts a laptop training run is therefore open (conflict 3.5-15; 2.4 item 9).
+- **Outside the app.** Training and evaluation already sit outside the app (4.5 item 9). The 2026-12-03 findings compared moving labelling or training to outside tools and recommend keeping marking, agreement, adjudication, withdrawal and export in the app, with PPBF's own training code (`2026-12-03-punch-train-outside-app.md`; REPORTED from those findings, whose X9 and C5 are INFERRED there). Those findings were written at mirror ccfe06eb, before OD-2026-12-03-003 was recorded; their "no new ruling" is subject to 2.4 item 9.
 - **Adults only.** OD-2026-10-03-019 and -022.
 - **Who marks.** Jason is the first marker (OD-2026-10-03-021). Repeat marking is by "another set of eyes" or by Jason "on different screens different lighting and enviroments", not a week later (OD-2026-10-03-022).
 - **Pass mark.** OD-2026-10-02-016 T6 A.
 - **Spending.** "the computing cost comes back to him for a yes before anything is spent" (OD-2026-10-02-011 s3). The TRAIN-00 draft places this at its gate 4.
-- **Methods PPBF writes itself.** Network designs and losses that PPBF writes itself and trains from a blank model on coach-marked footage are "from nothing". That is what option D describes, and the gate-2/3 lanes built them that way under OD-2026-10-03-007; reading it so is INFERRED. Clustering that only chooses which frames a coach marks trains nothing. Training on unlabelled footage PPBF has rights to is now allowed by Jason's 2026-12-02 answer (2.2).
+- **Methods PPBF writes itself.** Network designs and losses that PPBF writes itself and trains from a blank model on coach-marked footage are "from nothing". That is what option D describes, and the gate-2/3 lanes built them that way under OD-2026-10-03-007; reading it so is INFERRED. Clustering that only chooses which frames a coach marks trains nothing. Training on unlabelled footage PPBF has rights to is now allowed by Jason's 2026-12-02 answer (reading INFERRED, 2.2; not yet recorded, 3.5-14).
 
 ### 2.4 For App Overwatch and the architect, not Jason (each item names its basis)
 1. **Using CUDA, and the open patent question, while the attorney looks.** Basis: OD-2026-10-10-007 ruling 3 (legal). This was the legal half of the first draft's Q1.
@@ -71,6 +72,13 @@ The first draft had a Q1: "does the rule also cover code tools and published met
 6. **Middle moment for a defence with no contact** (basis: the architect). "The architect's" (OD-2026-10-02-011 s3a). The build uses `furthest_point` as a stand-in "open to ChatGPT's review" (mirror ontology.ts:579-587).
 7. **Whether to send A10, A11 and A12 at all** (basis: ruling 3) (patents, telemetry notice, CDN notice; section 2.5).
 8. **Every PROPOSAL threshold in 4.2** (basis: the lane prompt).
+9. **Who starts a gate-3 training run on the laptop, under OD-2026-12-03-003** (basis: OD-2026-11-28-007, apply earlier answers first). Needed before 4.5 item 9 (the off-repo harness), not now. Earlier answers checked:
+   - OD-2026-10-03-007: "set up the GPU work this PC allows, through the local terminal". It was given in a local desktop session, the kind OD-2026-12-03-003 now rules out for lanes ("No lane runs as a local desktop session"). It does not settle who starts a run today.
+   - OD-2026-10-03-020: training on the laptop for gate 3. It settles where, not who.
+   - OD-2026-12-02-003: offered a local run or a workflow for a compute job, Jason chose "No, build workflow". A pointer toward not running work from a local session; it was a different job (a database backfill).
+   - OD-2026-12-01-002 (cloud sessions on the Overwatch account), OD-2026-12-02-012 and -013 (cloud sessions on admin@): where lanes run. They concern lanes, not a GPU run on the laptop.
+   - Readings, all on one axis, who presses start (INFERRED): (a) Jason starts each run by hand on the laptop, from a harness a cloud lane wrote; (b) a local session starts it, as an exception App Overwatch reads into OD-2026-12-03-003 from OD-2026-10-03-007.
+   - Cloud GPU is not a reading here: OD-2026-10-03-020 chose the laptop for gate 3, and the 2026-12-03 findings did not recommend hosted cloud training. Gate 4 and 4.6 keep it. Only if the record does not settle (a) or (b) does it go to Jason, as one question.
 
 ### 2.5 For PPBF's attorney (proposed for the ACTIVE_WORK "Questions for PPBF's attorney" line; numbered ATT- so they are not confused with registry tracks)
 - **ATT-1** (register A1): Do permissive code licences (MIT, BSD-2/3, Apache-2.0, PSF, MIT-CMU) used to build and run the model leave PPBF sole owner of its trained weights and app, with notice duties only?
@@ -85,12 +93,13 @@ The first draft had a Q1: "does the rule also cover code tools and published met
   - A6–A9: about datasets that are OUT whatever the answer. A5 is now ATT-5.
   - A10–A12: App Overwatch's call (2.4 item 7).
   - The wording of A1–A13 is in the working note punch0_data_rights.md, section 3.6.
+- A separate legal-information session ran on 2026-12-03 (OD-2026-12-03-005). Nothing from it is used in this plan; under that ruling nothing from it enters the build, a lane or `docs/research/` until Jason says.
 
 ## 3. Findings
 
 Labels: OBSERVED = read in the source, or run, during this session, by the lead or one of its research sub-agents. REPORTED = a source says so and it was not checked here. INFERRED = reasoning. UNVERIFIED = could not check. PROPOSAL = a threshold or design for App Overwatch, not a decision. Examples are INVENTED.
 
-### 3.1 What binds (quoted from OWNER_DECISIONS.md at the mirror; not re-asked)
+### 3.1 What binds (quoted from OWNER_DECISIONS.md at mirror 98f31a46; not re-asked. The mirror has since been refreshed to ccfe06eb, and OD line numbers below moved by about +248 there; v4's new citations name their commit)
 | Entry | Quoted text | Label |
 |---|---|---|
 | OD-2026-10-02-011 s2 | "PPBF builds its own pose model from nothing, trained only on its own labelled footage. No third-party pose model is its base." "No borrowed pose tool is used, not as a temporary helper either, until PPBF's own is developed." | OBSERVED |
@@ -118,11 +127,11 @@ Labels: OBSERVED = read in the source, or run, during this session, by the lead 
 | OD-2026-10-02-016 | Seven answers: D2 A, D3 A and T4–T8. D2 A: "a punch whose landing can't be told is frozen at full extension". D3 A: lead side has a "can't tell" option. T4 A: the tool is kept "behind sign-in, never public". T5 A: withdrawn footage means "the next version is retrained without it and the old version retired". T6 A: "a point passes when the tool agrees about as well as two coaches agree with each other". T7 A: "camera angle from a fixed list". T8 B: no body size or gender yet. | OBSERVED |
 | OD-2026-11-20-002 SH-07 | "C: Keep from nothing". Recorded effect: "no outside model at any step, not even as a yardstick". | OBSERVED |
 | OD-2026-10-10-007 r3; OD-2026-11-28-007; OD-2026-10-02-016 s1 | Question rules: no safety, legal, medical or compliance questions to Jason; check earlier answers in any wording; "do not re-ask decided items". | OBSERVED |
-| Jason, this session, 2026-12-02 | *"we can use any boxing photage that we have rights to"*. Reading in 2.2 (INFERRED). | OBSERVED |
-| Jason's words today, and Overwatch's reading of them | *"only use data from other people if we ckeep total right to what we build"* (REPORTED, lane prompt). Overwatch's reading: no outside pretrained model, weights or pose tool; datasets need commercial use and PPBF ownership of every model trained; unclear = OUT (INFERRED by Overwatch, open to his correction). | REPORTED |
+| Jason, this session, 2026-12-02 | *"we can use any boxing photage that we have rights to"*. Reading in 2.2 (INFERRED). Not yet recorded in OWNER_DECISIONS (3.5-14). | OBSERVED (typed in this lane's session) |
+| Jason's words of 2026-12-02, and Overwatch's reading of them | *"only use data from other people if we ckeep total right to what we build"* (REPORTED, lane prompt). Overwatch's reading: no outside pretrained model, weights or pose tool; datasets need commercial use and PPBF ownership of every model trained; unclear = OUT (INFERRED by Overwatch, open to his correction). | REPORTED |
 
 ### 3.2 What we have
-Line numbers are at mirror 98f31a46 (2026-12-02 11:16Z). Live main was 99ebd74d (2026-12-03 03:11Z), 47 commits ahead. Its recognizer changes are lane RPUNCH and CL-D17FAM, shown in the last rows. ontology.ts, annotations.ts, bodyPoints.ts, comparison.ts, qaReadModel.ts, the agreement page, the annotation page and the events route changed after the mirror, so their line numbers may have moved (OBSERVED, GitHub compare API).
+Line numbers are at mirror 98f31a46 (2026-12-02 11:16Z). Live main was 99ebd74d (2026-12-03 03:11Z), 47 commits ahead, when v3 was written; v4 re-read main at 1ee92fa3 (2026-12-03 20:40Z), 13 commits further. Changes since v3 that touch the recognizer: REPLACE409 #2371 (merged as 06841b7b) makes the annotation page edit a marked event in place instead of sending a PUT the server refused with 409 (ACTIVE_WORK.md:241 at main; OBSERVED commit); the production release on ccfe06eb of the calibration-body-points, calibration-body-point-rules and calibration-received-punch migrations (OD-2026-12-03-001; REPORTED); and a received-punch defect RPUNCH reported, untested: deleting an event that another event counters or defends likely fails (ACTIVE_WORK.md:237 at main; REPORTED). The 47 commits' recognizer changes are lane RPUNCH and CL-D17FAM, shown in the last rows; in the 13 newer commits only the annotation page changed (REPLACE409). ontology.ts, annotations.ts, bodyPoints.ts, comparison.ts, qaReadModel.ts, the agreement page, the annotation page and the events route changed after the mirror, so their line numbers may have moved (OBSERVED, GitHub compare API).
 
 Statuses come from reading code and tests. Nothing was run, so BUILT means the code and tests exist, not that anyone watched the feature work. Production counts: none read (no production access). Two dated records were found:
 - "0 adjudications, 0 ties" from production run 36936700286, about 2026-10-01 (OWNER_DECISIONS.md:14471-14472; REPORTED).
@@ -150,7 +159,7 @@ The full table is in the working note punch0_inventory.md.
 | Body-point agreement (the T6 yardstick) | agreement/page.tsx:21 says "BODY POINTS ARE NOT IN IT YET" (same on live main) | NOT BUILT | OBSERVED |
 | Adults-only mark; whole-boxer hold-out; fixed camera-angle list | captureSessions.ts:65-67 ("nothing here filters by age"); camera_view is free text | NOT BUILT | OBSERVED |
 | Training export; training code; model; on-device runtime | 0 hits across code and every package.json | NOT BUILT in the repo | OBSERVED |
-| **Received punch (live main)** | Merged 2026-12-03 00:01–02:58Z: RP-1a #2352 (ontology 0.5), RP-1b #2355 (event class), RP-2 #2357 (store and route), RP-3 #2359 (agreement link), RP-4 #2360 (annotation page; 0.5 for new studies), RP-5 #2361 and RP-6 #2362 (add-ons). The plan PR #2350 is still an open draft. Live ontology.ts:87, :116-120, :140, :632-636. | BUILT on live main, screen included | OBSERVED |
+| **Received punch (live main)** | Merged 2026-12-03 00:01–02:58Z: RP-1a #2352 (ontology 0.5), RP-1b #2355 (event class), RP-2 #2357 (store and route), RP-3 #2359 (agreement link), RP-4 #2360 (annotation page; 0.5 for new studies), RP-5 #2361 and RP-6 #2362 (add-ons). The plan PR #2350 is still an open draft. Live ontology.ts:87, :116-120, :140, :632-636. | BUILT on live main, screen included; released to production 2026-12-03 (OD-2026-12-03-001) | OBSERVED (merges); REPORTED (release) |
 | Restricted participant link for teaching footage (TS-ANON-01) | infra/azure/pilot_slice_postgres_capture_participants_migration.sql:1-14. The header says "a restricted control plane keeps the relationship, and only for the three uses the owner approved: verify consent, enforce withdrawal, handle safeguarding events. Nothing in Teach Shadow reads it, and it is never a model input." | Schema only; no app reader | OBSERVED (header); REPORTED (no app reader, rules reviewer's search) |
 | **D17 families (live main)** | CL-D17FAM #2347, merged 2026-12-02 23:29Z: "one family each for body straights, body uppercuts and counters" in seed_training_tracks.csv. No code maps PUNCH_TYPES to a family; no family-mapping file changed on live main. | Seed fixed; no code link | OBSERVED (commit); INFERRED (no code link, from the changed-file list) |
 
@@ -230,7 +239,7 @@ All TRANSFERRED. No study was found that trains a body-point model from nothing 
 - With one gym and the same boxers, the first plateau may come at hundreds of frames, not thousands (P1-02, P1-04). But gloves, occlusion, blur and a second person were not tested, and new boxers lag far longer (P1-07). Report seen-boxer and new-boxer accuracy separately.
 - Pick the first frames to mark by clustering PPBF's own frames, with random selection as the comparison (P3-04, P3-08). Switch to PPBF's own model's uncertainty only once that model exists, and test it against random on PPBF frames, because the sources conflict.
 - Time every marked frame from the first one. Machine proposals saved time in two pose studies (P3-01, P3-07); the judo timings are mixed and uncontrolled (P3-12). Proposals are FUTURE anyway.
-- Own-video self-supervision is strongest for timing (TCC), not point positions. It has no boxing test and its compute is unverified. Jason's 2026-12-02 answer allows it (2.2), so the plan tries it as a second gate-3 arm (4.2), on footage PPBF has rights to.
+- Own-video self-supervision is strongest for timing (TCC), not point positions. It has no boxing test and its compute is unverified. Jason's 2026-12-02 answer allows it (reading INFERRED, 2.2; not yet recorded, 3.5-14), so the plan tries it as a second gate-3 arm (4.2), on footage PPBF has rights to, once the record holds that answer.
 
 **Topic 4: punch, defence and contact events with timing.**
 - **BOXING (E01, BoxMind; preprint, not peer reviewed):**
@@ -292,7 +301,7 @@ Verdict marks:
 - **OUT‡:** waits on ATT-2.
 - **OUT†:** scored OUT by the register only because patents are unchecked. On licence alone (the lane's fields), these designs would be IN, since PPBF writes its own code and the official code is MIT/Apache. Whether an unchecked patent counts as "unclear" is App Overwatch's call (2.4 item 1).
 
-Rows L–T and B01–B12 were checked by the data-rights sub-agent on 2026-12-02. The evidence reviewer re-checked 16 of them against the official source: 14 L–T rows plus D01 and B06. B13–B16 and M06–M10 were added after review and checked by the lead against official sources. This table supersedes the working CSV; a new version of the CSV with these rows is saved beside it.
+Rows L–T and B01–B12 were checked by the data-rights sub-agent on 2026-12-02. The evidence reviewer re-checked 16 of them against the official source: 14 L–T rows plus D01 and B06. B15, B16 and M06–M10 were added after round 2 and checked by the lead against official sources; B13 and B14 were checked live in round 2. This table supersedes the working CSV; a new version of the CSV with these rows is saved beside it.
 
 | ID | Entry | Licence | Operative text (quoted) | Commercial use | Trained weights owned by | Share-alike | Attribution | Research-only / NC | Consent of people filmed | Minors | Verdict | Label |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -359,7 +368,7 @@ Rows L–T and B01–B12 were checked by the data-rights sub-agent on 2026-12-02
 | B14 | BoxingWeb (github.com/gouba2333/BoxingWeb; BoxMind data) | none found (GitHub API licence: null; no LICENSE file in repo root) | README points to a LICENSE file that is not in the repo (REPORTED by reviewer; lead OBSERVED no LICENSE file) | unclear | not stated | unclear | unclear | unclear | not stated | not stated | OUT | OBSERVED (lead, GitHub API) |
 | M06 | Lite-HRNet (Yu et al. 2021; official code github.com/HRNet/Lite-HRNet) | Apache-2.0 (official code) | GitHub licence: Apache-2.0; LICENSE begins "Copyright 2018-2020 Open-MMLab. All rights reserved. Apache License" | yes (Apache-2.0; INFERRED from licence name) | not stated | no | licence notice kept | no | n/a (method) | n/a (method) | OUT† | OBSERVED (lead, GitHub API) |
 | M07 | SLEAP UNet (Pereira et al. 2022; official code github.com/talmolab/sleap) | BSD-3-Clause-Clear (official code) | "NO EXPRESS OR IMPLIED LICENSES TO ANY PARTY'S PATENT RIGHTS ARE GRANTED BY THIS LICENSE." | yes (BSD; INFERRED) | not stated | no | licence notice kept | no | n/a (method) | n/a (method) | OUT† | OBSERVED (lead, LICENSE text) |
-| M08 | TCC timing loss (Dwibedi et al. 2019; code in google-research/google-research) | Apache-2.0 (repository) | GitHub licence of google-research/google-research: Apache-2.0 | yes (Apache-2.0; INFERRED) | not stated | no | licence notice kept | no | n/a (method) | n/a (method) | OUT† (and trains on unlabelled footage: not planned, 2.2) | OBSERVED (lead, GitHub API) |
+| M08 | TCC timing loss (Dwibedi et al. 2019; code in google-research/google-research) | Apache-2.0 (repository) | GitHub licence of google-research/google-research: Apache-2.0 | yes (Apache-2.0; INFERRED) | not stated | no | licence notice kept | no | n/a (method) | n/a (method) | OUT† (patents unchecked) | OBSERVED (lead, GitHub API); note: training on unlabelled footage rests on Jason's 2026-12-02 answer, reading INFERRED (2.2), not yet recorded (3.5-14) |
 | M09 | Uncertainty frame choice: multi-peak entropy, VL4Pose (Shukla et al. 2022; code github.com/meghshukla/ActiveLearningForHumanPose) | AGPL-3.0 (code repo; README: "official implementations for three algorithms: LearningLoss++, EGL++ and VL4Pose") | GitHub licence: AGPL-3.0 | code: AGPL copyleft; method: PPBF would write its own | not stated | code: yes (AGPL) | code: yes | no | n/a (method) | n/a (method) | OUT (code: AGPL); method OUT† | OBSERVED (lead, GitHub API and README) |
 | M10 | Clustering frame choice: PCA plus k-means, as in LEAP and the DeepLabCut protocol | textbook methods; implementation in scikit-learn (L22, BSD-3-Clause) | scikit-learn GitHub licence: BSD-3-Clause | yes (via L22) | n/a: it only chooses which frames a coach marks and trains nothing | no | licence notice kept (L22) | no | n/a (method) | n/a (method) | IN | OBSERVED (licence); INFERRED (verdict) |
 | B15 | ShadowPunch (shadow-boxing frames with 17-point poses; openreview.net/forum?id=Jq8HYNZG9s) | not read (PDF returned HTTP 403; abstract only) | not read | unclear | not stated | unclear | unclear | unclear | not stated | not stated | OUT | UNVERIFIED |
@@ -388,12 +397,15 @@ Also found:
 11. **Camera set-up.** In E28, several cameras raised same-coder agreement but lowered between-coder agreement. OBSERVED.
 12. **Scoring is parked; recognition is not.** ACTIVE_WORK.md:318: "per-skill AI video scoring (punch detection, footwork, etc.) is parked for Phase 2+ ... Teach Shadow teaches recognition only". The event models in 4.3 are recognition on teaching footage. They never score the person and are not used on Film Study. Quote OBSERVED; the reading is INFERRED.
 13. **Stale records.**
-    - ACTIVE_WORK.md:163 says the received punch is "Not built" and :224 says "Not started (2026-12-02)"; RP-1a to RP-6 have since merged.
+    - ACTIVE_WORK.md:163 says the received punch is "Not built"; RP-1a to RP-6 have since merged. :224 (the Backbone list row) says "Not started (2026-12-02)", at the mirror and at main.
+    - At main 1ee92fa3: ACTIVE_WORK.md:234 says the received punch is merged with "none released", but OD-2026-12-03-001 records the release; :236 says PUNCH-0 is "Not started as of Backbone note 72 (REPORTED)", but draft PR #2364 is open; :241 says REPLACE409 is "Open", but #2371 merged.
     - ACTIVE_WORK.md:294 lists the punch-family map as open (ruled by D17).
     - ACTIVE_WORK.md:89 says agreement covers 0.1 only, but the loader has no version filter (INFERRED from code).
     - The mirror's D17 file is the pre-fix version (git blob, LF, sha256[:16] b49199ba1cfbc352). The fixed copy, 75569220ff7b6dfa, is listed as owed (OVERWATCH-HANDOFF-LIVE.md:50). OD-2026-12-02-005 items 4–5 rest on the pre-fix file; per the evidence reviewer, the fix changes the s1 INFERRED note and adds a "Recorded outcome" paragraph (REPORTED).
     - OBSERVED unless marked.
-14. **A newer answer widens a recorded ruling.** OD-2026-10-02-011 s2 records "trained only on its own labelled footage". Jason, 2026-12-02: *"we can use any boxing photage that we have rights to"*. The newer answer is applied (reading INFERRED, 2.2); Overwatch records it. OBSERVED.
+14. **A newer answer widens a recorded ruling, and the record has not taken it.** OD-2026-10-02-011 s2 records "trained only on its own labelled footage". Jason, 2026-12-02: *"we can use any boxing photage that we have rights to"*, OBSERVED by this lane in its own session (2.2). The record's entry for PUNCH-0 says: "A further reported line about boxing footage PPBF holds rights to appears only inside a research findings file and in no transcript this writer could read; it is not recorded here, and OD-2026-10-02-011 is not widened by this entry." (OD-2026-12-02-016; OWNER_DECISIONS.md:903 at main 1ee92fa3.) This plan applies the newer answer (reading INFERRED); the record does not. Until Overwatch confirms it with Jason and records it, s2's wording stands in the record, and the pretraining arm waits.
+15. **Where laptop training runs.** OD-2026-10-03-020 (laptop for gate 3) and OD-2026-10-03-007 ("through the local terminal") against OD-2026-12-03-003 ("No lane runs as a local desktop session"; OWNER_DECISIONS.md:797 at main). OBSERVED, both sides. Whether a training run counts as a build lane is App Overwatch's reading (2.4 item 9).
+16. **"PPBF's own code".** Register L03 records that the gate-2 lanes called torchvision constructors with `weights=None`, while register M02 and M03 say PPBF writes its own code from the paper. No outside weights or pose tool is involved either way. OBSERVED, both rows; not reconciled here.
 
 ## 4. What it could change in the app: the plan (proposals, not specs)
 
@@ -404,13 +416,13 @@ Also found:
 | 2 | Hand-marking: 23 points at start, contact and end on every punch and defence; Fighter 1/2; received punches | OD-2026-10-02-011 s3a; OD-2026-10-03-006; #2350 | Built (0.4 at the mirror; 0.5 with the received punch on live main) | Jason marks gate-1 events now on adult takes, with minutes per event recorded, because the TRAIN-00 hours are assumptions. |
 | 3 | Agreement and adjudication: same-coach and two-coach marks, compared per point and moment | OD-2026-08-29-002..005; T6 A; OD-2026-10-02-010 s2; OD-2026-10-02-011 s4 | Built for events; not built for body points | Body-point agreement with same-coach and two-coach kept apart (E28, E05). Error is measured against body size, with a fallback when the neck is hidden (TS-W8). The 100 ms window is tuned on real double marks (A-Q10c). |
 | 4 | Locked test set: adjudicated events from held-out boxers, never trained on | T6 A; E27 | Gold half built (events only) | Gold for body points, with whole boxers held out. |
-| 5 | De-identified export: frames plus a manifest to the laptop | OD-2026-10-03-020; OD-2026-09-30-002; T5 A; 2.4 items 4–5 | Not built (the gate-3 contract exists outside the repo) | An operator-run export of the gate-3 manifest, updated to 23 points. It takes only adult-confirmed, non-withdrawn takes, carries no names or account IDs, uses boxer groups only, and keeps a log of what went out. |
-| 6 | Training on the laptop: random start; heatmap and visibility head; learning curve | OD-2026-10-02-011; SH-07 C; OD-2026-10-03-020 | Fake data only (REPORTED) | Gate 3: a small specialist network trained from nothing, at SLEAP-UNet or Lite-HRNet scale (P1-01, P1-08). Second arm (PROPOSAL, allowed by Jason's 2026-12-02 answer): the same network first pretrained on PPBF's own unmarked adult footage (P2-01, P2-05). Train at 250/500/1,000/1,500 frames (TRAIN-00), testing with whole boxers held out. PROPOSAL: keep training code and weights out of the MIT repo until ATT-4 is answered. |
+| 5 | De-identified export: frames plus a manifest to the laptop | OD-2026-10-03-020; OD-2026-09-30-002; T5 A; 2.4 items 4–5 | Not built (the gate-3 contract exists outside the repo) | An operator-run export of the gate-3 manifest, updated to 23 points. It takes only adult-confirmed, non-withdrawn takes, carries no names or account IDs, uses boxer groups only, and keeps a log of what went out. Each export names the frame-preparation version it assumes, and keeps "seen but hidden" points distinct from "not marked" ones (2026-12-03 findings, X9, C5). |
+| 6 | Training on the laptop: random start; heatmap and visibility head; learning curve | OD-2026-10-02-011; SH-07 C; OD-2026-10-03-020 | Fake data only (REPORTED) | Gate 3: a small specialist network trained from nothing, at SLEAP-UNet or Lite-HRNet scale (P1-01, P1-08). Second arm (PROPOSAL; allowed by Jason's 2026-12-02 answer (reading INFERRED, 2.2; not yet recorded, 3.5-14); runs only once the record holds it): the same network first pretrained on PPBF's own unmarked adult footage (P2-01, P2-05). Train at 250/500/1,000/1,500 frames (TRAIN-00), testing with whole boxers held out. PROPOSAL: keep training code and weights out of the MIT repo until ATT-4 is answered. Training uses PPBF's own PyTorch code (with torchvision constructors at `weights=None`, register L03; conflict 3.5-16), not an outside pose framework, and marking stays in the app, not an outside labelling tool (2026-12-03 findings, options A vs B and C). Who starts a run: 2.4 item 9. |
 | 7 | Evaluation per point, moment, angle and boxer; never one overall number | T6 A; OD-2026-10-02-006 | Not built | Gates in 4.2. |
 | 8 | Event models: start, contact and end from pose sequences; families by rule | D17; OD-2026-12-02-005; ACTIVE_WORK.md:318 | Not built | 4.3. Recognition on teaching footage only. |
-| 9 | On-device (FUTURE): tablet first, then PC, then phones | OD-2026-10-02-011 s1; OD-2026-10-03-007; T4 A | Speed shown on fake models (REPORTED) | PROPOSAL: self-hosted onnxruntime-web (IN) on WebGPU in fp32, behind sign-in; no CDN. |
+| 9 | On-device (FUTURE): tablet first, then PC, then phones | OD-2026-10-02-011 s1; OD-2026-10-03-007; T4 A | Speed shown on fake models (REPORTED) | PROPOSAL: self-hosted onnxruntime-web (IN) on WebGPU in fp32, behind sign-in; no CDN. Before any model is switched on: one written frame-preparation rule shared by the laptop and the app, or frame preparation built into the model itself (H7); a parity test on fixed clips (laptop and app outputs agree within a tolerance); fp32 before fp16; and a model version record. The findings put the main risk at this hand-over (their reading; H1–H6, H9–H10; TRANSFERRED); conversion evidence conflicts (their K7, K8). |
 | 10 | Coach review (FUTURE): coaches see machine proposals on teaching footage and correct them | OD-2026-10-02-011 s3 (proposals undesigned, the architect's); OD-2026-09-28-006 | Not built | Proposals never look like coach marks. Corrections feed the next round. Output is never used to assess the person filmed. |
-| 11 | Feedback loop: retrain step by step; withdrawn footage means retrain and retire | OD-2026-10-03-019 r2; T5 A | Not built | The first frames to mark are picked by clustering PPBF's own frames, with random selection as the comparison (P3-04, P3-08). PPBF's own model's uncertainty is used only once that model exists, and is tested against random. Each model version records which takes it learned from, so a withdrawal can retire it. |
+| 11 | Feedback loop: retrain step by step; withdrawn footage means retrain and retire | OD-2026-10-03-019 r2; T5 A | Not built | The first frames to mark are picked by clustering PPBF's own frames, with random selection as the comparison (P3-04, P3-08). PPBF's own model's uncertainty is used only once that model exists, and is tested against random. Each model version records which takes it learned from, so a withdrawal can retire it. Coach corrections of machine proposals leave only through the governed export (2026-12-03 findings, section 4 item 7). |
 
 ### 4.2 Evaluation gates (every threshold is a PROPOSAL for App Overwatch)
 | Gate | Go if (PROPOSAL) | Grounding |
@@ -469,7 +481,7 @@ Also found:
 6. **Screen:** the Label Agreement body-point section.
 7. **Server:** gold for body points, with importer and route (a locked test set of held-out boxers).
 8. **Server or operator script:** governed export (23-point manifest; adults only; withdrawn takes excluded; boxer groups; export log).
-9. **Off-repo, not an app PR:** the training and evaluation harness in `C:\Dev\ml` (gates 3–5).
+9. **Off-repo, not an app PR:** the training and evaluation harness in `C:\Dev\ml` (gates 3–5). Who starts it under OD-2026-12-03-003: 2.4 item 9.
 10. **FUTURE, after G5 only:** model storage behind sign-in (T4), a self-hosted runtime, and the proposal display (the architect's).
 
 Already owned elsewhere and left out of this split: the received punch (lane RPUNCH, plan #2350; RP-1a to RP-6 merged) and the D17 family seed (CL-D17FAM, #2347, merged).
@@ -481,7 +493,7 @@ Already owned elsewhere and left out of this split: the received punch (lane RPU
   - At the Click-Pose rate, 10,000 frames would take about 864 hours before any per-event overhead, well above TRAIN-00's range.
   - At the MPII rate it is about 275 hours, close to TRAIN-00's lower end (INFERRED arithmetic).
   - Gate 1's timer decides.
-- **Pretraining arm:** extra laptop GPU time. Whether it fits 6 GB is UNVERIFIED; published runs used 1–64 data-centre GPUs (P2-02).
+- **Pretraining arm:** extra laptop GPU time. Whether it fits 6 GB is UNVERIFIED; published runs used 1–64 data-centre GPUs (P2-02, P2-08).
 - **Attorney time** for ATT-1 to ATT-5: cost not known.
 
 ### 4.7 Where success is NOT SURE
@@ -509,11 +521,14 @@ This file stops at stages, gates and a PR outline. Column names, table shapes, r
   - Two adversarial reviewers checked the plan in two rounds:
     - Round 1, on the first draft: a rules review found 31 defects and an evidence review found 32.
     - Round 2, on the second version: 60 of the 63 were fixed and 3 partly. The partly fixed ones were the 4A quote splice, two unlabelled "no evidence found" lines, and the register CSV missing new rows. There were 27 new defects: 12 from the rules review and 15 from the evidence review.
-    - The lead fixed every round-2 defect in this version. These fixes were not re-reviewed.
+    - The lead fixed every round-2 defect in v3. The v4 review checked all 27 round-2 defects: 26 fixed, 1 partly (evidence N14, fixed in v4).
     - Jason's 2026-12-02 answer on footage came in after round 2 and is applied here, also not re-reviewed.
     - Not fixed, by choice: none. The reviewer reports are listed in section 6.
-  - Live main was last checked at 99ebd74d (2026-12-03 03:11Z), just before the PR was opened.
-- **Nothing was run against the app.** The inventory comes from reading code; BUILT does not mean seen working. Live main was read only through the GitHub API (compare, commit and PR lists, PR #2350 body, ontology.ts and the agreement files).
+    - Of the new OD-2026-12-03 entries, -001, -003, -004, -005 and -006 were read in the diff from ccfe06eb to main, in part; -002 (the drill import warning) at its index row only.
+  - Live main was checked at 99ebd74d (2026-12-03 03:11Z) when the PR was opened, and last at 1ee92fa3 (2026-12-03 20:40Z) for v4.
+  - **Version 4 (2026-12-03).** It adds the record changes on main up to 1ee92fa3 (OD-2026-12-03-001, -003, -005; REPLACE409; RPUNCH's reported defect), the 2026-12-03 train-outside findings, and the M08 fix in the register. One adversarial reviewer checked v4 and found 24 defects (2 high, 13 medium, 9 low). The lead fixed 22. Not fixed, by choice: D05 (names of other AI assistants: one is a verbatim code quote, and the rule this lane follows concerns its own assistant's details only) and D23 (existing repo paths). The fixes were not re-reviewed. That reviewer could not check line numbers at mirror 98f31a46 (its API read was blocked) and did not re-open outside papers or licence pages.
+  - The received-punch defect RPUNCH reported (deleting an event that another event counters or defends likely fails; ACTIVE_WORK.md:237 at main, REPORTED, untested) bears on withdrawal and adjudication (4.1 stage 11). It is RPUNCH's to fix.
+- **Nothing was run against the app.** The inventory comes from reading code; BUILT does not mean seen working. Live main was read only through the GitHub API (compare, commit and PR lists, PR #2350 body, ontology.ts and the agreement files; for v4, OWNER_DECISIONS.md and ACTIVE_WORK.md).
 - **Not readable here:** `C:\Dev\ml`, so all gate numbers are REPORTED from lane reports.
 - **Partly read:** long files (AGENT_KERNEL.md, OVERWATCH-HANDOFF-LIVE.md, backbone STATUS.md) were read at search hits only. The #2338 registry patch to A8 rows was not read. The search for missed binding ODs used keywords, not a full read of the 19,380-line file.
 - **Events research limits:**
@@ -524,7 +539,7 @@ This file stops at stages, gates and a PR outline. Column names, table shapes, r
 - **Data-rights limits:**
   - The MPII, Human3.6M, Penn Action, FineGym, PoseTrack and Kaggle pages were read only through search excerpts; all are OUT either way.
   - Not checked: the ONNX Runtime Android licence, patents, and Hugging Face or Roboflow datasets.
-  - 43 of 59 register rows were not re-checked by the reviewer.
+  - About 50 of 68 register rows have not been re-checked by a reviewer (count from the v4 review; B15, B16 and M06–M10 were checked by the lead only).
 - **Pose research:** Lightning Pose and the DeepLabCut protocol were read as preprints. ShadowPunch was read as abstract only (its PDF returned 403), and VATL4Pose at abstract and first-page level. BoxingVI and the MMA dataset were seen only in search snippets. Not searched: glove or wrap keypoints, and tablet latency of small from-scratch nets. The starting weights were not stated for P1-09, P3-01 or B-KinD's encoder.
 - **Not traced:** OD-2026-10-08-005 A-Q10b (late angle); OD-2026-09-28-006 ruling 3 (the restricted link to the person filmed); what happens to a coach's annotator ID at purge.
 
@@ -582,7 +597,7 @@ This file stops at stages, gates and a PR outline. Column names, table shapes, r
 - Miyaguchi et al. 2024, Judo combat phase annotation, arXiv 2412.07155 (full text)
 - Taketsugu & Ukita 2024, VATL4Pose, arXiv 2311.05041 (abstract)
 
-**Licence sources.** Each register row's URL and check date are in punch0_data_rights_register.csv. The main ones:
+**Licence sources.** Each register row's check date is in punch0_data_rights_register.csv, and its URL too, except rows B13–B16 and M06–M10, whose URLs are given only in this file (their rows in 3.4, or below). The main ones:
 - NVIDIA CUDA Toolkit EULA: https://docs.nvidia.com/cuda/eula/index.html (s1.2 and s1.3 quoted above)
 - NVIDIA cuDNN SLA: https://docs.nvidia.com/deeplearning/cudnn/latest/reference/eula.html
 - COCO terms of use: https://cocodataset.org/dataset/termsofuse.htm
@@ -615,7 +630,8 @@ This file stops at stages, gates and a PR outline. Column names, table shapes, r
   - -gate2-speed-2026-10-03.md; -gate3-readiness-2026-10-03.md; -02-next-slices-2026-10-08.md
   - -01-02-work-order-DRAFT.md (in part); TEACH-DATA-01-work-order.md
 - **Overwatch state:** `...\PPBF-overwatch\OVERWATCH-HANDOFF-LIVE.md` and `backbone-crossover\STATUS.md` (at search hits)
-- **Earlier findings** `...\findings\`: 2026-11-20-shadow-review-teach-shadow.md; 2026-11-20-shadow-wave.md; 2026-11-20-shadow-build-start.md
+- **Earlier findings** `...\findings\`: 2026-11-20-shadow-review-teach-shadow.md; 2026-11-20-shadow-wave.md; 2026-11-20-shadow-build-start.md; 2026-12-03-punch-train-outside-app.md (v4 additions)
+- **Main at 1ee92fa3, through the GitHub API (v4):** compare 99ebd74d...main; docs/current/OWNER_DECISIONS.md (OD-2026-12-03-001, -003, -005; lines 797, 903); docs/current/ACTIVE_WORK.md:163, :234, :236, :237, :241; PR #2364 state (draft, no comments or reviews on 2026-12-03)
 - **Knowledge pack** (2026-10-22): 00-README.md, 01-PPBF-ORIENTATION.md, 02-DESIGN-WHAT-BINDS.md; the registry CSV (A8 rows)
 - **Working notes from this session** (saved as artifacts):
   - punch0_inventory.md; punch0_ml_lanes_summary.md
