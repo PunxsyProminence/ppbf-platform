@@ -5,9 +5,10 @@
 --
 -- WHAT A ROW IS. One showing of one app note to one member of staff: which
 -- note (the nine keys of the Backbone spine's app_notes), which member it is
--- about, the save it rode on (a sparring segment, a sparring incident or a
--- bout), whether it showed in full or as a badge, when and to whom -- and, when
--- someone taps "seen", who and when (no reason asked).
+-- about, the save it rode on (a sparring segment, a sparring incident, a bout,
+-- a drill assignment or a workout issue), whether it showed in full or as a
+-- badge, when and to whom -- and, when someone taps "seen", who and when (no
+-- reason asked).
 --
 -- WHY IT IS STORED. PK-01: a note shows in full once per member per rolling 7
 -- days, then as a badge. The app reads the last full showing of that note for
@@ -60,8 +61,16 @@ alter table pilot.app_note_events
       'pro_override_docs', 'usab_incident_report', 'usab_medical_restriction', 'concussion_information'
     )
   ),
+  -- drill_assignment and workout_issue (lane BB2-FU, PR FU-3; plan PR #2379,
+  -- OVERWATCH Q2 A and Q3 A): a sparring-level drill a coach assigns (Coach
+  -- Cards and progression assignments write pilot.drill_assignments; the
+  -- source id is its assignment_id) and a sparring-level workout a coach issues
+  -- (pilot.workout_issues; the source id is its issue_id). Widened HERE, in
+  -- place, because this file drops and re-adds every check on each run: a
+  -- later file widening it would have this one put the narrow check back at
+  -- the next release.
   add constraint pilot_app_note_events_source_kind_check check (
-    source_kind in ('sparring_exposure', 'sparring_incident', 'bout_record')
+    source_kind in ('sparring_exposure', 'sparring_incident', 'bout_record', 'drill_assignment', 'workout_issue')
   ),
   add constraint pilot_app_note_events_source_id_check check (length(btrim(source_id)) between 1 and 200),
   add constraint pilot_app_note_events_display_check check (display in ('full', 'badge')),
