@@ -16,16 +16,36 @@ export const PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE =
 
 /**
  * SAVEFAIL-2 P1. One plain "connection dropped" sentence for a floor write
- * whose request got no answer (fetch rejected). Same form as Mark here and
- * Send to TV: what is not known, whether the screen checked again, what to
- * do now. Never error.message.
+ * that got no usable answer. Same form as Mark here and Send to TV: what is
+ * not known, whether the screen checked again, what to do now. Never
+ * error.message.
+ *
+ * A server's own refusal is thrown as a SaveRefusal and keeps the server's
+ * words. Any other failure (fetch rejected, an HTML gateway page that will not
+ * parse, anything unexpected) is an unanswered write: not known either way.
  */
+export class SaveRefusal extends Error {}
+
 export function isConnectionDrop(error: unknown): boolean {
-  // fetch() rejects with a TypeError on a network drop; an answered refusal
-  // is thrown by the callers as a plain Error carrying the server's words.
-  return error instanceof TypeError;
+  return !(error instanceof SaveRefusal);
 }
 
 export function connectionDroppedLine(notKnown: string, next: string, checkedAgain = false): string {
   return `The connection dropped. It is not known whether ${notKnown}.${checkedAgain ? ' The screen checked again.' : ''} ${next}`;
+}
+
+/**
+ * SAVEFAIL-2 P2. After a write got no answer the screen reads again before it
+ * invites a retry. The re-read decides which of three lines is said.
+ */
+export type RecheckOutcome = 'saved' | 'not_saved' | 'unknown';
+
+export function recheckLine(subject: string, outcome: RecheckOutcome): string {
+  if (outcome === 'saved') {
+    return `The connection dropped, and the screen checked again: ${subject} saved.`;
+  }
+  if (outcome === 'not_saved') {
+    return `The connection dropped, and the screen checked again: ${subject} did not save. Try again.`;
+  }
+  return `The connection dropped. It is not known whether ${subject} saved, and the screen could not check. Look at the list before you enter it again.`;
 }

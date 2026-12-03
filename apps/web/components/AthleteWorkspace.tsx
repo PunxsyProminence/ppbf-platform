@@ -59,7 +59,7 @@ import type { AthleteDrillDetail } from '@/src/server/pilot/drillLibraryV3';
 import { NO_ATHLETE_NOTE_PLACEHOLDER, isSystemCheckInNote } from '@/src/shared/sessionNoteSemantics';
 import AthleteImHere, { useTodaySchedulerRead, type TodaySchedulerRead } from './AthleteImHere';
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
-import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE, connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
+import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE, SaveRefusal, connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
 import { useTabParam } from './useTabParam';
 
 type TabID = 'my-dashboard' | 'athlete-floor' | 'smart-goals' | 'attempt-log' | 'tracks' | 'assessments' | 'bio-checkin' | 'drill-library' | 'rabbit-holes' | 'message-coach' | 'schedule-session' | 'shadow';
@@ -2446,11 +2446,41 @@ export default function AthleteWorkspace() {
       }
     } catch (error) {
       /* No answer is not "nothing was saved": that is not known. The plain
-         line is shown, never error.message (the browser's own text). */
-      setBackendSyncMessage(isConnectionDrop(error)
-        ? connectionDroppedLine('training started', 'Look at your card before you press Start training again, and tell a coach you are here.')
-        : `${error instanceof Error ? error.message : 'Training did not start.'} `
-          + "Nothing was saved, so there is no training to end. Tell a coach you are here.");
+         line is shown, never error.message (the browser's own text). Read the
+         sessions again BEFORE inviting a retry: every press makes a new
+         session id, so a repeat of a start that landed would open a second
+         session (SAVEFAIL-2 P2). */
+      if (isConnectionDrop(error)) {
+        let outcome: 'saved' | 'not_saved' | 'unknown' = 'unknown';
+        try {
+          const reread = await fetch(
+            `${apiBase()}/api/pilot/sessions/list?athlete_id=${encodeURIComponent(backendAthleteId)}`,
+            { method: 'GET', credentials: 'include' },
+          );
+          const listed = reread.ok ? ((await reread.json()) as { items?: unknown[] } | null) : null;
+          if (listed && Array.isArray(listed.items)) {
+            outcome = listed.items.some((item) => (item as { session_id?: unknown } | null)?.session_id === sessionId)
+              ? 'saved'
+              : 'not_saved';
+          }
+        } catch {
+          outcome = 'unknown';
+        }
+        if (outcome === 'saved') {
+          setBackendSyncMessage('The connection dropped, and the screen checked again: your training start saved.');
+          setCheckInFailed(false);
+          void loadStoredSessions();
+          void loadTrainingCard();
+          return;
+        }
+        setBackendSyncMessage(outcome === 'not_saved'
+          ? 'The connection dropped, and the screen checked again: training did not start. Press Start training again, and tell a coach you are here.'
+          : 'The connection dropped. It is not known whether training started, and the screen could not check. Look at your card before you press Start training again, and tell a coach you are here.');
+        setCheckInFailed(true);
+        return;
+      }
+      setBackendSyncMessage(`${error instanceof Error ? error.message : 'Training did not start.'} `
+        + "Nothing was saved, so there is no training to end. Tell a coach you are here.");
       setCheckInFailed(true);
     } finally {
       checkingInRef.current = false;
@@ -2545,7 +2575,7 @@ export default function AthleteWorkspace() {
 
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(payload.error || '');
+        throw new SaveRefusal(payload.error || '');
       }
 
       setActiveSessionRecord(null);

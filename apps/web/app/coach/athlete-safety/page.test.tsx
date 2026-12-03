@@ -476,6 +476,53 @@ test('recording sends the full record with empty fields as null, then reloads', 
   expect(await screen.findByText('Injury recorded.')).toBeTruthy();
 });
 
+describe('a save that gets no answer reads again before it invites a retry (SAVEFAIL-2 P2)', () => {
+  async function dropRecord(after: 'same' | 'saved' | 'fails') {
+    await openAthlete();
+    const base = global.fetch as jest.Mock;
+    let dropped = false;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes('/api/pilot/coach/injuries') && init?.method === 'POST' && JSON.parse(String(init.body)).action === 'record') {
+        dropped = true;
+        if (after === 'saved') {
+          injuriesReply = [...injuriesReply, {
+            ...WRIST, injury_id: 'inj-new', injury_date: '2026-10-01', body_area: 'knee', injury_type: 'other',
+            context: 'training', reported_by: 'athlete', staff_note: '',
+          }];
+        }
+        throw new TypeError('Failed to fetch');
+      }
+      if (dropped && after === 'fails' && u.includes('/api/pilot/coach/injuries?athlete_id=ath-1')) throw new TypeError('Failed to fetch');
+      return base(url, init);
+    }) as unknown as typeof fetch;
+    fireEvent.change(screen.getByLabelText('Date of injury'), { target: { value: '2026-10-01' } });
+    fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'knee' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record injury' }));
+    });
+  }
+
+  test('nothing new on the list: it did not save, try again, and the form is kept', async () => {
+    await dropRecord('same');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    expect(screen.queryByText(/connection failed/)).toBeNull();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-10-01');
+  });
+
+  test('the record is on the list: it saved', async () => {
+    await dropRecord('saved');
+    expect(await screen.findByText(/the injury record saved\./)).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
+  });
+
+  test('the list cannot be read again: could not check, and the form is kept', async () => {
+    await dropRecord('fails');
+    expect(await screen.findByText(/It is not known whether the injury record saved, and the screen could not check\./)).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-10-01');
+  });
+});
+
 test("a refusal is shown in the server's words", async () => {
   postReply = { status: 400, body: { error: 'returnedOn cannot be before injuryDate.' } };
   await openAthlete();

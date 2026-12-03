@@ -417,6 +417,61 @@ describe('coach sparring record screen', () => {
     expect(gets).toHaveLength(2);
   });
 
+  describe('a save that gets no answer reads again before it invites a retry (SAVEFAIL-2 P2)', () => {
+    async function dropThenSave(after: 'same' | 'saved' | 'fails') {
+      installFetch();
+      const base = global.fetch as jest.Mock;
+      let sent: Record<string, unknown> | null = null;
+      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/pilot/coach/sparring-exposure') && init?.method === 'POST') {
+          sent = JSON.parse(String(init.body));
+          throw new TypeError('Failed to fetch');
+        }
+        if (sent && url.includes('/api/pilot/coach/sparring-exposure')) {
+          if (after === 'fails') throw new TypeError('Failed to fetch');
+          if (after === 'saved') {
+            const got = (await (await base(input, init)).json()) as { entries: unknown[] };
+            const row = entry({
+              exposure_id: 'new-1', sparring_day: sent.session_date, sparring_type: sent.sparring_type,
+              time_under_impact_sec: sent.time_under_impact_sec,
+            });
+            return { ok: true, status: 200, json: async () => ({ ...got, entries: [row, ...got.entries] }) } as Response;
+          }
+        }
+        return base(input, init);
+      }) as unknown as typeof fetch;
+      await act(async () => {
+        render(<CoachSparringExposurePage />);
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } });
+      });
+      fillRequired();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save segment' }));
+      });
+    }
+
+    test('the re-read finds nothing new: it did not save, try again, and the form is kept', async () => {
+      await dropThenSave('same');
+      expect(screen.getByRole('alert').textContent).toMatch(/the sparring segment did not save\. Try again\./);
+      expect((screen.getByLabelText('Minutes') as HTMLInputElement).value).toBe('1');
+    });
+
+    test('the re-read finds the segment: it saved', async () => {
+      await dropThenSave('saved');
+      expect(screen.getByRole('status').textContent).toMatch(/the sparring segment saved\./);
+      expect((screen.getByLabelText('Minutes') as HTMLInputElement).value).toBe('');
+    });
+
+    test('the re-read fails too: could not check, and the form is kept', async () => {
+      await dropThenSave('fails');
+      expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved, and the screen could not check\./);
+      expect((screen.getByLabelText('Minutes') as HTMLInputElement).value).toBe('1');
+    });
+  });
+
   test('a refused save shows the route\'s reason and is not reported as saved', async () => {
     await renderAndPick({ postStatus: 400, postError: 'Unsupported session_date: cannot be after today' });
     fillRequired();

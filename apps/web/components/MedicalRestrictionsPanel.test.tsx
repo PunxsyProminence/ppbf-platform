@@ -250,6 +250,50 @@ test('records a new restriction with the fields entered', async () => {
   });
 });
 
+describe('a save that gets no answer reads again before it invites a retry (SAVEFAIL-2 P2)', () => {
+  const NEW_ROW = { ...ROW, restriction_id: 'f1d5c1aa-0000-4000-8000-0000000000aa', source: 'ringside_affidavit', start_date: '2026-11-10', minimum_end_date: '2026-12-10' };
+
+  async function fillAndSave(readsAfter: 'same' | 'saved' | 'fails') {
+    createPersistentRoleSession('coach');
+    let posted = false;
+    global.fetch = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posted = true;
+        throw new TypeError('Failed to fetch');
+      }
+      if (posted && readsAfter === 'fails') throw new TypeError('Failed to fetch');
+      return { ok: true, status: 200, json: async () => ({ ok: true, restrictions: posted && readsAfter === 'saved' ? [NEW_ROW] : [] }) } as Response;
+    }) as unknown as typeof fetch;
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    await openFor('No medical restriction on file for this athlete.');
+    fireEvent.click(screen.getByRole('button', { name: 'Record a restriction' }));
+    fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'ringside_affidavit' } });
+    fireEvent.change(screen.getByLabelText('Loss of consciousness'), { target: { value: 'unknown' } });
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-11-10' } });
+    fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-12-10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save restriction' }));
+  }
+
+  test('the re-read finds nothing new: it did not save, try again, and the form stays', async () => {
+    await fillAndSave('same');
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    expect(screen.queryByText(/Nothing was saved/)).toBeNull();
+    expect((screen.getByLabelText('Start date') as HTMLInputElement).value).toBe('2026-11-10');
+  });
+
+  test('the re-read finds the record: it saved', async () => {
+    await fillAndSave('saved');
+    expect(await screen.findByText(/the restriction record saved\./)).toBeTruthy();
+    expect(screen.queryByLabelText('Start date')).toBeNull();
+  });
+
+  test('the re-read fails too: could not check, look before entering it again, and the form stays', async () => {
+    await fillAndSave('fails');
+    expect(await screen.findByText(/It is not known whether the restriction record saved, and the screen could not check\. Look at the list before you enter it again\./)).toBeTruthy();
+    expect((screen.getByLabelText('Start date') as HTMLInputElement).value).toBe('2026-11-10');
+  });
+});
+
 /*
  * OW25-36 A: "'Choose…', Save asks for both (Recommended)". Nothing is
  * pre-picked, so a skipped field can never save as an answer nobody gave.

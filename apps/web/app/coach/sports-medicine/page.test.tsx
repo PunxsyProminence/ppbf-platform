@@ -455,8 +455,42 @@ test('a dropped connection on place shows the plain line, never the browser text
   fireEvent.click(screen.getByRole('button', { name: 'Place hold' }));
 
   await screen.findByText('Hold Not Placed');
-  expect(screen.getByText(/The connection dropped\. It is not known whether the hold was placed\./)).toBeTruthy();
+  expect(screen.getByText(/The connection dropped, and the screen checked again: the hold did not save\. Your sentences are kept\. Place it again\./)).toBeTruthy();
   expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  // The form is still open with what the coach typed.
+  expect((screen.getByLabelText(/What this athlete reads/) as HTMLTextAreaElement).value).toBe('Resting your wrist.');
+});
+
+test('a dropped connection on place, then a read that also fails, says it is not known and keeps the typed sentence', async () => {
+  let posted = false;
+  let readsFail = true;
+  const harness = mockWriteFetch({
+    holdsBefore: [],
+    holdsAfter: [],
+    post: () => {
+      throw new TypeError('Failed to fetch');
+    },
+  });
+  const base = global.fetch as jest.Mock;
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') posted = true;
+    else if (posted && readsFail && String(input).includes('/training-holds')) throw new TypeError('Failed to fetch');
+    return base(input, init);
+  }) as unknown as typeof fetch;
+
+  render(<SportsMedicinePage />);
+  await openPlaceForm();
+  fireEvent.change(screen.getByLabelText(/What this athlete reads/), { target: { value: 'Resting your wrist.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Place hold' }));
+
+  await screen.findByText(/It is not known whether the hold was placed, and the screen could not check\./);
+  expect(harness.posted).toHaveLength(1);
+
+  // Once a read succeeds the form is back with what the coach typed.
+  readsFail = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+  const box = await screen.findByLabelText(/What this athlete reads/);
+  expect((box as HTMLTextAreaElement).value).toBe('Resting your wrist.');
 });
 
 test('a hold with no athlete sentence is refused before the request is sent', async () => {

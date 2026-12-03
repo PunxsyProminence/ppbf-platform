@@ -11,7 +11,7 @@ import WorkAxis from '@/components/WorkAxis';
 import PastTrainingHolds from '@/components/PastTrainingHolds';
 import ArmedButton from '@/components/ArmedButton';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
-import { connectionDroppedLine, isConnectionDrop } from '@/components/saveFailureWords';
+import { SaveRefusal, connectionDroppedLine, isConnectionDrop } from '@/components/saveFailureWords';
 import ClusterNav from '@/components/ClusterNav';
 import {
   clearanceBadge,
@@ -387,7 +387,7 @@ export default function SportsMedicinePage() {
     });
     if (!response.ok) {
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
-      throw new Error(refusalWords({ error: payload.error, status: response.status }));
+      throw new SaveRefusal(refusalWords({ error: payload.error, status: response.status }));
     }
     return (await response.json().catch(() => null)) as { ok?: unknown; hold?: unknown } | null;
   };
@@ -464,12 +464,37 @@ export default function SportsMedicinePage() {
         });
       }
     } catch (error) {
+      if (isConnectionDrop(error)) {
+        /* No usable answer: not known either way. Read again BEFORE inviting
+           a retry (the server allows one active hold, so repeating a hold
+           that landed is refused). The typed sentences stay in the form
+           unless the read finds a hold: nothing the coach wrote is thrown
+           away on a guess. */
+        const typed = form.athlete_explanation.trim();
+        const settled = await refreshHold(athleteId, { hold: null, hold_read: 'unavailable' }, false);
+        const found = settled?.hold_read === 'loaded' ? settled.hold : null;
+        const ownHold = found && (found as ActiveHold & { athlete_explanation?: unknown }).athlete_explanation === typed;
+        if (ownHold) {
+          // It saved. The row now shows the active hold itself; a "Hold Not
+          // Placed" stamp beside it would be untrue.
+          setRefusalFor(athleteId, null);
+        } else {
+          setRefusalFor(athleteId, {
+            athleteId,
+            stamp: 'Hold Not Placed',
+            message: found
+              ? 'The connection dropped, and the screen checked again: a different hold is already active for this athlete. It is the one shown. Your sentences are kept.'
+              : settled?.hold_read === 'loaded'
+                ? 'The connection dropped, and the screen checked again: the hold did not save. Your sentences are kept. Place it again.'
+                : 'The connection dropped. It is not known whether the hold was placed, and the screen could not check. Press Check again before you place it again; your sentences are kept.',
+          });
+        }
+        return;
+      }
       setRefusalFor(athleteId, {
         athleteId,
         stamp: 'Hold Not Placed',
-        message: isConnectionDrop(error)
-          ? connectionDroppedLine('the hold was placed', 'Look at the row before placing it again.', true)
-          : error instanceof Error ? error.message : 'The hold was not placed.',
+        message: error instanceof Error ? error.message : 'The hold was not placed.',
       });
       // A refusal is news about the row: "Hold already exists ... lift it
       // first" means the board's "no hold" is out of date. Read it again
@@ -514,7 +539,7 @@ export default function SportsMedicinePage() {
         setLiftNotes((current) => ({ ...current, [athleteId]: '' }));
         return;
       }
-      throw new Error(
+      throw new SaveRefusal(
         settled?.hold && settled.hold.hold_id !== holdId
           ? 'The gym’s server did not confirm this lift, and a different hold is now active for this athlete. It is the one shown.'
           : 'The gym’s server did not confirm this lift. The hold is still shown; check again before relying on it.',

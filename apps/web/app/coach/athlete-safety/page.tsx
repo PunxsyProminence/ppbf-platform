@@ -29,6 +29,7 @@ import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
 import ReturnPlanBlock, { type Outcome } from '@/components/ReturnPlanBlock';
 import WorkAxis from '@/components/WorkAxis';
+import { type RecheckOutcome, recheckLine } from '@/components/saveFailureWords';
 import { painScoreLabel } from '@/src/shared/painScoreLabel';
 
 // ATHLETE SAFETY (S2-3 "A: One job page"; lane AS-5): one athlete's Injury
@@ -486,7 +487,47 @@ export default function AthleteSafetyPage() {
       setEditing(null);
       await load(current.current, true);
     } catch {
-      fail('That was not saved: the connection failed.');
+      /* No usable answer: whether it saved is not known. The record is a plain
+         insert with no repeat guard, so read the list again BEFORE inviting a
+         retry (SAVEFAIL-2 P2). The form is kept unless the read shows it saved. */
+      const id = current.current;
+      const before = injuries ? new Set(injuries.map((i) => i.injury_id)) : null;
+      let list: Injury[] | null = null;
+      try {
+        const res = await fetch(`${apiBase()}/api/pilot/coach/injuries?athlete_id=${encodeURIComponent(id)}`, {
+          method: 'GET', credentials: 'include',
+        });
+        const payload = res.ok ? ((await res.json()) as { injuries?: unknown; candidates?: Candidates } | null) : null;
+        if (payload && Array.isArray(payload.injuries) && current.current === id) {
+          list = payload.injuries as Injury[];
+          setInjuries(list);
+          setCandidates(payload.candidates ?? NO_CANDIDATES);
+        }
+      } catch {
+        list = null;
+      }
+      let outcome: RecheckOutcome = 'unknown';
+      if (list) {
+        const sent = body as Record<string, unknown>;
+        const matches = (i: Injury) => (['injury_date', 'body_area', 'injury_type', 'context', 'reported_by', 'staff_note'] as const)
+          .every((k) => String(i[k] ?? '') === String(sent[k] ?? ''));
+        if (sent.action === 'update') {
+          const now = list.find((i) => i.injury_id === sent.injury_id);
+          outcome = now && matches(now) ? 'saved' : 'unknown';
+        } else if (before) {
+          // "Did not save" only when nothing new is on the list at all: a new
+          // row that differs in a trimmed word is not proof it did not save.
+          const added = list.filter((i) => !before.has(i.injury_id));
+          outcome = added.some(matches) ? 'saved' : added.length === 0 ? 'not_saved' : 'unknown';
+        }
+      }
+      if (outcome === 'saved') {
+        setMessage({ text: recheckLine('the injury record', 'saved'), error: false });
+        setForm(EMPTY_FORM);
+        setEditing(null);
+      } else {
+        fail(recheckLine('the injury record', outcome));
+      }
     } finally {
       setBusy(false);
     }
