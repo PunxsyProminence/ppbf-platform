@@ -69,6 +69,7 @@ const COHORT_ROWS = committedRowCount(COHORTS_CSV);
 const REGISTRY_ROWS = DISCIPLINE_ROWS + LEVEL_ROWS + COHORT_ROWS;
 const REGISTRY_COUNTS = { disciplines: DISCIPLINE_ROWS, levels: LEVEL_ROWS, cohorts: COHORT_ROWS };
 const DRILL_ROWS = committedRowCount('drill-library/seed_drill_library.csv');
+const UNIVERSAL_RULE_ROWS = committedRowCount('drill-library/seed_universal_stop_rules.csv');
 const TEMPLATE_ROWS = committedRowCount('workout-templates/seed_workout_templates.csv');
 const SCRIPT_ROWS = committedRowCount('session-scripts/seed_session_scripts.csv');
 /**
@@ -934,7 +935,7 @@ describe('the content-import command (scripts/pilot-content-import.ts)', () => {
     // hold, in ONE transaction -- one import, one audit row: the drills'
     // discipline foreign key is satisfied by disciplines written earlier in
     // it, and the template items' drill foreign key by the drills.
-    expect(applied.stdout).toContain(`RESULT: COMMITTED -- ${PATHWAY_ROWS + REGISTRY_ROWS + DRILL_ROWS + TEMPLATE_ROWS + SCRIPT_ROWS + TRACK_ROWS + CATALOG_ROWS} item(s) written`);
+    expect(applied.stdout).toContain(`RESULT: COMMITTED -- ${PATHWAY_ROWS + REGISTRY_ROWS + DRILL_ROWS + UNIVERSAL_RULE_ROWS + TEMPLATE_ROWS + SCRIPT_ROWS + TRACK_ROWS + CATALOG_ROWS} item(s) written`);
     expect(applied.stdout).toContain(`  workout-templates: inserted ${TEMPLATE_ROWS + TEMPLATE_LABEL_ENTRIES}`);
     expect(applied.stdout).toContain(`  session-scripts: inserted ${SCRIPT_ROWS + SCRIPT_LABEL_ENTRIES}`);
     expect(await committedCounts('gym_cli')).toEqual({ ...REGISTRY_COUNTS, ledger: REGISTRY_ROWS + PATHWAY_ROWS + CATALOG_LEDGER_ROWS, audit: 1, shadowEvents: 1 });

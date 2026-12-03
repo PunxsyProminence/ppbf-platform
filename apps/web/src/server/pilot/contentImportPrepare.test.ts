@@ -22,7 +22,7 @@ const REAL_SEED_DATA = path.resolve(__dirname, '../../../seed-data');
 const DATASET_FOLDERS = ['multidiscipline', 'competence-cohorts', 'drill-library', 'workout-templates', 'session-scripts', 'transfer-claims'];
 const CHUNKS = 'shadow-research/2026-08-07/seed_shadow_library_chunks.csv';
 
-const REVISED_DRILL = 'drl_7f812fecacfee4'; // Touch to Reposition: 3 scale rows, 10 stop rules
+const REVISED_DRILL = 'drl_7f812fecacfee4'; // Touch to Reposition: 3 scale rows, 5 stop rules
 const TEMPLATE = 'wtp_216dfa4227233d'; // Intro to Boxing -- Session 1: 7 items
 
 let root: string;
@@ -202,10 +202,10 @@ describe('content:prepare merges a hand-off into the committed files', () => {
     expect(prepare(true).code).toBe(0);
     const afterStops = table('drill-library/seed_drill_stop_rules.csv');
 
-    // The revised drill's 10 committed stop rules become the package's 2; its
+    // The revised drill's 5 committed stop rules become the package's 2; its
     // committed ids are kept where (drill, ordinal) matches.
     const revised = afterStops.filter((row) => row.drill_id === REVISED_DRILL);
-    expect(beforeStops.filter((row) => row.drill_id === REVISED_DRILL)).toHaveLength(10);
+    expect(beforeStops.filter((row) => row.drill_id === REVISED_DRILL)).toHaveLength(5);
     expect(revised.map((row) => [row.ordinal, row.stop_rule_id])).toEqual(
       beforeStops.filter((row) => row.drill_id === REVISED_DRILL && ['1', '2'].includes(row.ordinal)).map((row) => [row.ordinal, row.stop_rule_id]),
     );
@@ -213,7 +213,7 @@ describe('content:prepare merges a hand-off into the committed files', () => {
       'Stop when exits become late on consecutive reps.',
       'Stop when fatigue makes balance recovery unreliable.',
     ]);
-    expect(afterStops).toHaveLength(beforeStops.length - 10 + 2 + 1);
+    expect(afterStops).toHaveLength(beforeStops.length - 5 + 2 + 1);
 
     // Every other drill's rows are exactly what they were.
     const untouched = (rows: Record<string, string>[]) => rows.filter((row) => row.drill_id !== REVISED_DRILL && row.drill_id !== MINT.drill('boxing', 'Mirror Jab'));
@@ -238,7 +238,13 @@ describe('content:prepare merges a hand-off into the committed files', () => {
     const afterCues = table('drill-library/seed_drill_cues.csv');
     expect(afterCues.filter((row) => row.drill_id === REVISED_DRILL)).toEqual([]);
     expect(afterCues.filter((row) => row.drill_id !== REVISED_DRILL)).toEqual(beforeCues.filter((row) => row.drill_id !== REVISED_DRILL));
-    expect(table('drill-library/seed_drill_empty_children.csv').map((row) => [row.drill_id, row.child_file])).toEqual([[REVISED_DRILL, 'seed_drill_cues.csv']]);
+    expect(table('drill-library/seed_drill_empty_children.csv').map((row) => [row.drill_id, row.child_file])).toContainEqual([REVISED_DRILL, 'seed_drill_cues.csv']);
+  });
+
+  it('a drill named empty in a child file that the package also sends rows for keeps those rows: rows win, as the loader has it', () => {
+    writePackageFile('seed_drill_empty_children.csv', [{ organization_id: '{{PPBF_ORG_ID}}', drill_id: REVISED_DRILL, child_file: 'seed_drill_stop_rules.csv' }]);
+    expect(prepare(true).code).toBe(0);
+    expect(table('drill-library/seed_drill_stop_rules.csv').filter((row) => row.drill_id === REVISED_DRILL).map((row) => row.ordinal)).toEqual(['1', '2']);
   });
 
   it("replaces a template's items as one set and leaves the other templates' items alone", () => {
