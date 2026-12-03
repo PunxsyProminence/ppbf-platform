@@ -3,7 +3,7 @@ import { writeCsv } from './csv';
 import { keptWhenTheHeaderOmits } from './datasets/drills';
 import { type IdKind, isNewId } from './ids';
 import { referenceSetsFromBaseline } from './referenceSets';
-import { committedPath, FILE_SPECS } from './specs';
+import { committedPath, FILE_SPECS, fileSpecByName } from './specs';
 import type { FileSpec, Finding, ParsedFile, ParsedPackage, ReferenceSets } from './types';
 import { type MintedIds, newIdKindOf, parseFile, rowKey, validateParsed, type ValidationResult } from './validate';
 import { normalizeCell, splitList } from './values';
@@ -207,6 +207,14 @@ function mergeFile(
   if (spec.parent) {
     const parentColumn = spec.parent.column;
     const byParent = new Map<string, Cells[]>();
+    // A drill the package names empty in this child file (seed_drill_empty_children.csv)
+    // loses its committed rows here, so the committed files agree with the manifest.
+    for (const named of validation.parsed.files) {
+      if (named.spec.file !== 'seed_drill_empty_children.csv') continue;
+      for (const row of named.rows) {
+        if (row.values.child_file === spec.file) byParent.set(row.values[parentColumn] ?? '', []);
+      }
+    }
     for (const cells of prepared) {
       const list = byParent.get(cells[parentColumn]) ?? [];
       list.push(cells);
@@ -314,7 +322,20 @@ export function preparePackage(input: PrepareInput): PrepareResult {
 
   const counter = { childIds: 0 };
   const changes: FileChange[] = [];
-  for (const packageFile of validation.parsed.files) {
+  // A child file the package names empty for a drill (seed_drill_empty_children.csv)
+  // is merged even when the package sends no file for it, so the drill's committed
+  // rows there go.
+  const filesToMerge = [...validation.parsed.files];
+  for (const named of validation.parsed.files) {
+    if (named.spec.file !== 'seed_drill_empty_children.csv') continue;
+    for (const row of named.rows) {
+      const target = fileSpecByName(row.values.child_file ?? '');
+      if (target && !filesToMerge.some((file) => file.spec === target)) {
+        filesToMerge.push({ path: `${target.folder}/${target.file}`, spec: target, header: [], rows: [] });
+      }
+    }
+  }
+  for (const packageFile of filesToMerge) {
     const spec = packageFile.spec;
     const committed = baseline.files.find((file) => file.spec === spec);
     const before = baselineText.get(committedPath(spec)) ?? null;

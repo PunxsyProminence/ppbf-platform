@@ -55,7 +55,9 @@ import {
 // lineage's current head (superseded_at is null; exactly one per lineage,
 // content-import migration :155-157). A child file replaces a drill's rows in
 // that file only when it has at least one row for the drill; otherwise the
-// drill keeps what it has (canonical.ts datasetUnits, the same rule).
+// drill keeps what it has (canonical.ts datasetUnits, the same rule), unless
+// seed_drill_empty_children.csv names that child file for the drill: then the new
+// version has zero rows there (empty on purpose; no table, not hashed).
 //
 // pilot.drills IS NEVER TOUCHED (OD-2026-09-16-001 clause 5): a gym's adopted
 // drill keeps pointing at the version it adopted; moving it to a newer version
@@ -69,6 +71,7 @@ import {
 const DATASET = datasetSpec('drill-library');
 const ROOT = rootFileSpec(DATASET);
 const TRANSFER = rootFileSpec(datasetSpec('transfer-claims'));
+const EMPTY_CHILDREN = childSpec('seed_drill_empty_children.csv');
 
 function childSpec(file: string): FileSpec {
   const spec = DATASET.files.find((candidate) => candidate.file === file);
@@ -417,6 +420,12 @@ export const DRILL_LIBRARY_ENGINE: DatasetEngine = {
       };
       for (const child of CHILD_TABLES) {
         const rows = packageChildren.get(child.spec)?.get(key);
+        // EMPTY ON PURPOSE (specs/drills.ts, seed_drill_empty_children.csv): the
+        // package names this child file for the drill and gives it no rows
+        // there, so the next version has zero rows instead of the stored ones.
+        // Rows in the file win over the name: the committed manifest outlives
+        // the day someone writes a rule for the drill again.
+        const emptyOnPurpose = (packageChildren.get(EMPTY_CHILDREN)?.get(key) ?? []).some((row) => row.values.child_file === child.spec.file);
         effective.children.set(
           child.spec,
           rows && rows.length > 0
@@ -424,7 +433,7 @@ export const DRILL_LIBRARY_ENGINE: DatasetEngine = {
               id: child.idColumn ? row.values[child.idColumn] ?? '' : '',
               content: storedContent(child.spec, row.values, notStored(child.spec)),
             }))
-            : database?.children.get(child.spec) ?? [],
+            : emptyOnPurpose ? [] : database?.children.get(child.spec) ?? [],
         );
       }
       if (database) unit.databaseSha256 = unitHash(database);

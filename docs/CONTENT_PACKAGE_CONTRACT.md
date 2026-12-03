@@ -333,7 +333,7 @@ Rules:
 
 ### 5. Drills
 
-A drill and its rows in the four child files are ONE unit: under R2 a change anywhere makes a new drill version and the old version is kept (and stays live for gyms that adopted it). A child file replaces the full set of rows only for drills that have at least one row in it; a drill with no rows there keeps what it has.
+A drill and its rows in the four child files are ONE unit: under R2 a change anywhere makes a new drill version and the old version is kept (and stays live for gyms that adopted it). A child file replaces the full set of rows only for drills that have at least one row in it; a drill with no rows there keeps what it has, unless seed_drill_empty_children.csv names that file for the drill (empty on purpose).
 
 Loaded today: seed-reference-data workflow, dataset drill-library (npm run seed:drill-library; npm run seed:drill-secondary-skills loads the same dataset, because secondary skills are part of a drill's version), through the content-import core: a new drill is inserted, a changed one becomes a new version with every child row re-minted and the old version kept live for gyms that adopted it, an unchanged one is skipped. Rows the retired loader wrote before #1020 may hold a '|' grounding list as ONE array element (it split on ';' and ',' only); the content hash re-splits it, so that stored form never reads as a revision. New secondary-skill links are held by the row rules below, not by a pinned file.
 
@@ -457,6 +457,20 @@ Rules:
 
 - The drill has a primary skill_id, and the secondary skill is not that same code.
 - expected_primary_skill_id, when given, equals the drill's primary skill_id.
+
+#### drill-library/seed_drill_empty_children.csv
+
+One row = one child file of one drill that is empty on purpose. Identity: drill_id + child_file. Rows belong to their drill (drill_id).
+
+| column | required | allowed | meaning |
+| --- | --- | --- | --- |
+| organization_id |  | `{{PPBF_ORG_ID}}` or blank | The seed workflow (or the signed-in session) decides the organization. |
+| drill_id | yes | drl_ and 14 lowercase hex characters or new:<short-name>; must be a drill in the package or the committed library | The drill's lineage key (its first version's id), or the new:<short-name> of a drill in this package. |
+| child_file | yes | text | Which child file is empty for this drill: seed_drill_scale_levels.csv, seed_drill_stop_rules.csv, seed_drill_cues.csv, seed_drill_secondary_skills.csv. |
+
+Rules:
+
+- child_file is one of the four child files of the drill library.
 
 ### 6. Universal stop rules
 

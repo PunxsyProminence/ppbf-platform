@@ -230,6 +230,17 @@ describe('content:prepare merges a hand-off into the committed files', () => {
     }
   });
 
+  it('a drill named empty in seed_drill_empty_children.csv loses its committed rows in that file, and every other drill keeps its own', () => {
+    const beforeCues = table('drill-library/seed_drill_cues.csv', REAL_SEED_DATA);
+    expect(beforeCues.filter((row) => row.drill_id === REVISED_DRILL).length).toBeGreaterThan(0);
+    writePackageFile('seed_drill_empty_children.csv', [{ organization_id: '{{PPBF_ORG_ID}}', drill_id: REVISED_DRILL, child_file: 'seed_drill_cues.csv' }]);
+    expect(prepare(true).code).toBe(0);
+    const afterCues = table('drill-library/seed_drill_cues.csv');
+    expect(afterCues.filter((row) => row.drill_id === REVISED_DRILL)).toEqual([]);
+    expect(afterCues.filter((row) => row.drill_id !== REVISED_DRILL)).toEqual(beforeCues.filter((row) => row.drill_id !== REVISED_DRILL));
+    expect(table('drill-library/seed_drill_empty_children.csv').map((row) => [row.drill_id, row.child_file])).toEqual([[REVISED_DRILL, 'seed_drill_cues.csv']]);
+  });
+
   it("replaces a template's items as one set and leaves the other templates' items alone", () => {
     const before = table('workout-templates/seed_workout_template_items.csv', REAL_SEED_DATA);
     expect(prepare(true).code).toBe(0);

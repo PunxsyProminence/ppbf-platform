@@ -220,6 +220,45 @@ const secondarySkills: FileSpec = {
   ],
 };
 
+// A CHILD FILE EMPTY ON PURPOSE (lane DRILLTEXT; Overwatch on #2363, Q1 = A).
+// A drill with no row in a child file keeps the rows it has (the rule in the
+// dataset summary below), so a package could not say "this drill has NO stop
+// rules now": the next version copied the stored ones back. This file names the
+// (drill, child file) pairs that are empty on purpose. A drill named here gets
+// zero rows in that file at its next version. It has no table: nothing is
+// stored, and it is not part of a drill's content hash. If the drill also has rows
+// in that file, the rows win and the name does nothing (so the file can stay
+// committed after a rule is written for the drill again).
+export const EMPTY_CHILD_TARGETS = [
+  'seed_drill_scale_levels.csv',
+  'seed_drill_stop_rules.csv',
+  'seed_drill_cues.csv',
+  'seed_drill_secondary_skills.csv',
+] as const;
+
+const emptyChildren: FileSpec = {
+  dataset: 'drill-library',
+  folder: 'drill-library',
+  file: 'seed_drill_empty_children.csv',
+  rowMeaning: 'one child file of one drill that is empty on purpose',
+  key: ['drill_id', 'child_file'],
+  parent: { column: 'drill_id', target: 'drill' },
+  columns: [
+    organizationColumn(),
+    drillParent(),
+    text('child_file', `Which child file is empty for this drill: ${EMPTY_CHILD_TARGETS.join(', ')}.`, { required: true }),
+  ],
+  rowRules: [
+    {
+      description: 'child_file is one of the four child files of the drill library.',
+      check: (row) =>
+        (EMPTY_CHILD_TARGETS as readonly string[]).includes(row.child_file)
+          ? null
+          : `child_file ${row.child_file} is not one of ${EMPTY_CHILD_TARGETS.join(', ')}`,
+    },
+  ],
+};
+
 export const drillLibraryDataset: DatasetSpec = {
   name: 'drill-library',
   title: 'Drills',
@@ -227,7 +266,8 @@ export const drillLibraryDataset: DatasetSpec = {
   summary:
     'A drill and its rows in the four child files are ONE unit: under R2 a change anywhere makes a new drill '
     + 'version and the old version is kept (and stays live for gyms that adopted it). A child file replaces the full '
-    + 'set of rows only for drills that have at least one row in it; a drill with no rows there keeps what it has.',
+    + 'set of rows only for drills that have at least one row in it; a drill with no rows there keeps what it has, '
+    + 'unless seed_drill_empty_children.csv names that file for the drill (empty on purpose).',
   loadedToday:
     'seed-reference-data workflow, dataset drill-library (npm run seed:drill-library; npm run '
     + 'seed:drill-secondary-skills loads the same dataset, because secondary skills are part of a drill\'s version), '
@@ -236,5 +276,5 @@ export const drillLibraryDataset: DatasetSpec = {
     + "retired loader wrote before #1020 may hold a '|' grounding list as ONE array element (it split on ';' and ',' "
     + 'only); the content hash re-splits it, so that stored form never reads as a revision. New secondary-skill links '
     + 'are held by the row rules below, not by a pinned file.',
-  files: [drillLibrary, scaleLevels, stopRules, cues, secondarySkills],
+  files: [drillLibrary, scaleLevels, stopRules, cues, secondarySkills, emptyChildren],
 };
