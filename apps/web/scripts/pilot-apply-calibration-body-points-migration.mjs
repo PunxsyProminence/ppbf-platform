@@ -254,6 +254,13 @@ function assertReadiness(row) {
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
+    // Every apply, re-runs included, alters the events and body-point tables and
+    // drops and creates their guard triggers, which takes table locks. Rather than queue behind a long
+    // transaction already holding a lock on a calibration table, give up after 10 s; the operator
+    // re-runs in a quieter moment. Nothing is half-applied: the timeout throws, the catch rolls
+    // back, and the whole migration is one transaction (the form of
+    // pilot-apply-pathway-catalog-migration.mjs, #2345).
+    await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);
     assertReadiness(readiness.rows[0]);
