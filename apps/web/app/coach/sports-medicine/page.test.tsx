@@ -461,6 +461,24 @@ test('a dropped connection on place shows the plain line, never the browser text
   expect((screen.getByLabelText(/What this athlete reads/) as HTMLTextAreaElement).value).toBe('Resting your wrist.');
 });
 
+test('a dropped connection on place where the re-read finds a different hold keeps the typed sentence for when it is lifted', async () => {
+  mockWriteFetch({
+    holdsBefore: [],
+    holdsAfter: [HOLD],
+    post: () => {
+      throw new TypeError('Failed to fetch');
+    },
+  });
+
+  render(<SportsMedicinePage />);
+  await openPlaceForm();
+  fireEvent.change(screen.getByLabelText(/What this athlete reads/), { target: { value: 'Resting your wrist.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Place hold' }));
+
+  await screen.findByText(/a different hold is already active for this athlete\. It is the one shown\. Your sentences are kept for when it is lifted\./);
+  expect(screen.queryByLabelText(/What this athlete reads/)).toBeNull();
+});
+
 test('a dropped connection on place, then a read that also fails, says it is not known and keeps the typed sentence', async () => {
   let posted = false;
   let readsFail = true;

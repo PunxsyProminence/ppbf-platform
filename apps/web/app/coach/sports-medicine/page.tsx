@@ -186,6 +186,10 @@ export default function SportsMedicinePage() {
   // now belongs to its athlete, and only that athlete's own result closes it.
   const [placing, setPlacing] = useState<{ athleteId: string; form: typeof EMPTY_FORM } | null>(null);
   const openFor = placing?.athleteId ?? null;
+  // The typed form of a placement whose answer dropped and whose re-read found
+  // a DIFFERENT active hold: refreshHold takes the form down with the row's
+  // place control, so the sentences wait here for the next time it opens.
+  const droppedDraftRef = useRef<{ athleteId: string; form: typeof EMPTY_FORM } | null>(null);
   const form = placing?.form ?? EMPTY_FORM;
   const setForm = (update: (current: typeof EMPTY_FORM) => typeof EMPTY_FORM) =>
     setPlacing((current) => (current ? { ...current, form: update(current.form) } : current));
@@ -471,9 +475,11 @@ export default function SportsMedicinePage() {
            unless the read finds a hold: nothing the coach wrote is thrown
            away on a guess. */
         const typed = form.athlete_explanation.trim();
+        const typedForm = form;
         const settled = await refreshHold(athleteId, { hold: null, hold_read: 'unavailable' }, false);
         const found = settled?.hold_read === 'loaded' ? settled.hold : null;
         const ownHold = found && (found as ActiveHold & { athlete_explanation?: unknown }).athlete_explanation === typed;
+        if (found && !ownHold) droppedDraftRef.current = { athleteId, form: typedForm };
         if (ownHold) {
           // It saved. The row now shows the active hold itself; a "Hold Not
           // Placed" stamp beside it would be untrue.
@@ -483,7 +489,7 @@ export default function SportsMedicinePage() {
             athleteId,
             stamp: 'Hold Not Placed',
             message: found
-              ? 'The connection dropped, and the screen checked again: a different hold is already active for this athlete. It is the one shown. Your sentences are kept.'
+              ? 'The connection dropped, and the screen checked again: a different hold is already active for this athlete. It is the one shown. Your sentences are kept for when it is lifted.'
               : settled?.hold_read === 'loaded'
                 ? 'The connection dropped, and the screen checked again: the hold did not save. Your sentences are kept. Place it again.'
                 : 'The connection dropped. It is not known whether the hold was placed, and the screen could not check. Press Check again before you place it again; your sentences are kept.',
@@ -1242,7 +1248,9 @@ export default function SportsMedicinePage() {
                               // reads this tag with a quote-aware scanner.)
                               const discarded = placing?.athleteId;
                               if (discarded && refusals.get(discarded)?.aboutTheOpenForm) setRefusalFor(discarded, null);
-                              setPlacing({ athleteId: row.athlete_id, form: { ...EMPTY_FORM } });
+                              const kept = droppedDraftRef.current?.athleteId === row.athlete_id ? droppedDraftRef.current.form : null;
+                              droppedDraftRef.current = null;
+                              setPlacing({ athleteId: row.athlete_id, form: { ...(kept ?? EMPTY_FORM) } });
                               setRefusalFor(row.athlete_id, null);
                             }}
                           >

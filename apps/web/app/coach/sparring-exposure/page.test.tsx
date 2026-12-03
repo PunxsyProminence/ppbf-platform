@@ -418,7 +418,7 @@ describe('coach sparring record screen', () => {
   });
 
   describe('a save that gets no answer reads again before it invites a retry (SAVEFAIL-2 P2)', () => {
-    async function dropThenSave(after: 'same' | 'saved' | 'fails') {
+    async function dropThenSave(after: 'same' | 'saved' | 'fails', backdate?: string) {
       installFetch();
       const base = global.fetch as jest.Mock;
       let sent: Record<string, unknown> | null = null;
@@ -448,10 +448,17 @@ describe('coach sparring record screen', () => {
         fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } });
       });
       fillRequired();
+      if (backdate) fireEvent.change(screen.getByLabelText('Day'), { target: { value: backdate } });
       await act(async () => {
         fireEvent.click(screen.getByRole('button', { name: 'Save segment' }));
       });
     }
+
+    test('a day outside the read window cannot prove it did not save: could not check', async () => {
+      await dropThenSave('same', '2020-01-01');
+      expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved, and the screen could not check\./);
+      expect((screen.getByLabelText('Minutes') as HTMLInputElement).value).toBe('1');
+    });
 
     test('the re-read finds nothing new: it did not save, try again, and the form is kept', async () => {
       await dropThenSave('same');
