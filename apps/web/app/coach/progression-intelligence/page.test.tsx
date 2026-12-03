@@ -2795,6 +2795,58 @@ describe('drill assignment warns on an active training hold and does not block',
 
     expect(screen.queryByText(/Drill assigned\. This athlete has an active training hold/)).toBeNull();
   });
+
+  // P14 notes on a sparring-level assignment (lane BB2-FU, FU-7; plan PR #2379 Q2 A).
+  describe('the notes a sparring-level assignment answers with', () => {
+    const NOTE = {
+      key: 'no_current_physical', athlete_id: 'ath-1', text: 'No current physical is recorded.', sources: ['Test source'],
+      display: 'full', event_id: '00000000-0000-4000-8000-000000000002',
+    };
+
+    test('the notes show after assigning, with the seen tap', async () => {
+      const posted: Posted[] = [];
+      await renderWithAthlete(fetchFor({ holds: [], posted, assignAnswer: { assignment_id: 'asg-1', hold_warning: null, app_notes: { notes: [NOTE], unchecked: [] } } }));
+      await openAssignForm();
+      expect(screen.queryByTestId('assignment-app-notes')).toBeNull();
+
+      await assign();
+
+      const notes = await screen.findByTestId('assignment-app-notes');
+      expect(within(notes).getByText('No current physical is recorded.')).toBeTruthy();
+      expect(within(notes).getByRole('button', { name: /seen/i })).toBeTruthy();
+    });
+
+    test('below sparring the answer has no app_notes, and nothing is shown', async () => {
+      const posted: Posted[] = [];
+      await renderWithAthlete(fetchFor({ holds: [], posted }));
+      await openAssignForm();
+
+      await assign();
+
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(screen.queryByTestId('assignment-app-notes')).toBeNull();
+    });
+
+    test('app_notes null says the notes could not be checked, never none', async () => {
+      const posted: Posted[] = [];
+      await renderWithAthlete(fetchFor({ holds: [], posted, assignAnswer: { assignment_id: 'asg-1', hold_warning: null, app_notes: null } }));
+      await openAssignForm();
+
+      await assign();
+
+      expect(within(await screen.findByTestId('assignment-app-notes')).getByTestId('app-notes-not-checked')).toBeTruthy();
+    });
+
+    test('an answer that is not readable JSON says the notes could not be checked', async () => {
+      const posted: Posted[] = [];
+      await renderWithAthlete(fetchFor({ holds: [], posted, assignBodyUnreadable: true }));
+      await openAssignForm();
+
+      await assign();
+
+      expect(within(await screen.findByTestId('assignment-app-notes')).getByTestId('app-notes-not-checked')).toBeTruthy();
+    });
+  });
 });
 
 describe('"Why?" on a gap card (staff shape of gap-justification)', () => {
