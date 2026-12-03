@@ -2094,3 +2094,33 @@ test('a report with no restriction list (an older server) shows no restriction h
   expect(within(reportSection).getByText('2 issued, 1 skipped.')).toBeTruthy();
   expect(within(reportSection).queryByTestId('cards-skipped-medical-restriction')).toBeNull();
 });
+
+// P14 notes on a sparring-level card (lane BB2-FU, FU-7; plan PR #2379 Q2 A).
+describe('the notes a sparring-level card answers with', () => {
+  const NOTE = {
+    key: 'under_8_contact', athlete_id: 'ath-3', text: 'Under 8 on the sparring day.', sources: ['Test source'],
+    display: 'full', event_id: '00000000-0000-4000-8000-000000000001',
+  };
+  const PAIRING = { key: 'usab_pairing', athlete_id: 'ath-1', reason: 'not_recorded', detail: 'No partner is named on this entry.' };
+
+  test('a group card shows each note under the member it is about, named from the report', async () => {
+    installFetch({ cardsPostResponse: { ...REPORT, app_notes: { notes: [NOTE], unchecked: [PAIRING] } } });
+    await issueToProgram();
+    const notes = await screen.findByTestId('cards-app-notes');
+    expect(within(notes).getByText('About Cora Cards.')).toBeTruthy();
+    expect(within(notes).getByText(/About Anna Cards\. No partner is named on this entry\./)).toBeTruthy();
+    expect(within(notes).getByRole('button', { name: /seen/i })).toBeTruthy();
+  });
+
+  test('below sparring the answer has no app_notes, and nothing is shown', async () => {
+    installFetch();
+    await issueToProgram();
+    expect(screen.queryByTestId('cards-app-notes')).toBeNull();
+  });
+
+  test('app_notes null says the notes could not be checked, never none', async () => {
+    installFetch({ cardsPostResponse: { ...REPORT, app_notes: null } });
+    await issueToProgram();
+    expect(within(await screen.findByTestId('cards-app-notes')).getByTestId('app-notes-not-checked')).toBeTruthy();
+  });
+});
