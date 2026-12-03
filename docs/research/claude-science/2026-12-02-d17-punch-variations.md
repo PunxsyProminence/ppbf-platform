@@ -7,7 +7,7 @@ ASKED BY: Jason, via Backbone Overwatch 37
 
 - The two governing-body manuals I could read (AIBA, USA Boxing) name 12 core variations: straight, hook or uppercut, with the lead or rear hand, to the head or body. They add steps, ranges and counters on top.
 - The other named variations come from one USA Boxing manual page, a 1950 textbook or practitioner websites, and sources disagree on their names and families. These include double, power, up and flicker jabs, cross vs straight right, overhand, long, check and shovel hooks, and the bolo.
-- Published classifiers separate the 6 hand × path punches in small adult lab, pad or shadow studies. Most report 90–99% on their own test sets, but 63–73% on mixed combinations or shadow sequences (INFERRED from the table in 3.4; the range includes Cizmic 2023, a kickboxing study, and Amerineni 2021, a mixed martial-arts sample). No peer-reviewed classifier I found separates head from body versions of a punch, or any named extra.
+- Published classifiers separate the 6 hand × path punches in small adult lab, pad or shadow studies. Most report 90–99% on their own test sets, but 63–73% on mixed combinations or shadow sequences (INFERRED from the table in 3.4. The 63–73% figures are Hanada 2024, 63.07% on shadow sequences, and Nagel 2024, 73% on its test set with mixed combinations worse. Cizmic 2023, a kickboxing study, reports 89.55% technique and 75.97% target on new athletes, inside neither range. The 90–99% group includes Amerineni 2021's fused result, a mixed martial-arts sample, and Ovalle 2019, which is not boxing.). No peer-reviewed classifier I found separates head from body versions of a punch, or any named extra.
 - The app already names most variations. Three sit in two families at once: body straights, body uppercuts and counters.
 - On "received punch": USA Boxing counts only clean knuckle blows to the target area; head-impact research counts every contact, clean or blocked. The app already logs `punch_absorbed` ("Punches you took") with no definition, and the field starts at 0.
 
@@ -38,7 +38,7 @@ ASKED BY: Jason, via Backbone Overwatch 37
 
 ## 3. Findings
 
-Revised 2026-12-02 08:28 US Eastern after the research digest of 2026-12-02 (NEEDS FIXES): three unlabelled claims now carry labels; kickboxing and mixed martial-arts evidence carries transfer notes; and the review lines state recorded outcomes, not decisions. No fact changed.
+Revised 2026-12-02 08:28 US Eastern after the research digest of 2026-12-02 (NEEDS FIXES): three unlabelled claims now carry labels; kickboxing and mixed martial-arts evidence carries transfer notes; and the review lines state recorded outcomes, not decisions. No fact changed. Revised again 2026-12-03 07:40 US Eastern after the 2026-12-03 digest: section 1's range note wrongly said the 63–73% range includes Cizmic (89.55% and 75.97%); it now names the studies behind each range.
 
 **Backbone Overwatch 37 spot-check, 2026-12-02 01:32 US Eastern (OBSERVED unless marked):**
 - Rule book (2026, Backbone `inputs/usa-boxing` copy): the §14.6 scoring-blow conditions ("connect cleanly with the target area"; "knuckle surface of the glove") and the foul "Pivot blows i.e., backhand" match.
