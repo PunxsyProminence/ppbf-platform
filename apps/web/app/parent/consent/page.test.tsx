@@ -873,3 +873,18 @@ describe('the family ground', () => {
     }
   });
 });
+
+test('a dropped connection on a decision shows the plain line, never the browser text', async () => {
+  window.confirm = jest.fn().mockReturnValue(true);
+  global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') throw new TypeError('Failed to fetch');
+    return jsonResponse({ ok: true, items: ALREADY_SIGNED });
+  }) as unknown as typeof fetch;
+
+  render(<GuardianMediaConsentPage />);
+  await screen.findByText('Consent on file');
+  fireEvent.click(screen.getByRole('button', { name: 'Withdraw Consent' }));
+
+  expect(await screen.findByText(/The connection dropped\. It is not known whether your decision was recorded\./)).toBeInTheDocument();
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+});

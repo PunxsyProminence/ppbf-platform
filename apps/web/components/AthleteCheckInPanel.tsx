@@ -481,7 +481,7 @@ export default function AthleteCheckInPanel({
           {saving ? 'Saving…' : 'Save how I feel'}
         </button>
 
-        {saveError !== '' && <p className="t-data">{saveError}</p>}
+        {saveError !== '' && <p className="t-data" role="alert">{saveError}</p>}
 
         <p style={{ fontSize: 'var(--t-md)', color: 'var(--bone-400)' }}>
           {/* Said plainly, because the contract forbids presenting this as

@@ -440,6 +440,25 @@ test('a refused placement lands as a stamp carrying the server’s reason, and t
   expect(harness.posted).toHaveLength(1);
 });
 
+test('a dropped connection on place shows the plain line, never the browser text', async () => {
+  mockWriteFetch({
+    holdsBefore: [],
+    holdsAfter: [],
+    post: () => {
+      throw new TypeError('Failed to fetch');
+    },
+  });
+
+  render(<SportsMedicinePage />);
+  await openPlaceForm();
+  fireEvent.change(screen.getByLabelText(/What this athlete reads/), { target: { value: 'Resting your wrist.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Place hold' }));
+
+  await screen.findByText('Hold Not Placed');
+  expect(screen.getByText(/The connection dropped\. It is not known whether the hold was placed\./)).toBeTruthy();
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+});
+
 test('a hold with no athlete sentence is refused before the request is sent', async () => {
   const harness = mockWriteFetch({ holdsBefore: [], holdsAfter: [] });
 
@@ -528,6 +547,25 @@ test('one press on Lift this hold lifts nothing; it says whose hold the next pre
 
   expect(harness.posted).toEqual([]);
   expect(screen.getByRole('button', { name: 'Press again: lift Jordan Doe’s hold' })).toBeTruthy();
+  expect(screen.getByText(/Active Training Hold — sparring/)).toBeTruthy();
+});
+
+test('a dropped connection on lift shows the plain line, never the browser text, and keeps the hold on screen', async () => {
+  mockWriteFetch({
+    holdsBefore: [HOLD],
+    holdsAfter: [HOLD],
+    post: () => {
+      throw new TypeError('Failed to fetch');
+    },
+  });
+
+  render(<SportsMedicinePage />);
+  await screen.findByText(/Active Training Hold — sparring/);
+  pressArmed(screen.getByRole('button', { name: 'Lift this hold' }));
+
+  await screen.findByText('Hold Not Lifted');
+  expect(screen.getByText(/The connection dropped\. It is not known whether the hold was lifted\./)).toBeTruthy();
+  expect(screen.queryByText(/Failed to fetch/)).toBeNull();
   expect(screen.getByText(/Active Training Hold — sparring/)).toBeTruthy();
 });
 

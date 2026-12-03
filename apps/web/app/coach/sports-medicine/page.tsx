@@ -11,6 +11,7 @@ import WorkAxis from '@/components/WorkAxis';
 import PastTrainingHolds from '@/components/PastTrainingHolds';
 import ArmedButton from '@/components/ArmedButton';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
+import { connectionDroppedLine, isConnectionDrop } from '@/components/saveFailureWords';
 import ClusterNav from '@/components/ClusterNav';
 import {
   clearanceBadge,
@@ -466,7 +467,9 @@ export default function SportsMedicinePage() {
       setRefusalFor(athleteId, {
         athleteId,
         stamp: 'Hold Not Placed',
-        message: error instanceof Error ? error.message : 'The hold was not placed.',
+        message: isConnectionDrop(error)
+          ? connectionDroppedLine('the hold was placed', 'Look at the row before placing it again.', true)
+          : error instanceof Error ? error.message : 'The hold was not placed.',
       });
       // A refusal is news about the row: "Hold already exists ... lift it
       // first" means the board's "no hold" is out of date. Read it again
@@ -520,7 +523,9 @@ export default function SportsMedicinePage() {
       setRefusalFor(athleteId, {
         athleteId,
         stamp: 'Hold Not Lifted',
-        message: error instanceof Error ? error.message : 'The hold was not lifted.',
+        message: isConnectionDrop(error)
+          ? connectionDroppedLine('the hold was lifted', 'The hold is still shown until the lift is confirmed; look at the row before lifting it again.', true)
+          : error instanceof Error ? error.message : 'The hold was not lifted.',
       });
       // A refusal is news about the row here too: "hold is 'lifted' and
       // cannot be lifted" means the hold on screen is already gone. Without

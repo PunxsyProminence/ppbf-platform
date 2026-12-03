@@ -476,7 +476,7 @@ describe('opened from the compliance centre (?view=all)', () => {
 describe('the office records and withdraws a paper waiver (#1526)', () => {
   type Post = { url: string; body: Record<string, unknown> };
 
-  function installRecording(options: { saveFails?: boolean; firstSave?: Promise<Response> } = {}) {
+  function installRecording(options: { saveFails?: boolean; saveDrops?: boolean; firstSave?: Promise<Response> } = {}) {
     const posts: Post[] = [];
     let waivers = { ...INCOMPLETE[0].waivers };
     global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -485,6 +485,7 @@ describe('the office records and withdraws a paper waiver (#1526)', () => {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>;
         posts.push({ url, body });
         if (options.firstSave && posts.length === 1) return options.firstSave;
+        if (options.saveDrops) throw new TypeError('Failed to fetch');
         if (options.saveFails) return jsonResponse({ error: 'Forbidden: athlete does not belong to organization' }, false);
         const payload = body.payload as { waiver_type: string; status: string };
         waivers = { ...waivers, [payload.waiver_type]: payload.status };
@@ -500,6 +501,19 @@ describe('the office records and withdraws a paper waiver (#1526)', () => {
     await screen.findByText('Jordan T.');
     fireEvent.click(screen.getByRole('button', { name: label }));
   }
+
+  test('a dropped connection shows the plain line, never the browser text, and keeps the window open', async () => {
+    installRecording({ saveDrops: true });
+    await openRecord('Record signed: Medical release, Jordan T.');
+    const form = screen.getByRole('group', { name: 'Record signed: Medical release, Jordan T.' });
+    fireEvent.change(within(form).getByLabelText('Signed by'), { target: { value: 'Pat T.' } });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    });
+    const alert = within(screen.getByRole('group', { name: 'Record signed: Medical release, Jordan T.' })).getByRole('alert');
+    expect(alert.textContent).toMatch(/The connection dropped\. It is not known whether the waiver was saved\./);
+    expect(alert.textContent).not.toMatch(/Failed to fetch/);
+  });
 
   test('a missing medical release is recorded as signed, with the date, the signer and their role, and the grid re-reads', async () => {
     const posts = installRecording();

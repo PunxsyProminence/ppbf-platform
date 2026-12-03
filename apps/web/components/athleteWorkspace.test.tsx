@@ -67,6 +67,8 @@ let heldDraftSaves: Array<() => void> = [];
 let storedGoals: Array<Record<string, unknown>> = [];
 let goalUpdateFails = false;
 let sessionCreateFails = false;
+let sessionCreateDrops = false;
+let sessionUpdateDrops = false;
 let storedAssignments: Array<Record<string, unknown>> = [];
 /** The `workouts` the assignments read sends beside its items (lane P7c).
  * Undefined leaves the key out, as an older server's answer would. */
@@ -252,6 +254,8 @@ beforeEach(() => {
   storedGoals = [];
   goalUpdateFails = false;
   sessionCreateFails = false;
+  sessionCreateDrops = false;
+  sessionUpdateDrops = false;
   storedAssignments = [];
   storedWorkouts = undefined;
   storedReferenceDrills = [];
@@ -351,6 +355,7 @@ beforeEach(() => {
       return jsonResponse({ items: storedSessions });
     }
     if (url.includes('/api/pilot/sessions/update')) {
+      if (sessionUpdateDrops) throw new TypeError('Failed to fetch');
       const body = parseBody(init);
       // Applied the way pilot.sessions applies it: the write that ARRIVES last
       // wins, with no ordering check, and numeric rpe comes back as a string.
@@ -373,6 +378,9 @@ beforeEach(() => {
       }
       if (!sessionUpdateFails) apply();
       return jsonResponse(sessionUpdateFails ? { error: 'Internal server error' } : { ok: true }, !sessionUpdateFails);
+    }
+    if (url.endsWith('/api/pilot/sessions') && init?.method === 'POST' && sessionCreateDrops) {
+      throw new TypeError('Failed to fetch');
     }
     if (url.endsWith('/api/pilot/sessions') && init?.method === 'POST' && sessionCreateFails) {
       return jsonResponse({ error: 'Internal server error' }, false);
@@ -3386,6 +3394,17 @@ describe('a session check-in goes where the day actually is', () => {
     expect(screen.queryByText(/Say how you feel today next/)).toBeNull();
   });
 
+  test('a dropped connection on Start training says it is not known, never the browser text and never "nothing was saved"', async () => {
+    sessionCreateDrops = true;
+    await renderWorkspace();
+
+    fireEvent.click(await startTrainingButton());
+
+    expect(await screen.findByText(/The connection dropped\. It is not known whether training started\./)).toBeTruthy();
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+    expect(screen.queryByText(/Nothing was saved, so there is no training to end/)).toBeNull();
+  });
+
   test('refused: the athlete stays where they pressed it, and is told nothing was saved', async () => {
     sessionCreateFails = true;
     await renderWorkspace();
@@ -6035,6 +6054,20 @@ describe('End training is where the athlete sees training has started', () => {
     expect(floorRest).toEqual(cornerRest);
     expect(typeof cornerStamp).toBe('string');
     expect(typeof floorStamp).toBe('string');
+  });
+
+  test('a dropped connection on End training says the plain line, never the browser text', async () => {
+    sessionUpdateDrops = true;
+    storedSessions = [openSessionRow()];
+    await renderWorkspace();
+    await screen.findByRole('button', { name: 'End training' });
+    openTab('Floor');
+
+    await openEndTraining();
+    fireEvent.click(within(floorEnd() as HTMLElement).getByRole('button', { name: 'End training' }));
+    const alert = await within(floorEnd() as HTMLElement).findByRole('alert');
+    expect(alert.textContent).toMatch(/^The connection dropped\. It is not known whether your training was ended\./);
+    expect(alert.textContent).not.toMatch(/Failed to fetch/);
   });
 
   test('a refused end from the Floor is said under the button there, and the retry ends it', async () => {
