@@ -43,6 +43,7 @@ import {
   CONTACT_ZONES,
   DEFENSE_TYPES,
   EVENT_CLASSES,
+  EVENT_CLASSES_0_5,
   GUARD_TYPE_SOURCES,
   GUARD_TYPES,
   HAND_ROLES,
@@ -52,6 +53,9 @@ import {
   PHYSICAL_HANDS,
   PROJECT_CREATION_ONTOLOGY_VERSION,
   PUNCH_TYPES,
+  RECEIVED_CONTACT_RESULTS,
+  RECEIVED_CONTACT_ZONES,
+  RECEIVED_PUNCH_EVENT_CLASS,
   SANCTIONING_BODIES,
   SOURCE_MANUALS,
   STANCE_TYPE_SOURCES,
@@ -94,6 +98,9 @@ const ALL_VOCABULARIES: Array<[string, readonly string[]]> = [
   ['SANCTIONING_BODIES', SANCTIONING_BODIES],
   ['GUARD_TYPES', GUARD_TYPES],
   ['STANCE_TYPES', STANCE_TYPES],
+  ['EVENT_CLASSES_0_5', EVENT_CLASSES_0_5],
+  ['RECEIVED_CONTACT_RESULTS', RECEIVED_CONTACT_RESULTS],
+  ['RECEIVED_CONTACT_ZONES', RECEIVED_CONTACT_ZONES],
 ];
 
 describe('boxing-ontology-0.1 is closed and well formed', () => {
@@ -387,6 +394,20 @@ describe('which version answers which question', () => {
     // (plan PR #2350, RP-1b); the page opens 0.5 in RP-4.
     expect(ANNOTATABLE_ONTOLOGY_VERSIONS).not.toContain(BOXING_ONTOLOGY_VERSION_0_5);
     expect(PROJECT_CREATION_ONTOLOGY_VERSION).not.toBe(BOXING_ONTOLOGY_VERSION_0_5);
+  });
+
+  test('0.5 adds the received punch after 0.1\'s two classes, which stay as they are (plan #2350, RP-1b)', () => {
+    expect(RECEIVED_PUNCH_EVENT_CLASS).toBe('received_punch');
+    expect(EVENT_CLASSES_0_5).toEqual(['punch', 'defense', 'received_punch']);
+    expect(EVENT_CLASSES).toEqual(['punch', 'defense']);
+  });
+
+  test('a received punch made contact: the four contact results, and every zone but none', () => {
+    expect(RECEIVED_CONTACT_RESULTS).toEqual(CONTACT_RESULTS_WITH_CONTACT);
+    expect(RECEIVED_CONTACT_RESULTS).not.toContain('no_contact');
+    expect(RECEIVED_CONTACT_RESULTS).not.toContain('uncertain_contact');
+    expect(RECEIVED_CONTACT_ZONES).toEqual(['head', 'torso', 'glove', 'forearm', 'arm', 'non_target', 'unknown']);
+    expect([...RECEIVED_CONTACT_ZONES, 'none'].sort()).toEqual([...CONTACT_ZONES].sort());
   });
 
   test('0.4 is labelled and every new study is created on it (OD-2026-10-04-024; TEACH-T T-1)', () => {
