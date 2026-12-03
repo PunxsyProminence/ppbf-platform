@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 import { RestrictedMark } from '@/components/MedicalRestrictionNotice';
+import { type RecheckOutcome, recheckLine } from '@/components/saveFailureWords';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 
 // USA Boxing medical restrictions, the staff record (Backbone P22, lane P22a).
@@ -167,28 +168,32 @@ export default function MedicalRestrictionsPanel({
   // coach picked someone else must not paint that other child's list.
   const shownFor = useRef('');
 
-  const read = useCallback(async (forAthlete: string) => {
+  const read = useCallback(async (forAthlete: string): Promise<StaffRestriction[] | null> => {
     shownFor.current = forAthlete;
     setRows(null);
     setHiddenCount(0);
     setReadError(null);
-    if (!forAthlete) return;
+    if (!forAthlete) return null;
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/coach/medical-restrictions?athlete_id=${encodeURIComponent(forAthlete)}`,
         { method: 'GET', credentials: 'include' },
       );
       const payload = (await response.json().catch(() => ({}))) as { error?: string; restrictions?: unknown };
-      if (shownFor.current !== forAthlete) return;
+      if (shownFor.current !== forAthlete) return null;
       if (!response.ok || !Array.isArray(payload.restrictions)) {
         setReadError(refusalWords({ error: payload.error, status: response.status }));
-        return;
+        return null;
       }
       const shown = payload.restrictions.filter(isStaffRestriction);
       setHiddenCount(payload.restrictions.length - shown.length);
       setRows(shown);
+      // Said only when no row failed the shape check: a row hidden from this
+      // list could be the one that was just written.
+      return payload.restrictions.length === shown.length ? shown : null;
     } catch {
       if (shownFor.current === forAthlete) setReadError('The medical restrictions could not be read. Nothing is shown as clear because of it.');
+      return null;
     }
   }, []);
 
@@ -221,10 +226,18 @@ export default function MedicalRestrictionsPanel({
     void read(next);
   };
 
-  const post = async (body: Record<string, unknown>): Promise<boolean> => {
+  /** `landed` reads the re-read list and says saved, not_saved or unknown. It is
+      used only when a write got no usable answer (SAVEFAIL-2 P2). */
+  const post = async (
+    body: Record<string, unknown>,
+    landed: (after: StaffRestriction[], before: StaffRestriction[]) => RecheckOutcome,
+  ): Promise<boolean> => {
     setBusy(true);
     setRefusal(null);
     const forAthlete = athleteId;
+    const before = rows;
+    let dropped = false;
+    let ok = false;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/medical-restrictions`, {
         method: 'POST',
@@ -237,17 +250,26 @@ export default function MedicalRestrictionsPanel({
         if (shownFor.current === forAthlete) setRefusal(refusalWords({ error: payload.error, status: response.status }));
         return false;
       }
-      return true;
+      ok = true;
     } catch {
-      if (shownFor.current === forAthlete) setRefusal('Nothing was saved: the request did not reach the server.');
-      return false;
+      // Not known either way: the re-read below decides what is said.
+      dropped = true;
     } finally {
       setBusy(false);
       // Re-read so the list on screen is what the server says, never what this
       // form assumed -- but only while the same member is still shown. The
       // member picker is also locked while a save runs; this covers the rest.
-      if (shownFor.current === forAthlete) await read(forAthlete);
+      if (shownFor.current === forAthlete) {
+        const after = await read(forAthlete);
+        if (dropped && shownFor.current === forAthlete) {
+          let outcome: RecheckOutcome = 'unknown';
+          if (after && before) outcome = landed(after, before);
+          setRefusal(recheckLine('the restriction record', outcome));
+          ok = outcome === 'saved';
+        }
+      }
     }
+    return ok;
   };
 
   const submitRecord = async () => {
@@ -268,6 +290,13 @@ export default function MedicalRestrictionsPanel({
       minimum_end_date: record.minimum_end_date,
       ...(record.linked_incident_id.trim() ? { linked_incident_id: record.linked_incident_id.trim() } : {}),
       ...(record.note.trim() ? { note: record.note.trim() } : {}),
+    }, (after, before) => {
+      const known = new Set(before.map((r) => r.restriction_id));
+      const added = after.filter((r) => !known.has(r.restriction_id));
+      if (added.some((r) => r.start_date === record.start_date && r.minimum_end_date === record.minimum_end_date
+        && r.source === record.source)) return 'saved';
+      // "Did not save" only when nothing new is on the list at all.
+      return added.length === 0 ? 'not_saved' : 'unknown';
     });
     if (saved) {
       setRecordOpen(false);
@@ -284,7 +313,16 @@ export default function MedicalRestrictionsPanel({
       setRefusal('Enter the date first.');
       return;
     }
-    await post({ action, restriction_id: restrictionId, [field]: value });
+    await post(
+      { action, restriction_id: restrictionId, [field]: value },
+      (after) => {
+        const row = after.find((r) => r.restriction_id === restrictionId);
+        const stored = row ? (action === 'release' ? row.release_signed_on : row.lbc_informed_on) : undefined;
+        if (stored === value) return 'saved';
+        // A date still empty is a write that did not land; a different date is not ours to call.
+        return row && stored === null ? 'not_saved' : 'unknown';
+      },
+    );
   };
 
   const submitVoid = async (restrictionId: string) => {
@@ -293,7 +331,14 @@ export default function MedicalRestrictionsPanel({
       setRefusal('Say why this record was entered in error.');
       return;
     }
-    await post({ action: 'void', restriction_id: restrictionId, reason });
+    await post(
+      { action: 'void', restriction_id: restrictionId, reason },
+      (after) => {
+        const row = after.find((r) => r.restriction_id === restrictionId);
+        if (row && row.voided_at !== null) return 'saved';
+        return row ? 'not_saved' : 'unknown';
+      },
+    );
   };
 
   return (

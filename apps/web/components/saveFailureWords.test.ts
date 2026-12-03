@@ -14,7 +14,7 @@ describe('save failure lines', () => {
   });
 });
 
-import { connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
+import { SaveRefusal, connectionDroppedLine, isConnectionDrop, recheckLine } from './saveFailureWords';
 
 describe('connection dropped line', () => {
   it('names what is unknown, the re-check and the next step, never browser text', () => {
@@ -22,8 +22,14 @@ describe('connection dropped line', () => {
     expect(line).toBe('The connection dropped. It is not known whether the hold was placed. The screen checked again. Look at the row before placing it again.');
     expect(line).not.toMatch(/Failed to fetch/);
   });
-  it('treats only a fetch rejection as a dropped connection', () => {
+  it('treats anything but a server refusal as an unanswered write', () => {
     expect(isConnectionDrop(new TypeError('Failed to fetch'))).toBe(true);
-    expect(isConnectionDrop(new Error('Hold already exists'))).toBe(false);
+    expect(isConnectionDrop(new SyntaxError('Unexpected token <'))).toBe(true);
+    expect(isConnectionDrop(new SaveRefusal('Hold already exists'))).toBe(false);
+  });
+  it('says one of three things after the re-read', () => {
+    expect(recheckLine('the injury record', 'saved')).toMatch(/saved\.$/);
+    expect(recheckLine('the injury record', 'not_saved')).toMatch(/did not save\. Try again\.$/);
+    expect(recheckLine('the injury record', 'unknown')).toMatch(/could not check\. Look at the list before you enter it again\.$/);
   });
 });

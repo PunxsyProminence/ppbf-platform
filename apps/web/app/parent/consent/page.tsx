@@ -1,6 +1,6 @@
 "use client";
 
-import { connectionDroppedLine, isConnectionDrop } from '@/components/saveFailureWords';
+import { SaveRefusal, connectionDroppedLine, isConnectionDrop } from '@/components/saveFailureWords';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -172,7 +172,7 @@ export default function GuardianMediaConsentPage() {
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(payload.error || 'Unable to record your decision.');
+        throw new SaveRefusal(payload.error || 'Unable to record your decision.');
       }
       setActionMessage({
         text: decision === 'grant' ? 'Consent granted.' : decision === 'withdraw' ? 'Consent withdrawn.' : 'Consent changed to photos only.',

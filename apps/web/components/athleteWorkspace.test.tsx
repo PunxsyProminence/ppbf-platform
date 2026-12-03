@@ -68,6 +68,9 @@ let storedGoals: Array<Record<string, unknown>> = [];
 let goalUpdateFails = false;
 let sessionCreateFails = false;
 let sessionCreateDrops = false;
+let sessionCreateLandsThenDrops = false;
+let sessionListFailsAfterDrop = false;
+let createDropped = false;
 let sessionUpdateDrops = false;
 let storedAssignments: Array<Record<string, unknown>> = [];
 /** The `workouts` the assignments read sends beside its items (lane P7c).
@@ -255,6 +258,9 @@ beforeEach(() => {
   goalUpdateFails = false;
   sessionCreateFails = false;
   sessionCreateDrops = false;
+  sessionCreateLandsThenDrops = false;
+  sessionListFailsAfterDrop = false;
+  createDropped = false;
   sessionUpdateDrops = false;
   storedAssignments = [];
   storedWorkouts = undefined;
@@ -345,6 +351,9 @@ beforeEach(() => {
     if (url.includes('/api/pilot/auth/session')) {
       return jsonResponse(authenticated ? { authenticated: true, athlete_id: 'ath_test' } : { authenticated: false });
     }
+    if (createDropped && sessionListFailsAfterDrop && url.includes('/api/pilot/sessions/list')) {
+      throw new TypeError('Failed to fetch');
+    }
     if (url.includes('/api/pilot/sessions/list')) {
       if (sessionListFails) {
         throw new Error('sessions offline');
@@ -380,6 +389,11 @@ beforeEach(() => {
       return jsonResponse(sessionUpdateFails ? { error: 'Internal server error' } : { ok: true }, !sessionUpdateFails);
     }
     if (url.endsWith('/api/pilot/sessions') && init?.method === 'POST' && sessionCreateDrops) {
+      createDropped = true;
+      if (sessionCreateLandsThenDrops) {
+        const body = parseBody(init);
+        storedSessions = [...storedSessions, openSessionRow({ session_id: body.session_id, created_at: body.created_at, updated_at: body.created_at, rpe: null })];
+      }
       throw new TypeError('Failed to fetch');
     }
     if (url.endsWith('/api/pilot/sessions') && init?.method === 'POST' && sessionCreateFails) {
@@ -3400,8 +3414,30 @@ describe('a session check-in goes where the day actually is', () => {
 
     fireEvent.click(await startTrainingButton());
 
-    expect(await screen.findByText(/The connection dropped\. It is not known whether training started\./)).toBeTruthy();
+    expect(await screen.findByText(/The connection dropped, and the screen checked again: training did not start\./)).toBeTruthy();
     expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+    expect(screen.queryByText(/Nothing was saved, so there is no training to end/)).toBeNull();
+  });
+
+  test('a dropped connection where the start had landed says it saved, and does not offer a second start', async () => {
+    sessionCreateDrops = true;
+    sessionCreateLandsThenDrops = true;
+    await renderWorkspace();
+
+    fireEvent.click(await startTrainingButton());
+
+    expect(await screen.findByText(/The connection dropped, and the screen checked again: your training start saved\./)).toBeTruthy();
+    expect(screen.queryByText(/Failed to fetch/)).toBeNull();
+  });
+
+  test('a dropped connection and a re-read that fails too says could not check, and never "nothing was saved"', async () => {
+    sessionCreateDrops = true;
+    sessionListFailsAfterDrop = true;
+    await renderWorkspace();
+
+    fireEvent.click(await startTrainingButton());
+
+    expect(await screen.findByText(/It is not known whether training started, and the screen could not check\./)).toBeTruthy();
     expect(screen.queryByText(/Nothing was saved, so there is no training to end/)).toBeNull();
   });
 

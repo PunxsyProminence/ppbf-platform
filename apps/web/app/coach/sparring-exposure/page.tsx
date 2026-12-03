@@ -10,6 +10,7 @@ import { humanizeContactLevel } from '@/src/lib/drillPresentation';
 import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import BackHome from '@/components/BackHome';
+import { type RecheckOutcome, recheckLine } from '@/components/saveFailureWords';
 import ClusterNav from '@/components/ClusterNav';
 import ContactCapPanel from '@/components/ContactCapPanel';
 import MinorLimitsPanel from '@/components/MinorLimitsPanel';
@@ -548,7 +549,38 @@ export default function CoachSparringExposurePage() {
       setRecentState('loading');
       setReloadTick((tick) => tick + 1);
     } catch {
-      setMessage({ kind: 'error', text: 'Not saved: the server could not be reached. Try again.' });
+      /* No usable answer: whether the segment saved is not known. Read the
+         recent list again before inviting a retry (SAVEFAIL-2 P2). A new
+         entry that matches what was sent is the proof it saved; the form is
+         kept in every case except that one. */
+      const beforeIds = recentState === 'loaded' && recent ? new Set(recent.entries.map((e) => e.exposure_id)) : null;
+      let outcome: RecheckOutcome = 'unknown';
+      try {
+        const data = await fetchRecent(athleteId, windowDays);
+        setRecent(data);
+        setRecentState('loaded');
+        const same = (e: Entry) => e.sparring_day === body.session_date
+          && e.time_under_impact_sec === body.time_under_impact_sec
+          && e.sparring_type === body.sparring_type;
+        if (data.entries.some((e) => same(e) && beforeIds !== null && !beforeIds.has(e.exposure_id))) outcome = 'saved';
+        else if (!data.entries_truncated && (beforeIds !== null || !data.entries.some(same))) outcome = 'not_saved';
+      } catch {
+        outcome = 'unknown';
+      }
+      setMessage({
+        kind: outcome === 'saved' ? 'ok' : 'error',
+        text: recheckLine('the sparring segment', outcome),
+      });
+      if (outcome === 'saved') {
+        setForm((current) => ({
+          ...EMPTY_FORM,
+          sessionDate: current.sessionDate,
+          contactStage: current.contactStage,
+          headgear: current.headgear,
+          mouthpiece: current.mouthpiece,
+          gloveOz: current.gloveOz,
+        }));
+      }
     } finally {
       setSaving(false);
     }

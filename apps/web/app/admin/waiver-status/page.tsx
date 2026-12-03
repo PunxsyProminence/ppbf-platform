@@ -1,6 +1,6 @@
 "use client";
 
-import { connectionDroppedLine, isConnectionDrop } from '@/components/saveFailureWords';
+import { SaveRefusal, connectionDroppedLine, isConnectionDrop } from '@/components/saveFailureWords';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -387,7 +387,7 @@ export default function WaiverComplianceAuditPage() {
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
-        throw new Error(payload.error || 'The waiver was not saved.');
+        throw new SaveRefusal(payload.error || 'The waiver was not saved.');
       }
       setSavedMessage(
         `${PAPER_NAMES[edit.type]} for ${edit.athleteName}: ${edit.action === 'record' ? 'recorded as signed' : 'withdrawn'}.`,
