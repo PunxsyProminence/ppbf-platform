@@ -374,8 +374,8 @@ export default function AthleteSafetyPage() {
      it, so a press after a save whose answer was lost is answered with the injury
      the first one recorded instead of recording it twice (athleteInjuries.ts).
      Page memory only, never stored on the device. Dropped once the record is
-     confirmed saved, when the server says the key was used for a different
-     entry, and whenever a new entry starts: another athlete, an Edit, or Cancel. */
+     confirmed saved, and whenever a new entry starts: another athlete, an Edit,
+     Cancel, or any save that empties the form. */
   const recordKey = useRef<{ athleteId: string; key: string | null } | null>(null);
   const fail = (text: string) => setMessage({ text, error: true });
 
@@ -489,24 +489,32 @@ export default function AthleteSafetyPage() {
       });
       if (!res.ok) {
         const refused = (await res.json().catch(() => null)) as { error?: unknown; code?: unknown } | null;
-        fail(typeof refused?.error === 'string' && refused.error ? refused.error : 'That was not saved.');
-        // The key already recorded a different entry: that injury is on the list
-        // read now, and the next press is a new entry with a new key.
-        if (refused?.code === 'ATHLETE_INJURY_REQUEST_KEY_REUSED') {
+        // This entry's own key has already recorded an injury: the key is this entry's
+        // alone, so an earlier press of it landed though its answer was lost, and was
+        // changed since (here or elsewhere). That is a confirmed save, as
+        // SessionStaffNotesPanel takes its own key's refusal: said as saved, the entry
+        // ends, and the list read now shows the injury as it stands.
+        if (body.action === 'record' && refused?.code === 'ATHLETE_INJURY_REQUEST_KEY_REUSED') {
           recordKey.current = null;
+          setMessage({ text: recheckLine('the injury record', 'saved'), error: false });
+          setForm(EMPTY_FORM);
+          setEditing(null);
           await load(current.current, true);
+          return;
         }
+        fail(typeof refused?.error === 'string' && refused.error ? refused.error : 'That was not saved.');
         return;
       }
-      if (body.action === 'record') recordKey.current = null;
+      recordKey.current = null;
       setMessage({ text: done, error: false });
       setForm(EMPTY_FORM);
       setEditing(null);
       await load(current.current, true);
     } catch {
-      /* No usable answer: whether it saved is not known. The record is a plain
-         insert with no repeat guard, so read the list again BEFORE inviting a
-         retry (SAVEFAIL-2 P2). The form is kept unless the read shows it saved. */
+      /* No usable answer: whether it saved is not known. Read the list again
+         BEFORE inviting a retry (SAVEFAIL-2 P2). The form, and a record's key, are
+         kept unless the read shows it saved, so a retry of a record that landed is
+         answered with that injury, not recorded twice (P3). */
       const id = current.current;
       const before = injuries ? new Set(injuries.map((i) => i.injury_id)) : null;
       let list: Injury[] | null = null;
@@ -539,7 +547,7 @@ export default function AthleteSafetyPage() {
         }
       }
       if (outcome === 'saved') {
-        if (body.action === 'record') recordKey.current = null;
+        recordKey.current = null;
         setMessage({ text: recheckLine('the injury record', 'saved'), error: false });
         setForm(EMPTY_FORM);
         setEditing(null);

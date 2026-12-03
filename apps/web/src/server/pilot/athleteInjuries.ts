@@ -300,7 +300,9 @@ export interface RecordInjuryInput extends Record<string, unknown> {
  * anything else is refused (409, ATHLETE_INJURY_REQUEST_KEY_REUSED) and nothing
  * is written, so a key sent with two different entries is never taken as one.
  * An injury edited since (on another device) is refused the same way: nothing
- * is recorded twice, and the page reads the list again. This is the request key
+ * is recorded twice. The key is one entry's alone, so the page takes this
+ * refusal as that entry's earlier press having landed. Like every read here,
+ * the lookup leaves out a deleted athlete's injuries. This is the request key
  * of sessionStaffNotes.ts and interventionExecutions.ts.
  */
 export type RecordedInjury = AthleteInjuryRow & { replayed?: true };
@@ -325,7 +327,7 @@ async function injuryOfRequestKey(
              and i.linked_clearance_status_id is not distinct from $15::uuid
              and i.linked_pain_report_id is not distinct from $16::uuid) as same_entry
        from ${FROM}
-      where i.organization_id = $1 and i.request_key = $2`,
+      where i.organization_id = $1 and i.request_key = $2 and ${athleteNotDeletedSql('i')}`,
     [
       input.organizationId, requestKey, input.athleteId, input.recordedByAccountId,
       fields.injuryDate, fields.bodyArea, fields.injuryType, fields.context, fields.reportedBy,
