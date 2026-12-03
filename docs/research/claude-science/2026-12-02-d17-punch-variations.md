@@ -7,16 +7,13 @@ ASKED BY: Jason, via Backbone Overwatch 37
 
 - The two governing-body manuals I could read (AIBA, USA Boxing) name 12 core variations: straight, hook or uppercut, with the lead or rear hand, to the head or body. They add steps, ranges and counters on top.
 - The other named variations come from one USA Boxing manual page, a 1950 textbook or practitioner websites, and sources disagree on their names and families. These include double, power, up and flicker jabs, cross vs straight right, overhand, long, check and shovel hooks, and the bolo.
-- Published classifiers separate the 6 hand × path punches in small adult lab, pad or shadow studies. Most report 90–99% on their own test sets, but 63–73% on mixed combinations or shadow sequences. No peer-reviewed classifier I found separates head from body versions of a punch, or any named extra.
+- Published classifiers separate the 6 hand × path punches in small adult lab, pad or shadow studies. Most report 90–99% on their own test sets, but 63–73% on mixed combinations or shadow sequences (INFERRED from the table in 3.4; the range includes Cizmic 2023, a kickboxing study, and Amerineni 2021, a mixed martial-arts sample). No peer-reviewed classifier I found separates head from body versions of a punch, or any named extra.
 - The app already names most variations. Three sit in two families at once: body straights, body uppercuts and counters.
 - On "received punch": USA Boxing counts only clean knuckle blows to the target area; head-impact research counts every contact, clean or blocked. The app already logs `punch_absorbed` ("Punches you took") with no definition, and the field starts at 0.
 
 ## 2. Recommendation (for Jason to decide)
 
-**Backbone Overwatch 37 review, 2026-12-02 01:32 US Eastern: none of the three questions below is put to Jason.** They were checked against his earlier answers (OD-2026-11-28-007):
-- D17-V2's body straights and body uppercuts are already answered by the D17 map he approved, which routes body targets to Body Attack (OD-2026-10-08-009 D17: map OK, plus variations). Option A applies.
-- D17-V1 and D17-V2's counter split are about how to apply that same approval. They are App Overwatch's to apply; the recommended option is A in each.
-- The received-punch question decides whether head contacts are counted, a safety matter. Under OD-2026-10-10-007 ruling 3 it is decided in the ruled direction, not asked. App Overwatch applies A (record every contact), the safety-protective reading (INFERRED).
+**Recorded outcome (OD-2026-12-02-005, App Overwatch's calls):** A on D17-V1, A on D17-V2 (counter split as AIBA), and A on the received-punch question. None of the three went to Jason. D17-V2's body items follow the D17 map he approved (OD-2026-10-08-009 D17). The received-punch question was treated as a safety point under OD-2026-10-10-007 ruling 3.
 
 **Question D17-V1 (official form).** How should punch variations attach to the approved six-family machine-learning map?
 - **A (Recommended):** Keep the six families. Record each punch as *hand role + path* (the 6 existing `PUNCH_TYPES`) + *target zone* (head/torso, already in the ontology) + an optional coach-facing *variation name* (step, double, counter, long, check, shovel, overhand, …). For the machine-learning link, the torso target routes to Body Attack first; otherwise hand and path decide. Named variations stay labels for coaches, not machine-learning classes, until a study shows they can be told apart.
@@ -33,7 +30,7 @@ ASKED BY: Jason, via Backbone Overwatch 37
 *Plain English:* a punch to the body counts as Body Attack. A punch thrown after you defend counts as Defense-to-Counter.
 
 **Question OD-2026-10-03-006 follow-up (official form).** What should a "received punch" event record?
-- **A (Recommended):** Record every punch contact the athlete receives. Use the contact words the puncher's event already uses (clean, glancing, guard, non-target, uncertain) and the existing zones (head, torso, glove, forearm, arm). Two counts then come from one record: all head contacts, for safety, and clean target hits, for performance.
+- **A (Recommended):** Record every punch contact the athlete receives. Use the contact words the puncher's event already uses (clean, glancing, guard, non-target, uncertain) and the existing zones (head, torso, glove, forearm, arm). Two counts then come from one record: all head contacts, for safety, and clean target hits, for performance (INFERRED from the contact vocabulary in ontology.ts, section 3.5).
 - **B:** Count only scoring-quality blows (USA Boxing's five conditions). This undercounts head contact, because blocked and glancing head hits drop out.
 - **C:** Keep one number per round, as the sparring log does now. Simple, but head cannot be told from body, or clean from blocked.
 
@@ -41,11 +38,13 @@ ASKED BY: Jason, via Backbone Overwatch 37
 
 ## 3. Findings
 
+Revised 2026-12-02 08:28 US Eastern after the research digest of 2026-12-02 (NEEDS FIXES): three unlabelled claims now carry labels; kickboxing and mixed martial-arts evidence carries transfer notes; and the review lines state recorded outcomes, not decisions. No fact changed.
+
 **Backbone Overwatch 37 spot-check, 2026-12-02 01:32 US Eastern (OBSERVED unless marked):**
 - Rule book (2026, Backbone `inputs/usa-boxing` copy): the §14.6 scoring-blow conditions ("connect cleanly with the target area"; "knuckle surface of the glove") and the foul "Pivot blows i.e., backhand" match.
 - Mirror 5cde9d2c: sparring/page.tsx:106, :221, :546, :944 and formulas/registry.ts:200-208, :300-301 match the quoted text.
-- Manoharan 2025 abstract (PubMed 40338954): 91.41 % and 91.91 % are recognition; 92.33 % and 94.56 % are classification. The registry A8-008 correction holds.
-- Added by this review: the other two per-type counts, "attempted" and "landed", also start at 0 and are always sent as values (page.tsx:104-105, :544-545). The form's whole-session boxes send a blank as null (page.tsx:110-116), so the form already has a "blank" path these three counts do not use. The form also defaults the contact level to 1 and rounds to 6 (page.tsx:540, :542). Whether the server drops an untouched zero: not traced (UNVERIFIED). Binding rule (pack file 02): an unknown value never looks complete or zero.
+- Manoharan 2025 abstract (PubMed 40338954): 91.41 % and 91.91 % are recognition; 92.33 % and 94.56 % are classification. This matches the file's registry note on A8-008.
+- Added by this review: the other two per-type counts, "attempted" and "landed", also start at 0 and are always sent as values (page.tsx:104-105, :544-545). The form's whole-session boxes send a blank as null (page.tsx:110-116), so the form already has a "blank" path these three counts do not use. The form also defaults the contact level to 1 and rounds to 6 (page.tsx:540, :542). Whether the server drops an untouched zero: not traced (UNVERIFIED). The design rule in pack file 02 says an unknown value never looks complete or zero.
 - Not re-checked: the AIBA and GTF page citations, the classifier abstracts other than Manoharan, and the Le Flao preprint.
 
 ### 3.1 The core grid comes from the governing-body manuals
@@ -130,7 +129,7 @@ Family column = approved D17 map, with the body target routed to Body Attack. "A
 8. **Jab variants** (power, double): practitioner definitions conflict (rows 4–5).
 
 ### 3.4 What published punch classifiers could tell apart
-Evidence strength: all are small, mostly adult, lab, pad or shadow studies. Several report accuracy on data from the same people the model trained on (e.g., Worsey's single athlete; Amerineni's subject-specific models); Cizmic is the clearest test on new athletes. None tests youth sparring. Accuracies cannot be compared across studies because classes, sensors and validation differ.
+Evidence strength: all are small, mostly adult, lab, pad or shadow studies. Several report accuracy on data from the same people the model trained on (e.g., Worsey's single athlete; Amerineni's subject-specific models); Cizmic is the clearest test on new athletes (INFERRED from the designs in the table; Cizmic is kickboxing, not boxing). None tests youth sparring. Accuracies cannot be compared across studies because classes, sensors and validation differ.
 
 | Study | Design and population | Sensor / video | Classes treated as separate | Reported result | Boxing-specific? | Label |
 |---|---|---|---|---|---|---|
@@ -154,7 +153,7 @@ Evidence strength: all are small, mostly adult, lab, pad or shadow studies. Seve
 | Ovalle 2019 | Bare-hand martial-arts pilot, 600 punches | Wristband IMU ± audio | 5 punch types (not listed) | 94.4% | **No** | OBSERVED (abstract) |
 
 What this supports (INFERRED from the table):
-- **Told apart:** lead vs rear and straight vs hook vs uppercut (Kasiri, Omcirk, Amerineni, Manoharan, Wagner). Straights are easiest; hooks and uppercuts are confused more (Omcirk; Cizmic).
+- **Told apart:** lead vs rear and straight vs hook vs uppercut (Kasiri, Omcirk, Amerineni, Manoharan, Wagner). Straights are easiest; hooks and uppercuts are confused more (Omcirk; Cizmic). Transfer note: Cizmic is kickboxing; Amerineni's sample is mixed martial artists; Omcirk's trained group mixes boxing, MMA and kickboxing. Their punch sets are boxing punches, but not all athletes are boxers (INFERRED).
 - **Context:** shadow vs bag vs pads (Amerineni).
 - **Head vs torso version of the same punch:** no peer-reviewed sensor or video classifier found; only the unreviewed Stefański dataset labels it. No evidence found; provisional.
 - **Named extras** (double, power, up or flicker jab; cross vs straight right; overhand; long, check or shovel hook; bolo): no evidence found of any classifier treating them as classes.
