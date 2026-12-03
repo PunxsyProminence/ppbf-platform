@@ -17,14 +17,14 @@ Measured at `main` `bc88445` (the merge of #2389). Evidence level: CODE_READ. No
 
 The row (ACTIVE_WORK.md "Athlete-self paths that still read no deletion mark") names `profileDb.ts:288-292` and `onePercentClub.ts` `resolveActorDisplayName`. It says both display-name reads were still open on 2026-10-05.
 
-- **`onePercentClub.ts`: closed.** `resolveActorDisplayName` reads the athlete with `and deleted_at is null` (`apps/web/src/server/pilot/onePercentClub.ts:152-156`) and falls to "An athlete" (`:157`). The staff-name read below it goes through `storedStaffNameSql`, which carries the deletion check (see next bullet).
+- **`onePercentClub.ts`: closed.** `resolveActorDisplayName` reads the athlete with `and deleted_at is null` (`apps/web/src/server/pilot/onePercentClub.ts:156-159`) and falls to "An athlete" (`:161`). The staff-name read below it goes through `storedStaffNameSql`, which carries the deletion check (see next bullet).
 - **`profileDb.ts`: closed.** Lines 288-292 are no longer a name read: today they sit inside `resolveRelationship`'s portrait-circle comment (`apps/web/src/server/pilot/profileDb.ts:270-292`). The name reads in the file are:
   - `getSubjectIdentity` (`profileDb.ts:169-225`). The account select ends with `and ${accountNotDeletedSql('a')}` (`:191`), with a comment saying why (`:183-190`). `accountNotDeletedSql` refuses an account whose `deleted_at` is set and an account whose athlete row has `deleted_at` set (`apps/web/src/server/pilot/deletedAthletes.ts:67-82`). The athlete read at `profileDb.ts:201-206` has no filter of its own, and needs none: it is reached only after the account read above returned a row, so an athlete row with a mark never gets there. The comment at `:189-190` says the same.
   - The staff name: `storedStaffNameSql` (`profileDb.ts:179`) ends with `and ${accountNotDeletedSql('sdn_ap')}` (`apps/web/src/server/pilot/staffDisplayNameRead.ts:55-57`).
   - `resolveRelationship`'s two athlete reads carry `and a.deleted_at is null` (`profileDb.ts:332`, `:354`).
 - **Tests that pin it** (OBSERVED, not run here): `athleteSelfPathsDeletion.pg.test.ts:508-519` ("the deleted athlete (login left open) and the deleted login are nobody": `getSubjectIdentity` resolves `null` for both) and `deletionScopeB.pg.test.ts` (imports `getSubjectIdentity`, line 115). `onePercentClub.test.ts:396` covers the mark behind the login.
 
-**Smallest fix: none.** The row can be marked closed. INFERRED: the closing PR is the Scope B lane that added the `Scope B` comments; its number was not identified (history of `profileDb.ts` on main shows only one commit, #2332, because of how the file was last squashed).
+**Smallest fix: none.** The row can be marked closed. The PR that added the `Scope B` comments was not identified (`git log` on this checkout shows only #2332 for `profileDb.ts`). The row can close on the code and tests above.
 
 ## 2. Events freeze, organization half: DONE by test
 
@@ -50,7 +50,7 @@ The row (Backbone list item 6) says "measure before building".
 - **Not found:** any form, page or route that records a score, an evaluation or an anchor-clip rating. Searched `apps/web/app/api/pilot` route names for scor/assess/protocol/evaluat (no match) and non-test files in `apps/web/src` and `apps/web/app` for `scorecard_items` and `scorecard_scales` (only the content-import dataset and spec reach them). `app/shadow/scout/page.tsx` and `app/coach/visualization/page.tsx` mention "scorecard" in text only (INFERRED from the match, not read line by line).
 - **No table to write the scores to.** The CAT migration creates the definitions (items, scales, caps, gates) and no table of recorded scores. So a form needs a schema first: a new migration and a plan PR. The ruling that the non-contact cap of 3 is "data, enforced nowhere yet" is in the CAT row of ACTIVE_WORK.md.
 
-**Smallest next step:** none to build now. A plan PR (Opus; a migration and children's data) naming the table of recorded scores, who may score (coach only is the pattern of the neighbouring records), and whether an athlete or guardian ever sees a score (Jason's; not ruled in `OWNER_DECISIONS.md`: searched "scorecard", "evaluation form"). This is a large item, not the ~350-line TRK-1 shape; do not fold it into TRK-1.
+**Smallest next step:** none to build now. A plan PR (Opus; a migration and children's data) naming the table of recorded scores, who may score (coach only is the pattern of the neighbouring records), and whether an athlete or guardian ever sees a score (Jason's; not ruled in `OWNER_DECISIONS.md`: searched "scorecard" and "evaluation form"; OD-2026-11-16-003 rules only which KPIs show side by side). This is a large item, not the ~350-line TRK-1 shape; do not fold it into TRK-1.
 
 ## 3b. W6-TRK follow-ups
 
@@ -73,11 +73,11 @@ The count "four TRK-6b choices" appears in `docs/current/ACTIVE_WORK.md` row "Ba
 Where each is now in code (OBSERVED):
 
 - Choice 1 stands: `REDATE_NOTHING_TO_MOVE` is thrown when nothing remains and when the first remaining block starts today or later (`athletePlanAdvance.ts:260`, `:265`).
-- Choice 2 stands as the PR describes (the first remaining block is the anchor; same function, near `:260`). Not re-read line by line.
+- Choice 2 stands: the shift is `today` minus the first remaining block's `starts_on` (`athletePlanAdvance.ts:258-262`, `remaining[0]`), whichever block the click named.
 - Choice 3 has been overtaken by the later fix W6-FIX (Codex on #2276, OVERWATCH on #2292): the module now "writes both status changes itself, on one transaction" under row locks, opening the next block first and completing this one second (`athletePlanAdvance.ts:30-47`). So the "two writes, not one transaction" wording is out of date; what is left to choose is only the order.
-- Choice 4: the module writes its own audit row on each click (`athletePlanAdvance.ts:217` and `:277`). Whether a direct status change by the existing development-blocks route should be audited is still open.
+- Choice 4: the module writes its own audit row on each click (`writePilotAuditEvent` at `athletePlanAdvance.ts:217` and `:277`). Whether a direct status change by the existing development-blocks route should be audited is still open.
 
-**Who has said what:** Overwatch merged #2276 on 2026-11-29 without answering the four ("OVERWATCH: TRK-6b merged on green CI", PR #2276 comments) and the PR's own evidence section says "whether the later-only rule (choice 1) and the first-remaining anchor (choice 2) are what Overwatch meant is not settled". No ruling for any of the four was found in `OWNER_DECISIONS.md` (searched "REDATE_NOTHING_TO_MOVE", "TRK-6b", "re-date", "later only"; the only TRK-6b hit is the build-lane list at `OWNER_DECISIONS.md:1607`). The MISSING-MEASURE measurement says Jason's choice; this lane records them as written and does not rank them. If the owner wants a one-line recommendation: choices 1 and 2 are product behaviour (Jason's); 3 and 4 are engineering and could be Overwatch's.
+**Who has said what:** Overwatch merged #2276 on 2026-11-29 without answering the four ("OVERWATCH: TRK-6b merged on green CI", PR #2276 comments) and the PR's own evidence section says "whether the later-only rule (choice 1) and the first-remaining anchor (choice 2) are what Overwatch meant is not settled". No ruling for any of the four was found in `OWNER_DECISIONS.md` (searched "REDATE_NOTHING", "later only", "re-date", "redate" and "TRK-6b"; the only TRK-6b hit is the build-lane list at `OWNER_DECISIONS.md:1607`, and the other matches are unrelated). The MISSING-MEASURE measurement says Jason's choice; this lane records them as written and does not rank them. If the owner wants a one-line recommendation: choices 1 and 2 are product behaviour (Jason's); 3 and 4 are engineering and could be Overwatch's.
 
 ## What this measurement did not do
 
