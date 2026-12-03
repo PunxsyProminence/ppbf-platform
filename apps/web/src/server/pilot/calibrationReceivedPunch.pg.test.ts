@@ -462,6 +462,10 @@ describe('the runner', () => {
       await expect(runner.applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
         'CALIBRATION_RECEIVED_PUNCH_NOT_READY',
       );
+      // The refusal names what is missing (RP-5).
+      await expect(runner.applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
+        /CALIBRATION_RECEIVED_PUNCH_NOT_READY: .*received_from_column/,
+      );
     } finally {
       await client.end();
     }
