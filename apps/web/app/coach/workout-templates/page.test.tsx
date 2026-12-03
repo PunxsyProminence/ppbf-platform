@@ -1400,6 +1400,61 @@ describe('issue to athlete', () => {
       }
     });
   });
+
+  // P14 notes on a sparring-level workout (lane BB2-FU, FU-7; plan PR #2379 Q2 A).
+  describe('the notes a sparring-level workout answers with', () => {
+    const NOTE = {
+      key: 'not_covered_usab', athlete_id: 'ath-1', text: 'No USA Boxing membership is recorded.', sources: ['Test source'],
+      display: 'full', event_id: '00000000-0000-4000-8000-000000000003',
+    };
+
+    it('the notes show after the issue, on the floor surface, the seen tap on the 55px class and the text on floored voices', async () => {
+      mockIssuePage({ issue: () => statusResponse(201, { ...ISSUED_BODY, app_notes: { notes: [NOTE], unchecked: [] } }) });
+
+      await issueTo();
+
+      await issuedStatus();
+      const notes = await screen.findByTestId('issue-app-notes');
+      expect(within(notes).getByText('No USA Boxing membership is recorded.')).toBeInTheDocument();
+      // Information beside the result, never inside the status region (the cards are not read out twice).
+      expect(within(screen.getByRole('status')).queryByText('No USA Boxing membership is recorded.')).toBeNull();
+      expect(notes.closest('[data-surface="kiosk"]')).not.toBeNull();
+      expect(within(notes).getByRole('button', { name: /seen/i })).toHaveClass('btn');
+      const textHolders = Array.from(notes.querySelectorAll('p, li, label, h3'));
+      expect(textHolders.length).toBeGreaterThan(0);
+      // .t-eyebrow, .t-label and .t-body are each raised to 19.1px on the kiosk surface (src/design/kioskTypeFloor.test.ts).
+      for (const holder of textHolders) expect(holder.getAttribute('class') ?? '').toMatch(/\bt-(body|label|eyebrow)\b/);
+    });
+
+    it('below sparring the answer has no app_notes, and nothing is shown', async () => {
+      mockIssuePage({ issue: () => statusResponse(201, ISSUED_BODY) });
+
+      await issueTo();
+
+      await issuedStatus();
+      expect(screen.queryByTestId('issue-app-notes')).toBeNull();
+    });
+
+    it('app_notes null says the notes could not be checked, never none', async () => {
+      mockIssuePage({ issue: () => statusResponse(201, { ...ISSUED_BODY, app_notes: null }) });
+
+      await issueTo();
+
+      await issuedStatus();
+      expect(within(screen.getByTestId('issue-app-notes')).getByTestId('app-notes-not-checked')).toBeInTheDocument();
+    });
+
+    it('a 201 whose body cannot be read says the notes could not be checked', async () => {
+      mockIssuePage({
+        issue: () => ({ ok: true, status: 201, json: async () => { throw new Error('not json'); } }) as unknown as Response,
+      });
+
+      await issueTo();
+
+      await issuedStatus();
+      expect(within(screen.getByTestId('issue-app-notes')).getByTestId('app-notes-not-checked')).toBeInTheDocument();
+    });
+  });
   // ONE PRESS, ONE ISSUE (lane P7c, PR F). Every issue goes out with a request
   // key. The key is kept until the server says what became of THAT request
   // (issued, already issued, or the key refused as another workout's), so
