@@ -835,6 +835,38 @@ describe('registries: disciplines, competence levels, cohort definitions', () =>
   });
 });
 
+describe('drill readiness warnings read the gym-wide stop rules the package leaves out', () => {
+  const DRILLS_CSV = 'drill-library/seed_drill_library.csv';
+  const UNIVERSAL_CSV = 'drill-library/seed_universal_stop_rules.csv';
+
+  it('a drill-library-only plan counts the stored universal rule for a contact none drill only, with no plan line for the rules', async () => {
+    const admin = await createGym('gym_unirule');
+    const committed = readDatasetFiles(SEED_DATA_DIR, ['drill-library', 'universal-stop-rules']);
+    const table = readCsv(committed[DRILLS_CSV]);
+    const at = (name: string) => table.header.indexOf(name);
+    const none = table.records.find((record) => record.cells[at('contact_level')] === 'none')!;
+    const contact = table.records.find((record) => !['none', ''].includes(record.cells[at('contact_level')]))!;
+    // Two committed drills and no stop-rule file: neither has a stop rule of its own.
+    const files = { [DRILLS_CSV]: writeCsv(table.header, [none.cells, contact.cells]) };
+    const flagged = (result: ImportPlan) => result.warnings
+      .filter((warning) => warning.code === 'adoption_readiness' && warning.message.includes('It has no stop rules.'))
+      .flatMap((warning) => warning.samples ?? [])
+      .sort();
+    const noneId = none.cells[at('drill_id')];
+    const contactId = contact.cells[at('drill_id')];
+
+    // Control: with no rule stored, both are flagged.
+    expect(flagged(await plan('gym_unirule', admin, files))).toEqual([noneId, contactId].sort());
+
+    await applyCommitted('gym_unirule', admin, { [UNIVERSAL_CSV]: committed[UNIVERSAL_CSV] });
+    const shown = await plan('gym_unirule', admin, files);
+    expect(flagged(shown)).toEqual([contactId]);
+    expect(shown.datasets).toEqual(['drill-library']);
+    expect(Object.keys(shown.counts)).toEqual(['drill-library']);
+    expect(shown.units.map((unit) => unit.dataset)).toEqual(['drill-library', 'drill-library']);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The real command, as the seed workflow will run it.
 

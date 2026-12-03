@@ -147,6 +147,11 @@ export async function planWithState(request: ImportRequest, checkedActor?: Impor
   const references = await loadDatabaseReferenceSets(client, organizationId);
   const baseline: ParsedFile[] = [];
   for (const engine of engines) baseline.push(...(await engine.readBaseline(context)));
+  // The drill readiness warning counts the gym's stored universal stop rules (warnings.ts universalRulesOf),
+  // also when the package does not hand that file over. Baseline only: no engine, so no plan line and no apply.
+  if (present.has('drill-library') && !present.has('universal-stop-rules')) {
+    baseline.push(...((await datasetEngine('universal-stop-rules')?.readBaseline(context)) ?? []));
+  }
   const validation = validateParsed(parsed, { references, baseline: { files: baseline } }, findings, warnings);
 
   const datasetPlans: DatasetPlan[] = [];
