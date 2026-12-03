@@ -670,6 +670,71 @@ describe('a revised drill becomes a new version', () => {
     expect(onV1.rows).toEqual([]);
   });
 
+  describe('a child file empty on purpose (lane DRILLTEXT, Overwatch on #2363 Q1 = A)', () => {
+    const EMPTY_CSV = 'drill-library/seed_drill_empty_children.csv';
+    const EMPTY_HEADER = ['organization_id', 'drill_id', 'child_file'];
+    const emptyRow = (drillId: string, file: string): Row => ({ organization_id: '{{PPBF_ORG_ID}}', drill_id: drillId, child_file: file });
+    const withEmpty = (files: Record<string, string>, rows: Row[]): Record<string, string> => ({
+      ...files,
+      [EMPTY_CSV]: writeCsv(EMPTY_HEADER, rows.map((row) => EMPTY_HEADER.map((name) => row[name] ?? ''))),
+    });
+    const revisePurpose = (files: Record<string, string>) =>
+      withEdit(files, LIBRARY_CSV, (row) => (row.drill_id === FIRST ? { ...row, purpose: `${row.purpose} Revised.` } : row));
+
+    it('a drill absent from a child file still keeps its stored rows', async () => {
+      const admin = await prepareGym('gym_empty_absent');
+      await applyCommitted('gym_empty_absent', admin, drillFiles());
+      const v1 = await childrenOf('gym_empty_absent', FIRST);
+      expect(v1.stop.length).toBeGreaterThan(0);
+
+      const revised = withDrillRows(revisePurpose(drillFiles()), STOP_CSV, FIRST, []);
+      const result = await applyCommitted('gym_empty_absent', admin, revised);
+      expect(unitOf(result.plan, FIRST)).toMatchObject({ outcome: 'new_version', toVersion: 2 });
+      const v2 = await childrenOf('gym_empty_absent', MINT.drillVersion(FIRST, 2));
+      expect(v2.stop.map((row) => [row.ordinal, row.text])).toEqual(v1.stop.map((row) => [row.ordinal, row.text]));
+    });
+
+    it('a drill named empty gets a new version with zero rows there, and v1 keeps its rows', async () => {
+      const admin = await prepareGym('gym_empty_named');
+      await applyCommitted('gym_empty_named', admin, drillFiles());
+      const v1 = await childrenOf('gym_empty_named', FIRST);
+      expect(v1.stop.length).toBeGreaterThan(0);
+
+      // The library row is unchanged: the empty file alone is the revision.
+      const files = withEmpty(withDrillRows(drillFiles(), STOP_CSV, FIRST, []), [emptyRow(FIRST, 'seed_drill_stop_rules.csv')]);
+      const result = await applyCommitted('gym_empty_named', admin, files);
+      expect(unitOf(result.plan, FIRST)).toMatchObject({ outcome: 'new_version', toVersion: 2 });
+      expect(result.plan.counts['drill-library']).toEqual({ new: 0, new_version: 1, unchanged: DRILLS - 1, absent: 0, reject: 0 });
+
+      expect(await childrenOf('gym_empty_named', FIRST)).toEqual(v1);
+      const v2 = await childrenOf('gym_empty_named', MINT.drillVersion(FIRST, 2));
+      expect(v2.stop).toEqual([]);
+      // The other child files are carried as they were.
+      expect(v2.scale.map((row) => [row.level, row.demand])).toEqual(v1.scale.map((row) => [row.level, row.demand]));
+      expect(v2.cues.map((row) => row.text)).toEqual(v1.cues.map((row) => row.text));
+
+      // Loading the same files again writes nothing.
+      const again = await plan('gym_empty_named', admin, files);
+      expect(again.counts['drill-library']).toEqual({ new: 0, new_version: 0, unchanged: DRILLS, absent: 0, reject: 0 });
+    });
+
+    it('naming a file empty while also giving the drill rows in it is refused', async () => {
+      const admin = await prepareGym('gym_empty_both');
+      await applyCommitted('gym_empty_both', admin, drillFiles());
+      const files = withEmpty(drillFiles(), [emptyRow(FIRST, 'seed_drill_stop_rules.csv')]);
+      const result = await plan('gym_empty_both', admin, files);
+      expect(unitOf(result, FIRST)).toMatchObject({ outcome: 'reject' });
+      expect(unitOf(result, FIRST)?.reasons?.join(' ')).toContain('named empty in seed_drill_stop_rules.csv');
+    });
+
+    it('a child_file that is not one of the four child files is refused', async () => {
+      const admin = await prepareGym('gym_empty_bad');
+      const files = withEmpty(drillFiles(), [emptyRow(FIRST, 'seed_drill_library.csv')]);
+      const result = await plan('gym_empty_bad', admin, files);
+      expect(result.blocking.length).toBeGreaterThan(0);
+    });
+  });
+
   it('an adopted pilot.drills row still points at v1 after v2 loads', async () => {
     const admin = await prepareGym('gym_adopted');
     await applyCommitted('gym_adopted', admin, drillFiles());
