@@ -421,12 +421,11 @@ export const DRILL_LIBRARY_ENGINE: DatasetEngine = {
       for (const child of CHILD_TABLES) {
         const rows = packageChildren.get(child.spec)?.get(key);
         // EMPTY ON PURPOSE (specs/drills.ts, seed_drill_empty_children.csv): the
-        // package names this child file for the drill, so the next version has
-        // zero rows there instead of the stored ones.
+        // package names this child file for the drill and gives it no rows
+        // there, so the next version has zero rows instead of the stored ones.
+        // Rows in the file win over the name: the committed manifest outlives
+        // the day someone writes a rule for the drill again.
         const emptyOnPurpose = (packageChildren.get(EMPTY_CHILDREN)?.get(key) ?? []).some((row) => row.values.child_file === child.spec.file);
-        if (emptyOnPurpose && rows && rows.length > 0) {
-          reject(key, 'row_rule', `drill ${raw} is named empty in ${child.spec.file} (seed_drill_empty_children.csv) but also has ${rows.length} row(s) there; keep one or the other`);
-        }
         effective.children.set(
           child.spec,
           rows && rows.length > 0

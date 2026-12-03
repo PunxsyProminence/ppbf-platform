@@ -718,13 +718,13 @@ describe('a revised drill becomes a new version', () => {
       expect(again.counts['drill-library']).toEqual({ new: 0, new_version: 0, unchanged: DRILLS, absent: 0, reject: 0 });
     });
 
-    it('naming a file empty while also giving the drill rows in it is refused', async () => {
+    it('naming a file empty while also giving the drill rows in it changes nothing: the rows win', async () => {
       const admin = await prepareGym('gym_empty_both');
       await applyCommitted('gym_empty_both', admin, drillFiles());
       const files = withEmpty(drillFiles(), [emptyRow(FIRST, 'seed_drill_stop_rules.csv')]);
       const result = await plan('gym_empty_both', admin, files);
-      expect(unitOf(result, FIRST)).toMatchObject({ outcome: 'reject' });
-      expect(unitOf(result, FIRST)?.reasons?.join(' ')).toContain('named empty in seed_drill_stop_rules.csv');
+      expect(result.blocking).toEqual([]);
+      expect(result.counts['drill-library']).toEqual({ new: 0, new_version: 0, unchanged: DRILLS, absent: 0, reject: 0 });
     });
 
     it('a child_file that is not one of the four child files is refused', async () => {
