@@ -249,7 +249,16 @@ interface EventDraft {
   counterAgainstEventId: string;
   defendsAgainstEventId: string;
   receivedFromEventId: string;
+  /** Values the page put in rather than the coach: a new event's default
+   * span, and what the last "from which punch" filled. Picking a punch
+   * replaces a field only while it is blank or still holds that value
+   * (review of plan #2350 RP-4), so a coach's own entry, and an existing
+   * event's saved times, are never overwritten. Never sent. */
+  autoFilled: AutoFilled;
 }
+
+type AutoFilledField = 'opponentTrack' | 'startMs' | 'endMs' | 'contactMs' | 'contactResult' | 'contactZone';
+type AutoFilled = Partial<Pick<EventDraft, AutoFilledField>>;
 
 /**
  * A blank event, positioned at the playhead.
@@ -263,15 +272,16 @@ interface EventDraft {
  */
 function blankDraft(eventClass: DraftClass, atMs: number, clip: CalibrationClip): EventDraft {
   const startMs = clampMsToClip(atMs, clip.start_ms, clip.end_ms);
+  // A half-second default span, clamped -- a starting point the annotator
+  // adjusts with Mark start / Mark end, not a measurement.
+  const endMs = clampMsToClip(startMs + 500, clip.start_ms, clip.end_ms);
   return {
     replacingEventId: null,
     eventClass,
     actorTrack: '',
     opponentTrack: '',
     startMs,
-    // A half-second default span, clamped -- a starting point the annotator
-    // adjusts with Mark start / Mark end, not a measurement.
-    endMs: clampMsToClip(startMs + 500, clip.start_ms, clip.end_ms),
+    endMs,
     contactMs: '',
     peakMs: '',
     physicalHand: '',
@@ -289,6 +299,7 @@ function blankDraft(eventClass: DraftClass, atMs: number, clip: CalibrationClip)
     counterAgainstEventId: '',
     defendsAgainstEventId: '',
     receivedFromEventId: '',
+    autoFilled: { startMs, endMs },
   };
 }
 
@@ -319,6 +330,8 @@ function draftFromEvent(event: AnnotationEvent): EventDraft {
     counterAgainstEventId: event.counter_against_event_id ?? '',
     defendsAgainstEventId: event.defends_against_event_id ?? '',
     receivedFromEventId: event.received_from_event_id ?? '',
+    // Everything on a saved event is the coach's.
+    autoFilled: {},
   };
 }
 
@@ -382,21 +395,48 @@ function linkablePunches(draft: EventDraft, events: readonly AnnotationEvent[]):
  * Picking the punch fills in what the coach would otherwise copy across: its
  * result, zone, contact time and span, who threw it, and the receiver when
  * none is chosen yet. Every field stays editable: a hit's result need not
- * match the punch's (plan #2350, answer A). Unlinking changes nothing else.
+ * match the punch's (plan #2350, answer A).
+ *
+ * It fills a field only while that field is blank or still holds what the
+ * page put there (EventDraft.autoFilled). A result or zone the coach chose
+ * stays; switching punches clears a value the last punch filled and this one
+ * has none of; and an existing event's saved times never move, which on a
+ * marked event the server would refuse. Unlinking changes nothing else.
  */
 function withReceivedFrom(draft: EventDraft, eventId: string, events: readonly AnnotationEvent[]): EventDraft {
   const punch = events.find((row) => row.event_id === eventId);
   if (!punch) return { ...draft, receivedFromEventId: eventId };
-  return {
-    ...draft,
-    receivedFromEventId: eventId,
-    actorTrack: draft.actorTrack || (FIGHTER_TRACKS.find((track) => track !== punch.actor_track) ?? ''),
+  const offered: Required<AutoFilled> = {
     opponentTrack: punch.actor_track,
     startMs: punch.start_ms,
     endMs: punch.end_ms,
-    contactMs: punch.contact_ms === null ? draft.contactMs : String(punch.contact_ms),
-    contactResult: isInVocabulary(RECEIVED_CONTACT_RESULTS, punch.contact_result) ? punch.contact_result : draft.contactResult,
-    contactZone: isInVocabulary(RECEIVED_CONTACT_ZONES, punch.contact_zone) ? punch.contact_zone : draft.contactZone,
+    contactMs: punch.contact_ms === null ? '' : String(punch.contact_ms),
+    contactResult: isInVocabulary(RECEIVED_CONTACT_RESULTS, punch.contact_result) ? punch.contact_result : '',
+    contactZone: isInVocabulary(RECEIVED_CONTACT_ZONES, punch.contact_zone) ? punch.contact_zone : '',
+  };
+  const next: EventDraft = { ...draft, receivedFromEventId: eventId, autoFilled: { ...draft.autoFilled } };
+  for (const field of Object.keys(offered) as AutoFilledField[]) {
+    const current = draft[field];
+    if (current === '' || current === draft.autoFilled[field]) {
+      (next as unknown as Record<AutoFilledField, unknown>)[field] = offered[field];
+      (next.autoFilled as unknown as Record<AutoFilledField, unknown>)[field] = offered[field];
+    }
+  }
+  next.actorTrack = draft.actorTrack || (FIGHTER_TRACKS.find((track) => track !== punch.actor_track) ?? '');
+  return next;
+}
+
+/**
+ * A new receiver. A link to that fighter's own punch could never be saved
+ * (a received punch names the other fighter's punch), so it is cleared
+ * rather than left selected for the server to refuse.
+ */
+function withReceiver(draft: EventDraft, actorTrack: string, events: readonly AnnotationEvent[]): EventDraft {
+  const linked = events.find((row) => row.event_id === draft.receivedFromEventId);
+  return {
+    ...draft,
+    actorTrack,
+    receivedFromEventId: linked && linked.actor_track === actorTrack ? '' : draft.receivedFromEventId,
   };
 }
 
@@ -418,6 +458,7 @@ function ReceivedTally({ events }: { readonly events: readonly AnnotationEvent[]
             <th scope="col" className="t-eyebrow">Fighter</th>
             <th scope="col" className="t-eyebrow">All taken</th>
             <th scope="col" className="t-eyebrow">Head, all</th>
+            <th scope="col" className="t-eyebrow">Torso, all</th>
             <th scope="col" className="t-eyebrow">Clean: head / torso / elsewhere</th>
             <th scope="col" className="t-eyebrow">Guard or arms</th>
             <th scope="col" className="t-eyebrow">Non-target</th>
@@ -430,6 +471,7 @@ function ReceivedTally({ events }: { readonly events: readonly AnnotationEvent[]
               <th scope="row" className="t-body">{actorLabel(row.receiver)}</th>
               <td className="t-data">{row.total}</td>
               <td className="t-data">{row.head}</td>
+              <td className="t-data">{row.torso}</td>
               <td className="t-data">{row.clean.head} / {row.clean.torso} / {row.clean.elsewhere}</td>
               <td className="t-data">{row.guardOrArms}</td>
               <td className="t-data">{row.nonTarget}</td>
@@ -1967,7 +2009,7 @@ export default function CoachCalibrationPage() {
                         id="draft-actor"
                         className="select"
                         value={draft.actorTrack}
-                        onChange={(e) => setDraft({ ...draft, actorTrack: e.target.value })}
+                        onChange={(e) => setDraft(withReceiver(draft, e.target.value, events))}
                       >
                         <option value="">Choose&hellip;</option>
                         {FIGHTER_TRACKS.map((track) => (

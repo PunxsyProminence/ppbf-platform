@@ -11,7 +11,7 @@
 // only guard -- but the page is where a coach actually meets the rules, and a
 // page that quietly lets them past one produces work that gets refused on save.
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import { BODY_POINTS_0_4 } from '@/src/server/pilot/calibration/ontology';
@@ -1947,10 +1947,107 @@ describe('a received punch (boxing-ontology-0.5; plan #2350, RP-4)', () => {
     const rows = [...screen.getByTestId('received-tally').querySelectorAll('tbody tr')]
       .map((row) => [...row.querySelectorAll('th, td')].map((cell) => cell.textContent));
     expect(rows).toEqual([
-      // Fighter, all taken, head, clean head/torso/elsewhere, guard or arms, non-target, place not seen.
-      ['Fighter 1', '1', '0', '0 / 0 / 0', '0', '0', '1'],
-      ['Fighter 2', '2', '1', '0 / 1 / 0', '0', '0', '0'],
+      // Fighter, all taken, head, torso, clean head/torso/elsewhere, guard or arms, non-target, place not seen.
+      ['Fighter 1', '1', '0', '0', '0 / 0 / 0', '0', '0', '1'],
+      ['Fighter 2', '2', '1', '1', '0 / 1 / 0', '0', '0', '0'],
     ]);
+  });
+
+  test('picking a punch never overwrites what the coach chose, and a second pick clears what the first filled', async () => {
+    const JAB_NO_ZONE = { ...JAB, event_id: 'evt-jab-2', start_ms: 14_000, end_ms: 14_300, contact_ms: 14_100, contact_result: 'clean_target_contact', contact_zone: null };
+    global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB, JAB_NO_ZONE], bodyData: NO_MARKS });
+    await openClip();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add received punch' }));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Contact result'), { target: { value: 'guard_contact' } });
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('From which punch (optional)'), { target: { value: 'evt-jab' } });
+    });
+    // The coach's result stays; the blank zone and contact time are filled.
+    expect((screen.getByLabelText('Contact result') as HTMLSelectElement).value).toBe('guard_contact');
+    expect((screen.getByLabelText('Contact zone (where it landed on them)') as HTMLSelectElement).value).toBe('head');
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('From which punch (optional)'), { target: { value: 'evt-jab-2' } });
+    });
+    // The second punch has no zone: the first punch's "head" goes, the coach's result stays.
+    expect((screen.getByLabelText('Contact zone (where it landed on them)') as HTMLSelectElement).value).toBe('');
+    expect((screen.getByLabelText('Contact result') as HTMLSelectElement).value).toBe('guard_contact');
+    expect((screen.getByLabelText(/^Contact \(ms, video time\)/) as HTMLInputElement).value).toBe('14100');
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Contact zone (where it landed on them)'), { target: { value: 'torso' } });
+      fireEvent.change(screen.getByLabelText('Visibility (of the footage)'), { target: { value: 'clear' } });
+      fireEvent.change(screen.getByLabelText('Certainty (yours)'), { target: { value: 'clear' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save event' }));
+    });
+    expect(eventWrites()[0].body).toMatchObject({
+      received_from_event_id: 'evt-jab-2',
+      start_ms: 14_000,
+      end_ms: 14_300,
+      contact_ms: '14100',
+      contact_result: 'guard_contact',
+      contact_zone: 'torso',
+    });
+  });
+
+  test('choosing the puncher as the one hit clears a link to their own punch', async () => {
+    global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB], bodyData: NO_MARKS });
+    await openClip();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add received punch' }));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('From which punch (optional)'), { target: { value: 'evt-jab' } });
+    });
+    expect((screen.getByLabelText('Who was hit') as HTMLSelectElement).value).toBe('fighter_2');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Who was hit'), { target: { value: 'fighter_1' } });
+    });
+    expect((screen.getByLabelText('From which punch (optional)') as HTMLSelectElement).value).toBe('');
+  });
+
+  test('editing a linked received punch keeps its link and its own times, and sends no hand', async () => {
+    // Its own span differs from the punch's: linking on an edit must not move it.
+    const OWN_TIMES = { ...HIT, start_ms: 12_500, end_ms: 12_900, contact_ms: 12_700 };
+    global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB, OWN_TIMES], bodyData: NO_MARKS });
+    await openClip();
+    const hitRow = screen.getAllByTestId('annotation-event').find((item) => (item.textContent ?? '').includes('took'));
+    await act(async () => {
+      fireEvent.click(within(hitRow as HTMLElement).getByRole('button', { name: 'Edit' }));
+    });
+    expect((screen.getByLabelText('From which punch (optional)') as HTMLSelectElement).value).toBe('evt-jab');
+    // Re-picking the same punch on an edit changes nothing the coach saved.
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('From which punch (optional)'), { target: { value: '' } });
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('From which punch (optional)'), { target: { value: 'evt-jab' } });
+      fireEvent.change(screen.getByLabelText('Contact zone (where it landed on them)'), { target: { value: 'torso' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    });
+
+    const writes = eventWrites();
+    expect(writes.map((write) => write.method)).toEqual(['PATCH']);
+    expect(writes[0].body).toMatchObject({
+      event_id: 'evt-hit',
+      event_class: 'received_punch',
+      received_from_event_id: 'evt-jab',
+      start_ms: 12_500,
+      end_ms: 12_900,
+      contact_ms: '12700',
+      contact_result: 'guard_contact',
+      contact_zone: 'torso',
+      physical_hand: '',
+      hand_role: '',
+    });
   });
 
   test('a counter never names a received punch', async () => {
