@@ -510,10 +510,24 @@ describe('what a counter or a defense may name (RP-6)', () => {
       expect(wrote()).toBe(false);
     });
 
-    test('a stored link is checked again on an edit that does not send it', async () => {
-      expect((await edit({ ...STORED_DEFENSE, defends_against_event_id: 'evt-block' }, { certainty: 'probable' }))?.message)
-        .toBe(DEFENDS_REFUSED);
+    test('a link left as stored is not re-checked, sent again or not: an old row stays editable', async () => {
+      // Only a direct call could have stored this one (a defense against a defense).
+      const old = { ...STORED_DEFENSE, defends_against_event_id: 'evt-block' };
+      expect(await edit(old, { certainty: 'probable' })).toBeNull();
+      expect(reads()).toHaveLength(0);
+      expect(wrote()).toBe(true);
+      expect(await edit(old, { certainty: 'probable', defendsAgainstEventId: 'evt-block' })).toBeNull();
+      expect(reads()).toHaveLength(0);
+      expect(wrote()).toBe(true);
+    });
+
+    test('changing a stored link checks the new one', async () => {
+      const old = { ...STORED_DEFENSE, defends_against_event_id: 'evt-block' };
+      expect((await edit(old, { defendsAgainstEventId: 'evt-received' }))?.message).toBe(DEFENDS_REFUSED);
       expect(wrote()).toBe(false);
+      expect(await edit(old, { defendsAgainstEventId: 'evt-punch' })).toBeNull();
+      expect(reads()).toHaveLength(1);
+      expect(wrote()).toBe(true);
     });
 
     test('allowed links are written', async () => {

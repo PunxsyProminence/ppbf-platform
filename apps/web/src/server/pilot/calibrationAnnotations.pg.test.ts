@@ -1305,6 +1305,35 @@ describe('a received punch, through the store', () => {
       })).event_class).toBe('received_punch');
     });
 
+    test('a link already stored is not re-checked: an old row stays editable until its link is changed', async () => {
+      const setId = await newSet05(ANNOTATOR_A, await newClip('C-RP6-OLD-ROW'));
+      const edit = editIn(setId);
+      const thrown = await record(punch05(setId));
+      const slip = await record(defense05(setId));
+      const block = await record(defense05(setId, { startMs: LATER.startMs, endMs: LATER.endMs }));
+      // Only a direct write could have stored this: a defense against a defense.
+      const client = await freshClient();
+      try {
+        await client.query(
+          `update pilot.calibration_annotation_events set defends_against_event_id = $2
+            where organization_id = $1 and event_id = $3`,
+          [ORG_ID, slip.event_id, block.event_id],
+        );
+      } finally {
+        await client.end();
+      }
+
+      expect((await edit(block.event_id, { certainty: 'probable' })).defends_against_event_id).toBe(slip.event_id);
+      expect((await edit(block.event_id, { certainty: 'uncertain', defendsAgainstEventId: slip.event_id })).certainty)
+        .toBe('uncertain');
+      await expect(edit(block.event_id, { defendsAgainstEventId: crypto.randomUUID() }))
+        .rejects.toThrow('Missing defends_against_event_id: no such event in this annotation set');
+      const second = await record(defense05(setId, { startMs: CLIP_START_MS + 3_000, endMs: CLIP_START_MS + 3_400 }));
+      await expect(edit(block.event_id, { defendsAgainstEventId: second.event_id })).rejects.toThrow(DEFENDS_REFUSED);
+      expect((await edit(block.event_id, { defendsAgainstEventId: thrown.event_id })).defends_against_event_id)
+        .toBe(thrown.event_id);
+    });
+
     test('a new link waits for an edit that holds the event it names, then sees its new class', async () => {
       const setId = await newSet05(ANNOTATOR_A, await newClip('C-RP6-RACE-LINK'));
       const named = await record(punch05(setId));

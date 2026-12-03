@@ -818,6 +818,14 @@ function assertVersionEventRules(ontologyVersion: string, fields: ResolvedEventF
  * that carries the link (assertLinkTargets) and the event it names, whose
  * class an edit in place could change (assertClassKeepsLinksToIt).
  *
+ * A record always checks its links. An edit in place checks a link only when
+ * it sets or changes it, and the links naming the event only when it changes
+ * the event's class (App Overwatch, RP-6). A link already stored is not
+ * re-checked: one written before this rule, by a direct call, would otherwise
+ * refuse an edit of the event's other fields, and read to the coach as a
+ * fault in something they did not touch. No new bad link can be written
+ * either way.
+ *
  * The event named is read FOR SHARE, on the writer's connection. An edit in
  * place locks its row FOR NO KEY UPDATE before it reads it, and the two
  * conflict: a change of the named event's class either committed before the
@@ -1098,8 +1106,18 @@ export async function updateAnnotationEvent(
         throw new Error(`Missing ${field}: an event cannot point at itself`);
       }
     }
-    // What a counter or defends link names, at both ends (RP-6).
-    await assertLinkTargets(client, input.organizationId, annotationSetId, fields.shape);
+    // What a counter or defends link names, at both ends (RP-6): a link only
+    // when this edit sets or changes it, and the links naming this event only
+    // when its class changes. A link left as stored is not re-checked.
+    await assertLinkTargets(client, input.organizationId, annotationSetId, {
+      ...fields.shape,
+      counterAgainstEventId: fields.shape.counterAgainstEventId === current.counter_against_event_id
+        ? null
+        : fields.shape.counterAgainstEventId,
+      defendsAgainstEventId: fields.shape.defendsAgainstEventId === current.defends_against_event_id
+        ? null
+        : fields.shape.defendsAgainstEventId,
+    });
     if (fields.eventClass !== current.event_class) {
       await assertClassKeepsLinksToIt(client, input.organizationId, annotationSetId, eventId, fields.eventClass);
     }
