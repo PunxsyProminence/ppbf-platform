@@ -1279,8 +1279,31 @@ describe('reading an issued workout back (listIssuedWorkoutsForAssignments)', ()
         contact_level: fixture.contact,
         coach_note: fixture.note,
         assignment_id: result.steps[index].assignment.assignment_id,
+        free_text_step: false,
       })),
     );
+  });
+
+  test('a step whose template item has no linked drill reads free_text_step true; a drill step reads false', async () => {
+    const { gym, drills } = await gymWithWorkout('read-free-text');
+    const result = await issued(gym);
+    await client.query(
+      `insert into pilot.workout_template_items
+         (organization_id, item_id, template_id, ordinal, block, drill_id, free_text_drill, contact_level)
+       values ($1, 'wti_free_text', $2, 50, 'cooldown', null, 'Easy walk', 'none')`,
+      [gym.organizationId, TEMPLATE_ID],
+    );
+    const freeAssignment = await card(gym, drills['ref-a']);
+    await client.query(
+      `insert into pilot.workout_issue_steps
+         (organization_id, issue_id, ordinal, block, scale_level, contact_level, coach_note, template_item_id, assignment_id)
+       values ($1, $2::uuid, 50, 'cooldown', null, 'none', null, 'wti_free_text', $3)`,
+      [gym.organizationId, result.issue_id, freeAssignment],
+    );
+
+    const [workout] = await listIssuedWorkoutsForAssignments(gym.organizationId, [...idsOf(result), freeAssignment]);
+    expect(workout.steps[workout.steps.length - 1]).toMatchObject({ ordinal: 50, free_text_step: true });
+    expect(workout.steps.slice(0, -1).every((entry) => entry.free_text_step === false)).toBe(true);
   });
 
   test('it answers only about the assignments it is asked about: some steps, none, or no ids at all', async () => {

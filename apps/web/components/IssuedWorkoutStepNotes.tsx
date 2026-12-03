@@ -7,6 +7,10 @@ export interface IssuedWorkoutStepLines {
   // The coach's entry.
   contact_level: string;
   coach_note: string | null;
+  // True for a step with no linked drill. Its stored level is not a statement
+  // about contact, so the line says "not set" (OD-2026-12-02-005 item 6): never
+  // "No contact", no block, no warning.
+  free_text_step?: boolean;
 }
 
 /**
@@ -30,7 +34,9 @@ export default function IssuedWorkoutStepNotes({ step }: { readonly step: Issued
       className="t-body mt-[var(--s3)] space-y-[var(--s2)] break-words"
     >
       {step.scale_level && <p>Scale: {scaleLevelName(step.scale_level)}</p>}
-      <p>Contact: {humanizeContactLevel(step.contact_level)}</p>
+      {step.free_text_step
+        ? <p>Contact level: not set</p>
+        : <p>Contact: {humanizeContactLevel(step.contact_level)}</p>}
       {(step.coach_note ?? '').trim() !== '' && (
         <p className="whitespace-pre-line">
           <span className="font-semibold">Note:</span> {step.coach_note}

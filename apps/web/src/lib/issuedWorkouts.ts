@@ -24,6 +24,8 @@ export interface IssuedWorkoutStepView {
   contact_level: string;
   coach_note: string | null;
   assignment_id: string;
+  /** True for a step with no linked drill: its contact level is shown as "not set". Absent reads as false. */
+  free_text_step?: boolean;
 }
 
 /**
@@ -71,7 +73,8 @@ export function readIssuedWorkouts(raw: unknown): IssuedWorkoutView[] {
       && Array.isArray(w.steps) && w.steps.every((step: unknown) => {
         const s = step as Partial<IssuedWorkoutStepView> | null;
         return s !== null && typeof s === 'object' && Number.isInteger(s.ordinal) && isText(s.block)
-          && isTextOrNull(s.scale_level) && isText(s.contact_level) && isTextOrNull(s.coach_note) && isText(s.assignment_id);
+          && isTextOrNull(s.scale_level) && isText(s.contact_level) && isTextOrNull(s.coach_note) && isText(s.assignment_id)
+          && (s.free_text_step === undefined || typeof s.free_text_step === 'boolean');
       });
   });
   if (!wellFormed) throw new IssuedWorkoutsUnreadableError();

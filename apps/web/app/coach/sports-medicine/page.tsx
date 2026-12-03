@@ -740,6 +740,11 @@ export default function SportsMedicinePage() {
             <Link href={`${ATHLETE_SAFETY_PAGE}#medical-restrictions`} className="btn btn--ghost">
               Medical Restrictions
             </Link>
+            {/* USA Boxing membership and physicals (Backbone P12) by the same
+                rule: their own page, a link only, never on this board. */}
+            <Link href="/coach/usa-boxing" className="btn btn--ghost">
+              USA Boxing and Physicals
+            </Link>
             <Link href="/coach/progression-intelligence" className="btn btn--ghost">
               Progression Intelligence
             </Link>
