@@ -74,8 +74,9 @@ const READINESS_QUERY = `select ${CLAUSES.map(([name, clause]) => `${clause} as 
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // The first apply adds a column, constraints, an index and a trigger to the
-    // events table (an ACCESS EXCLUSIVE lock); a re-run still drops and creates the trigger. Rather than queue behind a long
+    // Every apply, re-runs included, drops and re-adds the class CHECK constraints on the
+    // events table (an ACCESS EXCLUSIVE lock, re-checking every row) and drops and creates its
+    // guard trigger; the first apply also adds the column, the link and the index. Rather than queue behind a long
     // transaction already holding a lock on a calibration table, give up after 10 s; the operator
     // re-runs in a quieter moment. Nothing is half-applied: the timeout throws, the catch rolls
     // back, and the whole migration is one transaction (the form of

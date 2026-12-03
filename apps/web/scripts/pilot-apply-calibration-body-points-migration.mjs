@@ -254,8 +254,9 @@ function assertReadiness(row) {
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // Every apply, re-runs included, alters the events and body-point tables and
-    // drops and creates their guard triggers, which takes table locks. Rather than queue behind a long
+    // The first apply creates the body-point tables and alters the events table; every
+    // apply, re-runs included, drops and creates the guard triggers on four tables, which
+    // takes table locks. Rather than queue behind a long
     // transaction already holding a lock on a calibration table, give up after 10 s; the operator
     // re-runs in a quieter moment. Nothing is half-applied: the timeout throws, the catch rolls
     // back, and the whole migration is one transaction (the form of
