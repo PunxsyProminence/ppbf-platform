@@ -20,7 +20,15 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
-| OD-2026-12-02-009 | 2026-12-02 | Overwatch's application, NOT a new ruling of Jason's: the minor allowance rulings lapse under D3; the quotes load rules; a database guard on withdrawing an entry; the contact choice stays four buttons; the save-failure line (notes 60-66, #2308, #2312, #2307) | App |  |  |
+| OD-2026-12-02-017 | 2026-12-02 | Drill text: the copied generic stop lines and the shared DOC-123 text are stripped and left blank; the one universal injury stop rule reads "Stop the drill for any injury."; it counts as the stop rule for non-contact drills; it replaces D7 of OD-2026-10-08-008 for injuries only | PRIMARY |  | yes |
+| OD-2026-12-02-016 | 2026-12-02 | PUNCH-0: Jason starts a lane to plan the punch recognition system as a whole, built from the ground up on data PPBF keeps total right to (words REPORTED by Backbone note 71; the data-rule reading is INFERRED) | RECONSTRUCTED |  | yes |
+| OD-2026-12-02-015 | 2026-12-02 | Overwatch's application, NOT a new ruling of Jason's: the evening's calls on the received-punch lane (RPUNCH), the BB-2 notes and partner pick, and the CL-D16 coach login (Q8 extension, Q10 A, MUST NOT DEPLOY gate, F6, F7, RP-4, RP-6) | App |  |  |
+| OD-2026-12-02-014 | 2026-12-02 | Release of main `a5db88fc` to production: "A then B", then "B" (athlete-placement-spine migration, then the deploy right after it, with no signed-in staging look first) | PRIMARY |  |  |
+| OD-2026-12-02-013 | 2026-12-02 | Archive the done lanes and look for more work; "Start all six"; "run them in Admn@" (the six new lanes run on admin@); and the five-minute lane check | PRIMARY |  |  |
+| OD-2026-12-02-012 | 2026-12-02 | "Start on admin@": the eight lanes run on admin@ at the lowest model and effort each can safely use, with one Opus review on the production tools | PRIMARY |  |  |
+| OD-2026-12-02-011 | 2026-12-02 | Release of main `09bd2cb6` to production: "release now", "Approvee" and "Approved, release" (six migrations, then the deploy) | PRIMARY |  |  |
+| OD-2026-12-02-010 | 2026-12-02 | DONATE-QR: put the two donation QR codes in the app, on a public Donate page that is also the printable gym sign and by each homepage Donate button; signs later ("Both") | PRIMARY |  |  |
+| OD-2026-12-02-009 | 2026-12-02 | Overwatch's application, NOT a new ruling of Jason's: the minor allowance rulings lapse under D3; the quotes load rules; a database guard on withdrawing an entry; the contact choice stays four buttons; the save-failure line (notes 60-66, #2308, #2312, #2307) | App | partly replaced by OD-2026-11-19-009 (item 5, the pain-report save-failure line: Jason's P1 to P6 of 2026-11-19 already govern it, so it is not a new call; Backbone notes 67 and 68; the fix lane builds the remainder) (2026-12-02) |  |
 | OD-2026-12-02-008 | 2026-12-02 | OW37-03: the gym TV and the quotes library credit "Embrace the suck" and "Hold fast" to their origin, with no personal name; "Be there first" stays "- Jason" | RECONSTRUCTED |  |  |
 | OD-2026-12-02-007 | 2026-12-02 | B7 real roster: Jason and the coaches enter the people by hand; Overwatch checks counts and fixes anything that did not save | PRIMARY |  |  |
 | OD-2026-12-02-006 | 2026-12-02 | Jason: "start the three lanes" (SPAR-FIX, BB-1 and BB-2 started as local sessions) | PRIMARY |  |  |
@@ -30,7 +38,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-12-02-002 | 2026-12-02 | R8 quotes load: ACSM passage picks (Q-R8-5 B) and the load into staging and production | RECONSTRUCTED |  |  |
 | OD-2026-12-02-001 | 2026-12-02 | Codex review off for every lane PR; the OW37 backlog queue is cancelled | RECONSTRUCTED |  |  |
 | OD-2026-12-01-003 | 2026-12-01 | Production data loads of 2026-12-01: drill library, DOC-154 track v2, R8 rights, R8 registration | RECONSTRUCTED |  |  |
-| OD-2026-12-01-002 | 2026-12-01 | Future lanes run as cloud sessions on the Claude desktop (Overwatch) account | RECONSTRUCTED |  |  |
+| OD-2026-12-01-002 | 2026-12-01 | Future lanes run as cloud sessions on the Claude desktop (Overwatch) account | RECONSTRUCTED | partly replaced by OD-2026-12-02-012, OD-2026-12-02-013 (where lanes run: the lanes of 2026-12-02 ran as cloud sessions on admin@, on his "Start on admin@" and "run them in Admn@"; the rule for lanes beyond those batches is not addressed) (2026-12-02) |  |
 | OD-2026-12-01-001 | 2026-12-01 | Release of main `5cde9d2c` to production: "A use the clouse in this account" (release, content load and R8 production; no migration) | RECONSTRUCTED |  |  |
 | OD-2026-11-30-004 | 2026-11-30 | Release of main `504b3af0` to production: "release" (no migration) | RECONSTRUCTED |  |  |
 | OD-2026-11-30-003 | 2026-11-30 | 2026-11-30 answers: delete the test classes from production (B6 done), drop the todo-list sync, building does not wait for the gym walks, the 12 design items and neeko@ read as A | PRIMARY |  | yes |
@@ -332,7 +340,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-10-08-011 | 2026-10-08 | Whole-app look and the UI lane: "Be" (read as B, every page); "No go with your best guess"; "A"; "cont"; "Next"; "Remember nothing should restrict" | RECONSTRUCTED |  | yes |
 | OD-2026-10-08-010 | 2026-10-08 | Visual lane: Teach room, image-generator history, plain clinic/board/file (V1-V3); and five 2026-10-02 plate rulings not filed before | RECONSTRUCTED |  | yes |
 | OD-2026-10-08-009 | 2026-10-08 | Second question round, part 2 (D13-D24): schedule, floor cards, purge, test logins, punch map, SHADOW model, sayings, API routes, engine unlocks, policy shelf, quotes, plate rules | RECONSTRUCTED | partly replaced by OD-2026-10-17-002 (D22) (2026-11-11) | yes |
-| OD-2026-10-08-008 | 2026-10-08 | Second question round, part 1 (D1-D12): drill versions, content import, stop rules, equipment, parent drill view, sparring wording, staging checks | RECONSTRUCTED |  | yes |
+| OD-2026-10-08-008 | 2026-10-08 | Second question round, part 1 (D1-D12): drill versions, content import, stop rules, equipment, parent drill view, sparring wording, staging checks | RECONSTRUCTED | partly replaced by OD-2026-12-02-017 (D7: one universal injury stop rule, "Stop the drill for any injury."; every other stop decision stays the coach's call) (2026-12-02) | yes |
 | OD-2026-10-08-007 | 2026-10-08 | Read-back of the 15 inferred defaults: "Confirm all 15 (Recommended)" (row GO-RECS-CONFIRMED) | RECONSTRUCTED |  | yes |
 | OD-2026-10-08-006 | 2026-10-08 | Product questions A-Q15 to A-Q22 and PLAN-4: Parent Hub tabs, Messages tab, Message Home, mock screens, one "cleared tonight" answer, draft blocks, roster export, top-bar count and second gym | RECONSTRUCTED |  | yes |
 | OD-2026-10-08-005 | 2026-10-08 | Teach, SHADOW and research questions A-Q10a/b/c, A-Q11 to A-Q14: Fighter 1 / Fighter 2, late angles, punch match window, passage text, the "20 passages" limit, closing a research requirement, "Allow public use" | RECONSTRUCTED |  | yes |
@@ -713,6 +721,240 @@ and should not try to.
 
 ---
 
+## OD-2026-12-02-017 -- Drill text: the copied generic stop lines and the shared DOC-123 text are stripped and left blank; the one universal injury stop rule reads "Stop the drill for any injury."; it counts as the stop rule for non-contact drills; it replaces D7 of OD-2026-10-08-008 for injuries only
+
+**Provenance: PRIMARY.** Read by script from the current App Overwatch session transcript `~/.claude/projects/C--Dev/d15a63c9-8ed9-474e-ae91-85db5e222698.jsonl` (session local_b65cfd2a). Jason's question that started it is line 10650 (2026-12-03T02:58:11.260Z). His three answers are typed messages (origin human): line 10821 (2026-12-03T03:03:37.079Z), line 10968 (03:09:11.888Z) and line 11231 (03:13:25.403Z). The UTC dates fall on 2026-12-03; the local time was about 22:03 to 22:13 US Eastern on 2026-12-02, and the id continues the 2026-12-02 series. Each question below is copied by script from the assistant message that put it (lines 10774, 10900 and 11165). New; edits no earlier entry's text; it adds a Status line under OD-2026-10-08-008.
+
+**Jason (2026-12-03 02:58:11 UTC):** *"Has the boiler plate generalities been taken out of drills"*
+
+**Question 1, as App Overwatch put it (line 10774, 2026-12-03T02:59:29.551Z; the measurements it quotes are App Overwatch's own, read on main at `8e184db7` in `apps/web/seed-data/drill-library/`, REPORTED, and production was not read):**
+> **QUESTION FOR Jason: how should the generic copied drill text be cleaned up?**
+> - **A (recommended): strip it and leave blanks.** A new lane removes the five generic stop lines and the shared DOC-123 errors and corrections text. Each drill keeps its own specific rules. Each changed drill gets a new version and the old one is kept, as you ruled on Sep 29. You give the wording for the one injury stop rule that applies to every drill.
+> - **B: strip and redraft.** The same, but the lane also writes drill-specific replacement text, marked as draft until a coach checks it.
+> - **C: leave it as it is.**
+>
+> *In plain English:* A deletes the copy-paste filler, so coaches see only what's really specific to each drill, with a few empty boxes to fill later. B fills those boxes with AI first drafts for a coach to check. Either way, the one rule about stopping for an injury gets written once and applies to every drill. I need that sentence from you.
+
+**Jason (2026-12-03 03:03:37 UTC):** *"A"*
+
+**Question 2, as put (line 10900, 2026-12-03T03:05:46.264Z):**
+> **QUESTION FOR Jason: what should the one universal injury stop rule say?**
+> - **Recommended: "Stop the drill for any injury."** This is the shortest form of your Sep 29 words: "injury of some sort would require stoppage universally".
+> - **Or your own sentence:** type it and I'll use it word for word.
+>
+> *In plain English:* this is the one stop rule every drill gets, written once. Every other stop rule is specific to its drill.
+
+**Jason (2026-12-03 03:09:11 UTC):** *"Yes"*
+
+**Question 3, as put (line 11165, 2026-12-03T03:12:42.508Z):**
+> **QUESTION FOR Jason: can the universal injury rule count as the stop rule for non-contact drills?**
+> After the strip, 56 drills have no stop rule of their own, all with contact level "none": warm-ups and conditioning such as General Movement Warm-Up, Loaded Carry, and Base Find and Freeze. The app currently won't let a gym add a drill that has no stop rule of its own. That requirement was a builder's default, not a ruling of yours.
+> - **A (recommended): yes, for non-contact drills only.** "Stop the drill for any injury." satisfies the check for those 56. Contact drills still need a stop rule of their own.
+> - **B: no.** The 56 can't be added by a gym until a coach writes a stop rule for each. Gyms that already added them keep them.
+>
+> *In plain English:* with A, warm-ups and conditioning drills stay usable right away. With B, they're locked until a coach writes each one a stop rule.
+
+**Jason (2026-12-03 03:13:25 UTC):** *"Yes"*
+
+**Rulings (the three words are Jason's; each reading of what a word picked is App Overwatch's, from the options it had just put):**
+1. **"A" = option A of question 1.** A new lane (DRILLTEXT; PR #2363 is its plan) strips the five generic stop lines and blanks the shared DOC-123 common-errors and corrections text on the 131 drills; no replacement text is written; each changed drill gets a new version and the old one is kept. This applies OD-2026-09-29-005 R2 (a revision becomes a new version; the old is kept) and R3 (each drill carries its own stop rules; an injury stop applies to every drill). App Overwatch's lane brief also cites OD-2026-11-12-001 ("Load blanks") and gives the lane's counts (595 copied stop lines on 119 drills; one drill keeps its copy of the fatigue line because it is in that drill's own list; no database change): REPORTED from the lane's plan as App Overwatch relayed it at line 11165. Nothing loads into the app without his word for a seed load.
+2. **"Yes" (first) = the universal injury stop rule reads exactly "Stop the drill for any injury."** It was the wording App Overwatch recommended in question 2, the shortest form of his 2026-09-29 words in R3, "obviously injury of some sort would require stoppage universally". The reading that his "Yes" accepted that sentence is App Overwatch's. It is stored once, in `pilot.universal_stop_rules`, and applies to every drill. It is the wording OD-2026-10-03-002 left for him to write ("Q8, the universal stop-rule wording, was not put: it is text for him to write, not a choice").
+3. **It replaces D7 of OD-2026-10-08-008 for injuries only.** D7 was *"No let the coach decide in real world"* (no universal stop-rule list; coaches decide on the floor). His newer answer sets one universal rule for injuries. Every other stop decision stays the coach's call, and D7 stands for all of it. This is the application Backbone note 72 item 1 asked for (REPORTED, 2026-12-02 22:40 US Eastern, which also found that neither the DRILLTEXT plan nor STATUS named D7). The three questions above do not name D7 either (OBSERVED in their text); this entry names it.
+4. **"Yes" (second) = option A of question 3.** For drills whose contact level is "none" (56 after the strip, REPORTED by App Overwatch), "Stop the drill for any injury." counts as their stop rule for adoption readiness. Drills with contact still need at least one stop rule of their own. The earlier requirement that a drill carry a stop rule of its own was, in question 3's own words, "a builder's default, not a ruling of yours". It is built as DRILLTEXT's third PR (REPORTED, brief of 2026-12-03T03:13Z). Until the injury rule is loaded, the old "no stop rules" message still shows (App Overwatch's text, line 11263).
+
+**Not ruled here:** the production seed load of the cleaned drills and the injury rule (his word per run); drill-specific replacement text (option B was not chosen); the other repeated text that the lane reports as counts only (the "Re-warm before contact" stop line on about 63 drills, one target behavior on 17, one breathing text on 29).
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-016 -- PUNCH-0: Jason starts a lane to plan the punch recognition system as a whole, built from the ground up on data PPBF keeps total right to (words REPORTED by Backbone note 71; the data-rule reading is INFERRED)
+
+**Provenance: RECONSTRUCTED.** Jason typed these words in the Backbone Overwatch 37 thread (Claude Science on his PC), whose transcript is not readable from this repo's sessions. They are copied by script from Backbone note 71, `2026-12-02 13:53 US Eastern`, in OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\TO_APP_OVERWATCH.md` (sha256[:16] `641ba05cabc31bab` when read for this entry), and the chain behind them is from note 73 (`2026-12-02 22:41 US Eastern`, a correction to note 71). Note 72 (22:40 US Eastern) lists this entry as owed. New; edits no earlier entry.
+
+**Jason (2026-12-02, in the Backbone thread; REPORTED by note 71, not read from a transcript):** *"ok let start a session to work on the punch recognition system as a whole in the app, give me a goldie lox prompt to start a lane that will look at what we have, condt reasearch from outside sources, and develope a plan to finish that build, i want to bild it from the ground up, only use data from other people if we ckeep total right to what we build"*
+
+**What was set up (note 71, REPORTED):** Backbone gave him a lane prompt, PUNCH-0 (plan only), in its `NEXT_SESSION_PROMPTS.md`. The lane writes one file, `docs/current/PUNCH_RECOGNITION_PLAN.md`, in one draft PR; it answers to App Overwatch through PR comments; no code until App Overwatch's GO. He starts it, or asks App Overwatch to. As of note 72 it was still waiting for him to start it (REPORTED).
+
+**Reading of the data rule (INFERRED by Backbone, open to his correction; recorded as a reading, not as his words):** outside data only if PPBF keeps total right to what it builds. No outside pretrained model, weights or pose tool, per OD-2026-10-02-011 ("No borrowed pose tool is used, not as a temporary helper either"). An outside dataset only under a licence that allows commercial use and leaves PPBF owning every model it trains. Unclear counts as OUT.
+
+**Why this is a go for a plan, and what it does not settle (note 73's chain, REPORTED by Backbone; the SH-04, OD-2026-10-07-007 and MSG-1 items were checked by this writer against this file, the BUILD-PLAN line was not):**
+- SH-04, Jason's picked option: the recognizer begins at the start of the SHADOW wave, beside pattern learning; SH-01 put the SHADOW wave after W4 (OD-2026-11-20-001, the OW27-16 block).
+- OD-2026-10-07-007 (its heading quotes his words): the AI piece comes "when I have the best time to focus". "Teach-AI when Jason says" is `lane-inbox\BUILD-PLAN-2026-10-08.md` line 54, as OD-2026-11-20-001 quotes it. Note 71 cut this chain short; note 73 corrects it.
+- The OW27-16 correction (2026-11-20): Jason's MSG-1 in the SHADOW lane (13:20:03Z) says *"we can start it today once we dooble check and validate that this is the best build for shadow"*. The record reads it as "start today once validated"; the SHADOW lane reads it as moving SH-01's timing to now (OD-2026-11-20-001).
+- Jason 2026-12-02 (above): start a lane to plan the punch recognition system as a whole.
+Backbone's reading (INFERRED, not settled): PUNCH-0 is plan-only and nothing in this chain stops a plan.
+
+**Not ruled here:** whether the build after the plan starts now. That depends on whether the SHADOW wave has started under MSG-1's reading, which is App Overwatch's reading to make from these records with Jason's 2026-12-02 words (note 73). The licence meaning of any outside dataset is for PPBF's attorney (the attorney-questions line), not a question to Jason. A further reported line about boxing footage PPBF holds rights to appears only inside a research findings file and in no transcript this writer could read; it is not recorded here, and OD-2026-10-02-011 is not widened by this entry.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-015 -- Overwatch's application, NOT a new ruling of Jason's: the evening's calls on the received-punch lane (RPUNCH), the BB-2 notes and partner pick, and the CL-D16 coach login (Q8 extension, Q10 A, MUST NOT DEPLOY gate, F6, F7, RP-4, RP-6)
+
+**Provenance: App Overwatch's own calls**, not Jason's words. They are technical and scope calls App Overwatch answers as the lead of the lanes, in the direction OD-2026-10-10-007 ruling 3 set (teach; do not block, flag or hold) where a call touches safety. Sources are App Overwatch's own PR comments on #2350, #2335 and #2309 (read with `gh api`) and its messages to the lanes in the current App Overwatch transcript `~/.claude/projects/C--Dev/d15a63c9-8ed9-474e-ae91-85db5e222698.jsonl`: lines 6745, 7797, 8155, 9274 and 9304. New; edits no earlier entry's text.
+
+**Calls:**
+1. **RPUNCH plan #2350 (comment 7360614191, 2026-12-02T22:22:54Z): "A".** *"A linked received event's contact result does NOT have to match the punch's. Picking the punch pre-fills result, zone and contact time, and every field stays editable."* The plan's calls 1 to 5 (a third event class in the same table; ontology 0.5 per OD-2026-10-02-008 4A; the four contact results only; no athlete-level counts from footage, OD-2026-09-28-006; RP-1a up to about 500 lines) were confirmed. *"RP-1a and RP-1b ship only in a release on Jason's word, migrations first."*
+2. **RP-1a (comment 7360663364, 22:25:03Z): "A", edit in place.** *"Add 0.5 by editing `calibration-body-points` and `calibration-body-point-rules` in place, as 0.3 (#1169) and 0.4 (#1203) did"*; reason: *"A separate override migration fails open when either older migration is re-dispatched alone"*. RP-1b stays a new migration.
+3. **BB-2 Q8 and Q9 (comment 7360913428, 22:36:07Z).** Q8: *"A, as built."* Notes are judged on the entry's own day; where the records on file cannot cover that day, the note says "could not check", and it is *"never shown as fine and never left silent"*. Q9: *"A."* A logged non-athlete membership for sparring gets one more line in the existing note: no gate, no block. The comment says these are *"App Overwatch's calls under OD-2026-10-10-007 ruling 3: teach, never block; not Jason's rulings"*.
+4. **BB-2's Q8 extension, accepted (message at line 6745, 2026-12-02T23:24:23.124Z):**
+> - Your Q8 extension is accepted, under the same principle. A note whose reason holds whatever the membership standing still shows. The unknown standing gets its own "standing that day not recorded" line. Without such a reason, the note reads "could not check". Nothing unknown reads as fine.
+> - Put that in the #2353 PR body so the reviewer of BB2-13 sees it.
+5. **BB-2 Q10: "A" (comment 7362327495, 2026-12-02T23:42:25Z).** *"This is App Overwatch's call, not a Jason ruling; he is told in one line and may correct it."* P14's pairing note is in the approved build (OD-2026-12-02-005 item 1), so BB2-13 gets one optional partner pick, filled only from the roster the page already loads, default "Not named"; never required, never blocking; with "Not named" the pairing note reads "could not check". BB2-13 ships with BB2-12 as one set.
+6. **CL-D16 (#2335, comment 7362059630, 2026-12-02T23:29:13Z): the shared coach test login stays.** *"keeping the shared coach test login is right. D16 (OD-2026-10-08-009) named it, but the later OD-2026-10-19-012 runs the pilot tests on it."* The same review found that the plan's rules 9 and 10 would retire a switched-off real staff member as "residue"; that switch-off is reversible (OD-2026-10-07-009, OD-2026-11-19-025) and D16 says real people stay, so only rows in a gym that is not live may be retired as residue and every other inactive row is held under its own reason. Every production run of the cleanup still needs Jason's word, with the list shown to him first.
+7. **RP-4 approach, GO (message at line 7797, 2026-12-03T00:13:16.889Z):** editing a 0.5 set is a PATCH in place with marks and links kept; the "edit removes marks" confirm is skipped for 0.5 only; picking the punch pre-fills result, zone, contact time, span and opponent, all editable; received punches are dropped from the "counter against" list; the three tests that pin 0.4 as the creation version are updated. F2 (per-class QA denominators), F3 (whether MATCH_AMBIGUOUS is exempt for all links) and the pre-existing PUT-409 bug are logged as follow-ups (ACTIVE_WORK).
+8. **#2360 gate changed from MUST NOT MERGE to MUST NOT DEPLOY, F6 and F7 (message at line 8155, 2026-12-03T00:40:32.974Z):**
+> 1. F6 (a deleted punch silently unlinks its received punch): not RP-4 scope. Logged as a follow-up with the ON DELETE SET NULL item. When it is built: one plain sentence in the existing delete confirm saying the received punch stays and will show as not linked. No new dialog and no block.
+> 2. F7 (coverage on 0.5 starts empty): no pooling. One version per count stays, because 0.5 changes what some labels count (a received punch no longer feeds "counter against"), so pooling 0.4 and 0.5 would mix definitions. No change in RP-4. I will tell Jason; pooling is his to choose later.
+> 3. Merge gate: change "MUST NOT MERGE BEFORE" to "MUST NOT DEPLOY BEFORE", with the same three migrations. Evidence: deploy-staging.yml, deploy-production.yml and release-one-approval.yml are all workflow_dispatch only, and pre-release-migrations.yml is a nightly CI job (cron 17 7). So a merge to main deploys nothing. The release applies all three migrations on each environment before that environment's deploy; I run that order. Merge order stays #2355, #2357, #2359, #2360. This saves a second release and lets Jason check the 0.5 screen on staging in the same release. Edit only the PR body; do not change the commits.
+   Jason: the message says he will be told about F7 and that pooling is his to choose; no answer from him is recorded.
+9. **RP-6 (messages at lines 9274 and 9304, 2026-12-03T01:47:39.638Z and 01:49:55.515Z), a review finding on RPUNCH's own work, not a new lane:** *"refuse a write whose counter_against target is a received_punch event, and one whose defends_against target is not a punch."* GO with one change: *"PATCH checks the target only when the patch sets or changes counter_against or defends_against, or changes the event's own class"*; POST and PUT always check. Reason: *"An old row that already points somewhere bad (only reachable by a direct API call) does not lock a coach out of editing its other fields."* The PR says existing rows are not re-checked. MIGRATIONS: NONE. RPUNCH's PRs #2352, #2355, #2357, #2359, #2360, #2361 and #2362 and BB-2's #2353, #2354, #2356 and #2358 have since merged (OBSERVED with `gh pr view`).
+
+**Cost, stated once:** items 1, 2 and 8 mean the received-punch work needs one release that applies three calibration migrations on each environment before that environment's deploy (ACTIVE_WORK, "Next release"); item 6 leaves the shared coach test login in production until Jason says otherwise.
+
+**Ruling:** none by Jason. Item 5 and F7 are the two he is told about and may correct.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-014 -- Release of main `a5db88fc` to production: "A then B", then "B" (athlete-placement-spine migration, then the deploy right after it, with no signed-in staging look first)
+
+**Provenance: PRIMARY.** Read by script from the current App Overwatch session transcript `~/.claude/projects/C--Dev/d15a63c9-8ed9-474e-ae91-85db5e222698.jsonl`: Jason's "what else can we run" at line 5148 (2026-12-02T22:11:34.516Z); his "A then B" at line 5185 (22:12:26.163Z, a message sent mid-turn, stored as an attachment with origin human); App Overwatch's deploy question at line 6005 (22:46:39.363Z); his "B" at line 6053 (22:51:38.552Z). New; edits no earlier entry.
+
+**Jason (2026-12-02 22:11:34 UTC):** *"what else can we run"*
+
+**Question as App Overwatch put it (line 5157, 22:11:49.700Z), the three options:**
+> **Question:** what do you want run next?
+> - **A. The release (recommended).** I deploy staging, you do the signed-in P12 check, then production goes out on your approval.
+> - **B. The received-punch lane,** Opus, as a local session on this account.
+> - **C. One or more of the single production runs:** B5, D18 or library text.
+>
+> Plainly: A puts today's finished work on the live site. B starts the next feature. C does small one-off fixes to live settings and data.
+
+**Jason (22:12:26 UTC):** *"A then B"*
+
+**Reading (App Overwatch's, from its options):** A = the release (main `a5db88fc`, including the athlete-placement-spine migration that BB-1c needs); B = the received-punch lane (RPUNCH, Opus, local session). The release started that evening; RPUNCH started the same minute (STATUS.md 22:14Z, REPORTED).
+
+**The deploy question as put (line 6005, 22:46:39.363Z), after the production migration was approved and waiting for a runner:**
+> **Question (official):** Production deploy of a5db88fc after the migration finishes: **A**, signed-in staging look first, or **B**, deploy right after the migration?
+> **Plain:** A means you check the new bout records, sparring incidents, USA Boxing panel and Pathway screens on staging, then I ship. B means I ship as soon as the database step is done.
+
+**Jason (22:51:38 UTC):** *"B"*
+
+**Ruling (reading: "B" = deploy right after the migration, as the question put it):** main `a5db88fc` goes to production with no signed-in staging look first. The earlier plan (line 5157) had said the P12 medical page needs his signed-in look on staging first; "B" skips that look for this release. Cost stated once, by the question's own plain text: with B the screens reach production before he has looked at them.
+
+**Applied (each run read with `gh run view` on 2026-12-02: success on head `a5db88fcbf50d79da39d1bb82c7060b8d95df425`):**
+- Staging: apply-migrations 46982740391 (athlete-placement-spine; `stage_fkey_validated` true and `rows_without_catalog_stage` 0, REPORTED from STATUS.md 22:20Z); deploy-staging 46983825496, staging artifact digest `sha256:466595498e311432046747633b4078ea505e46d2c329f8c6e1daea6ed404b156` (REPORTED from STATUS.md 22:33Z).
+- Production: apply-migrations 46986034301 (athlete-placement-spine), gate approved by App Overwatch as PunxsyProminence at 22:36Z under the 60-second rule (OD-2026-11-24-004) after it asked him at about 22:33Z and GitHub showed no approval (REPORTED, STATUS.md 22:36Z); deploy-production 46989326048, dispatched on his "B", gate approved at 22:58Z under the same rule (REPORTED, STATUS.md 22:59Z); revision `app-ppbf-production--0000232` runs the staging artifact digest, and the www home page returned 200 three times and `/login` 200 (REPORTED, STATUS.md 23:08Z; the revision was not re-read with `az` when recorded).
+- Contains the 16 commits `09bd2cb6..a5db88fc`: #2324 (`d4b3017b`), #2326 (`4ca625cd`), #2327 (`62da8f03`), #2318 (`07ec4a4b`, BB-1c, with the spine migration), #2328 (`11db1bb8`), #2329 (`9641867a`), #2330 (`af6454ca`), #2332 (`1b3232df`), #2333 (`b157a760`), #2331 (`feb0bd5d`), #2334 (`2c4737aa`), #2341 (`517de53c`), #2336 (`0eebe1f2`), #2342 (`1378bd43`), #2337 (`4066765e`) and #2338 (`a5db88fc`).
+- Merges were held from the staging deploy until production was dispatched, then resumed.
+
+**Not applied by this release:** the three RPUNCH calibration migrations (OD-2026-12-02-015) and BB2-12/13's P14 screens; those need a later release and Jason's signed-in check of the P14 screens.
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-013 -- Archive the done lanes and look for more work; "Start all six"; "run them in Admn@" (the six new lanes run on admin@); and the five-minute lane check
+
+**Provenance: PRIMARY.** Read by script from the current App Overwatch session transcript `~/.claude/projects/C--Dev/d15a63c9-8ed9-474e-ae91-85db5e222698.jsonl`, each a typed message (origin human): line 4013 (2026-12-02T21:31:38.358Z), line 4579 (21:57:23.078Z), line 4912 (22:03:32.020Z), line 5031 (22:08:27.841Z). The questions are copied from the assistant messages at lines 4854 and 4997. New; edits no earlier entry's text; it adds a Status line under OD-2026-12-01-002 together with OD-2026-12-02-012.
+
+**Jason (21:31:38 UTC), as typed, a standing direction:** *"Check every 5 mins to keep the lanes moving if multiple check have nothing extend the ti e"*. App Overwatch's application (not his words): it runs a lane check every 5 minutes while lanes move, lengthens to 10, 20 and at most 30 minutes after two quiet checks in a row, and drops back to 5 minutes as soon as anything moves (the wording of its own wake-up prompt, line 10802).
+
+**Jason (21:57:23 UTC), as typed (the two spaces after "and" are his):** *"archive the done lanes and  look for additional stuff that needs doen and we can do it in a similar fassion"*
+
+**Done (App Overwatch's text, lines 4668, 4694 and 4997):** the finished lanes were archived: BB-1 and SPAR-FIX (local sessions) and CL-LIBTEXT and CL-ADULT (admin@ cloud sessions), then CL-WEBPUSH and CL-REG (admin@). It also scanned ACTIVE_WORK on main for small items a lane can build and wrote six lane briefs.
+
+**Question as put (line 4854, 2026-12-02T22:02:19.281Z):**
+> **Question for you:** start the six new lanes now as cloud sessions on this account?
+> - **Start all six (recommended):** they build in parallel and I merge each one as it posts READY.
+> - **Not now:** the briefs stay saved and nothing starts.
+>
+> Plainly: say "start" and six helpers begin fixing these small things at once, and I merge each when it's done. The app won't let me start them from this automatic check, so I need your word.
+
+**Jason (22:03:32 UTC):** *"Start all six"*
+
+**What happened next (App Overwatch's text, line 4997, 22:05:18Z):** starting cloud sessions from that turn failed (first the app could not clone `C:\Dev`, which is not a git checkout; then it said the conversation had to be open in the Code tab on the PC, which Remote Control closed). It put a second question:
+> **Question: where should the six lanes run?**
+> - **A. Local sessions on this PC (recommended).** I start them now as Sonnet sessions in `C:\Dev`. Each makes its own worktree under `C:\Dev_WORKTREES` from origin/main, the way BB-1 and BB-2 did, and relies on CI rather than local installs. They'd use this account, at 32% weekly. Cost: PC memory, so I'd run 3 at a time, then the other 3.
+> - **B. Cloud, started by you.** At the PC, use New session → Cloud, pick PunxsyProminence/ppbf-platform, and paste each brief. Or open this conversation in the Code tab and tell me, and I'll start them.
+> - **C. admin@ cloud.** I start them in the browser like the first seven. But admin@ is at 93% weekly (REPORTED by the helper, 2026-12-02), so they'd likely stall before Thu 6:00 PM.
+>
+> Plainly: the app won't let me start cloud helpers while you're remote. I can run them on the laptop instead, three at a time, or you start them in the cloud when you're back at the PC.
+
+**Jason (22:08:27 UTC):** *"run them in Admn@"*
+
+**Ruling (reading: "run them in Admn@" = option C):** the six new lanes run as cloud sessions on admin@, which was at 93% of its weekly limit when the question was put (REPORTED by App Overwatch's helper from the usage page). Cost stated once, in option C's own text: they would likely stall before Thursday 6:00 PM. This is the second batch placed on admin@ that evening (OD-2026-12-02-012 is the first); with it, it partly replaces the where-lanes-run line of OD-2026-12-01-002. The rule for lanes beyond these batches is not addressed.
+
+**The six lanes (briefs and sessions: STATUS.md 22:14Z and the takeover brief, REPORTED; each PR OBSERVED merged with `gh pr view`):** CL-SAVEFAIL (the pain report's save failure shows the plain PPBF line, #2348 `51884167`), CL-SPARFOCUS (the sparring focus box untouched sends null, #2349 `080efe30`), CL-Q30 (a free-text workout step shows "Contact level: not set", #2351 `61827bbe`), CL-AMPSEED ("&amp;" in the session-script seed, #2346 `ecad8850`), CL-LOCKTO (lock_timeout in the pathway-catalog migration runner, #2345 `d06e465a`) and CL-D17FAM (one family each for body straights, body uppercuts and counters, #2347 `01cb591a`).
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-012 -- "Start on admin@": the eight lanes run on admin@ at the lowest model and effort each can safely use, with one Opus review on the production tools
+
+**Provenance: PRIMARY.** Read by script from the current App Overwatch session transcript `~/.claude/projects/C--Dev/d15a63c9-8ed9-474e-ae91-85db5e222698.jsonl`: Jason's question at line 3028 (2026-12-02T20:10:28.907Z), App Overwatch's plan at line 3103 (20:12:17.709Z), his typed "Start on admin@" at line 3386 (20:57:50.249Z; it matches the label of the first button on the question card, which read "Start on admin@" and "Use this account"). New; edits no earlier entry's text; it adds a Status line under OD-2026-12-01-002 together with OD-2026-12-02-013.
+
+**Jason (2026-12-02 20:10:28 UTC), as typed:** *"it has 7% on a premium account, can we get those lanes completed if you use the min modle and efforet needed for each lane? validate from out side source the most efficient way"*
+
+**App Overwatch's plan (line 3103), the parts that matter (its estimates are INFERRED; Anthropic does not publish two of the figures):** the eight lanes need about 3 to 5% of admin@'s week, under the 7% left. Sonnet builds each lane. The four production tools (the D16 test-login cleanup, the D18 Quick Round model move, the 119 duplicate drills, the library text correction) get one Opus review each, and the small items a self-check. *"What changes versus your current rule: the four production tools would get Sonnet plus one Opus review, instead of Opus at high effort plus two reviewers. That means one fewer independent check on tools that delete or change production data."* The checks that stay: each tool runs a dry run first, App Overwatch lists what it will touch, and nothing runs without his word for that run. *"This is a change to an earlier ruling: OD-2026-12-01-002 said lanes run on this account's cloud. Running them on admin@ changes that, and I'll record it."*
+
+**Question as put (end of line 3103):** *"Start the eight lanes on admin@ with this plan, or run them on this account instead?"*
+
+**Jason (2026-12-02 20:57:50 UTC):** *"Start on admin@"*
+
+**Ruling (reading: App Overwatch's, from the question):** the lanes run as cloud sessions on admin@ with the minimum model and effort plan above, including one Opus review in place of Opus at high effort plus two reviewers on the four production tools. Cost stated once, in App Overwatch's own text: one fewer independent check on tools that delete or change production data. Seven sessions were started at about 21:00Z: CL-D16, CL-DRILL, CL-LIBTEXT, CL-WEBPUSH, CL-SHARD, CL-ADULT and CL-REG (REPORTED, takeover brief of 21:15Z; the brief does not list a D18 lane).
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-011 -- Release of main `09bd2cb6` to production: "release now", "Approvee" and "Approved, release" (six migrations, then the deploy)
+
+**Provenance: PRIMARY.** Read by script from two transcripts. "release now" was typed in the older App Overwatch session (local_498a6078), `~/.claude/projects/C--Dev/c0142466-f7dc-4ef9-89d5-d465198dc2fa.jsonl`, line 1829 (2026-12-02T17:53:39.251Z, origin human). The other two are in the current App Overwatch session `~/.claude/projects/C--Dev/d15a63c9-8ed9-474e-ae91-85db5e222698.jsonl`: line 1848 (18:21:30.853Z) and line 1952 (18:24:53.251Z), both origin human. New; edits no earlier entry.
+
+**Jason (2026-12-02 17:53:39 UTC):** *"release now"* (the release question had been open since the earlier release plan; STATUS.md 17:42Z, REPORTED).
+
+**App Overwatch (line 1843, 18:20:59Z):** *"each one waits at the production gate. Approve within 60 seconds, or I approve it under your 60-second rule after checking the environment, branch and commit."*
+
+**Jason (18:21:30 UTC):** *"Approvee"* App Overwatch took it as his approval of the gates and said so in its gate comment (line 1873, 18:21:58Z).
+
+**Jason (18:24:53 UTC):** *"Approved, release"* App Overwatch approved the next gates on it, again quoting him in the gate comments (lines 1962 and 1990).
+
+**Ruling:** main `09bd2cb6745df7058038875bbe8de8ab69ee9a75` goes to production, six migrations first, then the deploy. No signed-in staging look is recorded for this release.
+
+**Applied (each run read with `gh run view` on 2026-12-02: success on head `09bd2cb6745df7058038875bbe8de8ab69ee9a75`):**
+- Staging, REPORTED from STATUS.md 17:57Z and 18:12Z (deploy-staging 46935617063 read as success): the six migrations in the order athlete-placement-lane, sparring-incidents, bout-records, usab-membership, athlete-physicals, app-note-events (runs 46935049230, 46935133111, 46935195590, 46935298357, 46935410204, 46935499411), then deploy-staging 46935617063 and the pathway-catalog dry run 46935671672 (3010 unchanged for punxsy_prominence).
+- Production migrations, in that order: apply-migrations 46938873992, 46939505687, 46940237544, 46940916761, 46941788632 and 46942357284 (the name-to-run order is REPORTED from STATUS.md 18:44Z). The production pathway-catalog dry run is workflow run 46937798652 (seed-reference-data; its first attempt failed on a GitHub runner outside Azure, which the production database firewall refuses, so it never reached the database; the re-run succeeded, REPORTED).
+- deploy-production 46942799202; the gates were approved by App Overwatch as PunxsyProminence on his words (comments quoting them), under the 60-second rule of OD-2026-11-24-004. Revision `app-ppbf-production--0000231`, image digest `sha256:7395846f...` as STATUS.md 18:44Z gives it, the staging artifact (REPORTED; the revision was not re-read with `az` when recorded). `/`, `/donate` and `/login` returned 200 and `/coach` 307 (REPORTED).
+- Contains the 19 commits `5cde9d2c..09bd2cb6` (first-parent): #2303 (`583474ce`), #2304 (`72c80973`), #2305 (`a49b2f13`), #2306 (`d553dd23`), #2307 (`8db6ee7e`), #2310 (`3e515c04`), #2314 (`5c699b74`), #2315 (`eae12604`), #2316 (`5434e835`), #2311 (`98f31a46`), #2319 (`19ecbdd7`), #2312 (`1134dbef`), #2313 (`376a7c02`), #2317 (`81a6549a`), #2320 (`1811c147`), #2321 (`9fc130f9`), #2322 (`b069b818`), #2323 (`a60f77f8`) and #2325 (`09bd2cb6`).
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
+## OD-2026-12-02-010 -- DONATE-QR: put the two donation QR codes in the app, on a public Donate page that is also the printable gym sign and by each homepage Donate button; signs later ("Both")
+
+**Provenance: PRIMARY.** Read by script from the gym-banking session transcript `~/.claude/projects/C--Dev/3143848b-eab8-42eb-bba2-2a87012b608d.jsonl`: Jason's typed message at line 20950 (2026-12-02T08:13:09.765Z, origin human); the question card at line 21014; his pick, "Both", is a card answer (a tool result, not typed text) at line 21015 (09:31:24.828Z). The lane request that carried them to App Overwatch is a paste in the older App Overwatch session `c0142466-f7dc-4ef9-89d5-d465198dc2fa.jsonl`, line 749 (09:33:56Z). New; edits no earlier entry. It builds on OD-2026-11-12-002 to -004 (the homepage Donate buttons).
+
+**Jason (2026-12-02 08:13:09 UTC), as typed:** *"make signs later and we need to get these into that app as well"* (his earlier "both work", at line 20922, 08:12:37Z, was about the two QR images scanning from his phone).
+
+**Question as put by the gym-banking session (line 21014, 2026-12-02T08:13:53.780Z), in short:** where in the app the two donation QR codes should go. The options were "Donate page (Recommended)" (a new public page with both codes and buttons, printable as the gym sign), "Homepage section", "Both" (the Donate page plus a small code on the homepage Support section) and "Signed-in screen only".
+
+**Jason (09:31:24 UTC, card pick):** *"Both"*
+
+**Ruling:** a new public Donate page with both codes and buttons, printable as the gym sign, plus a small code by each homepage Donate button; the codes are built from the app's one donation-link file. Signs are a later job (his words above).
+
+**Built:** DONATE-QR, PR #2316 merged as `5434e835` ("DONATE-QR: public /donate page (printable gym sign) and homepage donation QR codes"; OBSERVED with `gh pr view`), released in `09bd2cb6` (OD-2026-12-02-011). The `/donate` page returned 200 on the release check (REPORTED). Still open: Jason scanning both codes on the live `/donate` page with his phone (asked of him, not confirmed, per the takeover brief).
+
+**Status:** recorded 2026-12-02 by PR.
+
+---
+
 ## OD-2026-12-02-009 -- Overwatch's application, NOT a new ruling of Jason's: the minor allowance rulings lapse under D3; the quotes load rules; a database guard on withdrawing an entry; the contact choice stays four buttons; the save-failure line (notes 60-66, #2308, #2312, #2307)
 
 **Provenance: App Overwatch's own calls**, not Jason's words. They are decided as technical, data-integrity and content-accuracy calls under OD-2026-10-10-007 ruling 3 (decided in the direction he ruled: teach; do not block, flag, warn or hold) and OD-2026-10-27-001 (the Backbone wins where it conflicts with the app). Sources: the OVERWATCH comments on PRs #2308, #2312 and #2307 (read with `gh pr view N --comments`); notes 60, 62, 63 and 64 in OneDrive `PPBF-AI-Lanes\Research\Backbone\working\overwatch\TO_APP_OVERWATCH.md` (sha256[:16] `1d9b99d1bde49ca3` when read); and App Overwatch's reply in `Documents\PPBF-overwatch\backbone-crossover\TO_BACKBONE.md` dated 2026-12-02T08:55Z. Jason was told item 1 in one line on 2026-12-02. New; edits no earlier entry except the two Status lines it adds under OD-2026-10-04-018 and OD-2026-10-04-027.
@@ -728,6 +970,8 @@ and should not try to.
 **Ruling:** none by Jason.
 
 **Status:** recorded 2026-12-02 by PR.
+
+**Status, 2026-12-02:** partly replaced by OD-2026-11-19-009 (item 5, the pain-report save-failure line: Jason's P1 to P6 of 2026-11-19 already govern it, so it is not a new call; Backbone notes 67 and 68; the fix lane builds the remainder)
 
 ---
 
@@ -886,6 +1130,8 @@ and should not try to.
 **How it bears on earlier rulings:** it changes where lanes run under OD-2026-11-27-002 (lanes stay in the admin@ cloud) and OD-2026-11-30-001 (lanes may also run on neeko@). No Status line is added to those entries here; App Overwatch decides whether to.
 
 **Status:** recorded 2026-12-02 by PR.
+
+**Status, 2026-12-02:** partly replaced by OD-2026-12-02-012, OD-2026-12-02-013 (where lanes run: the lanes of 2026-12-02 ran as cloud sessions on admin@, on his "Start on admin@" and "run them in Admn@"; the rule for lanes beyond those batches is not addressed)
 
 ---
 
@@ -9436,6 +9682,8 @@ Question (log, short): "Build all" scope: people-facing features only, or every 
 12. D12: a staging check before production is required only for sensitive releases.
 
 **Not ruled here:** which releases count as sensitive (D12), beyond the standing rule that screens for sign-in, minors' data or safety need his signed-in staging check.
+
+**Status, 2026-12-02:** partly replaced by OD-2026-12-02-017 (D7: one universal injury stop rule, "Stop the drill for any injury."; every other stop decision stays the coach's call)
 
 ---
 

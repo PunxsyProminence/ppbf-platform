@@ -20,7 +20,7 @@ Official form:
 
 Plain English: A fixes the facts now and leaves USA Boxing's own contradictions visible to coaches instead of picking a side for them. B is faster but leaves known errors in place. C waits for an answer that may take time.
 
-Compliance point, not put to Jason (OD-2026-10-10-007 ruling 3: safety, legal, medical and compliance questions are decided in the ruled direction, not asked; Backbone Overwatch 37 review, 2026-12-02). App Overwatch applies option A unless USA Boxing answers otherwise. **Physical signer credential for the athlete form.** Options:
+Compliance point, not put to Jason (OD-2026-10-10-007 ruling 3 leaves compliance points to App Overwatch). Recorded outcome: App Overwatch chose option A (OD-2026-12-02-005). **Physical signer credential for the athlete form.** Options:
 (A, recommended) accept MD, DO, NP or PA on the athlete form, as the June 2026 form prints, and MD or DO only on the Masters form, with a note that the May 2026 Medical Handbook names only MD or DO;
 (B) accept MD or DO only for every physical (the strictest reading);
 (C) ask USA Boxing first.
@@ -28,8 +28,10 @@ Plain English: the form a doctor's office actually fills in allows NPs and PAs, 
 
 ## 3. Findings
 
+Revised 2026-12-02 08:28 US Eastern after the research digest of 2026-12-02 (NEEDS FIXES): the rule citation in item 6 is added; CONFLICT is now a verdict, not a label; the IOC claims were re-read; "Design change" lines are renamed "Proposal"; the compliance line states the recorded outcome; and P20 carries a transfer note. No fact changed.
+
 Labels: OBSERVED = read in the source here; REPORTED = a source says so, not checked further; INFERRED = my reasoning; UNVERIFIED = could not check.
-Backbone Overwatch 37 review (2026-12-02 01:05 US Eastern): 20 of the quotes in this file were re-read word for word. 16 came from the 2026 rule book, the 2026 revisions list and the 2023 sanction manual (the Backbone `inputs/usa-boxing` copies; rule book SHA-256 prefix 39c1d0c67b266cac). 4 came from the January 2025 insurance manual and the June 2026 athlete and Masters physical forms (fetched from the URLs in section 6). All 20 match (OBSERVED). Not re-read: the Medical Handbook, the membership page, the IOC paper, the Pro-Am policy, the 2017 forms and the LBC pages.
+Backbone Overwatch 37 review (2026-12-02 01:05 US Eastern): 20 of the quotes in this file were re-read word for word. 16 came from the 2026 rule book, the 2026 revisions list and the 2023 sanction manual (the Backbone `inputs/usa-boxing` copies; rule book SHA-256 prefix 39c1d0c67b266cac). 4 came from the January 2025 insurance manual and the June 2026 athlete and Masters physical forms (fetched from the URLs in section 6). All 20 match (OBSERVED). The IOC paper was re-read at 08:28 US Eastern (BJSM, doi:10.1136/bjsports-2019-101969, Unpaywall PDF): its Table 4 holds all 20 body areas the design lists, and its time-loss sentence matches (OBSERVED). Not re-read: the Medical Handbook, the membership page, the Pro-Am policy, the 2017 forms and the LBC pages.
 Years actually read: Rule Book effective 1 Jan 2026; 2026 Revisions List; Medical Handbook revised 15 May 2026; Athlete and Masters physical forms revised 6/2026; **Insurance Manual January 2025** (the newest one linked on USA Boxing's insurance-forms page on 2026-12-02; no 2026 manual found); Sanction Manual 29 Dec 2023 (still the version linked on the rule-book page); Informational Guide 28 Jul 2025; Pro-Am policy rev. 8/2018; Injury Report form rev. 4/2017; claim-filing instructions rev. 5/2017; membership page as live on 2026-12-02. The 2026 rule book downloaded from usaboxing.org is byte-identical to the copy in Backbone `inputs/usa-boxing` (SHA-256 prefix 39c1d0c67b266cac).
 Evidence type: every USA Boxing item is a governing-body rule or form, boxing-specific (US amateur, all ages). The IOC item is a multi-sport expert consensus statement, not boxing-specific.
 Redundancy: the registry (1,193 claims, 2026-08-07) already covers parts of items 1, 6, 8, 10 and 11 (claim_ids given per item), mostly from the 2022 or 2025 rule books or third-party mirrors. New here: the 2026 primary-source check, items 2–5 and 7 in full, the 2026 physical forms and Medical Handbook, and three conflicts inside USA Boxing's own documents. Two registry rows conflict with the 2026 rule book (A3-011, A3-005; see item 10).
@@ -39,19 +41,19 @@ Redundancy: the registry (1,193 claims, 2026-08-07) already covers parts of item
 - Also: the 2025 guide says athletes must be registered "before they can participate in contact drills" (OBSERVED, [GUIDE25] printed p.5, PDF p.7). The live membership page still calls this "Rule 1.1" (the pre-2026 number) (OBSERVED, [MEM]). No USA Boxing rule on an amateur sparring a professional was found; Rule 8.2(1)(c) bars only competing ("An amateur boxer shall not compete against a professional boxer"). So the rule that professionals do not spar USA Boxing members stays a PPBF owner rule (OBSERVED absence in the 2026 rule book; same as Backbone DECISION_CHECKS 18.18).
 - Sources: [PPBF-RULES] line 237; [RB26] Rule 1.2, Rule 8.2, Rule 9; [MEM]; [GUIDE25]. Label: OBSERVED (texts), INFERRED (same effect).
 - Registry: B2-012, B1-041 (Rule 1.1 wording from older editions). New: the 2026 renumbering to 1.2 and the "section 9" source.
-- Design change: cite "PPBF owner rule (RULES §9, 2026-10-24); USA Boxing Rule 1.2 (2026)" so no one reads it as USA Boxing Rule 9.
+- Proposal: cite "PPBF owner rule (RULES §9, 2026-10-24); USA Boxing Rule 1.2 (2026)" so no one reads it as USA Boxing Rule 9.
 
 ### Item 2. Membership types (athlete, non-athlete, junior fitness, adult fitness, Masters)
 - **Verdict: WORDING DIFFERS.** USA Boxing lists "five different membership categories: athlete, non-athlete, masters, junior fitness and adult fitness". P12 line 188 lists four; Masters appears only in the reuse line (D-Q20). Detail from the same page: athlete membership "can be obtained at the age of eight to 40", and any boxer over 40 must register as Masters. Boxers aged 35 to 40 may choose elite, Masters or both (both means two passbooks, white and yellow: [RB26] App. H 3b). Junior fitness covers ages 8–17 and adult fitness 18 and over; both are "strictly a non-contact membership". Non-athlete has three subtypes: coach, official, physician.
 - Sources: [MEM]; [RB26] App. H 3. Label: OBSERVED.
 - Registry: B1-042 (age divisions, from a 2025 mirror). New: the five-category list, the fitness age bands, and the dual elite/Masters option.
-- Design change: list all five types in P12. Allow a 35–40 member to hold both athlete (elite) and Masters at once. Note that `club_members.membership_type` may need a non-athlete subtype later (FUTURE).
+- Proposal: list all five types in P12. Allow a 35–40 member to hold both athlete (elite) and Masters at once. Note that `club_members.membership_type` may need a non-athlete subtype later (FUTURE).
 
 ### Item 3. Member statuses, "Rule 2.2.1, 2026"
 - **Verdict: SUPPORTED, with two wording points.** Rule 2.2.1 lists four statuses: (1) Administrative Hold, (2) Medical (medical suspension), (3) In-Progress, (4) Suspended. Their scope: "Members classified under the following are not eligible to participate in USA Boxing sanctioned competitions." On administrative hold, the rule adds "may still participate in a limited capacity". "Active" is not a word in the rule; it is the design's own value (Rule 2.1 says "current membership").
 - Source: [RB26] Rules 2.1, 2.2.1 (p.9). Label: OBSERVED.
 - Registry: none found. New.
-- Design change: store the USA Boxing status as reported, using its four labels. Mark "active" as PPBF's term. Show that the rule's scope is sanctioned competition, so the app does not imply it governs gym training.
+- Proposal: store the USA Boxing status as reported, using its four labels. Mark "active" as PPBF's term. Show that the rule's scope is sanctioned competition, so the app does not imply it governs gym training.
 
 ### Item 4. "Rule 5.1(4), 2026": athlete physicals kept out of the passbook "to comply with federal regulations"
 - **Verdict: SUPPORTED as quoted; CONFLICT with other USA Boxing documents.** Rule 5.1(4): "athlete physicals are NOT to be stored in the passbook." The 2026 Revisions List gives the reason: "Added to comply with federal regulations including HIPPA" [sic]. Three other USA Boxing documents put physical material in the passbook:
@@ -61,7 +63,7 @@ Redundancy: the registry (1,193 claims, 2026-08-07) already covers parts of item
   One possible reading is that only the history and exam pages stay out of the passbook. The form's page 1 says the physician keeps it "in the chart" (OBSERVED), while the clearance page goes in (INFERRED). USA Boxing does not say this, so the conflict stands.
 - Sources: [RB26] 5.1(4), App. H 8b; [RV26]; [AF26]; [MH26] 3.2.5, 10.4. Label: OBSERVED (texts), INFERRED (possible reading).
 - Registry: none found. New.
-- Design change: keep storing the date and details, not the image. Reword the P12 sentence so it does not imply USA Boxing keeps all physical paperwork out of the passbook; cite both sides. **For the attorney (not answered): whether HIPAA or any health-privacy law reaches PPBF.**
+- Proposal: keep storing the date and details, not the image. Reword the P12 sentence so it does not imply USA Boxing keeps all physical paperwork out of the passbook; cite both sides. **For the attorney (not answered): whether HIPAA or any health-privacy law reaches PPBF.**
 
 ### Item 5. Physical exam rules
 - **5a. Form types (athlete or Masters): SUPPORTED.** Rule 5.1(1)a: "Athlete members ages 41 or older must use the USA Boxing Masters Physical Form." Same in App. H 8a and [MH26] 10.3. Not found: which form a 35–40 member who declares Masters must use. Label: OBSERVED.
@@ -83,7 +85,7 @@ Redundancy: the registry (1,193 claims, 2026-08-07) already covers parts of item
   - Label: OBSERVED.
 - **5e. Masters extras.** App. H 8a requires a graded exercise EKG every five years from age 45 (the design already has this) and a "Normal eye examination by an ophthalmologist or optometrist every five (5) years". **The design has no eye-exam date.** Label: OBSERVED.
 - Registry: B6-107, B3-054 (pre-participation evaluation in general, not USA Boxing). New: all of 5a–5e.
-- Design change: see section 4.
+- Proposal: see section 4.
 
 ### Item 6. Minimum age ("under 8")
 - **Verdict: SUPPORTED in substance.**
@@ -91,10 +93,10 @@ Redundancy: the registry (1,193 claims, 2026-08-07) already covers parts of item
   - Membership: athlete membership starts at eight, and junior fitness covers ages 8–17 ([MEM]). So a child under 8 cannot hold any USA Boxing athlete or fitness membership.
   - Under Rule 1.2, a non-member cannot take part in a USA Boxing sparring session (INFERRED).
   - No separate USA Boxing minimum age for sparring was found.
-  - Related bout rules: "8-year-olds can only box 8- and 9-year-olds at LBC club events". Prep opponents may differ by no more than two years ([RB26] 7.1(7)). Pee-Wee boys and girls may box each other locally ([RB26] 9.1(2)).
+  - Related bout rules: "8-year-olds can only box 8- and 9-year-olds at LBC club events" ([RB26] 7.1(7)b.i, OBSERVED). Prep opponents may differ by no more than two years ([RB26] 7.1(7)). Pee-Wee boys and girls may box each other locally ([RB26] 9.1(2)).
 - Sources: [RB26] 7.1, 9.1; [MEM]. Label: OBSERVED and INFERRED.
 - Registry: B1-042, A6-022 (USA Boxing). A3-006 is England Boxing (under-10 rule): a different body, not to be transferred.
-- Design change: compute "under 8" from the actual date of birth. Rule 7.1(1)'s birth-year method is for national-tournament age classes, not this. Use the reason line "USA Boxing minimum age 8 for membership and Prep competition".
+- Proposal: compute "under 8" from the actual date of birth. Rule 7.1(1)'s birth-year method is for national-tournament age classes, not this. Use the reason line "USA Boxing minimum age 8 for membership and Prep competition".
 
 ### Item 7. USA Boxing insurance: when an athlete is not covered
 - **7a. No active membership: SUPPORTED.** "Coverage will not be effective for any person until he/she is a registered member". Coverage ends when the person "ceases to be an eligible member" ([INS25] pp.4, 7). Label: OBSERVED.
@@ -116,7 +118,7 @@ Redundancy: the registry (1,193 claims, 2026-08-07) already covers parts of item
   - Accident cover is excess (secondary), with a $1,000 deductible ($2,500 without primary insurance).
   - Care must start within 30 days.
   - Boxers with braces waive dental cover ([RB26] 39.2). LASIK eye damage is not covered ([RB26] App. H 9b).
-- **Claim deadline conflict:** "Claims must be filed within 30 days from the date of injury" ([INS25] p.6) versus "the claim must be filed within 60 days" ([FI17]). Label: CONFLICT; the newer document says 30.
+- **Claim deadline conflict:** "Claims must be filed within 30 days from the date of injury" ([INS25] p.6) versus "the claim must be filed within 60 days" ([FI17]). Verdict: CONFLICT; label OBSERVED (both documents read); the newer document says 30.
 - Registry: none on USA Boxing insurance (B5-044 is general liability in general). New.
 - **For the attorney or insurer (not answered):** what the master policy actually covers. The manual says it "is not the insurance contract"; the policy itself was not available.
 
@@ -128,7 +130,7 @@ Redundancy: the registry (1,193 claims, 2026-08-07) already covers parts of item
   - **Third-knockout period conflict.** Rule 5.4(3): three knockouts in 12 months means no boxing or sparring "for at least one (1) year from the third knockout". Rule 5.4(4)e: three LOCs in 365 days means at least 540 days. Restriction Notification form: 12 months without LOC, 18 months with LOC. Handbook 7.3: any three head-blow knockouts in 365 days means the boxer "may not take part in boxing or sparring for a period of 18 months". The second-occurrence wording also differs: Rule 5.4(4)d counts 90 days from resuming boxing; the form counts 90 days from the first KO or RSC.
 - Sources: [RB26] 5.3, 5.4, 15.6, App. G; [SM23] p.8, 9.2; [MH26] 7.2–7.9. Label: OBSERVED.
 - Registry: A6-071, B2-013, B4-018 (restriction periods; older editions or a mirror). New: the issuer, the 48-hour route, the unsanctioned-event 30 days, and the period conflict.
-- Design change: in P8 and P22, name the issuer as "ringside physician" or "USA Boxing (unsanctioned event)". Keep "release sent to LBC registration chair". When showing a minimum end date after a third knockout, show the conflicting figures with their sources rather than one number.
+- Proposal: in P8 and P22, name the issuer as "ringside physician" or "USA Boxing (unsanctioned event)". Keep "release sent to LBC registration chair". When showing a minimum end date after a third knockout, show the conflicting figures with their sources rather than one number.
 
 ### Item 9. Professional status and amateur membership
 - **Verdict: SUPPORTED, but the scope is wider than boxing.**
@@ -139,7 +141,7 @@ Redundancy: the registry (1,193 claims, 2026-08-07) already covers parts of item
   - Not found: any rule on whether a former pro may hold a membership to train.
 - Sources: [RB26] 1.1, 1.6, 1.7, 8.2, App. K; [SM23] p.8. Label: OBSERVED.
 - Registry: A3-001 (no "semi-pro" category). New: the 2026 rule text.
-- Design change: rename `competed_as_professional` in the UI to "competed as a professional in any combat sport (boxing, MMA, kickboxing…)". Consider a separate "competed in an unsanctioned event" flag, since that also affects eligibility and brings a 30-day medical suspension (proposal).
+- Proposal: rename `competed_as_professional` in the UI to "competed as a professional in any combat sport (boxing, MMA, kickboxing…)". Consider a separate "competed in an unsanctioned event" flag, since that also affects eligibility and brings a 30-day medical suspension (proposal).
 
 ### Item 10. Bout record fields
 - **Verdict: WORDING DIFFERS on result methods; the other fields are SUPPORTED as useful; the passbook's own field list is UNVERIFIED.**
@@ -159,7 +161,7 @@ Redundancy: the registry (1,193 claims, 2026-08-07) already covers parts of item
 - **Registry conflicts with the 2026 rule book:**
   - **A3-011** says USA Boxing "does not allow" headgear in Elite Men competitions; [RB26] 37.3 requires headgear for all divisions.
   - **A3-005** says no return to developmental bouts after three judged bouts; [RB26] App. I 6 and 16 say five.
-  - Both registry rows cite non-2026 pages. Shown here as CONFLICT, not reconciled.
+  - Both registry rows cite non-2026 pages. Verdict CONFLICT (label OBSERVED), not reconciled.
 - Registry: A6-092, A6-020, A6-021, A5-148, A6-022, A6-025, A3-005, A3-004, A3-011.
 - Label: OBSERVED.
 
@@ -192,7 +194,7 @@ Redundancy: the registry (1,193 claims, 2026-08-07) already covers parts of item
   - A KO entry prompts for the restriction affidavit (P22). An RSC entry asks whether one was issued.
   - Glove choices 10/12/16 oz. Bout type: competitive or developmental.
   - Re-check any Novice/Open derivation against event Fact Sheets.
-- **P20 incidents:**
+- **P20 incidents** (transfer note: the IOC 2020 statement is a multi-sport consensus, not boxing evidence; its body areas, time-loss rule and bins are borrowed for boxing, INFERRED fit):
   - Body areas as listed. Tooltip: "multiple regions" means one injury crossing regions; log separate injuries separately.
   - Compute `days_lost` from two dates (unable from, fully available on) with a "still out" flag, rather than a typed number.
   - Show IOC bins. For a boxer under a USA Boxing restriction, "fully available" falls after the medical release (INFERRED).
