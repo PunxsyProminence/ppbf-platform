@@ -13,6 +13,7 @@ cleanup-audit-test-records.yml:cleanup
 cleanup-intake-research-requirements.yml:cleanup
 cleanup-membership-orphans.yml:cleanup
 deploy-production.yml:build-and-deploy
+duplicate-reference-drills.yml:duplicates
 import-shadow-research.yml:import
 load-licensed-excerpts.yml:load
 move-policy-shelf.yml:move
