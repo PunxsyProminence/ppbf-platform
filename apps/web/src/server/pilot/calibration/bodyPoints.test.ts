@@ -118,6 +118,9 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
     'apps/web/src/server/pilot/calibration/ontology.ts',
     'apps/web/scripts/pilot-apply-calibration-body-points-migration.mjs',
     'apps/web/scripts/pilot-apply-calibration-body-point-rules-migration.mjs',
+    // Its readiness names the body-point guard functions (to check they know
+    // boxing-ontology-0.5); it reads no body-point table.
+    'apps/web/scripts/pilot-apply-calibration-received-punch-migration.mjs',
   ]);
   const MAY_IMPORT_MODULE = /^apps\/web\/app\/api\/pilot\/calibration\/body-points\//;
   const EVENTS_ROUTE = 'apps/web/app/api/pilot/calibration/events/route.ts';

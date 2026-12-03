@@ -76,6 +76,10 @@ function resolveSslConfig() {
 // 0.4 IS ASSERTED THE SAME WAY, because a database reached before 0.4 existed
 // refuses every point of a 0.4 set. The CHECK needs no 0.4 clause: 0.4 drops
 // two points and adds none, so 0.3's vocabulary already holds all of 0.4's.
+//
+// 0.5 IS ASSERTED THE SAME WAY, because a database reached before 0.5 existed
+// refuses every moment of a 0.5 set. 0.5 keeps 0.4's 23 points, so the CHECK
+// needs no 0.5 clause either.
 const READINESS_QUERY = `
   select
     to_regclass('pilot.calibration_body_moments') is not null as moments_table_ready,
@@ -182,6 +186,16 @@ const READINESS_QUERY = `
         and prosrc like '%''boxing-ontology-0.4''%'
     ) as moments_guard_0_4_ready,
     exists (
+      select 1 from pg_proc
+      where oid = to_regprocedure('pilot.calibration_body_points_guard()')
+        and prosrc like '%''boxing-ontology-0.5''%'
+    ) as points_guard_0_5_ready,
+    exists (
+      select 1 from pg_proc
+      where oid = to_regprocedure('pilot.calibration_body_moments_guard()')
+        and prosrc like '%''boxing-ontology-0.5''%'
+    ) as moments_guard_0_5_ready,
+    exists (
       select 1 from pg_constraint
       where conrelid = to_regclass('pilot.calibration_body_points')
         and conname = 'pilot_calibration_body_points_state_vocab'
@@ -240,6 +254,14 @@ function assertReadiness(row) {
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
+    // The first apply creates the body-point tables and alters the events table; every
+    // apply, re-runs included, drops and creates the guard triggers on four tables, which
+    // takes table locks. Rather than queue behind a long
+    // transaction already holding a lock on a calibration table, give up after 10 s; the operator
+    // re-runs in a quieter moment. Nothing is half-applied: the timeout throws, the catch rolls
+    // back, and the whole migration is one transaction (the form of
+    // pilot-apply-pathway-catalog-migration.mjs, #2345).
+    await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);
     assertReadiness(readiness.rows[0]);

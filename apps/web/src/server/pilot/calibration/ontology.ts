@@ -74,6 +74,18 @@ export const BOXING_ONTOLOGY_VERSION_0_3 = 'boxing-ontology-0.3' as const;
  * knee straight to the heel. 23 points. */
 export const BOXING_ONTOLOGY_VERSION_0_4 = 'boxing-ontology-0.4' as const;
 
+/** 0.4 unchanged -- the same 23 body points and the same skeleton -- plus a
+ * third event class, the received punch: one event per contact a fighter
+ * takes, on that fighter's own body (OD-2026-10-03-006, Jason "1 and 3";
+ * OD-2026-12-02-005 item 5). A new version, not an edit of 0.4, because a 0.4
+ * study already labelled without the class must finish on the labels it
+ * started with (OD-2026-10-02-008 4A: old studies finish on old labels; never
+ * mixed). Keeping 0.4's points and skeleton is plan PR #2350's call. The
+ * class and its rules arrive with the calibration-received-punch migration
+ * (plan PR #2350, RP-1b); the labelling page labels it, and new studies are
+ * stamped with it, from RP-4. */
+export const BOXING_ONTOLOGY_VERSION_0_5 = 'boxing-ontology-0.5' as const;
+
 /** Every version this build knows the meaning of. Knowing a version is not the
  * same as being able to label it -- see ANNOTATABLE_ONTOLOGY_VERSIONS. */
 export const SUPPORTED_BOXING_ONTOLOGY_VERSIONS = [
@@ -81,12 +93,13 @@ export const SUPPORTED_BOXING_ONTOLOGY_VERSIONS = [
   BOXING_ONTOLOGY_VERSION_0_2,
   BOXING_ONTOLOGY_VERSION_0_3,
   BOXING_ONTOLOGY_VERSION_0_4,
+  BOXING_ONTOLOGY_VERSION_0_5,
 ] as const;
 export type BoxingOntologyVersion = (typeof SUPPORTED_BOXING_ONTOLOGY_VERSIONS)[number];
 
 /** The versions a coach can open and label in this build.
  *
- * 0.1 and 0.4. 0.1 stays so the studies already running on it finish on the
+ * 0.1, 0.4 and 0.5. 0.1 stays so the studies already running on it finish on the
  * labels they started with (OD-2026-10-02-008 4A: old studies finish on old
  * labels; never mixed). 0.4 joins because its event rules are enforced
  * (annotations.ts, assertVersionEventRules; the body-point rules migration)
@@ -95,10 +108,15 @@ export type BoxingOntologyVersion = (typeof SUPPORTED_BOXING_ONTOLOGY_VERSIONS)[
  *
  * 0.2 and 0.3 are NOT here: they were never opened, and any marks made under
  * them are kept exactly as made under their own version (OD-2026-10-04-024
- * 2A). Adding a version is a code change, never a migration. */
+ * 2A). 0.4 stays so its studies finish on 0.4's labels (the same 4A rule).
+ * 0.5 opens with the page's received punch (plan PR #2350, RP-4); its
+ * database rules need the calibration-body-points, -body-point-rules and
+ * -received-punch migrations applied first. Adding a version is a code
+ * change, never a migration. */
 export const ANNOTATABLE_ONTOLOGY_VERSIONS: readonly BoxingOntologyVersion[] = [
   BOXING_ONTOLOGY_VERSION_0_1,
   BOXING_ONTOLOGY_VERSION_0_4,
+  BOXING_ONTOLOGY_VERSION_0_5,
 ];
 
 /** The versions whose annotation sets may hold body points, lead sides,
@@ -108,16 +126,18 @@ export const BODY_POINT_ONTOLOGY_VERSIONS = [
   BOXING_ONTOLOGY_VERSION_0_2,
   BOXING_ONTOLOGY_VERSION_0_3,
   BOXING_ONTOLOGY_VERSION_0_4,
+  BOXING_ONTOLOGY_VERSION_0_5,
 ] as const satisfies readonly BoxingOntologyVersion[];
 export type BodyPointOntologyVersion = (typeof BODY_POINT_ONTOLOGY_VERSIONS)[number];
 
-/** What a new study is stamped with by the routes and the bootstrap: 0.4, the
- * newest body-point list (23 points; OD-2026-10-04-021), so every new study
- * marks body points at three moments on every punch and every defence
- * (OD-2026-10-02-011 3a). ontology.test.ts holds it inside
- * ANNOTATABLE_ONTOLOGY_VERSIONS, so no study is created that the page cannot
- * label. */
-export const PROJECT_CREATION_ONTOLOGY_VERSION: BoxingOntologyVersion = BOXING_ONTOLOGY_VERSION_0_4;
+/** What a new study is stamped with by the routes and the bootstrap: 0.5,
+ * 0.4's 23 body points (OD-2026-10-04-021) plus the received punch
+ * (OD-2026-12-02-005 item 5; plan PR #2350, RP-4). Every new study marks body
+ * points at three moments on every punch, defence and received punch
+ * (OD-2026-10-02-011 3a). Studies already on 0.4 stay on 0.4. ontology.test.ts
+ * holds it inside ANNOTATABLE_ONTOLOGY_VERSIONS, so no study is created that
+ * the page cannot label. */
+export const PROJECT_CREATION_ONTOLOGY_VERSION: BoxingOntologyVersion = BOXING_ONTOLOGY_VERSION_0_5;
 
 /* ------------------------------------------------------------------ *
  * EVENT CLASSES
@@ -509,17 +529,20 @@ export const BODY_POINTS = BODY_POINTS_0_3;
 export type BodyPoint = (typeof BODY_POINTS)[number];
 
 /** The points a set of each body-point version holds at every moment: all of
- * them, and no others, before it can be submitted. */
+ * them, and no others, before it can be submitted. 0.5 marks exactly 0.4's 23
+ * (it changes the event classes, not the body). */
 export const BODY_POINTS_BY_VERSION: Readonly<Record<BodyPointOntologyVersion, readonly BodyPoint[]>> = {
   [BOXING_ONTOLOGY_VERSION_0_2]: BODY_POINTS_0_2,
   [BOXING_ONTOLOGY_VERSION_0_3]: BODY_POINTS_0_3,
   [BOXING_ONTOLOGY_VERSION_0_4]: BODY_POINTS_0_4,
+  [BOXING_ONTOLOGY_VERSION_0_5]: BODY_POINTS_0_4,
 };
 
 /** 0.4's skeleton: which of its points a drawn line joins, for showing marks
  * and pose output as a figure. Without ankles the leg runs knee to heel, and
  * the foot is the triangle heel, big toe, small toe (overwatch ruling
- * 2026-10-04 on OD-2026-10-04-021). Only 0.4 has one; 0.2 and 0.3 are not
+ * 2026-10-04 on OD-2026-10-04-021). 0.4 and 0.5 share it (same 23 points),
+ * and the labelling page draws it for both; 0.2 and 0.3 have none and are not
  * edited. A drawing aid only: nothing is measured or judged from it. */
 export const BODY_POINT_EDGES_0_4: readonly (readonly [
   (typeof BODY_POINTS_0_4)[number],
@@ -601,6 +624,32 @@ export const CONTACT_RESULTS_WITH_CONTACT: readonly ContactResult[] = [
   'guard_contact',
   'non_target_contact',
 ];
+
+/* ------------------------------------------------------------------ *
+ * THE RECEIVED PUNCH (boxing-ontology-0.5)
+ * ------------------------------------------------------------------ */
+
+/** One event per contact a fighter TOOK, marked on that fighter's own body
+ * (OD-2026-12-02-005 item 5; OD-2026-10-03-006, Jason "1 and 3"). Only a 0.5
+ * set holds one: the calibration-received-punch migration holds that. */
+export const RECEIVED_PUNCH_EVENT_CLASS = 'received_punch' as const;
+
+/** The event classes of 0.5: 0.1's two, then the received punch.
+ * EVENT_CLASSES stays 0.1's and is never edited. */
+export const EVENT_CLASSES_0_5 = [...EVENT_CLASSES, RECEIVED_PUNCH_EVENT_CLASS] as const;
+export type EventClass05 = (typeof EVENT_CLASSES_0_5)[number];
+
+/** A received punch's result: one of the four that made contact. A miss is
+ * not a received punch (it stays on the punch), and "probably touched" is the
+ * event's certainty, not uncertain_contact (plan PR #2350, call 3). */
+export const RECEIVED_CONTACT_RESULTS: readonly ContactResult[] = CONTACT_RESULTS_WITH_CONTACT;
+
+/** Where a received punch landed: any CONTACT_ZONES value but 'none', since
+ * it reached something. 'unknown' stays: the coach saw it land and not where,
+ * which is never counted as head and never as zero (plan PR #2350). */
+export const RECEIVED_CONTACT_ZONES: readonly ContactZone[] = CONTACT_ZONES.filter(
+  (zone) => zone !== 'none',
+);
 
 /* Whose points: always the person whose action the event is. There is no
  * subject list and no "opponent": the other boxer is marked on their own event

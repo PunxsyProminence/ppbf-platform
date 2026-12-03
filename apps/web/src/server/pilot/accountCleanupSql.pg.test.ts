@@ -83,6 +83,7 @@ let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
 let client: Client;
 let ACCOUNTS_READ_SQL: string;
 let RETIRE_ACCOUNTS_SQL: string;
+let RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL: string;
 let planAccountCleanup: (rows: unknown[], options?: Record<string, unknown>) => Plan;
 
 function connectionStringFor(database: string): string {
@@ -225,11 +226,15 @@ beforeAll(async () => {
   const planModule = await nativeDynamicImport(pathToFileURL(PLAN_MODULE_PATH).href);
   ACCOUNTS_READ_SQL = planModule.ACCOUNTS_READ_SQL as string;
   RETIRE_ACCOUNTS_SQL = planModule.RETIRE_ACCOUNTS_SQL as string;
+  RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL = planModule.RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL as string;
   planAccountCleanup = planModule.planAccountCleanup as typeof planAccountCleanup;
 
   for (const organizationId of [ORG, OTHER_ORG]) {
     await client.query(
-      `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+      // Not 'active': the planner holds an inactive login in a live gym
+      // (INACTIVE_IN_LIVE_GYM, CL-D16), and this file's residue is meant to be
+      // planned for retirement, so its gyms are not live.
+      `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'inactive')`,
       [organizationId],
     );
   }
@@ -361,6 +366,27 @@ describe('RETIRE_ACCOUNTS_SQL', () => {
     }
 
     expect(await deletedIds()).toEqual(['acs-already-deleted']);
+  });
+
+  test('the workflow path statement, handed EVERY account id, retires only inactive residue', async () => {
+    // CL-D16: unlike the plain statement above, it also refuses the two active coaches.
+    const everyAccount = (await client.query<{ account_id: string; athlete_id: string | null }>(
+      'select account_id, athlete_id from pilot.accounts',
+    )).rows;
+
+    await client.query('begin');
+    try {
+      const retired = (await client.query<{ account_id: string }>(
+        RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL,
+        [everyAccount.map((row) => row.account_id), everyAccount.map((row) => row.athlete_id)],
+      )).rows.map((row) => row.account_id).sort();
+
+      expect(retired).toEqual([...RESIDUE_IDS].sort());
+      expect(retired).not.toContain('acs-coach-active');
+      expect(retired).not.toContain('acs-other-coach');
+    } finally {
+      await client.query('rollback');
+    }
   });
 
   test('once the athlete record is marked deleted, the same login is no longer protected', async () => {

@@ -53,6 +53,7 @@ const COVERED = [
   'duplicate-reference-drills.yml',
   'cleanup-intake-research-requirements.yml',
   'cleanup-membership-orphans.yml',
+  'cleanup-test-logins.yml',
   'import-shadow-research.yml',
   'load-licensed-excerpts.yml',
   'move-policy-shelf.yml',

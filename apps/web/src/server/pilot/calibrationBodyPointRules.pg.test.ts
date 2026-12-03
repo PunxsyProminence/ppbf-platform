@@ -18,6 +18,8 @@
 //     included) at each moment while 0.2 still needs exactly its 24
 //   * and for 0.4, which needs its 23 (no ankles); a re-run on a database
 //     holding the 0.3 rules reaches 0.4
+//   * and for 0.5, which needs 0.4's 23 (plan PR #2350); a database holding the
+//     0.4 rules, with rows, reaches 0.5 and a second run changes nothing
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -69,12 +71,19 @@ const V01 = 'boxing-ontology-0.1';
 const V02 = 'boxing-ontology-0.2';
 const V03 = 'boxing-ontology-0.3';
 const V04 = 'boxing-ontology-0.4';
+const V05 = 'boxing-ontology-0.5';
 
-/** The rules as they stood before boxing-ontology-0.4: no 0.4 in any version
- * list and no 0.4 count. Stands in for a database the migration reached
- * before 0.4 existed. */
+/** The rules as they stood before boxing-ontology-0.5 (the file at a5db88fcb,
+ * which every database holds today): no 0.5 in any version list and no 0.5
+ * count. Stands in for a database the migration reached before 0.5 existed. */
+function asBefore05(sql: string): string {
+  return sql.replaceAll(`, '${V05}'`, '').replace(`\n    when '${V05}' then 23`, '');
+}
+
+/** The rules as they stood before boxing-ontology-0.4: no 0.4 or 0.5 in any
+ * version list and no 0.4 or 0.5 count. */
 function asBefore04(sql: string): string {
-  return sql.replaceAll(`, '${V04}'`, '').replace(`\n    when '${V04}' then 23`, '');
+  return asBefore05(sql).replaceAll(`, '${V04}'`, '').replace(`\n    when '${V04}' then 23`, '');
 }
 
 const CLIP_START_MS = 60_000;
@@ -458,11 +467,14 @@ describe('the runner', () => {
   });
 
   test.each([
-    ['a 0.1 stance', { stance: 'orthodox' }],
-    ['a peak', { peak_ms: EV_CONTACT }],
-    ['a contact time on a miss', { contact_result: 'no_contact' }],
-  ])('refuses a database already holding a 0.2 event with %s', async (_label, fields) => {
-    const set = await newSet();
+    [V02, 'a 0.1 stance', { stance: 'orthodox' }],
+    [V02, 'a peak', { peak_ms: EV_CONTACT }],
+    [V02, 'a contact time on a miss', { contact_result: 'no_contact' }],
+    [V05, 'a 0.1 stance', { stance: 'orthodox' }],
+    [V05, 'a peak', { peak_ms: EV_CONTACT }],
+    [V05, 'a contact time on a miss', { contact_result: 'no_contact' }],
+  ])('refuses a database already holding a %s event with %s', async (version, _label, fields) => {
+    const set = await newSet(version);
     await db.query('alter table pilot.calibration_annotation_events disable trigger pilot_calibration_events_body_point_rules');
     let broken: string;
     try {
@@ -559,6 +571,108 @@ describe('the runner', () => {
       }
     } finally {
       await client.end();
+    }
+  });
+
+  test('a re-run on a database holding the 0.4 rules reaches 0.5; readiness tells the two apart', async () => {
+    const client = await prerequisiteDatabase('ppbf_test_calib_body_rules_before_05');
+    try {
+      const sql = await readMigration(RULES_SQL);
+      const before = asBefore05(sql);
+      expect(before).toContain(V04);
+      expect(before).not.toContain(V05);
+      await client.query(before);
+      const runner = await loadRunner();
+      await expect(runner.applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
+        'CALIBRATION_BODY_POINT_RULES_NOT_READY',
+      );
+
+      await runner.applyMigrationTransaction(client, sql);
+      for (const fn of [
+        'calibration_event_stance_labels_guard',
+        'calibration_annotation_events_body_point_rules',
+        'calibration_annotation_sets_body_point_rules',
+      ]) {
+        const result = await client.query<{ def: string }>(
+          'select pg_get_functiondef($1::regprocedure) as def',
+          [`pilot.${fn}()`],
+        );
+        expect(result.rows[0].def).toContain(`'${V05}'`);
+      }
+
+      // Any one function alone left at 0.4 is still not ready.
+      for (const [fn, endMarker] of [
+        ['calibration_event_stance_labels_guard', '$pilot_calibration_event_stance_labels_guard$;'],
+        ['calibration_annotation_events_body_point_rules', '$pilot_calibration_events_body_point_rules$;'],
+        ['calibration_annotation_sets_body_point_rules', '$pilot_calibration_sets_body_point_rules$;'],
+      ]) {
+        const start = sql.indexOf(`create or replace function pilot.${fn}()`);
+        expect(start).toBeGreaterThan(-1);
+        const end = sql.indexOf(endMarker, sql.indexOf('begin', start)) + endMarker.length;
+        const one = asBefore05(sql.slice(start, end));
+        expect(one).not.toContain(V05);
+        await client.query(one);
+        await expect(runner.applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
+          'CALIBRATION_BODY_POINT_RULES_NOT_READY',
+        );
+        await runner.applyMigrationTransaction(client, sql);
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the file before 0.5, then this one, then this one again: rows and 0.4 behaviour stay, 0.5 is held', async () => {
+    // The release re-applies this file to a database that holds the 0.4
+    // rules and real sets. Put the suite's database back at the 0.4 rules,
+    // with an in-progress and a submitted 0.4 set in it.
+    const sql = await readMigration(RULES_SQL);
+    const runner = await loadRunner();
+    await db.query(asBefore05(sql));
+    try {
+      await expect(runner.applyMigrationTransaction(db, 'select 1')).rejects.toThrow(
+        'CALIBRATION_BODY_POINT_RULES_NOT_READY',
+      );
+      const open04 = await newSet(V04);
+      await completeEvent(open04, await insertEvent(open04));
+      const done04 = await newSet(V04);
+      await completeEvent(done04, await insertEvent(done04));
+      await submit(done04);
+      const counts = async (set: SetRef) => (await db.query<{ labels: string; moments: string; points: string }>(
+        `select
+           (select count(*) from pilot.calibration_event_stance_labels where organization_id = $1 and annotation_set_id = $2)::text as labels,
+           (select count(*) from pilot.calibration_body_moments where organization_id = $1 and annotation_set_id = $2)::text as moments,
+           (select count(*) from pilot.calibration_body_points where organization_id = $1 and annotation_set_id = $2)::text as points`,
+        [set.orgId, set.setId],
+      )).rows[0];
+      const before = { open: await counts(open04), done: await counts(done04) };
+      expect(before.open).toEqual({ labels: '1', moments: '3', points: '69' });
+      expect(before.done).toEqual({ labels: '1', moments: '3', points: '69' });
+
+      await runner.applyMigrationTransaction(db, sql);
+      await runner.applyMigrationTransaction(db, sql);
+
+      expect(await counts(open04)).toEqual(before.open);
+      expect(await counts(done04)).toEqual(before.done);
+      expect(await statusOf(done04)).toBe('submitted');
+      // 0.4 is held exactly as before: one point short is still refused, and
+      // a complete set still submits.
+      const short04 = await newSet(V04);
+      await completeEvent(short04, await insertEvent(short04), { pointsAtStart: 22 });
+      await expect(submit(short04)).rejects.toThrow('CALIBRATION_BODY_POINTS_INCOMPLETE');
+      await submit(open04);
+      expect(await statusOf(open04)).toBe('submitted');
+      // And 0.5 is held: incomplete is refused, complete submits.
+      const short05 = await newSet(V05);
+      await completeEvent(short05, await insertEvent(short05), { pointsAtStart: 22 });
+      await expect(submit(short05)).rejects.toThrow('CALIBRATION_BODY_POINTS_INCOMPLETE');
+      const whole05 = await newSet(V05);
+      await completeEvent(whole05, await insertEvent(whole05));
+      await submit(whole05);
+      expect(await statusOf(whole05)).toBe('submitted');
+    } finally {
+      // Never leave the suite's database at the old rules for later tests.
+      await runner.applyMigrationTransaction(db, sql);
     }
   });
 
@@ -803,6 +917,7 @@ describe('a set holding an event cannot change vocabulary', () => {
     [V02, V01],
     [V01, V02],
     [V03, V02],
+    [V04, V05],
   ])('%s to %s is refused once an event exists; an empty set still can', async (from, to) => {
     const holding = await newSet(from);
     await insertEvent(holding);
@@ -821,7 +936,7 @@ describe('a set holding an event cannot change vocabulary', () => {
   });
 });
 
-describe('a 0.2, 0.3 or 0.4 set cannot be submitted incomplete', () => {
+describe('a 0.2, 0.3, 0.4 or 0.5 set cannot be submitted incomplete', () => {
   test('a complete set submits: a landed punch and a defence', async () => {
     const set = await newSet();
     await completeEvent(set, await insertEvent(set));
@@ -946,6 +1061,53 @@ describe('a 0.2, 0.3 or 0.4 set cannot be submitted incomplete', () => {
     });
     expect(detail).toBe(`${eventId}: start points, 22 of 23`);
     expect(await statusOf(set)).toBe('in_progress');
+  });
+
+  test.each([
+    ['a landed punch', {}, {}],
+    ['a defence', DEFENSE, { middleKind: 'furthest_point', middleMs: EV_CONTACT }],
+  ] as Array<[string, Record<string, unknown>, CompleteOptions]>)(
+    "a complete 0.5 set submits: %s with 0.4's 23 points at each moment",
+    async (_label, fields, options) => {
+      const set = await newSet(V05);
+      await completeEvent(set, await insertEvent(set, fields), options);
+      const held = await db.query<{ point_code: string; n: string }>(
+        `select point_code, count(*)::text as n from pilot.calibration_body_points
+          where organization_id = $1 and annotation_set_id = $2 group by point_code`,
+        [ORG_ID, set.setId],
+      );
+      expect(held.rows.map((row) => row.point_code).sort()).toEqual([...ontology.BODY_POINTS_0_4].sort());
+      expect(held.rows.every((row) => row.n === '3')).toBe(true);
+      await submit(set);
+      expect(await statusOf(set)).toBe('submitted');
+    },
+  );
+
+  test('a 0.5 set one point short at the start is refused as 22 of 23', async () => {
+    const set = await newSet(V05);
+    const eventId = await insertEvent(set);
+    await completeEvent(set, eventId, { pointsAtStart: 22 });
+    let detail: string | undefined;
+    await submit(set).catch((error: { message: string; detail?: string }) => {
+      expect(error.message).toBe('CALIBRATION_BODY_POINTS_INCOMPLETE');
+      detail = error.detail;
+    });
+    expect(detail).toBe(`${eventId}: start points, 22 of 23`);
+    expect(await statusOf(set)).toBe('in_progress');
+  });
+
+  test('a 0.5 event row follows the 0.2 rules: no 0.1 stance, no peak, a stance type before submission', async () => {
+    const set = await newSet(V05);
+    await expect(insertEvent(set, { stance: 'orthodox' })).rejects.toThrow('CALIBRATION_EVENT_STANCE_NOT_IN_THIS_VERSION');
+    await expect(insertEvent(set, { peak_ms: EV_CONTACT })).rejects.toThrow('CALIBRATION_EVENT_PEAK_NOT_IN_THIS_VERSION');
+    await expect(insertEvent(set, { contact_ms: null })).rejects.toThrow('CALIBRATION_EVENT_CONTACT_TIME_NOT_THIS_RESULT');
+    const eventId = await insertEvent(set);
+    await completeEvent(set, eventId, { stance: false });
+    let detail: string | undefined;
+    await submit(set).catch((error: { detail?: string }) => {
+      detail = error.detail;
+    });
+    expect(detail).toBe(`${eventId}: stance type`);
   });
 
   test('every missing item is listed', async () => {

@@ -18,6 +18,9 @@
 //     solar_plexus, a 0.3 set takes it; a 0.4 set refuses both ankles; a
 //     re-run on a database holding the 0.2-only state reaches 0.3, and one
 //     holding the 0.3 state reaches 0.4
+//   * 0.5 holds exactly 0.4's 23 (plan PR #2350); a database holding the 0.4
+//     state, with rows, reaches 0.5, keeps its rows, and a second run changes
+//     nothing
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -58,6 +61,8 @@ const PREREQUISITE_SQL = [
   'pilot_slice_postgres_calibration_projects_migration.sql',
   'pilot_slice_postgres_calibration_annotations_migration.sql',
   'pilot_slice_postgres_calibration_remark_pass_migration.sql',
+  // annotations.ts reads received_from_event_id (plan PR #2350, RP-2).
+  'pilot_slice_postgres_calibration_received_punch_migration.sql',
 ];
 const BODY_POINTS_SQL = 'pilot_slice_postgres_calibration_body_points_migration.sql';
 
@@ -125,13 +130,22 @@ function asBefore03(sql: string): string {
     .replaceAll("'boxing-ontology-0.3'", "'boxing-ontology-0.2'");
 }
 
-/** The migration as it stood before boxing-ontology-0.4: no 0.4 clause in the
- * points guard and no 0.4 in the moments gate. Stands in for a database the
- * migration reached before 0.4 existed. */
+/** The migration as it stood before boxing-ontology-0.4: no 0.4 or 0.5 clause
+ * in the points guard and no 0.4 or 0.5 in the moments gate. Stands in for a
+ * database the migration reached before 0.4 existed. */
 function asBefore04(sql: string): string {
-  return sql
+  return asBefore05(sql)
     .replace(/\n\s+or \(parent_version = 'boxing-ontology-0\.4'\n\s+and new\.point_code not in \([^)]*\)\)/, '')
     .replaceAll(", 'boxing-ontology-0.4'", '');
+}
+
+/** The migration as it stood before boxing-ontology-0.5 (the file at
+ * a5db88fcb, which every database holds today): no 0.5 clause in the points
+ * guard and no 0.5 in the moments gate. */
+function asBefore05(sql: string): string {
+  return sql
+    .replace(/\n\s+or \(parent_version = 'boxing-ontology-0\.5'\n\s+and new\.point_code not in \([^)]*\)\)/, '')
+    .replaceAll(", 'boxing-ontology-0.5'", '');
 }
 
 /** A database with every prerequisite applied and the body-points migration NOT applied. */
@@ -433,7 +447,7 @@ describe('the runner', () => {
     const client = await prerequisiteDatabase('ppbf_test_calib_body_before_03');
     try {
       const sql = await readMigration(BODY_POINTS_SQL);
-      expect(asBefore03(sql)).not.toMatch(/, 'solar_plexus'|ontology-0\.[34]/);
+      expect(asBefore03(sql)).not.toMatch(/, 'solar_plexus'|ontology-0\.[345]/);
       await client.query(asBefore03(sql));
       const runner = await loadRunner();
       await expect(runner.applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
@@ -483,7 +497,7 @@ describe('the runner', () => {
     try {
       const sql = await readMigration(BODY_POINTS_SQL);
       expect(asBefore04(sql)).toContain("'boxing-ontology-0.3'");
-      expect(asBefore04(sql)).not.toMatch(/ontology-0\.4/);
+      expect(asBefore04(sql)).not.toMatch(/ontology-0\.[45]/);
       await client.query(asBefore04(sql));
       const runner = await loadRunner();
       await expect(runner.applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
@@ -508,7 +522,7 @@ describe('the runner', () => {
         expect(start).toBeGreaterThan(-1);
         const end = sql.indexOf(endMarker, sql.indexOf('begin', start)) + endMarker.length;
         const before = asBefore04(sql.slice(start, end));
-        expect(before).not.toMatch(/ontology-0\.4/);
+        expect(before).not.toMatch(/ontology-0\.[45]/);
         await client.query(before);
         await expect(runner.applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
           'CALIBRATION_BODY_POINTS_NOT_READY',
@@ -517,6 +531,92 @@ describe('the runner', () => {
       }
     } finally {
       await client.end();
+    }
+  });
+
+  test('a re-run on a database holding the 0.4 state reaches 0.5; readiness tells the two apart', async () => {
+    const client = await prerequisiteDatabase('ppbf_test_calib_body_before_05');
+    try {
+      const sql = await readMigration(BODY_POINTS_SQL);
+      expect(asBefore05(sql)).toContain("'boxing-ontology-0.4'");
+      expect(asBefore05(sql)).not.toMatch(/ontology-0\.5/);
+      await client.query(asBefore05(sql));
+      const runner = await loadRunner();
+      await expect(runner.applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
+        'CALIBRATION_BODY_POINTS_NOT_READY',
+      );
+
+      await runner.applyMigrationTransaction(client, sql);
+      for (const fn of ['calibration_body_moments_guard', 'calibration_body_points_guard']) {
+        const result = await client.query<{ def: string }>(
+          'select pg_get_functiondef($1::regprocedure) as def',
+          [`pilot.${fn}()`],
+        );
+        expect(result.rows[0].def).toContain(`'${ontology.BOXING_ONTOLOGY_VERSION_0_5}'`);
+      }
+
+      // Either guard alone left at 0.4 is still not ready.
+      for (const [fn, endMarker] of [
+        ['calibration_body_moments_guard', '$pilot_calibration_body_moments_guard$;'],
+        ['calibration_body_points_guard', '$pilot_calibration_body_points_guard$;'],
+      ]) {
+        const start = sql.indexOf(`create or replace function pilot.${fn}()`);
+        expect(start).toBeGreaterThan(-1);
+        const end = sql.indexOf(endMarker, sql.indexOf('begin', start)) + endMarker.length;
+        const before = asBefore05(sql.slice(start, end));
+        expect(before).not.toMatch(/ontology-0\.5/);
+        await client.query(before);
+        await expect(runner.applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
+          'CALIBRATION_BODY_POINTS_NOT_READY',
+        );
+        await runner.applyMigrationTransaction(client, sql);
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the file before 0.5, then this one, then this one again: rows stay, 0.4 is held as before, 0.5 opens', async () => {
+    // The release re-applies this file to a database that holds the 0.4
+    // state and real rows. Put the suite's database back at the 0.4 state,
+    // with a 0.4 set holding a moment and a point.
+    const sql = await readMigration(BODY_POINTS_SQL);
+    const runner = await loadRunner();
+    await db.query(asBefore05(sql));
+    try {
+      await expect(runner.applyMigrationTransaction(db, 'select 1')).rejects.toThrow(
+        'CALIBRATION_BODY_POINTS_NOT_READY',
+      );
+      const old = await newSet('boxing-ontology-0.4');
+      const oldMoment = await insertMoment(old, await punch(old));
+      await insertPoint(old.setId, oldMoment, 'solar_plexus', 'placed', 0.5, 0.4);
+      // At the old state a 0.5 set holds no moment, so no point either.
+      const early = await newSet('boxing-ontology-0.5');
+      const earlyEvent = await punch(early);
+      await expect(insertMoment(early, earlyEvent)).rejects.toThrow('CALIBRATION_BODY_POINTS_NOT_IN_THIS_VERSION');
+
+      await runner.applyMigrationTransaction(db, sql);
+      await runner.applyMigrationTransaction(db, sql);
+
+      expect(await countFor('calibration_body_moments', old.setId)).toBe(1);
+      expect(await countFor('calibration_body_points', old.setId)).toBe(1);
+      await expect(insertPoint(old.setId, oldMoment, 'left_ankle', 'placed', 0.4, 0.9)).rejects.toThrow(
+        'CALIBRATION_BODY_POINT_NOT_IN_THIS_VERSION',
+      );
+      await insertPoint(old.setId, oldMoment, 'left_heel', 'placed', 0.4, 0.95);
+      expect(await countFor('calibration_body_points', old.setId)).toBe(2);
+
+      const earlyMoment = await insertMoment(early, earlyEvent);
+      await insertPoint(early.setId, earlyMoment, 'solar_plexus', 'placed', 0.5, 0.4);
+      for (const ankle of ['left_ankle', 'right_ankle']) {
+        await expect(insertPoint(early.setId, earlyMoment, ankle, 'not_visible', null, null)).rejects.toThrow(
+          'CALIBRATION_BODY_POINT_NOT_IN_THIS_VERSION',
+        );
+      }
+      expect(await countFor('calibration_body_points', early.setId)).toBe(1);
+    } finally {
+      // Never leave the suite's database at the old state for later tests.
+      await runner.applyMigrationTransaction(db, sql);
     }
   });
 
@@ -593,6 +693,7 @@ describe('a complete event', () => {
     ['boxing-ontology-0.2', 24],
     ['boxing-ontology-0.3', 25],
     ['boxing-ontology-0.4', 23],
+    ['boxing-ontology-0.5', 23],
   ] as const)('a landed punch under %s holds three moments, %i points on each', async (version, perMoment) => {
     const set = await newSet(version);
     const eventId = await punch(set);
@@ -668,6 +769,18 @@ describe('a set holds only its own version\'s points', () => {
     await expect(
       db.query(
         `update pilot.calibration_annotation_sets set ontology_version = 'boxing-ontology-0.4'
+          where organization_id = $1 and annotation_set_id = $2`,
+        [ORG_ID, set.setId],
+      ),
+    ).rejects.toThrow('CALIBRATION_SET_HAS_BODY_MOMENTS');
+  });
+
+  test('a 0.4 set holding moments cannot be relabelled 0.5', async () => {
+    const set = await newSet('boxing-ontology-0.4');
+    await insertMoment(set, await punch(set));
+    await expect(
+      db.query(
+        `update pilot.calibration_annotation_sets set ontology_version = 'boxing-ontology-0.5'
           where organization_id = $1 and annotation_set_id = $2`,
         [ORG_ID, set.setId],
       ),

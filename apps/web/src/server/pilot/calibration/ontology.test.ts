@@ -33,6 +33,7 @@ import {
   BOXING_ONTOLOGY_VERSION_0_2,
   BOXING_ONTOLOGY_VERSION_0_3,
   BOXING_ONTOLOGY_VERSION_0_4,
+  BOXING_ONTOLOGY_VERSION_0_5,
   FIGHTER_TRACKS,
   fighterLabel,
   CALIBRATION_PROJECT_STATUSES,
@@ -42,6 +43,7 @@ import {
   CONTACT_ZONES,
   DEFENSE_TYPES,
   EVENT_CLASSES,
+  EVENT_CLASSES_0_5,
   GUARD_TYPE_SOURCES,
   GUARD_TYPES,
   HAND_ROLES,
@@ -51,6 +53,9 @@ import {
   PHYSICAL_HANDS,
   PROJECT_CREATION_ONTOLOGY_VERSION,
   PUNCH_TYPES,
+  RECEIVED_CONTACT_RESULTS,
+  RECEIVED_CONTACT_ZONES,
+  RECEIVED_PUNCH_EVENT_CLASS,
   SANCTIONING_BODIES,
   SOURCE_MANUALS,
   STANCE_TYPE_SOURCES,
@@ -93,6 +98,9 @@ const ALL_VOCABULARIES: Array<[string, readonly string[]]> = [
   ['SANCTIONING_BODIES', SANCTIONING_BODIES],
   ['GUARD_TYPES', GUARD_TYPES],
   ['STANCE_TYPES', STANCE_TYPES],
+  ['EVENT_CLASSES_0_5', EVENT_CLASSES_0_5],
+  ['RECEIVED_CONTACT_RESULTS', RECEIVED_CONTACT_RESULTS],
+  ['RECEIVED_CONTACT_ZONES', RECEIVED_CONTACT_ZONES],
 ];
 
 describe('boxing-ontology-0.1 is closed and well formed', () => {
@@ -102,6 +110,7 @@ describe('boxing-ontology-0.1 is closed and well formed', () => {
     expect(BOXING_ONTOLOGY_VERSION_0_2).toBe('boxing-ontology-0.2');
     expect(BOXING_ONTOLOGY_VERSION_0_3).toBe('boxing-ontology-0.3');
     expect(BOXING_ONTOLOGY_VERSION_0_4).toBe('boxing-ontology-0.4');
+    expect(BOXING_ONTOLOGY_VERSION_0_5).toBe('boxing-ontology-0.5');
   });
 
   test.each(ALL_VOCABULARIES)('%s has no duplicate members', (_name, vocabulary) => {
@@ -348,12 +357,13 @@ describe('which version answers which question', () => {
   // relationships the call sites rely on, so a later edit to one constant
   // cannot quietly strand a study.
 
-  test('the build knows 0.1, 0.2, 0.3 and 0.4, in that order', () => {
+  test('the build knows 0.1, 0.2, 0.3, 0.4 and 0.5, in that order', () => {
     expect([...SUPPORTED_BOXING_ONTOLOGY_VERSIONS]).toEqual([
       'boxing-ontology-0.1',
       'boxing-ontology-0.2',
       'boxing-ontology-0.3',
       'boxing-ontology-0.4',
+      'boxing-ontology-0.5',
     ]);
   });
 
@@ -375,15 +385,36 @@ describe('which version answers which question', () => {
       BOXING_ONTOLOGY_VERSION_0_2,
       BOXING_ONTOLOGY_VERSION_0_3,
       BOXING_ONTOLOGY_VERSION_0_4,
+      BOXING_ONTOLOGY_VERSION_0_5,
     ]);
   });
 
-  test('0.4 is labelled and every new study is created on it (OD-2026-10-04-024; TEACH-T T-1)', () => {
-    // -024 kept 0.4 closed "until the body-point marking screen exists". The
-    // labelling page now marks 0.4's points and the server enforces 0.4's
-    // event rules, so new studies are body-point studies.
-    expect(PROJECT_CREATION_ONTOLOGY_VERSION).toBe(BOXING_ONTOLOGY_VERSION_0_4);
+  test('0.5 is labelled and every new study is created on it (plan #2350, RP-4)', () => {
+    // The page labels a received punch from RP-4; studies already on 0.4
+    // stay on 0.4 (OD-2026-10-02-008 4A).
+    expect(ANNOTATABLE_ONTOLOGY_VERSIONS).toContain(BOXING_ONTOLOGY_VERSION_0_5);
+    expect(PROJECT_CREATION_ONTOLOGY_VERSION).toBe(BOXING_ONTOLOGY_VERSION_0_5);
+  });
+
+  test('0.5 adds the received punch after 0.1\'s two classes, which stay as they are (plan #2350, RP-1b)', () => {
+    expect(RECEIVED_PUNCH_EVENT_CLASS).toBe('received_punch');
+    expect(EVENT_CLASSES_0_5).toEqual(['punch', 'defense', 'received_punch']);
+    expect(EVENT_CLASSES).toEqual(['punch', 'defense']);
+  });
+
+  test('a received punch made contact: the four contact results, and every zone but none', () => {
+    expect(RECEIVED_CONTACT_RESULTS).toEqual(CONTACT_RESULTS_WITH_CONTACT);
+    expect(RECEIVED_CONTACT_RESULTS).not.toContain('no_contact');
+    expect(RECEIVED_CONTACT_RESULTS).not.toContain('uncertain_contact');
+    expect(RECEIVED_CONTACT_ZONES).toEqual(['head', 'torso', 'glove', 'forearm', 'arm', 'non_target', 'unknown']);
+    expect([...RECEIVED_CONTACT_ZONES, 'none'].sort()).toEqual([...CONTACT_ZONES].sort());
+  });
+
+  test('0.4 stays labelled so its studies finish on 0.4 (OD-2026-10-04-024; OD-2026-10-02-008 4A)', () => {
+    // -024 kept 0.4 closed "until the body-point marking screen exists"; the
+    // page marks its points. New studies are 0.5 from RP-4, never 0.4.
     expect(ANNOTATABLE_ONTOLOGY_VERSIONS).toContain(BOXING_ONTOLOGY_VERSION_0_4);
+    expect(PROJECT_CREATION_ONTOLOGY_VERSION).not.toBe(BOXING_ONTOLOGY_VERSION_0_4);
   });
 
   test('0.1 studies stay labellable so they finish on their own labels (OD-2026-10-02-008 4A)', () => {
@@ -393,7 +424,11 @@ describe('which version answers which question', () => {
   test('0.2 and 0.3 are never opened; their marks stay as made (OD-2026-10-04-024 2A)', () => {
     expect(ANNOTATABLE_ONTOLOGY_VERSIONS).not.toContain(BOXING_ONTOLOGY_VERSION_0_2);
     expect(ANNOTATABLE_ONTOLOGY_VERSIONS).not.toContain(BOXING_ONTOLOGY_VERSION_0_3);
-    expect([...ANNOTATABLE_ONTOLOGY_VERSIONS]).toEqual([BOXING_ONTOLOGY_VERSION_0_1, BOXING_ONTOLOGY_VERSION_0_4]);
+    expect([...ANNOTATABLE_ONTOLOGY_VERSIONS]).toEqual([
+      BOXING_ONTOLOGY_VERSION_0_1,
+      BOXING_ONTOLOGY_VERSION_0_4,
+      BOXING_ONTOLOGY_VERSION_0_5,
+    ]);
   });
 });
 
@@ -447,6 +482,8 @@ describe('boxing-ontology-0.2 body points', () => {
     expect(BODY_POINTS_BY_VERSION[BOXING_ONTOLOGY_VERSION_0_2]).toBe(BODY_POINTS_0_2);
     expect(BODY_POINTS_BY_VERSION[BOXING_ONTOLOGY_VERSION_0_3]).toBe(BODY_POINTS_0_3);
     expect(BODY_POINTS_BY_VERSION[BOXING_ONTOLOGY_VERSION_0_4]).toBe(BODY_POINTS_0_4);
+    // 0.5 changes the event classes, not the body: exactly 0.4's 23.
+    expect(BODY_POINTS_BY_VERSION[BOXING_ONTOLOGY_VERSION_0_5]).toBe(BODY_POINTS_0_4);
     const known = new Set(Object.values(BODY_POINTS_BY_VERSION).flat());
     expect([...BODY_POINTS].sort()).toEqual([...known].sort());
   });

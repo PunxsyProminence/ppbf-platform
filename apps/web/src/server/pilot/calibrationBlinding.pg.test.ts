@@ -328,6 +328,8 @@ beforeAll(async () => {
   await migrateClient.query(await readMigration(PROJECTS_SQL));
   await migrateClient.query(await readMigration(ANNOTATIONS_SQL));
   await migrateClient.query(await readMigration('pilot_slice_postgres_calibration_remark_pass_migration.sql'));
+  // annotations.ts reads received_from_event_id (plan PR #2350, RP-2).
+  await migrateClient.query(await readMigration('pilot_slice_postgres_calibration_received_punch_migration.sql'));
   await seedTenancy(migrateClient);
   await migrateClient.end();
 

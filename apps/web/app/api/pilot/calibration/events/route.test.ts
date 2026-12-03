@@ -8,6 +8,7 @@ import {
   recordAnnotationEvent,
   updateAnnotationEvent,
 } from '@/src/server/pilot/calibration/annotations';
+import { eventHasReceivedLink } from '@/src/server/pilot/calibration/annotations';
 import { eventHoldsBodyMarks } from '@/src/server/pilot/calibration/bodyPoints';
 import {
   VideoNotClippableError,
@@ -39,6 +40,9 @@ import { DELETE, PATCH, POST, PUT } from './route';
 jest.mock('@/src/server/pilot/calibration/annotations', () => ({
   // The real class: the route throws it, and jsonError reads its status.
   EventHoldsBodyMarksError: jest.requireActual('@/src/server/pilot/calibration/annotations').EventHoldsBodyMarksError,
+  ReceivedPunchLinkConflictError: jest.requireActual('@/src/server/pilot/calibration/annotations')
+    .ReceivedPunchLinkConflictError,
+  eventHasReceivedLink: jest.fn(),
   getAnnotationSet: jest.fn(),
   listAnnotationSetsForClip: jest.fn(),
   listAnnotationEvents: jest.fn(),
@@ -76,6 +80,7 @@ const mockRecord = recordAnnotationEvent as jest.Mock;
 const mockDelete = deleteAnnotationEvent as jest.Mock;
 const mockUpdate = updateAnnotationEvent as jest.Mock;
 const mockHoldsMarks = eventHoldsBodyMarks as jest.Mock;
+const mockHoldsLink = eventHasReceivedLink as jest.Mock;
 const mockGetClip = getCalibrationClip as jest.Mock;
 const mockClippable = assertVideoClippable as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
@@ -285,6 +290,7 @@ describe('recording an event', () => {
       sequenceOrder: 2,
       counterAgainstEventId: 'evt-0',
       defendsAgainstEventId: null,
+      receivedFromEventId: null,
     });
   });
 
@@ -321,7 +327,59 @@ describe('recording an event', () => {
       sequenceOrder: null,
       counterAgainstEventId: null,
       defendsAgainstEventId: 'evt-0',
+      receivedFromEventId: null,
     });
+  });
+
+  test('a received punch (0.5) reaches the module with its link, under its own name', async () => {
+    openSetReady();
+    mockRecord.mockResolvedValueOnce(storedEvent({ event_class: 'received_punch' }));
+
+    const response = await POST(post({
+      annotation_set_id: 'set-1',
+      event_class: 'received_punch',
+      actor_track: 'fighter_2',
+      opponent_track: 'fighter_1',
+      start_ms: 12_450,
+      end_ms: 12_800,
+      contact_ms: 12_600,
+      contact_result: 'guard_contact',
+      contact_zone: 'head',
+      visibility: 'clear',
+      certainty: 'clear',
+      received_from_event_id: 'evt-punch',
+    }));
+
+    expect(response.status).toBe(200);
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({
+      eventClass: 'received_punch',
+      actorTrack: 'fighter_2',
+      contactResult: 'guard_contact',
+      contactZone: 'head',
+      contactMs: 12_600,
+      receivedFromEventId: 'evt-punch',
+      punchType: null,
+      physicalHand: null,
+    });
+  });
+
+  test('an unpicked "from which punch" is no link, never an empty id', async () => {
+    openSetReady();
+    mockRecord.mockResolvedValueOnce(storedEvent({ event_class: 'received_punch' }));
+
+    await POST(post({ ...PUNCH_BODY, received_from_event_id: '' }));
+
+    expect(mockRecord.mock.calls[0][0].receivedFromEventId).toBeNull();
+  });
+
+  test("the module's refusal of a link is a 400 naming the field", async () => {
+    openSetReady();
+    mockRecord.mockRejectedValueOnce(new Error("Missing received_from_event_id: it must name the other fighter's punch"));
+
+    const response = await POST(post({ ...PUNCH_BODY, received_from_event_id: 'evt-own' }));
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toMatch(/^Missing received_from_event_id/);
   });
 
   test('an unselected optional control never becomes an ontology value', async () => {
@@ -660,6 +718,85 @@ describe('editing an event', () => {
     });
   });
 
+  describe('on a boxing-ontology-0.5 set, a received punch\'s link', () => {
+    function receivedSetReady(events: Record<string, unknown>[]) {
+      openSetReady();
+      mockGetSet.mockResolvedValue({ ...OPEN_SET, ontology_version: 'boxing-ontology-0.5' });
+      mockListEvents.mockResolvedValueOnce(events);
+      mockHoldsMarks.mockReset();
+      mockHoldsMarks.mockResolvedValue(false);
+      mockHoldsLink.mockReset();
+    }
+
+    test.each([
+      ['a received punch holding a link', [{ event_id: 'evt-1', received_from_event_id: 'evt-0' }]],
+      ['a punch a received punch is linked to', [
+        { event_id: 'evt-1', received_from_event_id: null },
+        { event_id: 'evt-2', received_from_event_id: 'evt-1' },
+      ]],
+    ])('%s is not replaced: 409 before anything is written', async (_label, events) => {
+      receivedSetReady(events);
+
+      const response = await PUT(put({ ...PUNCH_BODY, event_id: 'evt-1' }));
+      const body = await response.json();
+
+      expect(response.status).toBe(409);
+      expect(body.code).toBe('CALIBRATION_EVENT_HAS_RECEIVED_LINK');
+      expect(body.error).toContain('Edit it in place');
+      expect(mockRecord).not.toHaveBeenCalled();
+      expect(mockDelete).not.toHaveBeenCalled();
+      expect(mockAudit).not.toHaveBeenCalled();
+    });
+
+    test('an unlinked event is replaced, and the delete asks about marks and links on its own connection', async () => {
+      receivedSetReady([{ event_id: 'evt-1', received_from_event_id: null }]);
+      mockHoldsLink.mockResolvedValue(false);
+      mockRecord.mockResolvedValueOnce(storedEvent());
+      mockDelete.mockResolvedValueOnce(true);
+
+      const response = await PUT(put({ ...PUNCH_BODY, event_id: 'evt-1' }));
+
+      expect(response.status).toBe(200);
+      const client = { query: jest.fn() };
+      mockHoldsLink.mockResolvedValueOnce(true);
+      await expect(mockDelete.mock.calls[0][3].keepIf(client)).resolves.toBe(true);
+      expect(mockHoldsMarks).toHaveBeenLastCalledWith('org-1', 'set-1', 'evt-1', client);
+      expect(mockHoldsLink).toHaveBeenLastCalledWith('org-1', 'set-1', 'evt-1', client);
+    });
+
+    test('a link that lands mid-replace is the same 409: the old event is kept and the replacement withdrawn', async () => {
+      receivedSetReady([{ event_id: 'evt-1', received_from_event_id: null }]);
+      mockHoldsLink.mockResolvedValue(true);
+      mockRecord.mockResolvedValueOnce(storedEvent({ event_id: 'evt-new' }));
+      mockDelete.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+      const response = await PUT(put({ ...PUNCH_BODY, event_id: 'evt-1' }));
+      const body = await response.json();
+
+      expect(response.status).toBe(409);
+      expect(body.code).toBe('CALIBRATION_EVENT_HAS_RECEIVED_LINK');
+      expect(mockDelete.mock.calls[1]).toEqual(['org-1', 'set-1', 'evt-new']);
+      expect(mockAudit).not.toHaveBeenCalled();
+    });
+  });
+
+  test('a 0.4 set can hold no received punch, so its replace never asks about links', async () => {
+    openSetReady();
+    mockGetSet.mockResolvedValue({ ...OPEN_SET, ontology_version: 'boxing-ontology-0.4' });
+    mockListEvents.mockResolvedValueOnce([{ event_id: 'evt-1' }]);
+    mockHoldsMarks.mockReset();
+    mockHoldsMarks.mockResolvedValue(false);
+    mockHoldsLink.mockReset();
+    mockRecord.mockResolvedValueOnce(storedEvent());
+    mockDelete.mockResolvedValueOnce(true);
+
+    const response = await PUT(put({ ...PUNCH_BODY, event_id: 'evt-1' }));
+
+    expect(response.status).toBe(200);
+    await mockDelete.mock.calls[0][3].keepIf({ query: jest.fn() });
+    expect(mockHoldsLink).not.toHaveBeenCalled();
+  });
+
   test.each([
     'Missing stance: boxing-ontology-0.2 records the lead side at each marked moment, not a stance on the event',
     'Missing peak_ms: boxing-ontology-0.2 has no peak time',
@@ -781,6 +918,39 @@ describe('editing an event in place', () => {
       eventId: 'evt-1',
       certainty: 'clear',
     });
+  });
+
+  test('a received punch is linked, or unlinked with a blank, in place', async () => {
+    openSetReady();
+    mockUpdate
+      .mockResolvedValueOnce(storedEvent({ event_id: 'evt-1', event_class: 'received_punch' }))
+      .mockResolvedValueOnce(storedEvent({ event_id: 'evt-1', event_class: 'received_punch' }));
+
+    await PATCH(patch({ annotation_set_id: 'set-1', event_id: 'evt-1', received_from_event_id: 'evt-punch' }));
+    await PATCH(patch({ annotation_set_id: 'set-1', event_id: 'evt-1', received_from_event_id: '' }));
+
+    expect(mockUpdate.mock.calls[0][0]).toEqual({
+      organizationId: 'org-1', annotationSetId: 'set-1', eventId: 'evt-1', receivedFromEventId: 'evt-punch',
+    });
+    expect(mockUpdate.mock.calls[1][0]).toEqual({
+      organizationId: 'org-1', annotationSetId: 'set-1', eventId: 'evt-1', receivedFromEventId: null,
+    });
+  });
+
+  test('a linked punch the module holds is a 409 with its code', async () => {
+    openSetReady();
+    mockUpdate.mockRejectedValueOnce(new PilotError(
+      409,
+      'Conflict: a received punch is linked to this punch',
+      'CALIBRATION_PUNCH_HAS_RECEIVED_EVENT',
+    ));
+
+    const response = await PATCH(patch({ annotation_set_id: 'set-1', event_id: 'evt-1', contact_result: 'no_contact' }));
+
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe('CALIBRATION_PUNCH_HAS_RECEIVED_EVENT');
+    expect(mockRecord).not.toHaveBeenCalled();
+    expect(mockDelete).not.toHaveBeenCalled();
   });
 
   test('the audit row names the fields, not their values, with the SHADOW mirror off', async () => {

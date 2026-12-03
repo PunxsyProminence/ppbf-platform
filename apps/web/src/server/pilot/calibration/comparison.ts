@@ -383,6 +383,10 @@ function asComparable(value: unknown): string | null {
  * targets are resolved through the pairing that has already been established.
  * They agree when both point at nothing, or when both point at events that
  * were matched to each other.
+ *
+ * The same holds for a received punch's received_from_event_id: two readings
+ * of a hit agree on where it came from when both name punches that matched
+ * each other, or both name none.
  */
 function relationshipAgrees(
   targetA: string | null,
@@ -449,6 +453,19 @@ function diffMatchedPair(
       field: 'defends_against_event_id',
       valueA: a.defends_against_event_id,
       valueB: b.defends_against_event_id,
+    });
+  }
+  // A received punch's link to the punch that landed it (0.5). The third of
+  // an event's links to another event, compared the same way, through the
+  // matched partner, and counted under COUNTER: a category of its own would
+  // change the owner's list, which is an owner decision (see
+  // DISAGREEMENT_CATEGORIES). The field name says which link differed.
+  if (!relationshipAgrees(a.received_from_event_id, b.received_from_event_id, matchedPartner)) {
+    disagreements.push({
+      category: 'COUNTER',
+      field: 'received_from_event_id',
+      valueA: a.received_from_event_id,
+      valueB: b.received_from_event_id,
     });
   }
 
