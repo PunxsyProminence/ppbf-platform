@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import StepNotes from '@/components/IssuedWorkoutStepNotes';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import CoachInstructionPanel from '@/components/drills/CoachInstructionPanel';
@@ -164,6 +165,11 @@ export default function CoachCardsPage() {
   const [drills, setDrills] = useState<PilotDrill[]>([]);
   const [groups, setGroups] = useState<IssuanceGroup[]>([]);
   const [report, setReport] = useState<IssuanceReport | null>(null);
+  // P14 notes on a sparring-level card (lane BB2-FU, FU-7; plan PR #2379 Q2 A):
+  // information after the save, never a hold. Set only by a card that answered
+  // with app_notes (none below sparring), cleared by the next issue. `names`
+  // names each member the notes are about, from the roster or the group report.
+  const [savedNotes, setSavedNotes] = useState<{ answer: NotesAnswer; names: Record<string, string> } | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -350,6 +356,8 @@ export default function CoachCardsPage() {
 
   const handleIssue = async () => {
     setErrorMessage('');
+    // The last save's notes never stand beside a new attempt, even one refused below.
+    setSavedNotes(null);
     if (mode === 'athlete' && !form.athlete_id) {
       setErrorMessage('Pick an athlete.');
       return;
@@ -388,10 +396,27 @@ export default function CoachCardsPage() {
         const err = await res.json().catch(() => ({}));
         throw new Error((err as { error?: string }).error || `Issue failed (${res.status})`);
       }
-      const payload = await res.json();
+      const payload = await res.json().catch((error: unknown) => {
+        // A 201 whose body cannot be read: its notes could not be checked, never
+        // "none". The failure shown below is this screen's existing handling of
+        // an unreadable answer, unchanged here.
+        setSavedNotes({ answer: 'not_checked', names: {} });
+        throw error;
+      });
       // A group issue answers with the issued/skipped report; it is shown
       // verbatim so the coach knows exactly who got the card and who did not.
       setReport(mode === 'program' ? (payload as IssuanceReport) : null);
+      // app_notes is absent below sparring (nothing to show) and null when the
+      // notes could not be checked, which is said, never read as none.
+      if (payload && typeof payload === 'object' && 'app_notes' in payload) {
+        const names: Record<string, string> = {};
+        for (const entry of mode === 'program' ? (payload as IssuanceReport).issued ?? [] : []) names[entry.athlete_id] = entry.athlete_name;
+        const picked = roster.find((athlete) => athlete.athlete_id === form.athlete_id);
+        if (mode === 'athlete' && picked) names[picked.athlete_id] = picked.full_name || picked.athlete_id;
+        setSavedNotes({ answer: readNotesAnswer((payload as { app_notes: unknown }).app_notes), names });
+      } else if (!payload || typeof payload !== 'object') {
+        setSavedNotes({ answer: 'not_checked', names: {} });
+      }
       if (instruction.openKey?.startsWith('picked:')) instruction.close({ returnFocus: false });
       setForm({ ...EMPTY_FORM });
       await reloadCardsAfterWrite();
@@ -662,6 +687,11 @@ export default function CoachCardsPage() {
               {busy ? 'Issuing…' : mode === 'program' ? 'Issue to program' : 'Issue card'}
             </button>
           </div>
+          {savedNotes && (
+            <div className="mt-[var(--s4)]" data-testid="cards-app-notes">
+              <AppNotesList answer={savedNotes.answer} whoOf={(id) => savedNotes.names[id] ?? 'a member of this group'} />
+            </div>
+          )}
           </>)}
         </section>
 

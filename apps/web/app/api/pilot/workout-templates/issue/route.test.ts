@@ -6,7 +6,7 @@ import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { ConflictError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { readStaffHoldWarning } from '@/src/server/pilot/trainingHolds';
-import { issueWorkoutTemplate } from '@/src/server/pilot/workoutTemplates';
+import { getWorkoutTemplateWithItems, issueWorkoutTemplate } from '@/src/server/pilot/workoutTemplates';
 
 // The route's contract: who may issue, to whom, and what each outcome of the
 // writer becomes on the wire. The writer is faked -- its decisions are proven
@@ -42,6 +42,12 @@ jest.mock('@/src/server/pilot/access', () => {
 
 jest.mock('@/src/server/pilot/workoutTemplates', () => ({
   issueWorkoutTemplate: jest.fn(),
+  // The issued steps' items, below sparring: the P14 notes (lane BB2-FU, FU-6) add nothing to
+  // these answers. appNotesAssignments.pg.test.ts proves the sparring-level answer.
+  getWorkoutTemplateWithItems: jest.fn(async () => ({
+    template: {},
+    items: [{ item_id: 'wti_1', contact_level: 'none' }, { item_id: 'wti_2', contact_level: 'light_technical' }],
+  })),
 }));
 
 jest.mock('@/src/server/pilot/trainingHolds', () => ({
@@ -416,6 +422,8 @@ describe('a request key', () => {
       issue_id: ISSUED.issue_id,
       template: ISSUED.template,
       step_count: 2,
+      // The first answer carried the P14 notes and may never have arrived (FU-6).
+      app_notes: null,
     });
   });
 
@@ -466,5 +474,54 @@ describe('the USA Boxing medical restriction note', () => {
     expect(res.status).toBe(201);
     expect((await res.json()).medical_restriction_note).toEqual(NOTE);
     expect(mockNote).toHaveBeenCalledWith({ organizationId: 'org-1', athleteId: 'athlete-1' });
+  });
+});
+
+// Backbone P14 notes (lane BB2-FU, FU-6; plan PR #2379 Q2 A). Whether the issued
+// workout is at sparring level is read from the version just issued; what cannot
+// be read is unknown, never "below sparring". The sparring-level answer itself is
+// proved against real rows in appNotesAssignments.pg.test.ts.
+describe('the P14 notes on the answer', () => {
+  const mockItems = getWorkoutTemplateWithItems as jest.Mock;
+
+  test("an issued step whose item cannot be read: app_notes null (not checked), and the issue still stands", async () => {
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      mockItems.mockResolvedValueOnce({ template: {}, items: [{ item_id: 'wti_1', contact_level: 'none' }] });
+      const res = await POST(post(BODY));
+      expect(res.status).toBe(201);
+      const answer = await res.json();
+      expect(answer.app_notes).toBeNull();
+      expect(answer.issue_id).toBe(ISSUED.issue_id);
+      expect(logged).toHaveBeenCalledWith({ event: 'app-notes-contact-level-read-failed', name: 'Error', code: null });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  test('the template read fails: app_notes null, and the issue still stands', async () => {
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      mockItems.mockRejectedValueOnce(Object.assign(new Error('read failed'), { code: '57014' }));
+      const res = await POST(post(BODY));
+      expect(res.status).toBe(201);
+      expect((await res.json()).app_notes).toBeNull();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  test('below sparring the answer has no app_notes key, read from the version just issued', async () => {
+    const res = await POST(post(BODY));
+    expect(await res.json()).not.toHaveProperty('app_notes');
+    expect(mockItems).toHaveBeenCalledWith('org-1', 'wtp_1');
+  });
+
+  test('a repeat says the notes could not be checked (its first answer may never have arrived), and reads no levels', async () => {
+    mockIssue.mockResolvedValue({ outcome: 'already_issued', issue_id: ISSUED.issue_id, template: ISSUED.template, step_count: 2 });
+    const res = await POST(post({ ...BODY, request_key: 'key-1' }));
+    expect(res.status).toBe(200);
+    expect((await res.json()).app_notes).toBeNull();
+    expect(mockItems).not.toHaveBeenCalled();
   });
 });

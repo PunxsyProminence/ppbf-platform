@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { type PhysicalReadingRow, listPhysicalsIfApplied, physicalReading } from './athletePhysicals';
-import { ageOnGymDay } from './competenceCohorts';
+import { ageOnGymDay, gymToday } from './competenceCohorts';
 import { queryOne, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import { ConflictError } from './errors';
@@ -21,7 +21,10 @@ import { type UsabMembershipRow, readMembershipIfApplied } from './usabMembershi
  *
  * WHERE. The coach Sparring Exposure save (plan Q3 A: a sparring segment) for
  * the entry's member -- the partner enters only the pairing note -- and P20's
- * sparring-incident save. Staff only: shown to the person saving.
+ * sparring-incident save. Staff only: shown to the person saving. Also the
+ * staff saves that hand a member sparring-level work: a Coach Card (one member
+ * or a group), a progression assignment and a workout issue (lane BB2-FU,
+ * FU-6; plan PR #2379, OVERWATCH Q2 A). These name no partner.
  *
  * FULL OR BADGE (PK-01). A note shows in full when no full showing of that key
  * for that member was recorded in the rolling 7 days before; otherwise as a
@@ -364,10 +367,13 @@ async function readDob(organizationId: string, athleteId: string): Promise<strin
   return row.dob;
 }
 
+/** The staff saves that hand a member sparring-level work (app-note-events migration: the source kinds). */
+export type AssignmentSourceKind = 'drill_assignment' | 'workout_issue';
+
 interface ShowingContext {
   organizationId: string;
   shownToAccountId: string;
-  sourceKind: 'sparring_exposure' | 'sparring_incident';
+  sourceKind: 'sparring_exposure' | 'sparring_incident' | AssignmentSourceKind;
   sourceId: string;
 }
 
@@ -425,6 +431,49 @@ export async function recordShowings<T extends { key: AppNoteKey; athlete_id: st
 }
 
 /**
+ * One member's five sparring notes, evaluated on `day` and recorded under the
+ * save they rode on. The partner, when one is named, enters the pairing note
+ * only. Never throws: a failure lists every note unchecked.
+ */
+async function memberSparringNotes(input: {
+  organizationId: string;
+  shownToAccountId: string;
+  athleteId: string;
+  partnerId: string | null;
+  day: string;
+  source: { kind: ShowingContext['sourceKind']; id: string };
+}): Promise<SparringNotesResult> {
+  const { organizationId, athleteId, partnerId } = input;
+  try {
+    const [dob, membership, physicals, partnerMembership] = await Promise.all([
+      readOr('app-notes-dob-read-failed', () => readDob(organizationId, athleteId)),
+      readOr('app-notes-membership-read-failed', () => readMembershipIfApplied(organizationId, athleteId)),
+      readOr('app-notes-physicals-read-failed', () => listPhysicalsIfApplied(organizationId, athleteId)),
+      partnerId ? readOr('app-notes-partner-read-failed', () => readMembershipIfApplied(organizationId, partnerId)) : UNREADABLE,
+    ]);
+    const evaluated = sparringNotes({
+      day: input.day,
+      athleteId,
+      dob,
+      membership,
+      physicals,
+      partner: partnerId ? { athleteId: partnerId, membership: partnerMembership } : null,
+    });
+    const notes = await recordShowings(
+      { organizationId, shownToAccountId: input.shownToAccountId, sourceKind: input.source.kind, sourceId: input.source.id },
+      evaluated.notes,
+    );
+    return { notes, unchecked: evaluated.unchecked };
+  } catch (error) {
+    logFailure('app-notes-evaluation-failed', error);
+    return {
+      notes: [],
+      unchecked: SPARRING_NOTE_KEYS.map((key) => ({ key, athlete_id: athleteId, reason: 'could_not_read' as const, detail: 'The notes could not be checked.' })),
+    };
+  }
+}
+
+/**
  * The notes on a coach Sparring Exposure save, after it committed: evaluated
  * for the entry's member (the partner for the pairing only) and recorded.
  * Never throws.
@@ -436,34 +485,90 @@ export async function sparringExposureNotes(input: {
   /** The entry's day (sparringExposureDay: session_date, else the linked activity's), else the gym's today. */
   day: string;
 }): Promise<SparringNotesResult> {
-  const { organizationId, exposure } = input;
-  try {
-    const partnerId = exposure.partner_athlete_id;
-    const [dob, membership, physicals, partnerMembership] = await Promise.all([
-      readOr('app-notes-dob-read-failed', () => readDob(organizationId, exposure.athlete_id)),
-      readOr('app-notes-membership-read-failed', () => readMembershipIfApplied(organizationId, exposure.athlete_id)),
-      readOr('app-notes-physicals-read-failed', () => listPhysicalsIfApplied(organizationId, exposure.athlete_id)),
-      partnerId ? readOr('app-notes-partner-read-failed', () => readMembershipIfApplied(organizationId, partnerId)) : UNREADABLE,
-    ]);
-    const evaluated = sparringNotes({
+  const { exposure } = input;
+  return memberSparringNotes({
+    organizationId: input.organizationId,
+    shownToAccountId: input.shownToAccountId,
+    athleteId: exposure.athlete_id,
+    partnerId: exposure.partner_athlete_id,
+    day: input.day,
+    source: { kind: 'sparring_exposure', id: exposure.exposure_id },
+  });
+}
+
+/**
+ * The notes on a staff save that handed members sparring-level work (lane
+ * BB2-FU, FU-6; plan PR #2379, OVERWATCH Q2 A), after it committed: each
+ * member's five notes, recorded under that member's own assignment or workout
+ * issue. The caller decides the save is at sparring level, the same reading
+ * P22 gates on (D-Q01: notes are for sparring). No partner is named on an
+ * assignment, so the pairing note is listed as not recorded for each member.
+ * Members are evaluated one after another, so a group card holds one member's
+ * reads at a time (three, in parallel), however many members it reached.
+ * Never throws.
+ */
+export async function assignmentNotes(input: {
+  organizationId: string;
+  shownToAccountId: string;
+  kind: AssignmentSourceKind;
+  /** The gym day the notes are judged on: the save's own day (an assignment has none, so today). */
+  day: string;
+  members: ReadonlyArray<{ athleteId: string; sourceId: string }>;
+}): Promise<SparringNotesResult> {
+  const result: SparringNotesResult = { notes: [], unchecked: [] };
+  for (const member of input.members) {
+    const one = await memberSparringNotes({
+      organizationId: input.organizationId,
+      shownToAccountId: input.shownToAccountId,
+      athleteId: member.athleteId,
+      partnerId: null,
       day: input.day,
-      athleteId: exposure.athlete_id,
-      dob,
-      membership,
-      physicals,
-      partner: partnerId ? { athleteId: partnerId, membership: partnerMembership } : null,
+      source: { kind: input.kind, id: member.sourceId },
     });
-    const notes = await recordShowings(
-      { organizationId, shownToAccountId: input.shownToAccountId, sourceKind: 'sparring_exposure', sourceId: exposure.exposure_id },
-      evaluated.notes,
-    );
-    return { notes, unchecked: evaluated.unchecked };
+    result.notes.push(...one.notes);
+    result.unchecked.push(...one.unchecked);
+  }
+  return result;
+}
+
+/**
+ * A route's `app_notes` for a save that handed members work (FU-6), after the
+ * save committed. `isSparringLevel` reads whether the work is at sparring level
+ * the way P22 gates that save. Notes are judged on the gym's today, the day P22
+ * checks an assignment on.
+ *   - undefined: below sparring, or nobody was issued anything. No notes
+ *     (D-Q01), and the route's answer stays exactly as it was.
+ *   - null: whether it is at sparring level could not be read. The screen says
+ *     the notes could not be checked; never "no notes".
+ * Never throws.
+ */
+export async function notesForAssignedWork(input: {
+  organizationId: string;
+  shownToAccountId: string;
+  kind: AssignmentSourceKind;
+  members: ReadonlyArray<{ athleteId: string; sourceId: string }>;
+  isSparringLevel: () => Promise<boolean>;
+}): Promise<SparringNotesResult | null | undefined> {
+  if (!input.members.length) return undefined;
+  let sparring: boolean;
+  try {
+    sparring = await input.isSparringLevel();
   } catch (error) {
-    logFailure('app-notes-evaluation-failed', error);
-    return {
-      notes: [],
-      unchecked: SPARRING_NOTE_KEYS.map((key) => ({ key, athlete_id: exposure.athlete_id, reason: 'could_not_read' as const, detail: 'The notes could not be checked.' })),
-    };
+    logFailure('app-notes-contact-level-read-failed', error);
+    return null;
+  }
+  if (!sparring) return undefined;
+  try {
+    return await assignmentNotes({
+      organizationId: input.organizationId,
+      shownToAccountId: input.shownToAccountId,
+      kind: input.kind,
+      day: gymToday(),
+      members: input.members,
+    });
+  } catch (error) {
+    logFailure('app-notes-assigned-work-failed', error);
+    return null;
   }
 }
 
