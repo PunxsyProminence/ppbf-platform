@@ -391,6 +391,40 @@ it('puts no ghost button on the paper', async () => {
   expect(ghostsIn(header)).toEqual(ghostsIn(source));
 });
 
+/* ---- Backbone P14 member agreements (lane BB-2, BB2-13; plan Q4 A: `release` is its own type) ---- */
+
+it.each([
+  ['release', 'Release of liability'],
+  ['risk_acknowledgment', 'Risk acknowledgment'],
+  ['research_consent', 'Research consent'],
+  ['general', 'General participation'],
+])('files %s under its own value, with the version signed', async (value, label) => {
+  const fetchMock = mockApi();
+  await renderAndPickAthlete(fetchMock);
+  const what = screen.getByLabelText('What was signed') as HTMLSelectElement;
+  expect(Array.from(what.options).find((option) => option.value === value)?.textContent).toBe(label);
+  fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'A Guardian' } });
+  fireEvent.change(screen.getByLabelText('Date signed'), { target: { value: '2026-08-15' } });
+  fireEvent.change(what, { target: { value } });
+  fireEvent.change(screen.getByLabelText('Consent version'), { target: { value: `${value}-2026-11` } });
+  fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
+  await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/domain-upsert'))).toBe(true));
+  const call = fetchMock.mock.calls.find(([u]) => String(u).includes('/domain-upsert'));
+  const sent = JSON.parse(String((call?.[1] as RequestInit).body));
+  expect(sent.payload.waiver_type).toBe(value);
+  expect(sent.payload.signed_by_role).toBe('guardian');
+  expect(sent.payload.consent_version).toBe(`${value}-2026-11`);
+});
+
+it('adds no signer role and leaves the tracked types as they were', async () => {
+  await renderAndPickAthlete(mockApi());
+  const capacity = screen.getByLabelText('In what capacity') as HTMLSelectElement;
+  expect(Array.from(capacity.options).map((option) => option.value)).toEqual(['guardian', 'athlete', 'organization_admin']);
+  const tracked = readFileSync(join(__dirname, '../../../src/server/pilot/waiverCompliance.ts'), 'utf8')
+    .match(/TRACKED_WAIVER_TYPES = \[([^\]]*)\]/)?.[1];
+  expect(tracked).toBe("'general', 'medical_release', 'photo_media', 'travel'");
+});
+
 /* ---- Photo and media leaves the register (Jason 2026-10-07, OD-2026-10-07-009) ---- */
 
 it('no longer offers "Photo and media" as something to record, and says where it is recorded', async () => {
@@ -398,7 +432,7 @@ it('no longer offers "Photo and media" as something to record, and says where it
 
   const what = screen.getByLabelText('What was signed') as HTMLSelectElement;
   const offered = Array.from(what.options).map((option) => option.value);
-  expect(offered).toEqual(['general', 'medical_release', 'travel']);
+  expect(offered).toEqual(['general', 'medical_release', 'travel', 'release', 'risk_acknowledgment', 'research_consent']);
   expect(offered).not.toContain('photo_media');
 
   // Named by its page's title (lane AS-10, AS10-6a, OFF-15).
