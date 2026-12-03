@@ -369,6 +369,14 @@ export default function AthleteSafetyPage() {
   // The athlete on screen now. A reply that arrives for an athlete no longer
   // selected is dropped, so one child's injuries never show under another's name.
   const current = useRef('');
+  /* ONE ENTRY, ONE INJURY (P3, OD-2026-11-19-009 "Failed saves"). The key of the
+     Record injury entry on screen: made on its first press, sent on every press of
+     it, so a press after a save whose answer was lost is answered with the injury
+     the first one recorded instead of recording it twice (athleteInjuries.ts).
+     Page memory only, never stored on the device. Dropped once the record is
+     confirmed saved, when the server says the key was used for a different
+     entry, and whenever a new entry starts: another athlete, an Edit, or Cancel. */
+  const recordKey = useRef<{ athleteId: string; key: string | null } | null>(null);
   const fail = (text: string) => setMessage({ text, error: true });
 
   // `keep`: a re-read of the athlete already on screen leaves the list mounted,
@@ -427,6 +435,7 @@ export default function AthleteSafetyPage() {
 
   const choose = useCallback((id: string) => {
     current.current = id;
+    recordKey.current = null;
     setAthleteId(id);
     setForm(EMPTY_FORM);
     setEditing(null);
@@ -479,9 +488,17 @@ export default function AthleteSafetyPage() {
         headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
       if (!res.ok) {
-        fail(await errorOf(res, 'That was not saved.'));
+        const refused = (await res.json().catch(() => null)) as { error?: unknown; code?: unknown } | null;
+        fail(typeof refused?.error === 'string' && refused.error ? refused.error : 'That was not saved.');
+        // The key already recorded a different entry: that injury is on the list
+        // read now, and the next press is a new entry with a new key.
+        if (refused?.code === 'ATHLETE_INJURY_REQUEST_KEY_REUSED') {
+          recordKey.current = null;
+          await load(current.current, true);
+        }
         return;
       }
+      if (body.action === 'record') recordKey.current = null;
       setMessage({ text: done, error: false });
       setForm(EMPTY_FORM);
       setEditing(null);
@@ -522,6 +539,7 @@ export default function AthleteSafetyPage() {
         }
       }
       if (outcome === 'saved') {
+        if (body.action === 'record') recordKey.current = null;
         setMessage({ text: recheckLine('the injury record', 'saved'), error: false });
         setForm(EMPTY_FORM);
         setEditing(null);
@@ -536,10 +554,17 @@ export default function AthleteSafetyPage() {
   const save = () => {
     // The full record every time: an update replaces the record with what is sent.
     const fields = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v === '' ? null : v]));
+    if (!editing && recordKey.current?.athleteId !== athleteId) {
+      recordKey.current = {
+        athleteId,
+        key: typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : null,
+      };
+    }
+    const key = editing ? null : recordKey.current?.key ?? null;
     void post(
       editing
         ? { action: 'update', injury_id: editing, ...fields }
-        : { action: 'record', athlete_id: athleteId, ...fields },
+        : { action: 'record', athlete_id: athleteId, ...fields, ...(key ? { request_key: key } : {}) },
       editing ? 'Injury updated.' : 'Injury recorded.',
     );
   };
@@ -667,7 +692,7 @@ export default function AthleteSafetyPage() {
                         onChanged={(tried) => void load(current.current, true, { injuryId: i.injury_id, ...tried })} />
                       <div className="mt-[var(--s2)] flex gap-[var(--s2)]">
                         <button type="button" className="btn btn--ghost" disabled={locked}
-                          onClick={() => { setEditing(i.injury_id); setForm(formFrom(i)); setMessage(null); }}>
+                          onClick={() => { recordKey.current = null; setEditing(i.injury_id); setForm(formFrom(i)); setMessage(null); }}>
                           Edit
                         </button>
                         <button type="button" className="btn btn--ghost" disabled={locked}
@@ -744,7 +769,7 @@ export default function AthleteSafetyPage() {
             <div className="mt-[var(--s4)] flex gap-[var(--s2)]">
               <button type="submit" className="btn" disabled={locked}>{editing ? 'Save changes' : 'Record injury'}</button>
               {editing && (
-                <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => { setEditing(null); setForm(EMPTY_FORM); }}>
+                <button type="button" className="btn btn--ghost" disabled={locked} onClick={() => { recordKey.current = null; setEditing(null); setForm(EMPTY_FORM); }}>
                   Cancel
                 </button>
               )}
