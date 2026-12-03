@@ -561,7 +561,7 @@ export default function CoachCalibrationPage() {
      say so twice: replacing or removing the event takes every moment, point
      and stance type on it with it (the body-point tables cascade from the
      event), and that is up to 69 taps. */
-  const [confirmingEventAction, setConfirmingEventAction] = useState<{ eventId: string; action: 'edit' | 'delete' | 'save' } | null>(null);
+  const [confirmingEventAction, setConfirmingEventAction] = useState<{ eventId: string; action: 'delete' } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   /* Which body-points read is the current one. A slow reply from an earlier
@@ -588,6 +588,9 @@ export default function CoachCalibrationPage() {
      PLACE (PATCH), never replaced: a replace cannot keep a received punch's
      link (the events route refuses PUT at either end of one), and an
      in-place edit keeps the body marks as well. 0.1 and 0.4 are unchanged. */
+  // A body-point event is corrected in place (PATCH): its marks stay, and the
+  // server refuses, by name, a change that needs them gone.
+  const editsInPlace = isBodyPointSet;
   const isReceivedSet = annotationSet?.ontology_version === BOXING_ONTOLOGY_VERSION_0_5;
   /* Skeleton lines are defined for 0.4's 23 points, which 0.5 shares
      (ontology.ts); other versions draw dots alone. */
@@ -937,28 +940,10 @@ export default function CoachCalibrationPage() {
     }
   }, [clip, loadBodyData]);
 
-  const saveDraft = useCallback(async (replaceMarksAnyway = false) => {
+  const saveDraft = useCallback(async () => {
     if (!draft || !annotationSet || !clip) return;
     setRefusal('');
     setNotice('');
-
-    /* THE CHECK AT SAVE, not only at Edit. Marks can land on the event while
-       the form is open (its moments are still there to mark), and a replace
-       takes every moment, point and stance type with it. So the count is read
-       again here, and a replacement that would remove marks is asked for
-       once more; unread marks are not zero marks. */
-    // A 0.5 edit is in place: it keeps the marks, so there is nothing to ask.
-    if (isBodyPointSet && !isReceivedSet && draft.replacingEventId && !replaceMarksAnyway) {
-      const marks = marksOnEvent(draft.replacingEventId);
-      if (marks === null) {
-        setRefusal('The body-point marks could not be read, so this event was not replaced: a replacement removes any marks on it. Reload the clip and try again.');
-        return;
-      }
-      if (marks.moments > 0 || marks.stance) {
-        setConfirmingEventAction({ eventId: draft.replacingEventId, action: 'save' });
-        return;
-      }
-    }
 
     /* Refused here as well as server-side so the annotator is told at the
        moment they press Save, with the marks still on screen. The server and
@@ -1034,7 +1019,7 @@ export default function CoachCalibrationPage() {
     setBusy(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/calibration/events`, {
-        method: !draft.replacingEventId ? 'POST' : isReceivedSet ? 'PATCH' : 'PUT',
+        method: !draft.replacingEventId ? 'POST' : editsInPlace ? 'PATCH' : 'PUT',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -1044,12 +1029,12 @@ export default function CoachCalibrationPage() {
         return;
       }
       setDraft(null);
-      setNotice(!draft.replacingEventId ? 'Event recorded.' : isReceivedSet ? 'Event corrected.' : 'Event replaced.');
+      setNotice(!draft.replacingEventId ? 'Event recorded.' : editsInPlace ? 'Event corrected.' : 'Event replaced.');
       await reloadEvents(clip.calibration_clip_id);
     } finally {
       setBusy(false);
     }
-  }, [annotationSet, clip, draft, isBodyPointSet, isReceivedSet, marksOnEvent, reloadEvents]);
+  }, [annotationSet, clip, draft, isBodyPointSet, editsInPlace, reloadEvents]);
 
   const removeEvent = useCallback(async (eventId: string) => {
     if (!annotationSet || !clip) return;
@@ -1840,7 +1825,7 @@ export default function CoachCalibrationPage() {
                         // not zero marks: Edit and Delete wait for the read.
                         const marksUnread = isBodyPointSet && marks === null;
                         const holdsMarks = marks !== null && (marks.moments > 0 || marks.stance);
-                        const confirming = confirmingEventAction?.eventId === event.event_id && confirmingEventAction.action !== 'save'
+                        const confirming = confirmingEventAction?.eventId === event.event_id
                           ? confirmingEventAction
                           : null;
                         return (
@@ -1851,8 +1836,7 @@ export default function CoachCalibrationPage() {
                                 className="btn btn--ghost"
                                 disabled={busy || marksUnread}
                                 onClick={() => {
-                                  if (holdsMarks && !isReceivedSet) setConfirmingEventAction({ eventId: event.event_id, action: 'edit' });
-                                  else setDraft(draftFromEvent(event));
+                                  setDraft(draftFromEvent(event));
                                 }}
                               >
                                 Edit
@@ -1870,12 +1854,10 @@ export default function CoachCalibrationPage() {
                               </button>
                             </div>
                             {confirming ? (
-                              /* THE WARNING BEFORE AN EDIT WIPES THE MARKS. An
-                                 edit is a replacement (new event, old one
-                                 removed) and the body-point tables cascade
-                                 from the event, so every moment, point and
-                                 stance type on it goes too. Said plainly,
-                                 with the count, before the coach loses them. */
+                              /* THE WARNING BEFORE A DELETE WIPES THE MARKS.
+                                 The body-point tables cascade from the event,
+                                 so every moment, point and stance type on it
+                                 goes too. An edit is in place and keeps them. */
                               <div className="alert alert--warning mt-[var(--s2)]" role="alertdialog" data-testid="event-marks-warning">
                                 <div className="alert-body">
                                   <p className="alert-title">
@@ -1884,9 +1866,7 @@ export default function CoachCalibrationPage() {
                                   <p className="t-body">
                                     {marks?.points ?? 0} point{marks?.points === 1 ? '' : 's'} on {marks?.moments ?? 0} moment{marks?.moments === 1 ? '' : 's'}
                                     {marks?.stance ? ', and its stance type' : ''}.{' '}
-                                    {confirming.action === 'edit'
-                                      ? 'Saving an edit replaces the event and removes all of them; you would mark them again on the replacement. Cancel in the editor keeps them.'
-                                      : 'Deleting the event removes all of them.'}
+                                    Deleting the event removes all of them.
                                   </p>
                                   <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
                                     <button
@@ -1895,11 +1875,10 @@ export default function CoachCalibrationPage() {
                                       disabled={busy}
                                       onClick={() => {
                                         setConfirmingEventAction(null);
-                                        if (confirming.action === 'edit') setDraft(draftFromEvent(event));
-                                        else void removeEvent(event.event_id);
+                                        void removeEvent(event.event_id);
                                       }}
                                     >
-                                      {confirming.action === 'edit' ? 'Open the editor anyway' : 'Delete it anyway'}
+                                      Delete it anyway
                                     </button>
                                     <button type="button" className="btn btn--ghost" onClick={() => setConfirmingEventAction(null)}>
                                       Keep the marks
@@ -1976,9 +1955,9 @@ export default function CoachCalibrationPage() {
           {draft && clip && canEdit ? (
             <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
               <h2 className="t-eyebrow">
-                {draft.replacingEventId ? (isReceivedSet ? 'Edit event' : 'Replace event') : `New ${label(draft.eventClass)}`}
+                {draft.replacingEventId ? (editsInPlace ? 'Edit event' : 'Replace event') : `New ${label(draft.eventClass)}`}
               </h2>
-              {draft.replacingEventId && isReceivedSet ? (
+              {draft.replacingEventId && editsInPlace ? (
                 <p className="t-muted mt-[var(--s2)]">
                   Saving corrects this event in place: its body marks, and any received-punch link to or
                   from it, stay. While it holds marked moments its start, end, contact time and fighter
@@ -2442,33 +2421,9 @@ export default function CoachCalibrationPage() {
               </details>
               )}
 
-              {confirmingEventAction?.action === 'save' && confirmingEventAction.eventId === draft.replacingEventId ? (() => {
-                const marks = marksOnEvent(draft.replacingEventId);
-                return (
-                  <div className="alert alert--warning mt-[var(--s3)]" role="alertdialog" data-testid="save-marks-warning">
-                    <div className="alert-body">
-                      <p className="alert-title">This {draft.eventClass === 'defense' ? 'defense' : 'punch'} holds body-point marks</p>
-                      <p className="t-body">
-                        {marks?.points ?? 0} point{marks?.points === 1 ? '' : 's'} on {marks?.moments ?? 0} moment{marks?.moments === 1 ? '' : 's'}
-                        {marks?.stance ? ', and its stance type' : ''}. Saving this replacement removes all of them; you would
-                        mark them again on the replacement.
-                      </p>
-                      <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
-                        <button type="button" className="btn" disabled={busy} onClick={() => { setConfirmingEventAction(null); void saveDraft(true); }}>
-                          Replace it and remove the marks
-                        </button>
-                        <button type="button" className="btn btn--ghost" onClick={() => setConfirmingEventAction(null)}>
-                          Keep the marks
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })() : null}
-
               <div className="mt-[var(--s4)] flex gap-[var(--s2)]">
                 <button type="button" className="btn" disabled={busy} onClick={() => { void saveDraft(); }}>
-                  {draft.replacingEventId ? (isReceivedSet ? 'Save changes' : 'Save replacement') : 'Save event'}
+                  {draft.replacingEventId ? (editsInPlace ? 'Save changes' : 'Save replacement') : 'Save event'}
                 </button>
                 <button type="button" className="btn btn--ghost" onClick={() => setDraft(null)}>
                   Cancel
