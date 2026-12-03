@@ -68,6 +68,7 @@ function makeEvent(overrides: Partial<AnnotationEventRow> = {}): AnnotationEvent
     sequence_order: null,
     counter_against_event_id: null,
     defends_against_event_id: null,
+    received_from_event_id: null,
     created_at: '2026-08-27T00:30:00.000Z',
     ...overrides,
   };

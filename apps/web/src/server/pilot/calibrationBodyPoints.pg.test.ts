@@ -61,6 +61,8 @@ const PREREQUISITE_SQL = [
   'pilot_slice_postgres_calibration_projects_migration.sql',
   'pilot_slice_postgres_calibration_annotations_migration.sql',
   'pilot_slice_postgres_calibration_remark_pass_migration.sql',
+  // annotations.ts reads received_from_event_id (plan PR #2350, RP-2).
+  'pilot_slice_postgres_calibration_received_punch_migration.sql',
 ];
 const BODY_POINTS_SQL = 'pilot_slice_postgres_calibration_body_points_migration.sql';
 

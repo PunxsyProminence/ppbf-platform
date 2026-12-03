@@ -5,15 +5,19 @@ import { PilotError } from '../errors';
 import {
   ANNOTATION_CERTAINTIES,
   BODY_POINT_ONTOLOGY_VERSIONS,
+  BOXING_ONTOLOGY_VERSION_0_5,
   FIGHTER_TRACKS,
   CONTACT_RESULTS,
   CONTACT_RESULTS_WITH_CONTACT,
   CONTACT_ZONES,
   DEFENSE_TYPES,
-  EVENT_CLASSES,
+  EVENT_CLASSES_0_5,
   HAND_ROLES,
   PHYSICAL_HANDS,
   PUNCH_TYPES,
+  RECEIVED_CONTACT_RESULTS,
+  RECEIVED_CONTACT_ZONES,
+  RECEIVED_PUNCH_EVENT_CLASS,
   STANCES,
   TARGET_ZONES,
   VISIBILITIES,
@@ -22,7 +26,7 @@ import {
   type ContactResult,
   type ContactZone,
   type DefenseType,
-  type EventClass,
+  type EventClass05,
   type HandRole,
   type PhysicalHand,
   type PunchType,
@@ -99,6 +103,9 @@ export interface AnnotationEventRow {
   sequence_order: number | null;
   counter_against_event_id: string | null;
   defends_against_event_id: string | null;
+  /** A received punch's link to the puncher's event in the same set, when
+   *  both are labelled; null otherwise and on every other class. */
+  received_from_event_id: string | null;
   created_at: string;
 }
 
@@ -115,7 +122,7 @@ const EVENT_COLUMNS = `
   punch_type, target_zone, contact_result, contact_zone,
   defense_type, visibility, certainty,
   combination_group, sequence_order,
-  counter_against_event_id, defends_against_event_id, created_at
+  counter_against_event_id, defends_against_event_id, received_from_event_id, created_at
 `;
 
 /** Raised when a write is attempted against a set that has been submitted.
@@ -158,7 +165,8 @@ function requireVocabulary<T extends string>(
 ): T {
   if (!isInVocabulary(vocabulary, value)) {
     // The event vocabulary is 0.1's in every version (0.2+ add body points
-    // beside it), so the refusal names the vocabulary, not one version.
+    // beside it; 0.5 adds one class, checked against the set's version
+    // separately), so the refusal names the vocabulary, not one version.
     throw new Error(`Missing ${field}: not a value in the event vocabulary`);
   }
   return value;
@@ -402,7 +410,8 @@ export interface RecordAnnotationEventInput {
   organizationId: string;
   eventId: string;
   annotationSetId: string;
-  eventClass: EventClass;
+  /** 'received_punch' only on a boxing-ontology-0.5 set. */
+  eventClass: EventClass05;
   actorTrack: string;
   opponentTrack?: string | null;
   startMs: number;
@@ -423,6 +432,8 @@ export interface RecordAnnotationEventInput {
   sequenceOrder?: number | null;
   counterAgainstEventId?: string | null;
   defendsAgainstEventId?: string | null;
+  /** A received punch only: the puncher's event in the same set. */
+  receivedFromEventId?: string | null;
 }
 
 interface ResolvedEventShape {
@@ -437,11 +448,12 @@ interface ResolvedEventShape {
   sequenceOrder: number | null;
   counterAgainstEventId: string | null;
   defendsAgainstEventId: string | null;
+  receivedFromEventId: string | null;
 }
 
 /**
  * Resolves the class-conditional half of an event, refusing a row that mixes
- * the two classes.
+ * the classes.
  *
  * Mirrors pilot_calibration_events_class_shape deliberately. The database is
  * the authority; this exists so a caller gets "Missing punch_type" instead of
@@ -454,6 +466,14 @@ interface ResolvedEventShape {
  * build is not authorized to make. physical_hand, hand_role and stance ARE
  * permitted on both: they describe the actor's body, which is observable
  * whichever thing the actor was doing with it.
+ *
+ * A RECEIVED PUNCH (0.5) is the contact on the receiver: the actor is the
+ * fighter hit. It carries a result that made contact, where it landed, and
+ * optionally the puncher's event it came from; no hand, punch, aimed zone,
+ * defence, combination, counter or defends. The database also requires the
+ * linked event to be a contact punch by the other fighter, one received event
+ * per punch (calibration-received-punch); those refusals are translated in
+ * translateReceivedPunchRefusal.
  */
 function resolveEventShape(input: RecordAnnotationEventInput): ResolvedEventShape {
   const physicalHand = optionalVocabulary(PHYSICAL_HANDS, input.physicalHand, 'physical_hand');
@@ -465,6 +485,9 @@ function resolveEventShape(input: RecordAnnotationEventInput): ResolvedEventShap
     }
     if (input.defendsAgainstEventId) {
       throw new Error('Missing defends_against_event_id: a punch defends against nothing');
+    }
+    if (input.receivedFromEventId !== null && input.receivedFromEventId !== undefined) {
+      throw new Error('Missing received_from_event_id: only a received punch names the punch it took');
     }
     const sequenceOrder = input.sequenceOrder ?? null;
     if (sequenceOrder !== null && (!Number.isInteger(sequenceOrder) || sequenceOrder < 1)) {
@@ -483,6 +506,47 @@ function resolveEventShape(input: RecordAnnotationEventInput): ResolvedEventShap
       sequenceOrder,
       counterAgainstEventId: input.counterAgainstEventId ?? null,
       defendsAgainstEventId: null,
+      receivedFromEventId: null,
+    };
+  }
+
+  if (input.eventClass === RECEIVED_PUNCH_EVENT_CLASS) {
+    for (const [field, value] of [
+      ['physical_hand', input.physicalHand],
+      ['hand_role', input.handRole],
+      ['punch_type', input.punchType],
+      ['target_zone', input.targetZone],
+      ['defense_type', input.defenseType],
+      ['combination_group', input.combinationGroup],
+      ['sequence_order', input.sequenceOrder],
+      ['counter_against_event_id', input.counterAgainstEventId],
+      ['defends_against_event_id', input.defendsAgainstEventId],
+    ] as const) {
+      if (value !== null && value !== undefined) {
+        throw new Error(`Missing ${field}: a received punch cannot carry it`);
+      }
+    }
+    if (!isInVocabulary(RECEIVED_CONTACT_RESULTS, input.contactResult)) {
+      throw new Error('Missing contact_result: a received punch made contact (clean, glancing, guard or non-target)');
+    }
+    if (!isInVocabulary(RECEIVED_CONTACT_ZONES, input.contactZone)) {
+      throw new Error('Missing contact_zone: where the received punch landed, any zone but none');
+    }
+    return {
+      physicalHand: null,
+      handRole: null,
+      punchType: null,
+      targetZone: null,
+      contactResult: input.contactResult,
+      contactZone: input.contactZone,
+      defenseType: null,
+      combinationGroup: null,
+      sequenceOrder: null,
+      counterAgainstEventId: null,
+      defendsAgainstEventId: null,
+      receivedFromEventId: input.receivedFromEventId === null || input.receivedFromEventId === undefined
+        ? null
+        : requireNonEmpty(input.receivedFromEventId, 'received_from_event_id'),
     };
   }
 
@@ -494,6 +558,7 @@ function resolveEventShape(input: RecordAnnotationEventInput): ResolvedEventShap
     ['combination_group', input.combinationGroup],
     ['sequence_order', input.sequenceOrder],
     ['counter_against_event_id', input.counterAgainstEventId],
+    ['received_from_event_id', input.receivedFromEventId],
   ] as const) {
     if (value !== null && value !== undefined) {
       throw new Error(`Missing ${field}: a defense cannot carry it`);
@@ -512,11 +577,12 @@ function resolveEventShape(input: RecordAnnotationEventInput): ResolvedEventShap
     sequenceOrder: null,
     counterAgainstEventId: null,
     defendsAgainstEventId: input.defendsAgainstEventId ?? null,
+    receivedFromEventId: null,
   };
 }
 
 interface ResolvedEventFields {
-  eventClass: EventClass;
+  eventClass: EventClass05;
   visibility: Visibility;
   certainty: AnnotationCertainty;
   stance: Stance | null;
@@ -531,7 +597,7 @@ interface ResolvedEventFields {
  * vocabularies, the span, and the class-conditional shape. One function so
  * recording and editing in place cannot come to accept different rows. */
 function resolveEventFields(input: RecordAnnotationEventInput): ResolvedEventFields {
-  const eventClass = requireVocabulary(EVENT_CLASSES, input.eventClass, 'event_class');
+  const eventClass = requireVocabulary(EVENT_CLASSES_0_5, input.eventClass, 'event_class');
   const visibility = requireVocabulary(VISIBILITIES, input.visibility, 'visibility');
   const certainty = requireVocabulary(ANNOTATION_CERTAINTIES, input.certainty, 'certainty');
   const stance = optionalVocabulary(STANCES, input.stance, 'stance');
@@ -551,6 +617,10 @@ function resolveEventFields(input: RecordAnnotationEventInput): ResolvedEventFie
   const peakMs = optionalOffsetMs(input.peakMs, 'peak_ms');
   if (peakMs !== null && (peakMs < startMs || peakMs > endMs)) {
     throw new Error('Missing peak_ms: must fall within the event');
+  }
+  // A received punch is a contact, so it always has the time it landed.
+  if (eventClass === RECEIVED_PUNCH_EVENT_CLASS && contactMs === null) {
+    throw new Error('Missing contact_ms: a received punch carries the time it landed');
   }
 
   const shape = resolveEventShape({ ...input, eventClass });
@@ -586,8 +656,12 @@ export async function recordAnnotationEvent(
   // The same named refusals an edit in place gives. Without this the 0.2+
   // rules were the trigger's alone, and its refusal reached the caller as a
   // 500 with no field in it.
+  assertEventClassInVersion(context.ontology_version, eventClass);
   assertVersionEventRules(context.ontology_version, fields);
   assertFighterTracks(context.ontology_version, input.actorTrack, input.opponentTrack ?? null);
+  if (shape.receivedFromEventId !== null && shape.receivedFromEventId === requireNonEmpty(input.eventId, 'event_id')) {
+    throw new Error('Missing received_from_event_id: an event cannot point at itself');
+  }
 
   const row = await queryOne<AnnotationEventRow>(
     `insert into pilot.calibration_annotation_events
@@ -598,9 +672,9 @@ export async function recordAnnotationEvent(
         punch_type, target_zone, contact_result, contact_zone,
         defense_type, visibility, certainty,
         combination_group, sequence_order,
-        counter_against_event_id, defends_against_event_id)
+        counter_against_event_id, defends_against_event_id, received_from_event_id)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-             $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)
+             $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
      returning ${EVENT_COLUMNS}`,
     [
       input.organizationId,
@@ -630,8 +704,9 @@ export async function recordAnnotationEvent(
       shape.sequenceOrder,
       shape.counterAgainstEventId,
       shape.defendsAgainstEventId,
+      shape.receivedFromEventId,
     ],
-  );
+  ).catch((error: unknown) => translateReceivedPunchRefusal(error));
 
   if (!row) {
     throw new Error('CALIBRATION_ANNOTATION_EVENT_WRITE_FAILED');
@@ -671,6 +746,7 @@ const EVENT_FIELD_COLUMNS = {
   contactZone: 'contact_zone', defenseType: 'defense_type', visibility: 'visibility',
   certainty: 'certainty', combinationGroup: 'combination_group', sequenceOrder: 'sequence_order',
   counterAgainstEventId: 'counter_against_event_id', defendsAgainstEventId: 'defends_against_event_id',
+  receivedFromEventId: 'received_from_event_id',
 } as const satisfies Record<keyof Omit<RecordAnnotationEventInput, 'organizationId' | 'eventId' | 'annotationSetId'>, string>;
 
 /** Who an event is about, on a body-point set: Fighter 1 or Fighter 2
@@ -692,6 +768,17 @@ function assertFighterTracks(
   }
 }
 
+/** A received punch only in a boxing-ontology-0.5 set: old studies finish on
+ * old labels (OD-2026-10-02-008 4A). The calibration-received-punch migration
+ * holds the same rule. */
+function assertEventClassInVersion(ontologyVersion: string, eventClass: EventClass05): void {
+  if (eventClass === RECEIVED_PUNCH_EVENT_CLASS && ontologyVersion !== BOXING_ONTOLOGY_VERSION_0_5) {
+    throw new Error(
+      `Missing event_class: a received punch is labelled only in a ${BOXING_ONTOLOGY_VERSION_0_5} set; this set is ${ontologyVersion}`,
+    );
+  }
+}
+
 /** The 0.2+ rules on the event row, as refusals that name the field. The
  * calibration-body-point-rules migration holds the same three. */
 function assertVersionEventRules(ontologyVersion: string, fields: ResolvedEventFields): void {
@@ -710,6 +797,60 @@ function assertVersionEventRules(ontologyVersion: string, fields: ResolvedEventF
   }
 }
 
+/** Raised when a punch a received punch is linked to would stop being a
+ * contact punch by the other fighter, or a second received punch would link
+ * to one punch. */
+export class ReceivedPunchLinkConflictError extends PilotError {
+  constructor(message: string, code: string) {
+    super(409, message, code);
+  }
+}
+
+/** The calibration-received-punch migration's refusals. */
+function isReceivedPunchRefusal(error: unknown): boolean {
+  const refusal = (error ?? {}) as { message?: unknown; constraint?: unknown };
+  return (typeof refusal.message === 'string' && refusal.message.startsWith('CALIBRATION_RECEIVED_'))
+    || refusal.message === 'CALIBRATION_PUNCH_HAS_RECEIVED_EVENT'
+    || refusal.constraint === 'idx_calibration_events_one_received_per_punch'
+    || refusal.constraint === 'pilot_calibration_events_received_from_fk';
+}
+
+/**
+ * The calibration-received-punch migration's refusals, in the shapes jsonError
+ * maps, for a record and for an edit. Anything else is rethrown as it came.
+ */
+function translateReceivedPunchRefusal(error: unknown): never {
+  const refusal = (error ?? {}) as { message?: unknown; code?: unknown; constraint?: unknown };
+  switch (refusal.message) {
+    case 'CALIBRATION_RECEIVED_FROM_NOT_IN_THIS_SET':
+      throw new Error('Missing received_from_event_id: no such event in this annotation set');
+    case 'CALIBRATION_RECEIVED_FROM_NOT_A_CONTACT_PUNCH':
+      throw new Error('Missing received_from_event_id: it must name a punch that made contact');
+    case 'CALIBRATION_RECEIVED_FROM_SAME_FIGHTER':
+      throw new Error("Missing received_from_event_id: it must name the other fighter's punch");
+    case 'CALIBRATION_RECEIVED_PUNCH_NOT_IN_THIS_VERSION':
+      throw new Error(`Missing event_class: a received punch is labelled only in a ${BOXING_ONTOLOGY_VERSION_0_5} set`);
+    case 'CALIBRATION_PUNCH_HAS_RECEIVED_EVENT':
+      throw new ReceivedPunchLinkConflictError(
+        'Conflict: a received punch is linked to this punch, so it stays a punch that made contact, by the same fighter. '
+        + 'Unlink or remove the received punch first, then edit it.',
+        'CALIBRATION_PUNCH_HAS_RECEIVED_EVENT',
+      );
+    default:
+      break;
+  }
+  if (refusal.code === '23505' && refusal.constraint === 'idx_calibration_events_one_received_per_punch') {
+    throw new ReceivedPunchLinkConflictError(
+      'Conflict: that punch already has a received punch linked to it',
+      'CALIBRATION_PUNCH_ALREADY_RECEIVED',
+    );
+  }
+  if (refusal.code === '23503' && refusal.constraint === 'pilot_calibration_events_received_from_fk') {
+    throw new Error('Missing received_from_event_id: no such event in this annotation set');
+  }
+  throw error;
+}
+
 /**
  * The database's refusals of an event update, in the shapes jsonError maps.
  * `moved` is the frozen facts this edit tried to change, in plain words, so
@@ -719,6 +860,14 @@ function assertVersionEventRules(ontologyVersion: string, fields: ResolvedEventF
  */
 function translateEventUpdateRefusal(error: unknown, moved: string[]): never {
   const refusal = (error ?? {}) as { message?: unknown; code?: unknown; constraint?: unknown };
+  if (isReceivedPunchRefusal(error)) {
+    if (refusal.message === 'CALIBRATION_RECEIVED_FROM_SAME_FIGHTER' && moved.includes('actor')) {
+      throw new Error(
+        "Missing actor_track: a received punch's actor is the fighter hit, never the fighter whose punch it is linked to",
+      );
+    }
+    translateReceivedPunchRefusal(error);
+  }
   for (const field of ['counter', 'defends'] as const) {
     if (refusal.code === '23503' && refusal.constraint === `pilot_calibration_events_${field}_fk`) {
       throw new Error(`Missing ${field}_against_event_id: no such event in this annotation set`);
@@ -830,6 +979,7 @@ export async function updateAnnotationEvent(
     if (fields.startMs < current.clip_start_ms || fields.endMs > current.clip_end_ms) {
       throw new Error('Missing start_ms: the event falls outside the clip it belongs to');
     }
+    assertEventClassInVersion(context.ontology_version, fields.eventClass);
     assertVersionEventRules(context.ontology_version, fields);
     assertFighterTracks(context.ontology_version, actorTrack, merged.opponentTrack);
 
@@ -839,6 +989,7 @@ export async function updateAnnotationEvent(
     for (const [field, target] of [
       ['counter_against_event_id', fields.shape.counterAgainstEventId],
       ['defends_against_event_id', fields.shape.defendsAgainstEventId],
+      ['received_from_event_id', fields.shape.receivedFromEventId],
     ] as const) {
       if (target !== null && requireNonEmpty(target, field) === eventId) {
         throw new Error(`Missing ${field}: an event cannot point at itself`);
@@ -861,7 +1012,8 @@ export async function updateAnnotationEvent(
               punch_type = $14, target_zone = $15, contact_result = $16, contact_zone = $17,
               defense_type = $18, visibility = $19, certainty = $20,
               combination_group = $21, sequence_order = $22,
-              counter_against_event_id = $23, defends_against_event_id = $24
+              counter_against_event_id = $23, defends_against_event_id = $24,
+              received_from_event_id = $25
         ${where}
         returning ${EVENT_COLUMNS}`,
       [
@@ -873,6 +1025,7 @@ export async function updateAnnotationEvent(
         fields.shape.defenseType, fields.visibility, fields.certainty,
         fields.shape.combinationGroup, fields.shape.sequenceOrder,
         fields.shape.counterAgainstEventId, fields.shape.defendsAgainstEventId,
+        fields.shape.receivedFromEventId,
       ],
     )).rows[0];
     if (!row) {
@@ -880,6 +1033,34 @@ export async function updateAnnotationEvent(
     }
     return row;
   }).catch((error) => translateEventUpdateRefusal(error, moved));
+}
+
+/**
+ * Whether an event is either end of a received punch's link: it holds one, or
+ * a received punch in its set names it.
+ *
+ * For the replace path, which cannot keep a link: a replaced received punch's
+ * copy would collide with its own link (one per punch), and a replaced punch's
+ * delete clears the link pointing at it. On the given connection when one is
+ * passed, so the delete can ask under its row lock: a link being made to the
+ * event waits for that lock (the database's guard reads the punch FOR SHARE).
+ */
+export async function eventHasReceivedLink(
+  organizationId: string,
+  annotationSetId: string,
+  eventId: string,
+  client?: PoolClient,
+): Promise<boolean> {
+  const sql = `select exists (
+       select 1 from pilot.calibration_annotation_events
+        where organization_id = $1 and annotation_set_id = $2
+          and ((event_id = $3 and received_from_event_id is not null) or received_from_event_id = $3)
+     ) as linked`;
+  const params = [organizationId, annotationSetId, eventId];
+  const row = client
+    ? (await client.query<{ linked: boolean }>(sql, params)).rows[0]
+    : await queryOne<{ linked: boolean }>(sql, params);
+  return row?.linked === true;
 }
 
 /**
