@@ -317,6 +317,8 @@ interface FetchCall {
 
 function installFetch(options: {
   cardsPostResponse?: unknown;
+  /** The card POST answers 201 with a body that cannot be read (truncated, proxied). */
+  cardsPostUnreadable?: boolean;
   /** What the card LIST read answers. An array stands in for the groups the
       server holds; `false` refuses the read, which is the difference between
       "no cards were issued" and "nobody could look". */
@@ -396,7 +398,14 @@ function installFetch(options: {
       return { ok: true, status: 200, json: async () => ({ items: options.drills ?? DRILLS }) };
     }
     if (url.includes('/api/pilot/coach/cards') && init?.method === 'POST') {
-      return { ok: true, status: 201, json: async () => options.cardsPostResponse ?? REPORT };
+      return {
+        ok: true,
+        status: 201,
+        json: async () => {
+          if (options.cardsPostUnreadable) throw new SyntaxError('Unexpected end of JSON input');
+          return options.cardsPostResponse ?? REPORT;
+        },
+      };
     }
     if (url.includes('/api/pilot/coach/cards')) {
       if (options.cardsList === false) {
@@ -2122,5 +2131,31 @@ describe('the notes a sparring-level card answers with', () => {
     installFetch({ cardsPostResponse: { ...REPORT, app_notes: null } });
     await issueToProgram();
     expect(within(await screen.findByTestId('cards-app-notes')).getByTestId('app-notes-not-checked')).toBeTruthy();
+  });
+
+  test('a 201 whose body cannot be read says the notes could not be checked, never none', async () => {
+    installFetch({ cardsPostUnreadable: true });
+    await act(async () => {
+      render(<CoachCardsPage />);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Whole program' }));
+    fireEvent.change(screen.getByLabelText('Program'), { target: { value: 'prog-1' } });
+    fireEvent.change(screen.getByLabelText('Drill'), { target: { value: 'drill-rope' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Issue to program' }));
+    });
+    expect(within(await screen.findByTestId('cards-app-notes')).getByTestId('app-notes-not-checked')).toBeTruthy();
+  });
+
+  test("the last card's notes do not stand beside a new attempt, even one refused before it is sent", async () => {
+    installFetch({ cardsPostResponse: { ...REPORT, app_notes: { notes: [NOTE], unchecked: [] } } });
+    await issueToProgram();
+    await screen.findByTestId('cards-app-notes');
+    // The form was reset after the save: pressing Issue again is refused for want of a program.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Issue to program' }));
+    });
+    expect(await screen.findByText('Pick a program.')).toBeTruthy();
+    expect(screen.queryByTestId('cards-app-notes')).toBeNull();
   });
 });

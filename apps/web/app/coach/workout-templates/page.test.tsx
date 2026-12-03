@@ -1444,6 +1444,20 @@ describe('issue to athlete', () => {
       expect(within(screen.getByTestId('issue-app-notes')).getByTestId('app-notes-not-checked')).toBeInTheDocument();
     });
 
+    it('a repeat (its first answer may never have arrived) says the notes could not be checked', async () => {
+      mockIssuePage({
+        issue: () => statusResponse(200, {
+          ok: true, already_issued: true, athlete_id: 'ath-1', issue_id: ISSUED_BODY.issue_id,
+          template: ISSUED_BODY.template, step_count: 2, app_notes: null,
+        }),
+      });
+
+      await issueTo();
+
+      await issuedStatus();
+      expect(within(screen.getByTestId('issue-app-notes')).getByTestId('app-notes-not-checked')).toBeInTheDocument();
+    });
+
     it('a 201 whose body cannot be read says the notes could not be checked', async () => {
       mockIssuePage({
         issue: () => ({ ok: true, status: 201, json: async () => { throw new Error('not json'); } }) as unknown as Response,

@@ -543,6 +543,29 @@ describe('the notes a sparring-level issue answers with', () => {
     expect(within(screen.getByTestId('plan-issue-app-notes')).getByTestId('app-notes-not-checked')).toBeInTheDocument();
   });
 
+  it('a repeat (its first answer may never have arrived) says the notes could not be checked', async () => {
+    await issueWith(() => withStatus({ ok: true, already_issued: true, issue_id: ISSUE_ID, app_notes: null }, 200));
+    expect(within(await screen.findByTestId('plan-issue-app-notes')).getByTestId('app-notes-not-checked')).toBeInTheDocument();
+  });
+
+  it("choosing another athlete takes the last athlete's notes away", async () => {
+    global.fetch = jest.fn(async (url: string) => {
+      if (url === '/api/pilot/workout-templates/issue') return withStatus({ ok: true, issue_id: ISSUE_ID, app_notes: { notes: [NOTE], unchecked: [] } }, 201);
+      if (url.endsWith('/coach/athletes')) return json({ items: [...ROSTER.items, { athlete_id: 'ath-2', full_name: 'Test Athlete Two' }] });
+      if (url.includes('/class-plans/athletes?')) return json({ ok: true, athletes: [] });
+      if (url.includes('/class-plans/progress?')) return json({ ok: true, plans: [plan()] });
+      return json({ ok: true });
+    }) as unknown as typeof fetch;
+    await openFor();
+    await screen.findByText(/Next session/);
+    press();
+    await screen.findByTestId('plan-issue-app-notes');
+
+    await waitFor(() => expect(screen.getByLabelText('Which athlete')).not.toBeDisabled());
+    fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+    expect(screen.queryByTestId('plan-issue-app-notes')).toBeNull();
+  });
+
   it('an answer that did not issue shows no notes', async () => {
     await issueWith(() => withStatus({ error: 'x' }, 503));
     await screen.findByText("This screen could not tell whether the session was issued. Check the athlete's Coach Cards before trying again.");

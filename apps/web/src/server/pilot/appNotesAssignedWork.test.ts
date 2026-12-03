@@ -11,6 +11,7 @@ jest.mock('./competenceCohorts', () => ({ ...jest.requireActual('./competenceCoh
 
 import { notesForAssignedWork } from './appNotes';
 import { queryOne, withTransaction } from './db';
+import { gymToday } from './competenceCohorts';
 
 const mockQueryOne = queryOne as jest.Mock;
 const mockWithTransaction = withTransaction as jest.Mock;
@@ -86,6 +87,23 @@ describe('which saves get notes', () => {
 });
 
 describe('at sparring level', () => {
+  test('anything else that fails after the level read: null (not checked), only the event logged', async () => {
+    (gymToday as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('clock');
+    });
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await notesForAssignedWork({
+        ...base, kind: 'drill_assignment', members: [{ athleteId: 'ath-1', sourceId: 'asg-1' }], isSparringLevel: async () => true,
+      });
+      expect(result).toBeNull();
+      expect(logged).toHaveBeenCalledWith({ event: 'app-notes-assigned-work-failed', name: 'Error', code: null });
+      expect(mockWithTransaction).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   test("one member: the five notes judged on the gym's today, each recorded under the save's kind and id; the pairing unchecked", async () => {
     const result = await notesForAssignedWork({
       ...base, kind: 'workout_issue', members: [{ athleteId: 'ath-1', sourceId: 'iss-1' }], isSparringLevel: async () => true,
@@ -101,7 +119,7 @@ describe('at sparring level', () => {
     ]);
   });
 
-  test('a group: each member under their own assignment, one member after another (one pooled connection at a time)', async () => {
+  test("a group: each member under their own assignment, one member after another (one member's reads at a time)", async () => {
     const result = await notesForAssignedWork({
       ...base,
       kind: 'drill_assignment',

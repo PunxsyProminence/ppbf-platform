@@ -356,6 +356,8 @@ export default function CoachCardsPage() {
 
   const handleIssue = async () => {
     setErrorMessage('');
+    // The last save's notes never stand beside a new attempt, even one refused below.
+    setSavedNotes(null);
     if (mode === 'athlete' && !form.athlete_id) {
       setErrorMessage('Pick an athlete.');
       return;
@@ -369,7 +371,6 @@ export default function CoachCardsPage() {
       return;
     }
     setBusy(true);
-    setSavedNotes(null);
     try {
       // drill_id and nothing that names the drill in words -- the server
       // snapshots the wording from the drill, and refuses a request that tries
@@ -395,7 +396,13 @@ export default function CoachCardsPage() {
         const err = await res.json().catch(() => ({}));
         throw new Error((err as { error?: string }).error || `Issue failed (${res.status})`);
       }
-      const payload = await res.json();
+      const payload = await res.json().catch((error: unknown) => {
+        // A 201 whose body cannot be read: its notes could not be checked, never
+        // "none". The failure shown below is this screen's existing handling of
+        // an unreadable answer, unchanged here.
+        setSavedNotes({ answer: 'not_checked', names: {} });
+        throw error;
+      });
       // A group issue answers with the issued/skipped report; it is shown
       // verbatim so the coach knows exactly who got the card and who did not.
       setReport(mode === 'program' ? (payload as IssuanceReport) : null);
@@ -407,6 +414,8 @@ export default function CoachCardsPage() {
         const picked = roster.find((athlete) => athlete.athlete_id === form.athlete_id);
         if (mode === 'athlete' && picked) names[picked.athlete_id] = picked.full_name || picked.athlete_id;
         setSavedNotes({ answer: readNotesAnswer((payload as { app_notes: unknown }).app_notes), names });
+      } else if (!payload || typeof payload !== 'object') {
+        setSavedNotes({ answer: 'not_checked', names: {} });
       }
       if (instruction.openKey?.startsWith('picked:')) instruction.close({ returnFocus: false });
       setForm({ ...EMPTY_FORM });

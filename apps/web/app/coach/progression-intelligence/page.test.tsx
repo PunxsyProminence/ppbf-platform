@@ -2823,7 +2823,9 @@ describe('drill assignment warns on an active training hold and does not block',
 
       await assign();
 
-      await waitFor(() => expect(posted).toHaveLength(1));
+      // The form closes only once the answer has been handled.
+      await waitFor(() => expect(screen.queryByLabelText('Drill')).toBeNull());
+      expect(posted).toHaveLength(1);
       expect(screen.queryByTestId('assignment-app-notes')).toBeNull();
     });
 
@@ -2845,6 +2847,26 @@ describe('drill assignment warns on an active training hold and does not block',
       await assign();
 
       expect(within(await screen.findByTestId('assignment-app-notes')).getByTestId('app-notes-not-checked')).toBeTruthy();
+    });
+
+    test("the last assignment's notes do not stand beside a new attempt", async () => {
+      const posted: Posted[] = [];
+      await renderWithAthlete(fetchFor({ holds: [], posted, assignAnswer: { assignment_id: 'asg-1', app_notes: { notes: [NOTE], unchecked: [] } } }));
+      await openAssignForm();
+      await assign();
+      await screen.findByTestId('assignment-app-notes');
+
+      // Second attempt: open the form again, pick nothing, press Assign -> refused client-side.
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Assign drill' }));
+      });
+      await screen.findByLabelText('Drill');
+      await act(async () => {
+        fireEvent.click(screen.getAllByRole('button', { name: 'Assign drill' }).pop() as HTMLElement);
+      });
+
+      expect(posted).toHaveLength(1);
+      expect(screen.queryByTestId('assignment-app-notes')).toBeNull();
     });
   });
 });

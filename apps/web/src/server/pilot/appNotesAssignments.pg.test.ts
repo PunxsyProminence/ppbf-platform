@@ -456,7 +456,7 @@ describe('progression assignments', () => {
 });
 
 describe('workout issues', () => {
-  test('a sparring step, or a step whose drill is at sparring level: notes under the issue; a light workout none; a repeat says nothing again', async () => {
+  test('a sparring step, or a step whose drill is at sparring level: notes under the issue; a light workout none; a repeat says not checked, recording nothing again', async () => {
     await freshDatabase('notes_assign_workout');
     for (const templateId of ['tpl-step-sparring', 'tpl-drill-sparring']) {
       const issued = await issue(templateId, `key-${templateId}`);
@@ -465,11 +465,12 @@ describe('workout issues', () => {
       await expectRecorded(issued.body.app_notes!, 'workout_issue', { [KID_ID]: issued.body.issue_id as string });
     }
     const before = (await showings()).length;
-    // A repeat of a request that already issued: nothing written, so nothing shown or recorded again.
+    // A repeat of a request that already issued: nothing written, so nothing recorded again. Its
+    // first answer, which carried the notes, may never have arrived: not checked, never none.
     const repeat = await issue('tpl-step-sparring', 'key-tpl-step-sparring');
     expect(repeat.status).toBe(200);
     expect(repeat.body.already_issued).toBe(true);
-    expect(repeat.body).not.toHaveProperty('app_notes');
+    expect(repeat.body.app_notes).toBeNull();
     const light = await issue('tpl-light');
     expect(light.status).toBe(201);
     expect(light.body).not.toHaveProperty('app_notes');

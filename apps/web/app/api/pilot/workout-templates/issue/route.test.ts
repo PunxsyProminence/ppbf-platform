@@ -422,6 +422,8 @@ describe('a request key', () => {
       issue_id: ISSUED.issue_id,
       template: ISSUED.template,
       step_count: 2,
+      // The first answer carried the P14 notes and may never have arrived (FU-6).
+      app_notes: null,
     });
   });
 
@@ -515,11 +517,11 @@ describe('the P14 notes on the answer', () => {
     expect(mockItems).toHaveBeenCalledWith('org-1', 'wtp_1');
   });
 
-  test('a repeat reads no levels and says nothing again', async () => {
+  test('a repeat says the notes could not be checked (its first answer may never have arrived), and reads no levels', async () => {
     mockIssue.mockResolvedValue({ outcome: 'already_issued', issue_id: ISSUED.issue_id, template: ISSUED.template, step_count: 2 });
     const res = await POST(post({ ...BODY, request_key: 'key-1' }));
     expect(res.status).toBe(200);
-    expect(await res.json()).not.toHaveProperty('app_notes');
+    expect((await res.json()).app_notes).toBeNull();
     expect(mockItems).not.toHaveBeenCalled();
   });
 });

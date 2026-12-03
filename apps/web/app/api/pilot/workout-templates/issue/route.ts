@@ -122,7 +122,10 @@ export async function POST(request: NextRequest) {
 
     // A repeat of a request that already issued this workout. Nothing was
     // written this time, so nothing is reported as created; the hold note is
-    // said again because the first answer may never have arrived.
+    // said again because the first answer may never have arrived. For the
+    // same reason the P14 notes (lane BB2-FU, FU-6) say they could not be
+    // checked: the first answer carried them and recorded them as shown, and
+    // nothing is shown or recorded again here. Unknown is never none.
     if (result.outcome === 'already_issued') {
       return NextResponse.json({
         ok: true,
@@ -133,11 +136,12 @@ export async function POST(request: NextRequest) {
         template: result.template,
         step_count: result.step_count,
         ...(holdWarning ? { hold_warning: holdWarning } : {}),
+        app_notes: null,
       });
     }
 
     // Backbone P14 notes (lane BB2-FU, FU-6; plan PR #2379 Q2 A), after the
-    // save, on a new issue only (a repeat wrote nothing). At sparring level as
+    // save, on a new issue only (a repeat wrote nothing; above). At sparring level as
     // P22 gates a workout: a step stored at controlled or open sparring
     // (recordWorkoutIssue), or a step's drill at that level (issueCoachCard).
     // A step's stored level is its template item's (issueWorkoutTemplate copies

@@ -503,8 +503,9 @@ export async function sparringExposureNotes(input: {
  * issue. The caller decides the save is at sparring level, the same reading
  * P22 gates on (D-Q01: notes are for sparring). No partner is named on an
  * assignment, so the pairing note is listed as not recorded for each member.
- * Members are evaluated one after another, so a group card never takes more
- * than one pooled connection at a time. Never throws.
+ * Members are evaluated one after another, so a group card holds one member's
+ * reads at a time (three, in parallel), however many members it reached.
+ * Never throws.
  */
 export async function assignmentNotes(input: {
   organizationId: string;
@@ -557,13 +558,18 @@ export async function notesForAssignedWork(input: {
     return null;
   }
   if (!sparring) return undefined;
-  return assignmentNotes({
-    organizationId: input.organizationId,
-    shownToAccountId: input.shownToAccountId,
-    kind: input.kind,
-    day: gymToday(),
-    members: input.members,
-  });
+  try {
+    return await assignmentNotes({
+      organizationId: input.organizationId,
+      shownToAccountId: input.shownToAccountId,
+      kind: input.kind,
+      day: gymToday(),
+      members: input.members,
+    });
+  } catch (error) {
+    logFailure('app-notes-assigned-work-failed', error);
+    return null;
+  }
 }
 
 /**

@@ -401,6 +401,8 @@ function IssueToAthlete({
           adopted: [],
           hold: holdNoteFrom(payload.hold_warning),
           already: true,
+          // A repeat answers app_notes null: the first answer carried the notes.
+          ...('app_notes' in payload ? { notes: readNotesAnswer(payload.app_notes) } : {}),
         });
       } else if (response.status === 201) {
         // Committed, whatever else is true. An unreadable body loses the
