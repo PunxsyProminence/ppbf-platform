@@ -9,8 +9,10 @@
 //     or the trigger;
 //   * a re-run restores a check weakened under its own name, the guard function
 //     and its trigger;
-//   * the nine spine note keys, three save kinds and full/badge admit exactly
+//   * the nine spine note keys, five save kinds and full/badge admit exactly
 //     their values; ids are never blank; the member is in the same gym;
+//   * a re-run keeps a showing on a drill assignment or a workout issue (lane
+//     BB2-FU, PR FU-3): the re-added save-kind check admits both;
 //   * the database stamps when a note was shown and when it was seen;
 //   * the PK-01 lookup (the last full showing of a note for a member in the
 //     rolling 7 days) reads what was shown, through its index;
@@ -375,26 +377,56 @@ describe('app-note-events migration: apply and readiness', () => {
   });
 });
 
+describe('app-note-events migration: the two staff assignment kinds (lane BB2-FU, PR FU-3)', () => {
+  test('a re-run keeps showings on a drill assignment and a workout issue, and still refuses other kinds', async () => {
+    const client = await freshDatabase('notes_assignment_kinds');
+    try {
+      const assignment = await insertEvent(client, { source_kind: 'drill_assignment', source_id: 'assignment-1' });
+      const issue = await insertEvent(client, { source_kind: 'workout_issue', source_id: '00000000-0000-4000-8000-0000000000aa' });
+      // The release chain re-runs this file on every dispatch, and its re-add of the save-kind check
+      // validates every row. So the kinds must be widened HERE: had a later file widened them with
+      // this one left narrow, this re-run would put the narrow check back and fail on these rows.
+      await applyMigrationTransaction(client, migrationSql);
+      const { rows } = await client.query(
+        `select event_id::text as id, source_kind, source_id from pilot.app_note_events
+          where event_id = any($1::uuid[]) order by source_kind`,
+        [[assignment, issue]],
+      );
+      expect(rows).toEqual([
+        { id: assignment, source_kind: 'drill_assignment', source_id: 'assignment-1' },
+        { id: issue, source_kind: 'workout_issue', source_id: '00000000-0000-4000-8000-0000000000aa' },
+      ]);
+      await expect(insertEvent(client, { source_kind: 'session' })).rejects.toThrow(/pilot_app_note_events_source_kind_check/);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
 describe('app note events: vocabularies, the PK-01 lookup, seen once', () => {
   test('each vocabulary admits exactly its values; ids are never blank', async () => {
     const client = await freshDatabase('notes_vocab');
     try {
       expect(await admittedValues(client, 'pilot_app_note_events_key_check')).toEqual([...NOTE_KEYS].sort());
       expect(await admittedValues(client, 'pilot_app_note_events_source_kind_check')).toEqual(
-        ['bout_record', 'sparring_exposure', 'sparring_incident'],
+        ['bout_record', 'drill_assignment', 'sparring_exposure', 'sparring_incident', 'workout_issue'],
       );
       expect(await admittedValues(client, 'pilot_app_note_events_display_check')).toEqual(['badge', 'full']);
       for (const noteKey of NOTE_KEYS) {
         await expect(insertEvent(client, { note_key: noteKey })).resolves.toBeDefined();
       }
-      for (const sourceKind of ['sparring_exposure', 'sparring_incident', 'bout_record']) {
+      for (const sourceKind of ['sparring_exposure', 'sparring_incident', 'bout_record', 'drill_assignment', 'workout_issue']) {
         await expect(insertEvent(client, { source_kind: sourceKind })).resolves.toBeDefined();
       }
       await expect(insertEvent(client, { display: 'badge' })).resolves.toBeDefined();
       await expect(insertEvent(client, { source_id: 'x'.repeat(200) })).resolves.toBeDefined();
       await expect(insertEvent(client, { shown_to_account_id: 'x'.repeat(200) })).resolves.toBeDefined();
       await expect(insertEvent(client, { note_key: 'braces' })).rejects.toThrow(/pilot_app_note_events_key_check/);
-      await expect(insertEvent(client, { source_kind: 'session' })).rejects.toThrow(/pilot_app_note_events_source_kind_check/);
+      for (const sourceKind of [
+        'session', 'drill', 'workout', 'assignment', 'Drill_Assignment', 'workout_issues', '', ' drill_assignment', 'workout_issue ',
+      ]) {
+        await expect(insertEvent(client, { source_kind: sourceKind })).rejects.toThrow(/pilot_app_note_events_source_kind_check/);
+      }
       await expect(insertEvent(client, { display: 'hidden' })).rejects.toThrow(/pilot_app_note_events_display_check/);
       for (const blank of ['', ' ', 'x'.repeat(201)]) {
         await expect(insertEvent(client, { source_id: blank })).rejects.toThrow(/pilot_app_note_events_source_id_check/);
