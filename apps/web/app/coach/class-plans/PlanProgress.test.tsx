@@ -495,3 +495,57 @@ describe('W6-FIX: the right athlete, the hold warning, the request key, the list
     expect(calls().filter(([url]) => url.endsWith('/coach/athletes'))).toHaveLength(2);
   });
 });
+
+// P14 notes on a sparring-level workout issued from a plan (lane BB2-FU, FU-7; plan PR #2379 Q2 A).
+describe('the notes a sparring-level issue answers with', () => {
+  const ISSUE_ID = '00000000-0000-4000-8000-000000000001';
+  const withStatus = (body: unknown, status: number) => ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
+  const NOTE = {
+    key: 'under_8_contact', athlete_id: 'ath-1', text: 'Under 8 on the sparring day.', sources: ['Test source'],
+    display: 'full', event_id: '00000000-0000-4000-8000-000000000004',
+  };
+  const press = () => fireEvent.click(within(screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement).getByRole('button', { name: 'Issue this session' }));
+
+  async function issueWith(answer: () => Response) {
+    mockServer([plan()], (url) => (url === '/api/pilot/workout-templates/issue' ? answer() : null));
+    await openFor();
+    await screen.findByText(/Next session/);
+    press();
+  }
+
+  it('the notes show after the issue, with the seen tap, and go with the next action', async () => {
+    await issueWith(() => withStatus({ ok: true, issue_id: ISSUE_ID, app_notes: { notes: [NOTE], unchecked: [] } }, 201));
+    const notes = await screen.findByTestId('plan-issue-app-notes');
+    expect(within(notes).getByText('Under 8 on the sparring day.')).toBeInTheDocument();
+    expect(within(notes).getByRole('button', { name: /seen/i })).toHaveClass('btn');
+
+    const markDone = () => within(screen.getByText('Week 3, Monday: Hold Position').closest('li') as HTMLElement).getByRole('button', { name: 'Mark done' });
+    await waitFor(() => expect(markDone()).not.toBeDisabled());
+    fireEvent.click(markDone());
+    await screen.findByText('Marked done.');
+    expect(screen.queryByTestId('plan-issue-app-notes')).toBeNull();
+  });
+
+  it('below sparring the answer has no app_notes, and nothing is shown', async () => {
+    await issueWith(() => withStatus({ ok: true, issue_id: ISSUE_ID }, 201));
+    await screen.findByText('Issued. It is not marked: mark it yourself when it is done.');
+    expect(screen.queryByTestId('plan-issue-app-notes')).toBeNull();
+  });
+
+  it('app_notes null says the notes could not be checked, never none', async () => {
+    await issueWith(() => withStatus({ ok: true, issue_id: ISSUE_ID, app_notes: null }, 201));
+    expect(within(await screen.findByTestId('plan-issue-app-notes')).getByTestId('app-notes-not-checked')).toBeInTheDocument();
+  });
+
+  it('a 201 whose body cannot be read says the notes could not be checked', async () => {
+    await issueWith(() => ({ ok: true, status: 201, json: async () => { throw new SyntaxError('bad body'); } }) as unknown as Response);
+    await screen.findByText("Issued, but the details could not be read here. Check the athlete's Coach Cards rather than issuing it again.");
+    expect(within(screen.getByTestId('plan-issue-app-notes')).getByTestId('app-notes-not-checked')).toBeInTheDocument();
+  });
+
+  it('an answer that did not issue shows no notes', async () => {
+    await issueWith(() => withStatus({ error: 'x' }, 503));
+    await screen.findByText("This screen could not tell whether the session was issued. Check the athlete's Coach Cards before trying again.");
+    expect(screen.queryByTestId('plan-issue-app-notes')).toBeNull();
+  });
+});
