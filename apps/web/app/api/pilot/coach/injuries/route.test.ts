@@ -293,3 +293,57 @@ describe.each(['organization_admin', 'admin'])('%s', (role) => {
     expect(mockRecord).not.toHaveBeenCalled();
   });
 });
+
+// ONE ENTRY, ONE INJURY (P3, lane SAVEFAIL-P3). The page sends one request_key
+// per Record injury entry; the module answers a repeat (athleteInjuries.ts,
+// athleteInjuryRequestKey.pg.test.ts holds the database side).
+describe('a record sent with a request key', () => {
+  beforeEach(() => as('coach', 'acct-coach-1'));
+
+  test('passes the key to the module as sent, and only on record', async () => {
+    const key = ' 6f7e1c1a-key ';
+    expect((await POST(postReq({ ...RECORD, request_key: key }))).status).toBe(200);
+    expect(mockRecord).toHaveBeenCalledTimes(1);
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({ requestKey: key });
+
+    const res = await POST(postReq({ ...RECORD, action: 'update', injury_id: INJURY.injury_id, request_key: key }));
+    expect(res.status).toBe(200);
+    expect(mockUpdate.mock.calls[0][0]).not.toHaveProperty('requestKey');
+    expect(mockUpdate.mock.calls[0][0].fields).not.toHaveProperty('requestKey');
+  });
+
+  test('a record without a key passes none', async () => {
+    expect((await POST(postReq(RECORD))).status).toBe(200);
+    expect(mockRecord.mock.calls[0][0].requestKey).toBeNull();
+  });
+
+  test('a repeat is answered with the first injury and replayed, never a second record', async () => {
+    mockRecord.mockResolvedValue({ ...INJURY, replayed: true });
+    const res = await POST(postReq({ ...RECORD, request_key: 'k-1' }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ ok: true, injury: INJURY, replayed: true });
+  });
+
+  test('a first record carries no replayed flag', async () => {
+    const res = await POST(postReq({ ...RECORD, request_key: 'k-1' }));
+    expect(await res.json()).toEqual({ ok: true, injury: INJURY });
+  });
+
+  test.each([
+    ['blank', ''],
+    ['all spaces', '   '],
+    ['over 200 characters', 'k'.repeat(201)],
+    ['not text', 42],
+    ['holding a NUL', `k${String.fromCharCode(0)}k`],
+  ])('a key %s is refused and nothing is recorded', async (_label, key) => {
+    const res = await POST(postReq({ ...RECORD, request_key: key }));
+    expect(res.status).toBe(400);
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  test('200 characters is kept', async () => {
+    expect((await POST(postReq({ ...RECORD, request_key: 'k'.repeat(200) }))).status).toBe(200);
+    expect(mockRecord.mock.calls[0][0].requestKey).toBe('k'.repeat(200));
+  });
+});

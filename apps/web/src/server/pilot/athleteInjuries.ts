@@ -281,7 +281,11 @@ export interface RecordInjuryInput extends Record<string, unknown> {
   athleteId: string;
   recordedByAccountId: string;
   recordedByRole: string;
+  /** The request's key, when it sent one. Not yet read (tests first; lane SAVEFAIL-P3). */
+  requestKey?: string | null;
 }
+
+export type RecordedInjury = AthleteInjuryRow & { replayed?: true };
 
 export async function recordInjury(input: RecordInjuryInput): Promise<AthleteInjuryRow> {
   const fields = validateFields(input);
