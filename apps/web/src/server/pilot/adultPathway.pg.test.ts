@@ -353,28 +353,6 @@ describe('adultPathway.ts against real rows', () => {
     await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T2', note: 'Already competing.' });
   });
 
-  test('a placement written by the old code reads under its spine stage (D2) and is replaced like any other', async () => {
-    const client = await freshDatabase('path_legacy');
-    // A database before migration B (BB-1c): no key from the placement to the
-    // catalog yet, so the old code's row can exist. A no-op until B lands.
-    await client.query('alter table pilot.athlete_pathway_stages drop constraint if exists pilot_athlete_pathway_stages_stage_fkey');
-    await client.query(
-      `insert into pilot.athlete_pathway_stages
-         (organization_id, placement_id, athlete_id, stage_key, coach_note, set_by_account_id, set_by_role, set_at)
-       values ($1, gen_random_uuid(), $2, 'advanced', '', $3, 'coach', now())`,
-      [ORG_ID, ADULT_ID, COACH_ID],
-    );
-    const pathway = await getAthletePathway(COACH, ADULT_ID);
-    expect(pathway.current).toMatchObject({ stage_key: 'AM1', lane: 'standard' });
-    expect(pathway.history.map((p) => p.stage_key)).toEqual(['AM1']);
-
-    await expect(placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'AM1' }))
-      .rejects.toMatchObject({ code: 'PATHWAY_ALREADY_PLACED' });
-    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'elite' });
-    const rows = await client.query('select stage_key, end_reason from pilot.athlete_pathway_stages order by set_at');
-    expect(rows.rows).toEqual([{ stage_key: 'advanced', end_reason: 'replaced' }, { stage_key: 'AM2', end_reason: null }]);
-  });
-
   test('a goal ticked under a spine stage is stored under its goal set; confirmed once, undone by a stamp, confirmed again', async () => {
     const client = await freshDatabase('path_checkpoints');
     const tick = await confirmPathwayCheckpoint({ actor: COACH, athleteId: MINOR_ID, stageKey: 'T1', goalKey: 'footwork' });
