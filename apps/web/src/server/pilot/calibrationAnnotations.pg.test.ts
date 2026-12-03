@@ -698,17 +698,51 @@ describe('a relationship cannot cross annotators', () => {
 
     const bEvent = await annotations.recordAnnotationEvent(punchInput(setB));
 
+    // The store refuses it by name before the insert (RP-6 reads what a link
+    // names in this set first; it was the key's raw refusal, a 500 at the route).
     await expect(
       annotations.recordAnnotationEvent(
         punchInput(setA, { counterAgainstEventId: bEvent.event_id }),
       ),
-    ).rejects.toThrow(/pilot_calibration_events_counter_fk/);
+    ).rejects.toThrow('Missing counter_against_event_id: no such event in this annotation set');
 
     await expect(
       annotations.recordAnnotationEvent(
         defenseInput(setA, { defendsAgainstEventId: bEvent.event_id }),
       ),
-    ).rejects.toThrow(/pilot_calibration_events_defends_fk/);
+    ).rejects.toThrow('Missing defends_against_event_id: no such event in this annotation set');
+
+    // The key still holds it against a writer that skips the store.
+    const aPunch = await annotations.recordAnnotationEvent(punchInput(setA));
+    const aDefense = await annotations.recordAnnotationEvent(defenseInput(setA));
+    const client = await freshClient();
+    try {
+      await expect(client.query(
+        `update pilot.calibration_annotation_events set counter_against_event_id = $2 where event_id = $1`,
+        [aPunch.event_id, bEvent.event_id],
+      )).rejects.toThrow(/pilot_calibration_events_counter_fk/);
+      await expect(client.query(
+        `update pilot.calibration_annotation_events set defends_against_event_id = $2 where event_id = $1`,
+        [aDefense.event_id, bEvent.event_id],
+      )).rejects.toThrow(/pilot_calibration_events_defends_fk/);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a defense defends only against a punch, on a 0.1 set too (RP-6)', async () => {
+    const setId = await newSetFor(ANNOTATOR_A, await newClip('C-REL-DEFENDS-01'));
+    const thrown = await annotations.recordAnnotationEvent(punchInput(setId));
+    const slip = await annotations.recordAnnotationEvent(defenseInput(setId));
+
+    await expect(annotations.recordAnnotationEvent(defenseInput(setId, { defendsAgainstEventId: slip.event_id })))
+      .rejects.toThrow('Missing defends_against_event_id: a defense defends against a punch');
+    expect((await annotations.recordAnnotationEvent(defenseInput(setId, { defendsAgainstEventId: thrown.event_id })))
+      .defends_against_event_id).toBe(thrown.event_id);
+    // A counter may still answer a defense.
+    expect((await annotations.recordAnnotationEvent(punchInput(setId, {
+      startMs: CLIP_START_MS + 1_600, endMs: CLIP_START_MS + 1_900, counterAgainstEventId: slip.event_id,
+    }))).counter_against_event_id).toBe(slip.event_id);
   });
 
   test('an event cannot counter or defend against itself', async () => {
@@ -1174,5 +1208,234 @@ describe('a received punch, through the store', () => {
     expect(await annotations.deleteAnnotationEvent(ORG_ID, setId, thrown.event_id)).toBe(true);
     const listed = await annotations.listAnnotationEvents(ORG_ID, setId);
     expect(listed.map((event) => [event.event_id, event.received_from_event_id])).toEqual([[taken.event_id, null]]);
+  });
+
+  /* What a counter or a defense may name (plan #2350, RP-6). The database
+   * holds only that the event named is in the set; the store holds its kind. */
+  describe('what a counter or a defense may name (RP-6)', () => {
+    const COUNTER_REFUSED = 'Missing counter_against_event_id: a counter answers a punch or a defense, never a received punch';
+    const DEFENDS_REFUSED = 'Missing defends_against_event_id: a defense defends against a punch';
+    const LATER = { startMs: CLIP_START_MS + 2_000, endMs: CLIP_START_MS + 2_400, contactMs: CLIP_START_MS + 2_200 };
+    const record = (input: Parameters<typeof annotations.recordAnnotationEvent>[0]) =>
+      annotations.recordAnnotationEvent(input);
+    const editIn = (setId: string) => (eventId: string, changes: Record<string, unknown>) =>
+      annotations.updateAnnotationEvent({
+        organizationId: ORG_ID, annotationSetId: setId, eventId, ...changes,
+      } as Parameters<typeof annotations.updateAnnotationEvent>[0]);
+    /** Fighter 2's block. */
+    const defense05 = (setId: string, overrides: Record<string, unknown> = {}) =>
+      defenseInput(setId, { actorTrack: 'fighter_2', opponentTrack: 'fighter_1', ...overrides });
+    const PUNCH_TO_RECEIVED = {
+      eventClass: 'received_punch', physicalHand: null, handRole: null, punchType: null, targetZone: null, contactZone: 'head',
+    };
+    const PUNCH_TO_DEFENSE = {
+      eventClass: 'defense', defenseType: 'block', punchType: null, targetZone: null,
+      contactResult: null, contactZone: null, contactMs: null,
+    };
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    /** Waits until another backend is waiting on a lock this connection holds;
+     * fails if none does within 10 s. Proves the wait, where a fixed sleep
+     * would pass a writer that simply had not got there yet. */
+    async function waitUntilBlockedBy(holder: Client): Promise<void> {
+      const { pid } = (await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0];
+      const watcher = await freshClient();
+      try {
+        for (let tries = 0; tries < 100; tries += 1) {
+          const waiting = await watcher.query(
+            'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+            [pid],
+          );
+          if (waiting.rows.length > 0) return;
+          await sleep(100);
+        }
+        throw new Error('nothing waited on the held lock within 10 s');
+      } finally {
+        await watcher.end();
+      }
+    }
+
+    test('recording: a counter answers a punch or a defense, never a received punch; a defense defends only against a punch', async () => {
+      const setId = await newSet05(ANNOTATOR_A, await newClip('C-RP6-RECORD'));
+      const thrown = await record(punch05(setId));
+      const taken = await record(received05(setId, { receivedFromEventId: thrown.event_id }));
+      const block = await record(defense05(setId));
+      const count = async () => (await annotations.listAnnotationEvents(ORG_ID, setId)).length;
+      const before = await count();
+
+      await expect(record(punch05(setId, { ...LATER, counterAgainstEventId: taken.event_id }))).rejects.toThrow(COUNTER_REFUSED);
+      await expect(record(defense05(setId, { defendsAgainstEventId: taken.event_id }))).rejects.toThrow(DEFENDS_REFUSED);
+      await expect(record(defense05(setId, { defendsAgainstEventId: block.event_id }))).rejects.toThrow(DEFENDS_REFUSED);
+      expect(await count()).toBe(before);
+
+      expect((await record(punch05(setId, { ...LATER, counterAgainstEventId: thrown.event_id }))).counter_against_event_id)
+        .toBe(thrown.event_id);
+      expect((await record(punch05(setId, { ...LATER, counterAgainstEventId: block.event_id }))).counter_against_event_id)
+        .toBe(block.event_id);
+      expect((await record(defense05(setId, { defendsAgainstEventId: thrown.event_id }))).defends_against_event_id)
+        .toBe(thrown.event_id);
+    });
+
+    test('editing in place: the same line at the event that links and at the event it names', async () => {
+      const setId = await newSet05(ANNOTATOR_A, await newClip('C-RP6-EDIT'));
+      const edit = editIn(setId);
+      const thrown = await record(punch05(setId));
+      const taken = await record(received05(setId, { receivedFromEventId: thrown.event_id }));
+      const block = await record(defense05(setId));
+      const answer = await record(punch05(setId, { ...LATER, actorTrack: 'fighter_2', opponentTrack: 'fighter_1' }));
+
+      // The end that links.
+      await expect(edit(answer.event_id, { counterAgainstEventId: taken.event_id })).rejects.toThrow(COUNTER_REFUSED);
+      await expect(edit(block.event_id, { defendsAgainstEventId: taken.event_id })).rejects.toThrow(DEFENDS_REFUSED);
+      const second = await record(defense05(setId, { startMs: LATER.startMs, endMs: LATER.endMs }));
+      await expect(edit(block.event_id, { defendsAgainstEventId: second.event_id })).rejects.toThrow(DEFENDS_REFUSED);
+
+      // The end it names: a punch a counter answers.
+      const countered = await record(punch05(setId, {
+        startMs: CLIP_START_MS + 3_000, endMs: CLIP_START_MS + 3_400, contactMs: CLIP_START_MS + 3_200,
+      }));
+      await edit(answer.event_id, { counterAgainstEventId: countered.event_id });
+      await expect(edit(countered.event_id, PUNCH_TO_RECEIVED)).rejects.toThrow(
+        'Missing event_class: a counter in this set answers this event, so it cannot become a received punch. Clear that counter first.',
+      );
+      expect((await edit(countered.event_id, PUNCH_TO_DEFENSE)).event_class).toBe('defense');
+      await expect(edit(countered.event_id, {
+        eventClass: 'received_punch', defenseType: null, physicalHand: null, handRole: null,
+        contactResult: 'clean_target_contact', contactZone: 'head', contactMs: CLIP_START_MS + 3_200,
+      })).rejects.toThrow(/^Missing event_class: a counter in this set answers this event/);
+
+      // A punch a defense defends against stays a punch.
+      const defended = await record(punch05(setId, {
+        startMs: CLIP_START_MS + 4_000, endMs: CLIP_START_MS + 4_400, contactMs: CLIP_START_MS + 4_200,
+      }));
+      await edit(block.event_id, { defendsAgainstEventId: defended.event_id });
+      const stays = (becomes: string) => 'Missing event_class: a defense in this set defends against this event, '
+        + `so it cannot become ${becomes}. Clear what that defense defends against first.`;
+      await expect(edit(defended.event_id, PUNCH_TO_DEFENSE)).rejects.toThrow(stays('a defense'));
+      await expect(edit(defended.event_id, PUNCH_TO_RECEIVED)).rejects.toThrow(stays('a received punch'));
+      expect((await annotations.listAnnotationEvents(ORG_ID, setId)).find((e) => e.event_id === defended.event_id)?.event_class)
+        .toBe('punch');
+
+      // Unlinked, both may change class.
+      await edit(block.event_id, { defendsAgainstEventId: null });
+      expect((await edit(defended.event_id, PUNCH_TO_RECEIVED)).event_class).toBe('received_punch');
+      await edit(answer.event_id, { counterAgainstEventId: null });
+      expect((await edit(countered.event_id, {
+        eventClass: 'received_punch', defenseType: null, physicalHand: null, handRole: null,
+        contactResult: 'clean_target_contact', contactZone: 'head', contactMs: CLIP_START_MS + 3_200,
+      })).event_class).toBe('received_punch');
+    });
+
+    test('a link already stored is not re-checked: an old row stays editable until its link is changed', async () => {
+      const setId = await newSet05(ANNOTATOR_A, await newClip('C-RP6-OLD-ROW'));
+      const edit = editIn(setId);
+      const thrown = await record(punch05(setId));
+      const slip = await record(defense05(setId));
+      const block = await record(defense05(setId, { startMs: LATER.startMs, endMs: LATER.endMs }));
+      // Only a direct write could have stored this: a defense against a defense.
+      const client = await freshClient();
+      try {
+        await client.query(
+          `update pilot.calibration_annotation_events set defends_against_event_id = $2
+            where organization_id = $1 and event_id = $3`,
+          [ORG_ID, slip.event_id, block.event_id],
+        );
+      } finally {
+        await client.end();
+      }
+
+      expect((await edit(block.event_id, { certainty: 'probable' })).defends_against_event_id).toBe(slip.event_id);
+      expect((await edit(block.event_id, { certainty: 'uncertain', defendsAgainstEventId: slip.event_id })).certainty)
+        .toBe('uncertain');
+      await expect(edit(block.event_id, { defendsAgainstEventId: crypto.randomUUID() }))
+        .rejects.toThrow('Missing defends_against_event_id: no such event in this annotation set');
+      const second = await record(defense05(setId, { startMs: CLIP_START_MS + 3_000, endMs: CLIP_START_MS + 3_400 }));
+      await expect(edit(block.event_id, { defendsAgainstEventId: second.event_id })).rejects.toThrow(DEFENDS_REFUSED);
+      expect((await edit(block.event_id, { defendsAgainstEventId: thrown.event_id })).defends_against_event_id)
+        .toBe(thrown.event_id);
+    });
+
+    test('a new link waits for an edit that holds the event it names, then sees its new class', async () => {
+      const setId = await newSet05(ANNOTATOR_A, await newClip('C-RP6-RACE-LINK'));
+      const named = await record(punch05(setId));
+      const editor = await freshClient();
+      try {
+        await editor.query('begin');
+        // An edit in place's first step: the row locked FOR NO KEY UPDATE.
+        await editor.query(
+          `select 1 from pilot.calibration_annotation_events
+            where organization_id = $1 and event_id = $2 for no key update`,
+          [ORG_ID, named.event_id],
+        );
+        let settled = false;
+        const linking = record(punch05(setId, {
+          ...LATER, actorTrack: 'fighter_2', opponentTrack: 'fighter_1', counterAgainstEventId: named.event_id,
+        })).then(
+          (row) => { settled = true; return row; },
+          (error: Error) => { settled = true; return error; },
+        );
+        await waitUntilBlockedBy(editor);
+        expect(settled).toBe(false);
+        await editor.query(
+          `update pilot.calibration_annotation_events
+              set event_class = 'received_punch', physical_hand = null, hand_role = null,
+                  punch_type = null, target_zone = null, contact_zone = 'head'
+            where organization_id = $1 and event_id = $2`,
+          [ORG_ID, named.event_id],
+        );
+        await editor.query('commit');
+
+        const outcome = await linking;
+        expect(outcome).toBeInstanceOf(Error);
+        expect((outcome as Error).message).toBe(COUNTER_REFUSED);
+        expect((await annotations.listAnnotationEvents(ORG_ID, setId)).map((e) => e.event_class)).toEqual(['received_punch']);
+      } finally {
+        await editor.query('rollback').catch(() => undefined);
+        await editor.end();
+      }
+    });
+
+    test('a class change waits for a link being made to the event, then refuses', async () => {
+      const clipId = await newClip('C-RP6-RACE-CLASS');
+      const setId = await newSet05(ANNOTATOR_A, clipId);
+      const named = await record(punch05(setId));
+      const linker = await freshClient();
+      try {
+        await linker.query('begin');
+        // A record's link check, then its insert, in one open transaction.
+        await linker.query(
+          `select event_class from pilot.calibration_annotation_events
+            where organization_id = $1 and annotation_set_id = $2 and event_id = $3 for share`,
+          [ORG_ID, setId, named.event_id],
+        );
+        await linker.query(
+          `insert into pilot.calibration_annotation_events
+             (organization_id, event_id, annotation_set_id, calibration_clip_id, clip_start_ms, clip_end_ms,
+              event_class, actor_track, opponent_track, start_ms, end_ms, contact_ms,
+              physical_hand, hand_role, punch_type, target_zone, contact_result,
+              visibility, certainty, counter_against_event_id)
+           values ($1, $2, $3, $4, $5, $6, 'punch', 'fighter_2', 'fighter_1', $7, $8, $9,
+                   'left', 'lead', 'lead_straight', 'head', 'clean_target_contact', 'clear', 'clear', $10)`,
+          [ORG_ID, crypto.randomUUID(), setId, clipId, CLIP_START_MS, CLIP_END_MS,
+            LATER.startMs, LATER.endMs, LATER.contactMs, named.event_id],
+        );
+        let settled = false;
+        const changing = editIn(setId)(named.event_id, PUNCH_TO_RECEIVED).then(
+          (row) => { settled = true; return row; },
+          (error: Error) => { settled = true; return error; },
+        );
+        await waitUntilBlockedBy(linker);
+        expect(settled).toBe(false);
+        await linker.query('commit');
+
+        const outcome = await changing;
+        expect(outcome).toBeInstanceOf(Error);
+        expect((outcome as Error).message).toMatch(/^Missing event_class: a counter in this set answers this event/);
+        expect((await annotations.listAnnotationEvents(ORG_ID, setId)).find((e) => e.event_id === named.event_id)?.event_class)
+          .toBe('punch');
+      } finally {
+        await linker.query('rollback').catch(() => undefined);
+        await linker.end();
+      }
+    });
   });
 });
