@@ -20,6 +20,9 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-03-009 | 2026-12-03 | Release of main `3492b75e` to production: "B" (straight to production after staging passes its automatic checks, with no signed-in staging look first) | PRIMARY |  |  |
+| OD-2026-12-03-008 | 2026-12-03 | More admin@ cloud lanes on its last weekly usage: LOCKTO-LIST and ADULT-ONSPINE, then LOCKTO-FIX, BB2-FU and SAVEFAIL-P3 ("run max"); App Overwatch's calls on their plans | PRIMARY |  |  |
+| OD-2026-12-03-007 | 2026-12-03 | Footage rule: "we can use any boxing photage that we have rights to" (Jason confirms it as his ruling) | PRIMARY |  |  |
 | OD-2026-12-03-006 | 2026-12-03 | Two more admin@ cloud lanes (SAVEFAIL-2, REPLACE409) and this records PR, to use admin@'s last weekly usage before its reset | PRIMARY |  |  |
 | OD-2026-12-03-005 | 2026-12-03 | Legal research session: information only, Pennsylvania and US law; nothing from it goes into the build until Jason says (words REPORTED by Backbone note 75) | REPORTED |  |  |
 | OD-2026-12-03-004 | 2026-12-03 | Context window: App Overwatch stays at 400K; a fresh App Overwatch session takes over from the takeover brief | PRIMARY |  |  |
@@ -724,6 +727,92 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-03-009 -- Release of main `3492b75e` to production: "B" (straight to production after staging passes its automatic checks, with no signed-in staging look first)
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): Jason's typed messages at line 2290 (2026-12-03T21:29:58.869Z) and line 2336 (2026-12-03T21:32:22.185Z); App Overwatch's question at line 2331 (2026-12-03T21:30:38.809Z).
+
+**Jason (2026-12-03 21:29:58 UTC):** *"What all do we have that's suitable to release"*
+
+App Overwatch listed the ten merges on main since production `ccfe06eb` (none with a migration) and asked: *"Release main 3492b75e to production?"* The options:
+- A (recommended): *"I deploy staging now. You sign in and look at two or three of the safety screens, then say "release"."*
+- B: *"Release straight to production after staging passes its automatic checks, with no look from you (as on 12-02)."*
+- C: *"Hold and release everything together after BB2-FU and SAVEFAIL-P3 land."*
+
+**Jason (2026-12-03 21:32:22 UTC):** *"B"*
+
+**Rulings (the words are Jason's; the reading is App Overwatch's):**
+1. Main `3492b75e` goes to production without Jason's signed-in staging look, which the release rule otherwise asks for on screens touching safety or minors' data (the save-failure lines on seven floor writes). This covers this release only, as "B" on 2026-12-02 did (OD-2026-12-02-014).
+2. What ran (OBSERVED, each run read with `gh run view`):
+   - deploy-staging 47207867667 succeeded on `3492b75e`, with its exact-SHA, schema-gate and staging-schema steps.
+   - deploy-production 47209192652 succeeded on main at `3492b75e`, with the staging artifact digest `sha256:eb04ffe4ab862c31f287f25adb74cf4f95e960a98244d7b703de8c4b9720d457` and `migrations_complete` CONFIRMED (no migration file changed since `ccfe06eb`).
+   - App Overwatch approved the production gate at 21:42:15Z under the 60-second rule, with no human approval in 60 s.
+   - Revision `app-ppbf-production--0000234` runs that digest; www answered 200.
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-008 -- More admin@ cloud lanes on its last weekly usage: LOCKTO-LIST and ADULT-ONSPINE, then LOCKTO-FIX, BB2-FU and SAVEFAIL-P3 ("run max"); App Overwatch's calls on their plans
+
+**Provenance: PRIMARY** for Jason's words, read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): Jason's typed messages at line 1040 (2026-12-03T18:25:42.794Z), line 1503 (2026-12-03T19:46:34.749Z), line 1711 (2026-12-03T20:48:50.822Z) and line 2748 (2026-12-03T21:54:17.231Z); App Overwatch's questions at line 1030 (18:22:34Z) and line 1493 (19:45:04Z). App Overwatch's calls below are its own, from its PR comments on #2377, #2378 and #2379.
+
+App Overwatch asked: *"Do the records tidy-up now and queue the three lanes for 6 PM?"*
+
+**Jason (2026-12-03 18:25:42 UTC):** *"Yes, both"*
+
+App Overwatch then asked: *"Start LOCKTO-LIST now on admin@'s last 5% instead of at 6 PM?"*
+
+**Jason (2026-12-03 19:46:34 UTC):** *"A and tell it to keep working until it runs out of usage"*
+
+**Jason (2026-12-03 20:48:50 UTC):** *"5% at premium is alot of usage for 2 hrs, run max if it runs out of usage it will just reset"*
+
+**Jason (2026-12-03 21:54:17 UTC):** *"1% left"*
+
+**What was done under these words:**
+1. Records tidy-up: #2372. Queue for after the reset: `QUEUE_2026-12-03.md` (LOCKTO-LIST, BB2-FU, ADULT-ONSPINE).
+2. LOCKTO-LIST (#2375, the runner measurement) and, in the same session, ADULT-ONSPINE (#2376, the adult-pathway read-time stage-key map removed) ran at once on admin@ cloud.
+3. On "run max", three lanes started together on admin@ cloud:
+   - LOCKTO-FIX (Sonnet; #2377, merged `3492b75e`);
+   - BB2-FU (Opus, plan gate; plan #2379);
+   - SAVEFAIL-P3 (Opus, plan gate; plan #2378).
+4. On "1% left", App Overwatch told both open lanes to commit and push everything and post what is left. Both did.
+
+**App Overwatch's calls (technical and scope, NOT Jason's words):**
+1. LOCKTO-FIX: the lock_timeout value is 10 s, the same as #2345 and #2361 (the measurement left it open). Recommendation C was taken: all 188 runners in one mechanical PR. A test fails on any runner without `lock_timeout`.
+2. BB2-FU (#2379, comment 7392428498):
+   - Q1 B: SP-14 (`activity_log.logged_contact_level`) is held as FUTURE until a staff screen writes `pilot.activity_log`. No code path writes that table today, and a column plus a gate nothing calls would be a speculative schema (Jason's L1 rule).
+   - Q2 A: P14 notes show to the coach on the staff saves P22 gates as sparring-level: Coach Cards (one member and group), progression assignments and workout issues. Athlete-made saves show none.
+   - Q3 A: the app-note-events migration's list is edited in place.
+   - FU-4: the issuer labels as proposed, with no source line on screen.
+3. SAVEFAIL-P3 (#2378, comment 7392427931):
+   - Q1 A: no keys for restriction release date, LBC date, void, injury Edit or entered-in-error. These are guarded updates that cannot double.
+   - Q2 A: a repeated sparring save shows its notes again without recording a second showing.
+   - Q3 A: the Start training audit line is left as it is.
+4. Order on the files the two lanes share: SAVEFAIL-P3's restriction PR goes before BB2-FU's FU-4, and BB2-FU's FU-6 goes before SAVEFAIL-P3's sparring PR.
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-007 -- Footage rule: "we can use any boxing photage that we have rights to" (Jason confirms it as his ruling)
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): App Overwatch's question at line 2871 (2026-12-03T22:10:48.105Z) and Jason's typed answer at line 2888 (2026-12-03T22:11:45.439Z). The line itself was first typed by Jason on 2026-12-02 in the research lane's own session. OD-2026-12-02-016 noted that it appeared only in a research findings file and in no readable transcript. Lane PUNCH-0 asked for it to be confirmed and recorded (#2364, plan v4 item 3.5-14).
+
+App Overwatch asked: *"Is "we can use any boxing photage that we have rights to" your ruling to record?"*
+
+**Jason (2026-12-03 22:11:45 UTC):** *"Yes, record it"*
+
+**Ruling (Jason's words):** *"we can use any boxing photage that we have rights to"*
+
+**Reading (App Overwatch's, open to Jason's correction):**
+- The punch recognition work may use any boxing footage PPBF holds the rights to, not only clips the gym films itself. This opens PUNCH-0's pretraining arm, which waited on this record.
+- It sits beside OD-2026-12-02-016's data rule ("only use data from other people if we ckeep total right to what we build", REPORTED) and does not loosen it.
+- Whether PPBF holds the rights to a given source is settled per source; the licence meaning of an outside dataset stays as OD-2026-12-02-016 left it.
+
+**Status:** recorded 2026-12-03 by PR.
 
 ---
 
