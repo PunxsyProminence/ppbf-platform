@@ -456,6 +456,14 @@ describe('what a counter or a defense may name (RP-6)', () => {
       expect(wrote()).toBe(false);
     });
 
+    test.each([
+      ['counter_against_event_id', punch({ counterAgainstEventId: 'evt-new' })],
+      ['defends_against_event_id', defense({ defendsAgainstEventId: 'evt-new' })],
+    ])('%s naming the event itself is refused by name before anything is read', async (field, input) => {
+      expect((await recordLinked(V05, input))?.message).toBe(`Missing ${field}: an event cannot point at itself`);
+      expect(statements).toHaveLength(0);
+    });
+
     test('with no counter or defends link nothing is read, and the insert runs alone', async () => {
       mockWithTransaction.mockReset();
       expect(await attempt(V05, punch())).toBeNull();
@@ -548,9 +556,11 @@ describe('what a counter or a defense may name (RP-6)', () => {
 
     test.each([['a defense', TO_DEFENSE], ['a received punch', TO_RECEIVED]])(
       'a punch a defense defends against cannot become %s',
-      async (_label, changes) => {
-        expect((await edit(STORED_PUNCH, changes, { by_counter: false, by_defense: true }))?.message)
-          .toMatch(/^Missing event_class: a defense in this set defends against this event, so it stays a punch/);
+      async (label, changes) => {
+        expect((await edit(STORED_PUNCH, changes, { by_counter: false, by_defense: true }))?.message).toBe(
+          `Missing event_class: a defense in this set defends against this event, so it cannot become ${label}. `
+          + 'Clear what that defense defends against first.',
+        );
         expect(wrote()).toBe(false);
       },
     );

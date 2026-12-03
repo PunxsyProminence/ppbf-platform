@@ -1233,6 +1233,26 @@ describe('a received punch, through the store', () => {
       contactResult: null, contactZone: null, contactMs: null,
     };
     const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    /** Waits until another backend is waiting on a lock this connection holds;
+     * fails if none does within 10 s. Proves the wait, where a fixed sleep
+     * would pass a writer that simply had not got there yet. */
+    async function waitUntilBlockedBy(holder: Client): Promise<void> {
+      const { pid } = (await holder.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0];
+      const watcher = await freshClient();
+      try {
+        for (let tries = 0; tries < 100; tries += 1) {
+          const waiting = await watcher.query(
+            'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+            [pid],
+          );
+          if (waiting.rows.length > 0) return;
+          await sleep(100);
+        }
+        throw new Error('nothing waited on the held lock within 10 s');
+      } finally {
+        await watcher.end();
+      }
+    }
 
     test('recording: a counter answers a punch or a defense, never a received punch; a defense defends only against a punch', async () => {
       const setId = await newSet05(ANNOTATOR_A, await newClip('C-RP6-RECORD'));
@@ -1288,10 +1308,10 @@ describe('a received punch, through the store', () => {
         startMs: CLIP_START_MS + 4_000, endMs: CLIP_START_MS + 4_400, contactMs: CLIP_START_MS + 4_200,
       }));
       await edit(block.event_id, { defendsAgainstEventId: defended.event_id });
-      const stays = 'Missing event_class: a defense in this set defends against this event, so it stays a punch. '
-        + 'Clear what that defense defends against first.';
-      await expect(edit(defended.event_id, PUNCH_TO_DEFENSE)).rejects.toThrow(stays);
-      await expect(edit(defended.event_id, PUNCH_TO_RECEIVED)).rejects.toThrow(stays);
+      const stays = (becomes: string) => 'Missing event_class: a defense in this set defends against this event, '
+        + `so it cannot become ${becomes}. Clear what that defense defends against first.`;
+      await expect(edit(defended.event_id, PUNCH_TO_DEFENSE)).rejects.toThrow(stays('a defense'));
+      await expect(edit(defended.event_id, PUNCH_TO_RECEIVED)).rejects.toThrow(stays('a received punch'));
       expect((await annotations.listAnnotationEvents(ORG_ID, setId)).find((e) => e.event_id === defended.event_id)?.event_class)
         .toBe('punch');
 
@@ -1353,7 +1373,7 @@ describe('a received punch, through the store', () => {
           (row) => { settled = true; return row; },
           (error: Error) => { settled = true; return error; },
         );
-        await sleep(500);
+        await waitUntilBlockedBy(editor);
         expect(settled).toBe(false);
         await editor.query(
           `update pilot.calibration_annotation_events
@@ -1403,7 +1423,7 @@ describe('a received punch, through the store', () => {
           (row) => { settled = true; return row; },
           (error: Error) => { settled = true; return error; },
         );
-        await sleep(500);
+        await waitUntilBlockedBy(linker);
         expect(settled).toBe(false);
         await linker.query('commit');
 

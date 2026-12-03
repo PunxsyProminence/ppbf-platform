@@ -659,8 +659,14 @@ export async function recordAnnotationEvent(
   assertEventClassInVersion(context.ontology_version, eventClass);
   assertVersionEventRules(context.ontology_version, fields);
   assertFighterTracks(context.ontology_version, input.actorTrack, input.opponentTrack ?? null);
-  if (shape.receivedFromEventId !== null && shape.receivedFromEventId === requireNonEmpty(input.eventId, 'event_id')) {
-    throw new Error('Missing received_from_event_id: an event cannot point at itself');
+  for (const [field, target] of [
+    ['counter_against_event_id', shape.counterAgainstEventId],
+    ['defends_against_event_id', shape.defendsAgainstEventId],
+    ['received_from_event_id', shape.receivedFromEventId],
+  ] as const) {
+    if (target !== null && target === requireNonEmpty(input.eventId, 'event_id')) {
+      throw new Error(`Missing ${field}: an event cannot point at itself`);
+    }
   }
 
   const insertSql = `insert into pilot.calibration_annotation_events
@@ -837,7 +843,7 @@ const LINK_TARGET_RULES = [
   {
     field: 'counter_against_event_id',
     target: (shape: ResolvedEventShape) => shape.counterAgainstEventId,
-    allows: (eventClass: string) => eventClass !== RECEIVED_PUNCH_EVENT_CLASS,
+    allows: (eventClass: string) => eventClass === 'punch' || eventClass === 'defense',
     words: 'a counter answers a punch or a defense, never a received punch',
   },
   {
@@ -874,6 +880,10 @@ async function assertLinkTargets(
   }
 }
 
+const A_CLASS: Record<EventClass05, string> = {
+  punch: 'a punch', defense: 'a defense', [RECEIVED_PUNCH_EVENT_CLASS]: 'a received punch',
+};
+
 /** An edit in place that changes an event's class keeps every counter or
  * defends link in its set that names it valid. */
 async function assertClassKeepsLinksToIt(
@@ -895,13 +905,13 @@ async function assertClassKeepsLinksToIt(
   )).rows[0];
   if (named?.by_counter && !LINK_TARGET_RULES[0].allows(eventClass)) {
     throw new Error(
-      'Missing event_class: a counter in this set answers this event, so it cannot become a received punch. '
+      `Missing event_class: a counter in this set answers this event, so it cannot become ${A_CLASS[eventClass]}. `
       + 'Clear that counter first.',
     );
   }
   if (named?.by_defense && !LINK_TARGET_RULES[1].allows(eventClass)) {
     throw new Error(
-      'Missing event_class: a defense in this set defends against this event, so it stays a punch. '
+      `Missing event_class: a defense in this set defends against this event, so it cannot become ${A_CLASS[eventClass]}. `
       + 'Clear what that defense defends against first.',
     );
   }
@@ -1095,8 +1105,9 @@ export async function updateAnnotationEvent(
 
     // A relationship never points at the event itself. That it stays inside
     // this set is the composite foreign keys' to hold; their refusal is
-    // translated below. (For a counter or defends link it is also read first,
-    // with the kind of event named, by assertLinkTargets.)
+    // translated below. (A counter or defends link this edit sets or changes
+    // is also read first, with the kind of event named, by assertLinkTargets;
+    // the key's refusal stays as the backstop.)
     for (const [field, target] of [
       ['counter_against_event_id', fields.shape.counterAgainstEventId],
       ['defends_against_event_id', fields.shape.defendsAgainstEventId],
