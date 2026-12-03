@@ -201,7 +201,7 @@ export default function BodyPointProgress({
       </div>
 
       <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-        Every punch and defense is marked at three moments (start, middle, end). At each moment
+        Every event is marked at three moments (start, middle, end). At each moment
         all {expected} points are placed or marked not visible, with the lead side and the
         guard; each event takes one stance type.
       </p>
@@ -213,7 +213,7 @@ export default function BodyPointProgress({
 
       {events.length === 0 ? (
         <p className="t-muted mt-[var(--s3)]">
-          No events recorded yet. Body points are marked on each punch or defense after it is
+          No events recorded yet. Body points are marked on each event after it is
           recorded.
         </p>
       ) : (
