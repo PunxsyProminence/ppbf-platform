@@ -32,6 +32,7 @@ async function applyMigration() {
 
   try {
     await client.query('BEGIN');
+    await client.query("set local lock_timeout = '10s'");
 
     await client.query(sql);
 
