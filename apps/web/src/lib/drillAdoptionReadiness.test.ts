@@ -256,12 +256,52 @@ describe('adoptionReadiness: safety', () => {
     });
   });
 
-  // The gym's stored-once rules apply to every drill, so if they counted,
-  // loading one injury rule would make every drill "have stop rules" and this
-  // requirement would stop checking anything (R3; the flagged default: a drill
-  // needs at least one rule of its own).
-  test('stored-once rules alone do not make a drill ready', () => {
-    const drill = readyDrill({ stop_rules: [], universal_stop_rules: [universalRule(1), universalRule(2)] });
+  // Jason 2026-12-03 "Yes", option A: the gym's stored-once rules count as the stop rule
+  // of a drill with contact_level 'none' only. A contact drill still needs one of its own,
+  // and without any universal rule the old message stands.
+  test('a no-contact drill with no rule of its own is ready when a universal rule applies to it', () => {
+    const drill = readyDrill({ contact_level: 'none', stop_rules: [], universal_stop_rules: [universalRule(1)] });
+    expect(adoptionReadiness(drill)).toEqual({ ready: true, missing: [] });
+  });
+
+  test('a no-contact drill with no rule of its own and no universal rule loaded is not ready', () => {
+    const drill = readyDrill({ contact_level: 'none', stop_rules: [], universal_stop_rules: [] });
+    expect(adoptionReadiness(drill)).toEqual({ ready: false, missing: [NO_STOP_RULES] });
+  });
+
+  test('a contact drill with only a universal rule is not ready, at every contact level', () => {
+    for (const contact_level of ['light_technical', 'conditioned', 'controlled_sparring', 'open_sparring']) {
+      const drill = readyDrill({ contact_level, stop_rules: [], universal_stop_rules: [universalRule(1)] });
+      expect({ contact_level, ...adoptionReadiness(drill) }).toEqual({ contact_level, ready: false, missing: [NO_STOP_RULES] });
+    }
+  });
+
+  test('a rule with blank levels (null or empty) or one listing none among several covers a no-contact drill', () => {
+    for (const levels of [null, [], ['none'], ['light_technical', 'none']]) {
+      const rule = { ...universalRule(1), applies_to_contact_levels: levels };
+      const drill = readyDrill({ contact_level: 'none', stop_rules: [], universal_stop_rules: [rule] });
+      expect({ levels, ...adoptionReadiness(drill) }).toEqual({ levels, ready: true, missing: [] });
+    }
+  });
+
+  test('a missing, empty or unexpected contact level never takes the exception', () => {
+    for (const contact_level of [undefined, '', 'None', ' none', 'unknown']) {
+      const drill = readyDrill({ stop_rules: [], universal_stop_rules: [universalRule(1)] });
+      (drill as { contact_level?: string }).contact_level = contact_level;
+      expect({ contact_level, ...adoptionReadiness(drill) }).toEqual({ contact_level, ready: false, missing: [NO_STOP_RULES] });
+    }
+  });
+
+  test('a universal rule that names other contact levels does not cover a no-contact drill', () => {
+    const rule = { ...universalRule(1), applies_to_contact_levels: ['conditioned'] };
+    const drill = readyDrill({ contact_level: 'none', stop_rules: [], universal_stop_rules: [rule] });
+    expect(adoptionReadiness(drill)).toEqual({ ready: false, missing: [NO_STOP_RULES] });
+  });
+
+  // For a contact drill the gym's rules still never count: if they did, loading one
+  // injury rule would make every contact drill "have stop rules" (R3).
+  test('stored-once rules alone do not make a contact drill ready', () => {
+    const drill = readyDrill({ contact_level: 'light_technical', stop_rules: [], universal_stop_rules: [universalRule(1), universalRule(2)] });
     expect(adoptionReadiness(drill)).toEqual({ ready: false, missing: [NO_STOP_RULES] });
   });
 

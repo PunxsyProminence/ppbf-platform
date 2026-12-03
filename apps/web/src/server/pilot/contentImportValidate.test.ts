@@ -715,6 +715,54 @@ describe('warnings never block', () => {
     expect(warning?.message).toEqual(expect.stringContaining('no stop rules'));
   });
 
+  describe('the stored-once injury rule and adoption readiness (Jason 2026-12-03 "Yes", option A)', () => {
+    const universalFile = (levels = '') => input('seed_universal_stop_rules.csv', [
+      { universal_rule_id: 'new:injury', ordinal: '1', condition_text: 'Stop the drill for any injury.', rule_kind: 'safety', applies_to_contact_levels: levels },
+    ]);
+    const noOwnRule = (overrides: Record<string, string> = {}) => [
+      input('seed_drill_library.csv', [drill(overrides)]),
+      input('seed_drill_scale_levels.csv', [scale('new:mirror-jab', 'A', false), scale('new:mirror-jab', 'B', true), scale('new:mirror-jab', 'C', false)]),
+    ];
+    const readinessMessage = (result: ValidationResult) => result.warnings.find((w) => w.code === 'adoption_readiness')?.message ?? '';
+
+    it('a no-contact drill with no rule of its own warns when no universal rule is loaded', () => {
+      expect(readinessMessage(run(noOwnRule()))).toEqual(expect.stringContaining('no stop rules'));
+    });
+
+    it('the same drill does not warn about stop rules once a universal rule that applies to it is in the package', () => {
+      expect(readinessMessage(run([...noOwnRule(), universalFile()]))).not.toEqual(expect.stringContaining('no stop rules'));
+    });
+
+    it('a contact drill with only a universal rule still warns', () => {
+      const result = run([...noOwnRule({ contact_level: 'light_technical' }), universalFile()]);
+      expect(readinessMessage(result)).toEqual(expect.stringContaining('no stop rules'));
+    });
+
+    it('a universal rule that names other contact levels does not cover a no-contact drill', () => {
+      expect(readinessMessage(run([...noOwnRule(), universalFile('conditioned')]))).toEqual(expect.stringContaining('no stop rules'));
+    });
+
+    it('a drill the package names empty in the stop-rule file loses the baseline rules; rows given beat the name', () => {
+      const emptyRow = { organization_id: '{{PPBF_ORG_ID}}', drill_id: 'new:mirror-jab', child_file: 'seed_drill_stop_rules.csv' };
+      const baseline = parsePackage([
+        input('seed_drill_library.csv', [drill()]),
+        input('seed_drill_stop_rules.csv', [stop('new:mirror-jab', '1')]),
+      ]).parsed;
+      const library = input('seed_drill_library.csv', [drill({ purpose: 'Build a jab that comes home, again.' })]);
+      // Named empty, no rows given: the drill has none, whatever the baseline holds.
+      const named = run([library, input('seed_drill_empty_children.csv', [emptyRow])], baseline);
+      expect(readinessMessage(named)).toEqual(expect.stringContaining('no stop rules'));
+      // Named empty and rows given: the rows win.
+      const both = run([library, input('seed_drill_empty_children.csv', [emptyRow]), input('seed_drill_stop_rules.csv', [stop('new:mirror-jab', '1')])], baseline);
+      expect(readinessMessage(both)).not.toEqual(expect.stringContaining('no stop rules'));
+    });
+
+    it('the warning agrees with adoptionReadiness on the committed shape: the baseline universal rule counts', () => {
+      const baseline = parsePackage([universalFile()]).parsed;
+      expect(readinessMessage(run(noOwnRule(), baseline))).not.toEqual(expect.stringContaining('no stop rules'));
+    });
+  });
+
   it('a new DRAFT drill warns that no gym can adopt it until a coach floor-tests it (OD-2026-10-06-026 ruling 3)', () => {
     const inputs = goodDrillPackage({
       field_provenance: 'COACHING-CRAFT DRAFT — no directly relevant research retrieved; REQUIRES FLOOR VALIDATION',

@@ -414,8 +414,11 @@ export async function listDrillLibrary(
  * row of THIS version -- the drill's own rules, the legacy scope='universal'
  * lines included. universal_stop_rules is the gym's current stored-once set that
  * applies to this drill's contact level. They are separate arrays because
- * adoption readiness counts only the first (drillAdoptionReadiness.ts), and a
- * merged list would let one gym-wide rule make every drill look ready.
+ * adoption readiness counts the first for every drill, and counts the second
+ * for a drill with contact_level 'none' and no rule of its own ONLY (Jason
+ * 2026-12-03 "Yes", option A; drillAdoptionReadiness.ts). A contact drill still
+ * needs a rule of its own, and a merged list would let one gym-wide rule make
+ * every drill look ready.
  */
 export async function getDrillWithDetail(organizationId: string, drillId: string): Promise<DrillWithDetail | null> {
   const drill = await queryOne<DrillLibraryRow>(
