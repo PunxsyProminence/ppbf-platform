@@ -42,6 +42,12 @@ jest.mock('@/src/server/pilot/access', () => {
 
 jest.mock('@/src/server/pilot/workoutTemplates', () => ({
   issueWorkoutTemplate: jest.fn(),
+  // The issued steps' items, below sparring: the P14 notes (lane BB2-FU, FU-6) add nothing to
+  // these answers. appNotesAssignments.pg.test.ts proves the sparring-level answer.
+  getWorkoutTemplateWithItems: jest.fn(async () => ({
+    template: {},
+    items: [{ item_id: 'wti_1', contact_level: 'none' }, { item_id: 'wti_2', contact_level: 'light_technical' }],
+  })),
 }));
 
 jest.mock('@/src/server/pilot/trainingHolds', () => ({

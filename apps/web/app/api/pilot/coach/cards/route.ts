@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
+import { notesForAssignedWork } from '@/src/server/pilot/appNotes';
 import {
   issueCoachCard,
   issueCoachCardToProgram,
@@ -10,7 +11,7 @@ import {
 import { DRILL_DIFFICULTIES, getDrill, isDrillDifficulty } from '@/src/server/pilot/drills';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
-import { medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
+import { drillIsAtSparringLevel, medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import { requireAssignableDrillId } from '@/src/server/pilot/progression';
 import { listIssuedWorkoutsForAssignments, type IssuedWorkoutStep } from '@/src/server/pilot/workoutIssues';
 
@@ -127,8 +128,23 @@ export async function POST(request: NextRequest) {
         assignedByAccountId: principal.accountId,
         ...content,
       });
+      // Backbone P14 notes (lane BB2-FU, FU-6; plan PR #2379 Q2 A), after the
+      // save: a sparring-level card shows the coach the member's notes. They
+      // inform and never block. Below sparring there are none and the answer
+      // is as it was.
+      const appNotes = await notesForAssignedWork({
+        organizationId: principal.organizationId,
+        shownToAccountId: principal.accountId,
+        kind: 'drill_assignment',
+        members: [{ athleteId, sourceId: card.assignment_id }],
+        isSparringLevel: () => drillIsAtSparringLevel(principal.organizationId, drillId),
+      }).catch(() => null);
       return NextResponse.json(
-        restrictionNote ? { ...card, medical_restriction_note: restrictionNote } : card,
+        {
+          ...card,
+          ...(restrictionNote ? { medical_restriction_note: restrictionNote } : {}),
+          ...(appNotes !== undefined ? { app_notes: appNotes } : {}),
+        },
         { status: 201 },
       );
     }
@@ -145,9 +161,19 @@ export async function POST(request: NextRequest) {
       return hiddenNotFound();
     }
 
+    // The P14 notes for each member the card reached (FU-6), each recorded
+    // under that member's own assignment; the report's `issued` names them.
+    const appNotes = await notesForAssignedWork({
+      organizationId: principal.organizationId,
+      shownToAccountId: principal.accountId,
+      kind: 'drill_assignment',
+      members: result.issued.map((card) => ({ athleteId: card.athlete_id, sourceId: card.assignment_id })),
+      isSparringLevel: () => drillIsAtSparringLevel(principal.organizationId, drillId),
+    }).catch(() => null);
+
     // The issued/skipped split is the report the UI shows verbatim -- a
     // group card that reached 9 of 11 members must say so, not imply 11.
-    return NextResponse.json(result, { status: 201 });
+    return NextResponse.json(appNotes !== undefined ? { ...result, app_notes: appNotes } : result, { status: 201 });
   } catch (error) {
     return jsonError(error);
   }

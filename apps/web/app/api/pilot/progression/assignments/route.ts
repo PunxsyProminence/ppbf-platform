@@ -2,9 +2,10 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { getCoachDisplayName } from '@/src/server/pilot/achievements';
+import { notesForAssignedWork } from '@/src/server/pilot/appNotes';
 import { DRILL_DIFFICULTIES, getDrill, isDrillDifficulty } from '@/src/server/pilot/drills';
 import { ValidationError } from '@/src/server/pilot/errors';
-import { medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
+import { drillIsAtSparringLevel, medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import {
   assignDrill,
   getAthleteAssignments,
@@ -197,11 +198,22 @@ export async function POST(request: NextRequest) {
     // (readStaffHoldWarning does not throw). The key is absent when the athlete
     // is not held, so an unheld athlete's answer is exactly what it was before.
     const holdWarning = await readStaffHoldWarning(principal.role, principal.organizationId, body.athlete_id);
+    // Backbone P14 notes (lane BB2-FU, FU-6; plan PR #2379 Q2 A), after the
+    // save: a sparring-level assignment shows the coach the member's notes.
+    // They inform and never block; below sparring the answer is as it was.
+    const appNotes = await notesForAssignedWork({
+      organizationId: principal.organizationId,
+      shownToAccountId: principal.accountId,
+      kind: 'drill_assignment',
+      members: [{ athleteId: body.athlete_id, sourceId: assignment.assignment_id }],
+      isSparringLevel: () => drillIsAtSparringLevel(principal.organizationId, drillId),
+    }).catch(() => null);
     return NextResponse.json(
       {
         ...assignment,
         ...(holdWarning ? { hold_warning: holdWarning } : {}),
         ...(restrictionNote ? { medical_restriction_note: restrictionNote } : {}),
+        ...(appNotes !== undefined ? { app_notes: appNotes } : {}),
       },
       { status: 201 },
     );

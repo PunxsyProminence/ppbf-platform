@@ -4,11 +4,12 @@ import { NextResponse, type NextRequest } from 'next/server';
 // holds every registered route to exactly this import.
 import { requireRole } from '@/src/server/pilot/access';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
+import { notesForAssignedWork } from '@/src/server/pilot/appNotes';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
-import { medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
+import { drillIsAtSparringLevel, isGatedContactLevel, medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import { readStaffHoldWarning } from '@/src/server/pilot/trainingHolds';
-import { issueWorkoutTemplate } from '@/src/server/pilot/workoutTemplates';
+import { getWorkoutTemplateWithItems, issueWorkoutTemplate } from '@/src/server/pilot/workoutTemplates';
 
 export const runtime = 'nodejs';
 
@@ -135,6 +136,35 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // Backbone P14 notes (lane BB2-FU, FU-6; plan PR #2379 Q2 A), after the
+    // save, on a new issue only (a repeat wrote nothing). At sparring level as
+    // P22 gates a workout: a step stored at controlled or open sparring
+    // (recordWorkoutIssue), or a step's drill at that level (issueCoachCard).
+    // A step's stored level is its template item's (issueWorkoutTemplate copies
+    // item.contact_level), read from the version just issued; an issued step
+    // whose item cannot be read is unknown, never "below sparring". One showing
+    // per note, recorded under the issue.
+    const organizationId = principal.organizationId;
+    const appNotes = await notesForAssignedWork({
+      organizationId,
+      shownToAccountId: principal.accountId,
+      kind: 'workout_issue',
+      members: [{ athleteId, sourceId: result.issue_id }],
+      isSparringLevel: async () => {
+        const detail = await getWorkoutTemplateWithItems(organizationId, result.template.template_id);
+        for (const step of result.steps) {
+          const item = detail?.items.find((candidate) => candidate.item_id === step.item_id);
+          if (!item) throw new Error('APP_NOTES_ISSUED_STEP_NOT_READ');
+          if (isGatedContactLevel(item.contact_level)) return true;
+        }
+        for (const step of result.steps) {
+          const drillId = step.assignment.drill_id;
+          if (drillId && (await drillIsAtSparringLevel(organizationId, drillId))) return true;
+        }
+        return false;
+      },
+    }).catch(() => null);
+
     return NextResponse.json(
       {
         ok: true,
@@ -160,6 +190,7 @@ export async function POST(request: NextRequest) {
         untested_drills: result.untested,
         ...(holdWarning ? { hold_warning: holdWarning } : {}),
         ...(restrictionNote ? { medical_restriction_note: restrictionNote } : {}),
+        ...(appNotes !== undefined ? { app_notes: appNotes } : {}),
       },
       { status: 201 },
     );
