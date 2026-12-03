@@ -559,16 +559,11 @@ export default function CoachSparringExposurePage() {
         const data = await fetchRecent(athleteId, windowDays);
         setRecent(data);
         setRecentState('loaded');
-        // The form accepts a backdated day. A day the read window does not reach
-        // (with two days' slack for the gym's clock) cannot show the segment, so
-        // its absence proves nothing.
-        const windowStart = new Date(Date.now() - (windowDays - 2) * 86_400_000).toISOString().slice(0, 10);
-        const inWindow = String(body.session_date) >= windowStart;
         const same = (e: Entry) => e.sparring_day === body.session_date
           && e.time_under_impact_sec === body.time_under_impact_sec
           && e.sparring_type === body.sparring_type;
         if (data.entries.some((e) => same(e) && beforeIds !== null && !beforeIds.has(e.exposure_id))) outcome = 'saved';
-        else if (!data.entries_truncated && inWindow && (beforeIds !== null || !data.entries.some(same))) outcome = 'not_saved';
+        else if (!data.entries_truncated && (beforeIds !== null || !data.entries.some(same))) outcome = 'not_saved';
       } catch {
         outcome = 'unknown';
       }

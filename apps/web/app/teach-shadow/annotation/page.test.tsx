@@ -904,10 +904,10 @@ describe('the submit gate and the edit warning (body-point sets)', () => {
     expect(screen.queryByTestId('submit-gate')).toBeNull();
   });
 
-  test('editing an event that holds marks warns first, with the count; the coach can keep the marks', async () => {
+  test('editing an event that holds marks opens the editor at once: no replace warning, and the save is a PATCH', async () => {
     global.fetch = mockFetch({
       set: BODY_POINT_SET,
-      events: [PUNCH_EVENT],
+      events: [{ ...PUNCH_EVENT, contact_ms: 12_600 }],
       bodyData: { ...BODY_DATA, stance_labels: [{ event_id: 'evt-1', stance_type: 'other' }] },
     });
 
@@ -915,26 +915,40 @@ describe('the submit gate and the edit warning (body-point sets)', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     });
-
-    expect(screen.queryByLabelText('Punch type')).toBeNull();
-    const warning = screen.getByTestId('event-marks-warning').textContent ?? '';
-    expect(warning).toContain('This punch holds body-point marks');
-    expect(warning).toContain('2 points on 1 moment, and its stance type.');
-    expect(warning).toContain('replaces the event and removes all of them');
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Keep the marks' }));
-    });
     expect(screen.queryByTestId('event-marks-warning')).toBeNull();
-    expect(screen.queryByLabelText('Punch type')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Edit event' })).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Punch type'), { target: { value: 'lead_hook' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    });
 
+    expect(screen.queryByTestId('save-marks-warning')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Replace it and remove the marks' })).toBeNull();
+    const writes = calls.filter((call) => call.url.includes('/calibration/events') && call.method !== 'GET');
+    expect(writes.map((write) => write.method)).toEqual(['PATCH']);
+    expect(writes[0].body).toMatchObject({ event_id: 'evt-1', punch_type: 'lead_hook' });
+  });
+
+  test('a field the server refuses on a marked event is shown in the server\'s own words', async () => {
+    const refusal = 'Conflict: this event has body marks, so its start cannot change. Remove its marked moments first.';
+    global.fetch = mockFetch({
+      set: BODY_POINT_SET,
+      events: [{ ...PUNCH_EVENT, contact_ms: 12_600 }],
+      eventsResponse: () => ({ ok: false, body: { error: refusal } }),
+    });
+
+    await openClip();
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Open the editor anyway' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     });
-    expect(screen.getByLabelText('Punch type')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain(refusal);
+    });
   });
 
   test('deleting an event that holds marks warns first; nothing is sent until the second press', async () => {
@@ -987,54 +1001,6 @@ describe('the submit gate and the edit warning (body-point sets)', () => {
     expect(screen.getByTestId('body-point-progress')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Submit annotation set' }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByRole('button', { name: /Yes, submit/ })).toBeNull();
-  });
-
-  test('an event with only a stance type still warns before an edit', async () => {
-    global.fetch = mockFetch({
-      set: BODY_POINT_SET,
-      events: [PUNCH_EVENT],
-      bodyData: { ...BODY_DATA, moments: [], stance_labels: [{ event_id: 'evt-1', stance_type: 'other' }], missing: [] },
-    });
-
-    await openClip();
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    });
-    expect(screen.getByTestId('event-marks-warning').textContent).toContain('0 points on 0 moments, and its stance type.');
-  });
-
-  test('"Save replacement" asks again when the event holds marks, and nothing is sent until the coach says so', async () => {
-    // A clean contact with its contact time: an event the form accepts as is.
-    global.fetch = mockFetch({ set: BODY_POINT_SET, events: [{ ...PUNCH_EVENT, contact_ms: 12_600 }] });
-
-    await openClip();
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Open the editor anyway' }));
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Save replacement' }));
-    });
-
-    expect(calls.some((call) => call.url.includes('/calibration/events'))).toBe(false);
-    expect(screen.getByTestId('save-marks-warning').textContent).toContain('2 points on 1 moment');
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Keep the marks' }));
-    });
-    expect(screen.queryByTestId('save-marks-warning')).toBeNull();
-    expect(screen.getByLabelText('Punch type')).toBeTruthy(); // the editor stays open
-    expect(calls.some((call) => call.url.includes('/calibration/events'))).toBe(false);
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Save replacement' }));
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Replace it and remove the marks' }));
-    });
-    const write = calls.find((call) => call.url.includes('/calibration/events'));
-    expect(write?.method).toBe('PUT');
   });
 
   test('an event with no marks edits and deletes without a warning', async () => {
@@ -1515,10 +1481,10 @@ describe('body-point marking', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Save replacement' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     });
     const write = calls.find((call) => call.url.includes('/calibration/events'));
-    expect(write?.method).toBe('PUT');
+    expect(write?.method).toBe('PATCH');
     expect(write?.body).toMatchObject({ stance: '', peak_ms: '' });
   });
 
