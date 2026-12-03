@@ -76,6 +76,10 @@ function resolveSslConfig() {
 // 0.4 IS ASSERTED THE SAME WAY, because a database reached before 0.4 existed
 // refuses every point of a 0.4 set. The CHECK needs no 0.4 clause: 0.4 drops
 // two points and adds none, so 0.3's vocabulary already holds all of 0.4's.
+//
+// 0.5 IS ASSERTED THE SAME WAY, because a database reached before 0.5 existed
+// refuses every moment of a 0.5 set. 0.5 keeps 0.4's 23 points, so the CHECK
+// needs no 0.5 clause either.
 const READINESS_QUERY = `
   select
     to_regclass('pilot.calibration_body_moments') is not null as moments_table_ready,
@@ -181,6 +185,16 @@ const READINESS_QUERY = `
       where oid = to_regprocedure('pilot.calibration_body_moments_guard()')
         and prosrc like '%''boxing-ontology-0.4''%'
     ) as moments_guard_0_4_ready,
+    exists (
+      select 1 from pg_proc
+      where oid = to_regprocedure('pilot.calibration_body_points_guard()')
+        and prosrc like '%''boxing-ontology-0.5''%'
+    ) as points_guard_0_5_ready,
+    exists (
+      select 1 from pg_proc
+      where oid = to_regprocedure('pilot.calibration_body_moments_guard()')
+        and prosrc like '%''boxing-ontology-0.5''%'
+    ) as moments_guard_0_5_ready,
     exists (
       select 1 from pg_constraint
       where conrelid = to_regclass('pilot.calibration_body_points')
