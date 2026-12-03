@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 
+import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import WorkAxis from '@/components/WorkAxis';
 import { apiBase } from '@/lib/apiBase';
@@ -227,7 +228,13 @@ function newRequestKey(): string | null {
 }
 
 type IssueOutcome =
-  | { kind: 'issued'; athleteName: string; cards: number | null; adopted: string[]; updated?: string[]; untested?: string[]; hold: HoldNote; already?: boolean }
+  | {
+    kind: 'issued'; athleteName: string; cards: number | null; adopted: string[]; updated?: string[]; untested?: string[];
+    hold: HoldNote; already?: boolean;
+    // P14 notes on a sparring-level workout (lane BB2-FU, FU-7; plan PR #2379 Q2 A).
+    // Absent below sparring; 'not_checked' when the answer said null.
+    notes?: NotesAnswer;
+  }
   // A 201 whose body could not be read: the cards exist, the details do not.
   | { kind: 'issued_unread'; athleteName: string }
   | { kind: 'refused'; message: string; drills: RefusedDrill[] }
@@ -407,6 +414,7 @@ function IssueToAthlete({
             updated: namedDrills(payload.updated_drills),
             untested: namedDrills(payload.untested_drills),
             hold: holdNoteFrom(payload.hold_warning),
+            ...('app_notes' in payload ? { notes: readNotesAnswer(payload.app_notes) } : {}),
           }
           : { kind: 'issued_unread', athleteName: chosen.full_name });
       } else if (response.status === 409 && payload?.code === 'WORKOUT_TEMPLATE_ISSUE_REFUSED') {
@@ -621,6 +629,20 @@ function IssueToAthlete({
             </p>
           )}
         </div>
+
+        {/* P14 notes (lane BB2-FU, FU-7): information after the issue, never a
+            hold, outside the status region so the cards are not read out twice.
+            An answer that could not be read says the notes could not be checked. */}
+        {outcome?.kind === 'issued' && outcome.notes && (
+          <div className="mt-[var(--s3)]" data-testid="issue-app-notes">
+            <AppNotesList answer={outcome.notes} />
+          </div>
+        )}
+        {outcome?.kind === 'issued_unread' && (
+          <div className="mt-[var(--s3)]" data-testid="issue-app-notes">
+            <AppNotesList answer="not_checked" />
+          </div>
+        )}
 
         {outcome?.kind === 'refused' && (
           <div role="alert" className="flex flex-col gap-[var(--s2)]">
