@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import { apiBase } from '@/lib/apiBase';
 import type { PlanBlock, PlanSession, StartedPlan } from '@/src/server/pilot/athletePlanProgress';
 import { RosterFailed, todayLocal } from './StartOnPlan';
@@ -41,6 +42,7 @@ interface Payload {
   issue_id?: string;
   already_issued?: boolean;
   hold_warning?: unknown;
+  app_notes?: unknown;
 }
 
 async function send(url: string, method: 'POST' | 'DELETE', body: unknown) {
@@ -146,6 +148,9 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [hold, setHold] = useState<HoldNote>(null);
+  // P14 notes on a sparring-level workout issue (lane BB2-FU, FU-7; plan PR
+  // #2379 Q2 A): information after the issue, never a hold; cleared with it.
+  const [notes, setNotes] = useState<NotesAnswer | null>(null);
   // Request keys of issues with no settled answer yet, by athlete and session,
   // kept across athlete switches: coming back to an athlete sends the same key.
   const issueKeys = useRef<Record<string, string | null>>({});
@@ -227,6 +232,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
     setAthleteId(id);
     setMessage('');
     setHold(null);
+    setNotes(null);
     setShown({});
     setIssued({});
     void load(id);
@@ -241,12 +247,13 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
   async function act(
     run: () => Promise<Sent>,
     done: string,
-    options: { after?: (payload: Payload) => void; failed?: (result: Sent | null) => string; unread?: string } = {},
+    options: { after?: (payload: Payload, readable: boolean) => void; failed?: (result: Sent | null) => string; unread?: string } = {},
   ) {
     busyNow.current = true;
     setBusy(true);
     setMessage('');
     setHold(null);
+    setNotes(null);
     try {
       let result: Sent;
       try {
@@ -261,7 +268,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
       }
       // Done, whatever else is true; an answer whose body cannot be read loses the details, never the fact.
       setMessage(!result.readable && options.unread ? options.unread : done);
-      options.after?.(result.payload);
+      options.after?.(result.payload, result.readable);
       await load(chosen.current);
     } finally {
       busyNow.current = false;
@@ -313,9 +320,13 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
       return result;
     }, 'Issued. It is not marked: mark it yourself when it is done.', {
       unread: ISSUE_UNREAD,
-      after: (payload) => {
+      after: (payload, readable) => {
         if (payload.issue_id) setIssued((current) => ({ ...current, [session.block_session_id]: payload.issue_id as string }));
         setHold(holdNoteFrom(payload.hold_warning));
+        // Absent below sparring (nothing to show); null, or an answer that could
+        // not be read, says the notes could not be checked: unknown is never none.
+        if (!readable) setNotes('not_checked');
+        else if ('app_notes' in payload) setNotes(readNotesAnswer(payload.app_notes));
       },
       // A 5xx's own text is not repeated, and an unknown outcome is not "nothing happened".
       failed: (result) => {
@@ -397,6 +408,11 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
         <p className="t-body mt-[var(--s2)] font-semibold text-[color:var(--bone-100)]">
           Whether this athlete is under a training hold could not be read; check the training holds record.
         </p>
+      )}
+      {notes && (
+        <div className="mt-[var(--s3)]" data-testid="plan-issue-app-notes">
+          <AppNotesList answer={notes} />
+        </div>
       )}
       {plans !== null && plans.length === 0 && (
         <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">This athlete has not been started on this plan.</p>
