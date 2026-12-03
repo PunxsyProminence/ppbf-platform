@@ -172,8 +172,8 @@ describe('which stages (D1, P3)', () => {
     expect(placed().stage).toBe('T2');
   });
 
-  it('reads an old placement under its spine key, with the age basis and the stage list', async () => {
-    placements.set('ath-minor', { placement_id: 'pl-1', stage_key: 'elite', lane: 'standard' });
+  it('reads a placement as stored, with the age basis and the stage list', async () => {
+    placements.set('ath-minor', { placement_id: 'pl-1', stage_key: 'AM2', lane: 'standard' });
     const reading = await getAthletePathway(coach, 'ath-minor', NOW);
     expect(reading.current?.stage_key).toBe('AM2');
     expect(reading.history.map((p) => p.stage_key)).toEqual(['AM2']);

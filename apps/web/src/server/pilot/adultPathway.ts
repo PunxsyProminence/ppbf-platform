@@ -237,10 +237,6 @@ function cleanText(value: string | undefined, field: string): string {
   return text;
 }
 
-function onSpine(row: PathwayPlacementRow): PathwayPlacementRow {
-  return { ...row, stage_key: spineStageKey(row.stage_key) };
-}
-
 /** Staff read: age basis, current placement, recent history, live checkpoints and the stage list. */
 export async function getAthletePathway(
   actor: ActorIdentity,
@@ -276,8 +272,8 @@ export async function getAthletePathway(
   );
   return {
     ageBasis: pathwayAgeBasis(athlete?.dob ?? null, now),
-    current: current ? onSpine(current) : null,
-    history: history.map(onSpine),
+    current: current ?? null,
+    history,
     checkpoints,
     stages: await readStages(org),
   };
