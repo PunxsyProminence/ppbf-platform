@@ -389,11 +389,11 @@ describe('which version answers which question', () => {
     ]);
   });
 
-  test('0.5 is known and carries body points, but is not labelled or stamped yet (plan #2350, RP-1a)', () => {
-    // The received-punch class and its rules arrive in a later migration
-    // (plan PR #2350, RP-1b); the page opens 0.5 in RP-4.
-    expect(ANNOTATABLE_ONTOLOGY_VERSIONS).not.toContain(BOXING_ONTOLOGY_VERSION_0_5);
-    expect(PROJECT_CREATION_ONTOLOGY_VERSION).not.toBe(BOXING_ONTOLOGY_VERSION_0_5);
+  test('0.5 is labelled and every new study is created on it (plan #2350, RP-4)', () => {
+    // The page labels a received punch from RP-4; studies already on 0.4
+    // stay on 0.4 (OD-2026-10-02-008 4A).
+    expect(ANNOTATABLE_ONTOLOGY_VERSIONS).toContain(BOXING_ONTOLOGY_VERSION_0_5);
+    expect(PROJECT_CREATION_ONTOLOGY_VERSION).toBe(BOXING_ONTOLOGY_VERSION_0_5);
   });
 
   test('0.5 adds the received punch after 0.1\'s two classes, which stay as they are (plan #2350, RP-1b)', () => {
@@ -410,12 +410,11 @@ describe('which version answers which question', () => {
     expect([...RECEIVED_CONTACT_ZONES, 'none'].sort()).toEqual([...CONTACT_ZONES].sort());
   });
 
-  test('0.4 is labelled and every new study is created on it (OD-2026-10-04-024; TEACH-T T-1)', () => {
-    // -024 kept 0.4 closed "until the body-point marking screen exists". The
-    // labelling page now marks 0.4's points and the server enforces 0.4's
-    // event rules, so new studies are body-point studies.
-    expect(PROJECT_CREATION_ONTOLOGY_VERSION).toBe(BOXING_ONTOLOGY_VERSION_0_4);
+  test('0.4 stays labelled so its studies finish on 0.4 (OD-2026-10-04-024; OD-2026-10-02-008 4A)', () => {
+    // -024 kept 0.4 closed "until the body-point marking screen exists"; the
+    // page marks its points. New studies are 0.5 from RP-4, never 0.4.
     expect(ANNOTATABLE_ONTOLOGY_VERSIONS).toContain(BOXING_ONTOLOGY_VERSION_0_4);
+    expect(PROJECT_CREATION_ONTOLOGY_VERSION).not.toBe(BOXING_ONTOLOGY_VERSION_0_4);
   });
 
   test('0.1 studies stay labellable so they finish on their own labels (OD-2026-10-02-008 4A)', () => {
@@ -425,7 +424,11 @@ describe('which version answers which question', () => {
   test('0.2 and 0.3 are never opened; their marks stay as made (OD-2026-10-04-024 2A)', () => {
     expect(ANNOTATABLE_ONTOLOGY_VERSIONS).not.toContain(BOXING_ONTOLOGY_VERSION_0_2);
     expect(ANNOTATABLE_ONTOLOGY_VERSIONS).not.toContain(BOXING_ONTOLOGY_VERSION_0_3);
-    expect([...ANNOTATABLE_ONTOLOGY_VERSIONS]).toEqual([BOXING_ONTOLOGY_VERSION_0_1, BOXING_ONTOLOGY_VERSION_0_4]);
+    expect([...ANNOTATABLE_ONTOLOGY_VERSIONS]).toEqual([
+      BOXING_ONTOLOGY_VERSION_0_1,
+      BOXING_ONTOLOGY_VERSION_0_4,
+      BOXING_ONTOLOGY_VERSION_0_5,
+    ]);
   });
 });
 

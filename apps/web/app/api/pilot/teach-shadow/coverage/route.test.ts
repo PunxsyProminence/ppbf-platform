@@ -62,7 +62,8 @@ const CAPTURE_ROW = {
 
 const CLIPS_CUT_ROW = { clips_cut: 24 };
 
-/** One version's labelling counts. The 0.1 row; 0.4 answers LABELLING_ROW_04. */
+/** One version's labelling counts. The 0.1 row; 0.4 answers LABELLING_ROW_04,
+ *  0.5 LABELLING_ROW_05. */
 const LABELLING_ROW = {
   submitted_sets: 9,
   clips_with_two_submitted_sets: 4,
@@ -79,8 +80,17 @@ const LABELLING_ROW_04 = {
   gold_candidates: 0,
 };
 
+const LABELLING_ROW_05 = {
+  submitted_sets: 1,
+  clips_with_two_submitted_sets: 0,
+  adjudications: 0,
+  gold_records: 0,
+  gold_candidates: 0,
+};
+
 const V01 = 'boxing-ontology-0.1';
 const V04 = 'boxing-ontology-0.4';
+const V05 = 'boxing-ontology-0.5';
 
 const REFUSED_ROWS = [
   { reason: 'CONTENT_SCREEN_REFUSED', files: 2, awaiting: 1 },
@@ -91,23 +101,32 @@ const REFUSED_ROWS = [
  *  query names itself instead of arriving as an opaque 500. */
 let unmatchedSql: string[] = [];
 
-/** punchRows / defenseRows answer for 0.1; the *04 ones answer for 0.4. */
+/** punchRows / defenseRows answer for 0.1; the *04 ones for 0.4, *05 for 0.5. */
 function installQueryMock(options: {
   punchRows?: PunchRow[];
   defenseRows?: DefenseRow[];
   punchRows04?: PunchRow[];
   defenseRows04?: DefenseRow[];
+  punchRows05?: PunchRow[];
+  defenseRows05?: DefenseRow[];
 } = {}) {
-  const { punchRows = [], defenseRows = [], punchRows04 = [], defenseRows04 = [] } = options;
+  const {
+    punchRows = [], defenseRows = [], punchRows04 = [], defenseRows04 = [], punchRows05 = [], defenseRows05 = [],
+  } = options;
+  const byVersion = <T,>(version: unknown, v01: T, v04: T, v05: T): T => {
+    if (version === V04) return v04;
+    if (version === V05) return v05;
+    return v01;
+  };
 
   mockQuery.mockImplementation(async (text: string, params: unknown[] = []) => {
     const version = params[1];
     if (text.includes('as recording_sessions')) return [CAPTURE_ROW];
     if (text.includes("scan_state = 'blocked'")) return REFUSED_ROWS;
     if (text.includes('as clips_cut')) return [CLIPS_CUT_ROW];
-    if (text.includes('as submitted_sets')) return [version === V04 ? LABELLING_ROW_04 : LABELLING_ROW];
-    if (text.includes("e.event_class = 'punch'")) return version === V04 ? punchRows04 : punchRows;
-    if (text.includes("e.event_class = 'defense'")) return version === V04 ? defenseRows04 : defenseRows;
+    if (text.includes('as submitted_sets')) return [byVersion(version, LABELLING_ROW, LABELLING_ROW_04, LABELLING_ROW_05)];
+    if (text.includes("e.event_class = 'punch'")) return byVersion(version, punchRows, punchRows04, punchRows05);
+    if (text.includes("e.event_class = 'defense'")) return byVersion(version, defenseRows, defenseRows04, defenseRows05);
 
     unmatchedSql.push(text);
     throw new Error('Unrecognised SQL reached the query mock');
@@ -197,11 +216,13 @@ test('a coach gets the coverage summary', async () => {
     ],
   });
   // Each labellable version on its own and by name, new studies' first
-  // (TEACH-T T-1b; Overwatch on #2085, Q-T1 (a)).
+  // (TEACH-T T-1b; Overwatch on #2085, Q-T1 (a)). New studies are 0.5 from
+  // plan #2350 RP-4; 0.1 and 0.4 studies are finishing.
   expect(body.coverage.versions.map((v: { ontology_version: string; role: string }) => [v.ontology_version, v.role]))
-    .toEqual([[V04, 'new_studies'], [V01, 'finishing']]);
-  expect(body.coverage.versions[0]).toMatchObject(LABELLING_ROW_04);
+    .toEqual([[V05, 'new_studies'], [V01, 'finishing'], [V04, 'finishing']]);
+  expect(body.coverage.versions[0]).toMatchObject(LABELLING_ROW_05);
   expect(body.coverage.versions[1]).toMatchObject(LABELLING_ROW);
+  expect(body.coverage.versions[2]).toMatchObject(LABELLING_ROW_04);
 });
 
 // The legacy 'admin' spelling is the same person as organization_admin, and
@@ -233,8 +254,8 @@ test('every statement is scoped to the session organization, never to the caller
 
   expect(response.status).toBe(200);
   // Capture, refused and clips cut once; labelling, punches and defences once
-  // per labellable version (two).
-  expect(mockQuery).toHaveBeenCalledTimes(9);
+  // per labellable version (three).
+  expect(mockQuery).toHaveBeenCalledTimes(12);
   for (const [, params] of mockQuery.mock.calls) {
     // $1 is the organization on every statement. The per-version ones also
     // take the ontology version as $2, so the shape varies and only the first
@@ -272,8 +293,8 @@ test('no count treats footage that was not recorded to teach Shadow as corpus ev
   );
 
   expect(capture).toHaveLength(1);
-  // Clips cut once, then labelling, punches and defences for each of two versions.
-  expect(corpus).toHaveLength(7);
+  // Clips cut once, then labelling, punches and defences for each of three versions.
+  expect(corpus).toHaveLength(10);
   for (const text of corpus) {
     expect(text).toContain('capture_take_id is not null');
   }
@@ -300,7 +321,7 @@ test('a gold record is one that was promoted, not one that was nominated or excl
   const body = await response.json();
 
   const labelling = mockQuery.mock.calls.filter(([text]) => String(text).includes('as submitted_sets'));
-  expect(labelling).toHaveLength(2);
+  expect(labelling).toHaveLength(3);
   for (const [text] of labelling) {
     expect(String(text)).toContain("governance_state = 'gold'");
     expect(String(text)).toContain("governance_state = 'candidate'");
@@ -317,9 +338,9 @@ test('a gold record is one that was promoted, not one that was nominated or excl
  * ontology.ts:36-44 says every calibration row carries the vocabulary it was
  * created under so that a study run under 0.1 and one run under 0.2 cannot be
  * pooled by accident, and that nothing in the subsystem may aggregate across
- * versions without a recorded decision. Two versions are labellable now (0.1
- * studies finishing, 0.4 for new studies), so each count is asked once per
- * version and reported under that version's name.
+ * versions without a recorded decision. Three versions are labellable now
+ * (0.1 and 0.4 studies finishing, 0.5 for new studies), so each count is asked
+ * once per version and reported under that version's name.
  */
 test('every labelled count is confined to the ontology version it reports', async () => {
   mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
@@ -329,8 +350,8 @@ test('every labelled count is confined to the ontology version it reports', asyn
 
   const versioned = mockQuery.mock.calls.filter(([, params]) => params.length > 1);
   // Capture, refused and clips cut carry no vocabulary; the three per-version
-  // statements are asked once for each of the two versions.
-  expect(versioned).toHaveLength(6);
+  // statements are asked once for each of the three versions.
+  expect(versioned).toHaveLength(9);
   for (const [text] of versioned) {
     expect(String(text)).toContain('ontology_version = $2');
   }
@@ -348,7 +369,10 @@ test('a body-point version has no stance split: one row per punch, its own count
   });
 
   const body = await (await GET(request())).json();
-  const [v04, v01] = body.coverage.versions;
+  const versionNamed = (name: string) =>
+    body.coverage.versions.find((v: { ontology_version: string }) => v.ontology_version === name);
+  const v04 = versionNamed(V04);
+  const v01 = versionNamed(V01);
 
   expect(v04.stance_split).toBe(false);
   expect(v04.punch_evidence).toHaveLength(PUNCH_TYPES.length);
@@ -363,6 +387,21 @@ test('a body-point version has no stance split: one row per punch, its own count
   expect(byVersion[V01]).toContain('e.stance as stance');
   expect(v01.stance_split).toBe(true);
   expect(v01.punch_evidence).toContainEqual({ punch_type: 'lead_straight', stance: 'orthodox', events: 40, clips: 1 });
+});
+
+test('0.5 counts its punches and defences like 0.4; a received punch is not coverage (plan #2350)', async () => {
+  // Coverage counts what the recognizer is taught to see: punch and defence
+  // types. A received punch is the other fighter's side of a contact, so no
+  // statement asks for it, and 0.5 is a body-point version with no stance split.
+  mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+  installQueryMock({ punchRows05: [{ punch_type: 'rear_hook', stance: null, events: 3, clips: 1 }] });
+
+  const body = await (await GET(request())).json();
+  const v05 = body.coverage.versions.find((v: { ontology_version: string }) => v.ontology_version === V05);
+
+  expect(v05.stance_split).toBe(false);
+  expect(v05.punch_evidence).toContainEqual({ punch_type: 'rear_hook', stance: null, events: 3, clips: 1 });
+  expect(JSON.stringify(mockQuery.mock.calls)).not.toContain('received_punch');
 });
 
 /*

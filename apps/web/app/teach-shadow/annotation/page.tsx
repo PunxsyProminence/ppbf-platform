@@ -13,6 +13,7 @@ import {
   BODY_POINT_EDGES_0_4,
   BODY_POINT_ONTOLOGY_VERSIONS,
   BOXING_ONTOLOGY_VERSION_0_4,
+  BOXING_ONTOLOGY_VERSION_0_5,
   CONTACT_RESULTS,
   CONTACT_RESULTS_WITH_CONTACT,
   CONTACT_ZONES,
@@ -21,12 +22,16 @@ import {
   HAND_ROLES,
   PHYSICAL_HANDS,
   PUNCH_TYPES,
+  RECEIVED_CONTACT_RESULTS,
+  RECEIVED_CONTACT_ZONES,
+  RECEIVED_PUNCH_EVENT_CLASS,
   STANCES,
   TARGET_ZONES,
   VISIBILITIES,
   fighterLabel,
   isInVocabulary,
 } from '@/src/server/pilot/calibration/ontology';
+import { tallyReceivedContacts } from '@/src/server/pilot/calibration/receivedContactCounts';
 import {
   STEP_MS,
   clampMsToClip,
@@ -95,7 +100,8 @@ import ClusterNav from '@/components/ClusterNav';
  * 'use client' component would pull the Postgres driver into the browser
  * bundle. The ontology module is the exception and is imported directly: it
  * has no imports at all, and a vocabulary retyped into <option> tags is a
- * vocabulary that drifts the moment a second surface renders it.
+ * vocabulary that drifts the moment a second surface renders it. So is
+ * receivedContactCounts, which imports only the ontology.
  * ------------------------------------------------------------------ */
 
 interface CalibrationProject {
@@ -149,6 +155,8 @@ interface AnnotationEvent {
   sequence_order: number | null;
   counter_against_event_id: string | null;
   defends_against_event_id: string | null;
+  /** A received punch's link to the punch that landed it (0.5). */
+  received_from_event_id?: string | null;
 }
 
 /* Body points, as GET /api/pilot/calibration/body-points returns them for a
@@ -213,10 +221,13 @@ const PLAYBACK_RATES = [0.25, 0.5, 1, 1.5, 2] as const;
 /** An empty option label that reads as a choice not yet made, never as a value. */
 const CHOOSE = '— choose —';
 
+type DraftClass = 'punch' | 'defense' | typeof RECEIVED_PUNCH_EVENT_CLASS;
+
 interface EventDraft {
-  /** The event being replaced, or null for a new one. */
+  /** The event being replaced (corrected in place on a 0.5 set), or null for
+   * a new one. */
   replacingEventId: string | null;
-  eventClass: 'punch' | 'defense';
+  eventClass: DraftClass;
   actorTrack: string;
   opponentTrack: string;
   startMs: number;
@@ -237,6 +248,7 @@ interface EventDraft {
   sequenceOrder: string;
   counterAgainstEventId: string;
   defendsAgainstEventId: string;
+  receivedFromEventId: string;
 }
 
 /**
@@ -249,7 +261,7 @@ interface EventDraft {
  * two fields that make a disagreement interpretable ("was that a vocabulary
  * problem or a camera angle?"), so a defaulted value would not be a small lie.
  */
-function blankDraft(eventClass: 'punch' | 'defense', atMs: number, clip: CalibrationClip): EventDraft {
+function blankDraft(eventClass: DraftClass, atMs: number, clip: CalibrationClip): EventDraft {
   const startMs = clampMsToClip(atMs, clip.start_ms, clip.end_ms);
   return {
     replacingEventId: null,
@@ -276,13 +288,16 @@ function blankDraft(eventClass: 'punch' | 'defense', atMs: number, clip: Calibra
     sequenceOrder: '',
     counterAgainstEventId: '',
     defendsAgainstEventId: '',
+    receivedFromEventId: '',
   };
 }
 
 function draftFromEvent(event: AnnotationEvent): EventDraft {
   return {
     replacingEventId: event.event_id,
-    eventClass: event.event_class === 'defense' ? 'defense' : 'punch',
+    eventClass: event.event_class === 'defense' || event.event_class === RECEIVED_PUNCH_EVENT_CLASS
+      ? event.event_class
+      : 'punch',
     actorTrack: event.actor_track,
     opponentTrack: event.opponent_track ?? '',
     startMs: event.start_ms,
@@ -303,6 +318,7 @@ function draftFromEvent(event: AnnotationEvent): EventDraft {
     sequenceOrder: event.sequence_order === null ? '' : String(event.sequence_order),
     counterAgainstEventId: event.counter_against_event_id ?? '',
     defendsAgainstEventId: event.defends_against_event_id ?? '',
+    receivedFromEventId: event.received_from_event_id ?? '',
   };
 }
 
@@ -315,6 +331,9 @@ function label(token: string): string {
 const actorLabel = fighterLabel;
 
 function describeEvent(event: AnnotationEvent): string {
+  if (event.event_class === RECEIVED_PUNCH_EVENT_CLASS) {
+    return `took ${label(event.contact_result ?? '')} · on ${label(event.contact_zone ?? '')}`;
+  }
   if (event.event_class === 'punch') {
     const parts = [
       label(event.punch_type ?? ''),
@@ -326,6 +345,106 @@ function describeEvent(event: AnnotationEvent): string {
     return parts.join(' · ');
   }
   return label(event.defense_type ?? '');
+}
+
+/** Which punch a received punch is linked to, in a coach's words. */
+function receivedFromText(event: AnnotationEvent, events: readonly AnnotationEvent[]): string {
+  if (!event.received_from_event_id) return 'not linked to a punch';
+  const punch = events.find((row) => row.event_id === event.received_from_event_id);
+  return punch
+    ? `from ${actorLabel(punch.actor_track)}'s ${label(punch.punch_type ?? 'punch')} at ${formatMediaOffset(punch.start_ms)}`
+    : 'linked to a punch not in this list';
+}
+
+/**
+ * The punches a received punch may name: a punch in this set that made
+ * contact, by the other fighter, that no other received punch names (one per
+ * punch); with no receiver chosen yet, either fighter's. The one it names now
+ * stays listed. The server and the database hold the same rules; this keeps
+ * the list from offering what they would refuse.
+ */
+function linkablePunches(draft: EventDraft, events: readonly AnnotationEvent[]): AnnotationEvent[] {
+  const taken = new Set(
+    events
+      .filter((row) => row.event_class === RECEIVED_PUNCH_EVENT_CLASS && row.event_id !== draft.replacingEventId)
+      .map((row) => row.received_from_event_id)
+      .filter((id): id is string => Boolean(id)),
+  );
+  return events.filter((row) => row.event_id === draft.receivedFromEventId || (
+    row.event_class === 'punch'
+    && isInVocabulary(CONTACT_RESULTS_WITH_CONTACT, row.contact_result)
+    && (draft.actorTrack === '' || row.actor_track !== draft.actorTrack)
+    && !taken.has(row.event_id)
+  ));
+}
+
+/**
+ * Picking the punch fills in what the coach would otherwise copy across: its
+ * result, zone, contact time and span, who threw it, and the receiver when
+ * none is chosen yet. Every field stays editable: a hit's result need not
+ * match the punch's (plan #2350, answer A). Unlinking changes nothing else.
+ */
+function withReceivedFrom(draft: EventDraft, eventId: string, events: readonly AnnotationEvent[]): EventDraft {
+  const punch = events.find((row) => row.event_id === eventId);
+  if (!punch) return { ...draft, receivedFromEventId: eventId };
+  return {
+    ...draft,
+    receivedFromEventId: eventId,
+    actorTrack: draft.actorTrack || (FIGHTER_TRACKS.find((track) => track !== punch.actor_track) ?? ''),
+    opponentTrack: punch.actor_track,
+    startMs: punch.start_ms,
+    endMs: punch.end_ms,
+    contactMs: punch.contact_ms === null ? draft.contactMs : String(punch.contact_ms),
+    contactResult: isInVocabulary(RECEIVED_CONTACT_RESULTS, punch.contact_result) ? punch.contact_result : draft.contactResult,
+    contactZone: isInVocabulary(RECEIVED_CONTACT_ZONES, punch.contact_zone) ? punch.contact_zone : draft.contactZone,
+  };
+}
+
+/**
+ * What each fighter took, in this coach's labels of this clip so far
+ * (receivedContactCounts.ts). Every head contact counts, blocked ones too; a
+ * hit whose place was not seen is never counted as head. Not a measurement of
+ * either athlete.
+ */
+function ReceivedTally({ events }: { readonly events: readonly AnnotationEvent[] }) {
+  const tallies = tallyReceivedContacts(events);
+  const unreadable = tallies.reduce((sum, row) => sum + row.unreadable, 0);
+  return (
+    <div className="mt-[var(--s4)]" data-testid="received-tally">
+      <h3 className="t-label">Contacts taken, in your labels of this clip</h3>
+      <table className="mt-[var(--s2)] w-full text-left">
+        <thead>
+          <tr>
+            <th scope="col" className="t-eyebrow">Fighter</th>
+            <th scope="col" className="t-eyebrow">All taken</th>
+            <th scope="col" className="t-eyebrow">Head, all</th>
+            <th scope="col" className="t-eyebrow">Clean: head / torso / elsewhere</th>
+            <th scope="col" className="t-eyebrow">Guard or arms</th>
+            <th scope="col" className="t-eyebrow">Non-target</th>
+            <th scope="col" className="t-eyebrow">Place not seen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {tallies.map((row) => (
+            <tr key={row.receiver}>
+              <th scope="row" className="t-body">{actorLabel(row.receiver)}</th>
+              <td className="t-data">{row.total}</td>
+              <td className="t-data">{row.head}</td>
+              <td className="t-data">{row.clean.head} / {row.clean.torso} / {row.clean.elsewhere}</td>
+              <td className="t-data">{row.guardOrArms}</td>
+              <td className="t-data">{row.nonTarget}</td>
+              <td className="t-data">{row.placeNotSeen}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {unreadable > 0 ? (
+        <p className="t-muted mt-[var(--s2)]">
+          {unreadable} {unreadable === 1 ? 'contact carries' : 'contacts carry'} a zone this page does not know; counted in all taken only.
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 /** A refusal's message and its machine code, where the route gave one. */
@@ -423,9 +542,16 @@ export default function CoachCalibrationPage() {
     ? bodyData
     : null;
   const activeMoment = bodyDataForSet?.moments.find((row) => row.body_moment_id === activeMomentId) ?? null;
-  /* Skeleton lines are defined for 0.4 only (ontology.ts); other versions
-     draw dots alone. */
-  const skeletonEdges = annotationSet?.ontology_version === BOXING_ONTOLOGY_VERSION_0_4 ? BODY_POINT_EDGES_0_4 : [];
+  /* A 0.5 set labels received punches, and its events are corrected IN
+     PLACE (PATCH), never replaced: a replace cannot keep a received punch's
+     link (the events route refuses PUT at either end of one), and an
+     in-place edit keeps the body marks as well. 0.1 and 0.4 are unchanged. */
+  const isReceivedSet = annotationSet?.ontology_version === BOXING_ONTOLOGY_VERSION_0_5;
+  /* Skeleton lines are defined for 0.4's 23 points, which 0.5 shares
+     (ontology.ts); other versions draw dots alone. */
+  const skeletonEdges = annotationSet?.ontology_version === BOXING_ONTOLOGY_VERSION_0_4 || isReceivedSet
+    ? BODY_POINT_EDGES_0_4
+    : [];
 
   /** How many marks an event holds: its moments, their points, its stance
    * type. Null when the marks have not been read: unknown is not zero. */
@@ -779,7 +905,8 @@ export default function CoachCalibrationPage() {
        takes every moment, point and stance type with it. So the count is read
        again here, and a replacement that would remove marks is asked for
        once more; unread marks are not zero marks. */
-    if (isBodyPointSet && draft.replacingEventId && !replaceMarksAnyway) {
+    // A 0.5 edit is in place: it keeps the marks, so there is nothing to ask.
+    if (isBodyPointSet && !isReceivedSet && draft.replacingEventId && !replaceMarksAnyway) {
       const marks = marksOnEvent(draft.replacingEventId);
       if (marks === null) {
         setRefusal('The body-point marks could not be read, so this event was not replaced: a replacement removes any marks on it. Reload the clip and try again.');
@@ -822,6 +949,15 @@ export default function CoachCalibrationPage() {
       }
     }
 
+    /* A received punch always made contact, so it always carries the time
+       it landed: its middle moment is marked then. The server refuses the
+       same thing. */
+    if (draft.eventClass === RECEIVED_PUNCH_EVENT_CLASS && draft.contactMs.trim() === '') {
+      setRefusal('A received punch needs its contact time (ms, video time): the middle moment is marked when it landed.');
+      return;
+    }
+
+    const isReceived = draft.eventClass === RECEIVED_PUNCH_EVENT_CLASS;
     const body = {
       annotation_set_id: annotationSet.annotation_set_id,
       event_id: draft.replacingEventId ?? undefined,
@@ -834,13 +970,13 @@ export default function CoachCalibrationPage() {
       // Stance and peak are 0.1 fields; a body-point set records the lead
       // side per moment and has no peak, and the database refuses either.
       peak_ms: isBodyPointSet ? '' : draft.peakMs,
-      physical_hand: draft.physicalHand,
-      hand_role: draft.handRole,
+      physical_hand: isReceived ? '' : draft.physicalHand,
+      hand_role: isReceived ? '' : draft.handRole,
       stance: isBodyPointSet ? '' : draft.stance,
       punch_type: draft.eventClass === 'punch' ? draft.punchType : '',
       target_zone: draft.eventClass === 'punch' ? draft.targetZone : '',
-      contact_result: draft.eventClass === 'punch' ? draft.contactResult : '',
-      contact_zone: draft.eventClass === 'punch' ? draft.contactZone : '',
+      contact_result: draft.eventClass !== 'defense' ? draft.contactResult : '',
+      contact_zone: draft.eventClass !== 'defense' ? draft.contactZone : '',
       defense_type: draft.eventClass === 'defense' ? draft.defenseType : '',
       visibility: draft.visibility,
       certainty: draft.certainty,
@@ -848,12 +984,15 @@ export default function CoachCalibrationPage() {
       sequence_order: draft.eventClass === 'punch' ? draft.sequenceOrder : '',
       counter_against_event_id: draft.eventClass === 'punch' ? draft.counterAgainstEventId : '',
       defends_against_event_id: draft.eventClass === 'defense' ? draft.defendsAgainstEventId : '',
+      // Only a received punch sends the key: on an in-place edit an absent key
+      // leaves the stored value, and only a received punch holds one.
+      ...(isReceived ? { received_from_event_id: draft.receivedFromEventId } : {}),
     };
 
     setBusy(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/calibration/events`, {
-        method: draft.replacingEventId ? 'PUT' : 'POST',
+        method: !draft.replacingEventId ? 'POST' : isReceivedSet ? 'PATCH' : 'PUT',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -863,12 +1002,12 @@ export default function CoachCalibrationPage() {
         return;
       }
       setDraft(null);
-      setNotice(draft.replacingEventId ? 'Event replaced.' : 'Event recorded.');
+      setNotice(!draft.replacingEventId ? 'Event recorded.' : isReceivedSet ? 'Event corrected.' : 'Event replaced.');
       await reloadEvents(clip.calibration_clip_id);
     } finally {
       setBusy(false);
     }
-  }, [annotationSet, clip, draft, isBodyPointSet, marksOnEvent, reloadEvents]);
+  }, [annotationSet, clip, draft, isBodyPointSet, isReceivedSet, marksOnEvent, reloadEvents]);
 
   const removeEvent = useCallback(async (eventId: string) => {
     if (!annotationSet || !clip) return;
@@ -1607,6 +1746,15 @@ export default function CoachCalibrationPage() {
                     >
                       Add defense
                     </button>
+                    {isReceivedSet ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => clip && setDraft(blankDraft(RECEIVED_PUNCH_EVENT_CLASS, currentMs, clip))}
+                      >
+                        Add received punch
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -1638,6 +1786,9 @@ export default function CoachCalibrationPage() {
                         {formatMediaOffset(event.end_ms)} · {actorLabel(event.actor_track)}
                       </p>
                       <p className="t-body mt-[var(--s2)]">{describeEvent(event)}</p>
+                      {event.event_class === RECEIVED_PUNCH_EVENT_CLASS ? (
+                        <p className="t-muted mt-[var(--s2)]">{receivedFromText(event, events)}</p>
+                      ) : null}
                       <p className="t-muted mt-[var(--s2)]">
                         visibility {label(event.visibility)} · certainty {label(event.certainty)}
                       </p>
@@ -1658,7 +1809,7 @@ export default function CoachCalibrationPage() {
                                 className="btn btn--ghost"
                                 disabled={busy || marksUnread}
                                 onClick={() => {
-                                  if (holdsMarks) setConfirmingEventAction({ eventId: event.event_id, action: 'edit' });
+                                  if (holdsMarks && !isReceivedSet) setConfirmingEventAction({ eventId: event.event_id, action: 'edit' });
                                   else setDraft(draftFromEvent(event));
                                 }}
                               >
@@ -1722,6 +1873,8 @@ export default function CoachCalibrationPage() {
                   ))}
                 </ul>
               )}
+
+              {isReceivedSet ? <ReceivedTally events={events} /> : null}
             </section>
           ) : null}
 
@@ -1781,9 +1934,15 @@ export default function CoachCalibrationPage() {
           {draft && clip && canEdit ? (
             <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
               <h2 className="t-eyebrow">
-                {draft.replacingEventId ? 'Replace event' : `New ${draft.eventClass}`}
+                {draft.replacingEventId ? (isReceivedSet ? 'Edit event' : 'Replace event') : `New ${label(draft.eventClass)}`}
               </h2>
-              {draft.replacingEventId ? (
+              {draft.replacingEventId && isReceivedSet ? (
+                <p className="t-muted mt-[var(--s2)]">
+                  Saving corrects this event in place: its body marks, and any received-punch link to or
+                  from it, stay. While it holds marked moments its start, end, contact time and fighter
+                  cannot change; the server says which, if you try.
+                </p>
+              ) : draft.replacingEventId ? (
                 <p className="t-muted mt-[var(--s2)]">
                   Saving writes a replacement and removes the original. Any counter or defends link
                   another event pointed at this one is cleared -- re-assert it yourself rather than
@@ -1801,7 +1960,9 @@ export default function CoachCalibrationPage() {
                 {isBodyPointSet ? (
                   <>
                     <div className="field">
-                      <label htmlFor="draft-actor" className="t-label">Who did it</label>
+                      <label htmlFor="draft-actor" className="t-label">
+                        {draft.eventClass === RECEIVED_PUNCH_EVENT_CLASS ? 'Who was hit' : 'Who did it'}
+                      </label>
                       <select
                         id="draft-actor"
                         className="select"
@@ -1815,7 +1976,9 @@ export default function CoachCalibrationPage() {
                       </select>
                     </div>
                     <div className="field">
-                      <label htmlFor="draft-opponent" className="t-label">Against (optional)</label>
+                      <label htmlFor="draft-opponent" className="t-label">
+                        {draft.eventClass === RECEIVED_PUNCH_EVENT_CLASS ? 'Hit by (optional)' : 'Against (optional)'}
+                      </label>
                       <select
                         id="draft-opponent"
                         className="select"
@@ -1900,7 +2063,59 @@ export default function CoachCalibrationPage() {
                   </button>
                 </div>
 
-                {draft.eventClass === 'punch' ? (
+                {draft.eventClass === RECEIVED_PUNCH_EVENT_CLASS ? (
+                  <>
+                    <div className="field">
+                      <label htmlFor="draft-received-from" className="t-label">From which punch (optional)</label>
+                      <select
+                        id="draft-received-from"
+                        className="select"
+                        value={draft.receivedFromEventId}
+                        onChange={(e) => setDraft(withReceivedFrom(draft, e.target.value, events))}
+                      >
+                        <option value="">not linked (that punch is not labelled)</option>
+                        {linkablePunches(draft, events).map((row) => (
+                          <option key={row.event_id} value={row.event_id}>
+                            {`${actorLabel(row.actor_track)}'s ${label(row.punch_type ?? 'punch')} at ${formatMediaOffset(row.start_ms)}`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="draft-contact-result" className="t-label">Contact result</label>
+                      <select
+                        id="draft-contact-result"
+                        className="select"
+                        value={draft.contactResult}
+                        onChange={(e) => setDraft({ ...draft, contactResult: e.target.value })}
+                      >
+                        <option value="">{CHOOSE}</option>
+                        {RECEIVED_CONTACT_RESULTS.map((value) => (
+                          <option key={value} value={value}>{label(value)}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="draft-contact-zone" className="t-label">Contact zone (where it landed on them)</label>
+                      <select
+                        id="draft-contact-zone"
+                        className="select"
+                        value={draft.contactZone}
+                        onChange={(e) => setDraft({ ...draft, contactZone: e.target.value })}
+                      >
+                        <option value="">{CHOOSE}</option>
+                        {RECEIVED_CONTACT_ZONES.map((value) => (
+                          <option key={value} value={value}>{label(value)}</option>
+                        ))}
+                      </select>
+                      <p className="t-muted mt-[var(--s2)]" data-testid="received-zone-help">
+                        Every head contact counts, blocked ones too: a punch driven through the guard into the head
+                        is guard contact, zone head. Unknown means you saw it land but not where. The back of the
+                        head has no zone of its own; use non target.
+                      </p>
+                    </div>
+                  </>
+                ) : draft.eventClass === 'punch' ? (
                   <>
                     <div className="field">
                       <label htmlFor="draft-punch-type" className="t-label">Punch type</label>
@@ -2029,10 +2244,12 @@ export default function CoachCalibrationPage() {
                   a punch that made contact is marked AT contact
                   (OD-2026-10-02-011 3a), so the database requires contact_ms
                   on a contact result and the field is asked in the open. */}
-              {isBodyPointSet && draft.eventClass === 'punch' ? (
+              {isBodyPointSet && draft.eventClass !== 'defense' ? (
                 <div className="field mt-[var(--s3)] md:max-w-[50%]">
                   <label htmlFor="draft-contact-ms" className="t-label">
-                    Contact (ms, video time) — required for any result except no contact and uncertain contact, and must be empty for those
+                    {draft.eventClass === RECEIVED_PUNCH_EVENT_CLASS
+                      ? 'Contact (ms, video time) — required: when it landed'
+                      : 'Contact (ms, video time) — required for any result except no contact and uncertain contact, and must be empty for those'}
                   </label>
                   <input
                     id="draft-contact-ms"
@@ -2056,6 +2273,7 @@ export default function CoachCalibrationPage() {
                 </div>
               ) : null}
 
+              {draft.eventClass === RECEIVED_PUNCH_EVENT_CLASS ? null : (
               <details className="mt-[var(--s3)]">
                 <summary className="t-label">Optional detail</summary>
                 <div className="mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2">
@@ -2149,7 +2367,7 @@ export default function CoachCalibrationPage() {
                         >
                           <option value="">not a counter</option>
                           {events
-                            .filter((row) => row.event_id !== draft.replacingEventId)
+                            .filter((row) => row.event_id !== draft.replacingEventId && row.event_class !== RECEIVED_PUNCH_EVENT_CLASS)
                             .map((row) => (
                               <option key={row.event_id} value={row.event_id}>
                                 {label(row.event_class)} at {formatMediaOffset(row.start_ms)}
@@ -2180,6 +2398,7 @@ export default function CoachCalibrationPage() {
                   )}
                 </div>
               </details>
+              )}
 
               {confirmingEventAction?.action === 'save' && confirmingEventAction.eventId === draft.replacingEventId ? (() => {
                 const marks = marksOnEvent(draft.replacingEventId);
@@ -2207,7 +2426,7 @@ export default function CoachCalibrationPage() {
 
               <div className="mt-[var(--s4)] flex gap-[var(--s2)]">
                 <button type="button" className="btn" disabled={busy} onClick={() => { void saveDraft(); }}>
-                  {draft.replacingEventId ? 'Save replacement' : 'Save event'}
+                  {draft.replacingEventId ? (isReceivedSet ? 'Save changes' : 'Save replacement') : 'Save event'}
                 </button>
                 <button type="button" className="btn btn--ghost" onClick={() => setDraft(null)}>
                   Cancel

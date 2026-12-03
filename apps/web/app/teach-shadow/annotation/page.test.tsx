@@ -1752,3 +1752,213 @@ describe('an empty picker says what to do first (lane AS-11)', () => {
     });
   });
 });
+
+describe('a received punch (boxing-ontology-0.5; plan #2350, RP-4)', () => {
+  const RECEIVED_SET = { ...OPEN_SET, ontology_version: 'boxing-ontology-0.5' };
+  /** No marks yet: nothing on any event. */
+  const NO_MARKS = { ...BODY_DATA, set: RECEIVED_SET, moments: [], missing: [] };
+  /** Fighter 1's jab that landed glancing on the head, contact at 12.600. */
+  const JAB = {
+    ...PUNCH_EVENT,
+    event_id: 'evt-jab',
+    actor_track: 'fighter_1',
+    contact_ms: 12_600,
+    contact_result: 'glancing_target_contact',
+    contact_zone: 'head',
+    received_from_event_id: null,
+  };
+  const MISS = { ...JAB, event_id: 'evt-miss', start_ms: 14_000, end_ms: 14_300, contact_ms: null, contact_result: 'no_contact', contact_zone: 'none' };
+  const COUNTER_PUNCH = { ...JAB, event_id: 'evt-f2', actor_track: 'fighter_2', start_ms: 15_000, end_ms: 15_300, contact_ms: 15_100 };
+  const HIT = {
+    ...PUNCH_EVENT,
+    event_id: 'evt-hit',
+    event_class: 'received_punch',
+    actor_track: 'fighter_2',
+    opponent_track: 'fighter_1',
+    physical_hand: null,
+    hand_role: null,
+    punch_type: null,
+    target_zone: null,
+    contact_ms: 12_600,
+    contact_result: 'guard_contact',
+    contact_zone: 'head',
+    received_from_event_id: 'evt-jab',
+  };
+
+  const eventWrites = () => calls.filter((call) => call.url.includes('/calibration/events') && call.method !== 'GET');
+  const optionsOf = (labelText: string) =>
+    [...(screen.getByLabelText(labelText) as HTMLSelectElement).options].map((option) => option.value);
+
+  test('only a 0.5 set offers "Add received punch"', async () => {
+    global.fetch = mockFetch({ set: BODY_POINT_SET, events: [] });
+    await openClip();
+    expect(screen.queryByRole('button', { name: 'Add received punch' })).toBeNull();
+    expect(screen.queryByTestId('received-tally')).toBeNull();
+    cleanup();
+
+    global.fetch = mockFetch({ set: RECEIVED_SET, events: [], bodyData: NO_MARKS });
+    await openClip();
+    expect(screen.getByRole('button', { name: 'Add received punch' })).toBeTruthy();
+  });
+
+  test('the form asks who was hit, from which punch (the other fighter\'s contact punches), and only contact results and zones', async () => {
+    global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB, MISS, COUNTER_PUNCH], bodyData: NO_MARKS });
+    await openClip();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add received punch' }));
+    });
+
+    expect(screen.getByRole('heading', { name: 'New received punch' })).toBeTruthy();
+    expect(screen.getByLabelText('Who was hit')).toBeTruthy();
+    expect(screen.getByLabelText('Hit by (optional)')).toBeTruthy();
+    expect(screen.queryByLabelText('Punch type')).toBeNull();
+    expect(screen.queryByText('Optional detail')).toBeNull();
+    // A miss is never offered; with nobody chosen yet, either fighter's punch.
+    expect(optionsOf('From which punch (optional)')).toEqual(['', 'evt-jab', 'evt-f2']);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Who was hit'), { target: { value: 'fighter_2' } });
+    });
+    expect(optionsOf('From which punch (optional)')).toEqual(['', 'evt-jab']);
+
+    expect(optionsOf('Contact result')).toEqual([
+      '', 'clean_target_contact', 'glancing_target_contact', 'guard_contact', 'non_target_contact',
+    ]);
+    expect(optionsOf('Contact zone (where it landed on them)')).not.toContain('none');
+    expect(optionsOf('Contact zone (where it landed on them)')).toContain('unknown');
+    expect(screen.getByTestId('received-zone-help').textContent).toContain('guard contact, zone head');
+  });
+
+  test('a punch already linked to another received punch is not offered again', async () => {
+    global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB, COUNTER_PUNCH, HIT], bodyData: NO_MARKS });
+    await openClip();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add received punch' }));
+    });
+    expect(optionsOf('From which punch (optional)')).toEqual(['', 'evt-f2']);
+  });
+
+  test('picking the punch pre-fills what it can, every field stays editable, and the save sends the link', async () => {
+    global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB], bodyData: NO_MARKS });
+    await openClip();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add received punch' }));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('From which punch (optional)'), { target: { value: 'evt-jab' } });
+    });
+
+    expect((screen.getByLabelText('Who was hit') as HTMLSelectElement).value).toBe('fighter_2');
+    expect((screen.getByLabelText('Hit by (optional)') as HTMLSelectElement).value).toBe('fighter_1');
+    expect((screen.getByLabelText('Contact result') as HTMLSelectElement).value).toBe('glancing_target_contact');
+    expect((screen.getByLabelText('Contact zone (where it landed on them)') as HTMLSelectElement).value).toBe('head');
+    expect((screen.getByLabelText(/^Contact \(ms, video time\)/) as HTMLInputElement).value).toBe('12600');
+
+    // Answer A: the hit's result need not match the punch's.
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Contact result'), { target: { value: 'guard_contact' } });
+      fireEvent.change(screen.getByLabelText('Visibility (of the footage)'), { target: { value: 'clear' } });
+      fireEvent.change(screen.getByLabelText('Certainty (yours)'), { target: { value: 'clear' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save event' }));
+    });
+
+    const [write] = eventWrites();
+    expect(write.method).toBe('POST');
+    expect(write.body).toMatchObject({
+      event_class: 'received_punch',
+      actor_track: 'fighter_2',
+      opponent_track: 'fighter_1',
+      start_ms: 12_400,
+      end_ms: 12_800,
+      contact_ms: '12600',
+      contact_result: 'guard_contact',
+      contact_zone: 'head',
+      received_from_event_id: 'evt-jab',
+      physical_hand: '',
+      hand_role: '',
+      punch_type: '',
+      target_zone: '',
+      counter_against_event_id: '',
+      defends_against_event_id: '',
+    });
+  });
+
+  test('a received punch without its contact time is refused before it reaches the server', async () => {
+    global.fetch = mockFetch({ set: RECEIVED_SET, events: [], bodyData: NO_MARKS });
+    await openClip();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add received punch' }));
+    });
+    expect(screen.getByLabelText('Contact (ms, video time) — required: when it landed')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save event' }));
+    });
+    expect(screen.getByRole('alert').textContent).toContain('needs its contact time');
+    expect(eventWrites()).toHaveLength(0);
+  });
+
+  test('on a 0.5 set an edit is made in place: no marks warning, PATCH, never PUT', async () => {
+    // BODY_DATA holds a moment on evt-1: on 0.4 this edit would ask first.
+    global.fetch = mockFetch({
+      set: RECEIVED_SET,
+      events: [{ ...JAB, event_id: 'evt-1' }],
+      bodyData: { ...BODY_DATA, set: RECEIVED_SET },
+    });
+    await openClip();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    });
+
+    expect(screen.queryByTestId('event-marks-warning')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Edit event' })).toBeTruthy();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Punch type'), { target: { value: 'lead_hook' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    });
+
+    expect(screen.queryByTestId('save-marks-warning')).toBeNull();
+    const writes = eventWrites();
+    expect(writes.map((write) => write.method)).toEqual(['PATCH']);
+    expect(writes[0].body).toMatchObject({ event_id: 'evt-1', punch_type: 'lead_hook' });
+    // A punch sends no link key, so the edit leaves the stored link alone.
+    expect(writes[0].body).not.toHaveProperty('received_from_event_id');
+  });
+
+  test('a received punch reads with its link, and the tally counts what each fighter took', async () => {
+    global.fetch = mockFetch({
+      set: RECEIVED_SET,
+      bodyData: NO_MARKS,
+      events: [
+        JAB,
+        HIT,
+        { ...HIT, event_id: 'evt-hit-2', start_ms: 16_000, end_ms: 16_300, contact_ms: 16_100, received_from_event_id: null, contact_result: 'clean_target_contact', contact_zone: 'torso' },
+        { ...HIT, event_id: 'evt-hit-3', actor_track: 'fighter_1', opponent_track: 'fighter_2', start_ms: 17_000, end_ms: 17_300, contact_ms: 17_100, received_from_event_id: null, contact_zone: 'unknown' },
+      ],
+    });
+    await openClip();
+
+    const listed = screen.getAllByTestId('annotation-event').map((item) => item.textContent ?? '');
+    expect(listed.some((text) => text.includes("from Fighter 1's lead straight at 0:12.400"))).toBe(true);
+    expect(listed.some((text) => text.includes('not linked to a punch'))).toBe(true);
+
+    const rows = [...screen.getByTestId('received-tally').querySelectorAll('tbody tr')]
+      .map((row) => [...row.querySelectorAll('th, td')].map((cell) => cell.textContent));
+    expect(rows).toEqual([
+      // Fighter, all taken, head, clean head/torso/elsewhere, guard or arms, non-target, place not seen.
+      ['Fighter 1', '1', '0', '0 / 0 / 0', '0', '0', '1'],
+      ['Fighter 2', '2', '1', '0 / 1 / 0', '0', '0', '0'],
+    ]);
+  });
+
+  test('a counter never names a received punch', async () => {
+    global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB, HIT], bodyData: NO_MARKS });
+    await openClip();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add punch' }));
+    });
+    expect(optionsOf('Counter against')).toEqual(['', 'evt-jab']);
+  });
+});
