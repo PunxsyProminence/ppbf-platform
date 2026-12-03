@@ -317,6 +317,8 @@ interface FetchCall {
 
 function installFetch(options: {
   cardsPostResponse?: unknown;
+  /** The card POST answers 201 with a body that cannot be read (truncated, proxied). */
+  cardsPostUnreadable?: boolean;
   /** What the card LIST read answers. An array stands in for the groups the
       server holds; `false` refuses the read, which is the difference between
       "no cards were issued" and "nobody could look". */
@@ -396,7 +398,14 @@ function installFetch(options: {
       return { ok: true, status: 200, json: async () => ({ items: options.drills ?? DRILLS }) };
     }
     if (url.includes('/api/pilot/coach/cards') && init?.method === 'POST') {
-      return { ok: true, status: 201, json: async () => options.cardsPostResponse ?? REPORT };
+      return {
+        ok: true,
+        status: 201,
+        json: async () => {
+          if (options.cardsPostUnreadable) throw new SyntaxError('Unexpected end of JSON input');
+          return options.cardsPostResponse ?? REPORT;
+        },
+      };
     }
     if (url.includes('/api/pilot/coach/cards')) {
       if (options.cardsList === false) {
@@ -2093,4 +2102,60 @@ test('a report with no restriction list (an older server) shows no restriction h
   const reportSection = await issueToProgram();
   expect(within(reportSection).getByText('2 issued, 1 skipped.')).toBeTruthy();
   expect(within(reportSection).queryByTestId('cards-skipped-medical-restriction')).toBeNull();
+});
+
+// P14 notes on a sparring-level card (lane BB2-FU, FU-7; plan PR #2379 Q2 A).
+describe('the notes a sparring-level card answers with', () => {
+  const NOTE = {
+    key: 'under_8_contact', athlete_id: 'ath-3', text: 'Under 8 on the sparring day.', sources: ['Test source'],
+    display: 'full', event_id: '00000000-0000-4000-8000-000000000001',
+  };
+  const PAIRING = { key: 'usab_pairing', athlete_id: 'ath-1', reason: 'not_recorded', detail: 'No partner is named on this entry.' };
+
+  test('a group card shows each note under the member it is about, named from the report', async () => {
+    installFetch({ cardsPostResponse: { ...REPORT, app_notes: { notes: [NOTE], unchecked: [PAIRING] } } });
+    await issueToProgram();
+    const notes = await screen.findByTestId('cards-app-notes');
+    expect(within(notes).getByText('About Cora Cards.')).toBeTruthy();
+    expect(within(notes).getByText(/About Anna Cards\. No partner is named on this entry\./)).toBeTruthy();
+    expect(within(notes).getByRole('button', { name: /seen/i })).toBeTruthy();
+  });
+
+  test('below sparring the answer has no app_notes, and nothing is shown', async () => {
+    installFetch();
+    await issueToProgram();
+    expect(screen.queryByTestId('cards-app-notes')).toBeNull();
+  });
+
+  test('app_notes null says the notes could not be checked, never none', async () => {
+    installFetch({ cardsPostResponse: { ...REPORT, app_notes: null } });
+    await issueToProgram();
+    expect(within(await screen.findByTestId('cards-app-notes')).getByTestId('app-notes-not-checked')).toBeTruthy();
+  });
+
+  test('a 201 whose body cannot be read says the notes could not be checked, never none', async () => {
+    installFetch({ cardsPostUnreadable: true });
+    await act(async () => {
+      render(<CoachCardsPage />);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Whole program' }));
+    fireEvent.change(screen.getByLabelText('Program'), { target: { value: 'prog-1' } });
+    fireEvent.change(screen.getByLabelText('Drill'), { target: { value: 'drill-rope' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Issue to program' }));
+    });
+    expect(within(await screen.findByTestId('cards-app-notes')).getByTestId('app-notes-not-checked')).toBeTruthy();
+  });
+
+  test("the last card's notes do not stand beside a new attempt, even one refused before it is sent", async () => {
+    installFetch({ cardsPostResponse: { ...REPORT, app_notes: { notes: [NOTE], unchecked: [] } } });
+    await issueToProgram();
+    await screen.findByTestId('cards-app-notes');
+    // The form was reset after the save: pressing Issue again is refused for want of a program.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Issue to program' }));
+    });
+    expect(await screen.findByText('Pick a program.')).toBeTruthy();
+    expect(screen.queryByTestId('cards-app-notes')).toBeNull();
+  });
 });

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import Link from 'next/link';
+import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import RabbitHole from '@/components/RabbitHole';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { PROGRESSION_INTELLIGENCE_PAGE } from '@/components/athleteRecordPages';
@@ -327,6 +328,10 @@ export default function CoachProgressionIntelligencePage() {
     athleteId: string;
     hold: ActiveHoldSummary | 'unreadable';
   } | null>(null);
+  // P14 notes on a sparring-level assignment (lane BB2-FU, FU-7; plan PR #2379
+  // Q2 A): information after the save, never a hold. Kept like the hold note
+  // above, matched against the selection at render, cleared by the next assign.
+  const [assignedNotes, setAssignedNotes] = useState<{ athleteId: string; answer: NotesAnswer } | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [showGapForm, setShowGapForm] = useState(false);
   const [showAssignForm, setShowAssignForm] = useState(false);
@@ -702,6 +707,7 @@ export default function CoachProgressionIntelligencePage() {
   const handleAssignDrill = async () => {
     // A note about the LAST assignment does not stand beside a new attempt.
     setAssignedUnderHold(null);
+    setAssignedNotes(null);
     if (!selectedAthlete || !assignForm.gap_id || !assignForm.drill_id) {
       setErrorMessage('Select a gap and a drill from this gym\'s library');
       return;
@@ -735,9 +741,17 @@ export default function CoachProgressionIntelligencePage() {
       // own read did not know about (placed since) joins the banner too.
       // An answer that cannot be read is not "no warning": the write is
       // committed and this answer is the only fresh hold read, so it says unknown.
-      const assigned = (await res.json().catch(() => null)) as { hold_warning?: unknown } | null;
+      const assigned = (await res.json().catch(() => null)) as { hold_warning?: unknown; app_notes?: unknown } | null;
       const warned = assigned && typeof assigned === 'object' ? holdWarningFrom(assigned.hold_warning) : 'unreadable';
       setAssignedUnderHold(warned ? { athleteId: selectedAthlete, hold: warned } : null);
+      // app_notes is absent below sparring (nothing to show), and null when the
+      // notes could not be checked. An answer that cannot be read at all says
+      // the notes could not be checked too: unknown is never none.
+      if (!assigned || typeof assigned !== 'object') {
+        setAssignedNotes({ athleteId: selectedAthlete, answer: 'not_checked' });
+      } else if ('app_notes' in assigned) {
+        setAssignedNotes({ athleteId: selectedAthlete, answer: readNotesAnswer(assigned.app_notes) });
+      }
       if (warned && warned !== 'unreadable') setActiveHold({ athleteId: selectedAthlete, hold: warned });
       setShowAssignForm(false);
       if (instruction.openKey?.startsWith('picked:')) instruction.close({ returnFocus: false });
@@ -871,6 +885,7 @@ export default function CoachProgressionIntelligencePage() {
   // switch.
   const shownHold = activeHold.athleteId === selectedAthlete ? activeHold.hold : null;
   const shownAssignedUnderHold = assignedUnderHold?.athleteId === selectedAthlete ? assignedUnderHold.hold : null;
+  const shownAssignedNotes = assignedNotes?.athleteId === selectedAthlete ? assignedNotes.answer : null;
 
   const onLibraryPick = (drillId: string) => {
     // Instructions opened for the previous pick describe a drill that is no
@@ -1076,6 +1091,11 @@ export default function CoachProgressionIntelligencePage() {
                   Drill assigned. Whether this athlete is under a training hold could not be read; check the
                   training holds record.
                 </p>
+              )}
+              {shownAssignedNotes && (
+                <div data-testid="assignment-app-notes">
+                  <AppNotesList answer={shownAssignedNotes} />
+                </div>
               )}
 
               {showGapForm && (
