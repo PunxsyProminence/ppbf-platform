@@ -47,6 +47,7 @@ export async function run() {
   const sql = await fs.readFile(migrationPath, 'utf8');
   const client = new Client({ connectionString, ssl: sslConfig() });
   await client.connect();
+  await client.query("set lock_timeout = '10s'");
   try {
     await applyMigration(client, sql);
   } finally {

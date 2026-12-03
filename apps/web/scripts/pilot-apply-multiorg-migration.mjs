@@ -27,6 +27,7 @@ async function run() {
   });
 
   await client.connect();
+  await client.query("set lock_timeout = '10s'");
   try {
     await client.query(sql);
   } finally {

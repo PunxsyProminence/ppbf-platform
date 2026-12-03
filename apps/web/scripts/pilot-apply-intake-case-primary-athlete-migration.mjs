@@ -40,6 +40,7 @@ const LEFT_BEHIND_QUERY = `
 
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
+  await client.query("set local lock_timeout = '10s'");
   try {
     // A promotion by the code still running mid-deploy writes the documents'
     // owner and not the column. Holding this lock until COMMIT makes it wait,

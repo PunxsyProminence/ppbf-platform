@@ -129,6 +129,7 @@ export async function run() {
   });
 
   await client.connect();
+  await client.query("set lock_timeout = '10s'");
   try {
     await applyMigration(client, sql);
   } finally {
