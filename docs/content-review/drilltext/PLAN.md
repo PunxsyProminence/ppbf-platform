@@ -100,6 +100,26 @@ MIGRATIONS: NONE. Data files and tests only. If BLOCKER 1 option A is chosen it 
 - Size: data rows excluded, the build is the test (about 80 lines) plus the script kept in scratch; well under 400.
 - Never merge, deploy, seed, apply migrations, or touch staging or production; never use `apps/web/.env.local`.
 
+## 10. Scope addition: the universal injury stop rule (Overwatch, Jason 2026-12-03 "Yes")
+
+Wording, exactly as approved: "Stop the drill for any injury." Written verbatim, nothing added.
+
+File: `apps/web/seed-data/drill-library/seed_universal_stop_rules.csv` (new; name fixed by `specs/universalStopRules.ts` :34; add to the allowlist). Header from the spec (:37-47): `organization_id,universal_rule_id,ordinal,condition_text,rule_kind,applies_to_contact_levels`. One row: organization_id the same `{{PPBF_ORG_ID}}` placeholder the drill files use; universal_rule_id minted by the repo's own `content:prepare` / `MINT.universalRule` (`ust_` + hash of the text, `ids.ts` :158), never typed by hand; ordinal 1; condition_text the sentence above; rule_kind `safety` (a listed `stop_rule_kind`, `vocabularies.ts` :90); applies_to_contact_levels blank, which the spec says means every drill (:48-49).
+
+How it loads (OBSERVED, `datasets/universalStopRules.ts` :18-37): dataset name `universal-stop-rules`, into `pilot.universal_stop_rules`. Versioned like drills (R2): new rule inserted as v1; a later changed wording becomes v(n+1) and supersedes the old, which is kept; unchanged is skipped; a rule the file does not name is left alone. `all` loads it in the same transaction as the drills.
+
+Does a drill screen show it on every drill? Code says yes (OBSERVED, not seen running): `drillLibraryV3.ts` :274 reads the rules with `applies_to_contact_levels is null` for every drill detail, and `components/drills/drillDetailView.ts` :55-62 and :174, :215 shows them after the drill's own rules, marked as universal. It does NOT count toward adoption readiness (`drillAdoptionReadiness.ts` :93-100), so the 56 drills of section 4 stay not adoptable on this rule alone. Whether it appears in the athlete instruction view is UNVERIFIED (a test, `assignmentDrillInstruction.test.ts` :219-222, shows the shape carries an origin marker).
+
+CONSEQUENCES, outside the allowlist, QUESTION 5:
+- `.github/workflows/seed-reference-data.yml`: `seedWorkflowContract.test.ts` :97-103 fails the day a universal-stop-rules file is committed until `universal-stop-rules` is added to the workflow's dataset choices (workflow comment :69-72 says the same). Adding a choice touches a release workflow file; recommended: yes, one added option line, as its own change if Overwatch prefers.
+- The table `pilot.universal_stop_rules` must exist in the target (content-import migration :164-222); this lane cannot see staging or production, UNVERIFIED. MIGRATIONS stays NONE for this PR; if it is missing in an environment the dry-run plan says so.
+- Test: the build adds a check that the file has exactly this one row with exactly this text, `safety`, blank contact levels, and validates with no blocking finding.
+- This does not unblock BLOCKER 2: one injury line for every drill is stored once and is not counted as a drill's own rule.
+
+QUESTION FOR App Overwatch 5: may the build add the `universal-stop-rules` choice to `.github/workflows/seed-reference-data.yml` (and nothing else in that file)?
+Official: A yes, one option line (recommended; required for CI to stay green once the file lands); B hold the CSV until Overwatch makes that change itself.
+Plain: committing the injury rule file makes one existing check fail unless the seed workflow's menu also lists it. It is a one-line change in a release workflow file, so I ask.
+
 ## Questions for App Overwatch
 
 QUESTION FOR App Overwatch 1: how to load zero stop rules for the 56 drills (BLOCKER 1).
