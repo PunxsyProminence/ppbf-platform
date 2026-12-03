@@ -552,21 +552,44 @@ describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent[1].request_key).not.toBe(sent[0].request_key);
   });
 
-  test('a key the server says recorded a different entry is dropped, and the list is read again', async () => {
+  test("the server says this entry's own key already recorded an injury: the earlier press landed, so it is said as saved, the entry ends and the list is read again", async () => {
     await openAthlete();
     const reused = { status: 409, body: { error: 'This request was already used to record a different injury.', code: 'ATHLETE_INJURY_REQUEST_KEY_REUSED' } };
     const sent = watchRecords((n) => n === 1, (n) => (n === 2 ? reused : null));
     await fillAndRecord('2026-10-01');
     expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
-    const readsBefore = (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).includes('/api/pilot/coach/injuries?athlete_id=ath-1')).length;
+    const readsOf = () => (global.fetch as jest.Mock).mock.calls
+      .filter(([url]) => String(url).includes('/api/pilot/coach/injuries?athlete_id=ath-1')).length;
+    const readsBefore = readsOf();
+    // The first press had landed; the coach changed a field and pressed again.
     await fillAndRecord('2026-10-01', 'wrist');
-    expect(await screen.findByText('This request was already used to record a different injury.')).toBeTruthy();
-    await waitFor(() => expect((global.fetch as jest.Mock).mock.calls
-      .filter(([url]) => String(url).includes('/api/pilot/coach/injuries?athlete_id=ath-1')).length).toBe(readsBefore + 1));
-    await fillAndRecord('2026-10-01', 'wrist');
+    expect(await screen.findByText(/the injury record saved\./)).toBeTruthy();
+    expect(screen.queryByText('This request was already used to record a different injury.')).toBeNull();
+    await waitFor(() => expect(readsOf()).toBe(readsBefore + 1));
+    // The entry ended: the form is empty, so that entry is never sent again under a new key.
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
+    await fillAndRecord('2026-10-02');
     await waitFor(() => expect(sent).toHaveLength(3));
     expect(sent[1].request_key).toBe(sent[0].request_key);
     expect(sent[2].request_key).not.toBe(sent[0].request_key);
+    expect(sent[2].injury_date).toBe('2026-10-02');
+  });
+
+  test('a save that empties the form ends the entry: after Entered in error, the next record gets a new key', async () => {
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    const list = await openAthlete();
+    const sent = watchRecords((n) => n === 1);
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(list).getAllByRole('button', { name: 'Entered in error' })[0]);
+    });
+    expect(await screen.findByText('Marked as entered in error.')).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
+    await fillAndRecord('2026-10-02');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].request_key).not.toBe(sent[0].request_key);
+    confirm.mockRestore();
   });
 
   test('an Edit sends no key: an update cannot make a second row', async () => {

@@ -317,7 +317,7 @@ describe('a record sent with a request key', () => {
     expect(mockRecord.mock.calls[0][0].requestKey).toBeNull();
   });
 
-  test('a repeat is answered with the first injury and replayed, never a second record', async () => {
+  test('a replay from the module is answered with that injury and replayed: true, at the status of a first save', async () => {
     mockRecord.mockResolvedValue({ ...INJURY, replayed: true });
     const res = await POST(postReq({ ...RECORD, request_key: 'k-1' }));
     expect(res.status).toBe(200);

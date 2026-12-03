@@ -504,6 +504,50 @@ async function countFor(org: string): Promise<number> {
   return rows.rows[0].n;
 }
 
+/* The records an injury may link to, each the fixture athlete's (as athleteInjuries.pg.test.ts makes them). */
+async function addHold(): Promise<string> {
+  const holdId = randomUUID();
+  await moduleClient.query(
+    `insert into pilot.training_holds (organization_id, hold_id, athlete_id, scope, reason_category,
+       athlete_explanation, placed_by_account_id, placed_by_role, status)
+     values ($1, $2, $3, 'contact_only', 'medical', 'Resting a sore knee.', $4, 'coach', 'lifted')`,
+    [ORG, holdId, ATHLETE, COACH],
+  );
+  return holdId;
+}
+
+async function addPlan(): Promise<string> {
+  const planId = randomUUID();
+  await moduleClient.query(
+    `insert into pilot.return_to_training_plans (organization_id, plan_id, athlete_id, triggering_event,
+       event_date, authority_source, earliest_return_date, entered_by_account_id, entered_by_role)
+     values ($1, $2, $3, 'confirmed_concussion', '2026-09-01', 'physician', '2026-10-10', $4, 'coach')`,
+    [ORG, planId, ATHLETE, COACH],
+  );
+  return planId;
+}
+
+async function addClearance(): Promise<string> {
+  const result = await moduleClient.query<{ status_id: string }>(
+    `insert into pilot.shadow_medical_administrative_status (organization_id, athlete_id, status,
+       set_by_account_id, set_by_role)
+     values ($1, $2, 'cleared', $3, 'coach') returning status_id::text`,
+    [ORG, ATHLETE, COACH],
+  );
+  return result.rows[0].status_id;
+}
+
+async function addPainReport(): Promise<string> {
+  const result = await moduleClient.query<{ near_miss_id: string }>(
+    `insert into pilot.shadow_near_misses (organization_id, athlete_id, description, severity,
+       detected_by, metadata)
+     values ($1, $2, 'Knee hurts', 'moderate', 'system', jsonb_build_object('trigger', 'athlete_pain_report'))
+     returning near_miss_id::text`,
+    [ORG, ATHLETE],
+  );
+  return result.rows[0].near_miss_id;
+}
+
 async function refusalOf(promise: Promise<unknown>): Promise<{ status?: number; code?: string }> {
   try {
     await promise;
@@ -525,13 +569,62 @@ describe('recordInjury with a request key', () => {
     expect(await rowsOfKey(ORG, key)).toEqual([first.injury_id]);
   });
 
-  test('a different key records a new injury', async () => {
+  test('a different key records a new injury, and each key names its own', async () => {
     const before = await countFor(ORG);
-    const a = await record({ requestKey: randomUUID() });
-    const b = await record({ requestKey: randomUUID() });
+    const keyA = randomUUID();
+    const keyB = randomUUID();
+    const a = await record({ requestKey: keyA });
+    const b = await record({ requestKey: keyB });
     expect(b.injury_id).not.toBe(a.injury_id);
     expect(b.replayed).toBeUndefined();
     expect(await countFor(ORG)).toBe(before + 2);
+    expect(await rowsOfKey(ORG, keyA)).toEqual([a.injury_id]);
+    expect(await rowsOfKey(ORG, keyB)).toEqual([b.injury_id]);
+  });
+
+  test('every optional field set (both dates, a hold, a clearance, a pain report, no note): the same key twice is one injury', async () => {
+    const key = randomUUID();
+    const full = {
+      requestKey: key, staffNote: null, expectedReturnDate: '2026-10-08', returnedOn: '2026-10-07',
+      linkedHoldId: await addHold(), linkedClearanceStatusId: await addClearance(), linkedPainReportId: await addPainReport(),
+    };
+    const first = await record(full);
+    const second = await record(full);
+    expect(second.replayed).toBe(true);
+    expect(second.injury_id).toBe(first.injury_id);
+    expect(await rowsOfKey(ORG, key)).toEqual([first.injury_id]);
+  });
+
+  test('a link changed or dropped under the same key is refused: a text link, a uuid link, and NULL against a value', async () => {
+    const key = randomUUID();
+    const hold = await addHold();
+    const clearance = await addClearance();
+    const first = await record({ requestKey: key, linkedHoldId: hold, linkedClearanceStatusId: clearance });
+    const before = await countFor(ORG);
+    for (const changed of [
+      { linkedHoldId: await addHold(), linkedClearanceStatusId: clearance },
+      { linkedHoldId: hold, linkedClearanceStatusId: await addClearance() },
+      { linkedHoldId: null, linkedClearanceStatusId: clearance },
+      { linkedHoldId: hold, linkedClearanceStatusId: null },
+      { linkedHoldId: hold, linkedClearanceStatusId: clearance, expectedReturnDate: '2026-10-08' },
+    ]) {
+      const refused = await refusalOf(record({ requestKey: key, ...changed }));
+      expect(refused).toMatchObject({ status: 409, code: REUSED });
+    }
+    expect(await countFor(ORG)).toBe(before);
+    expect(await rowsOfKey(ORG, key)).toEqual([first.injury_id]);
+  });
+
+  test('a return-to-training plan link: the same plan is one injury; another plan under the same key is refused', async () => {
+    const key = randomUUID();
+    const plan = await addPlan();
+    const first = await record({ requestKey: key, linkedRttPlanId: plan });
+    const second = await record({ requestKey: key, linkedRttPlanId: plan });
+    expect(second.replayed).toBe(true);
+    expect(second.injury_id).toBe(first.injury_id);
+    const refused = await refusalOf(record({ requestKey: key, linkedRttPlanId: await addPlan() }));
+    expect(refused).toMatchObject({ status: 409, code: REUSED });
+    expect(await rowsOfKey(ORG, key)).toEqual([first.injury_id]);
   });
 
   test('without a key, every record is a new injury, as before', async () => {
@@ -583,6 +676,26 @@ describe('recordInjury with a request key', () => {
     expect(there.replayed).toBeUndefined();
     expect(there.injury_id).not.toBe(here.injury_id);
     expect(await rowsOfKey(OTHER_ORG, key)).toEqual([there.injury_id]);
+  });
+
+  test("a deleted athlete's injury is never answered as a replay: the lookup leaves it out, and the record is refused", async () => {
+    const gone = `ath-injkey-gone-${randomUUID()}`;
+    await moduleClient.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag,
+          coach_id, created_at, updated_at)
+       values ($1, $2, 'Gone Athlete', '2012-01-01', '100', 'active', 'contact', true, $3, now(), now())`,
+      [ORG, gone, COACH],
+    );
+    const key = randomUUID();
+    const first = await record({ requestKey: key, athleteId: gone });
+    await moduleClient.query(
+      'update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2',
+      [ORG, gone],
+    );
+    const refused = await refusalOf(record({ requestKey: key, athleteId: gone }));
+    expect(refused).toMatchObject({ status: 404 });
+    expect(await rowsOfKey(ORG, key)).toEqual([first.injury_id]);
   });
 
   test('two sends of one new key at once record one injury; both are answered with it', async () => {
