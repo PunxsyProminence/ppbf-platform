@@ -74,6 +74,18 @@ export const BOXING_ONTOLOGY_VERSION_0_3 = 'boxing-ontology-0.3' as const;
  * knee straight to the heel. 23 points. */
 export const BOXING_ONTOLOGY_VERSION_0_4 = 'boxing-ontology-0.4' as const;
 
+/** 0.4 unchanged -- the same 23 body points and the same skeleton -- plus a
+ * third event class, the received punch: one event per contact a fighter
+ * takes, on that fighter's own body (OD-2026-10-03-006, Jason "1 and 3";
+ * OD-2026-12-02-005 item 5). A new version, not an edit of 0.4, because a 0.4
+ * study already labelled without the class must finish on the labels it
+ * started with (OD-2026-10-02-008 4A: old studies finish on old labels; never
+ * mixed). Keeping 0.4's points and skeleton is plan PR #2350's call. The
+ * class and its rules arrive with a later migration (plan PR #2350, RP-1b);
+ * until then this build knows 0.5 but cannot label it, and no study is
+ * stamped with it. */
+export const BOXING_ONTOLOGY_VERSION_0_5 = 'boxing-ontology-0.5' as const;
+
 /** Every version this build knows the meaning of. Knowing a version is not the
  * same as being able to label it -- see ANNOTATABLE_ONTOLOGY_VERSIONS. */
 export const SUPPORTED_BOXING_ONTOLOGY_VERSIONS = [
@@ -81,6 +93,7 @@ export const SUPPORTED_BOXING_ONTOLOGY_VERSIONS = [
   BOXING_ONTOLOGY_VERSION_0_2,
   BOXING_ONTOLOGY_VERSION_0_3,
   BOXING_ONTOLOGY_VERSION_0_4,
+  BOXING_ONTOLOGY_VERSION_0_5,
 ] as const;
 export type BoxingOntologyVersion = (typeof SUPPORTED_BOXING_ONTOLOGY_VERSIONS)[number];
 
@@ -95,7 +108,9 @@ export type BoxingOntologyVersion = (typeof SUPPORTED_BOXING_ONTOLOGY_VERSIONS)[
  *
  * 0.2 and 0.3 are NOT here: they were never opened, and any marks made under
  * them are kept exactly as made under their own version (OD-2026-10-04-024
- * 2A). Adding a version is a code change, never a migration. */
+ * 2A). 0.5 is not here yet: it opens when the page can label a received punch
+ * (plan PR #2350, RP-4). Adding a version is a code change, never a
+ * migration. */
 export const ANNOTATABLE_ONTOLOGY_VERSIONS: readonly BoxingOntologyVersion[] = [
   BOXING_ONTOLOGY_VERSION_0_1,
   BOXING_ONTOLOGY_VERSION_0_4,
@@ -108,6 +123,7 @@ export const BODY_POINT_ONTOLOGY_VERSIONS = [
   BOXING_ONTOLOGY_VERSION_0_2,
   BOXING_ONTOLOGY_VERSION_0_3,
   BOXING_ONTOLOGY_VERSION_0_4,
+  BOXING_ONTOLOGY_VERSION_0_5,
 ] as const satisfies readonly BoxingOntologyVersion[];
 export type BodyPointOntologyVersion = (typeof BODY_POINT_ONTOLOGY_VERSIONS)[number];
 
@@ -509,18 +525,22 @@ export const BODY_POINTS = BODY_POINTS_0_3;
 export type BodyPoint = (typeof BODY_POINTS)[number];
 
 /** The points a set of each body-point version holds at every moment: all of
- * them, and no others, before it can be submitted. */
+ * them, and no others, before it can be submitted. 0.5 marks exactly 0.4's 23
+ * (it changes the event classes, not the body). */
 export const BODY_POINTS_BY_VERSION: Readonly<Record<BodyPointOntologyVersion, readonly BodyPoint[]>> = {
   [BOXING_ONTOLOGY_VERSION_0_2]: BODY_POINTS_0_2,
   [BOXING_ONTOLOGY_VERSION_0_3]: BODY_POINTS_0_3,
   [BOXING_ONTOLOGY_VERSION_0_4]: BODY_POINTS_0_4,
+  [BOXING_ONTOLOGY_VERSION_0_5]: BODY_POINTS_0_4,
 };
 
 /** 0.4's skeleton: which of its points a drawn line joins, for showing marks
  * and pose output as a figure. Without ankles the leg runs knee to heel, and
  * the foot is the triangle heel, big toe, small toe (overwatch ruling
- * 2026-10-04 on OD-2026-10-04-021). Only 0.4 has one; 0.2 and 0.3 are not
- * edited. A drawing aid only: nothing is measured or judged from it. */
+ * 2026-10-04 on OD-2026-10-04-021). 0.4 and 0.5 share it (same 23 points);
+ * 0.2 and 0.3 have none and are not edited. The labelling page draws it for
+ * 0.4 only until it can open a 0.5 set (plan PR #2350, RP-4). A drawing aid
+ * only: nothing is measured or judged from it. */
 export const BODY_POINT_EDGES_0_4: readonly (readonly [
   (typeof BODY_POINTS_0_4)[number],
   (typeof BODY_POINTS_0_4)[number],

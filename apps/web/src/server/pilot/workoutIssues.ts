@@ -190,6 +190,12 @@ export interface IssuedWorkoutStep {
   contact_level: string;
   coach_note: string | null;
   assignment_id: string;
+  /**
+   * True when the template item has no linked drill (a free-text step). Its
+   * stored contact level is then not a statement about contact, and screens
+   * show "Contact level: not set" (OD-2026-12-02-005 item 6).
+   */
+  free_text_step: boolean;
 }
 
 /** An issued workout as staff receive it. */
@@ -213,7 +219,9 @@ export type FamilyIssuedWorkout = Omit<IssuedWorkout, 'issued_by_account_id'> & 
   issued_by_name: string;
 };
 
-type IssuedStepRow = Omit<IssuedWorkout, 'steps'> & IssuedWorkoutStep;
+type IssuedStepRow = Omit<IssuedWorkout, 'steps'> & Omit<IssuedWorkoutStep, 'free_text_step'> & {
+  free_text_step: boolean | null;
+};
 
 /**
  * The issued workouts these assignments are steps of, newest first, each with
@@ -235,10 +243,13 @@ export async function listIssuedWorkoutsForAssignments(
   const rows = await query<IssuedStepRow>(
     `select i.issue_id::text as issue_id, i.athlete_id, i.template_name, i.template_version,
             i.issued_at, i.issued_by_account_id,
-            s.ordinal, s.block, s.scale_level, s.contact_level, s.coach_note, s.assignment_id
+            s.ordinal, s.block, s.scale_level, s.contact_level, s.coach_note, s.assignment_id,
+            (t.item_id is not null and t.drill_id is null) as free_text_step
      from pilot.workout_issue_steps s
      join pilot.workout_issues i
        on i.organization_id = s.organization_id and i.issue_id = s.issue_id
+     left join pilot.workout_template_items t
+       on t.organization_id = s.organization_id and t.item_id = s.template_item_id
      join pilot.drill_assignments a
        on a.organization_id = s.organization_id and a.assignment_id = s.assignment_id
       and a.athlete_id = i.athlete_id
@@ -269,6 +280,7 @@ export async function listIssuedWorkoutsForAssignments(
       contact_level: row.contact_level,
       coach_note: row.coach_note,
       assignment_id: row.assignment_id,
+      free_text_step: row.free_text_step === true,
     });
   }
   return [...workouts.values()];
@@ -308,6 +320,7 @@ export async function toFamilyIssuedWorkouts(
       contact_level: step.contact_level,
       coach_note: step.coach_note,
       assignment_id: step.assignment_id,
+      free_text_step: step.free_text_step,
     })),
   }));
 }
