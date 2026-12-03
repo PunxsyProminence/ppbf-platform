@@ -1,5 +1,6 @@
 "use client";
 
+import { connectionDroppedLine, isConnectionDrop } from '@/components/saveFailureWords';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -180,7 +181,9 @@ export default function GuardianMediaConsentPage() {
       await load();
     } catch (error) {
       setActionMessage({
-        text: error instanceof Error ? error.message : 'Unable to record your decision.',
+        text: isConnectionDrop(error)
+          ? connectionDroppedLine('your decision was recorded', `Check the consent shown for ${childName} on this page, and press the button again if it is not what you chose.`)
+          : error instanceof Error ? error.message : 'Unable to record your decision.',
         tone: 'failed',
       });
     } finally {

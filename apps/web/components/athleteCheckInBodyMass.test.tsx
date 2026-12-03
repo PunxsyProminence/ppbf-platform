@@ -207,3 +207,14 @@ test('the check-in day reads as a date, in the confirmation and in the recent li
   expect(screen.getAllByText('Oct 11, 2026').length).toBeGreaterThan(0);
   expect(screen.queryByText(/2026-10-1/)).toBeNull();
 });
+
+test('a failed save line carries the alert role like its siblings', async () => {
+  global.fetch = jest.fn(async () => {
+    throw new TypeError('Failed to fetch');
+  }) as unknown as typeof fetch;
+  await renderPanel();
+  await submit();
+
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('That was not saved. Try again, or tell a coach how you feel.');
+});

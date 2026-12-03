@@ -13,3 +13,19 @@ export const PAIN_REPORT_DID_NOT_SAVE_LINE =
 
 export const PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE =
   'Pain report may not have saved, and a coach may not have been told. Report it again, and tell a coach in person.';
+
+/**
+ * SAVEFAIL-2 P1. One plain "connection dropped" sentence for a floor write
+ * whose request got no answer (fetch rejected). Same form as Mark here and
+ * Send to TV: what is not known, whether the screen checked again, what to
+ * do now. Never error.message.
+ */
+export function isConnectionDrop(error: unknown): boolean {
+  // fetch() rejects with a TypeError on a network drop; an answered refusal
+  // is thrown by the callers as a plain Error carrying the server's words.
+  return error instanceof TypeError;
+}
+
+export function connectionDroppedLine(notKnown: string, next: string, checkedAgain = false): string {
+  return `The connection dropped. It is not known whether ${notKnown}.${checkedAgain ? ' The screen checked again.' : ''} ${next}`;
+}

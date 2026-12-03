@@ -59,7 +59,7 @@ import type { AthleteDrillDetail } from '@/src/server/pilot/drillLibraryV3';
 import { NO_ATHLETE_NOTE_PLACEHOLDER, isSystemCheckInNote } from '@/src/shared/sessionNoteSemantics';
 import AthleteImHere, { useTodaySchedulerRead, type TodaySchedulerRead } from './AthleteImHere';
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
-import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE } from './saveFailureWords';
+import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE, connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
 import { useTabParam } from './useTabParam';
 
 type TabID = 'my-dashboard' | 'athlete-floor' | 'smart-goals' | 'attempt-log' | 'tracks' | 'assessments' | 'bio-checkin' | 'drill-library' | 'rabbit-holes' | 'message-coach' | 'schedule-session' | 'shadow';
@@ -2445,8 +2445,12 @@ export default function AthleteWorkspace() {
         setCheckInFailed(true);
       }
     } catch (error) {
-      setBackendSyncMessage(`${error instanceof Error ? error.message : 'Training did not start.'} `
-        + "Nothing was saved, so there is no training to end. Tell a coach you are here.");
+      /* No answer is not "nothing was saved": that is not known. The plain
+         line is shown, never error.message (the browser's own text). */
+      setBackendSyncMessage(isConnectionDrop(error)
+        ? connectionDroppedLine('training started', 'Look at your card before you press Start training again, and tell a coach you are here.')
+        : `${error instanceof Error ? error.message : 'Training did not start.'} `
+          + "Nothing was saved, so there is no training to end. Tell a coach you are here.");
       setCheckInFailed(true);
     } finally {
       checkingInRef.current = false;
@@ -2463,7 +2467,7 @@ export default function AthleteWorkspace() {
   const handleCheckOut = async () => {
     // Only ever reachable with a stored session behind it, so there is no
     // longer a path where check-out is offered and the notes go nowhere.
-    if (!activeSessionRecord || isCheckingOut) {
+    if (!activeSessionRecord || isCheckingOut || checkingOutRef.current) {
       return;
     }
 
@@ -2586,9 +2590,10 @@ export default function AthleteWorkspace() {
       // Nothing is cleared on a failure. The session is still open, and the
       // notes and the effort answer are still on screen, so the athlete can
       // try again instead of watching the screen empty itself.
-      const detail = error instanceof Error && error.message ? `: ${error.message}` : '.';
-      const failure = `That did not take and your training is still going${detail} `
-        + "Press End training again, and tell a coach anything they need to know.";
+      const failure = isConnectionDrop(error)
+        ? connectionDroppedLine('your training was ended', 'It may still be going. Press End training again, and tell a coach anything they need to know.')
+        : `That did not take and your training is still going${error instanceof Error && error.message ? `: ${error.message}` : '.'} `
+          + "Press End training again, and tell a coach anything they need to know.";
       setBackendSyncMessage(failure);
       setCheckOutFailure({ sessionId: record.sessionId, text: failure });
     } finally {

@@ -13,3 +13,17 @@ describe('save failure lines', () => {
     }
   });
 });
+
+import { connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
+
+describe('connection dropped line', () => {
+  it('names what is unknown, the re-check and the next step, never browser text', () => {
+    const line = connectionDroppedLine('the hold was placed', 'Look at the row before placing it again.', true);
+    expect(line).toBe('The connection dropped. It is not known whether the hold was placed. The screen checked again. Look at the row before placing it again.');
+    expect(line).not.toMatch(/Failed to fetch/);
+  });
+  it('treats only a fetch rejection as a dropped connection', () => {
+    expect(isConnectionDrop(new TypeError('Failed to fetch'))).toBe(true);
+    expect(isConnectionDrop(new Error('Hold already exists'))).toBe(false);
+  });
+});

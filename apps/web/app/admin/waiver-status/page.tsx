@@ -1,5 +1,6 @@
 "use client";
 
+import { connectionDroppedLine, isConnectionDrop } from '@/components/saveFailureWords';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -394,7 +395,9 @@ export default function WaiverComplianceAuditPage() {
       closeEdit();
       await load();
     } catch (error) {
-      setEditError(error instanceof Error && error.message ? error.message : 'The waiver was not saved.');
+      setEditError(isConnectionDrop(error)
+        ? connectionDroppedLine('the waiver was saved', 'Your entry is still here. Look at the waiver list before you save it again.')
+        : error instanceof Error && error.message ? error.message : 'The waiver was not saved.');
     } finally {
       savingRef.current = false;
       setEditSaving(false);
