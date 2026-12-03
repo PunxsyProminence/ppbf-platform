@@ -5,7 +5,9 @@ import type { PoolClient } from 'pg';
 
 import {
   EventHoldsBodyMarksError,
+  ReceivedPunchLinkConflictError,
   deleteAnnotationEvent,
+  eventHasReceivedLink,
   listAnnotationEvents,
   recordAnnotationEvent,
   updateAnnotationEvent,
@@ -13,7 +15,11 @@ import {
   type UpdateAnnotationEventInput,
 } from '@/src/server/pilot/calibration/annotations';
 import { eventHoldsBodyMarks } from '@/src/server/pilot/calibration/bodyPoints';
-import { BODY_POINT_ONTOLOGY_VERSIONS, isInVocabulary } from '@/src/server/pilot/calibration/ontology';
+import {
+  BODY_POINT_ONTOLOGY_VERSIONS,
+  BOXING_ONTOLOGY_VERSION_0_5,
+  isInVocabulary,
+} from '@/src/server/pilot/calibration/ontology';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
 import {
@@ -87,6 +93,7 @@ interface AnnotationEventBody {
   sequence_order?: unknown;
   counter_against_event_id?: unknown;
   defends_against_event_id?: unknown;
+  received_from_event_id?: unknown;
 }
 
 const asSent = (value: unknown): unknown => value;
@@ -120,6 +127,7 @@ const EVENT_FIELDS: Record<string, [keyof UpdateAnnotationEventInput, (value: un
   sequence_order: ['sequenceOrder', optionalInteger],
   counter_against_event_id: ['counterAgainstEventId', blankToNull],
   defends_against_event_id: ['defendsAgainstEventId', blankToNull],
+  received_from_event_id: ['receivedFromEventId', blankToNull],
 };
 
 /**
@@ -147,7 +155,7 @@ function toRecordInput(
   return input as unknown as RecordAnnotationEventInput;
 }
 
-/** Records one observed punch or defensive action. */
+/** Records one observed punch, defensive action or (0.5) received punch. */
 export async function POST(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -211,9 +219,9 @@ export async function POST(request: NextRequest) {
  * not.
  *
  * WHAT AN EDIT COSTS, and the page says so too: the replacement is a new
- * event_id, and pilot_calibration_events_counter_fk / _defends_fk are ON
- * DELETE SET NULL, so any relationship another event pointed AT the edited one
- * is cleared. Re-pointing it would mean writing a relationship the annotator
+ * event_id, and pilot_calibration_events_counter_fk / _defends_fk /
+ * _received_from_fk are ON DELETE SET NULL, so any relationship another event
+ * pointed AT the edited one (a received punch's link included) is cleared. Re-pointing it would mean writing a relationship the annotator
  * did not re-assert, which is a fabricated observation.
  *
  * AN EVENT THAT HOLDS BODY MARKS IS NOT REPLACED. Its moments, their points
@@ -223,6 +231,12 @@ export async function POST(request: NextRequest) {
  * lock, finds marks that landed in between (the replacement is withdrawn).
  * PATCH below corrects such an event in place. Only a body-point set is
  * asked: a set on any other version can hold no marks.
+ *
+ * NOR IS EITHER END OF A RECEIVED PUNCH'S LINK (0.5). A replaced received
+ * punch's copy would collide with its own link (one per punch), and a
+ * replaced punch's delete would clear the link pointing at it without a word.
+ * Refused the same way (409 CALIBRATION_EVENT_HAS_RECEIVED_LINK), before and
+ * again under the delete's lock; PATCH keeps the link.
  */
 export async function PUT(request: NextRequest) {
   try {
@@ -247,7 +261,8 @@ export async function PUT(request: NextRequest) {
     // is not in this set would write the replacement, fail to delete anything,
     // and leave a duplicate behind for a row the annotator never had.
     const existing = await listAnnotationEvents(principal.organizationId, annotationSetId);
-    if (!existing.some((event) => event.event_id === replacingEventId)) {
+    const replacing = existing.find((event) => event.event_id === replacingEventId);
+    if (!replacing) {
       throw new Error('Not found: no such event in this annotation set');
     }
 
@@ -261,24 +276,48 @@ export async function PUT(request: NextRequest) {
     if (mayHoldMarks && (await holdsMarks())) {
       throw refusal();
     }
+    // Only a 0.5 set holds received punches, so only there can a link break.
+    const mayHoldLinks = set.ontology_version === BOXING_ONTOLOGY_VERSION_0_5;
+    const holdsLink = (client?: PoolClient) =>
+      eventHasReceivedLink(principal.organizationId, annotationSetId, replacingEventId, client);
+    const linkRefusal = () => new ReceivedPunchLinkConflictError(
+      'Conflict: this event is one end of a received punch\'s link, and replacing it would break the link. '
+      + 'Edit it in place.',
+      'CALIBRATION_EVENT_HAS_RECEIVED_LINK',
+    );
+    if (
+      mayHoldLinks
+      && (Boolean(replacing.received_from_event_id)
+        || existing.some((event) => event.received_from_event_id === replacingEventId))
+    ) {
+      throw linkRefusal();
+    }
 
     const event = await recordAnnotationEvent(
       toRecordInput(principal.organizationId, annotationSetId, randomUUID(), body),
     );
 
-    // The delete asks again under its row lock, so a mark that landed since
-    // the check above keeps the old event. The replacement just written (its
-    // id has gone to nobody) is then withdrawn, and the answer is the same
-    // refusal: no duplicate is left for the coach to find.
+    // The delete asks again under its row lock, so a mark or a link that
+    // landed since the checks above keeps the old event. The replacement just
+    // written (its id has gone to nobody) is then withdrawn, and the answer is
+    // the same refusal: no duplicate is left for the coach to find.
+    const keepIf = mayHoldLinks
+      ? async (client: PoolClient) => (await holdsMarks(client)) || (await holdsLink(client))
+      : holdsMarks;
     const removed = await deleteAnnotationEvent(
       principal.organizationId,
       annotationSetId,
       replacingEventId,
-      ...(mayHoldMarks ? [{ keepIf: holdsMarks }] : []),
+      ...(mayHoldMarks ? [{ keepIf }] : []),
     );
-    if (!removed && mayHoldMarks && (await holdsMarks())) {
-      await deleteAnnotationEvent(principal.organizationId, annotationSetId, event.event_id);
-      throw refusal();
+    if (!removed) {
+      const kept = mayHoldMarks && (await holdsMarks())
+        ? refusal()
+        : mayHoldLinks && (await holdsLink()) ? linkRefusal() : null;
+      if (kept) {
+        await deleteAnnotationEvent(principal.organizationId, annotationSetId, event.event_id);
+        throw kept;
+      }
     }
 
     await writeCalibrationAuditEvent({

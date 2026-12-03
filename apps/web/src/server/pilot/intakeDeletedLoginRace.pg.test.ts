@@ -292,8 +292,11 @@ beforeAll(async () => {
   ATHLETE_LOGIN_LOCK_SQL = planModule.ATHLETE_LOGIN_LOCK_SQL as string;
   RETIRE_ACCOUNTS_SQL = planModule.RETIRE_ACCOUNTS_SQL as string;
 
+  // Not 'active': the real cleanup runner holds an inactive login in a live gym
+  // (INACTIVE_IN_LIVE_GYM, CL-D16) and would never reach the retire this file
+  // races against, so the gym here is not live.
   await client.query(
-    `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+    `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'inactive')`,
     [ORG],
   );
   // pilot.athletes.coach_id references an account. Active, so the cleanup

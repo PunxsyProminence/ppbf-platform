@@ -287,7 +287,9 @@ beforeAll(async () => {
   await migrateClient.connect();
   // REVISIONS_SQL last: recordAdjudication writes `revision`, so every test in
   // this file needs the superseding migration, not only the revision tests.
-  for (const file of [BASE_SQL, RETENTION_SQL, VIDEO_SESSIONS_SQL, CAPTURE_SESSIONS_SQL, PROJECTS_SQL, ANNOTATIONS_SQL, ADJUDICATION_SQL, REVISIONS_SQL, 'pilot_slice_postgres_calibration_remark_pass_migration.sql']) {
+  for (const file of [BASE_SQL, RETENTION_SQL, VIDEO_SESSIONS_SQL, CAPTURE_SESSIONS_SQL, PROJECTS_SQL, ANNOTATIONS_SQL, ADJUDICATION_SQL, REVISIONS_SQL, 'pilot_slice_postgres_calibration_remark_pass_migration.sql',
+    // annotations.ts reads received_from_event_id (plan PR #2350, RP-2).
+    'pilot_slice_postgres_calibration_received_punch_migration.sql']) {
     await migrateClient.query(await readMigration(file));
   }
   await seedTenancy(migrateClient);
