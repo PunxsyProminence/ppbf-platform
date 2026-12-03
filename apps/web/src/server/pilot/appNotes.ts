@@ -1,0 +1,331 @@
+import { type PhysicalReadingRow, physicalReading } from './athletePhysicals';
+import { ageOnGymDay } from './competenceCohorts';
+import type { IncidentNote } from './sparringIncidents';
+import type { UsabMembershipRow } from './usabMembership';
+
+/**
+ * The P14 notes engine (Backbone spine.json app_notes; plan PR #2309 "P14";
+ * pilot_slice_postgres_app_note_events_migration.sql says what a showing is).
+ * Lane BB-2, PR BB2-12.
+ *
+ * NOTES INFORM AND NEVER BLOCK. They are evaluated after a save has committed,
+ * and nothing here throws to its caller: a note that cannot be evaluated is
+ * listed as unchecked, and a showing that cannot be recorded still shows, in
+ * full. OD-2026-10-10-007 ruling 3: no flag, warning, banner or hold.
+ *
+ * WHERE. The coach Sparring Exposure save (plan Q3 A: a sparring segment) for
+ * the entry's member -- the partner enters only the pairing note -- and P20's
+ * sparring-incident save. Staff only: shown to the person saving.
+ *
+ * FULL OR BADGE (PK-01). A note shows in full when no full showing of that key
+ * for that member was recorded in the rolling 7 days before; otherwise as a
+ * badge. Two saves at the same instant may both show in full: the harmless
+ * direction. A showing that cannot be recorded shows in full.
+ *
+ * UNKNOWN IS NEVER NONE. "On file" readings are what the records say (no
+ * membership record reads "no active USA Boxing membership on file"). An input
+ * that cannot be read, or one on file as unknown where the answer turns on it,
+ * makes the note unchecked -- never silent. competed_as_professional 'unknown'
+ * fires nothing and reads "not recorded".
+ *
+ * Texts: the frozen spine's app_notes as corrected by OD-2026-12-02-005 items
+ * 1-3 and docs/research/claude-science/2026-12-02-usab-design-items-validation.md
+ * (RF) items 5-7, 9 and section 4.
+ */
+
+export const SPARRING_NOTE_KEYS = ['no_current_physical', 'under_8_contact', 'not_covered_usab', 'usab_pairing', 'masters_check'] as const;
+export type SparringNoteKey = (typeof SPARRING_NOTE_KEYS)[number];
+export type AppNoteKey = SparringNoteKey | IncidentNote['key'];
+
+export interface NoteLine {
+  text: string;
+  sources: readonly string[];
+}
+
+export interface AppNote {
+  key: SparringNoteKey;
+  /** The member the note is about; PK-01 counts full showings per member. */
+  athlete_id: string;
+  text: string;
+  sources: readonly string[];
+  /** What is on file for this member that the note rests on, each with its source. */
+  lines: NoteLine[];
+  /** not_covered_usab only: the standing lines (plan Q6 A), shown whenever the note shows. */
+  also_not_covered?: readonly NoteLine[];
+}
+
+export interface Showing {
+  display: 'full' | 'badge';
+  /** The pilot.app_note_events row for the seen tap; null when the showing could not be recorded. */
+  event_id: string | null;
+}
+
+export interface UncheckedNote {
+  key: SparringNoteKey;
+  athlete_id: string;
+  reason: 'could_not_read' | 'not_recorded';
+  detail: string;
+}
+
+export interface SparringNotesResult {
+  notes: Array<AppNote & Showing>;
+  unchecked: UncheckedNote[];
+}
+
+// ---------------------------------------------------------------------------
+// Texts and sources
+
+const RB26 = 'USA Boxing Rule Book, effective 1 Jan 2026';
+const INS25 = 'USA Boxing Insurance Manual, January 2025';
+const MEM = 'USA Boxing membership page, read 2026-12-02';
+const RF = 'docs/research/claude-science/2026-12-02-usab-design-items-validation.md';
+
+const TEXT: Readonly<Record<SparringNoteKey, { text: string; sources: readonly string[] }>> = {
+  no_current_physical: {
+    text: 'No current physical on file: no USA Boxing-style athlete physical (Masters form for Masters) within 12 months. '
+      + 'The same form applies to everyone doing contact work, professionals included; a professional\'s Commission '
+      + 'annual physical is recorded separately.',
+    sources: ['Jason 2026-10-24', 'EXT-USAB-MEMBER-PAGE', 'EXT-USAMB-PHYS', 'EXT-PASAC-PROMO'],
+  },
+  under_8_contact: {
+    text: 'Member is under 8; USA Boxing athlete membership starts at 8.',
+    sources: ['Jason 2026-10-24', 'EXT-USAB-MEMBER-PAGE'],
+  },
+  // The professional reason reworded per RF item 7b: no USA Boxing document says it in those words.
+  not_covered_usab: {
+    text: 'Not covered by USA Boxing insurance: no active USA Boxing membership, fitness membership logged for contact, '
+      + 'or a Commission event. On professionals, USA Boxing\'s insurance manual says nothing: a professional may not '
+      + 'compete as an athlete, and at Pro-Am events USA Boxing covers only the amateur portion.',
+    sources: ['Jason 2026-10-24', 'EXT-USAB-INS', 'EXT-USAB-2025', 'EXT-USAB-FIT', `${RB26}, Rule 1.6(2)`,
+      'USA Boxing Pro-Am Events Policies and Procedures, rev. 8/2018'],
+  },
+  usab_pairing: {
+    text: 'Pairing note when a USA Boxing member is paired with a non-member, including a professional.',
+    sources: ['Jason 2026-10-24', 'EXT-USAB-R11'],
+  },
+  // OD-2026-12-02-005 item 2 and RF 5b: the Masters form takes MD or DO only (the spine's NP or PA is wrong).
+  masters_check: {
+    text: 'Masters check: no USA Boxing Masters membership on file, no Masters physical within 12 months, or age 45+ '
+      + 'with no graded exercise EKG within 5 years. USA Boxing accepts only MD or DO signatures on the Masters physical.',
+    sources: ['Jason 2026-10-24', 'EXT-USAB-MEMBER-PAGE', 'EXT-USAMB-PHYS', 'USA Boxing Masters Physical Form, rev. 6/2026, p.2',
+      'USA Boxing Medical Handbook, rev. 15 May 2026, 10.3'],
+  },
+};
+
+const line = (text: string, ...sources: string[]): NoteLine => ({ text, sources });
+
+const UNDER_8 = line('USA Boxing minimum age 8 for membership and Prep competition.', `${RB26}, Rule 7.1(7)a`, MEM);
+const ANNUAL = line('12 months from the exam date (the Medical Handbook\'s "annually according to the date" reading).',
+  'USA Boxing Medical Handbook, rev. 15 May 2026, 3.1');
+const NO_ACTIVE = line('No active USA Boxing membership on file.', `${INS25}, pp.4, 7`);
+const PROFESSIONAL = 'competed as a professional in any combat sport (boxing, MMA, kickboxing...)';
+const PRO_YES = line(`Has ${PROFESSIONAL}. Whether USA Boxing covers a former professional holding a membership in `
+  + 'organised practice is not stated.', `${RB26}, Rule 1.6(2)`, 'USA Boxing Pro-Am Events Policies and Procedures, rev. 8/2018', INS25);
+const PRO_NOT_RECORDED = line('Competed as a professional in any combat sport: not recorded.');
+const FITNESS = line('Fitness membership logged for sparring: USA Boxing covers a fitness member injured while working out, not sparring.', MEM);
+const STATUS_NOT_RECORDED = line('USA Boxing status: not recorded.');
+// Overwatch Q9 A on #2309 (2026-12-02): athletes register "before they can participate in contact drills".
+const NON_ATHLETE = line('Non-athlete membership logged for sparring: whether it covers sparring is not stated.',
+  'USA Boxing Informational Guide, 28 Jul 2025, p.5', MEM);
+/** Plan Q6 A: reasons a sparring entry cannot show, as standing lines, each with its source. */
+export const ALSO_NOT_COVERED: readonly NoteLine[] = [
+  line('A State or Tribal Commission event.', `${RB26}, Rule 1.6(4) note`, 'USA Boxing Sanction Manual, 29 Dec 2023, p.7', `${INS25}, p.4`),
+  line('Anything outside a sanctioned event or organised practice under the direct supervision of a coach.', `${INS25}, pp.4-8`),
+  line('Dental injury to a boxer with braces: the boxer waives dental cover.', `${RB26}, Rule 39.2`),
+  line('Eye damage after LASIK.', `${RB26}, App. H 9b`),
+];
+const OWNER_RULE = 'PPBF owner rule (RULES section 9, 2026-10-24)';
+const PAIRING_RULE = line('USA Boxing members spar only with USA Boxing members.', OWNER_RULE, 'USA Boxing Rule 1.2 (2026)');
+// A professional on either side: no USA Boxing rule found (RF item 1; Rule 8.2(1)(c) bars only competing).
+const PRO_PAIRING_RULES = [line('USA Boxing members spar only with USA Boxing members.', OWNER_RULE),
+  line('No USA Boxing rule on an amateur sparring a professional was found.', `${RF}, item 1`)];
+
+// ---------------------------------------------------------------------------
+// Evaluation (pure)
+
+type Unreadable = 'unreadable';
+const UNREADABLE: Unreadable = 'unreadable';
+
+export type MembershipFacts = Pick<UsabMembershipRow,
+  'membership_type' | 'also_masters' | 'usab_status' | 'usab_expires_on' | 'competed_as_professional'>;
+
+export interface SparringNoteFacts {
+  /** The sparring day (YYYY-MM-DD). Age, physicals and expiry are read as of it; membership is as on file now. */
+  day: string;
+  athleteId: string;
+  dob: string | Unreadable;
+  /** null = no membership record. */
+  membership: MembershipFacts | null | Unreadable;
+  physicals: readonly PhysicalReadingRow[] | Unreadable;
+  /** null = no partner named on the entry. */
+  partner: { athleteId: string; membership: MembershipFacts | null | Unreadable } | null;
+}
+
+/**
+ * A membership's standing on the day. Memberships run for a calendar year and expire on 31 December (RF: "valid for
+ * one calendar year and expire on December 31"), so an active one with no expiry, or one for a later year, says
+ * nothing about the day: not recorded, never member or not.
+ */
+type DayStanding = 'active' | 'not_active' | 'no_expiry' | 'later_year';
+function standingOnDay(membership: MembershipFacts, day: string): DayStanding {
+  if (membership.usab_status !== 'active') return 'not_active';
+  if (membership.usab_expires_on === null) return 'no_expiry';
+  if (day < `${membership.usab_expires_on.slice(0, 4)}-01-01`) return 'later_year';
+  return day <= membership.usab_expires_on ? 'active' : 'not_active';
+}
+const DAY_NOT_RECORDED = {
+  no_expiry: 'USA Boxing membership on file as active with no expiry date: its standing on the sparring day is not recorded.',
+  later_year: 'USA Boxing membership on file is for a later calendar year than the sparring day: its standing that day is not recorded.',
+} as const;
+
+type Standing = 'member' | 'not_active' | 'professional' | 'not_recorded';
+const STANDING_WORDS: Readonly<Record<Exclude<Standing, 'not_recorded'>, string>> = {
+  member: 'USA Boxing member (active membership on file)',
+  not_active: 'no active USA Boxing membership on file',
+  professional: PROFESSIONAL,
+};
+
+/** For the pairing: an unrecorded membership (no record, no status, or no standing that day) is "not recorded". */
+function standingOf(membership: MembershipFacts | null, day: string): Standing {
+  if (membership?.competed_as_professional === 'yes') return 'professional';
+  if (!membership || membership.usab_status === null) return 'not_recorded';
+  const onDay = standingOnDay(membership, day);
+  if (onDay === 'no_expiry' || onDay === 'later_year') return 'not_recorded';
+  return onDay === 'active' ? 'member' : 'not_active';
+}
+
+/** The day `years` after `day`; 29 February falls to 28 February, as PostgreSQL's interval does. */
+function yearsAfter(day: string, years: number): string {
+  const [y, m, d] = day.split('-').map(Number);
+  const lastOfMonth = new Date(Date.UTC(y + years, m, 0)).getUTCDate();
+  return `${String(y + years).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(Math.min(d, lastOfMonth)).padStart(2, '0')}`;
+}
+
+/** The P12 reading as of the sparring day: a physical examined after it did not cover it. */
+function readingOn(rows: readonly PhysicalReadingRow[], day: string) {
+  return physicalReading(rows.filter((row) => row.exam_date <= day), day);
+}
+
+/** Which notes show for this entry's member, and which could not be checked. Never throws on well-formed facts. */
+export function sparringNotes(facts: SparringNoteFacts): { notes: AppNote[]; unchecked: UncheckedNote[] } {
+  const { day, membership, physicals, partner } = facts;
+  const athleteId = facts.athleteId;
+  const notes: AppNote[] = [];
+  const unchecked: UncheckedNote[] = [];
+  const show = (key: SparringNoteKey, lines: NoteLine[], extra: Partial<AppNote> = {}) => {
+    notes.push({ key, athlete_id: athleteId, ...TEXT[key], lines, ...extra });
+  };
+  const skip = (key: SparringNoteKey, reason: UncheckedNote['reason'], detail: string) => {
+    unchecked.push({ key, athlete_id: athleteId, reason, detail });
+  };
+  const age = facts.dob === UNREADABLE ? null : ageOnGymDay(facts.dob, day);
+  const NO_DOB = 'Could not read this member\'s date of birth.';
+  const NO_PHYSICALS = 'Could not read this member\'s physicals.';
+  const NO_MEMBERSHIP = 'Could not read this member\'s USA Boxing membership.';
+
+  // under_8_contact: from the actual date of birth (RF item 6).
+  if (age === null) skip('under_8_contact', 'could_not_read', NO_DOB);
+  else if (age < 8) show('under_8_contact', [UNDER_8]);
+
+  // no_current_physical: 41 or older needs the Masters form (Rule 5.1(1)a); younger, either USA Boxing form
+  // (which form a 35-40 declared Masters member uses is not found, RF section 5). A Commission physical never counts.
+  if (age === null || physicals === UNREADABLE) {
+    skip('no_current_physical', 'could_not_read', age === null ? NO_DOB : NO_PHYSICALS);
+  } else {
+    const reading = readingOn(physicals, day);
+    const mastersOnly = age >= 41;
+    const current = mastersOnly ? reading.usab_masters.current : reading.usab_athlete.current || reading.usab_masters.current;
+    if (!current) {
+      show('no_current_physical', [
+        mastersOnly
+          ? line('Looked for: a USA Boxing Masters physical (members 41 or older use the Masters form).', `${RB26}, Rule 5.1(1)a`)
+          : line('Looked for: a USA Boxing athlete or Masters physical.'),
+        ANNUAL,
+      ]);
+    }
+  }
+
+  // not_covered_usab.
+  const onDay = membership === UNREADABLE ? null : membership ? standingOnDay(membership, day) : 'not_active';
+  if (membership === UNREADABLE) {
+    skip('not_covered_usab', 'could_not_read', NO_MEMBERSHIP);
+  } else {
+    // A day the membership on file cannot cover (Q8 A, OVERWATCH on #2309): the professional and fitness
+    // reasons hold whatever the standing was, so they still show, with the unrecorded standing as a line.
+    // With neither, the note is unchecked: never shown as fine, never silent.
+    const lines: NoteLine[] = [];
+    if (onDay === 'not_active') lines.push(NO_ACTIVE);
+    if (membership && membership.usab_status === null) lines.push(STATUS_NOT_RECORDED);
+    if (membership?.competed_as_professional === 'yes') lines.push(PRO_YES);
+    if (membership?.membership_type === 'junior_fitness_non_contact' || membership?.membership_type === 'adult_fitness_non_contact') {
+      lines.push(FITNESS);
+    }
+    if (onDay === 'active' && membership?.membership_type === 'non_athlete') lines.push(NON_ATHLETE);
+    if (onDay === 'no_expiry' || onDay === 'later_year') {
+      if (!lines.length) skip('not_covered_usab', 'not_recorded', DAY_NOT_RECORDED[onDay]);
+      else lines.push(line(DAY_NOT_RECORDED[onDay]));
+    }
+    if (lines.length) {
+      if (!membership || membership.competed_as_professional === 'unknown') lines.push(PRO_NOT_RECORDED);
+      show('not_covered_usab', lines, { also_not_covered: ALSO_NOT_COVERED });
+    }
+  }
+
+  // usab_pairing: fires only on known standings; any unrecorded side makes it unchecked.
+  if (!partner) {
+    skip('usab_pairing', 'not_recorded', 'No partner is named on this entry.');
+  } else if (membership === UNREADABLE || partner.membership === UNREADABLE) {
+    skip('usab_pairing', 'could_not_read', 'Could not read the USA Boxing membership of this member or the partner.');
+  } else {
+    const mine = standingOf(membership, day);
+    const theirs = standingOf(partner.membership, day);
+    if (mine === 'not_recorded' || theirs === 'not_recorded') {
+      const who = [mine === 'not_recorded' ? 'this member' : '', theirs === 'not_recorded' ? 'the partner' : ''].filter(Boolean);
+      skip('usab_pairing', 'not_recorded', `USA Boxing membership not recorded for ${who.join(' and ')}.`);
+    } else if ((mine === 'member') !== (theirs === 'member')) {
+      const rules = mine === 'professional' || theirs === 'professional' ? PRO_PAIRING_RULES : [PAIRING_RULE];
+      show('usab_pairing', [line(`This member: ${STANDING_WORDS[mine]}.`), line(`Partner: ${STANDING_WORDS[theirs]}.`), ...rules]);
+    }
+  }
+
+  // masters_check: over 40, or 35-40 declared Masters (a Masters membership, or also_masters).
+  if (age === null) {
+    skip('masters_check', 'could_not_read', NO_DOB);
+  } else if (age >= 35) {
+    const notRecorded = 'Whether this athlete member also holds a Masters membership is not recorded.';
+    // true, false, or null = not recorded (an athlete row without also_masters).
+    let holdsMasters: boolean | null = false;
+    if (membership !== UNREADABLE && membership) {
+      if (membership.membership_type === 'masters') holdsMasters = true;
+      else if (membership.membership_type === 'athlete') holdsMasters = membership.also_masters;
+    }
+    if (membership === UNREADABLE) skip('masters_check', 'could_not_read', NO_MEMBERSHIP);
+    else if (age <= 40 && holdsMasters === null) skip('masters_check', 'not_recorded', notRecorded);
+    else if (age >= 41 || holdsMasters) {
+      if (physicals === UNREADABLE) {
+        skip('masters_check', 'could_not_read', NO_PHYSICALS);
+      } else {
+        const masters = readingOn(physicals, day).usab_masters;
+        // The latest EKG on or before the day: one dated after it neither counts nor hides an older one.
+        const ekgOn = physicalReading(physicals.filter((row) => row.ekg_on !== null && row.ekg_on <= day), day).usab_masters.ekg_on;
+        const ekgCurrent = ekgOn !== null && day < yearsAfter(ekgOn, 5);
+        const lines: NoteLine[] = [];
+        if (age >= 41 && holdsMasters === false) {
+          lines.push(line('No USA Boxing Masters membership on file (members over 40 register as Masters).', MEM));
+        }
+        if (!masters.current) lines.push(line('No USA Boxing Masters physical within 12 months on file.', ANNUAL.sources[0]));
+        if (age >= 45 && !ekgCurrent) {
+          lines.push(line('Age 45 or over with no graded exercise EKG within 5 years on file.', `${RB26}, App. H 8a`));
+        }
+        if (lines.length) {
+          if (holdsMasters === null) lines.push(line('Masters membership: not recorded.'));
+          show('masters_check', lines);
+        } else if (holdsMasters === null) {
+          skip('masters_check', 'not_recorded', notRecorded);
+        }
+      }
+    }
+  }
+
+  return { notes, unchecked };
+}
