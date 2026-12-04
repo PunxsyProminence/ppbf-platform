@@ -40,8 +40,8 @@
  * blob_path), so the tool never changes it. It counts, by structure:
  * shadow_intake.file_path and intake_documents.blob_path not under
  * quarantine/, and pilot.documents rows whose storage_path is one of those
- * blob_paths in the same organization (promoting a case copies it,
- * src/server/pilot/intake.ts). Renaming the stored files is separate work.
+ * blob_paths (promoting a case copies it, src/server/pilot/intake.ts).
+ * Renaming the stored files is separate work.
  *
  * WHAT IT PRINTS
  *
@@ -93,8 +93,8 @@ export const SELECTION = {
 const TABLES = {
   shadow_events: {
     flags: ['file_name', 'research_requirement'],
-    params: [UPLOAD_EVENT_NAME, UPLOAD_ENTITY_TYPE],
-    doneParams: [UPLOAD_EVENT_NAME, UPLOAD_ENTITY_TYPE],
+    params: [SELECTION.shadow_events.event_name, SELECTION.shadow_events.entity_type],
+    doneParams: [SELECTION.shadow_events.event_name, SELECTION.shadow_events.entity_type],
     rows: `select shadow_event_id::text as id, organization_id as org,
                   payload ? 'file_name' as file_name, payload ? 'research_requirement' as research_requirement
              from pilot.shadow_events
@@ -107,8 +107,8 @@ const TABLES = {
   },
   shadow_authority_checks: {
     flags: [],
-    params: [UPLOAD_AUTHORITY_ACTION],
-    doneParams: [UPLOAD_AUTHORITY_ACTION],
+    params: [SELECTION.shadow_authority_checks.action],
+    doneParams: [SELECTION.shadow_authority_checks.action],
     rows: `select authority_check_id::text as id, organization_id as org
              from pilot.shadow_authority_checks
             where action = $1 and jsonb_typeof(metadata) = 'object'
@@ -118,7 +118,7 @@ const TABLES = {
   },
   intake_cases: {
     flags: ['summary_is_copy'],
-    params: [CASE_SUMMARY_PREFIX],
+    params: [SELECTION.intake_cases.summary_prefix],
     doneParams: [],
     // Compared inside the database: true only for the writer's own form.
     rows: `select intake_case_id::text as id, organization_id as org,
@@ -149,7 +149,7 @@ const STORED_PATHS = `
          (select count(*)::int from pilot.intake_documents where not starts_with(blob_path, $1::text)) as intake_documents,
          (select count(*)::int from pilot.documents d
            where exists (select 1 from pilot.intake_documents i
-                          where i.organization_id = d.organization_id and i.blob_path = d.storage_path
+                          where i.blob_path = d.storage_path
                             and not starts_with(i.blob_path, $1::text))) as documents`;
 
 function defaultLog(event, payload) {
@@ -252,7 +252,7 @@ export async function redactIntakeFileNameCopies(client, options = {}, { log = d
       plan_fingerprint: plan.fingerprint,
       tables: plan.counts,
       stored_paths_outside_quarantine: plan.storedPaths,
-      note: total === 0 ? 'nothing to redact' : 'report only: nothing was written',
+      note: `${total === 0 ? 'nothing to redact' : 'report only: nothing was written'}; stored paths are counted, never changed`,
     });
     return { status: 'report', plan_fingerprint: plan.fingerprint, tables: plan.counts, stored_paths_outside_quarantine: plan.storedPaths };
   } catch (error) {

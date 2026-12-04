@@ -228,9 +228,10 @@ async function buildTemplate(target: Client): Promise<void> {
   await insertUpload(target, ORG_A, 'a2');
   await insertUpload(target, ORG_B, 'b1', { julyPath: true });
 
-  // pilot.documents: b1's case promoted (counted), a1's case promoted (under
-  // quarantine/, not counted), a document no intake made, and b1's path in
-  // another organization (neither counted).
+  // pilot.documents: b1's case promoted (counted); b1's path under another
+  // organization (counted: Q4 A counts a storage_path equal to such a
+  // blob_path, by the path alone); a1's case promoted (under quarantine/, not
+  // counted); a document no intake made (not counted).
   await insertDocument(target, { org: ORG_B, storagePath: ids.path_b1 });
   await insertDocument(target, { org: ORG_A, storagePath: ids.path_a1 });
   await insertDocument(target, { org: ORG_A, storagePath: `athletes/${randomUUID()}/${SENTINEL}-photo.jpg` });
@@ -277,7 +278,7 @@ const EXPECTED_COUNTS = {
 };
 
 // Counted and left as they are (Q4 A): only upload b1 was stored outside quarantine/.
-const EXPECTED_STORED_PATHS = { shadow_intake: 1, intake_documents: 1, documents: 1 };
+const EXPECTED_STORED_PATHS = { shadow_intake: 1, intake_documents: 1, documents: 2 };
 
 async function freshDatabase(): Promise<{ client: Client; name: string }> {
   databaseCounter += 1;
@@ -498,18 +499,19 @@ describe('stored-file paths outside quarantine/ (Q4 A: counted, left as they are
     }
   });
 
-  test('each count follows its own column, and a document counts only for its own organization', async () => {
+  test('each count follows its own column; a document counts by its path, matched to intake_documents.blob_path', async () => {
     const { client } = await freshDatabase();
     try {
       const julyPath = `${ids.intake_a2}/${fileName('a2')}`;
       await client.query('update pilot.shadow_intake set file_path = $2 where intake_id = $1', [ids.intake_a2, julyPath]);
-      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 1, documents: 1 });
-      await client.query('update pilot.intake_documents set blob_path = $2 where intake_document_id = $1', [ids.doc_a2, julyPath]);
-      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 2, documents: 1 });
-      await insertDocument(client, { org: ORG_B, storagePath: julyPath });
-      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 2, documents: 1 });
+      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 1, documents: 2 });
+      // Only shadow_intake holds this path so far: a document at it is not counted.
       await insertDocument(client, { org: ORG_A, storagePath: julyPath });
-      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 2, documents: 2 });
+      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 1, documents: 2 });
+      await client.query('update pilot.intake_documents set blob_path = $2 where intake_document_id = $1', [ids.doc_a2, julyPath]);
+      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 2, documents: 3 });
+      await insertDocument(client, { org: ORG_B, storagePath: julyPath });
+      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 2, documents: 4 });
     } finally {
       await client.end();
     }
@@ -590,6 +592,36 @@ describe('the report writes nothing', () => {
   });
 });
 
+describe('one snapshot', () => {
+  test('every table is read from one snapshot: a matching row committed mid-report is not seen', async () => {
+    const { client, name } = await freshDatabase();
+    const other = new Client({ connectionString: connectionStringFor(name) });
+    await other.connect();
+    try {
+      let wrote = false;
+      const interleaving = {
+        query: async (text: string, values?: unknown[]) => {
+          const result = await client.query(text, values);
+          // Once the first table has been read, another connection commits a matching authority check.
+          if (!wrote && /from pilot\.shadow_events/.test(text)) {
+            wrote = true;
+            await insertAuthority(other, { org: ORG_B, metadata: { file_name: fileName('m1') } });
+          }
+          return result;
+        },
+      };
+      const during = await redact(interleaving as unknown as Client, {}, { log: () => {} });
+      expect(wrote).toBe(true);
+      expect(during.tables).toEqual(EXPECTED_COUNTS);
+      const after = await redact(client, {}, { log: () => {} });
+      expect(after.tables?.shadow_authority_checks.to_redact).toBe(EXPECTED_COUNTS.shadow_authority_checks.to_redact + 1);
+    } finally {
+      await other.end();
+      await client.end();
+    }
+  });
+});
+
 describe('the fingerprint', () => {
   test('is the same for the same rows', async () => {
     const { client } = await freshDatabase();
@@ -662,7 +694,9 @@ describe('the fingerprint', () => {
     }
   });
 
-  test('changes when the selection it was planned under changes', async () => {
+  // SELECTION is what the SQL takes its event name, entity type, action and
+  // summary prefix from (see the script), and what the fingerprint records.
+  test('changes when the selection it records changes', async () => {
     const { client } = await freshDatabase();
     try {
       const plan = await readPlan(client);
@@ -723,8 +757,8 @@ describe('run(): the command line and the target check', () => {
     const result = await runTool(envFor('unused', overrides as Record<string, string>), argv as string[], { createClient, log: out.log });
     expect(result).toMatchObject({ status: 'refused', reason });
     expect(createClient).not.toHaveBeenCalled();
-    // A refusal does not echo the argument or the organization it was given.
-    expect(out.text()).not.toContain(ORG_A);
+    // Exactly the reason: no argument, organization, host or connection string (it carries the password).
+    expect(out.lines).toEqual([JSON.stringify({ event: 'refused', reason })]);
   });
 
   test("end to end on this suite's own database: a report, nothing written", async () => {
@@ -753,26 +787,24 @@ describe('run(): the command line and the target check', () => {
     }
   });
 
-  test('a database error prints its name and code only', async () => {
+  // pg's DatabaseError carries a constraint field even when it names none.
+  test.each([
+    ['no constraint', { code: '42P01', constraint: undefined }, { reason: 'Error', code: '42P01' }],
+    ['a constraint', { code: '23505', constraint: 'pilot_shadow_intake_pk' }, { reason: 'Error', code: '23505', constraint: 'pilot_shadow_intake_pk' }],
+  ])('a database error with %s prints its name, code and constraint only', async (_label, fields, printed) => {
     const out = recorder();
     const failing = {
       on: () => {},
       connect: async () => {},
       end: async () => {},
       query: async (text: string) => {
-        if (text.startsWith('select')) {
-          // pg's DatabaseError carries a constraint field even when it names none.
-          const error = Object.assign(new Error(`relation holds ${SENTINEL}`), { code: '42P01', detail: SENTINEL, constraint: undefined });
-          throw error;
-        }
+        if (text.startsWith('select')) throw Object.assign(new Error(`relation holds ${SENTINEL}`), { detail: SENTINEL, ...fields });
         return { rows: [] };
       },
     };
     const result = await runTool(envFor('unused'), [], { createClient: () => failing, log: out.log });
-    expect(result).toMatchObject({ status: 'failed', code: '42P01' });
-    expect(result.constraint).toBeUndefined();
-    expect(out.text()).not.toContain(SENTINEL);
-    expect(out.text()).not.toContain('undefined');
+    expect(result).toEqual({ status: 'failed', constraint: undefined, ...printed });
+    expect(out.lines).toEqual([JSON.stringify({ event: 'failed', ...printed })]);
   });
 
   describe('as a command (node scripts/pilot-redact-intake-file-name-copies.mjs)', () => {
