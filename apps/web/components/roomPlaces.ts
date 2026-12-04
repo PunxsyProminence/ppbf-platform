@@ -84,6 +84,8 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
   'front-desk': [
     '/admin/people', '/admin/door-register', '/admin/pin', '/admin/activation-codes', '/admin/attendance',
     '/admin/volunteer-management', '/admin/coach-coverage', '/admin/credentials', '/staff-credentials', '/profile',
+    // Lane FLOORCARD, FC-3b: an adult's own earned page, beside Certified & Cleared.
+    '/earned',
     '/print', '/admin/import', '/workspace', '/admin/athletes',
   ],
   'family-room': [
