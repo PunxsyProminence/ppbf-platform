@@ -254,6 +254,10 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
   const NEW_ROW = { ...ROW, restriction_id: 'f1d5c1aa-0000-4000-8000-0000000000bb', source: 'ringside_affidavit', start_date: '2026-11-10', minimum_end_date: '2026-12-10' };
   const SAVED = { status: 201, body: { ok: true, restriction: NEW_ROW } };
   const REUSED = { status: 409, body: { error: 'This request was already used to record a different restriction.', code: 'MEDICAL_RESTRICTION_REQUEST_KEY_REUSED' } };
+  /** What a Save by fillAndSave() records, as the list reads it back. */
+  const LANDED = { ...NEW_ROW, loss_of_consciousness: 'unknown', note: '', linked_incident_id: null, state: 'in_force' };
+  const SAVED_LINE = 'The connection dropped, and the screen checked again: the restriction record saved.';
+  const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the restriction record saved as an earlier Save sent it. The change made after that was not saved.';
 
   /** Every record POST the panel sends, the dropped ones too; `answer` decides each one's reply. */
   function serve(
@@ -383,7 +387,7 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent[1].request_key).not.toBe(sent[0].request_key);
   });
 
-  test("the server says this entry's own key already recorded a restriction: the earlier Save landed, so it is said as saved, the entry ends and the list is read again", async () => {
+  test("the server says this entry's own key already recorded a restriction after a field was changed: saved as the earlier Save sent it, the change not saved; the entry ends and the list is read again", async () => {
     const sent = serve((n) => (n === 1 ? 'drop' : n === 2 ? REUSED : SAVED));
     await start();
     fillAndSave();
@@ -392,7 +396,8 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
     const readsBefore = readsOf();
     // The first Save had landed; the coach changed a field and saved again.
     fillAndSave('2026-11-11');
-    expect(await screen.findByText(/the restriction record saved\./)).toBeTruthy();
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+    expect(screen.queryByText(SAVED_LINE)).toBeNull();
     expect(screen.queryByText('This request was already used to record a different restriction.')).toBeNull();
     await waitFor(() => expect(readsOf()).toBe(readsBefore + 1));
     // The entry ended: the form closed, so that entry is never sent again under a new key.
@@ -402,6 +407,73 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent[1].request_key).toBe(sent[0].request_key);
     expect(sent[2].request_key).not.toBe(sent[0].request_key);
     expect(sent[2].start_date).toBe('2026-11-12');
+  });
+
+  test('the same answer with the form unchanged since every earlier Save keeps the line it had: the restriction record saved', async () => {
+    serve((n) => (n === 1 ? 'drop' : REUSED), () => [], (n) => n === 1);
+    await start();
+    fillAndSave();
+    expect(await screen.findByText(/It is not known whether the restriction record saved, and the screen could not check\./)).toBeTruthy();
+    fillAndSave();
+    expect(await screen.findByText(SAVED_LINE)).toBeTruthy();
+    expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+    expect(screen.queryByLabelText('Start date')).toBeNull();
+  });
+
+  test('a change made and then undone is still a change: the form matches the first Save, yet what saved is the changed one', async () => {
+    // Saves 1 and 2 got no answer; 2 (start 11-11) is the one that landed, so 3 (back to 11-10) is not a replay.
+    const sent = serve((n) => (n <= 2 ? 'drop' : REUSED));
+    await start();
+    fillAndSave();
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    const readsOf = () => calls.filter((c) => c.init?.method === 'GET').length;
+    const readsBefore = readsOf();
+    fillAndSave('2026-11-11');
+    // Wait for the second Save's own re-read to land before the third Save.
+    await waitFor(() => expect(readsOf()).toBe(readsBefore + 1));
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    fillAndSave('2026-11-10');
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+    expect(sent[2].request_key).toBe(sent[0].request_key);
+  });
+
+  /** The list holds ROW; the first Save gets no answer and the re-read ran before it landed. */
+  async function keptWithRowShown(answer: (n: number) => 'drop' | { status: number; body: unknown }) {
+    const sent = serve(answer, (n) => (n >= 2 ? [ROW, LANDED] : [ROW]));
+    createPersistentRoleSession('coach');
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await screen.findByRole('button', { name: 'Record a restriction' });
+    fillAndSave();
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    expect(screen.getByLabelText('Start date')).toBeTruthy();
+    return sent;
+  }
+
+  function recordReleaseOnRow() {
+    fireEvent.change(screen.getByLabelText('Date the release was signed'), { target: { value: '2026-11-20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Record release' }));
+  }
+
+  test('a later read that lists the entry, after a release on another row, is a confirmed save: the form closes and the next record gets a new key', async () => {
+    const sent = await keptWithRowShown((n) => (n === 1 ? 'drop' : n === 2 ? { status: 200, body: { ok: true } } : SAVED));
+    recordReleaseOnRow();
+    expect(await screen.findByText(SAVED_LINE)).toBeTruthy();
+    expect(screen.queryByLabelText('Start date')).toBeNull();
+    fillAndSave('2026-11-12');
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[1].action).toBe('release');
+    expect(typeof sent[2].request_key).toBe('string');
+    expect(sent[2].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('a later read that lists the entry while the form holds a change: the form closes, and the change is said not saved', async () => {
+    await keptWithRowShown((n) => (n === 1 ? 'drop' : { status: 200, body: { ok: true } }));
+    fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-12-20' } });
+    recordReleaseOnRow();
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+    expect(screen.queryByText(SAVED_LINE)).toBeNull();
+    expect(screen.queryByLabelText('Start date')).toBeNull();
   });
 });
 
