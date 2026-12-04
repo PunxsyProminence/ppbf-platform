@@ -1,0 +1,614 @@
+// Real PostgreSQL coverage for scripts/pilot-redact-intake-file-name-copies.mjs,
+// the owner-gated tool that redacts the intake file name where the athlete
+// intake upload copies it outside pilot.audit_events (lane REDACT-2, PR #2398;
+// OD-2026-11-09-003 "Redact the names", its principle applied by App Overwatch
+// to the copies: Q1 A, Q2 A). This suite covers the report mode.
+//
+// The fixture is the full production schema (scripts/lib/full-schema.mjs) with
+// two organizations and, in each table the tool reads, rows of every kind it
+// must tell apart:
+//   - three uploads written as the route writes them (two in A, one in B);
+//   - copies the tool must count: an event of the older shape (file_name only),
+//     a refused authority check, a case whose summary is not the writer's form;
+//   - rows already redacted (one per table);
+//   - near misses: another event name and another entity type holding
+//     file_name, an event of the right kind holding neither key, another
+//     authority action holding file_name, a case that no upload created;
+//   - intake_documents rows, which hold the document's own name and stay.
+// Every text value holds a sentinel standing in for a child's name, and every
+// id is distinctive, so a test can say that no output carries either.
+//
+// Local-only embedded Postgres. The script's run() is called only with a
+// connection string this suite built for its own embedded server.
+
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+
+import { Client } from 'pg';
+
+jest.setTimeout(600_000);
+
+const PG_USER = 'postgres';
+const PG_PASSWORD = 'postgres';
+const DATA_DIR = path.join(os.tmpdir(), `ppbf-intake-copies-redact-pg-test-${process.pid}-${Date.now()}`);
+const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
+const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
+const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
+const TOOL_PATH = path.resolve(__dirname, '../../../scripts/pilot-redact-intake-file-name-copies.mjs');
+
+const TEMPLATE_DB = 'ppbf_intake_copies_redact_template';
+const ORG_A = 'org-rc-alpha';
+const ORG_B = 'org-rc-bravo';
+const ACCOUNT_A = 'acct-rc-alpha-admin';
+const ACCOUNT_B = 'acct-rc-bravo-admin';
+const MARKER = "[redacted 2026-11-09: intake file name; Jason 2026-11-09 'Redact the names']";
+const UPLOAD_EVENT = 'SHADOW_UPLOAD_CLASSIFIED_AND_ROUTED';
+// Stands in for a child's name in a saved file name. Must never be printed.
+const SENTINEL = 'SENTINEL-CHILD-Avery-Example';
+
+const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<Record<string, unknown>>;
+
+type TableCounts = Record<string, number>;
+type Result = {
+  status: string;
+  reason?: string;
+  plan_fingerprint?: string;
+  tables?: Record<string, TableCounts>;
+  [key: string]: unknown;
+};
+type PlanRow = { id: string; org: string; [flag: string]: unknown };
+type Plan = { fingerprint: string; rows: Record<string, PlanRow[]>; counts: Record<string, TableCounts> };
+type RedactFn = (client: Client, options: Record<string, unknown>, deps?: Record<string, unknown>) => Promise<Result>;
+type RunFn = (env: Record<string, string>, argv: string[], deps?: Record<string, unknown>) => Promise<Result>;
+type PlanFn = (client: Client) => Promise<Plan>;
+type FingerprintFn = (rows: Record<string, unknown[][]>, marker?: string) => string;
+
+let PG_PORT: number;
+let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
+let redact: RedactFn;
+let runTool: RunFn;
+let readPlan: PlanFn;
+let fingerprintFor: FingerprintFn;
+let databaseCounter = 0;
+// Every id the fixture writes, by a name the tests use.
+const ids: Record<string, string> = {};
+let nextBigId = 7_310_000_001;
+const bigId = () => String(nextBigId++);
+
+function connectionStringFor(database: string): string {
+  return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
+}
+
+async function findFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address && typeof address === 'object') {
+        const { port } = address;
+        server.close(() => resolve(port));
+      } else {
+        server.close(() => reject(new Error('Could not determine a free port')));
+      }
+    });
+  });
+}
+
+/** Captures every line the tool logs, as the JSON text it would print. */
+function recorder() {
+  const lines: string[] = [];
+  return {
+    lines,
+    log: (event: string, payload: Record<string, unknown>) => { lines.push(JSON.stringify({ event, ...payload })); },
+    text: () => lines.join('\n'),
+  };
+}
+
+const fileName = (n: string) => `${SENTINEL}-medical-${n}.pdf`;
+
+async function insertEvent(target: Client, row: { org: string; name?: string; entity?: string; payload: Record<string, unknown> }): Promise<string> {
+  const id = bigId();
+  await target.query(
+    `insert into pilot.shadow_events (shadow_event_id, organization_id, event_name, entity_type, entity_id, actor_account_id, actor_role, payload)
+     values ($1, $2, $3, $4, $5, $6, 'organization_admin', $7::jsonb)`,
+    [id, row.org, row.name ?? UPLOAD_EVENT, row.entity ?? 'shadow_intake', randomUUID(), row.org === ORG_A ? ACCOUNT_A : ACCOUNT_B, JSON.stringify(row.payload)],
+  );
+  return id;
+}
+
+async function insertAuthority(target: Client, row: { org: string; action?: string; allowed?: boolean; metadata: Record<string, unknown> }): Promise<string> {
+  const id = bigId();
+  await target.query(
+    `insert into pilot.shadow_authority_checks (authority_check_id, organization_id, actor_account_id, actor_role, action, automation_mode, confidence_tier, allowed, reason, metadata)
+     values ($1, $2, $3, 'organization_admin', $4, 'assisted', 'SUFFICIENT_FOR_REVIEW', $5, 'Authority check passed.', $6::jsonb)`,
+    [id, row.org, row.org === ORG_A ? ACCOUNT_A : ACCOUNT_B, row.action ?? 'intake.shadow_upload', row.allowed ?? true, JSON.stringify(row.metadata)],
+  );
+  return id;
+}
+
+async function insertCase(target: Client, row: { org: string; sourceIntakeId: string | null; summary: string; payload: Record<string, unknown> }): Promise<string> {
+  const id = randomUUID();
+  await target.query(
+    `insert into pilot.intake_cases (organization_id, intake_case_id, status, source_shadow_intake_id, summary, submitted_by_account_id, payload)
+     values ($1, $2, 'pending_review', $3, $4, $5, $6::jsonb)`,
+    [row.org, id, row.sourceIntakeId, row.summary, row.org === ORG_A ? ACCOUNT_A : ACCOUNT_B, JSON.stringify(row.payload)],
+  );
+  return id;
+}
+
+async function insertShadowIntake(target: Client, row: { org: string; intakeId: string; fileName: string }): Promise<void> {
+  await target.query(
+    `insert into pilot.shadow_intake (organization_id, intake_id, file_name, file_path, classification, routed_queue, review_status, uploaded_by_account_id)
+     values ($1, $2, $3, $4, 'Unclassified', 'Admin SHADOW Queue', 'pending_human_review', $5)`,
+    [row.org, row.intakeId, row.fileName, `quarantine/${row.org}/${row.intakeId}/source.pdf`, row.org === ORG_A ? ACCOUNT_A : ACCOUNT_B],
+  );
+}
+
+/** One upload as app/api/pilot/shadow/upload/route.ts writes it today, in all five places. */
+async function insertUpload(target: Client, org: string, n: string): Promise<void> {
+  const intakeId = randomUUID();
+  const name = fileName(n);
+  ids[`auth_${n}`] = await insertAuthority(target, {
+    org,
+    metadata: { file_name: name, document_type: 'medical_form', quarantine_status: 'pending_security_review' },
+  });
+  ids[`case_${n}`] = await insertCase(target, {
+    org,
+    sourceIntakeId: intakeId,
+    summary: `SHADOW upload: ${name}`,
+    payload: { file_name: name, classification: 'Unclassified', routed_queue: 'Admin SHADOW Queue', document_type: 'medical_form' },
+  });
+  ids[`doc_${n}`] = randomUUID();
+  await target.query(
+    `insert into pilot.intake_documents (organization_id, intake_document_id, intake_case_id, shadow_intake_id, document_type, file_name, blob_path, classification, review_status, metadata)
+     values ($1, $2, $3, $4, 'medical_form', $5, $6, 'Unclassified', 'pending_review', $7::jsonb)`,
+    [org, ids[`doc_${n}`], ids[`case_${n}`], intakeId, name, `quarantine/${org}/${intakeId}/source.pdf`,
+      JSON.stringify({ hint: `${SENTINEL} hint`, quarantine_status: 'pending_security_review' })],
+  );
+  ids[`intake_${n}`] = intakeId;
+  await insertShadowIntake(target, { org, intakeId, fileName: name });
+  ids[`event_${n}`] = await insertEvent(target, {
+    org,
+    payload: {
+      file_name: name,
+      intake_case_id: ids[`case_${n}`],
+      intake_document_id: ids[`doc_${n}`],
+      document_type: 'medical_form',
+      classification: 'Unclassified',
+      routed_queue: 'Admin SHADOW Queue',
+      automation_mode: 'assisted',
+      research_requirement: `Review medical_form (${name}) and validate routing to Admin SHADOW Queue.`,
+      knowledge_gap: 'Source intent is unclassified and requires manual triage.',
+      source_status: 'observed',
+      source_verification_state: 'unverified',
+      quarantine_status: 'pending_security_review',
+    },
+  });
+}
+
+async function buildTemplate(target: Client): Promise<void> {
+  await target.query(
+    `insert into pilot.organizations (organization_id, organization_name, status)
+     values ($1, 'RC org A', 'active'), ($2, 'RC org B', 'active')`,
+    [ORG_A, ORG_B],
+  );
+  await target.query(
+    `insert into pilot.accounts (account_id, role, organization_id, auth_provider)
+     values ($1, 'organization_admin', $2, 'ppbf_local'), ($3, 'organization_admin', $4, 'ppbf_local')`,
+    [ACCOUNT_A, ORG_A, ACCOUNT_B, ORG_B],
+  );
+  await insertUpload(target, ORG_A, 'a1');
+  await insertUpload(target, ORG_A, 'a2');
+  await insertUpload(target, ORG_B, 'b1');
+
+  // shadow_events
+  ids.eventOlderShape = await insertEvent(target, { org: ORG_A, payload: { file_name: fileName('a3'), document_type: 'waiver_consent' } });
+  ids.eventDone = await insertEvent(target, {
+    org: ORG_B,
+    payload: { file_name: MARKER, research_requirement: MARKER, redacted_at: '2026-12-01T00:00:00.000Z', redacted_fields: ['file_name', 'research_requirement'] },
+  });
+  ids.eventOtherName = await insertEvent(target, { org: ORG_A, name: 'SHADOW_INTAKE_CASE_APPROVED', payload: { file_name: fileName('x1') } });
+  ids.eventOtherEntity = await insertEvent(target, { org: ORG_A, entity: 'intake_case', payload: { file_name: fileName('x2') } });
+  ids.eventNoKeys = await insertEvent(target, { org: ORG_A, payload: { intake_case_id: randomUUID(), knowledge_gap: 'fixed sentence' } });
+
+  // shadow_authority_checks
+  ids.authRefused = await insertAuthority(target, { org: ORG_A, allowed: false, metadata: { file_name: fileName('a4'), document_type: 'medical_form' } });
+  ids.authOtherAction = await insertAuthority(target, { org: ORG_A, action: 'intake.review_action', metadata: { file_name: fileName('x3') } });
+  ids.authDone = await insertAuthority(target, { org: ORG_B, metadata: { file_name: MARKER, redacted_at: '2026-12-01T00:00:00.000Z', redacted_fields: ['file_name'] } });
+
+  // intake_cases
+  // Holds file_name, so only the missing source_shadow_intake_id keeps it out.
+  ids.caseNotUpload = await insertCase(target, {
+    org: ORG_A, sourceIntakeId: null, summary: `SHADOW upload: ${fileName('x4')}`, payload: { file_name: fileName('x4') },
+  });
+  ids.caseOtherForm = await insertCase(target, {
+    org: ORG_B, sourceIntakeId: randomUUID(), summary: `Renamed: ${SENTINEL}`, payload: { file_name: fileName('b2') },
+  });
+  ids.caseDone = await insertCase(target, {
+    org: ORG_A, sourceIntakeId: randomUUID(), summary: `SHADOW upload: ${MARKER}`,
+    payload: { file_name: MARKER, redacted_at: '2026-12-01T00:00:00.000Z', redacted_fields: ['file_name', 'summary'] },
+  });
+
+  // shadow_intake
+  ids.intakeDone = randomUUID();
+  await insertShadowIntake(target, { org: ORG_B, intakeId: ids.intakeDone, fileName: MARKER });
+}
+
+const EXPECTED_COUNTS = {
+  shadow_events: { to_redact: 4, already_redacted: 1, holding_file_name: 4, holding_research_requirement: 3 },
+  shadow_authority_checks: { to_redact: 4, already_redacted: 1 },
+  intake_cases: { to_redact: 4, already_redacted: 1, summary_other_form: 1 },
+  shadow_intake: { to_redact: 3, already_redacted: 1 },
+};
+
+async function freshDatabase(): Promise<{ client: Client; name: string }> {
+  databaseCounter += 1;
+  const name = `ppbf_intake_copies_redact_${databaseCounter}`;
+  const admin = new Client({ connectionString: connectionStringFor('postgres') });
+  await admin.connect();
+  await admin.query(`drop database if exists ${name}`);
+  await admin.query(`create database ${name} template ${TEMPLATE_DB}`);
+  await admin.end();
+  const client = new Client({ connectionString: connectionStringFor(name) });
+  await client.connect();
+  return { client, name };
+}
+
+/** Row count and a content hash for every base table in the pilot schema. */
+async function snapshot(target: Client): Promise<Record<string, string>> {
+  const tables = await target.query<{ table_name: string }>(
+    `select table_name from information_schema.tables
+      where table_schema = 'pilot' and table_type = 'BASE TABLE'
+      order by table_name`,
+  );
+  const out: Record<string, string> = {};
+  for (const { table_name: table } of tables.rows) {
+    const result = await target.query<{ n: number; h: string }>(
+      `select count(*)::int as n, coalesce(md5(string_agg(t::text, '|' order by t::text)), '') as h
+         from pilot."${table.replace(/"/g, '""')}" t`,
+    );
+    out[table] = `${result.rows[0].n}:${result.rows[0].h}`;
+  }
+  return out;
+}
+
+const planIds = (plan: Plan, table: string) => plan.rows[table].map((row) => row.id).sort();
+const sortedIds = (...names: string[]) => names.map((name) => ids[name]).sort();
+
+beforeAll(async () => {
+  PG_PORT = await findFreePort();
+  serverProcess = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(PG_PORT)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderrOutput = '';
+  serverProcess.stderr.on('data', (chunk) => {
+    stderrOutput += chunk.toString();
+  });
+  await new Promise<void>((resolve, reject) => {
+    const rl = readline.createInterface({ input: serverProcess.stdout });
+    const timeout = setTimeout(() => {
+      rl.close();
+      reject(new Error(`Embedded Postgres did not become ready in time. stderr:\n${stderrOutput}`));
+    }, 240_000);
+    rl.on('line', (line) => {
+      if (line.includes('EMBEDDED_PG_READY')) {
+        clearTimeout(timeout);
+        rl.close();
+        resolve();
+      }
+    });
+    serverProcess.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Embedded Postgres process exited early (code ${code}). stderr:\n${stderrOutput}`));
+    });
+  });
+
+  const helper = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+  const applyFullSchema = helper.applyFullSchema as (c: Client, o?: { infraDir?: string }) => Promise<unknown>;
+  const tool = await nativeDynamicImport(pathToFileURL(TOOL_PATH).href);
+  redact = tool.redactIntakeFileNameCopies as RedactFn;
+  runTool = tool.run as RunFn;
+  readPlan = tool.readCopiesPlan as PlanFn;
+  fingerprintFor = tool.fingerprintFor as FingerprintFn;
+
+  const admin = new Client({ connectionString: connectionStringFor('postgres') });
+  await admin.connect();
+  await admin.query(`drop database if exists ${TEMPLATE_DB}`);
+  await admin.query(`create database ${TEMPLATE_DB} encoding 'UTF8' template template0`);
+  await admin.end();
+
+  const template = new Client({ connectionString: connectionStringFor(TEMPLATE_DB) });
+  await template.connect();
+  try {
+    await applyFullSchema(template, { infraDir: INFRA_DIR });
+    await buildTemplate(template);
+  } finally {
+    // A template must have no open sessions when it is cloned.
+    await template.end();
+  }
+});
+
+afterAll(async () => {
+  if (!serverProcess) return;
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(safetyTimer);
+      resolve();
+    };
+    const safetyTimer = setTimeout(finish, 15_000);
+    safetyTimer.unref();
+    serverProcess.once('exit', finish);
+    serverProcess.kill('SIGTERM');
+  });
+  await fs.rm(DATA_DIR, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }).catch(() => {});
+});
+
+describe('which rows are copies', () => {
+  test('the report counts, per table, exactly the planted copies and no near miss', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const result = await redact(client, {}, { log: () => {} });
+      expect(result.status).toBe('report');
+      expect(result.tables).toEqual(EXPECTED_COUNTS);
+      expect(result.plan_fingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the plan selects these rows by structure, and intake_documents not at all', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const plan = await readPlan(client);
+      expect(Object.keys(plan.rows).sort()).toEqual(['intake_cases', 'shadow_authority_checks', 'shadow_events', 'shadow_intake']);
+      expect(planIds(plan, 'shadow_events')).toEqual(sortedIds('event_a1', 'event_a2', 'event_b1', 'eventOlderShape'));
+      expect(planIds(plan, 'shadow_authority_checks')).toEqual(sortedIds('auth_a1', 'auth_a2', 'auth_b1', 'authRefused'));
+      expect(planIds(plan, 'intake_cases')).toEqual(sortedIds('case_a1', 'case_a2', 'case_b1', 'caseOtherForm'));
+      expect(planIds(plan, 'shadow_intake')).toEqual(sortedIds('intake_a1', 'intake_a2', 'intake_b1'));
+      const older = plan.rows.shadow_events.find((row) => row.id === ids.eventOlderShape);
+      expect(older).toMatchObject({ org: ORG_A, file_name: true, research_requirement: false });
+      const otherForm = plan.rows.intake_cases.find((row) => row.id === ids.caseOtherForm);
+      expect(otherForm).toMatchObject({ org: ORG_B, summary_is_copy: false });
+      const writerForm = plan.rows.intake_cases.find((row) => row.id === ids.case_a1);
+      expect(writerForm).toMatchObject({ org: ORG_A, summary_is_copy: true });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a JSON value that is not an object is never planned', async () => {
+    const { client } = await freshDatabase();
+    try {
+      // `?` on a jsonb array tests its string elements, so ["file_name"] would
+      // read as holding the key; the merge an apply does would then build an array.
+      const arrayEvent = await insertEvent(client, { org: ORG_A, payload: ['file_name', 'research_requirement'] as unknown as Record<string, unknown> });
+      await client.query(
+        `update pilot.shadow_authority_checks set metadata = '["file_name"]'::jsonb where authority_check_id = $1`,
+        [ids.authOtherAction],
+      );
+      await client.query(`update pilot.shadow_authority_checks set action = 'intake.shadow_upload' where authority_check_id = $1`, [ids.authOtherAction]);
+      const plan = await readPlan(client);
+      expect(planIds(plan, 'shadow_events')).not.toContain(arrayEvent);
+      expect(planIds(plan, 'shadow_authority_checks')).not.toContain(ids.authOtherAction);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('what the report prints', () => {
+  test('only counts per table and the fingerprint: no text, no id, no organization, no email', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const out = recorder();
+      const result = await redact(client, {}, { log: out.log });
+      const text = out.text();
+      expect(text).toContain(result.plan_fingerprint!);
+      expect(text).not.toContain(SENTINEL);
+      expect(text).not.toContain(MARKER);
+      expect(text).not.toContain('@');
+      for (const org of [ORG_A, ORG_B, ACCOUNT_A, ACCOUNT_B]) expect(text).not.toContain(org);
+      for (const [name, id] of Object.entries(ids)) expect([name, text.includes(id)]).toEqual([name, false]);
+      // What the caller gets back is what was printed: counts and the fingerprint.
+      expect(Object.keys(result).sort()).toEqual(['plan_fingerprint', 'status', 'tables']);
+      for (const line of out.lines) {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        expect(Object.keys(parsed).sort()).toEqual(expect.arrayContaining(['event']));
+        expect(Object.keys(parsed).filter((key) => !['event', 'mode', 'plan_fingerprint', 'tables', 'note'].includes(key))).toEqual([]);
+      }
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('the report writes nothing', () => {
+  test('every pilot table hashes the same before and after', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const before = await snapshot(client);
+      await redact(client, {}, { log: () => {} });
+      expect(await snapshot(client)).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('it opens a read-only transaction first and issues no write statement', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const statements: string[] = [];
+      const recording = {
+        query: (text: string, values?: unknown[]) => {
+          statements.push(text);
+          return client.query(text, values);
+        },
+      };
+      const result = await redact(recording as unknown as Client, {}, { log: () => {} });
+      expect(result.status).toBe('report');
+      expect(statements[0]).toBe('begin transaction read only');
+      expect(statements[statements.length - 1]).toBe('rollback');
+      expect(statements.filter((text) => /^\s*(update|insert|delete|alter|drop|truncate)\b/i.test(text))).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('the fingerprint', () => {
+  test('is the same for the same rows', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const first = await redact(client, {}, { log: () => {} });
+      const second = await redact(client, {}, { log: () => {} });
+      expect(second.plan_fingerprint).toBe(first.plan_fingerprint);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    ['a matching event is added', async (c: Client) => { await insertEvent(c, { org: ORG_B, payload: { file_name: fileName('n1') } }); }],
+    ['a matching authority check is added', async (c: Client) => { await insertAuthority(c, { org: ORG_B, metadata: { file_name: fileName('n2') } }); }],
+    ['a matching case is added', async (c: Client) => { await insertCase(c, { org: ORG_B, sourceIntakeId: randomUUID(), summary: 'x', payload: { file_name: fileName('n3') } }); }],
+    ['a shadow_intake row is added', async (c: Client) => { await insertShadowIntake(c, { org: ORG_B, intakeId: randomUUID(), fileName: fileName('n4') }); }],
+    ['an event loses research_requirement', async (c: Client) => {
+      await c.query("update pilot.shadow_events set payload = payload - 'research_requirement' where shadow_event_id = $1", [ids.event_a1]);
+    }],
+    ["a case's summary leaves the writer's form", async (c: Client) => {
+      await c.query("update pilot.intake_cases set summary = 'Renamed' where intake_case_id = $1", [ids.case_a1]);
+    }],
+    ['a row moves to another organization', async (c: Client) => {
+      await c.query('update pilot.shadow_authority_checks set organization_id = $2 where authority_check_id = $1', [ids.auth_a1, ORG_B]);
+    }],
+  ])('changes when %s', async (_label, change) => {
+    const { client } = await freshDatabase();
+    try {
+      const before = await redact(client, {}, { log: () => {} });
+      await change(client);
+      const after = await redact(client, {}, { log: () => {} });
+      expect(after.plan_fingerprint).not.toBe(before.plan_fingerprint);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('changes when the marker changes, and is the fingerprint of the planned rows', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const plan = await readPlan(client);
+      const material = Object.fromEntries(Object.entries(plan.rows).map(([table, rows]) => [table, rows.map((row) => Object.values(row))]));
+      expect(fingerprintFor(material)).toBe(plan.fingerprint);
+      expect(fingerprintFor(material, MARKER)).toBe(plan.fingerprint);
+      expect(fingerprintFor(material, `${MARKER} `)).not.toBe(plan.fingerprint);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('refusals', () => {
+  test('an apply request is refused before any statement (report mode only in this version)', async () => {
+    const statements: string[] = [];
+    const recording = { query: (text: string) => { statements.push(text); return Promise.resolve({ rows: [] }); } };
+    const result = await redact(recording as unknown as Client, { apply: true }, { log: () => {} });
+    expect(result).toMatchObject({ status: 'refused', reason: 'APPLY_NOT_AVAILABLE' });
+    expect(statements).toEqual([]);
+  });
+
+  test('a malformed apply option is refused before any statement', async () => {
+    const statements: string[] = [];
+    const recording = { query: (text: string) => { statements.push(text); return Promise.resolve({ rows: [] }); } };
+    const result = await redact(recording as unknown as Client, { apply: 'false' }, { log: () => {} });
+    expect(result).toMatchObject({ status: 'refused', reason: 'INVALID_APPLY' });
+    expect(statements).toEqual([]);
+  });
+});
+
+describe('run(): the command line and the target check', () => {
+  function envFor(database: string, overrides: Record<string, string> = {}): Record<string, string> {
+    return {
+      AZURE_POSTGRES_CONNECTION_STRING: connectionStringFor(database),
+      PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost',
+      PPBF_EXPECTED_POSTGRES_DATABASE: database,
+      ...overrides,
+    };
+  }
+
+  test.each([
+    ['a mismatched hostname', { PPBF_EXPECTED_POSTGRES_HOSTNAME: 'ppbf-pg-195892.postgres.database.azure.com' }, [], 'POSTGRES_TARGET_MISMATCH'],
+    ['a mismatched database', { PPBF_EXPECTED_POSTGRES_DATABASE: 'postgres' }, [], 'POSTGRES_TARGET_MISMATCH'],
+    ['no declared hostname', { PPBF_EXPECTED_POSTGRES_HOSTNAME: '' }, [], 'MISSING_PPBF_EXPECTED_POSTGRES_HOSTNAME'],
+    ['no connection string', { AZURE_POSTGRES_CONNECTION_STRING: '' }, [], 'MISSING_CONNECTION_STRING'],
+    ['an argument (the scope is always every organization)', {}, ['--all-organizations'], 'UNKNOWN_ARGUMENT'],
+    ['an organization argument', {}, ['--organization', ORG_A], 'UNKNOWN_ARGUMENT'],
+    ['PPBF_INTAKE_COPIES_REDACT_APPLY=true', { PPBF_INTAKE_COPIES_REDACT_APPLY: 'true' }, [], 'APPLY_NOT_AVAILABLE'],
+  ])('refuses %s before a client is created', async (_label, overrides, argv, reason) => {
+    const createClient = jest.fn();
+    const out = recorder();
+    const result = await runTool(envFor('unused', overrides as Record<string, string>), argv as string[], { createClient, log: out.log });
+    expect(result).toMatchObject({ status: 'refused', reason });
+    expect(createClient).not.toHaveBeenCalled();
+    // A refusal does not echo the argument or the organization it was given.
+    expect(out.text()).not.toContain(ORG_A);
+  });
+
+  test("end to end on this suite's own database: a report, nothing written", async () => {
+    const { client, name } = await freshDatabase();
+    try {
+      const before = await snapshot(client);
+      const out = recorder();
+      const result = await runTool(envFor(name), [], { log: out.log });
+      expect(result).toMatchObject({ status: 'report', tables: EXPECTED_COUNTS });
+      expect(out.text()).not.toContain(SENTINEL);
+      expect(await snapshot(client)).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("PPBF_INTAKE_COPIES_REDACT_APPLY other than exactly 'true' is a report", async () => {
+    const { client, name } = await freshDatabase();
+    try {
+      const before = await snapshot(client);
+      const result = await runTool(envFor(name, { PPBF_INTAKE_COPIES_REDACT_APPLY: 'TRUE' }), [], { log: () => {} });
+      expect(result.status).toBe('report');
+      expect(await snapshot(client)).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a database error prints its name and code only', async () => {
+    const out = recorder();
+    const failing = {
+      on: () => {},
+      connect: async () => {},
+      end: async () => {},
+      query: async (text: string) => {
+        if (text.startsWith('select')) {
+          const error = Object.assign(new Error(`relation holds ${SENTINEL}`), { code: '42P01', detail: SENTINEL });
+          throw error;
+        }
+        return { rows: [] };
+      },
+    };
+    const result = await runTool(envFor('unused'), [], { createClient: () => failing, log: out.log });
+    expect(result).toMatchObject({ status: 'failed', code: '42P01' });
+    expect(out.text()).not.toContain(SENTINEL);
+  });
+});
