@@ -57,6 +57,21 @@ function entry(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** A sent body as the list returns it once saved: trimmed text, the route's defaults, numeric(4,2) as text. */
+function listedRow(body: Record<string, unknown>, exposureId: string) {
+  const filled = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+  return entry({
+    exposure_id: exposureId, sparring_day: body.session_date, sparring_type: body.sparring_type,
+    contact_stage: body.contact_stage ?? null, time_under_impact_sec: body.time_under_impact_sec,
+    round_equivalent: typeof body.round_equivalent === 'number' ? body.round_equivalent.toFixed(2) : null,
+    partner_athlete_id: body.partner_athlete_id ?? null, headgear_worn: body.headgear_worn ?? null,
+    mouthpiece_worn: body.mouthpiece_worn ?? 'unknown', glove_oz: body.glove_oz ?? null,
+    coach_observed_intensity: body.coach_observed_intensity, coach_observed_head_contact: body.coach_observed_head_contact,
+    athlete_presentation: body.athlete_presentation, coach_note: filled(body.coach_note) ?? '',
+    stopped_early: body.stopped_early === true, stop_rule_id: body.stop_rule_id ?? null, stop_reason: filled(body.stop_reason),
+  });
+}
+
 interface Stubs {
   rosterOk?: boolean;
   recentOk?: boolean;
@@ -411,6 +426,7 @@ describe('coach sparring record screen', () => {
       stopped_early: true,
       stop_reason: 'Nose bleed',
       stop_rule_id: 'ust_bleeding',
+      request_key: expect.any(String),
     });
     expect(screen.getByRole('status').textContent).toBe('Saved.');
     // The list was re-read after the save.
@@ -432,10 +448,7 @@ describe('coach sparring record screen', () => {
           if (after === 'fails') throw new TypeError('Failed to fetch');
           if (after === 'saved') {
             const got = (await (await base(input, init)).json()) as { entries: unknown[] };
-            const row = entry({
-              exposure_id: 'new-1', sparring_day: sent.session_date, sparring_type: sent.sparring_type,
-              time_under_impact_sec: sent.time_under_impact_sec,
-            });
+            const row = listedRow(sent, 'new-1');
             return { ok: true, status: 200, json: async () => ({ ...got, entries: [row, ...got.entries] }) } as Response;
           }
         }
@@ -1280,4 +1293,310 @@ test('the yes/no choices, Mouthpiece among them, meet the kiosk tap floor', asyn
   for (const name of ['Mouthpiece (optional)', 'Headgear (optional)', 'Type of sparring']) {
     expect(screen.getByLabelText(name).className.split(' ')).toContain('input--kiosk');
   }
+});
+
+describe('one segment entry, one key (P3, lane SAVEFAIL-P3)', () => {
+  type Answer = 'drop' | 'ok' | 'reused' | 'failed';
+  const SAVED_LINE = 'The connection dropped, and the screen checked again: the sparring segment saved.';
+  const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the sparring segment saved as an earlier Save sent it. The change made after that was not saved.';
+  /**
+   * The screen on Rosa, with each Save answered by the next of `answers` (then
+   * saved). After the first dropped answer, the list reads that follow take the
+   * next of `rereads`, then stay as the last one left the list: the list as it
+   * was, the list with the first dropped segment on it, with another coach's new
+   * segment on it (`alike`: the same day, type and time, a different intensity),
+   * or a failed read. Returns every body posted, in order.
+   */
+  async function screenWith(
+    answers: Answer[], rereads: Array<'same' | 'saved' | 'other' | 'alike' | 'fails'> = ['same'], stubs: Stubs = {},
+  ) {
+    installFetch(stubs);
+    const base = global.fetch as jest.Mock;
+    const sent: Array<Record<string, unknown>> = [];
+    let dropped: Record<string, unknown> | null = null;
+    let shown: unknown[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/pilot/coach/sparring-exposure') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        sent.push(body);
+        const answer = answers.shift() ?? 'ok';
+        if (answer === 'drop') {
+          dropped ??= body;
+          throw new TypeError('Failed to fetch');
+        }
+        if (answer === 'reused') {
+          return {
+            ok: false,
+            status: 409,
+            json: async () => ({
+              error: 'This request was already used to record a different sparring segment.',
+              code: 'SPARRING_EXPOSURE_REQUEST_KEY_REUSED',
+            }),
+          } as Response;
+        }
+        if (answer === 'failed') {
+          return { ok: false, status: 502, json: async () => ({ error: 'Bad gateway.' }) } as Response;
+        }
+        return base(input, init);
+      }
+      if (dropped && url.includes('/api/pilot/coach/sparring-exposure')) {
+        const read = rereads.shift();
+        if (read === 'fails') throw new TypeError('Failed to fetch');
+        if (read === 'saved') shown = [listedRow(dropped, 'new-1')];
+        if (read === 'other') shown = [entry({ exposure_id: 'other-1', sparring_day: dropped.session_date })];
+        if (read === 'alike') shown = [listedRow({ ...dropped, coach_observed_intensity: 'light' }, 'other-2')];
+        if (read === 'same') shown = [];
+        const got = (await (await base(input, init)).json()) as { entries: unknown[] };
+        return { ok: true, status: 200, json: async () => ({ ...got, entries: [...shown, ...got.entries] }) } as Response;
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<CoachSparringExposurePage />);
+    });
+    await pick('ath-1');
+    return sent;
+  }
+  async function pick(athleteId: string) {
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: athleteId } });
+    });
+  }
+  async function save() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save segment' }));
+    });
+  }
+  async function readAgain() {
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Window'), { target: { value: '7' } });
+    });
+  }
+  const minutes = () => (screen.getByLabelText('Minutes') as HTMLInputElement).value;
+  const setMinutes = (value: string) => fireEvent.change(screen.getByLabelText('Minutes'), { target: { value } });
+
+  test('a Save after a lost answer sends the same key, also with a field changed; the next entry gets a new key', async () => {
+    const sent = await screenWith(['drop', 'ok', 'ok']);
+    fillRequired();
+    await save();
+    expect(screen.getByRole('alert').textContent).toMatch(/the sparring segment did not save\. Try again\./);
+    setMinutes('2');
+    await save();
+    expect(screen.getByRole('status').textContent).toBe('Saved.');
+    fillRequired();
+    await save();
+    expect(sent).toHaveLength(3);
+    expect(typeof sent[0].request_key).toBe('string');
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+    expect(sent[1].time_under_impact_sec).toBe(125);
+    expect(sent[2].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('a lost answer the screen could not check keeps the entry: the next Save sends the same key', async () => {
+    const sent = await screenWith(['drop', 'ok'], ['fails']);
+    fillRequired();
+    await save();
+    expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved/);
+    await save();
+    expect(sent).toHaveLength(2);
+    expect(typeof sent[0].request_key).toBe('string');
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+  });
+
+  test('a refused or failed answer is not a confirmed save: the entry is kept, and the next Save sends the same key', async () => {
+    const sent = await screenWith(['failed', 'ok']);
+    fillRequired();
+    await save();
+    expect(screen.getByRole('alert').textContent).toBe('Bad gateway.');
+    await save();
+    expect(sent).toHaveLength(2);
+    expect(typeof sent[0].request_key).toBe('string');
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+  });
+
+  test('a lost answer that the re-read shows saved ends the entry: the next segment gets a new key', async () => {
+    const sent = await screenWith(['drop', 'ok'], ['saved']);
+    fillRequired();
+    await save();
+    expect(screen.getByRole('status').textContent).toBe(SAVED_LINE);
+    fillRequired();
+    await save();
+    expect(sent).toHaveLength(2);
+    expect(sent[1].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('a re-read that lists an earlier Save of the entry, not this one: saved, and the change made after it is said not saved', async () => {
+    const sent = await screenWith(['drop', 'drop', 'ok'], ['fails', 'saved']);
+    fillRequired();
+    await save();
+    setMinutes('2');
+    await save();
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+    expect(screen.getByRole('status').textContent).toBe(SAVED_NOT_CHANGE);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(minutes()).toBe('');
+    fillRequired();
+    await save();
+    expect(sent[2].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('every field as the route stores it: a re-read that lists the segment with its text trimmed and its rounds as "1.50" is this entry, saved', async () => {
+    const sent = await screenWith(['drop'], ['saved']);
+    fillRequired();
+    choose('Contact stage (optional)', 'open_sparring');
+    choose('Partner (optional)', 'ath-2');
+    fireEvent.change(screen.getByLabelText('Rounds (optional)'), { target: { value: '1.5' } });
+    choose('Headgear (optional)', 'yes');
+    choose('Mouthpiece (optional)', 'yes');
+    fireEvent.change(screen.getByLabelText('Glove oz (optional)'), { target: { value: '16' } });
+    fireEvent.click(screen.getByLabelText('Stopped early'));
+    choose('Stop rule (optional)', 'ust_bleeding');
+    fireEvent.change(screen.getByLabelText('What ended it'), { target: { value: '  Nose bleed ' } });
+    fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: ' Stopped by me.  ' } });
+    await save();
+    expect(sent[0]).toMatchObject({ partner_athlete_id: 'ath-2', round_equivalent: 1.5, coach_note: ' Stopped by me.  ' });
+    expect(screen.getByRole('status').textContent).toBe(SAVED_LINE);
+    expect(minutes()).toBe('');
+  });
+
+  test('a new segment alike on day, type and time but not in what was seen is not this entry: not known', async () => {
+    await screenWith(['drop'], ['alike']);
+    fillRequired();
+    await save();
+    expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved/);
+    expect(minutes()).toBe('1');
+  });
+
+  test("a new segment on the re-read that is not this entry's: not known, never 'did not save'", async () => {
+    await screenWith(['drop'], ['other']);
+    fillRequired();
+    await save();
+    expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved/);
+    expect(minutes()).toBe('1');
+  });
+
+  test("the list could not be read before the entry's first Save: a segment like it on a later re-read is not known, never 'did not save', also on the next Save", async () => {
+    const sent = await screenWith(['drop', 'drop'], ['saved', 'saved'], { recentOk: false });
+    fillRequired();
+    await save();
+    expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved/);
+    await save();
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+    expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved/);
+    expect(minutes()).toBe('1');
+  });
+
+  test('a lost answer the screen could not check, then a later read lists it: a confirmed save, so the form clears for the next round and the next round gets a new key', async () => {
+    const sent = await screenWith(['drop', 'ok'], ['fails', 'saved']);
+    fillRequired();
+    await save();
+    expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved/);
+    await readAgain();
+    expect(screen.getByRole('status').textContent).toBe(SAVED_LINE);
+    expect(minutes()).toBe('');
+    fillRequired();
+    setMinutes('2');
+    await save();
+    expect(sent).toHaveLength(2);
+    expect(typeof sent[0].request_key).toBe('string');
+    expect(sent[1].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('the form changed since that lost answer, then a later read lists it: the form clears, and the change is said not saved', async () => {
+    const sent = await screenWith(['drop', 'ok'], ['fails', 'saved']);
+    fillRequired();
+    await save();
+    setMinutes('2');
+    await readAgain();
+    expect(screen.getByRole('status').textContent).toBe(SAVED_NOT_CHANGE);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(minutes()).toBe('');
+    expect(sent).toHaveLength(1);
+  });
+
+  test('a later read that does not show it keeps the entry: the next Save sends the same key', async () => {
+    const sent = await screenWith(['drop', 'ok'], ['fails', 'same']);
+    fillRequired();
+    await save();
+    await readAgain();
+    expect(minutes()).toBe('1');
+    await save();
+    expect(sent).toHaveLength(2);
+    expect(typeof sent[0].request_key).toBe('string');
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+  });
+
+  test('a read over more days lists a segment like it from before the days the first list covered: not taken as this entry, which is kept', async () => {
+    const sent = await screenWith(['drop', 'ok'], ['fails', 'saved']);
+    fillRequired();
+    // Before the first list's since_day (2026-09-06): that list could not show what was already there.
+    fireEvent.change(screen.getByLabelText('Day'), { target: { value: '2020-01-01' } });
+    await save();
+    await readAgain();
+    expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved/);
+    expect(minutes()).toBe('1');
+    await save();
+    expect(sent).toHaveLength(2);
+    expect(typeof sent[0].request_key).toBe('string');
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+  });
+
+  test('another athlete ends the entry: back on the first athlete, the next segment gets a new key', async () => {
+    const sent = await screenWith(['drop', 'ok']);
+    fillRequired();
+    await save();
+    await pick('ath-2');
+    await pick('ath-1');
+    fillRequired();
+    await save();
+    expect(sent).toHaveLength(2);
+    expect(sent[1].athlete_id).toBe('ath-1');
+    expect(sent[1].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test("the server says this entry's own key already recorded a segment, and the form is unchanged: said as saved, the form is ready for the next round and the list is read again", async () => {
+    const sent = await screenWith(['drop', 'reused', 'ok']);
+    fillRequired();
+    await save();
+    const readsBefore = gets.length;
+    await save();
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+    expect(screen.getByRole('status').textContent).toBe(SAVED_LINE);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(minutes()).toBe('');
+    expect(gets.length).toBeGreaterThan(readsBefore);
+    fillRequired();
+    await save();
+    expect(sent).toHaveLength(3);
+    expect(sent[2].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test("the server says this entry's own key already recorded a segment, and the form changed since: the form clears, the list is read again, and the change is said not saved", async () => {
+    const sent = await screenWith(['drop', 'reused']);
+    fillRequired();
+    await save();
+    setMinutes('2');
+    const readsBefore = gets.length;
+    await save();
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+    expect(screen.getByRole('status').textContent).toBe(SAVED_NOT_CHANGE);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(minutes()).toBe('');
+    expect(gets.length).toBeGreaterThan(readsBefore);
+  });
+
+  test('every earlier Save counts: a change made and then undone, answered by the key, is said not saved', async () => {
+    const sent = await screenWith(['drop', 'drop', 'reused'], ['fails']);
+    fillRequired();
+    await save();
+    setMinutes('2');
+    await save();
+    setMinutes('1');
+    await save();
+    expect(sent).toHaveLength(3);
+    expect(sent[2].time_under_impact_sec).toBe(sent[0].time_under_impact_sec);
+    expect(screen.getByRole('status').textContent).toBe(SAVED_NOT_CHANGE);
+    expect(minutes()).toBe('');
+  });
 });

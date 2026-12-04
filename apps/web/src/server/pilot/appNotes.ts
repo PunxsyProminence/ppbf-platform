@@ -484,6 +484,8 @@ export async function sparringExposureNotes(input: {
   exposure: Pick<SparringExposureRow, 'exposure_id' | 'athlete_id' | 'partner_athlete_id'>;
   /** The entry's day (sparringExposureDay: session_date, else the linked activity's), else the gym's today. */
   day: string;
+  /** false for a save answered as a replay. Not read yet (lane SAVEFAIL-P3, PR-c red commit). */
+  record?: boolean;
 }): Promise<SparringNotesResult> {
   const { exposure } = input;
   return memberSparringNotes({

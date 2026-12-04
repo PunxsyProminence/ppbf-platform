@@ -134,7 +134,12 @@ export interface RecordSparringExposureInput {
   deviceType?: string | null;
   deviceEventCount?: number | null;
   deviceNote?: string | null;
+  /** The request's key, when it sent one. Not read yet (lane SAVEFAIL-P3, PR-c red commit). */
+  requestKey?: string | null;
 }
+
+/** A recorded segment, and whether it answers an earlier send of its key (lane SAVEFAIL-P3). */
+export type RecordedSparringExposure = SparringExposureRow & { replayed?: true };
 
 /**
  * One segment (round, exchange, or coach-defined unit) of sparring
