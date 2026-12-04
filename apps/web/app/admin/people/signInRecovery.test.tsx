@@ -1,0 +1,403 @@
+/**
+ * @jest-environment jsdom
+ */
+
+/**
+ * Two sign-in recovery controls on the Gym Office roster (lane OFF, OFF-1;
+ * Overwatch GO on #2395). Both routes and their role checks are unchanged;
+ * this is only the screen for them.
+ *
+ * RESET MICROSOFT SIGN-IN (CL-A19; OD-2026-10-06-016 rulings 1 and 2): POST
+ * /api/pilot/admin/accounts/microsoft-unbind. Unlinks the Microsoft account a
+ * login is bound to and signs that person out on every device, so their next
+ * Microsoft sign-in links the account that holds the address now. The server
+ * refuses the caller's own account and anyone not an active member of this
+ * gym, so the row offers it only on another member's Microsoft-provider login
+ * that is switched on. `cleared` false means nothing was linked and nothing
+ * was written.
+ *
+ * REPAIR SIGN-IN (the stranded-guardian remediation, #115): POST
+ * /api/pilot/admin/accounts/repair-auth-provider. A non-athlete login made on
+ * the old PIN path has no way in -- the Microsoft sign-in matches provider
+ * 'microsoft' only and a session on a non-athlete ppbf_local account is
+ * revoked the moment it is read (auth.ts) -- yet the roster labelled it by
+ * role, "Signs in with an email link". The row now says it cannot sign in,
+ * and offers the repair on exactly the rows the route's SQL repairs: switched
+ * on, with a sign-in address.
+ *
+ * Both are armed per row like Deactivate: the first press only says what the
+ * second will do.
+ */
+
+import type { ReactNode } from 'react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+import PeopleConsolePage from './page';
+
+jest.mock('@/components/RoleSessionGate', () => ({
+  __esModule: true,
+  default: ({ children }: { readonly children: ReactNode }) => children,
+}));
+
+jest.mock('@/components/usePilotSession', () => ({
+  usePilotSession: () => ({ loading: false, role: 'organization_admin', accountId: 'admin-1', authProvider: 'microsoft' }),
+  isOrganizationAdminSessionRole: () => true,
+}));
+
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({ children, href }: { readonly children: ReactNode; readonly href: string }) => (
+    <a href={href}>{children}</a>
+  ),
+}));
+
+const originalFetch = global.fetch;
+
+function member(accountId: string, role: string, overrides: Record<string, unknown> = {}) {
+  return {
+    account_id: accountId,
+    login_email: accountId,
+    auth_provider: 'microsoft',
+    role,
+    athlete_id: null,
+    active_flag: true,
+    has_pin: false,
+    membership_active: true,
+    ...overrides,
+  };
+}
+
+type MemberRow = ReturnType<typeof member>;
+
+const MEMBERS: MemberRow[] = [
+  // The signed-in admin's own row.
+  member('admin-1', 'organization_admin'),
+  member('peer-admin@example.com', 'organization_admin'),
+  member('coach@example.com', 'coach'),
+  member('gone@example.com', 'coach', { active_flag: false, membership_active: false }),
+  member('athlete-on', 'athlete', { login_email: null, auth_provider: 'ppbf_local', athlete_id: 'ath-on', has_pin: true }),
+  // Logins made on the old PIN path for someone who is not an athlete.
+  member('old-staff@example.com', 'staff', { auth_provider: 'ppbf_local' }),
+  member('old-parent@example.com', 'parent', { auth_provider: 'ppbf_local' }),
+  member('old-board@example.com', 'board', { auth_provider: 'ppbf_local' }),
+  member('old-noemail', 'staff', { auth_provider: 'ppbf_local', login_email: null }),
+  member('old-off@example.com', 'staff', { auth_provider: 'ppbf_local', active_flag: false }),
+];
+
+interface Options {
+  onUnbind?: (body: Record<string, unknown>) => { ok: boolean; status?: number; error?: string; cleared?: unknown };
+  onRepair?: (body: Record<string, unknown>) => { ok: boolean; status?: number; error?: string };
+}
+
+/** Changes the server's rows from outside the page (another tab). */
+let serverChange: (change: (rows: MemberRow[]) => MemberRow[]) => void = () => {};
+
+function installFetch(options: Options = {}): jest.Mock {
+  let members: MemberRow[] = MEMBERS;
+  serverChange = (change) => { members = change(members); };
+  const mock = jest.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes('/api/pilot/admin/accounts/microsoft-unbind')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { account_id: string };
+      const outcome = options.onUnbind?.(body) ?? { ok: true, cleared: true };
+      return {
+        ok: outcome.ok,
+        status: outcome.status ?? (outcome.ok ? 200 : 400),
+        json: async () => (outcome.ok ? { ok: true, account_id: body.account_id, cleared: outcome.cleared } : { error: outcome.error }),
+      } as Response;
+    }
+    if (url.includes('/api/pilot/admin/accounts/repair-auth-provider')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { account_id: string };
+      const outcome = options.onRepair?.(body) ?? { ok: true };
+      if (outcome.ok) {
+        members = members.map((m) => (m.account_id === body.account_id ? { ...m, auth_provider: 'microsoft' } : m));
+      }
+      const repaired = members.find((m) => m.account_id === body.account_id);
+      return {
+        ok: outcome.ok,
+        status: outcome.status ?? (outcome.ok ? 200 : 400),
+        json: async () => (outcome.ok
+          ? { ok: true, account_id: body.account_id, role: repaired?.role, login_email: repaired?.login_email, auth_provider: 'microsoft' }
+          : { error: outcome.error }),
+      } as Response;
+    }
+    if (url.includes('/api/pilot/admin/accounts/deactivate')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { account_id: string; active_flag: boolean };
+      members = members.map((m) => (m.account_id === body.account_id
+        ? { ...m, active_flag: body.active_flag, membership_active: body.active_flag }
+        : m));
+      return { ok: true, status: 200, json: async () => ({ ok: true }) } as Response;
+    }
+    if (url.includes('/api/pilot/admin/athlete-pin-directory')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, items: [] }) } as Response;
+    }
+    if (url.includes('/api/pilot/admin/staff')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, organization_id: 'org-1', members, guardian_links: [] }) } as Response;
+    }
+    return { ok: true, status: 200, json: async () => ({}) } as Response;
+  });
+  global.fetch = mock as never;
+  return mock;
+}
+
+async function renderConsole(options: Options = {}): Promise<jest.Mock> {
+  const mock = installFetch(options);
+  render(<PeopleConsolePage />);
+  await screen.findByText('coach@example.com');
+  return mock;
+}
+
+function callsTo(mock: jest.Mock, path: string): Array<[string, RequestInit]> {
+  return mock.mock.calls.filter(([url]) => String(url).includes(path)) as Array<[string, RequestInit]>;
+}
+
+function staffReads(mock: jest.Mock): number {
+  return mock.mock.calls.filter(([url, init]) => String(url).includes('/api/pilot/admin/staff') && (init?.method ?? 'GET') === 'GET').length;
+}
+
+function rowOf(label: string): HTMLElement {
+  const row = screen.getAllByText(label).map((node) => node.closest('tr')).find((tr) => tr !== null);
+  if (!row) throw new Error(`no register row for ${label}`);
+  return row as HTMLElement;
+}
+
+const resetName = (who: string) => `Reset Microsoft sign-in for ${who}`;
+const repairName = (who: string) => `Repair sign-in for ${who}`;
+
+afterEach(() => {
+  global.fetch = originalFetch;
+  jest.restoreAllMocks();
+});
+
+describe('Reset Microsoft Sign-In: where it is offered', () => {
+  it("is offered on another member's switched-on Microsoft login, an admin's or a coach's", async () => {
+    await renderConsole();
+
+    for (const who of ['peer-admin@example.com', 'coach@example.com']) {
+      expect(within(rowOf(who)).getByRole('button', { name: resetName(who) })).not.toBeNull();
+    }
+  });
+
+  it("is not offered on the admin's own row, a switched-off row, an athlete's PIN login or an old-PIN login", async () => {
+    await renderConsole();
+
+    for (const who of ['admin-1', 'gone@example.com', 'old-staff@example.com', 'old-parent@example.com']) {
+      expect(within(rowOf(who)).queryByRole('button', { name: /^Reset Microsoft sign-in/ })).toBeNull();
+    }
+    expect(screen.queryByRole('button', { name: resetName('athlete-on') })).toBeNull();
+  });
+});
+
+describe('Reset Microsoft Sign-In: it asks first', () => {
+  it('sends nothing on the first press and says what the second will do', async () => {
+    const mock = await renderConsole();
+
+    fireEvent.click(screen.getByRole('button', { name: resetName('coach@example.com') }));
+
+    expect(callsTo(mock, '/accounts/microsoft-unbind')).toHaveLength(0);
+    const row = rowOf('coach@example.com');
+    expect(within(row).getByText(/this unlinks it and signs them out on every device/)).not.toBeNull();
+    expect(within(row).getByText(/next Microsoft sign-in links the Microsoft account that holds their address now/)).not.toBeNull();
+  });
+
+  it('Keep backs out without sending', async () => {
+    const mock = await renderConsole();
+
+    fireEvent.click(screen.getByRole('button', { name: resetName('coach@example.com') }));
+    fireEvent.click(within(rowOf('coach@example.com')).getByRole('button', { name: 'Keep' }));
+
+    expect(callsTo(mock, '/accounts/microsoft-unbind')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: resetName('coach@example.com') })).not.toBeNull();
+  });
+});
+
+describe('Reset Microsoft Sign-In: the reset', () => {
+  it('posts the account once and says they are signed out everywhere when a link was cleared', async () => {
+    const mock = await renderConsole({ onUnbind: () => ({ ok: true, cleared: true }) });
+
+    fireEvent.click(screen.getByRole('button', { name: resetName('coach@example.com') }));
+    fireEvent.click(within(rowOf('coach@example.com')).getByRole('button', { name: 'Confirm Reset' }));
+
+    await waitFor(() => expect(callsTo(mock, '/accounts/microsoft-unbind')).toHaveLength(1));
+    const [url, init] = callsTo(mock, '/accounts/microsoft-unbind')[0];
+    expect(url).toMatch(/\/api\/pilot\/admin\/accounts\/microsoft-unbind$/);
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ account_id: 'coach@example.com' });
+    expect(await screen.findByText(
+      "coach@example.com's Microsoft sign-in is reset. They are signed out on every device, and their next Microsoft sign-in links again.",
+    )).not.toBeNull();
+    // Never a heavier sibling.
+    expect(callsTo(mock, '/accounts/deactivate')).toHaveLength(0);
+    expect(callsTo(mock, '/accounts/pin-reset')).toHaveLength(0);
+  });
+
+  it('says nothing changed when no Microsoft account was linked', async () => {
+    await renderConsole({ onUnbind: () => ({ ok: true, cleared: false }) });
+
+    fireEvent.click(screen.getByRole('button', { name: resetName('coach@example.com') }));
+    fireEvent.click(within(rowOf('coach@example.com')).getByRole('button', { name: 'Confirm Reset' }));
+
+    expect(await screen.findByText('coach@example.com had no Microsoft account linked, so nothing changed.')).not.toBeNull();
+    expect(screen.queryByText(/is reset\. They are signed out/)).toBeNull();
+  });
+
+  it('claims neither outcome when the answer does not say', async () => {
+    await renderConsole({ onUnbind: () => ({ ok: true, cleared: undefined }) });
+
+    fireEvent.click(screen.getByRole('button', { name: resetName('coach@example.com') }));
+    fireEvent.click(within(rowOf('coach@example.com')).getByRole('button', { name: 'Confirm Reset' }));
+
+    expect(await screen.findByText(/did not say whether a Microsoft account was linked/)).not.toBeNull();
+    expect(screen.queryByText(/is reset\. They are signed out/)).toBeNull();
+    expect(screen.queryByText(/so nothing changed/)).toBeNull();
+  });
+
+  it("a refusal is shown in the server's words and claims nothing", async () => {
+    await renderConsole({ onUnbind: () => ({ ok: false, status: 404, error: 'Not found: account' }) });
+
+    fireEvent.click(screen.getByRole('button', { name: resetName('coach@example.com') }));
+    fireEvent.click(within(rowOf('coach@example.com')).getByRole('button', { name: 'Confirm Reset' }));
+
+    expect(await screen.findByText('Not found: account')).not.toBeNull();
+    expect(screen.queryByText(/is reset\. They are signed out/)).toBeNull();
+  });
+});
+
+describe('an old-PIN login says it cannot sign in', () => {
+  it('reads "Cannot sign in: old PIN login", not "Signs in with an email link"', async () => {
+    await renderConsole();
+
+    for (const who of ['old-staff@example.com', 'old-parent@example.com', 'old-board@example.com']) {
+      const row = rowOf(who);
+      expect(within(row).getByText('Cannot sign in: old PIN login')).not.toBeNull();
+      expect(within(row).queryByText('Signs in with an email link')).toBeNull();
+      expect(within(row).queryByText('Signs in with Microsoft')).toBeNull();
+    }
+    // Without an address too: the label is true even where the repair cannot run.
+    expect(within(rowOf('Account with no sign-in address')).getByText('Cannot sign in: old PIN login')).not.toBeNull();
+  });
+
+  it('a switched-off old-PIN login still reads Deactivated', async () => {
+    await renderConsole();
+
+    expect(within(rowOf('old-off@example.com')).getByText('Deactivated')).not.toBeNull();
+  });
+
+  it('a Microsoft-provider coach still reads as signing in with an email link', async () => {
+    await renderConsole();
+
+    expect(within(rowOf('coach@example.com')).getByText('Signs in with an email link')).not.toBeNull();
+  });
+});
+
+describe('Repair Sign-In: where it is offered', () => {
+  it('is offered on a switched-on old-PIN login with an address', async () => {
+    await renderConsole();
+
+    for (const who of ['old-staff@example.com', 'old-parent@example.com', 'old-board@example.com']) {
+      expect(within(rowOf(who)).getByRole('button', { name: repairName(who) })).not.toBeNull();
+    }
+  });
+
+  it('is not offered with no address, switched off, on a Microsoft login or on an athlete', async () => {
+    await renderConsole();
+
+    expect(within(rowOf('Account with no sign-in address')).queryByRole('button', { name: /^Repair sign-in/ })).toBeNull();
+    for (const who of ['old-off@example.com', 'coach@example.com', 'peer-admin@example.com']) {
+      expect(within(rowOf(who)).queryByRole('button', { name: /^Repair sign-in/ })).toBeNull();
+    }
+    expect(screen.queryByRole('button', { name: repairName('athlete-on') })).toBeNull();
+  });
+});
+
+describe('Repair Sign-In: it asks first, then repairs', () => {
+  it('sends nothing on the first press and names how they will sign in', async () => {
+    const mock = await renderConsole();
+
+    fireEvent.click(screen.getByRole('button', { name: repairName('old-staff@example.com') }));
+    expect(callsTo(mock, '/accounts/repair-auth-provider')).toHaveLength(0);
+    expect(within(rowOf('old-staff@example.com')).getByText(
+      /Moves old-staff@example\.com's login off the old PIN record, which signs in athletes only\. After this they sign in with an emailed link sent to old-staff@example\.com\./,
+    )).not.toBeNull();
+
+    // An admin-type role signs in with Microsoft, and the arming text says so.
+    fireEvent.click(screen.getByRole('button', { name: repairName('old-board@example.com') }));
+    expect(within(rowOf('old-board@example.com')).getByText(/After this they sign in with Microsoft, as old-board@example\.com\./)).not.toBeNull();
+  });
+
+  it('Keep backs out without sending', async () => {
+    const mock = await renderConsole();
+
+    fireEvent.click(screen.getByRole('button', { name: repairName('old-staff@example.com') }));
+    fireEvent.click(within(rowOf('old-staff@example.com')).getByRole('button', { name: 'Keep' }));
+
+    expect(callsTo(mock, '/accounts/repair-auth-provider')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: repairName('old-staff@example.com') })).not.toBeNull();
+  });
+
+  it('posts the account once, re-reads the roster, and the row then signs in and offers no repair', async () => {
+    const mock = await renderConsole();
+    const readsBefore = staffReads(mock);
+
+    fireEvent.click(screen.getByRole('button', { name: repairName('old-parent@example.com') }));
+    fireEvent.click(within(rowOf('old-parent@example.com')).getByRole('button', { name: 'Confirm Repair' }));
+
+    await waitFor(() => expect(callsTo(mock, '/accounts/repair-auth-provider')).toHaveLength(1));
+    const [url, init] = callsTo(mock, '/accounts/repair-auth-provider')[0];
+    expect(url).toMatch(/\/api\/pilot\/admin\/accounts\/repair-auth-provider$/);
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toEqual({ account_id: 'old-parent@example.com' });
+
+    expect(await screen.findByText(
+      'old-parent@example.com can sign in again, with an emailed link sent to old-parent@example.com.',
+    )).not.toBeNull();
+    await waitFor(() => expect(staffReads(mock)).toBeGreaterThan(readsBefore));
+    await waitFor(() => {
+      const row = rowOf('old-parent@example.com');
+      expect(within(row).queryByText('Cannot sign in: old PIN login')).toBeNull();
+      expect(within(row).queryByRole('button', { name: /^Repair sign-in/ })).toBeNull();
+    });
+  });
+
+  it("a refusal is shown in the server's words and claims nothing", async () => {
+    await renderConsole({
+      onRepair: () => ({ ok: false, status: 404, error: 'Not found: no active, stranded (ppbf_local) non-athlete account with a login email matches that account_id in this organization' }),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: repairName('old-staff@example.com') }));
+    fireEvent.click(within(rowOf('old-staff@example.com')).getByRole('button', { name: 'Confirm Repair' }));
+
+    expect(await screen.findByText(/no active, stranded \(ppbf_local\) non-athlete account/)).not.toBeNull();
+    expect(screen.queryByText(/can sign in again/)).toBeNull();
+  });
+});
+
+describe('an armed control is never out of sight, and never comes back armed', () => {
+  it('an armed Reset or Repair keeps its row in view under the find box', async () => {
+    await renderConsole();
+
+    fireEvent.click(screen.getByRole('button', { name: resetName('coach@example.com') }));
+    fireEvent.click(screen.getByRole('button', { name: repairName('old-staff@example.com') }));
+    fireEvent.change(screen.getByLabelText('Find a person'), { target: { value: 'peer-admin' } });
+
+    expect(within(rowOf('coach@example.com')).getByRole('button', { name: 'Confirm Reset' })).not.toBeNull();
+    expect(within(rowOf('old-staff@example.com')).getByRole('button', { name: 'Confirm Repair' })).not.toBeNull();
+    expect(screen.getByText(/and 2 kept in view until what is open on them is confirmed or cancelled/)).not.toBeNull();
+  });
+
+  it('a re-read that no longer offers the control disarms it', async () => {
+    await renderConsole();
+
+    fireEvent.click(screen.getByRole('button', { name: resetName('coach@example.com') }));
+    fireEvent.click(screen.getByRole('button', { name: repairName('old-staff@example.com') }));
+    // Both are switched off in another tab; the next re-read (after an
+    // unrelated reactivation here) must drop both armed controls.
+    serverChange((rows) => rows.map((m) => (m.account_id === 'coach@example.com' || m.account_id === 'old-staff@example.com'
+      ? { ...m, active_flag: false, membership_active: false }
+      : m)));
+    fireEvent.click(screen.getByRole('button', { name: 'Reactivate gone@example.com' }));
+
+    await waitFor(() => expect(within(rowOf('coach@example.com')).getByText('Deactivated')).not.toBeNull());
+    expect(screen.queryByRole('button', { name: 'Confirm Reset' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Confirm Repair' })).toBeNull();
+  });
+});
