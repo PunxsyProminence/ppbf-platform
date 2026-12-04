@@ -28,6 +28,9 @@ import { pathToFileURL } from 'node:url';
 const MODULE_URL = pathToFileURL(
   path.resolve(__dirname, '../../../scripts/lib/postgres-write-target.mjs'),
 ).href;
+// pg itself, resolved from this file as the scripts resolve it, so the query
+// cases below can show where pg would really connect.
+const PG_URL = pathToFileURL(require.resolve('pg')).href;
 
 const STAGING = 'postgres://u:p@ppbf-pg-staging.postgres.database.azure.com:5432/postgres';
 const PRODUCTION = 'postgres://u:p@ppbf-pg-example.postgres.database.azure.com:5432/postgres';
@@ -65,6 +68,34 @@ const CASES: Record<string, string> = {
   env_mismatch:
     'g.assertDeclaredWriteTargetFromEnv(C.PRODUCTION, {PPBF_EXPECTED_POSTGRES_HOSTNAME: C.STAGING_HOST, PPBF_EXPECTED_POSTGRES_DATABASE: "postgres"})',
   env_empty: 'g.assertDeclaredWriteTargetFromEnv(C.PRODUCTION, {})',
+
+  // pg takes the host, and the port, from the query when it sets them (Q5 A on
+  // #2398, comment 7398684036).
+  pg_follows_query_host: 'new pg.Client({connectionString: C.STAGING + "?host=" + C.PRODUCTION_HOST}).host',
+  query_host: 'g.assertDeclaredWriteTarget(C.STAGING + "?host=" + C.PRODUCTION_HOST, C.DECLARED_STAGING)',
+  query_host_encoded: 'g.assertDeclaredWriteTarget(C.STAGING + "?h%6Fst=" + C.PRODUCTION_HOST, C.DECLARED_STAGING)',
+  query_host_after_another:
+    'g.assertDeclaredWriteTarget(C.STAGING + "?sslmode=require&host=" + C.PRODUCTION_HOST, C.DECLARED_STAGING)',
+  query_host_upper_case: 'g.assertDeclaredWriteTarget(C.STAGING + "?HOST=" + C.PRODUCTION_HOST, C.DECLARED_STAGING)',
+  query_host_empty: 'g.assertDeclaredWriteTarget(C.STAGING + "?host=", C.DECLARED_STAGING)',
+  query_hostaddr: 'g.assertDeclaredWriteTarget(C.STAGING + "?hostaddr=10.0.0.5", C.DECLARED_STAGING)',
+  query_port: 'g.assertDeclaredWriteTarget(C.STAGING + "?port=6543", C.DECLARED_STAGING)',
+  query_sslmode_only: 'g.assertDeclaredWriteTarget(C.STAGING + "?sslmode=require", C.DECLARED_STAGING)',
+  env_query_host:
+    'g.assertDeclaredWriteTargetFromEnv(C.STAGING + "?host=" + C.PRODUCTION_HOST, {PPBF_EXPECTED_POSTGRES_HOSTNAME: C.STAGING_HOST, PPBF_EXPECTED_POSTGRES_DATABASE: "postgres"})',
+  // Every string the guard accepts for the declared staging target: pg must
+  // connect to that same host and database. Lists the ones where it would not.
+  // (verify-full, not require: pg warns on require when it builds a client.)
+  accepted_but_pg_goes_elsewhere: `[
+    "", "?sslmode=verify-full", "?host=" + C.PRODUCTION_HOST, "?h%6Fst=" + C.PRODUCTION_HOST,
+    "?sslmode=verify-full&host=" + C.PRODUCTION_HOST, "?HOST=" + C.PRODUCTION_HOST, "?host=",
+    "?hostaddr=10.0.0.5", "?port=6543",
+  ].filter((query) => {
+    const connectionString = C.STAGING + query;
+    try { g.assertDeclaredWriteTarget(connectionString, C.DECLARED_STAGING); } catch { return false; }
+    const client = new pg.Client({connectionString});
+    return client.host.toLowerCase() !== C.STAGING_HOST || client.port !== 5432 || client.database !== "postgres";
+  })`,
 };
 
 let outcomes: Record<string, Outcome>;
@@ -75,6 +106,7 @@ beforeAll(() => {
     PRODUCTION,
     STAGING_HOST,
     PRODUCTION_HOST,
+    DECLARED_STAGING: { hostname: STAGING_HOST, database: 'postgres' },
   });
   const body = Object.entries(CASES)
     .map(
@@ -86,6 +118,7 @@ beforeAll(() => {
 
   const script = `
     import * as g from ${JSON.stringify(MODULE_URL)};
+    import pg from ${JSON.stringify(PG_URL)};
     const C = ${constants};
     const out = {};
     ${body}
@@ -196,5 +229,36 @@ describe('assertDeclaredWriteTargetFromEnv', () => {
 
   test('refuses an empty environment', () => {
     expectThrew('env_empty', 'MISSING_PPBF_EXPECTED_POSTGRES_HOSTNAME');
+  });
+});
+
+describe('a connection string that names its target in the query (Q5 A)', () => {
+  test('the premise: pg connects to the query\'s host, not the one the guard reads', () => {
+    expectResolved('pg_follows_query_host', PRODUCTION_HOST);
+  });
+
+  test('refuses a host query parameter, however it is spelled or placed', () => {
+    expectThrew('query_host', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('query_host_encoded', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('query_host_after_another', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('query_host_upper_case', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('query_host_empty', 'POSTGRES_TARGET_MISMATCH');
+  });
+
+  test('refuses a hostaddr or port query parameter', () => {
+    expectThrew('query_hostaddr', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('query_port', 'POSTGRES_TARGET_MISMATCH');
+  });
+
+  test('refuses it when the expected target comes from the environment', () => {
+    expectThrew('env_query_host', 'POSTGRES_TARGET_MISMATCH');
+  });
+
+  test('still accepts other query parameters, such as sslmode', () => {
+    expectResolved('query_sslmode_only', { hostname: STAGING_HOST, database: 'postgres' });
+  });
+
+  test('THE POINT: every string it accepts, pg connects to the declared host, port and database', () => {
+    expectResolved('accepted_but_pg_goes_elsewhere', []);
   });
 });

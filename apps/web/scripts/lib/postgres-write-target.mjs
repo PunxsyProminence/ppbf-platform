@@ -67,6 +67,18 @@ export function parseConnectionTarget(connectionString) {
   return { hostname, database };
 }
 
+// pg's connection-string parser copies every query parameter into the client
+// config, and uses the URL's own host and port only when the query sets no
+// `host` or `port` (node_modules/pg-connection-string/index.js). So
+// `postgres://...@<declared host>/<db>?host=<another host>` matched the declared
+// hostname here and connected to the other host. A query that names the target
+// is refused outright, whatever its value, so the host compared below is the
+// host pg connects to. `hostaddr` (libpq's numeric address, which wins over
+// `host` there) is refused with them. Names compare case-insensitively: pg reads
+// only the lower-case ones today, and refusing the rest costs nothing.
+// Q5 A on #2398 (comment 7398684036).
+const TARGET_QUERY_PARAMETERS = new Set(['host', 'hostaddr', 'port']);
+
 /**
  * Asserts the connection string points at the database the caller declared.
  *
@@ -74,6 +86,7 @@ export function parseConnectionTarget(connectionString) {
  *   * the expected values missing  -> MISSING_PPBF_EXPECTED_POSTGRES_HOSTNAME
  *                                     / MISSING_PPBF_EXPECTED_POSTGRES_DATABASE
  *   * the expected values present but disagreeing -> POSTGRES_TARGET_MISMATCH
+ *   * a `host`, `hostaddr` or `port` query parameter -> POSTGRES_TARGET_MISMATCH
  *
  * The missing case is an error rather than a skip on purpose. A guard that
  * silently does nothing when unconfigured protects the environments that
@@ -95,6 +108,12 @@ export function assertDeclaredWriteTarget(connectionString, expected = {}) {
   }
 
   const target = parseConnectionTarget(connectionString);
+
+  for (const name of new URL(connectionString).searchParams.keys()) {
+    if (TARGET_QUERY_PARAMETERS.has(name.toLowerCase())) {
+      throw new Error('POSTGRES_TARGET_MISMATCH');
+    }
+  }
 
   if (
     target.hostname !== expectedHostname.toLowerCase()
