@@ -51,10 +51,6 @@ export const VOCABULARIES = {
       { table: 'workout_issue_steps', constraint: 'pilot_workout_issue_steps_contact_level_check' },
       // The contact a pathway stage starts from (P1; pathway_catalog migration).
       { table: 'pathway_stages', constraint: 'pilot_pathway_stages_contact_default_check' },
-      // SP-14: a member's level in one session, and the session's own level
-      // (session_run_contact_level migration; null = not set).
-      { table: 'session_run_athletes', constraint: 'pilot_session_run_athletes_contact_level_check' },
-      { table: 'session_script_runs', constraint: 'pilot_ssrun_contact_level_reached_check' },
     ],
   ),
   // competence_cohorts :123-124. Narrower than contact_level on purpose: a

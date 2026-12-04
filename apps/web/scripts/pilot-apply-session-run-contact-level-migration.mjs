@@ -67,9 +67,9 @@ const READINESS_QUERY = `
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // The first apply takes an exclusive lock on pilot.session_run_athletes and
-    // pilot.session_script_runs (a new column and check on each), which a live
-    // session writes to. Rather than queue behind a long transaction already
+    // The first apply takes an exclusive lock on pilot.session_script_runs and
+    // then pilot.session_run_athletes (a new column and check on each, in the
+    // order the app locks them), which a live session writes to. Rather than queue behind a long transaction already
     // holding a lock on either, give up and let the operator re-run in a quieter
     // moment. Nothing is half-applied: it is one transaction. A re-run of an
     // applied migration reads the catalog and alters neither table.

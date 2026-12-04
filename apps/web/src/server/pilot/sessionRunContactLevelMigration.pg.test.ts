@@ -44,6 +44,8 @@ import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
+import { VOCABULARIES } from './contentImport/vocabularies';
+
 /* ts-jest compiles a plain `await import()` down to require(), which cannot
    load an ES module here. Building it through Function keeps a real dynamic
    import in the emitted code, honored under --experimental-vm-modules. */
@@ -82,7 +84,10 @@ const MEMBER_CHECK = 'pilot_session_run_athletes_contact_level_check';
 const SESSION_CHECK = 'pilot_ssrun_contact_level_reached_check';
 
 // The contact ladder (vocabularies.ts contact_level), written out here rather than read from the
-// runner, so a runner that drifted from the ladder fails this suite.
+// runner, so a runner that drifted from the ladder fails this suite. vocabularies.ts does not list
+// these two checks: a file the platform routes reach may not name a run table
+// (floorCountNoRuns.convention.test.ts, sessionRunPresenceStaffOnly.convention.test.ts), so the
+// ladder and both checks are held together here instead.
 const LEVELS = ['none', 'light_technical', 'conditioned', 'controlled_sparring', 'open_sparring'];
 const LADDER = "ARRAY['none'::text, 'light_technical'::text, 'conditioned'::text, 'controlled_sparring'::text, 'open_sparring'::text]";
 const MEMBER_CHECK_DEFINITION = `CHECK ((contact_level = ANY (${LADDER})))`;
@@ -435,7 +440,8 @@ describe('where the migration sits', () => {
     }
   });
 
-  test('the runner prints the ladder this suite writes out', () => {
+  test('the runner prints the ladder this suite writes out, which is the app\'s contact ladder', () => {
+    expect([...VOCABULARIES.contact_level.values]).toEqual(LEVELS);
     expect(runnerExports.CONTACT_LEVELS).toEqual(LEVELS);
     expect(runnerExports.MEMBER_LEVEL_CHECK_DEFINITION).toBe(MEMBER_CHECK_DEFINITION);
     expect(runnerExports.SESSION_LEVEL_CHECK_DEFINITION).toBe(SESSION_CHECK_DEFINITION);
@@ -473,11 +479,13 @@ describe('where the migration sits', () => {
   test('the file alters only the two tables, drops nothing, writes no row and sets no default', () => {
     // Comments and string literals (the error message, the column comments) are prose, not statements.
     const sql = migrationSql.toLowerCase().replace(/--.*$/gm, '').replace(/'(?:[^']|'')*'/g, "''");
+    // The runs table first, then the marks table: the order the app locks them in (see the
+    // deadlock test below).
     expect([...sql.matchAll(/\balter\s+table\s+([\w.]+)/g)].map((match) => match[1])).toEqual([
-      'pilot.session_run_athletes',
-      'pilot.session_run_athletes',
       'pilot.session_script_runs',
       'pilot.session_script_runs',
+      'pilot.session_run_athletes',
+      'pilot.session_run_athletes',
     ]);
     expect(sql).not.toMatch(/\bdrop\b/);
     expect(sql).not.toMatch(/\b(truncate|delete\s+from|insert\s+into|update\s+pilot\.)/);
@@ -660,6 +668,20 @@ describe('the migration changes only what it says', () => {
     }
   });
 
+  test('a database without session-run-class\'s columns is refused, so the marks never take an order the session-run-athletes runner refuses', async () => {
+    const client = await cloneOf(BEFORE);
+    try {
+      await client.query(`alter table ${MARKS} drop column register_class_id cascade`);
+      await expect(applyMigrationTransaction(client, migrationSql)).rejects.toThrow(
+        /pilot\.session_run_athletes\.register_class_id is missing: apply the session-run-class migration first/,
+      );
+      const { rows: state } = await client.query(`select now() = statement_timestamp() as outside_transaction`);
+      expect(state).toEqual([{ outside_transaction: true }]);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('a database without the marks table is refused, and the transaction is rolled back', async () => {
     const client = await cloneOf(BEFORE);
     try {
@@ -676,7 +698,50 @@ describe('the migration changes only what it says', () => {
   });
 });
 
+/** Until a backend in `database` other than the caller waits on a lock (at most 10 s). */
+async function untilOneWaitsOnALock(database: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  await asAdmin(async (admin) => {
+    for (;;) {
+      const { rows: waiting } = await admin.query(
+        `select count(*)::int as n from pg_stat_activity
+          where datname = $1 and wait_event_type = 'Lock' and pid <> pg_backend_pid()`,
+        [database],
+      );
+      if (waiting[0].n > 0) return;
+      if (Date.now() > deadline) throw new Error('nothing waited on a lock');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  });
+}
+
 describe('the first apply and a live session', () => {
+  test('it waits behind a coach\'s tap that holds a run and then writes its mark, rather than deadlock with it', async () => {
+    const client = await cloneOf(BEFORE);
+    const database = lastClone;
+    const tap = new Client({ connectionString: connectionStringFor(database) });
+    await tap.connect();
+    try {
+      // A presence tap takes the run row first (sessionRunAthletes.ts, under its row lock) ...
+      await tap.query('BEGIN');
+      await tap.query(`select run_id from ${RUNS} where organization_id = $1 and run_id = $2 for update`, [ORG, LIVE_RUN]);
+      // ... the first apply then waits for the runs table, holding nothing the tap needs ...
+      const applying = applyMigrationTransaction(client, migrationSql).then(() => 'applied', (error: Error) => error.message);
+      await untilOneWaitsOnALock(database);
+      // ... so the tap's mark write goes through. Marks first, this write and the apply would each
+      // hold what the other waits for, and PostgreSQL would refuse one of them as a deadlock.
+      await expect(
+        tap.query(`update ${MARKS} set marked_at = marked_at where organization_id = $1 and run_id = $2`, [ORG, LIVE_RUN]),
+      ).resolves.toBeDefined();
+      await tap.query('COMMIT');
+      expect(await applying).toBe('applied');
+      expect(await levelChecks(client)).toEqual(EXPECTED_CHECKS);
+    } finally {
+      await tap.end();
+      await client.end();
+    }
+  });
+
   test('it gives up after the 10 s lock_timeout rather than queue behind a write, leaving nothing applied', async () => {
     const client = await cloneOf(BEFORE);
     const writer = new Client({ connectionString: connectionStringFor(lastClone) });

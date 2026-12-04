@@ -43,34 +43,27 @@ begin
   if to_regclass('pilot.session_run_athletes') is null then
     raise exception 'pilot.session_run_athletes is missing: apply the session-run-athletes migration first';
   end if;
-end $$;
-
--- ---------------------------------------------------------------------------
--- 1. Each member's level in the session.
-do $$
-begin
+  -- The session-run-athletes runner accepts the marks table's columns in one
+  -- order only: its own, then session-run-class's two, then this one. Adding
+  -- this column before those two would leave an order that runner refuses on
+  -- every later `all` run, so this waits for session-run-class.
   if not exists (
     select 1 from pg_attribute
-     where attrelid = to_regclass('pilot.session_run_athletes') and attname = 'contact_level' and not attisdropped
+     where attrelid = to_regclass('pilot.session_run_athletes') and attname = 'register_class_id' and not attisdropped
   ) then
-    alter table pilot.session_run_athletes add column contact_level text null;
-    comment on column pilot.session_run_athletes.contact_level is
-      'The contact level this member reached in this session, as the delivering coach recorded it at End session (SP-14, moved here from activity_log by Placement A). Null = not set, never none. Session detail, not attendance.';
-  end if;
-
-  if not exists (
-    select 1 from pg_constraint
-     where conname = 'pilot_session_run_athletes_contact_level_check'
-       and conrelid = to_regclass('pilot.session_run_athletes')
-  ) then
-    alter table pilot.session_run_athletes
-      add constraint pilot_session_run_athletes_contact_level_check
-      check (contact_level in ('none', 'light_technical', 'conditioned', 'controlled_sparring', 'open_sparring'));
+    raise exception 'pilot.session_run_athletes.register_class_id is missing: apply the session-run-class migration first';
   end if;
 end $$;
 
+-- LOCK ORDER: the runs table, then the marks table, the order the app takes
+-- them in (sessionRunAthletes.ts locks the run row, then writes the mark;
+-- sessionRunClass.ts "run, then the marks") and the session-run-class
+-- migration alters them in. The other way round, a first apply holding the
+-- marks table while it waits for a run row a coach's tap has locked would
+-- deadlock with that tap's mark write, and the tap would be the one refused.
+
 -- ---------------------------------------------------------------------------
--- 2. The session's own level.
+-- 1. The session's own level.
 do $$
 begin
   if not exists (
@@ -90,5 +83,29 @@ begin
     alter table pilot.session_script_runs
       add constraint pilot_ssrun_contact_level_reached_check
       check (contact_level_reached in ('none', 'light_technical', 'conditioned', 'controlled_sparring', 'open_sparring'));
+  end if;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- 2. Each member's level in the session.
+do $$
+begin
+  if not exists (
+    select 1 from pg_attribute
+     where attrelid = to_regclass('pilot.session_run_athletes') and attname = 'contact_level' and not attisdropped
+  ) then
+    alter table pilot.session_run_athletes add column contact_level text null;
+    comment on column pilot.session_run_athletes.contact_level is
+      'The contact level this member reached in this session, as the delivering coach recorded it at End session (SP-14, moved here from activity_log by Placement A). Null = not set, never none. Session detail, not attendance.';
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'pilot_session_run_athletes_contact_level_check'
+       and conrelid = to_regclass('pilot.session_run_athletes')
+  ) then
+    alter table pilot.session_run_athletes
+      add constraint pilot_session_run_athletes_contact_level_check
+      check (contact_level in ('none', 'light_technical', 'conditioned', 'controlled_sparring', 'open_sparring'));
   end if;
 end $$;
