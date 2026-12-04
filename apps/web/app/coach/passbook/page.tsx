@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import AthleteRecordLinks from '@/components/AthleteRecordLinks';
 import BehaviourReportsList from '@/components/BehaviourReportsList';
+import { GoalDetail, SessionDetail } from '@/components/RecordDetails';
 import { PASSBOOK_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { apiBase } from '@/lib/apiBase';
@@ -33,6 +34,11 @@ import BackHome from '@/components/BackHome';
  * page with nobody chosen, and nothing is fetched. The page no longer reads
  * ?athlete_id= from its address, so an old link that carries one opens the
  * picker.
+ *
+ * A session or goal row opens one record by its id (lane REC, REC-1; plan
+ * #2394): sessions/get with that session's coach reviews, and goals/get. One
+ * of each is open at a time; choosing another athlete closes them, and the
+ * detail drops any answer that lands after it closed (RecordDetails.tsx).
  */
 
 interface AuthorizedAthlete {
@@ -78,12 +84,25 @@ function Page({ title, empty, children }: { title: string; empty: boolean; child
   );
 }
 
+/** Opens or closes one record under its row; the row's words name it for a screen reader. */
+function OpenToggle({ open, controls, what, onToggle }: { open: boolean; controls: string; what: string; onToggle: () => void }) {
+  return (
+    <button type="button" className="btn btn--ghost btn--tap" aria-expanded={open} aria-controls={controls} onClick={onToggle}>
+      {open ? 'Close' : 'Open'}
+      <span className="sr-only">{` ${what}`}</span>
+    </button>
+  );
+}
+
 export default function CoachPassbookPage() {
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [athleteId, setAthleteId] = useState('');
   const [book, setBook] = useState<Passbook | null>(null);
   const [bookState, setBookState] = useState<BookState>('idle');
+  // The one session and the one goal opened on this book, by id.
+  const [openSession, setOpenSession] = useState<string | null>(null);
+  const [openGoal, setOpenGoal] = useState<string | null>(null);
 
   // The latest selection. A response to any earlier one (a slow load for an
   // athlete the coach has since switched away from, or an older request for
@@ -100,6 +119,8 @@ export default function CoachPassbookPage() {
     const stale = () => latestRequest.current !== request;
     setAthleteId(id);
     setBook(null);
+    setOpenSession(null);
+    setOpenGoal(null);
     if (!id) {
       setBookState('idle');
       return;
@@ -247,10 +268,25 @@ export default function CoachPassbookPage() {
             <Page title="Sessions" empty={pages.sessions.length === 0}>
               <ul className="space-y-[var(--s1)]">
                 {pages.sessions.map((s) => (
-                  <li key={s.session_id}>
-                    {day(s.date)}: {s.completed_flag ? 'completed' : 'not completed'} ·{' '}
-                    {s.rpe === null ? 'RPE not recorded' : `RPE ${s.rpe}`}
-                    {s.notes ? <span className="text-[color:var(--bone-300)]"> — {s.notes}</span> : null}
+                  <li key={s.session_id} className="space-y-[var(--s2)]">
+                    <div className="flex flex-wrap items-center justify-between gap-[var(--s2)]">
+                      <span>
+                        {day(s.date)}: {s.completed_flag ? 'completed' : 'not completed'} ·{' '}
+                        {s.rpe === null ? 'RPE not recorded' : `RPE ${s.rpe}`}
+                        {s.notes ? <span className="text-[color:var(--bone-300)]"> — {s.notes}</span> : null}
+                      </span>
+                      <OpenToggle
+                        open={openSession === s.session_id}
+                        controls={`passbook-session-${s.session_id}`}
+                        what={`session of ${day(s.date)}`}
+                        onToggle={() => setOpenSession(openSession === s.session_id ? null : s.session_id)}
+                      />
+                    </div>
+                    {openSession === s.session_id ? (
+                      <div id={`passbook-session-${s.session_id}`} className="rounded-[var(--r-md)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
+                        <SessionDetail key={`${book.athlete.athlete_id}:${s.session_id}`} sessionId={s.session_id} athleteId={book.athlete.athlete_id} reader="staff" />
+                      </div>
+                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -269,10 +305,25 @@ export default function CoachPassbookPage() {
             <Page title="Goals" empty={pages.goals.length === 0}>
               <ul className="space-y-[var(--s1)]">
                 {pages.goals.map((g) => (
-                  <li key={g.goal_id}>
-                    <span className="font-semibold">{g.title}</span>
-                    {g.metric ? ` · ${g.metric}` : ''}
-                    {g.target_date ? ` · by ${day(g.target_date)}` : ' · no target date'} · {humanize(g.status)}
+                  <li key={g.goal_id} className="space-y-[var(--s2)]">
+                    <div className="flex flex-wrap items-center justify-between gap-[var(--s2)]">
+                      <span>
+                        <span className="font-semibold">{g.title}</span>
+                        {g.metric ? ` · ${g.metric}` : ''}
+                        {g.target_date ? ` · by ${day(g.target_date)}` : ' · no target date'} · {humanize(g.status)}
+                      </span>
+                      <OpenToggle
+                        open={openGoal === g.goal_id}
+                        controls={`passbook-goal-${g.goal_id}`}
+                        what={`goal ${g.title}`}
+                        onToggle={() => setOpenGoal(openGoal === g.goal_id ? null : g.goal_id)}
+                      />
+                    </div>
+                    {openGoal === g.goal_id ? (
+                      <div id={`passbook-goal-${g.goal_id}`} className="rounded-[var(--r-md)] bg-[rgba(0,0,0,.28)] p-[var(--s3)]">
+                        <GoalDetail key={`${book.athlete.athlete_id}:${g.goal_id}`} goalId={g.goal_id} athleteId={book.athlete.athlete_id} />
+                      </div>
+                    ) : null}
                   </li>
                 ))}
               </ul>
