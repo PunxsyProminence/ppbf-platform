@@ -232,10 +232,14 @@ export default function BodyPointAgreementSection({ studyId }: Readonly<{ studyI
   const [payload, setPayload] = useState<BodyPointPayload | null>(null);
   const [error, setError] = useState('');
   const [showDetail, setShowDetail] = useState(false);
-  // An answer for a study no longer asked for is dropped, as on the page.
-  const wanted = useRef('');
+  // Each request takes the next number, and only the latest may write. So an
+  // answer to an earlier request is dropped, even for the same study asked for
+  // again (A, then B, then A): checking the study id alone let it through.
+  const latest = useRef(0);
 
   const load = useCallback(async (id: string) => {
+    latest.current += 1;
+    const request = latest.current;
     setPayload(null);
     setError('');
     setShowDetail(false);
@@ -251,15 +255,14 @@ export default function BodyPointAgreementSection({ studyId }: Readonly<{ studyI
       }
       const agreement = readAgreement(body);
       if (agreement === undefined) throw new Error(UNREADABLE);
-      if (wanted.current === id) setPayload({ agreement });
+      if (latest.current === request) setPayload({ agreement });
     } catch (readError) {
-      if (wanted.current !== id) return;
+      if (latest.current !== request) return;
       setError(readError instanceof Error ? readError.message : UNREADABLE);
     }
   }, []);
 
   useEffect(() => {
-    wanted.current = studyId;
     void (async () => { await load(studyId); })();
   }, [studyId, load]);
 

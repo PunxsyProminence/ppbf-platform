@@ -460,6 +460,48 @@ test('a late refusal for the study before is not shown under the one now chosen'
   expect(screen.getByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
 });
 
+/** Only the FIRST request for proj-1 waits to be released; a later one for proj-1, and every other study, answers at once. */
+function holdFirstRequestOnly(now: unknown) {
+  let release: (value: unknown) => void = () => {};
+  let held = false;
+  global.fetch = jest.fn((input: RequestInfo | URL) => {
+    if (!held && String(input).endsWith(URL_FOR('proj-1'))) {
+      held = true;
+      return new Promise((resolve) => { release = resolve; });
+    }
+    return Promise.resolve(answer(200, now));
+  }) as unknown as typeof fetch;
+  return (late: unknown) => act(async () => {
+    release(late);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+  });
+}
+
+test('A, then B, then A again: the first answer for A, arriving last, is not shown over the newer one', async () => {
+  const releaseFirst = holdFirstRequestOnly(payload({ two: { clipsCompared: 8 } }));
+  const view = render(<BodyPointAgreementSection studyId="proj-1" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-2" />);
+  expect(await screen.findByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+  view.rerender(<BodyPointAgreementSection studyId="proj-1" />);
+  expect(await screen.findByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+
+  await releaseFirst(answer(200, payload({ two: { clipsCompared: 1 } })));
+  expect(screen.getByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+});
+
+test('A, then B, then A again: a late refusal of the first request for A is not shown over the newer answer', async () => {
+  const releaseFirst = holdFirstRequestOnly(payload({ two: { clipsCompared: 8 } }));
+  const view = render(<BodyPointAgreementSection studyId="proj-1" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-2" />);
+  expect(await screen.findByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+  view.rerender(<BodyPointAgreementSection studyId="proj-1" />);
+  expect(await screen.findByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+
+  await releaseFirst(answer(403, { error: 'Forbidden: role not allowed' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+});
+
 test('the section is on the kiosk surface, so its text and button meet the floor sizes', async () => {
   mockFetch({ 'proj-1': { body: payload() } });
   render(<BodyPointAgreementSection studyId="proj-1" />);
