@@ -15,6 +15,7 @@ const READY_ROW = {
   capture_tables_ready: true,
   boxer_groups_columns_ready: true,
   boxer_groups_keys_ready: true,
+  boxer_groups_links_ready: true,
   take_columns_ready: true,
   take_checks_ready: true,
   take_foreign_keys_ready: true,

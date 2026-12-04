@@ -108,13 +108,34 @@ test('every inventory route is listed, and none claims a runtime status', async 
   inventory.forEach((route, index) => {
     const cells = within(rows[index]).getAllByRole('cell').map((cell) => cell.textContent);
     expect(cells[0]).toBe(`${route.method} ${route.path}`);
-    expect(cells[1]).toBe(route.gate);
-    expect(cells[2]).toBe(route.rolesAdmitted.length > 0 ? route.rolesAdmitted.join(', ') : 'None listed');
-    expect(cells[3]).toBe(route.writes ? 'Yes' : 'No');
-    expect(cells[4]).toBe(route.athleteData ? 'Yes' : 'No');
-    expect(cells[5]).toBe(route.notes);
-    expect(cells[6]).toBe('No runtime status recorded');
+    expect(cells[1]).toBe(route.whatItDoes ?? 'Not recorded');
+    expect(cells[2]).toBe(route.calledBy ?? 'Not recorded');
+    expect(cells[3]).toBe(route.gate);
+    expect(cells[4]).toBe(route.rolesAdmitted.length > 0 ? route.rolesAdmitted.join(', ') : 'None listed');
+    expect(cells[5]).toBe(route.writes ? 'Yes' : 'No');
+    expect(cells[6]).toBe(route.athleteData ? 'Yes' : 'No');
+    expect(cells[7]).toBe(route.notes);
+    expect(cells[8]).toBe('No runtime status recorded');
   });
+});
+
+// SYS-1: the 12 handler rows of the 11 routes no screen calls (MISSING_WORK_MEASUREMENT B3) carry
+// both fields, and every other row says it has none rather than looking complete.
+test('the B3 routes say what they do and who calls them', () => {
+  const B3 = [
+    'admin/bootstrap/route.ts#POST', 'admin/bootstrap/platform-owner-microsoft/route.ts#POST',
+    'auth/microsoft/callback/route.ts#GET', 'payments/connect/callback/route.ts#GET',
+    'board/chat/route.ts#POST', 'coach/chat/route.ts#POST', 'individual/chat/route.ts#POST',
+    'shadow/film-study/diagnostic/route.ts#POST', 'shadow/formulas/results/route.ts#GET',
+    'shadow/formulas/results/route.ts#POST', 'shadow/jobs/process/route.ts#POST',
+    'shadow/research-bridge/export/route.ts#GET',
+  ].map((id) => `app/api/pilot/${id}`);
+  const filled = (inventory as { id: string; whatItDoes?: string; calledBy?: string }[]).filter((r) => r.whatItDoes || r.calledBy);
+  expect(filled.map((r) => r.id).sort()).toEqual([...B3].sort());
+  for (const r of filled) {
+    expect((r.whatItDoes ?? '').length).toBeGreaterThan(10);
+    expect((r.calledBy ?? '').length).toBeGreaterThan(10);
+  }
 });
 
 test('the job list is exactly the workflow folder, with each file\'s own triggers', async () => {
