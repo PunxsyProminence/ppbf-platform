@@ -118,9 +118,9 @@ export function assertDeclaredWriteTarget(connectionString, expected = {}) {
   // Whitespace around the string is refused whatever its kind, a trailing
   // newline included, though pg reads that one as the guard does. `new URL()`
   // also drops a control character at either end and a tab or newline
-  // anywhere, and pg keeps them once a space makes it re-encode the string, so
-  // a control character is refused wherever it is. Q7 A and Q8 A on #2443
-  // (comments 7425831177 and 7426413421).
+  // anywhere, and pg keeps them once a space or a malformed `%` escape makes it
+  // re-encode the string, so a control character is refused wherever it is.
+  // Q7 A and Q8 A on #2443 (comments 7425831177 and 7426413421).
   const url = new URL(connectionString);
   if (
     connectionString !== connectionString.trim()

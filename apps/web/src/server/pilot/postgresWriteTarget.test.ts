@@ -111,6 +111,8 @@ const CASES: Record<string, string> = {
   pg_newline_in_host: 'new pg.Client({connectionString: C.STAGING_NEWLINE_HOST + C.QUERY_WITH_SPACE}).host',
   control_leading_x01: 'g.assertDeclaredWriteTarget("\\x01" + C.STAGING + C.QUERY_WITH_SPACE, C.DECLARED_STAGING)',
   control_leading_x1f: 'g.assertDeclaredWriteTarget("\\x1f" + C.STAGING + C.QUERY_WITH_SPACE, C.DECLARED_STAGING)',
+  control_leading_nul: 'g.assertDeclaredWriteTarget("\\x00" + C.STAGING + C.QUERY_WITH_SPACE, C.DECLARED_STAGING)',
+  control_in_user: 'g.assertDeclaredWriteTarget(C.STAGING.replace("u:p@", "u\\x01:p@"), C.DECLARED_STAGING)',
   control_trailing: 'g.assertDeclaredWriteTarget(C.STAGING_SPACE_PASSWORD + "\\x01", C.DECLARED_STAGING)',
   control_tab_in_database:
     'g.assertDeclaredWriteTarget(C.STAGING_TAB_DATABASE + C.QUERY_WITH_SPACE, C.DECLARED_STAGING)',
@@ -134,6 +136,7 @@ const CASES: Record<string, string> = {
     " " + C.STAGING, C.STAGING + " ", C.STAGING + "\\n", C.STAGING_DOUBLE_SLASH,
     "\\t" + C.STAGING + C.QUERY_WITH_SPACE,
     "\\x01" + C.STAGING + C.QUERY_WITH_SPACE, "\\x1f" + C.STAGING + C.QUERY_WITH_SPACE,
+    "\\x00" + C.STAGING + C.QUERY_WITH_SPACE,
     C.STAGING_SPACE_PASSWORD + "\\x01", C.STAGING_TAB_DATABASE + C.QUERY_WITH_SPACE,
     C.STAGING_NEWLINE_HOST + C.QUERY_WITH_SPACE, C.STAGING_SPACE_PASSWORD,
   ].filter((connectionString) => {
@@ -342,6 +345,8 @@ describe('a connection string that names its target in the query (Q5 A)', () => 
     expectResolved('pg_newline_in_host', 'ppbf-pg-stag\ning.postgres.database.azure.com');
     expectThrew('control_leading_x01', 'POSTGRES_TARGET_MISMATCH');
     expectThrew('control_leading_x1f', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('control_leading_nul', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('control_in_user', 'POSTGRES_TARGET_MISMATCH');
     expectThrew('control_trailing', 'POSTGRES_TARGET_MISMATCH');
     expectThrew('control_tab_in_database', 'POSTGRES_TARGET_MISMATCH');
     expectThrew('control_newline_in_host', 'POSTGRES_TARGET_MISMATCH');
