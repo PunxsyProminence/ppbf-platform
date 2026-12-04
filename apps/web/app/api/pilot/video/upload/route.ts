@@ -14,6 +14,7 @@ import {
   ShadowRateLimitExceeded,
 } from '@/src/server/pilot/shadowRateLimit';
 import { writeShadowTelemetryEvent } from '@/src/server/pilot/shadowTelemetry';
+import { isCameraAngle, isCameraHeight, isFrameSide } from '@/src/server/pilot/teachShadow/takeMarks';
 import { isVideoScanConfigured, resolveVideoScanConfig } from '@/src/server/pilot/videoScanPolicy';
 import {
   describeVideoUpload,
@@ -22,6 +23,99 @@ import {
 } from '@/src/server/pilot/videoUploadPolicy';
 
 export const runtime = 'nodejs';
+
+/*
+ * HOW THIS FILE WAS FILMED (lane PUNCH-1, PR 1c; plan #2390): the angle and
+ * height the coach picked on this phone, from the fixed lists, and the frame
+ * size the browser read from the file (R1, comment 7398079840). All optional.
+ *
+ * AN UPLOAD IS NEVER REFUSED OVER THEM. "Filming for teaching the ml should
+ * never be restricted." (OD-2026-09-28-006.) The route decides before it
+ * stores the row: the insert carries a value only when it is valid and the
+ * column exists. Anything else is stored without that value, and the response
+ * says which was not saved and why, which the screen shows on that file
+ * ("Angle not saved"). Nothing is dropped silently, and nothing is written
+ * twice.
+ *
+ * TEACHING FOOTAGE ONLY: a Film Study upload (no take) never carries them
+ * (OD-2026-09-28-006 ruling 1, the two never mix).
+ */
+type FactStatus = 'saved' | 'not_sent' | 'not_saved';
+type NotSavedReason = 'not_teaching_footage' | 'not_on_the_list' | 'not_a_frame_size' | 'not_available_yet' | 'not_accepted';
+const FACT_KEYS = ['camera_angle', 'camera_height', 'frame_size'] as const;
+type FactKey = (typeof FACT_KEYS)[number];
+
+interface UploadFacts {
+  values: { cameraAngle: string | null; cameraHeight: string | null; frameWidthPx: number | null; frameHeightPx: number | null };
+  status: Record<FactKey, FactStatus>;
+  reasons: Partial<Record<FactKey, NotSavedReason>>;
+}
+
+function formText(value: FormDataEntryValue | null): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function readUploadFacts(formData: FormData, teachingFootage: boolean): UploadFacts {
+  const facts: UploadFacts = {
+    values: { cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null },
+    status: { camera_angle: 'not_sent', camera_height: 'not_sent', frame_size: 'not_sent' },
+    reasons: {},
+  };
+  const notSaved = (key: FactKey, reason: NotSavedReason) => {
+    facts.status[key] = 'not_saved';
+    facts.reasons[key] = reason;
+  };
+  const angle = formText(formData.get('camera_angle'));
+  const height = formText(formData.get('camera_height'));
+  const width = formText(formData.get('frame_width_px'));
+  const heightPx = formText(formData.get('frame_height_px'));
+
+  if (angle) {
+    if (!teachingFootage) notSaved('camera_angle', 'not_teaching_footage');
+    else if (!isCameraAngle(angle)) notSaved('camera_angle', 'not_on_the_list');
+    else facts.values.cameraAngle = angle;
+  }
+  if (height) {
+    if (!teachingFootage) notSaved('camera_height', 'not_teaching_footage');
+    else if (!isCameraHeight(height)) notSaved('camera_height', 'not_on_the_list');
+    else facts.values.cameraHeight = height;
+  }
+  if (width || heightPx) {
+    // Both sides, each a whole number of pixels from 1 to 16384, or neither: a
+    // size the browser could not read stays "Not recorded", never 0.
+    const w = /^[0-9]{1,5}$/.test(width) ? Number(width) : null;
+    const h = /^[0-9]{1,5}$/.test(heightPx) ? Number(heightPx) : null;
+    if (!teachingFootage) notSaved('frame_size', 'not_teaching_footage');
+    else if (!isFrameSide(w) || !isFrameSide(h)) notSaved('frame_size', 'not_a_frame_size');
+    else {
+      facts.values.frameWidthPx = w;
+      facts.values.frameHeightPx = h;
+    }
+  }
+  return facts;
+}
+
+/** The facts with a valid value, which the insert will try to carry. */
+function factsToSave(facts: UploadFacts): FactKey[] {
+  const { cameraAngle, cameraHeight, frameWidthPx } = facts.values;
+  const value: Record<FactKey, unknown> = { camera_angle: cameraAngle, camera_height: cameraHeight, frame_size: frameWidthPx };
+  return FACT_KEYS.filter((key) => value[key] !== null);
+}
+
+/*
+ * Why an insert carrying the facts failed, when the file can still be stored
+ * without them. Both fail before a row is written, so the second insert is
+ * the only row. 42703: a fact column is missing (1a's migration is not
+ * applied). 23514: a check refused a value, which this route's own lists
+ * should already have caught; if the refusal was another column's, the
+ * insert without the facts fails the same way and is handled as before.
+ */
+function whyFactsFailed(error: unknown): NotSavedReason | null {
+  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+  if (code === '42703') return 'not_available_yet';
+  if (code === '23514') return 'not_accepted';
+  return null;
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -259,6 +353,8 @@ export async function POST(request: NextRequest) {
     }
 
 
+    const facts = readUploadFacts(formData, captureTakeIdForRow !== null);
+
     const videoSessionId = randomUUID();
     const blobPath = `${principal.organizationId}/${videoSessionId}/${uploadDescriptor.generatedFileName}`;
 
@@ -274,38 +370,68 @@ export async function POST(request: NextRequest) {
     // only when the database says there is none. If even that lookup fails,
     // keep the bytes: deleting footage a row may name cannot be undone, and an
     // unreferenced file is what this route left behind before the fix.
+    const rowValues = [
+      videoSessionId,
+      principal.organizationId,
+      principal.accountId,
+      // NULL for teaching media, by the rule above -- and nowhere else
+      // either. Teaching footage names nobody at all.
+      captureTakeIdForRow ? null : athleteId,
+      title,
+      notes,
+      blobPath,
+      uploadDescriptor.safeOriginalName,
+      file.size,
+      uploadDescriptor.contentType,
+      recordingSessionId,
+      captureTakeIdForRow,
+      // A PPBF identity for this view, minted here. Never a browser device
+      // id or hardware fingerprint: those follow a person's phone across
+      // sessions, which this has no need to know. It only has to tell this
+      // camera apart from the others in the same take.
+      captureTakeIdForRow ? randomUUID() : null,
+      cameraView,
+      recordedAt,
+      captureSource,
+    ];
+    const insertRow = (withFacts: boolean) =>
+      withFacts
+        ? query(
+            `insert into pilot.video_sessions
+               (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title, notes, blob_path, file_name, file_size_bytes, mime_type, status,
+                recording_session_id, capture_take_id, camera_view_id, camera_view, recorded_at, capture_source, created_at, updated_at,
+                camera_angle, camera_height, frame_width_px, frame_height_px)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'quarantined',
+                     $11, $12, $13, $14, $15, $16, now(), now(),
+                     $17, $18, $19, $20)`,
+            [...rowValues, facts.values.cameraAngle, facts.values.cameraHeight, facts.values.frameWidthPx, facts.values.frameHeightPx],
+          )
+        : query(
+            `insert into pilot.video_sessions
+               (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title, notes, blob_path, file_name, file_size_bytes, mime_type, status,
+                recording_session_id, capture_take_id, camera_view_id, camera_view, recorded_at, capture_source, created_at, updated_at)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'quarantined',
+                     $11, $12, $13, $14, $15, $16, now(), now())`,
+            rowValues,
+          );
     try {
-      await query(
-        `insert into pilot.video_sessions
-           (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title, notes, blob_path, file_name, file_size_bytes, mime_type, status,
-            recording_session_id, capture_take_id, camera_view_id, camera_view, recorded_at, capture_source, created_at, updated_at)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'quarantined',
-                 $11, $12, $13, $14, $15, $16, now(), now())`,
-        [
-          videoSessionId,
-          principal.organizationId,
-          principal.accountId,
-          // NULL for teaching media, by the rule above -- and nowhere else
-          // either. Teaching footage names nobody at all.
-          captureTakeIdForRow ? null : athleteId,
-          title,
-          notes,
-          blobPath,
-          uploadDescriptor.safeOriginalName,
-          file.size,
-          uploadDescriptor.contentType,
-          recordingSessionId,
-          captureTakeIdForRow,
-          // A PPBF identity for this view, minted here. Never a browser device
-          // id or hardware fingerprint: those follow a person's phone across
-          // sessions, which this has no need to know. It only has to tell this
-          // camera apart from the others in the same take.
-          captureTakeIdForRow ? randomUUID() : null,
-          cameraView,
-          recordedAt,
-          captureSource,
-        ],
-      );
+      const toSave = factsToSave(facts);
+      let factsStored = false;
+      if (toSave.length > 0) {
+        try {
+          await insertRow(true);
+          factsStored = true;
+        } catch (factsError) {
+          const reason = whyFactsFailed(factsError);
+          if (reason === null) throw factsError;
+          for (const key of toSave) {
+            facts.status[key] = 'not_saved';
+            facts.reasons[key] = reason;
+          }
+        }
+      }
+      if (!factsStored) await insertRow(false);
+      else for (const key of toSave) facts.status[key] = 'saved';
     } catch (insertError) {
       let recorded: boolean | null;
       try {
@@ -368,6 +494,7 @@ export async function POST(request: NextRequest) {
         status: 'quarantined',
         accepted_for_security_review: true,
         scan_pending: scanConfigured,
+        file_marks: { ...facts.status, ...(Object.keys(facts.reasons).length > 0 ? { not_saved_reasons: facts.reasons } : {}) },
         message: scanConfigured
           ? 'Uploaded. The video stays quarantined until an automated scan clears it.'
           : 'Uploaded. No video scanner is configured in this environment, so this video will stay quarantined until an administrator enables one.',

@@ -11,7 +11,9 @@ import {
   getSessionById,
   listTakeFiles,
 } from '@/src/server/pilot/captureSessions';
+import { NotFoundError, ValidationError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { readFileFacts, readTakeMarks, setFileMarks, setTakeMarks } from '@/src/server/pilot/teachShadow/takeMarks';
 
 jest.mock('@/src/server/pilot/captureSessions', () => {
   const actual = jest.requireActual('@/src/server/pilot/captureSessions');
@@ -26,6 +28,14 @@ jest.mock('@/src/server/pilot/captureSessions', () => {
     closeRecordingSession: jest.fn(),
     listTakeFiles: jest.fn(),
   };
+});
+
+// The take marks (PUNCH-1 1c). Their SQL runs against a real database in
+// teachShadowTakeMarks.pg.test.ts; here only what the route does with them.
+// By default the migration is not applied, which is today's payload.
+jest.mock('@/src/server/pilot/teachShadow/takeMarks', () => {
+  const actual = jest.requireActual('@/src/server/pilot/teachShadow/takeMarks');
+  return { ...actual, readTakeMarks: jest.fn(), readFileFacts: jest.fn(), setTakeMarks: jest.fn(), setFileMarks: jest.fn() };
 });
 
 /*
@@ -51,6 +61,10 @@ const mockGetOpenTake = jest.mocked(getOpenTake);
 const mockAdvance = jest.mocked(advanceTake);
 const mockClose = jest.mocked(closeRecordingSession);
 const mockListFiles = jest.mocked(listTakeFiles);
+const mockReadMarks = jest.mocked(readTakeMarks);
+const mockReadFacts = jest.mocked(readFileFacts);
+const mockSetMarks = jest.mocked(setTakeMarks);
+const mockSetFileMarks = jest.mocked(setFileMarks);
 
 const SESSION = {
   recordingSessionId: 'rs-1',
@@ -95,6 +109,8 @@ beforeEach(() => {
   mockAdvance.mockResolvedValue({ ...TAKE, captureTakeId: 'take-2', takeNumber: 2 });
   mockClose.mockResolvedValue(undefined);
   mockListFiles.mockResolvedValue([]);
+  mockReadMarks.mockResolvedValue('not_applied');
+  mockReadFacts.mockResolvedValue('not_applied');
 });
 
 describe('who may reach the recording session', () => {
@@ -413,5 +429,183 @@ describe('which contexts capture accepts (OD-2026-11-21-004, TS-Q1 A: mitts and 
     // Refused for naming someone, not for the context.
     expect(await response.json()).toMatchObject({ error: expect.stringMatching(/names nobody/i) });
     expect(mockCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirmation, how each file was filmed', () => {
+  const FILE = {
+    videoSessionId: 'vid-1',
+    cameraViewId: 'view-1',
+    cameraView: 'by the ropes',
+    uploadedByAccountId: 'acct-coach',
+    status: 'quarantined',
+    recordedAt: null,
+    createdAt: '2026-09-23T10:01:00Z',
+  };
+  const BOXER_A = { boxerGroupId: 'g-a', label: 'Boxer A' };
+  const MARKS = { captureTakeId: 'take-1', fighter1: BOXER_A, fighter2: null, adultsOnlyConfirmedAt: '2026-09-23T10:02:00.000Z' };
+  const FACTS = {
+    videoSessionId: 'vid-1',
+    cameraAngle: 'front_45' as const,
+    cameraHeight: 'chest' as const,
+    frameWidthPx: 1080,
+    frameHeightPx: 1920,
+    syncCueMs: null,
+  };
+
+  test('before the migration is applied the payload is today\'s, with marks_available false', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    mockListFiles.mockResolvedValueOnce([FILE]);
+    const response = await GET(getRequest('?recording_session_id=rs-1'));
+    expect(response.status).toBe(200);
+    const { session } = (await response.json()) as { session: Record<string, unknown> & { current_take: Record<string, unknown> } };
+    expect(session.marks_available).toBe(false);
+    expect(session.current_take).not.toHaveProperty('marks');
+    expect(session.current_take.files).toEqual([FILE]);
+  });
+
+  test('after it is applied the payload carries the take\'s marks and each file\'s facts, read for this gym only', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    mockListFiles.mockResolvedValueOnce([FILE]);
+    mockReadMarks.mockResolvedValueOnce(new Map([['take-1', MARKS]]));
+    mockReadFacts.mockResolvedValueOnce(new Map([['vid-1', FACTS]]));
+    const response = await GET(getRequest('?recording_session_id=rs-1'));
+    const { session } = (await response.json()) as { session: Record<string, unknown> & { current_take: Record<string, unknown> } };
+    expect(mockReadMarks).toHaveBeenCalledWith('org-a', ['take-1']);
+    expect(mockReadFacts).toHaveBeenCalledWith('org-a', ['vid-1']);
+    expect(session.marks_available).toBe(true);
+    expect(session.current_take.marks).toEqual({ fighter1: BOXER_A, fighter2: null, adultsOnlyConfirmedAt: '2026-09-23T10:02:00.000Z' });
+    expect(session.current_take.files).toEqual([
+      { ...FILE, cameraAngle: 'front_45', cameraHeight: 'chest', frameWidthPx: 1080, frameHeightPx: 1920, syncCueMs: null },
+    ]);
+  });
+
+  test('an unmarked take reads as not marked: no boxer, not confirmed, every file fact null', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    mockListFiles.mockResolvedValueOnce([FILE]);
+    mockReadMarks.mockResolvedValueOnce(new Map());
+    mockReadFacts.mockResolvedValueOnce(new Map());
+    const { session } = (await (await GET(getRequest('?recording_session_id=rs-1'))).json()) as {
+      session: { marks_available: boolean; current_take: { marks: unknown; files: unknown[] } };
+    };
+    expect(session.marks_available).toBe(true);
+    expect(session.current_take.marks).toEqual({ fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null });
+    expect(session.current_take.files).toEqual([
+      { ...FILE, cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null },
+    ]);
+  });
+
+  test('the next take copies nothing from the one before (Q2 A): advancing writes no marks', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    mockReadMarks.mockResolvedValueOnce(new Map());
+    mockReadFacts.mockResolvedValueOnce(new Map());
+    const response = await POST(jsonRequest({ action: 'advance_take', recording_session_id: 'rs-1' }));
+    expect(response.status).toBe(200);
+    expect(mockSetMarks).not.toHaveBeenCalled();
+    expect(mockSetFileMarks).not.toHaveBeenCalled();
+    expect(mockReadMarks).toHaveBeenCalledWith('org-a', ['take-2']);
+  });
+
+  test('set_take_marks writes all three for the caller\'s gym and answers the marks', async () => {
+    const coach = principal('coach');
+    mockRequirePrincipal.mockResolvedValueOnce(coach);
+    mockSetMarks.mockResolvedValueOnce(MARKS);
+    const response = await POST(
+      jsonRequest({ action: 'set_take_marks', capture_take_id: 'take-1', fighter_1_boxer_group_id: 'g-a', fighter_2_boxer_group_id: null, adults_only: true }),
+    );
+    expect(response.status).toBe(200);
+    expect(mockSetMarks).toHaveBeenCalledWith({
+      principal: coach,
+      captureTakeId: 'take-1',
+      fighter1BoxerGroupId: 'g-a',
+      fighter2BoxerGroupId: null,
+      adultsOnly: true,
+    });
+    expect(await response.json()).toEqual({
+      ok: true,
+      capture_take_id: 'take-1',
+      marks: { fighter1: BOXER_A, fighter2: null, adultsOnlyConfirmedAt: '2026-09-23T10:02:00.000Z' },
+    });
+    // A take is marked by its own id, in a closed session as well: no session lookup gates it.
+    expect(mockGetSession).not.toHaveBeenCalled();
+  });
+
+  test('set_file_marks changes only the fields sent; null clears one', async () => {
+    const coach = principal('organization_admin');
+    mockRequirePrincipal.mockResolvedValueOnce(coach);
+    mockSetFileMarks.mockResolvedValueOnce({ ...FACTS, cameraAngle: null, syncCueMs: 1500 });
+    const response = await POST(jsonRequest({ action: 'set_file_marks', video_session_id: 'vid-1', camera_angle: null, sync_cue_ms: 1500 }));
+    expect(response.status).toBe(200);
+    expect(mockSetFileMarks).toHaveBeenCalledWith({ principal: coach, videoSessionId: 'vid-1', changes: { cameraAngle: null, syncCueMs: 1500 } });
+    expect(await response.json()).toEqual({ ok: true, file: { ...FACTS, cameraAngle: null, syncCueMs: 1500 } });
+  });
+
+  test.each([
+    ['set_take_marks', { capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false }],
+    ['set_file_marks', { video_session_id: 'vid-1', camera_angle: 'side' }],
+  ])('%s before the migration is applied is a 409 that says why, never a 500', async (action, fields) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    // Only the write this action makes is queued: a queued answer left unused would leak into the next test.
+    if (action === 'set_take_marks') mockSetMarks.mockResolvedValueOnce('not_applied');
+    else mockSetFileMarks.mockResolvedValueOnce('not_applied');
+    const response = await POST(jsonRequest({ action, ...fields }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'Take marks are not available until the database is updated' });
+  });
+
+  test.each([
+    ['set_take_marks', { capture_take_id: 'take-other-gym', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false }],
+    ['set_file_marks', { video_session_id: 'vid-other-gym', camera_angle: 'side' }],
+  ])("%s on another gym's take or file is the same 404 as one that does not exist", async (action, fields) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    if (action === 'set_take_marks') mockSetMarks.mockRejectedValueOnce(new NotFoundError('Not found'));
+    else mockSetFileMarks.mockRejectedValueOnce(new NotFoundError('Not found'));
+    const response = await POST(jsonRequest({ action, ...fields }));
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: 'Not found' });
+  });
+
+  test('a rule the module refuses (Fighter 2 without Fighter 1, a sync cue at 0) is a 400 with its sentence', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    mockSetFileMarks.mockRejectedValueOnce(new ValidationError('The sync cue is a time after the start of the file'));
+    const response = await POST(jsonRequest({ action: 'set_file_marks', video_session_id: 'vid-1', sync_cue_ms: 0 }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'The sync cue is a time after the start of the file' });
+  });
+
+  test.each([
+    ['set_take_marks', { capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false, fighter_1_name: 'someone' }, 'fighter_1_name'],
+    ['set_take_marks', { capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false, athlete_id: 'a-1' }, 'athlete_id'],
+    ['set_file_marks', { video_session_id: 'vid-1', frame_width_px: 1920 }, 'frame_width_px'],
+    ['set_file_marks', { video_session_id: 'vid-1', camera_view: 'by the ropes' }, 'camera_view'],
+  ])('%s refuses a field it does not take (%#), and writes nothing', async (action, fields, field) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    const response = await POST(jsonRequest({ action, ...fields }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: `Unsupported field: ${field}` });
+    expect(mockSetMarks).not.toHaveBeenCalled();
+    expect(mockSetFileMarks).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['set_take_marks', 'Missing capture_take_id'],
+    ['set_file_marks', 'Missing video_session_id'],
+  ])('%s without its id is a 400', async (action, message) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    const response = await POST(jsonRequest({ action }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: message });
+  });
+
+  test.each(['athlete', 'parent', 'board', 'platform_owner'])('a %s cannot write marks: the route\'s gate, unchanged', async (role) => {
+    for (const body of [
+      { action: 'set_take_marks', capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false },
+      { action: 'set_file_marks', video_session_id: 'vid-1', camera_angle: 'side' },
+    ]) {
+      mockRequirePrincipal.mockResolvedValueOnce(principal(role));
+      expect((await POST(jsonRequest(body))).status).toBe(403);
+    }
+    expect(mockSetMarks).not.toHaveBeenCalled();
+    expect(mockSetFileMarks).not.toHaveBeenCalled();
   });
 });

@@ -437,3 +437,163 @@ describe('a capture recording carries its take and its subject', () => {
     expect(response.status).toBe(400);
   });
 });
+
+/*
+ * HOW A TAKE-BACKED FILE WAS FILMED (lane PUNCH-1, PR 1c; R1, comments
+ * 7398079840 and 7398294454). The angle and height picked on the phone and the
+ * frame size the browser read ride on the upload's own insert. An upload is
+ * never refused over them: an invalid value, or one the database cannot take
+ * yet, is stored without, and the response says which and why.
+ */
+describe('the angle, height and frame size of a take-backed file', () => {
+  const OPEN_TAKE = [{ recording_session_id: 'rs-1', state: 'open' }];
+  const FACTS = { camera_angle: 'front_45', camera_height: 'chest', frame_width_px: '1920', frame_height_px: '1080' };
+  const FACT_COLUMNS = 'camera_angle, camera_height, frame_width_px, frame_height_px';
+
+  // Queued one-shot answers outlive clearAllMocks, so each case here starts
+  // from empty queues and queues only what it uses.
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockQueryOne.mockReset();
+  });
+
+  const inserts = () => mockQuery.mock.calls.filter(([sql]) => String(sql).includes('insert into pilot.video_sessions'));
+
+  function takeUpload(fields: Record<string, string>) {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce(OPEN_TAKE);
+    return POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', capture_source: 'in_app_recording', ...fields }));
+  }
+
+  test('all four are stored on the same insert as the file, and the response says each was saved', async () => {
+    const response = await takeUpload(FACTS);
+    expect(response.status).toBe(202);
+    expect(inserts()).toHaveLength(1);
+    const [sql, params] = inserts()[0];
+    expect(String(sql)).toContain(FACT_COLUMNS);
+    expect((params as unknown[]).slice(16)).toEqual(['front_45', 'chest', 1920, 1080]);
+    expect((await response.json()).file_marks).toEqual({ camera_angle: 'saved', camera_height: 'saved', frame_size: 'saved' });
+  });
+
+  test('a file sent with none of them is stored exactly as before', async () => {
+    const response = await takeUpload({});
+    expect(response.status).toBe(202);
+    expect(inserts()).toHaveLength(1);
+    expect(String(inserts()[0][0])).not.toContain('camera_angle');
+    expect(inserts()[0][1]).toHaveLength(16);
+    expect((await response.json()).file_marks).toEqual({ camera_angle: 'not_sent', camera_height: 'not_sent', frame_size: 'not_sent' });
+  });
+
+  test('before the migration the file is stored without them, once, and the response says they were not saved yet', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce(OPEN_TAKE);
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('column "camera_angle" does not exist'), { code: '42703' }));
+    const response = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', ...FACTS }));
+    expect(response.status).toBe(202);
+    expect(inserts()).toHaveLength(2);
+    expect(String(inserts()[0][0])).toContain(FACT_COLUMNS);
+    expect(String(inserts()[1][0])).not.toContain('camera_angle');
+    // The same row both times: the second insert is not a different file.
+    expect(inserts()[1][1]).toEqual((inserts()[0][1] as unknown[]).slice(0, 16));
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
+    expect(mockQueryOne).not.toHaveBeenCalled();
+    expect((await response.json()).file_marks).toEqual({
+      camera_angle: 'not_saved',
+      camera_height: 'not_saved',
+      frame_size: 'not_saved',
+      not_saved_reasons: { camera_angle: 'not_available_yet', camera_height: 'not_available_yet', frame_size: 'not_available_yet' },
+    });
+  });
+
+  test('a value the database refuses is dropped, the file is stored, and the response says so', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce(OPEN_TAKE);
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('violates check constraint'), { code: '23514' }));
+    const response = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', camera_angle: 'side' }));
+    expect(response.status).toBe(202);
+    expect(inserts()).toHaveLength(2);
+    expect((await response.json()).file_marks).toEqual({
+      camera_angle: 'not_saved',
+      camera_height: 'not_sent',
+      frame_size: 'not_sent',
+      not_saved_reasons: { camera_angle: 'not_accepted' },
+    });
+  });
+
+  test('any other failure is the insert\'s own: no second insert, and the stored bytes are cleaned up as before', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce(OPEN_TAKE);
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('deadlock'), { code: '40P01' }));
+    mockQueryOne.mockResolvedValueOnce(null);
+    const response = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', ...FACTS }));
+    expect(response.status).toBe(500);
+    expect(inserts()).toHaveLength(1);
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+  });
+
+  test('if the insert without them fails too, that failure is handled as before', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce(OPEN_TAKE);
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('no column'), { code: '42703' }));
+    mockQuery.mockRejectedValueOnce(new ConflictError('insert conflict'));
+    mockQueryOne.mockResolvedValueOnce(null);
+    const response = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', ...FACTS }));
+    expect(response.status).toBe(409);
+    expect(inserts()).toHaveLength(2);
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['an angle off the list', { camera_angle: 'drone' }, 'camera_angle', 'not_on_the_list'],
+    ['an angle in capitals', { camera_angle: 'FRONT' }, 'camera_angle', 'not_on_the_list'],
+    ['a height off the list', { camera_height: 'knee' }, 'camera_height', 'not_on_the_list'],
+    ['a width of 0', { frame_width_px: '0', frame_height_px: '1080' }, 'frame_size', 'not_a_frame_size'],
+    ['a width with no height', { frame_width_px: '1920' }, 'frame_size', 'not_a_frame_size'],
+    ['a height with no width', { frame_height_px: '1080' }, 'frame_size', 'not_a_frame_size'],
+    ['a side over 16384', { frame_width_px: '16385', frame_height_px: '1080' }, 'frame_size', 'not_a_frame_size'],
+    ['a fraction', { frame_width_px: '1920.5', frame_height_px: '1080' }, 'frame_size', 'not_a_frame_size'],
+    ['a negative side', { frame_width_px: '-1920', frame_height_px: '1080' }, 'frame_size', 'not_a_frame_size'],
+    ['an exponent', { frame_width_px: '2e3', frame_height_px: '1080' }, 'frame_size', 'not_a_frame_size'],
+  ])('%s is not saved, says why, and the file is still stored without it', async (_label, fields, key, reason) => {
+    const response = await takeUpload(fields as Record<string, string>);
+    expect(response.status).toBe(202);
+    expect(inserts()).toHaveLength(1);
+    expect(String(inserts()[0][0])).not.toContain('camera_angle');
+    const marks = (await response.json()).file_marks;
+    expect(marks[key]).toBe('not_saved');
+    expect(marks.not_saved_reasons).toEqual({ [key]: reason });
+  });
+
+  test('a bad value does not cost the good ones: they are still stored', async () => {
+    const response = await takeUpload({ camera_angle: 'drone', camera_height: 'floor', frame_width_px: '720', frame_height_px: '1280' });
+    expect(response.status).toBe(202);
+    expect((inserts()[0][1] as unknown[]).slice(16)).toEqual([null, 'floor', 720, 1280]);
+    expect((await response.json()).file_marks).toEqual({
+      camera_angle: 'not_saved',
+      camera_height: 'saved',
+      frame_size: 'saved',
+      not_saved_reasons: { camera_angle: 'not_on_the_list' },
+    });
+  });
+
+  test('the largest side, 16384 px, is stored', async () => {
+    const response = await takeUpload({ frame_width_px: '16384', frame_height_px: '1' });
+    expect((inserts()[0][1] as unknown[]).slice(16)).toEqual([null, null, 16384, 1]);
+    expect((await response.json()).file_marks.frame_size).toBe('saved');
+  });
+
+  test('a Film Study upload never carries them, and the response says why', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    const response = await POST(uploadRequest({ file: videoFile(), athlete_id: 'ath-1', capture_source: 'in_app_recording', ...FACTS }));
+    expect(response.status).toBe(202);
+    expect(inserts()).toHaveLength(1);
+    expect(String(inserts()[0][0])).not.toContain('camera_angle');
+    expect((await response.json()).file_marks).toEqual({
+      camera_angle: 'not_saved',
+      camera_height: 'not_saved',
+      frame_size: 'not_saved',
+      not_saved_reasons: { camera_angle: 'not_teaching_footage', camera_height: 'not_teaching_footage', frame_size: 'not_teaching_footage' },
+    });
+  });
+});
