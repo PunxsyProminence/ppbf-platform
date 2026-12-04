@@ -258,6 +258,10 @@ describe('SHADOW memory corrections are applied, against real Postgres', () => {
                          where account_id = $1 and organization_id = $2`;
       await client.query(setFacts, [OTHER_ACCOUNT, ORG, JSON.stringify([fact('other_person_fact', 'x')])]);
       await client.query(setFacts, [ACCOUNT, OTHER_ORG, JSON.stringify([fact('other_gym_fact', 'y')])]);
+      // Rewrite the requester's row last, so the other two come before it in
+      // table order: the reader takes the first row, so a dropped account or
+      // organization condition would read someone else's facts below.
+      await client.query(setFacts, [ACCOUNT, ORG, JSON.stringify([fact('stance', 'orthodox'), fact('prefers_concise_answers', 'true')])]);
 
       const own = { support: 'single observation', firstObservedAt: null, updatedAt: '2026-10-01T00:00:00.000Z' };
       expect(await listOwnRememberedFacts(actor)).toEqual([

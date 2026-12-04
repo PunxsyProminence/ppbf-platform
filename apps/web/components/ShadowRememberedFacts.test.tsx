@@ -41,12 +41,11 @@ const mockFetch = fetchOwnRememberedFacts as jest.MockedFunction<typeof fetchOwn
 const mockCorrect = correctRememberedFact as jest.MockedFunction<typeof correctRememberedFact>;
 
 const HEADING = 'SHADOW\'s remembered facts about you';
-const EMPTY = 'SHADOW has no remembered facts about you.';
+const EMPTY = 'This list is empty.';
 const UNREADABLE = 'SHADOW\'s remembered facts could not be read.';
 const REPLACE_LABEL = 'What is right instead?';
 const REPLACE_HINT = 'Saved with your request. SHADOW does not use it in answers.';
-const GONE = 'Checked again: it is no longer in the list.';
-const STILL_THERE = 'Checked again: it is still in the list.';
+const CHECKING = 'Checking SHADOW\'s remembered facts…';
 const TOPIC_WORDS = 'Your feedback on answers filed under “recovery” was positive.';
 const FOLLOW_UP_WORDS = 'You asked follow-up questions.';
 
@@ -99,7 +98,7 @@ test('lists each fact in words, with how many times it was counted', async () =>
   expect(screen.queryByText(/engaged_topic_recovery/)).not.toBeInTheDocument();
 });
 
-test('an empty list says there are no remembered facts', async () => {
+test('an empty list says the list is empty, not that SHADOW keeps nothing', async () => {
   mockFetch.mockResolvedValueOnce([]);
   await renderSection();
 
@@ -113,14 +112,21 @@ test('a failed read never says the list is empty, and can be tried again', async
   expect(screen.getByText(UNREADABLE)).toBeInTheDocument();
   expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
 
-  mockFetch.mockRejectedValueOnce(new ShadowMemoryRequestError(500, 'SHADOW could not read what it remembers.'));
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  });
-  // The button it pressed is gone or held; focus waits on the heading, and the
-  // result is said in a live region.
+  // A second failure must be a change in the live region, or a screen reader
+  // hears nothing: Checking replaces the failed read's words while it runs.
+  let failAgain: (error: Error) => void = () => {};
+  mockFetch.mockReturnValueOnce(new Promise((_, reject) => { failAgain = reject; }));
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  const region = screen.getByText(CHECKING).closest('[aria-live="polite"]');
+  expect(region).not.toBeNull();
+  expect(region).not.toHaveTextContent(UNREADABLE);
   expect(screen.getByRole('heading', { name: HEADING })).toHaveFocus();
-  expect(screen.getByText(UNREADABLE).closest('[aria-live="polite"]')).not.toBeNull();
+
+  await act(async () => {
+    failAgain(new ShadowMemoryRequestError(500, 'SHADOW could not read what it remembers.'));
+  });
+  expect(region).toHaveTextContent(UNREADABLE);
+  expect(region).not.toHaveTextContent(CHECKING);
 
   mockFetch.mockResolvedValueOnce([]);
   await act(async () => {
@@ -245,7 +251,7 @@ test('a Forget whose answer never came reads the list again and says what it fou
   });
 
   expect(mockFetch).toHaveBeenCalledTimes(2);
-  expect(notice().textContent).toBe(GONE);
+  expect(notice().textContent).toBe(`Checked again. No longer in the list: ${TOPIC_WORDS}`);
   expect(screen.queryByText(TOPIC_WORDS)).not.toBeInTheDocument();
   expect(screen.getByText(FOLLOW_UP_WORDS)).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: HEADING })).toHaveFocus();
@@ -301,7 +307,7 @@ test('a server failure on Forget reads the list again too, and never says "refus
   });
 
   expect(mockFetch).toHaveBeenCalledTimes(2);
-  expect(notice().textContent).toBe(STILL_THERE);
+  expect(notice().textContent).toBe(`Checked again. Still in the list: ${TOPIC_WORDS}`);
   expect(screen.getByText(TOPIC_WORDS)).toBeInTheDocument();
   expect(screen.queryByText('That did not go through. Nothing was changed. Try again.')).not.toBeInTheDocument();
 });

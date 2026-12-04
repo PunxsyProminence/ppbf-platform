@@ -24,8 +24,8 @@ import { NOT_SURE, refusalWords } from '@/src/lib/serverRefusalWords';
  * the last ten chat topics, the athletes a person discussed, and an answer
  * style taken from thumbs-ups (shadowUserProfile.ts; shadowLearningLoop.ts
  * maybeUpdateCommunicationStyle). None of those is in this list and Forget
- * cannot reach them, so the heading and the empty state name the list and
- * never claim to be everything SHADOW keeps.
+ * cannot reach them, so the heading and the empty state speak of the list and
+ * never claim to be everything SHADOW keeps about the person.
  *
  * Three read states, not two. A list that could not be read must never say it
  * is empty; a person told that has no reason to look again.
@@ -138,13 +138,14 @@ export default function ShadowRememberedFacts() {
       pendingFocus.current = { to: 'heading' };
       const after = await load();
       if (after === null) setNotice(NOT_SURE);
-      else if (after.some((item) => item.key === fact.key)) setNotice('Checked again: it is still in the list.');
-      else {
+      else if (after.some((item) => item.key === fact.key)) {
+        setNotice(`Checked again. Still in the list: ${rememberedFactWords(fact)}`);
+      } else {
         if (replacingKey === fact.key) {
           setReplacingKey(null);
           setReplaceDraft('');
         }
-        setNotice('Checked again: it is no longer in the list.');
+        setNotice(`Checked again. No longer in the list: ${rememberedFactWords(fact)}`);
       }
     } finally {
       setBusyKey(null);
@@ -165,8 +166,10 @@ export default function ShadowRememberedFacts() {
         {notice ? <p className="t-body mt-[var(--s3)]">{notice}</p> : null}
       </div>
 
+      {/* Checking replaces a failed read's words while Try again runs, so a
+          second failure is a change a screen reader announces. */}
       <div aria-live="polite">
-        {readState === 'unread' ? (
+        {readState === 'unread' || (readState === 'unavailable' && reading) ? (
           <p className="t-muted mt-[var(--s3)]">Checking SHADOW&apos;s remembered facts…</p>
         ) : readState === 'unavailable' ? (
           <div className="mt-[var(--s3)] grid gap-[var(--s2)]">
@@ -174,7 +177,7 @@ export default function ShadowRememberedFacts() {
             {readError ? <p className="t-body">{readError}</p> : null}
           </div>
         ) : facts.length === 0 ? (
-          <p className="t-muted mt-[var(--s3)]">SHADOW has no remembered facts about you.</p>
+          <p className="t-muted mt-[var(--s3)]">This list is empty.</p>
         ) : null}
       </div>
 
