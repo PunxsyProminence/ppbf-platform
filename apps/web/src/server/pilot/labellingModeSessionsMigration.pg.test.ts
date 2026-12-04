@@ -46,7 +46,11 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
+import { NextRequest } from 'next/server';
 import { Client } from 'pg';
+
+import { PILOT_SESSION_COOKIE } from './env';
+import { hashToken } from './security';
 
 /* ts-jest compiles a plain `await import()` down to require(), which cannot
    load an ES module here. Building it through Function keeps a real dynamic
@@ -96,6 +100,8 @@ const CHECKS = {
     "CHECK (((labelling_mode_id IS NOT NULL) = ((sign_in_method IS NOT NULL) AND (sign_in_method = 'labelling_pin'::text))))",
   pilot_session_tokens_labelling_hour_check:
     "CHECK (((labelling_mode_id IS NULL) OR ((created_at <= now()) AND (expires_at <= (created_at + '01:00:00'::interval)))))",
+  pilot_session_tokens_labelling_token_key_check:
+    "CHECK (((labelling_mode_id IS NULL) OR (token_hash ~~ 'labelling:%'::text)))",
 } as const;
 const INDEX_DEF =
   'CREATE UNIQUE INDEX idx_pilot_session_tokens_labelling_mode_live ON pilot.session_tokens USING btree (labelling_mode_id) WHERE ((labelling_mode_id IS NOT NULL) AND (revoked_at IS NULL))';
@@ -384,7 +390,7 @@ describe('where the migration sits', () => {
     // Comments and string literals (error messages, column comments) are prose, not statements.
     const sql = migrationSql.toLowerCase().replace(/--.*$/gm, '').replace(/'(?:[^']|'')*'/g, "''");
     expect(sql.match(/alter table\s+([a-z_.]+)/g)?.map((m) => m.replace(/\s+/g, ' '))).toEqual(
-      Array(5).fill('alter table pilot.session_tokens'),
+      Array(6).fill('alter table pilot.session_tokens'),
     );
     expect(sql.match(/drop\s+\w+(?:\s+if\s+exists)?\s+[a-z_.]+/g)).toEqual([
       'drop constraint if exists pilot_session_tokens_sign_in_method_check',
@@ -459,7 +465,7 @@ describe('the sign-in method', () => {
       for (const method of ['magic_link', 'password', 'pin', 'microsoft', null]) {
         expect(await errorOf(insertSession(client, { token: `tok-m-${method}`, method, expiresAt: new Date(Date.now() + 86_400_000).toISOString() }))).toBeNull();
       }
-      expect(await errorOf(insertSession(client, { token: 'tok-m-lab', method: 'labelling_pin', modeId: randomUUID() }))).toBeNull();
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-m-lab', method: 'labelling_pin', modeId: randomUUID() }))).toBeNull();
       for (const method of ['labelling', 'LABELLING_PIN', 'labelling-pin', 'emailed', '']) {
         expect(await errorOf(insertSession(client, { token: `tok-m-bad-${method}`, method, expiresAt: new Date(Date.now() + 86_400_000).toISOString() })))
           .toMatchObject({ code: '23514', constraint: 'pilot_session_tokens_sign_in_method_check' });
@@ -476,16 +482,16 @@ describe('the mode id', () => {
     try {
       const pair = { code: '23514', constraint: 'pilot_session_tokens_labelling_mode_pair_check' };
       expect(await errorOf(insertSession(client, { token: 'tok-p-1', method: 'labelling_pin', modeId: null }))).toMatchObject(pair);
-      expect(await errorOf(insertSession(client, { token: 'tok-p-2', method: 'pin', modeId: randomUUID() }))).toMatchObject(pair);
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-p-2', method: 'pin', modeId: randomUUID() }))).toMatchObject(pair);
       // A null method is "not recorded", never a labelling session.
-      expect(await errorOf(insertSession(client, { token: 'tok-p-3', method: null, modeId: randomUUID() }))).toMatchObject(pair);
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-p-3', method: null, modeId: randomUUID() }))).toMatchObject(pair);
       // An ordinary session of an hour or less, so only the pairing check can refuse the mode id.
       await insertSession(client, { token: 'tok-p-short', method: 'pin' });
       expect(await errorOf(client.query(`update pilot.session_tokens set labelling_mode_id = $1 where token_hash = 'tok-p-short'`, [randomUUID()])))
         .toMatchObject(pair);
-      expect(await errorOf(insertSession(client, { token: 'tok-p-4', method: 'labelling_pin', modeId: randomUUID() }))).toBeNull();
-      expect(await errorOf(client.query(`update pilot.session_tokens set labelling_mode_id = null where token_hash = 'tok-p-4'`))).toMatchObject(pair);
-      expect(await errorOf(client.query(`update pilot.session_tokens set sign_in_method = 'pin' where token_hash = 'tok-p-4'`))).toMatchObject(pair);
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-p-4', method: 'labelling_pin', modeId: randomUUID() }))).toBeNull();
+      expect(await errorOf(client.query(`update pilot.session_tokens set labelling_mode_id = null where token_hash = 'labelling:tok-p-4'`))).toMatchObject(pair);
+      expect(await errorOf(client.query(`update pilot.session_tokens set sign_in_method = 'pin' where token_hash = 'labelling:tok-p-4'`))).toMatchObject(pair);
     } finally {
       await client.end();
     }
@@ -501,15 +507,15 @@ describe('the hour', () => {
   test('a labelling row ends at most 60 minutes after it was made', async () => {
     const client = await cloneOf(AFTER);
     try {
-      expect(await errorOf(insertSession(client, { token: 'tok-h-60', method: 'labelling_pin', modeId: randomUUID(), createdAt: START, expiresAt: at(60) }))).toBeNull();
-      expect(await errorOf(insertSession(client, { token: 'tok-h-61', method: 'labelling_pin', modeId: randomUUID(), createdAt: START, expiresAt: at(60, 1) })))
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-h-60', method: 'labelling_pin', modeId: randomUUID(), createdAt: START, expiresAt: at(60) }))).toBeNull();
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-h-61', method: 'labelling_pin', modeId: randomUUID(), createdAt: START, expiresAt: at(60, 1) })))
         .toMatchObject(hour);
-      expect(await errorOf(insertSession(client, { token: 'tok-h-day', method: 'labelling_pin', modeId: randomUUID(), createdAt: START, expiresAt: at(1440) })))
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-h-day', method: 'labelling_pin', modeId: randomUUID(), createdAt: START, expiresAt: at(1440) })))
         .toMatchObject(hour);
       // The column default (24 hours) is refused on a labelling row: a mint must name its end.
       expect(await errorOf(client.query(
         `insert into pilot.session_tokens (token_hash, account_id, organization_id, sign_in_method, labelling_mode_id)
-         values ('tok-h-default', $1, $2, 'labelling_pin', $3)`,
+         values ('labelling:tok-h-default', $1, $2, 'labelling_pin', $3)`,
         [COACH, ORG, randomUUID()],
       ))).toMatchObject(hour);
       // An ordinary session is untouched by the rule.
@@ -524,10 +530,10 @@ describe('the hour', () => {
     try {
       const soon = new Date(Date.now() + 5 * 60_000).toISOString();
       const soonEnd = new Date(Date.now() + 65 * 60_000).toISOString();
-      expect(await errorOf(insertSession(client, { token: 'tok-h-future', method: 'labelling_pin', modeId: randomUUID(), createdAt: soon, expiresAt: soonEnd })))
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-h-future', method: 'labelling_pin', modeId: randomUUID(), createdAt: soon, expiresAt: soonEnd })))
         .toMatchObject(hour);
-      await insertSession(client, { token: 'tok-h-now', method: 'labelling_pin', modeId: randomUUID() });
-      expect(await errorOf(client.query(`update pilot.session_tokens set created_at = now() + interval '1 minute' where token_hash = 'tok-h-now'`)))
+      await insertSession(client, { token: 'labelling:tok-h-now', method: 'labelling_pin', modeId: randomUUID() });
+      expect(await errorOf(client.query(`update pilot.session_tokens set created_at = now() + interval '1 minute' where token_hash = 'labelling:tok-h-now'`)))
         .toMatchObject(hour);
       // An ordinary session is untouched by the rule.
       expect(await errorOf(insertSession(client, { token: 'tok-h-pin-future', method: 'pin', createdAt: soon, expiresAt: soonEnd }))).toBeNull();
@@ -539,14 +545,14 @@ describe('the hour', () => {
   test('a row cannot be stretched past an hour from its own start, from either end', async () => {
     const client = await cloneOf(AFTER);
     try {
-      await insertSession(client, { token: 'tok-h-renew', method: 'labelling_pin', modeId: randomUUID(), createdAt: START, expiresAt: at(60) });
-      expect(await errorOf(client.query(`update pilot.session_tokens set expires_at = expires_at + interval '1 minute' where token_hash = 'tok-h-renew'`)))
+      await insertSession(client, { token: 'labelling:tok-h-renew', method: 'labelling_pin', modeId: randomUUID(), createdAt: START, expiresAt: at(60) });
+      expect(await errorOf(client.query(`update pilot.session_tokens set expires_at = expires_at + interval '1 minute' where token_hash = 'labelling:tok-h-renew'`)))
         .toMatchObject(hour);
       // Nor stretched from the other end.
-      expect(await errorOf(client.query(`update pilot.session_tokens set created_at = created_at - interval '1 minute' where token_hash = 'tok-h-renew'`)))
+      expect(await errorOf(client.query(`update pilot.session_tokens set created_at = created_at - interval '1 minute' where token_hash = 'labelling:tok-h-renew'`)))
         .toMatchObject(hour);
       // Ending it sooner is always admitted.
-      expect(await errorOf(client.query(`update pilot.session_tokens set expires_at = expires_at - interval '1 minute' where token_hash = 'tok-h-renew'`)))
+      expect(await errorOf(client.query(`update pilot.session_tokens set expires_at = expires_at - interval '1 minute' where token_hash = 'labelling:tok-h-renew'`)))
         .toBeNull();
     } finally {
       await client.end();
@@ -557,10 +563,10 @@ describe('the hour', () => {
     const client = await cloneOf(AFTER);
     try {
       const mode = randomUUID();
-      await insertSession(client, { token: 'tok-h-first', method: 'labelling_pin', modeId: mode, createdAt: START, expiresAt: at(60) });
+      await insertSession(client, { token: 'labelling:tok-h-first', method: 'labelling_pin', modeId: mode, createdAt: START, expiresAt: at(60) });
       await client.query('BEGIN');
-      await client.query(`update pilot.session_tokens set revoked_at = $1 where token_hash = 'tok-h-first'`, [at(45)]);
-      expect(await errorOf(insertSession(client, { token: 'tok-h-second', method: 'labelling_pin', modeId: mode, createdAt: at(45), expiresAt: at(60), account: ADMIN })))
+      await client.query(`update pilot.session_tokens set revoked_at = $1 where token_hash = 'labelling:tok-h-first'`, [at(45)]);
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-h-second', method: 'labelling_pin', modeId: mode, createdAt: at(45), expiresAt: at(60), account: ADMIN })))
         .toBeNull();
       await client.query('COMMIT');
       const { rows } = await client.query(
@@ -568,7 +574,7 @@ describe('the hour', () => {
         [mode],
       );
       expect(rows.map((row: { token_hash: string; lasts: { minutes?: number; hours?: number } }) => [row.token_hash, row.lasts.hours ?? 0, row.lasts.minutes ?? 0]))
-        .toEqual([['tok-h-first', 1, 0], ['tok-h-second', 0, 15]]);
+        .toEqual([['labelling:tok-h-first', 1, 0], ['labelling:tok-h-second', 0, 15]]);
     } finally {
       await client.end();
     }
@@ -580,10 +586,10 @@ describe('the hour', () => {
     const client = await cloneOf(AFTER);
     try {
       const mode = randomUUID();
-      await insertSession(client, { token: 'tok-h-mode-1', method: 'labelling_pin', modeId: mode, createdAt: START, expiresAt: at(60) });
+      await insertSession(client, { token: 'labelling:tok-h-mode-1', method: 'labelling_pin', modeId: mode, createdAt: START, expiresAt: at(60) });
       await client.query('BEGIN');
-      await client.query(`update pilot.session_tokens set revoked_at = $1 where token_hash = 'tok-h-mode-1'`, [at(45)]);
-      expect(await errorOf(insertSession(client, { token: 'tok-h-mode-2', method: 'labelling_pin', modeId: mode, createdAt: at(45), expiresAt: at(105), account: ADMIN })))
+      await client.query(`update pilot.session_tokens set revoked_at = $1 where token_hash = 'labelling:tok-h-mode-1'`, [at(45)]);
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-h-mode-2', method: 'labelling_pin', modeId: mode, createdAt: at(45), expiresAt: at(105), account: ADMIN })))
         .toBeNull();
       await client.query('ROLLBACK');
     } finally {
@@ -599,19 +605,69 @@ describe('one labeller at a time per mode', () => {
     const client = await cloneOf(AFTER);
     try {
       const mode = randomUUID();
-      await insertSession(client, { token: 'tok-u-1', method: 'labelling_pin', modeId: mode });
-      expect(await errorOf(insertSession(client, { token: 'tok-u-2', method: 'labelling_pin', modeId: mode, account: ADMIN }))).toMatchObject(live);
+      await insertSession(client, { token: 'labelling:tok-u-1', method: 'labelling_pin', modeId: mode });
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-u-2', method: 'labelling_pin', modeId: mode, account: ADMIN }))).toMatchObject(live);
 
       await client.query('BEGIN');
-      await client.query(`update pilot.session_tokens set revoked_at = now() where token_hash = 'tok-u-1'`);
-      expect(await errorOf(insertSession(client, { token: 'tok-u-3', method: 'labelling_pin', modeId: mode, account: ADMIN }))).toBeNull();
+      await client.query(`update pilot.session_tokens set revoked_at = now() where token_hash = 'labelling:tok-u-1'`);
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-u-3', method: 'labelling_pin', modeId: mode, account: ADMIN }))).toBeNull();
       await client.query('COMMIT');
 
       // A revoked row cannot come back while another is live.
-      expect(await errorOf(client.query(`update pilot.session_tokens set revoked_at = null where token_hash = 'tok-u-1'`))).toMatchObject(live);
+      expect(await errorOf(client.query(`update pilot.session_tokens set revoked_at = null where token_hash = 'labelling:tok-u-1'`))).toMatchObject(live);
       // Another mode, on another tablet, is its own.
-      expect(await errorOf(insertSession(client, { token: 'tok-u-4', method: 'labelling_pin', modeId: randomUUID() }))).toBeNull();
+      expect(await errorOf(insertSession(client, { token: 'labelling:tok-u-4', method: 'labelling_pin', modeId: randomUUID() }))).toBeNull();
     } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('a build older than 4a-1 cannot find a labelling row (OVERWATCH 7412771225, 4a-m-Q2 A)', () => {
+  test('the equality lookup on the plain hash finds a full session and never a labelling row', async () => {
+    const client = await cloneOf(AFTER);
+    const saved = {
+      url: process.env.AZURE_POSTGRES_CONNECTION_STRING,
+      ssl: process.env.PPBF_POSTGRES_DISABLE_SSL,
+    };
+    try {
+      const fullToken = 'labmode-old-lookup-full';
+      const labellingToken = 'labmode-old-lookup-labelling';
+      // The membership today's resolvePrincipal joins on, so the full session
+      // below resolves and a null for the labelling one means "not found".
+      await client.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+        [COACH, ORG],
+      );
+      await client.query(
+        `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)
+         values ($1, $2, $3, now() + interval '1 hour', 'microsoft')`,
+        [hashToken(fullToken), COACH, ORG],
+      );
+      await insertSession(client, { token: `labelling:${hashToken(labellingToken)}`, method: 'labelling_pin', modeId: randomUUID() });
+      // Under the plain hash, the one an older build would look for, the row is refused.
+      expect(await errorOf(insertSession(client, { token: hashToken(labellingToken), method: 'labelling_pin', modeId: randomUUID() })))
+        .toMatchObject({ code: '23514', constraint: 'pilot_session_tokens_labelling_token_key_check' });
+
+      // The lookup itself, as every session read before 4a-1 makes it.
+      const lookup = (token: string) =>
+        client.query(`select count(*)::int as n from pilot.session_tokens where token_hash = $1 and revoked_at is null and expires_at > now()`, [hashToken(token)]);
+      expect((await lookup(fullToken)).rows[0].n).toBe(1);
+      expect((await lookup(labellingToken)).rows[0].n).toBe(0);
+
+      // And the app's own resolvePrincipal at this commit, which is main's: it has no default deny.
+      process.env.AZURE_POSTGRES_CONNECTION_STRING = connectionStringFor(lastClone);
+      process.env.PPBF_POSTGRES_DISABLE_SSL = 'true';
+      const { resolvePrincipal } = await import('./auth');
+      const withCookie = (token: string) =>
+        new NextRequest('http://localhost/api/pilot/auth/session', { headers: { cookie: `${PILOT_SESSION_COOKIE}=${token}` } });
+      expect(await resolvePrincipal(withCookie(fullToken))).toMatchObject({ accountId: COACH });
+      expect(await resolvePrincipal(withCookie(labellingToken))).toBeNull();
+    } finally {
+      for (const [name, value] of [['AZURE_POSTGRES_CONNECTION_STRING', saved.url], ['PPBF_POSTGRES_DISABLE_SSL', saved.ssl]] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
       await client.end();
     }
   });
@@ -621,7 +677,7 @@ describe('re-running the migration', () => {
   test('changes nothing: same rows, same shape', async () => {
     const client = await cloneOf(AFTER);
     try {
-      await insertSession(client, { token: 'tok-r-1', method: 'labelling_pin', modeId: randomUUID() });
+      await insertSession(client, { token: 'labelling:tok-r-1', method: 'labelling_pin', modeId: randomUUID() });
       const rows = await sessionRows(client);
       const whole = await shape(client);
       await applyMigrationTransaction(client, migrationSql);
@@ -700,6 +756,7 @@ describe('re-running the migration', () => {
     ['the mode column (and the rules on it)', 'alter table pilot.session_tokens drop column labelling_mode_id cascade'],
     ['the pairing check', 'alter table pilot.session_tokens drop constraint pilot_session_tokens_labelling_mode_pair_check'],
     ['the hour check', 'alter table pilot.session_tokens drop constraint pilot_session_tokens_labelling_hour_check'],
+    ['the labelling key check', 'alter table pilot.session_tokens drop constraint pilot_session_tokens_labelling_token_key_check'],
     ['the one-labeller index', 'drop index pilot.idx_pilot_session_tokens_labelling_mode_live'],
     ['the method check', 'alter table pilot.session_tokens drop constraint pilot_session_tokens_sign_in_method_check'],
     [
@@ -729,7 +786,7 @@ describe('the runner refuses a database that does not hold every piece', () => {
     const client = await cloneOf(BEFORE);
     try {
       await expect(readinessOnly(client)).rejects.toThrow(
-        /^LABELLING_MODE_SESSIONS_NOT_READY: mode_column_ready, method_check_ready, pair_check_ready, hour_check_ready, one_labeller_per_mode_ready$/,
+        /^LABELLING_MODE_SESSIONS_NOT_READY: mode_column_ready, method_check_ready, pair_check_ready, hour_check_ready, token_key_check_ready, one_labeller_per_mode_ready$/,
       );
     } finally {
       await client.end();
@@ -771,6 +828,18 @@ describe('the runner refuses a database that does not hold every piece', () => {
       `alter table pilot.session_tokens drop constraint pilot_session_tokens_labelling_hour_check;
        alter table pilot.session_tokens add constraint pilot_session_tokens_labelling_hour_check
          check (labelling_mode_id is null or expires_at <= created_at + interval '60 minutes')`,
+      /: hour_check_ready$/,
+    ],
+    [
+      'the labelling key check admitting any key',
+      `alter table pilot.session_tokens drop constraint pilot_session_tokens_labelling_token_key_check;
+       alter table pilot.session_tokens add constraint pilot_session_tokens_labelling_token_key_check
+         check (labelling_mode_id is null or token_hash like '%')`,
+      /: token_key_check_ready$/,
+    ],
+    [
+      'the start time retyped to timestamp without time zone',
+      `alter table pilot.session_tokens alter column created_at type timestamp`,
       /: hour_check_ready$/,
     ],
     ['the start time made nullable (the hour check passes on a null)', `alter table pilot.session_tokens alter column created_at drop not null`, /: hour_check_ready$/],
@@ -876,6 +945,11 @@ describe('the runner refuses a database that does not hold every piece', () => {
       'alter table pilot.session_tokens drop constraint pilot_session_tokens_labelling_mode_pair_check',
       /^LABELLING_MODE_SESSIONS_NOT_READY:no check refuses a labelling session with no mode id$/,
     ],
+    [
+      'no check refuses a labelling session under a plain token key',
+      'alter table pilot.session_tokens drop constraint pilot_session_tokens_labelling_token_key_check',
+      /^LABELLING_MODE_SESSIONS_NOT_READY:no check refuses a labelling session under a plain token key$/,
+    ],
   ];
 
   test.each(probeCatches)('the behaviour probe alone: %s', async (_label, loosen, named) => {
@@ -917,6 +991,7 @@ describe('the runner refuses a database that does not hold every piece', () => {
       expect(runner.SIGN_IN_METHOD_CHECK_DEFINITION).toBe(CHECKS.pilot_session_tokens_sign_in_method_check);
       expect(runner.LABELLING_MODE_PAIR_CHECK_DEFINITION).toBe(CHECKS.pilot_session_tokens_labelling_mode_pair_check);
       expect(runner.LABELLING_HOUR_CHECK_DEFINITION).toBe(CHECKS.pilot_session_tokens_labelling_hour_check);
+      expect(runner.LABELLING_TOKEN_KEY_CHECK_DEFINITION).toBe(CHECKS.pilot_session_tokens_labelling_token_key_check);
       expect(indexes.map((i: { indexdef: string }) => i.indexdef)).toEqual([INDEX_DEF]);
     } finally {
       await client.end();

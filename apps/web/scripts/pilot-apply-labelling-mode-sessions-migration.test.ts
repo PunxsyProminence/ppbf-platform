@@ -17,6 +17,7 @@ const READY_ROW = {
   method_check_ready: true,
   pair_check_ready: true,
   hour_check_ready: true,
+  token_key_check_ready: true,
   one_labeller_per_mode_ready: true,
 };
 

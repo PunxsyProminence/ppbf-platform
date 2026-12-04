@@ -20,9 +20,14 @@
 --      in 4a-1: a switch copies the live row's end time onto the new row in
 --      the same statement (H7: a switch keeps the end time, no renewal).
 --   4. One unrevoked row per mode: one labeller at a time on the tablet.
+--   5. A labelling row is stored under a key of its own: token_hash begins
+--      'labelling:' (OVERWATCH 7412771225, 4a-m-Q2 A). Every build older
+--      than PR 4a-1 looks a session up by the plain hash, by equality, so it
+--      can never find a labelling row. The default deny therefore holds
+--      through a revert of 4a-1 or a rollback past it, with no manual step.
 --
 -- Additive. Changes no existing row: every existing session keeps its method
--- and gets a null labelling_mode_id, which all four new rules admit, and no
+-- and gets a null labelling_mode_id, which all five new rules admit, and no
 -- existing insert names the new column.
 --
 -- Idempotent: the `all` chain re-runs every migration on every dispatch.
@@ -109,7 +114,19 @@ begin
       check (labelling_mode_id is null or (created_at <= now() and expires_at <= created_at + interval '60 minutes'));
   end if;
 
-  -- 5. One labeller at a time per mode: at most one unrevoked row per mode
+  -- 5. A labelling row's own key (4a-m-Q2 A): a build older than 4a-1
+  -- hashes the cookie and compares by equality, so it never matches a key
+  -- that begins 'labelling:'.
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'pilot.session_tokens'::regclass
+       and conname = 'pilot_session_tokens_labelling_token_key_check'
+  ) then
+    alter table pilot.session_tokens add constraint pilot_session_tokens_labelling_token_key_check
+      check (labelling_mode_id is null or token_hash like 'labelling:%');
+  end if;
+
+  -- 6. One labeller at a time per mode: at most one unrevoked row per mode
   -- id. A switch revokes the current row and mints the next in one
   -- transaction.
   if to_regclass('pilot.idx_pilot_session_tokens_labelling_mode_live') is null then

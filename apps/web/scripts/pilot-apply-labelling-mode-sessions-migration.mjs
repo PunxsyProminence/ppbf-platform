@@ -37,6 +37,14 @@ export const LABELLING_MODE_PAIR_CHECK_DEFINITION =
 export const LABELLING_HOUR_CHECK_DEFINITION =
   "CHECK (((labelling_mode_id IS NULL) OR ((created_at <= now()) AND (expires_at <= (created_at + '01:00:00'::interval)))))";
 
+/**
+ * The key check as PostgreSQL prints it: a labelling row's token_hash begins
+ * 'labelling:', so no build older than 4a-1, which looks a session up by the
+ * plain hash, can find one (OVERWATCH 7412771225, 4a-m-Q2 A).
+ */
+export const LABELLING_TOKEN_KEY_CHECK_DEFINITION =
+  "CHECK (((labelling_mode_id IS NULL) OR (token_hash ~~ 'labelling:%'::text)))";
+
 const quote = (text) => `'${text.replace(/'/g, "''")}'`;
 
 /** A validated check of this name and printed definition on the session table. */
@@ -72,6 +80,9 @@ const READINESS_QUERY = `
             where a.attrelid = ${TOKENS} and a.attname in ('created_at', 'expires_at') and not a.attisdropped
               and a.attnotnull and format_type(a.atttypid, a.atttypmod) = 'timestamp with time zone')
       as hour_check_ready,
+    ${TOKENS} is not null
+      and ${checkIs('pilot_session_tokens_labelling_token_key_check', LABELLING_TOKEN_KEY_CHECK_DEFINITION)}
+      as token_key_check_ready,
     ${TOKENS} is not null and exists (
       select 1 from pg_index x join pg_class i on i.oid = x.indexrelid
        where x.indrelid = ${TOKENS} and i.relname = 'idx_pilot_session_tokens_labelling_mode_live'
@@ -90,7 +101,7 @@ const READINESS_QUERY = `
 // named. A check that names a column the probe does not supply cannot be
 // evaluated and fails closed. Each probe row is
 // (method, minutes from now to created_at, has mode id, minutes from
-// created_at to expires_at, should admit).
+// created_at to expires_at, should admit, label, token_hash).
 export const READINESS_PROBE = `
 do $labelling_mode_sessions_probe$
 declare
@@ -102,24 +113,25 @@ declare
 begin
   for probe in
     select * from (values
-      ('magic_link'::text, -1,    false, 1440, true,  'a sign-in link session'),
-      ('password'::text, -1,      false, 1440, true,  'a password session'),
-      ('pin'::text, -1,           false, 1440, true,  'a PIN session'),
-      ('microsoft'::text, -1,     false, 1440, true,  'a Microsoft session'),
-      (null::text, -1,            false, 1440, true,  'a session with no method recorded'),
-      ('labelling_pin'::text, -1, true,  60,   true,  'a labelling session of 60 minutes'),
-      ('labelling_pin'::text, -1, true,  1,    true,  'a labelling session of 1 minute'),
-      ('labelling_pin'::text, -1, true,  61,   false, 'a labelling session of 61 minutes'),
-      ('labelling_pin'::text, 5,  true,  60,   false, 'a labelling session that starts in the future'),
-      ('labelling_pin'::text, -1, true,  1440, false, 'a labelling session of 24 hours'),
-      ('labelling_pin'::text, -1, false, 60,   false, 'a labelling session with no mode id'),
-      ('pin'::text, -1,           true,  60,   false, 'a PIN session with a mode id'),
-      (null::text, -1,            true,  60,   false, 'a session with no method and a mode id'),
-      ('emailed'::text, -1,       false, 1440, false, 'the method "emailed"'),
-      ('LABELLING_PIN'::text, -1, false, 1440, false, 'the method "LABELLING_PIN"'),
-      ('labelling'::text, -1,     false, 1440, false, 'the method "labelling"'),
-      (''::text, -1,              false, 1440, false, 'an empty method')
-    ) as p(method, start_in, has_mode, minutes, should_admit, label)
+      ('magic_link'::text, -1,    false, 1440, true,  'a sign-in link session', 'probe-token'),
+      ('password'::text, -1,      false, 1440, true,  'a password session', 'probe-token'),
+      ('pin'::text, -1,           false, 1440, true,  'a PIN session', 'probe-token'),
+      ('microsoft'::text, -1,     false, 1440, true,  'a Microsoft session', 'probe-token'),
+      (null::text, -1,            false, 1440, true,  'a session with no method recorded', 'probe-token'),
+      ('labelling_pin'::text, -1, true,  60,   true,  'a labelling session of 60 minutes', 'labelling:probe-token'),
+      ('labelling_pin'::text, -1, true,  1,    true,  'a labelling session of 1 minute', 'labelling:probe-token'),
+      ('labelling_pin'::text, -1, true,  61,   false, 'a labelling session of 61 minutes', 'labelling:probe-token'),
+      ('labelling_pin'::text, 5,  true,  60,   false, 'a labelling session that starts in the future', 'labelling:probe-token'),
+      ('labelling_pin'::text, -1, true,  1440, false, 'a labelling session of 24 hours', 'labelling:probe-token'),
+      ('labelling_pin'::text, -1, false, 60,   false, 'a labelling session with no mode id', 'probe-token'),
+      ('labelling_pin'::text, -1, true,  60,   false, 'a labelling session under a plain token key', 'probe-token'),
+      ('pin'::text, -1,           true,  60,   false, 'a PIN session with a mode id', 'labelling:probe-token'),
+      (null::text, -1,            true,  60,   false, 'a session with no method and a mode id', 'labelling:probe-token'),
+      ('emailed'::text, -1,       false, 1440, false, 'the method "emailed"', 'probe-token'),
+      ('LABELLING_PIN'::text, -1, false, 1440, false, 'the method "LABELLING_PIN"', 'probe-token'),
+      ('labelling'::text, -1,     false, 1440, false, 'the method "labelling"', 'probe-token'),
+      (''::text, -1,              false, 1440, false, 'an empty method', 'probe-token')
+    ) as p(method, start_in, has_mode, minutes, should_admit, label, token)
   loop
     all_admit := true;
     for check_name, check_expr in
@@ -134,7 +146,7 @@ begin
                         $6::text as sign_in_method, $7::uuid as labelling_mode_id) probe',
         check_expr
       ) into admitted
-        using 'probe-token', 'probe-account', 'probe-org', now() + make_interval(mins => probe.start_in), probe.minutes,
+        using probe.token, 'probe-account', 'probe-org', now() + make_interval(mins => probe.start_in), probe.minutes,
               probe.method, case when probe.has_mode then '00000000-0000-4000-8000-000000000000'::uuid end;
       if not admitted then
         all_admit := false;
