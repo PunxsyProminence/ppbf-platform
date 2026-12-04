@@ -13,6 +13,7 @@ import {
   setSessionScriptRunShowOnWall,
 } from '@/src/server/pilot/sessionScriptRuns';
 import { SessionRunClassError, markSessionNoShowsAbsent, setSessionRunClass } from '@/src/server/pilot/sessionRunClass';
+import { contactLevelsOnFinish } from '@/src/server/pilot/sessionRunAthletes';
 
 // requireRole and jsonError stay real; gating and error mapping are the point of this suite.
 jest.mock('@/src/server/pilot/http', () => ({
@@ -24,6 +25,11 @@ jest.mock('@/src/server/pilot/sessionRunClass', () => ({
   setSessionRunClass: jest.fn(),
   markSessionNoShowsAbsent: jest.fn(),
 }));
+// Real, watched: who the levels are saved as is the route's to say.
+jest.mock('@/src/server/pilot/sessionRunAthletes', () => {
+  const actual = jest.requireActual('@/src/server/pilot/sessionRunAthletes');
+  return { ...actual, contactLevelsOnFinish: jest.fn(actual.contactLevelsOnFinish) };
+});
 jest.mock('@/src/server/pilot/sessionScriptRuns', () => ({
   ...jest.requireActual('@/src/server/pilot/sessionScriptRuns'),
   finishSessionScriptRun: jest.fn(),
@@ -45,6 +51,7 @@ const mockTie = jest.mocked(setSessionRunClass);
 const mockNoShows = jest.mocked(markSessionNoShowsAbsent);
 const mockKeyed = jest.mocked(keyedSessionScriptRunAction);
 const mockFinishWith = jest.mocked(finishSessionScriptRunWith);
+const mockLevelsOnFinish = jest.mocked(contactLevelsOnFinish);
 
 const RUN_ID = 'ssrun_1';
 
@@ -736,7 +743,28 @@ describe('the contact levels at the finish', () => {
     expect((askedOf(mockFinishWith.mock.calls[0][4]) as { athlete_contact_levels: unknown[] }).athlete_contact_levels).toEqual(members);
   });
 
-  it('a keyed finish carries the levels to the keyed call, and a replay answers what is stored', async () => {
+  it('saves the levels as the signed-in caller, the same actor plain or keyed', async () => {
+    const body = { action: 'finish', contact_level_reached: 'none', athlete_contact_levels: [row('a-1')] };
+    await patch(body);
+    await patch({ ...body, request_key: 'key-1' });
+    const ACTOR = { organizationId: 'org-1', accountId: 'acct-coach', role: 'coach', athleteId: undefined };
+    const LEVELS = { session: 'none', members: [row('a-1')] };
+    expect(mockLevelsOnFinish.mock.calls).toEqual([[ACTOR, LEVELS], [ACTOR, LEVELS]]);
+    // What the route built is what each finish was handed.
+    expect(mockFinishWith.mock.calls[0][4]).toBe(mockLevelsOnFinish.mock.results[0].value);
+    expect(mockKeyed.mock.calls[0][4]).toBe(mockLevelsOnFinish.mock.results[1].value);
+  });
+
+  it('answers the run the finish settled, whatever the levels answer holds', async () => {
+    const extra = { ...SAVED, run: { run_id: 'other' } };
+    mockFinishWith.mockResolvedValueOnce({ run: settled, extra } as never);
+    mockKeyed.mockResolvedValueOnce({ run: settled, replayed: false, extra } as never);
+    const body = { action: 'finish', athlete_contact_levels: [row('a-1')] };
+    await expect((await patch(body)).json()).resolves.toEqual({ ...SAVED, run: settled });
+    await expect((await patch({ ...body, request_key: 'key-1' })).json()).resolves.toEqual({ ...SAVED, run: settled });
+  });
+
+  it('a keyed finish carries the levels to the keyed call, and passes on what it answers, replayed or not', async () => {
     const body = { action: 'finish', athlete_contact_levels: [row('a-1')], request_key: 'key-1' };
     const response = await patch(body);
     await expect(response.json()).resolves.toEqual({ run: settled, ...SAVED });

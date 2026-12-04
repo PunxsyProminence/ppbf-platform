@@ -152,7 +152,8 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       const answer = levels
         ? await keyedSessionScriptRunAction(actor, runId, requestKey as string, asked, contactLevelsOnFinish({ ...actor, athleteId: principal.athleteId }, levels))
         : await keyedSessionScriptRunAction(actor, runId, requestKey as string, asked);
-      return NextResponse.json({ run: answer.run, ...answer.extra, ...(answer.replayed ? { replayed: true } : {}) });
+      // run last, so nothing the levels answer carries can stand in for it.
+      return NextResponse.json({ ...answer.extra, run: answer.run, ...(answer.replayed ? { replayed: true } : {}) });
     };
 
     switch (action as RunAction) {
@@ -314,7 +315,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         if (levels) {
           const actor = { organizationId, accountId, role: principal.role, athleteId: principal.athleteId };
           const finished = await finishSessionScriptRunWith(organizationId, accountId, runId, input, contactLevelsOnFinish(actor, levels));
-          return NextResponse.json({ run: finished.run, ...finished.extra });
+          return NextResponse.json({ ...finished.extra, run: finished.run });
         }
         const run = await finishSessionScriptRun(organizationId, accountId, runId, input);
         return NextResponse.json({ run });

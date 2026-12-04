@@ -887,6 +887,9 @@ export async function finishSessionScriptRunWith<T extends object>(
     throw new SessionScriptRunError('SESSION_RUN_STATE_INVALID', 422);
   }
   return withTransaction(async (client) => {
+    // As the keyed finish: each statement sees what committed before it, so a mark taken back or
+    // added while this finish waited on a lock is read as it now stands, whatever the server's default.
+    await client.query('set transaction isolation level read committed');
     await extra.lockActor(client);
     const row = await lockRunRow(client, organizationId, runId);
     if (!row || row.delivered_by_account_id !== accountId) {

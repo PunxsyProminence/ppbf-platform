@@ -16,7 +16,8 @@
 // 4. THE REQUEST KEY. The same key with the same levels writes nothing and answers what is stored;
 //    with other levels it is refused.
 // 5. BEFORE THE MIGRATION. The run settles, and the answer says the levels were not saved.
-// 6. LOCKS. A mark taken back while the finish waits for it is not saved.
+// 6. LOCKS. A mark taken back while the finish waits for it is not saved, whatever the database's
+//    default isolation.
 //
 // Spins up the same disposable, local-only embedded Postgres the other suites use. It NEVER connects
 // to production or staging.
@@ -239,7 +240,30 @@ async function levelAudits(gym: Gym) {
   return rows;
 }
 
-const gymToday = () => gymDayOf(new Date());
+/** Every audit event of the gym: a resend that writes nothing adds none. */
+async function auditCount(gym: Gym) {
+  const { rows } = await client.query<{ n: number }>(`select count(*)::int as n from pilot.audit_events where organization_id = $1`, [gym.organizationId]);
+  return rows[0].n;
+}
+
+/** The record saveContactLevels writes of a save (staff only), as levelAudits returns it. */
+function levelRecord(runId: string, record: { state?: string; session: string | null; saved: unknown[]; notSaved?: unknown[] }) {
+  return {
+    actor_role: 'coach',
+    details: {
+      run_id: runId,
+      action: 'contact_levels',
+      state: record.state ?? 'saved',
+      contact_level_reached: record.session,
+      saved: record.saved,
+      not_saved: record.notSaved ?? [],
+    },
+  };
+}
+
+/** What P22 says to a person, which no audit record may carry. */
+const P22_TEXT = /USA Boxing|sparring until|physician|on_file|release_needed|minimum_end_date|message/;
+
 const gymDayBefore = (days: number) => gymDayOf(new Date(Date.now() - days * 86_400_000));
 const gymDayAfter = (days: number) => gymDayOf(new Date(Date.now() + days * 86_400_000));
 
@@ -368,16 +392,10 @@ describe('what the finish stores', () => {
     });
     // Not attendance, not activity, no shadow mirror, no note showing.
     expect(await elsewhere(gym)).toEqual(before);
-    // One staff-only audit event of what was written, the athletes nested.
-    expect(await levelAudits(gym)).toEqual([{
-      actor_role: 'coach',
-      details: {
-        run_id: runId,
-        action: 'contact_levels',
-        contact_level_reached: 'conditioned',
-        saved: members([gym.ada, 'controlled_sparring'], [gym.ben, 'light_technical']),
-      },
-    }]);
+    // One staff-only audit record of the save, the athletes nested.
+    expect(await levelAudits(gym)).toEqual([
+      levelRecord(runId, { session: 'conditioned', saved: members([gym.ada, 'controlled_sparring'], [gym.ben, 'light_technical']) }),
+    ]);
   });
 
   test('the session at Not set writes nothing on the run; with no member sent, nothing on any mark', async () => {
@@ -389,7 +407,41 @@ describe('what the finish stores', () => {
       run: { run_state: 'completed', contact_level_reached: null },
       marks: { [gym.ada]: null },
     });
-    expect(await levelAudits(gym)).toEqual([]);
+    // The save ran and wrote nothing: its record says so.
+    expect(await levelAudits(gym)).toEqual([levelRecord(runId, { session: null, saved: [] })]);
+  });
+
+  test('on a session tied to a class, the register is left exactly as the taps wrote it', async () => {
+    const gym = await newGym('tied');
+    await client.query(
+      `insert into pilot.scheduler_classes
+         (organization_id, class_id, title, start_at, end_at, location, capacity, scheduled_by_account_id, coach_account_id, status)
+       values ($1, 'class-today', 'Youth boxing', now(), now() + interval '1 hour', 'Main floor', 20, $2, $2, 'open')`,
+      [gym.organizationId, gym.coach.accountId],
+    );
+    for (const athleteId of [gym.ada, gym.ben]) {
+      await client.query(
+        `insert into pilot.scheduler_registrations
+           (organization_id, registration_id, class_id, athlete_id, requested_by_role, requested_by_account_id, status)
+         values ($1, $2, 'class-today', $3, 'coach', $4, 'registered')`,
+        [gym.organizationId, `reg-${athleteId}`, athleteId, gym.coach.accountId],
+      );
+    }
+    const run = await startSessionScriptRun(gym.organizationId, gym.coach.accountId, { classId: 'class-today', actorRole: 'coach' });
+    for (const athleteId of [gym.ada, gym.ben]) {
+      await setRunAthletePresent({ actor: gym.coach, runId: run.run_id, athleteId, present: true });
+    }
+    const registerRows = async () => (await client.query(
+      `select to_jsonb(r) as row from pilot.scheduler_attendance r where organization_id = $1 order by athlete_id`,
+      [gym.organizationId],
+    )).rows;
+    const before = await registerRows();
+    expect(before).toHaveLength(2);
+
+    const answer = await finishWith(gym, run.run_id, { session: 'conditioned', members: members([gym.ada, 'conditioned'], [gym.ben, 'none']) });
+
+    expect(answer.extra.contact_levels.saved).toEqual(members([gym.ada, 'conditioned'], [gym.ben, 'none']));
+    expect(await registerRows()).toEqual(before);
   });
 
   test('a finish without levels is untouched: both columns stay null', async () => {
@@ -506,10 +558,13 @@ describe('P22 on the session\'s day', () => {
         run: { run_state: 'completed', contact_level_reached: level },
         marks: { [gym.ada]: null, [gym.ben]: level },
       });
-      // The audit event records what was written, never P22's reason or words.
-      const [audit] = await levelAudits(gym);
-      expect(audit.details.saved).toEqual(members([gym.ben, level]));
-      expect(JSON.stringify(audit.details)).not.toMatch(/MEDICAL|restriction|athlete-ada/);
+      // The record names each member not saved by reason code only: never P22's words, dates or note.
+      const audits = await levelAudits(gym);
+      expect(audits).toEqual([
+        levelRecord(runId, { session: level, saved: members([gym.ben, level]), notSaved: [{ athlete_id: gym.ada, reason: 'MEDICAL_RESTRICTION' }] }),
+      ]);
+      expect(JSON.stringify(audits)).not.toMatch(P22_TEXT);
+      expect(JSON.stringify(audits)).not.toContain(end);
     },
   );
 
@@ -531,6 +586,11 @@ describe('P22 on the session\'s day', () => {
       }],
     });
     expect((await stored(gym, runId)).marks).toEqual({ [gym.ada]: level });
+    // The note goes back to the coach and nowhere else: the record holds the level only.
+    const audits = await levelAudits(gym);
+    expect(audits).toEqual([levelRecord(runId, { session: null, saved: members([gym.ada, level]) })]);
+    expect(JSON.stringify(audits)).not.toMatch(P22_TEXT);
+    expect(JSON.stringify(audits)).not.toContain(end);
   });
 
   test('a restricted member left at Not set gets nothing written and no note', async () => {
@@ -547,16 +607,27 @@ describe('P22 on the session\'s day', () => {
     expect((await stored(gym, runId)).marks).toEqual({ [gym.ada]: null, [gym.ben]: 'none' });
   });
 
-  test('the day checked is the gym day the run started, not the day the finish is sent', async () => {
+  test('the day checked is the gym day the run started: not today, not delivered_on, not the start\'s UTC date', async () => {
     const gym = await newGym('p22-day');
     const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
-    // Started two days ago; ada's restriction starts today, ben's covered the start day.
+    const sessionDay = gymDayBefore(3);
+    const nextDay = gymDayBefore(2);
+    // Started at 10pm in the gym on sessionDay, which in UTC is already nextDay; delivered_on says nextDay too.
     await client.query(
-      `update pilot.session_script_runs set started_at = now() - interval '2 days' where organization_id = $1 and run_id = $2`,
+      `update pilot.session_script_runs
+          set started_at = ($3::date + time '22:00') at time zone 'America/New_York', delivered_on = $4::date
+        where organization_id = $1 and run_id = $2`,
+      [gym.organizationId, runId, sessionDay, nextDay],
+    );
+    const { rows } = await client.query<{ utc_day: string }>(
+      `select to_char(started_at at time zone 'UTC', 'YYYY-MM-DD') as utc_day from pilot.session_script_runs where organization_id = $1 and run_id = $2`,
       [gym.organizationId, runId],
     );
-    await restrict(gym, gym.ada, gymToday(), gymDayAfter(10));
-    await restrict(gym, gym.ben, gymDayBefore(4), gymDayAfter(10));
+    expect(rows[0].utc_day).toBe(nextDay);
+    // ada's restriction starts the day after the session (so it blocks today, delivered_on and the UTC
+    // date); ben's covers the session's day.
+    await restrict(gym, gym.ada, nextDay, gymDayAfter(10));
+    await restrict(gym, gym.ben, gymDayBefore(6), gymDayAfter(10));
 
     const answer = await finishWith(gym, runId, { session: null, members: members([gym.ada, 'open_sparring'], [gym.ben, 'open_sparring']) });
 
@@ -576,14 +647,7 @@ describe('a finish sent with a request key', () => {
 
     const first = await keyedFinish(gym, runId, 'key-1', levels);
     expect(first.replayed).toBe(false);
-    const after = { stored: await stored(gym, runId), audits: await levelAudits(gym) };
-
-    const again = await keyedFinish(gym, runId, 'key-1', { ...levels, members: [...levels.members].reverse() });
-    expect(again.replayed).toBe(true);
-    expect(again.run?.run_state).toBe('completed');
-    // The levels as stored, and P22's words again for the member it held back.
-    expect(again.extra).toEqual(first.extra);
-    expect(again.extra).toEqual({
+    expect(first.extra).toEqual({
       contact_levels: {
         state: 'saved',
         saved: members([gym.ben, 'conditioned']),
@@ -591,7 +655,39 @@ describe('a finish sent with a request key', () => {
       },
       medical_restriction_notes: [],
     });
-    expect({ stored: await stored(gym, runId), audits: await levelAudits(gym) }).toEqual(after);
+    const after = { stored: await stored(gym, runId), audits: await auditCount(gym) };
+
+    // A resend, the members in another order: the same ask. Nothing is written, the same answer.
+    const again = await keyedFinish(gym, runId, 'key-1', { ...levels, members: [...levels.members].reverse() });
+    expect(again.replayed).toBe(true);
+    expect(again.run?.run_state).toBe('completed');
+    expect(again.extra).toEqual(first.extra);
+    expect({ stored: await stored(gym, runId), audits: await auditCount(gym) }).toEqual(after);
+
+    // Answered from what this finish recorded and stored, not worked out again: with ada's restriction
+    // voided since and ben's level changed under it, ada is still the member P22 held back (P22 has no
+    // words for her now), and ben's level reads as stored.
+    await client.query(
+      `update pilot.medical_restrictions set voided_at = now(), voided_by_account_id = $3, voided_by_role = 'organization_admin', void_reason = 'test'
+        where organization_id = $1 and athlete_id = $2`,
+      [gym.organizationId, gym.ada, gym.coach.accountId],
+    );
+    await client.query(
+      `update pilot.session_run_athletes set contact_level = 'none' where organization_id = $1 and run_id = $2 and athlete_id = $3`,
+      [gym.organizationId, runId, gym.ben],
+    );
+    const changed = { stored: await stored(gym, runId), audits: await auditCount(gym) };
+    const third = await keyedFinish(gym, runId, 'key-1', levels);
+    expect(third.replayed).toBe(true);
+    expect(third.extra).toEqual({
+      contact_levels: {
+        state: 'saved',
+        saved: members([gym.ben, 'none']),
+        not_saved: [{ athlete_id: gym.ada, reason: 'MEDICAL_RESTRICTION' }],
+      },
+      medical_restriction_notes: [],
+    });
+    expect({ stored: await stored(gym, runId), audits: await auditCount(gym) }).toEqual(changed);
 
     for (const other of [
       { ...levels, session: 'open_sparring' },
@@ -611,6 +707,83 @@ describe('a finish sent with a request key', () => {
       status: 409,
     });
     expect(await stored(gym, runId)).toEqual({ run: { run_state: 'completed', contact_level_reached: null }, marks: { [gym.ada]: null } });
+  });
+
+  test.each([
+    ['the session level alone', { session: 'conditioned', members: [] }],
+    ['a member', { session: null, members: members(['athlete-ada', 'none']) }],
+  ])('a keyed finish with %s by a coach no longer staff here answers not_permitted, and so does its resend', async (_label, levels) => {
+    const gym = await newGym('key-staff');
+    const runId = await liveRunWith(gym, [gym.ada]);
+    await client.query(
+      `update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2`,
+      [gym.coach.accountId, gym.organizationId],
+    );
+    const expected = {
+      contact_levels: { state: 'not_saved', saved: [], not_saved: levels.members.map(({ athlete_id }) => ({ athlete_id, reason: 'not_permitted' })) },
+      medical_restriction_notes: [],
+    };
+    const first = await keyedFinish(gym, runId, 'key-1', levels);
+    expect(first.extra).toEqual(expected);
+    const again = await keyedFinish(gym, runId, 'key-1', levels);
+    expect(again.replayed).toBe(true);
+    expect(again.extra).toEqual(expected);
+    expect(await stored(gym, runId)).toEqual({ run: { run_state: 'completed', contact_level_reached: null }, marks: { [gym.ada]: null } });
+    expect(await levelAudits(gym)).toEqual([]);
+  });
+
+  test('a finish refused as not staff stays refused on a resend after access is back: nothing was saved', async () => {
+    const gym = await newGym('key-staff-back');
+    const runId = await liveRunWith(gym, [gym.ada]);
+    const setActive = (on: boolean) => client.query(
+      `update pilot.organization_memberships set active_flag = $3 where account_id = $1 and organization_id = $2`,
+      [gym.coach.accountId, gym.organizationId, on],
+    );
+    const levels = { session: 'conditioned', members: members([gym.ada, 'none']) };
+    const expected = {
+      contact_levels: { state: 'not_saved', saved: [], not_saved: [{ athlete_id: gym.ada, reason: 'not_permitted' }] },
+      medical_restriction_notes: [],
+    };
+    await setActive(false);
+    expect((await keyedFinish(gym, runId, 'key-1', levels)).extra).toEqual(expected);
+    await setActive(true);
+    const audits = await auditCount(gym);
+
+    const again = await keyedFinish(gym, runId, 'key-1', levels);
+    expect(again.replayed).toBe(true);
+    expect(again.extra).toEqual(expected);
+    expect(await auditCount(gym)).toBe(audits);
+    expect(await stored(gym, runId)).toEqual({ run: { run_state: 'completed', contact_level_reached: null }, marks: { [gym.ada]: null } });
+  });
+
+  test('a resend after the coach stops being staff here answers not_permitted: no level read back, no P22 words', async () => {
+    const gym = await newGym('key-staff-later');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
+    await restrict(gym, gym.ben);
+    const levels = { session: 'conditioned', members: members([gym.ada, 'none'], [gym.ben, 'open_sparring']) };
+    const first = await keyedFinish(gym, runId, 'key-1', levels);
+    expect((first.extra as ContactLevelsAnswer).contact_levels.state).toBe('saved');
+    const audits = await auditCount(gym);
+    await client.query(
+      `update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2`,
+      [gym.coach.accountId, gym.organizationId],
+    );
+
+    const again = await keyedFinish(gym, runId, 'key-1', levels);
+    expect(again.replayed).toBe(true);
+    expect(again.extra).toEqual({
+      contact_levels: {
+        state: 'not_saved',
+        saved: [],
+        not_saved: [{ athlete_id: gym.ada, reason: 'not_permitted' }, { athlete_id: gym.ben, reason: 'not_permitted' }],
+      },
+      medical_restriction_notes: [],
+    });
+    expect(await auditCount(gym)).toBe(audits);
+    expect(await stored(gym, runId)).toEqual({
+      run: { run_state: 'completed', contact_level_reached: 'conditioned' },
+      marks: { [gym.ada]: 'none', [gym.ben]: null },
+    });
   });
 
   test('a keyed finish saves exactly as the plain one does, notes included', async () => {
@@ -659,10 +832,24 @@ describe('before the migration is applied', () => {
       expect(again.replayed).toBe(true);
       expect(again.extra).toEqual(expected);
 
-      const plainRun = await liveRunWith(gym, [gym.ada]);
-      const plain = await finishWith(gym, plainRun, { session: 'none', members: [] });
+      // The session at Not set: the member's write alone meets the missing column, and the run still settles.
+      const memberOnly = await liveRunWith(gym, [gym.ada]);
+      const plain = await finishWith(gym, memberOnly, { session: null, members: members([gym.ada, 'conditioned']) });
       expect(plain.run.run_state).toBe('completed');
-      expect(plain.extra.contact_levels.state).toBe('not_saved');
+      expect(plain.extra).toEqual({
+        contact_levels: { state: 'not_saved', saved: [], not_saved: [{ athlete_id: gym.ada, reason: 'not_available' }] },
+        medical_restriction_notes: [],
+      });
+      // Each record says nothing was saved.
+      const records = await before.query<{ details: Record<string, unknown> }>(
+        `select details from pilot.audit_events
+          where organization_id = $1 and details->>'action' = 'contact_levels' order by audit_id`,
+        [gym.organizationId],
+      );
+      expect(records.rows.map((row) => row.details)).toEqual([
+        { run_id: runId, action: 'contact_levels', state: 'not_saved', contact_level_reached: null, saved: [], not_saved: expected.contact_levels.not_saved },
+        { run_id: memberOnly, action: 'contact_levels', state: 'not_saved', contact_level_reached: null, saved: [], not_saved: [{ athlete_id: gym.ada, reason: 'not_available' }] },
+      ]);
     } finally {
       activeClient = saved.activeClient;
       activeConnectionString = saved.activeConnectionString;
@@ -689,8 +876,13 @@ describe('locks', () => {
   // LOCK ORDER (sessionStaffNotes.ts lockStaffMembership): the actor's account and membership before
   // the run. A login being turned off holds the account row; the finish must wait for it holding
   // nothing of the run's, or a tap that holds the account and waits on the run would close a cycle.
-  test.each(['plain', 'keyed'])('a %s finish with levels takes the actor\'s rows before the run\'s', async (path) => {
-    const gym = await newGym(`order-${path}`);
+  test.each([
+    ['plain', 'account'],
+    ['plain', 'membership'],
+    ['keyed', 'account'],
+    ['keyed', 'membership'],
+  ])('a %s finish with levels waits on the actor\'s %s holding nothing of the run\'s', async (path, held) => {
+    const gym = await newGym(`order-${path}-${held}`);
     const runId = await liveRunWith(gym, [gym.ada]);
     const holder = new Client({ connectionString: connectionStringFor(DATABASE_NAME) });
     const probe = new Client({ connectionString: connectionStringFor(DATABASE_NAME) });
@@ -698,11 +890,16 @@ describe('locks', () => {
     await probe.connect();
     try {
       await holder.query('BEGIN');
-      await holder.query('select 1 from pilot.accounts where account_id = $1 for update', [gym.coach.accountId]);
+      await holder.query(
+        held === 'account'
+          ? 'select 1 from pilot.accounts where account_id = $1 for update'
+          : 'select 1 from pilot.organization_memberships where account_id = $1 and organization_id = $2 for update',
+        held === 'account' ? [gym.coach.accountId] : [gym.coach.accountId, gym.organizationId],
+      );
       const levels = { session: 'none', members: members([gym.ada, 'none']) };
       const finishing = path === 'plain' ? finishWith(gym, runId, levels) : keyedFinish(gym, runId, 'key-1', levels);
       expect(await untilOneWaits()).toBe(true);
-      // While it waits on the account, the run's row is free.
+      // While it waits there, the run's row is free.
       await probe.query('BEGIN');
       const run = await probe.query(
         'select 1 from pilot.session_script_runs where organization_id = $1 and run_id = $2 for update nowait',
@@ -747,6 +944,44 @@ describe('locks', () => {
     } finally {
       await holder.query('ROLLBACK').catch(() => {});
       await holder.end();
+    }
+  });
+
+  test.each(['plain', 'keyed'])('a %s finish reads that mark as it now stands where the database\'s default isolation is repeatable read', async (path) => {
+    // The finish sets READ COMMITTED itself. Under a repeatable-read default it would refuse the whole
+    // finish (could not serialize) rather than read the mark taken back while it waited.
+    const gym = await newGym(`lock-rr-${path}`);
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
+    await client.query(`alter database ${DATABASE_NAME} set default_transaction_isolation = 'repeatable read'`);
+    const holder = new Client({ connectionString: connectionStringFor(DATABASE_NAME) });
+    await holder.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(
+        `update pilot.session_run_athletes set removed_at = now(), removed_by_account_id = $3
+          where organization_id = $1 and run_id = $2 and athlete_id = 'athlete-ada'`,
+        [gym.organizationId, runId, gym.coach.accountId],
+      );
+      const levels = { session: 'conditioned', members: members([gym.ada, 'none'], [gym.ben, 'none']) };
+      const finishing = path === 'plain' ? finishWith(gym, runId, levels) : keyedFinish(gym, runId, 'key-1', levels);
+      expect(await untilOneWaits()).toBe(true);
+      await holder.query('COMMIT');
+
+      const answer = await finishing;
+      expect(answer.run.run_state).toBe('completed');
+      expect((answer.extra as ContactLevelsAnswer | undefined)?.contact_levels).toEqual({
+        state: 'saved',
+        saved: members([gym.ben, 'none']),
+        not_saved: [{ athlete_id: gym.ada, reason: 'not_marked_present' }],
+      });
+      expect(await stored(gym, runId)).toEqual({
+        run: { run_state: 'completed', contact_level_reached: 'conditioned' },
+        marks: { [gym.ada]: null, [gym.ben]: 'none' },
+      });
+    } finally {
+      await holder.query('ROLLBACK').catch(() => {});
+      await holder.end();
+      await client.query(`alter database ${DATABASE_NAME} reset default_transaction_isolation`);
     }
   });
 });
