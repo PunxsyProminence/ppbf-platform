@@ -20,6 +20,11 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-04-002 | 2026-12-04 | Overwatch's application, NOT a new ruling of Jason's: App Overwatch's technical and scope calls from 2026-12-04 UTC (OFF-1, REDACT-2, SP-14, FLOORCARD, TRK-1, SAVEFAIL-P3, PUNCH-1 items 1 to 8, CF-33, D16-WIDEN, R-D, SP14-1, the pre-release timeout) | App |  |  |
+| OD-2026-12-04-001 | 2026-12-04 | Floor Card names, finish ladder and adult records; D16 test-login cleanup apply; the grant mailbox login stays; the six startable training tracks are loaded without the check | PRIMARY |  | yes |
+| OD-2026-12-03-020 | 2026-12-03 | Release of main `1443048b` to production | PRIMARY |  | yes |
+| OD-2026-12-03-019 | 2026-12-03 | Research answers: Floor Card "C: Every user" (against the recommendation), transfer claims "A: PPBF wrote both", drill cue "A: Both cues + stop rule (Recommended)"; the grappling log question was skipped | PRIMARY |  | yes |
+| OD-2026-12-03-018 | 2026-12-03 | PUNCH-1 per-take filming facts: "A: Add both now" (camera height from a short fixed list and a sync cue go into PR 1a's migration now) | PRIMARY |  | yes |
 | OD-2026-12-03-017 | 2026-12-03 | Overwatch's application, NOT a new ruling of Jason's: App Overwatch's answers at the evening plan gates (PUNCH-1, INT-MEM, REC, OFF, SMALL, PRIV, REDACT-2, D16-WIDEN) and the four TRK-6b choices | App |  |  |
 | OD-2026-12-03-016 | 2026-12-03 | Punch recognition items 7 and 8: coach-marked body points (adults only) may become gold reference records with a locked held-out test set, and leave the app only through a governed export the organization admin runs while signed in; no training run and no spending | PRIMARY |  | yes |
 | OD-2026-12-03-015 | 2026-12-03 | Portrait review: build a coach portrait-review screen (view first, then release or block); replaces, for the screen, the 2026-08-29 "portrait review stays admin-only" decision | PRIMARY |  |  |
@@ -736,6 +741,249 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-04-002 -- Overwatch's application, NOT a new ruling of Jason's: App Overwatch's technical and scope calls from 2026-12-04 UTC (OFF-1, REDACT-2, SP-14, FLOORCARD, TRK-1, SAVEFAIL-P3, PUNCH-1 items 1 to 8, CF-33, D16-WIDEN, R-D, SP14-1, the pre-release timeout)
+
+**Provenance: App Overwatch's own calls**, not Jason's words. They are the technical and scope calls App Overwatch makes as lead of the lanes. Sources: App Overwatch's own PR comments, each starting "OVERWATCH:", read back with `gh api` on 2026-12-04 (comment ids and UTC times below); where a call was not a PR comment, the file is named and the call is marked REPORTED.
+
+**Calls:**
+1. **OFF-1 #2404 (comment 7398683696, 02:12:00Z): the moved-login question, A.** OFF-1 changes no server rule; it puts a button on the existing unbind route. The server rule (the unbind admin branch also requires the account's home gym to be the caller's) is a follow-up (ACTIVE_WORK).
+2. **REDACT-2 #2398 (comment 7398684036, 02:12:01Z): Q4 A and Q5 A.**
+   - Q4 A: the report also counts the July-path rows, by structure; the tool leaves every path as it is.
+   - Q5 A: fix the shared guard in its own small draft PR first.
+3. **SP-14 placement, A (App Overwatch's technical call, not put to Jason; REPORTED: TO_BACKBONE.md, reply to note 79, 2026-12-04T02:21Z item 2).** Each athlete's contact level is stored with the session's presence marks, not on `activity_log`; "Not set" saves normally (OD-2026-11-15-007 OW25-11 B; OD-2026-10-10-007 ruling 3). Only option B would have needed Jason.
+4. **SP14 plan #2410 (comment 7399446736, 02:52:58Z): GO, Q1 A, Q2 A, Q3 A.** The levels ride the finish; skip and list a member P22 blocks; no new read in this lane.
+5. **FLOORCARD plan #2408 (comment 7399447220, 02:53:00Z): GO on FC-1a, FC-1b, FC-1c, FC-2a and FC-3a/3b; Q1 A, Q2 A, Q4 A, Q5 A, Q7 A and Q8 A.** Q3 and Q6 went to Jason (OD-2026-12-04-001).
+6. **TRK-1 #2403 (comment 7399446026, 02:52:56Z): the start-number question, A.** Keep it as built; a later start's number moves up only when every block of an earlier start is deleted, which no app path does. Recorded in the PR body as a known limit.
+7. **SAVEFAIL-P3 #2400 (comment 7399446355, 02:52:57Z): the REUSED-after-change fix.** A save that comes back 409 REUSED after the form changed must not say the changed entry saved. This falls under the honesty fixes Jason approved (OD-2026-11-19-009). The injury page and `SessionStaffNotesPanel` carry the same case and become a follow-up (ACTIVE_WORK).
+8. **PUNCH-1 items 1, 2, 3 and 5 (all A):**
+   - 1a #2407 (comment 7399962178, 03:20:17Z): camera height list A, five stored values (`floor`, `waist`, `chest`, `head`, `above_head`); sync cue stays `> 0`; frame rate left out when no file read is accepted. Applies Jason's "A: Add both now" (OD-2026-12-03-018).
+   - 1b #2409 (comment 7399961750, 03:20:15Z): size A, one PR.
+   - 2a #2416 (comment 7405183769, 07:51:35Z): 2a-Q1 A and 2a-Q2 A.
+   - 3 #2420 (comment 7406507424, 08:51:29Z): 3-Q1 A, one press.
+   - 5a #2423 (comment 7406508048, 08:51:30Z): 5a-Q1 A and 5a-Q2 A.
+   - 5b #2424 (comment 7411335154, 12:21:41Z): 5b-Q1 A and 5b-Q2 A. The same-coach latent case is revisited when a second labeller is added (ACTIVE_WORK).
+9. **CF-33 (REPORTED: TO_BACKBONE.md, reply to note 79, item 4; message at line 6515).** Applied under OD-2026-10-27-001 (Backbone precedence): the 7 claims from the DOC-133 column drop, so 19 of the 26 matched transfer claims go to a coach. The 147 no-match rows stay out.
+10. **PUNCH-1 item 4 (#2390 comment 7411334502, 12:21:39Z): GO for 4a-m, 4a-1 and 4a-2, 4-Q1 A and 4-Q2 A**, checked against OD-2026-10-03-001. Also: 4a-m #2426 (comment 7412771225, 13:21:40Z) 4a-m-Q1 A, 4a-m-Q2 A and 4a-1-Q A; 4a-1 #2430 (comment 7412771705, 13:21:42Z) size A. 4b needs Jason's signed-in staging check before release (STATUS.md 12:3xZ).
+11. **PUNCH-1 items 7 and 8 (#2390 comment 7412772776, 13:21:44Z): GO.** Item 7: 7-Q1 A, 7-Q2 A, 7-Q3 A, 7-Q4 A (7a, 7b-1, 7b-2). Item 8: 8-Q1 A, 8-Q2 A, 8-Q3 A (8a, 8b-1, 8b-2, 8c), under OD-2026-12-03-016. The GO approves only the permission changes it names. 8b-2 is marked ready only after PUNCH-0 section 2.4 items 4 and 5 are answered.
+12. **D16-WIDEN #2399 (comment 7399961319, 03:20:14Z): size A**, one PR. Merged as `1443048b`.
+13. **R-D-Q1 (REPORTED: TO_BACKBONE.md, reply to note 80, 2026-12-04T03:01Z; STATUS.md 03:01Z): the headline counts core capabilities only.** Gated and optional rows stay listed separately and are not counted as owed. No ruling of Jason's was found under "core", "gated", "optional", "capabilit" or "crosswalk".
+14. **SP14-1 #2412 CONFLICT, A (comment 7404570349, 07:21:07Z).** The two contact-level checks stay out of `vocabularies.ts`; the run-table privacy gates stay as they are (OD-2026-10-07-011 ruling 2). No gate allow-list edits in SP14.
+15. **The pre-release timeout judged non-blocking (REPORTED: STATUS.md 2026-12-04T06:22Z).** pre-release-migrations 47269626594 hit its 90-minute timeout with 449 PASS and 0 FAIL and the three new migrations' suites among the passes; staging had applied all three; App Overwatch proceeded to production (OD-2026-12-03-020).
+
+**Ruling:** none by Jason. He is told about each call in one line and may correct it.
+
+**Status:** recorded 2026-12-04 by PR.
+
+---
+
+## OD-2026-12-04-001 -- Floor Card names, finish ladder and adult records; D16 test-login cleanup apply; the grant mailbox login stays; the six startable training tracks are loaded without the check
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab), all typed in the chat after App Overwatch's eight-question message:
+- "what questions do you have" at line 8766 (2026-12-04T15:21:05.763Z);
+- App Overwatch's eight questions at line 8790 (15:21:40Z);
+- "expand on each of your questions what do they do and pros cons and cost" at line 8801 (15:23:10.213Z), answered with the pros, cons and costs (not recorded here);
+- the answer at line 8852 (15:31:21.986Z), and App Overwatch's reply at line 8885 (15:32:31Z);
+- the answer at line 8890 (15:41:12.887Z), and the reply at line 8956 (15:43:22Z);
+- the answer at line 8967 (15:47:05.537Z), and the reply at line 9024 (15:48:28Z).
+
+**Jason (2026-12-04 15:21:05 UTC):** *"what questions do you have"*
+
+App Overwatch asked (line 8790, copied by script; the questions as put):
+
+> I have eight questions for you, each with my recommended option first. You can answer in one line, for example `1A 2A 3A 4A 5 yes 6 yes 7 yes 8B`.
+>
+> **1. Athlete's earned page name (Floor Card build, #2415).**
+> - **A (recommended) Earned.** The achievements panel already uses that heading.
+> - **B My Locker.** The Room Map already has "The Locker", so it would read as the same place twice.
+> - **C My Kit.**
+>
+> *Plain:* the athlete's own page of seals, milestones, coach recognitions, goals and 1% Club. The name is its title and menu door.
+>
+> **2. Adult's own earned page name (#2428).**
+> - **A (recommended) What You Have Earned.**
+> - **B My Earned.**
+> - **C** "My" plus the name from question 1.
+>
+> *Plain:* the page where a coach, staff member, volunteer, board member or parent sees what they've earned. It can't be "Earned", because coaches and parents already get an "Earned" door for looking at an athlete's page.
+>
+> **3. Floor Card Q3: what unlocks each locker finish?**
+> - **A (recommended):** each finish is tied to something the athlete already earns, with no counts:
+>   - plank from the start;
+>   - canvas at the first milestone;
+>   - hide at the first coach recognition;
+>   - brass at a confirmed 1% Club membership.
+> - **B:** you set the ladder yourself. The design mock only shows "Plank · start" and "Canvas · 30 days".
+>
+> *Plain:* A adds no new number for kids to chase.
+>
+> **4. Floor Card Q6: build a new recognition record for adults?**
+> - **A (recommended):** yes. Only the gym admin gives it, from a fixed list of positive kinds, with no points.
+> - **B:** yes, and coaches can give it too.
+> - **C:** no new record. Adult cards show only what the app already tracks, so a board member's card stays empty.
+>
+> *Plain:* staff, volunteers, board members and most parents have nothing in the app that counts as earned. A gives them something a person awards, the way a coach recognises an athlete.
+>
+> **5. Test-login cleanup (D16): retire the test logins in production?**
+> - **Yes:** I run the cleanup on the exact list from the report: 35 logins retired, 6 held back. Production then asks for your approval click, and I don't click it for you.
+> - **No:** nothing changes.
+>
+> *Plain:* this clears out fake accounts left from testing.
+>
+> **6. Is grant@ a real person?**
+> - **Yes:** it stays.
+> - **No:** it joins the cleanup.
+>
+> *Plain:* it's one of the 6 logins held back until you say.
+>
+> **7. Is admin-local-probe a test login?**
+> - **Yes:** it joins the cleanup.
+> - **No:** it stays.
+>
+> *Plain:* also one of the 6 held back.
+>
+> **8. Check that the six startable training tracks exist in production.**
+> - **A:** you run one read-only command I give you, using the Run button.
+> - **B:** skip the check.
+>
+> *Plain:* the app's start list names six tracks. The safety check that screens my actions blocked me from reading the production database myself. The command only reads; it changes nothing.
+
+**Jason (15:23:10 UTC):** *"expand on each of your questions what do they do and pros cons and cost"*
+
+**Jason (15:31:21 UTC):** *"1C name it locker, 2A 3b 4 c 5 all member are nt real yet  or atleast not in real time use 6 is the grant email to keep it seperate from treasrer no keep it active 6 A"*
+
+**Jason (15:41:12 UTC):** *"A it needs to real action not just taking up space on the roster B yes along with everythng that ready c which one are you talking about"*
+
+**Jason (15:47:05 UTC):** *"A describe 1% membership  7 what email is with it  8 skip just get it in there"*
+
+**Rulings (App Overwatch's reading of the numbers is stated for each; his words govern):**
+1. **Athlete's earned page: "Locker".** He wrote "1C", but option C in the card was "My Kit" and "My Locker" was B, so App Overwatch took his words *"name it locker"*. Cost stated once: the Room Map already has a place called "The Locker", which stays as it is, so two places share the name. Posted on #2415 and #2417 (comments 7416013749, 7416014374).
+2. **Adult's earned page: "What You Have Earned"** (his "2A"). Posted on #2428 (comment 7416014993).
+3. **Floor Card Q3, option B: Jason sets the finish ladder** (his "3b"). His principle, in his words: *"it needs to real action not just taking up space on the roster"*. The ladder itself is **not ruled**: App Overwatch put an attendance ladder (A) and a mixed ladder (B) to him, and his later *"A describe 1% membership"* was not taken as a ruling because he asked for the 1% Club to be described first (App Overwatch described it at line 9024; "Still needed: Ladder"). FC-2b waits for the ladder. Posted on #2408 (comment 7416015535).
+4. **Floor Card Q6, option C: no new adult recognition record** (his "4 c"). FC-6a and FC-6b are dropped; the plan has one migration, not two. Cost stated once: board members' cards stay empty and staff and volunteer cards stay thin. This narrows OD-2026-12-03-019 item 1 (C: Every user) to adult cards that carry existing records only. Comment 7416015535.
+5. **D16: apply the test-login cleanup in production.** He said *"all member are nt real yet  or atleast not in real time use"*, then *"B yes"*. App Overwatch read *"B yes"* as the plain "yes, apply" it had asked for (line 8885). The apply is the one in OD-2026-12-03-014: retire the 35 logins in the 2026-12-04 report, hold 6, leave the 21 athlete records the cleanup treats as real. cleanup-test-logins production apply run **47367775919**, dispatched 15:42:25Z on `d420f61d`, checks the list first and stops if it changed. It waited on his production-gate approval (read with `gh run view` at drafting, OBSERVED); the 60-second rule does not cover it.
+6. **"along with everythng that ready" (App Overwatch's reading, INFERRED): release main.** App Overwatch started a release of main `d420f61d` through staging at 15:42Z and said: "If you didn't mean a release, say stop before then." Production goes only after his signed-in staging check of the OFF-3 PIN screens and the REC-2 Passbook behaviour reports.
+7. **The grant mailbox login stays active.** *"6 is the grant email to keep it seperate from treasrer no keep it active"*: the login is the gym's grant mailbox, kept separate from the treasurer's. App Overwatch took it as "real, keep" (it was already one of the 6 held back). His trailing *"6 A"* was not applied: App Overwatch asked which question it was for (line 8885) and he answered questions 7 and 8 by number instead.
+8. **The six startable training tracks: skip the check and load them** (his "8 skip just get it in there"). seed-reference-data production apply, dataset training-tracks, run **47368801642**, dispatched 15:48:00Z on `d420f61d`; all tracks in one transaction; unchanged ones are skipped and a changed one gets a new version. It waited on his gate approval (OBSERVED at drafting).
+
+**Not ruled here:**
+- the finish ladder (item 3);
+- whether the admin-local-probe login is a test login: he asked *"7 what email is with it"* and was told it has none (cleanup report); App Overwatch's question "retire it, Yes or No" is open and the login stays in the held 6;
+- the production release of `d420f61d` (waits on his staging check).
+
+**Status:** recorded 2026-12-04 by PR.
+
+---
+
+## OD-2026-12-03-020 -- Release of main `1443048b` to production: "Everything is checked release andcdeploy"
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): Jason's typed message at line 7251 (2026-12-04T04:50:46.544Z), typed after App Overwatch's quiet-check message at line 7246 (04:41:22Z), which still listed the D16 cleanup and the six plan ids as waiting on him. No question card preceded it.
+
+**Jason (2026-12-04 04:50:46 UTC):** *"Everything is checked release andcdeploy"*
+
+**Reading (App Overwatch's, INFERRED):** it answers the open release-timing question (OD-2026-12-03-010, asked once, not answered then) and covers main `1443048b` with its three unreleased migrations: `app-note-events`, `medical-restriction-issuer`, `athlete-injury-request-key` (STATUS.md 2026-12-04 04:51Z).
+
+**What was done (each run re-read with `gh run view` on 2026-12-04, OBSERVED, unless marked REPORTED):**
+- Staging migrations on `1443048b`: apply-migrations 47269630233 (app-note-events, after one re-run on an Azure-hosted runner), 47270053370 (medical-restriction-issuer), 47270210374 (athlete-injury-request-key), all success.
+- deploy-staging 47270440057, success on `1443048b98e87d0dd670eb7897a26d857071be2e`; the image digest is the staging artifact.
+- pre-release-migrations 47269626594 was **cancelled** at its 90-minute job timeout (started 04:51:40Z, ended 06:21:56Z). Its log counted 449 PASS and 0 FAIL, including the pg suites for the three new migrations (REPORTED, STATUS.md 06:22Z; the count was not re-read). App Overwatch judged the timeout non-blocking (OD-2026-12-04-002 item 15) and went on.
+- Production migrations, apply-migrations success on `1443048b`: 47280852926 (app-note-events), 47281249720 (medical-restriction-issuer), 47281630143 (athlete-injury-request-key).
+- deploy-production **47282036448**, success on `1443048b98e87d0dd670eb7897a26d857071be2e`, started 06:31:51Z, finished 06:35:57Z. Its gate was approved by App Overwatch under the 60-second rule, with the comment quoting these words (approvals API, OBSERVED; the 06:31Z approval time is REPORTED, STATUS.md). Revision `app-ppbf-production--0000235` (REPORTED, STATUS.md 06:36Z). Home page 200 (REPORTED).
+
+**Ruling:** release main `1443048b` to production. Done.
+
+**Not ruled here:** the next release (main moved to `d420f61d` by 13:21Z; see ACTIVE_WORK).
+
+**Status:** recorded 2026-12-04 by PR.
+
+---
+
+## OD-2026-12-03-019 -- Research answers: Floor Card "C: Every user" (against the recommendation), transfer claims "A: PPBF wrote both", drill cue "A: Both cues + stop rule (Recommended)"; the grappling log question was skipped
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): App Overwatch's question card at line 6276 (2026-12-04T02:13:17.565Z, four questions) and Jason's answers at line 6283 (2026-12-04T02:18:07.402Z). The cost note to Jason is App Overwatch's message at line 6515 (02:22:21.174Z).
+
+App Overwatch asked (the questions as put; option text copied by script from the card):
+
+**R-G (Floor Card):**
+
+> R-G Floor Card / Individual Workspace (approved 2026-09-29 as an idea only): what should the first build be? The name gets asked later ("Floor Card" is already used). PLAIN: a personal page showing what each athlete has earned. Show it as-is, let them arrange it, or give every adult one too?
+> - "A: Earned locker (Recommended)": Read-only page of what the athlete already earned (seals, milestones, recognitions, goals, 1% Club). Athlete, coach and guardian on tablet/phone, never the gym TV. No new data. About 1 lane, 2 PRs.
+> - "B: Personal bay": A, plus the athlete chooses what is shown and a locker finish, and pins a goal. One migration, about 4 PRs, plus artwork.
+> - "C: Every user": B, plus cards for coaches, staff and parents. Needs new accomplishment records for adults. 2+ lanes, 6+ PRs.
+
+**R-F (transfer claims):**
+
+> R-F transfer claims (you said "Rewrite against our drills"): who wrote DOC-108 (Neuro_Boxing_LifeSkill_Matrix.csv) and DOC-133 (Non-Contact Boxing Development Map)? All 26 claims that match our drills come from these two. No option is recommended; only you know. PLAIN: did PPBF write these two papers?
+> - "A: PPBF wrote both": You or a PPBF coach wrote them. The matched rows go to a coach to check.
+> - "B: Someone outside PPBF": Name the source in the notes. The rows stay held.
+> - "C: Not sure": Both stay held and the matched rows wait.
+
+**R-H (drill cue):**
+
+> R-H Technique Hold Under Volume drill (blocked until it has a cue): which draft goes to a coach to approve? Cues: "Guard returns after every punch." (PPBF's own words, already on 19 drills) and "Land the last one like the first." (new); stop rule: stop when form breaks sooner each bout and rest no longer brings it back. PLAIN: pick which tips a coach checks; the coach can still change the words.
+> - "A: Both cues + stop rule (Recommended)": Keeps PPBF's guard cue, adds one for clean punches late in the work, and fills the drill's stop-rule gap.
+> - "B: Guard cue + stop rule": Least new text.
+> - "C: Both cues, no stop rule": The drill keeps only its own reset corrections and the re-warm rule.
+
+**R-E (grappling log), as put:**
+
+> R-E grappling log (you said "Research, then you approve"): which fields does a coach fill in for a grappling or wrestling round, including a choke completed on a member under 18? (OD-2026-10-27-001 already says chokes on minors are recorded.) PLAIN: what does a coach write down after a grappling round, and how much more when a choke finishes on a kid or someone blacks out?
+> - "A: Round + choke detail (Recommended)": Short round fields every round; about 10 more fields open only when a choke finishes on a member under 18 or anyone blacks out. Entered on the coach's phone or desk, never kiosk, class screen or TV.
+> - "B: Full record every choke": Who, when, which hold, duration/tap, loss of consciousness yes/no, coach present, follow-up, for every completed choke, even a routine tap.
+> - "C: Round fields only": Today's code: a finished choke needs only a short coach note.
+
+**Jason (2026-12-04 02:18:07 UTC), the answers on the card:**
+- R-G: *"C: Every user"*
+- R-F: *"A: PPBF wrote both"*
+- R-H: *"A: Both cues + stop rule (Recommended)"*
+- R-E: **skipped.** The tool's own reply was: "The user skipped question 1; a skip is not a yes."
+
+**Rulings:**
+1. **R-G, option C, against the recommended A.** The Floor Card / Individual Workspace is built for every user: athletes, and also coaches, staff and parents. Cost stated to him once (message at line 6515): adults have nothing to earn in the app today, so C needs new accomplishment records for adults, about 2 or more lanes and 6 or more PRs; A would have been about 1 lane and 2 PRs. It is built as he chose. Lane FLOORCARD started (plan #2408). The page names and the two later answers that narrowed this are in OD-2026-12-04-001.
+2. **R-F.** PPBF wrote DOC-108 and DOC-133. The matched claims go to a coach to check. App Overwatch then applied CF-33 (OD-2026-12-04-002 item 9).
+3. **R-H.** Both cues ("Guard returns after every punch." and "Land the last one like the first.") and the stop rule go to a coach to approve; the coach can still change the words.
+4. **R-E: no ruling.** He skipped it. It is held open and is not re-asked; no lane opened.
+
+**Not ruled here:** any grappling or wrestling log field; the coach's approval of the transfer claims or the cues (a coach picks); whether adults get a new recognition record (OD-2026-12-04-001 item 4 later says no).
+
+**Status:** recorded 2026-12-04 by PR.
+
+---
+
+## OD-2026-12-03-018 -- PUNCH-1 per-take filming facts: "A: Add both now" (camera height from a short fixed list and a sync cue go into PR 1a's migration now)
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): App Overwatch's next-step question at line 6102 (2026-12-04T01:46:04.329Z), its full wording in the message at line 6107 (01:46:14.125Z), and Jason's answer at line 6111 (2026-12-04T01:50:31.954Z).
+
+App Overwatch asked (line 6107):
+
+> One question needs you. It holds PUNCH-1's first migration.
+>
+> **Official:** research R1 (`2026-12-03-punch-plan-final-validation.md`) recommends that each filmed take records how it was filmed. I've told the lane to add the technical half: frame rate and resolution, read from the video file with no coach effort. The coach half adds two per-take steps to items 1 and 2:
+> - the coach picks the camera height from a short fixed list;
+> - grouped multi-phone takes start with one cue every camera sees and hears, such as a glove slap on a pad, which the coach marks in each angle.
+>
+> The options:
+> - **A (recommended):** add both now, in PR 1a's migration. The cost is about one extra coach action per take, with no money and no GPU.
+> - **B:** not yet. Revisit after the first footage, with a second migration later.
+>
+> **Plain English:** so the punch AI's answer key knows how high each camera was and can line up the angles of the same punch. The cost is roughly one extra tap or pad slap per take. Adding it now avoids a second database change later.
+
+The card's own question was *"PUNCH-1: add the per-take camera height and sync cue now?"* with the options "A: Add both now" and "B: Not yet".
+
+**Jason (2026-12-04 01:50:31 UTC):** *"A: Add both now"*
+
+**Ruling:** PUNCH-1 PR 1a's migration `capture-take-marks` carries both coach-side facts now.
+- The coach picks the camera height from a short fixed list.
+- Grouped multi-phone takes get a sync cue every camera sees and hears, marked in each angle.
+- The technical half (frame rate and resolution, read from the video file) was already App Overwatch's call (#2390 comment 7398079840).
+
+**What was done:** App Overwatch relayed it on #2390 (comment 7398294454, 2026-12-04T01:50:46Z). The camera-height list and the sync cue rule are in OD-2026-12-04-002 item 8. #2407 (PR 1a) merged as `8296e0e1` (STATUS.md 2026-12-04 08:53Z, REPORTED); the migration was not applied in production at that point.
+
+**Not ruled here:** the exact heights (App Overwatch's call, OD-2026-12-04-002); any training run or spending (OD-2026-12-03-016).
+
+**Status:** recorded 2026-12-04 by PR.
 
 ---
 
