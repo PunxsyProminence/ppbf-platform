@@ -42,6 +42,7 @@ import {
   msFromMediaSeconds,
 } from '@/src/lib/clipTime';
 import ClusterNav from '@/components/ClusterNav';
+import RemarkStart from './RemarkStart';
 
 /**
  * THE ANNOTATION BENCH -- one coach, one clip, one independent reading.
@@ -130,6 +131,8 @@ interface AnnotationSet {
   ontology_version: string;
   status: string;
   submitted_at: string | null;
+  /** 1 for a first reading; a re-mark is 2 or more (the calibration-remark-pass migration). */
+  pass_number: number;
 }
 
 interface AnnotationEvent {
@@ -575,6 +578,11 @@ export default function CoachCalibrationPage() {
      Written this way round so a status this build has never heard of fails
      CLOSED rather than open. */
   const canEdit = annotationSet !== null && annotationSet.status === 'in_progress';
+  /* Which pass is on screen. Unreadable is null, and then nothing offers a
+     re-mark: blinding.ts fails closed on an unreadable pass number too. */
+  const passNumber = annotationSet !== null && Number.isInteger(annotationSet.pass_number) && annotationSet.pass_number >= 1
+    ? annotationSet.pass_number
+    : null;
 
   /* A set whose version holds body points. Everything below that marks a
      point is behind this; a 0.1 set never sees it. */
@@ -939,6 +947,36 @@ export default function CoachCalibrationPage() {
       setBusy(false);
     }
   }, [clip, loadBodyData]);
+
+  /* A re-mark (item 3): the server opens the next pass, empty. The page then
+     re-reads the set and its events rather than taking the new set alone,
+     because the submitted pass's events are still on screen and nothing else
+     clears them. A refusal says why and leaves the submitted pass showing. */
+  const remarkSet = useCallback(async () => {
+    if (!clip) return;
+    setBusy(true);
+    setRefusal('');
+    setNotice('');
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/calibration/annotation-set`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ calibration_clip_id: clip.calibration_clip_id, remark: true }),
+      });
+      if (!response.ok) {
+        setRefusal(await readError(response));
+        return;
+      }
+      setDraft(null);
+      setConfirmingSubmit(false);
+      setConfirmingEventAction(null);
+      await reloadEvents(clip.calibration_clip_id);
+      setNotice('Your re-mark is open and empty. Mark the clip as you see it now.');
+    } finally {
+      setBusy(false);
+    }
+  }, [clip, reloadEvents]);
 
   const saveDraft = useCallback(async () => {
     if (!draft || !annotationSet || !clip) return;
@@ -1617,6 +1655,7 @@ export default function CoachCalibrationPage() {
                   </h2>
                   {annotationSet ? (
                     <span className={canEdit ? 'badge badge--monitor' : 'badge badge--cleared'}>
+                      {passNumber !== null && passNumber > 1 ? `Pass ${passNumber} · ` : ''}
                       {canEdit ? 'In progress' : 'Submitted · read-only'}
                     </span>
                   ) : null}
@@ -1790,9 +1829,11 @@ export default function CoachCalibrationPage() {
                 <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
                   This set was submitted{annotationSet.submitted_at ? '' : ''} and is read-only. It
                   cannot be reopened, here or anywhere else -- a pass that could be revised after
-                  seeing the other annotator&apos;s work would not be an independent reading. A
-                  genuine re-annotation is a new set.
+                  seeing the other annotator&apos;s work would not be an independent reading.
                 </p>
+              ) : null}
+              {annotationSet.status === 'submitted' && passNumber !== null ? (
+                <RemarkStart passNumber={passNumber} busy={busy} onRemark={() => { void remarkSet(); }} />
               ) : null}
 
               {events.length === 0 ? (

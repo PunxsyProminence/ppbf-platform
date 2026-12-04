@@ -49,6 +49,7 @@ const OPEN_SET = {
   ontology_version: 'boxing-ontology-0.1',
   status: 'in_progress',
   submitted_at: null,
+  pass_number: 1,
 };
 
 const PUNCH_EVENT = {
@@ -127,11 +128,16 @@ interface Options {
   submitSet?: unknown;
   /** A body-points write's answer; undefined falls back to the echo. */
   bodyWriteResponse?: (path: string, method: string, body: Record<string, unknown>) => { ok: boolean; body: unknown } | undefined;
+  /** The answer to a re-mark (`remark: true`); by default the new pass, `afterRemark.set`. */
+  remarkResponse?: () => { ok: boolean; body: unknown };
+  /** What the workspace read answers once a re-mark has been opened. */
+  afterRemark?: { set: unknown; events: unknown[] };
 }
 
 const calls: Array<{ url: string; method: string; body: unknown }> = [];
 
 function mockFetch(options: Options = {}) {
+  let remarked = false;
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -203,8 +209,16 @@ function mockFetch(options: Options = {}) {
       });
     }
     if (url.includes('/api/pilot/calibration/annotation-set')) {
+      if (method === 'POST' && typeof init?.body === 'string' && (JSON.parse(init.body) as { remark?: unknown }).remark === true) {
+        const outcome = options.remarkResponse?.() ?? { ok: true, body: { ok: true, created: true, set: options.afterRemark?.set } };
+        if (outcome.ok) remarked = true;
+        return json(outcome.body, outcome.ok);
+      }
       if (method === 'POST') {
         return json({ ok: true, created: true, set: OPEN_SET });
+      }
+      if (remarked && options.afterRemark) {
+        return json({ ok: true, project: PROJECT, clip: CLIP, set: options.afterRemark.set, events: options.afterRemark.events });
       }
       return json({
         ok: true,
@@ -2023,5 +2037,91 @@ describe('a received punch (boxing-ontology-0.5; plan #2350, RP-4)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add punch' }));
     });
     expect(optionsOf('Counter against')).toEqual(['', 'evt-jab']);
+  });
+});
+
+describe('re-marking a clip blind (PUNCH-1, item 3)', () => {
+  const SUBMITTED = { ...OPEN_SET, status: 'submitted', submitted_at: '2026-08-01T00:00:00.000Z' };
+  const PASS_2 = { ...OPEN_SET, annotation_set_id: 'set-2', pass_number: 2 };
+  const remarkButton = () => screen.queryByRole('button', { name: 'Re-mark this clip blind' });
+  const remarkPosts = () => calls.filter(
+    (call) => call.url.endsWith('/calibration/annotation-set') && call.method === 'POST',
+  );
+
+  test('a submitted first pass offers it, and says pass 2 opens empty and pass 1 leaves this screen', async () => {
+    global.fetch = mockFetch({ set: SUBMITTED, events: [PUNCH_EVENT] });
+    await openClip();
+
+    expect(remarkButton()?.hasAttribute('disabled')).toBe(false);
+    expect(screen.getByTestId('remark-start').textContent).toContain(
+      'Pass 2 opens empty, and from then on this screen shows you that pass, not pass 1',
+    );
+    expect(screen.getByTestId('remark-start').textContent).toContain('Pass 1 stays submitted as it is.');
+    // A first pass is not labelled with its number: nothing changes for a coach who never re-marks.
+    expect(screen.getByText('Submitted · read-only')).toBeTruthy();
+    expect(screen.queryByText(/genuine re-annotation is a new set/)).toBeNull();
+  });
+
+  test.each([
+    ['an open set', OPEN_SET],
+    ['no set', null],
+    ['a status this build does not recognise', { ...SUBMITTED, status: 'adjudicated' }],
+    ['a submitted set whose pass number cannot be read', { ...SUBMITTED, pass_number: undefined }],
+    ['a submitted set with pass number 0', { ...SUBMITTED, pass_number: 0 }],
+  ])('%s offers no re-mark', async (_label, set) => {
+    global.fetch = mockFetch({ set, events: [] });
+    await openClip();
+
+    expect(remarkButton()).toBeNull();
+  });
+
+  test('it asks for the next pass in so many words, then shows that pass, empty and open, with its number', async () => {
+    global.fetch = mockFetch({ set: SUBMITTED, events: [PUNCH_EVENT], afterRemark: { set: PASS_2, events: [] } });
+    await openClip();
+    expect(screen.getAllByTestId('annotation-event')).toHaveLength(1);
+    const readsBefore = calls.filter((call) => call.url.includes('/annotation-set?')).length;
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+
+    expect(remarkPosts().map((call) => call.body)).toStrictEqual([{ calibration_clip_id: 'clip-1', remark: true }]);
+    // Re-read, not taken from the answer alone: the submitted pass's events are gone.
+    expect(calls.filter((call) => call.url.includes('/annotation-set?')).length).toBe(readsBefore + 1);
+    expect(screen.queryAllByTestId('annotation-event')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Add punch' })).toBeTruthy();
+    expect(screen.getByText(/Pass 2 ·/).textContent).toBe('Pass 2 · In progress');
+    expect(screen.getByText('Your re-mark is open and empty. Mark the clip as you see it now.')).toBeTruthy();
+    expect(remarkButton()).toBeNull();
+  });
+
+  test('a refusal says why and leaves the submitted pass on screen as it was', async () => {
+    global.fetch = mockFetch({
+      set: SUBMITTED,
+      events: [PUNCH_EVENT],
+      remarkResponse: () => ({
+        ok: false,
+        body: { error: 'Forbidden: this clip was re-marked from another window while this request waited; reload it before re-marking again' },
+      }),
+    });
+    await openClip();
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+
+    expect(screen.getByText(/re-marked from another window/)).toBeTruthy();
+    expect(screen.getAllByTestId('annotation-event')).toHaveLength(1);
+    expect(screen.getByText('Submitted · read-only')).toBeTruthy();
+    expect(remarkButton()?.hasAttribute('disabled')).toBe(false);
+  });
+
+  test('a submitted later pass shows its number and offers the pass after it', async () => {
+    global.fetch = mockFetch({ set: { ...SUBMITTED, annotation_set_id: 'set-2', pass_number: 2 }, events: [] });
+    await openClip();
+
+    expect(screen.getByText(/Pass 2 ·/).textContent).toBe('Pass 2 · Submitted · read-only');
+    expect(screen.getByTestId('remark-start').textContent).toContain('Pass 3 opens empty');
+    expect(screen.getByTestId('remark-start').textContent).toContain('not pass 2');
   });
 });
