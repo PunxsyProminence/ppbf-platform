@@ -723,6 +723,97 @@ describe('workout templates', () => {
     ]);
   });
 
+  // Jason, 2026-12-04 (lane NOTSET): a template's difficulty and length may be "not set". Needs the
+  // workout-template-not-set migration, which the full schema applies.
+  it('a blank difficulty or length loads as not set (NULL); the same file again is unchanged; setting one, or clearing it by a blank cell, is a new version, and every older version keeps its values; a file without the columns is refused', async () => {
+    const admin = await createGymWithDisciplines('gym_not_set');
+    const template = MINT.template('Open rounds');
+    const items = [itemRow(template, 1, '', { item_id: MINT.templateItem(template, '1'), free_text_drill: 'Shadowbox two rounds' })];
+    const facts = async () =>
+      (
+        await observer.query(
+          `select version, active, difficulty, duration_minutes from pilot.workout_templates
+            where organization_id = 'gym_not_set' and lineage_id = $1 order by version`,
+          [template],
+        )
+      ).rows;
+    const withRow = (overrides: Record<string, string>) => templatePackage([templateRow(template, { name: 'Open rounds', ...overrides })], items);
+
+    // New, both blank: stored as NULL, not '' and not the old 'intermediate' default.
+    const blank = withRow({ difficulty: '', duration_minutes: '' });
+    const first = await applyCommitted('gym_not_set', admin, blank);
+    expect(unitOf(first.plan, 'workout-templates', template)).toMatchObject({ outcome: 'new', toVersion: 1 });
+    expect(await facts()).toEqual([{ version: 1, active: true, difficulty: null, duration_minutes: null }]);
+
+    // The same file again: a blank cell and a stored NULL read alike, so nothing to do.
+    expect((await plan('gym_not_set', admin, blank)).counts['workout-templates']).toEqual({ new: 0, new_version: 0, unchanged: 1, absent: 0, reject: 0 });
+
+    // Setting them is a revision; v1 keeps not set.
+    await applyCommitted('gym_not_set', admin, withRow({ difficulty: 'advanced', duration_minutes: '60' }));
+    expect(await facts()).toEqual([
+      { version: 1, active: false, difficulty: null, duration_minutes: null },
+      { version: 2, active: true, difficulty: 'advanced', duration_minutes: 60 },
+    ]);
+
+    // A file without the two columns says nothing about them: refused, naming each, and nothing is written
+    // (App Overwatch, Q3 = C on #2441). Only a blank cell means not set.
+    const { header } = readCsv(committedText(TEMPLATES_CSV));
+    const without = header.filter((name) => name !== 'difficulty' && name !== 'duration_minutes');
+    const row = templateRow(template, { name: 'Open rounds' });
+    const noColumns = { [TEMPLATES_CSV]: writeCsv(without, [without.map((name) => row[name] ?? '')]), [ITEMS_CSV]: csv(ITEMS_CSV, items) };
+    const omitted = await plan('gym_not_set', admin, noColumns);
+    expect(omitted.blocking.map((finding) => [finding.code, finding.column]).sort()).toEqual([
+      ['missing_column', 'difficulty'],
+      ['missing_column', 'duration_minutes'],
+    ]);
+    await expect(applyCommitted('gym_not_set', admin, noColumns, omitted.planHash)).rejects.toThrow();
+    expect(await facts()).toEqual([
+      { version: 1, active: false, difficulty: null, duration_minutes: null },
+      { version: 2, active: true, difficulty: 'advanced', duration_minutes: 60 },
+    ]);
+
+    // Blank cells in columns the file carries: a revision back to not set; v2 keeps its values.
+    const third = await plan('gym_not_set', admin, withRow({ difficulty: '', duration_minutes: '' }));
+    expect(third.blocking).toEqual([]);
+    expect(unitOf(third, 'workout-templates', template)).toMatchObject({ outcome: 'new_version', fromVersion: 2, toVersion: 3 });
+    await applyCommitted('gym_not_set', admin, withRow({ difficulty: '', duration_minutes: '' }), third.planHash);
+    expect(await facts()).toEqual([
+      { version: 1, active: false, difficulty: null, duration_minutes: null },
+      { version: 2, active: false, difficulty: 'advanced', duration_minutes: 60 },
+      { version: 3, active: true, difficulty: null, duration_minutes: null },
+    ]);
+
+    // One set, one not: each stored as sent; every older version keeps its values.
+    await applyCommitted('gym_not_set', admin, withRow({ difficulty: 'elite', duration_minutes: '' }));
+    expect((await facts()).slice(2)).toEqual([
+      { version: 3, active: false, difficulty: null, duration_minutes: null },
+      { version: 4, active: true, difficulty: 'elite', duration_minutes: null },
+    ]);
+
+    // A blank cell in a column the file does carry clears a written value: v5 not set, v4 keeps 'elite'.
+    await applyCommitted('gym_not_set', admin, withRow({ difficulty: '', duration_minutes: '' }));
+    expect((await facts()).slice(3)).toEqual([
+      { version: 4, active: false, difficulty: 'elite', duration_minutes: null },
+      { version: 5, active: true, difficulty: null, duration_minutes: null },
+    ]);
+
+    // Items alone carry the stored not-set row forward as not set; the same items again are unchanged.
+    const itemsOnly = { [ITEMS_CSV]: csv(ITEMS_CSV, [{ ...items[0], coach_note: 'Hands up between rounds.' }]) };
+    await applyCommitted('gym_not_set', admin, itemsOnly);
+    expect((await facts()).slice(4)).toEqual([
+      { version: 5, active: false, difficulty: null, duration_minutes: null },
+      { version: 6, active: true, difficulty: null, duration_minutes: null },
+    ]);
+    expect((await plan('gym_not_set', admin, itemsOnly)).counts['workout-templates']).toEqual({ new: 0, new_version: 0, unchanged: 1, absent: 0, reject: 0 });
+
+    // A written value is still checked.
+    const refused = await plan('gym_not_set', admin, withRow({ difficulty: 'expert', duration_minutes: '181' }));
+    expect(refused.blocking.map((finding) => [finding.code, finding.column]).sort()).toEqual([
+      ['out_of_range', 'duration_minutes'],
+      ['unknown_value', 'difficulty'],
+    ]);
+  });
+
   it("a step an owner placed inside another follows its parent to each version's ids; the same files again are unchanged (TL-ORD)", async () => {
     // details.within_item_id names the item a step sits inside (D-PK73-3), by the id the file gives it;
     // issueOrder (workoutTemplates.ts) issues it straight after that item.
