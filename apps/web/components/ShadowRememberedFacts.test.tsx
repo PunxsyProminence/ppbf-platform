@@ -3,18 +3,19 @@
  */
 
 /**
- * MEM-1: "What SHADOW learned about you from your feedback", with Forget and
- * Replace.
+ * MEM-1: "SHADOW's remembered facts about you", with Forget and Replace.
  *
  * The ways this section could lie, each pinned below: a list that could not
- * be read shown as "nothing learned"; a row removed from the screen when the
- * server refused to forget it; a correction whose answer never came shown as
- * done, or as refused; a replace sent with nothing in it; one row's answer
- * closing another row's open box; or the server's answer (which says a
- * replaced value is kept but not used) swapped for a friendlier sentence of
- * the screen's own.
+ * be read shown as empty; a row removed from the screen when the server
+ * refused to forget it; a correction whose answer never came shown as done,
+ * as refused, or as failed when the list read again says it landed; a replace
+ * box that promises SHADOW will use what is typed (the server keeps it and
+ * does not); a replace sent with nothing in it; one row's answer closing
+ * another row's open box; a stale read landing over a newer one; or the
+ * server's answer swapped for a friendlier sentence of the screen's own.
  */
 
+import { StrictMode } from 'react';
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -39,9 +40,13 @@ jest.mock('@/client/shadowMemory', () => {
 const mockFetch = fetchOwnRememberedFacts as jest.MockedFunction<typeof fetchOwnRememberedFacts>;
 const mockCorrect = correctRememberedFact as jest.MockedFunction<typeof correctRememberedFact>;
 
-const HEADING = 'What SHADOW learned about you from your feedback';
-const EMPTY = 'SHADOW has not learned anything about you from your feedback.';
-const UNREADABLE = 'What SHADOW learned from your feedback could not be read.';
+const HEADING = 'SHADOW\'s remembered facts about you';
+const EMPTY = 'SHADOW has no remembered facts about you.';
+const UNREADABLE = 'SHADOW\'s remembered facts could not be read.';
+const REPLACE_LABEL = 'What is right instead?';
+const REPLACE_HINT = 'Saved with your request. SHADOW does not use it in answers.';
+const GONE = 'Checked again: it is no longer in the list.';
+const STILL_THERE = 'Checked again: it is still in the list.';
 const TOPIC_WORDS = 'Your feedback on answers filed under “recovery” was positive.';
 const FOLLOW_UP_WORDS = 'You asked follow-up questions.';
 
@@ -94,25 +99,54 @@ test('lists each fact in words, with how many times it was counted', async () =>
   expect(screen.queryByText(/engaged_topic_recovery/)).not.toBeInTheDocument();
 });
 
-test('an empty list says nothing was learned from feedback', async () => {
+test('an empty list says there are no remembered facts', async () => {
   mockFetch.mockResolvedValueOnce([]);
   await renderSection();
 
   expect(screen.getByText(EMPTY)).toBeInTheDocument();
 });
 
-test('a failed read never says nothing was learned, and can be tried again', async () => {
+test('a failed read never says the list is empty, and can be tried again', async () => {
   mockFetch.mockRejectedValueOnce(new ShadowMemoryRequestError(500, 'SHADOW could not read what it remembers.'));
   await renderSection();
 
   expect(screen.getByText(UNREADABLE)).toBeInTheDocument();
   expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
 
-  mockFetch.mockResolvedValueOnce([topicFact]);
+  mockFetch.mockRejectedValueOnce(new ShadowMemoryRequestError(500, 'SHADOW could not read what it remembers.'));
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   });
-  expect(screen.getByText(TOPIC_WORDS)).toBeInTheDocument();
+  // The button it pressed is gone or held; focus waits on the heading, and the
+  // result is said in a live region.
+  expect(screen.getByRole('heading', { name: HEADING })).toHaveFocus();
+  expect(screen.getByText(UNREADABLE).closest('[aria-live="polite"]')).not.toBeNull();
+
+  mockFetch.mockResolvedValueOnce([]);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  });
+  expect(screen.getByText(EMPTY).closest('[aria-live="polite"]')).not.toBeNull();
+  expect(screen.getByRole('heading', { name: HEADING })).toHaveFocus();
+});
+
+test('a read still in flight when the section goes away is dropped, never shown over a newer one', async () => {
+  // StrictMode mounts, unmounts and mounts again: the first read is aborted and
+  // answers last, with a list the newer read has already replaced.
+  let answerFirst: (facts: RememberedFactView[]) => void = () => {};
+  mockFetch.mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve; }));
+  mockFetch.mockResolvedValueOnce([followUpFact]);
+  await act(async () => {
+    render(<StrictMode><ShadowRememberedFacts /></StrictMode>);
+  });
+  expect(mockFetch).toHaveBeenCalledTimes(2);
+  expect((mockFetch.mock.calls[0][1] as AbortSignal).aborted).toBe(true);
+
+  await act(async () => {
+    answerFirst([topicFact]);
+  });
+  expect(screen.getByText(FOLLOW_UP_WORDS)).toBeInTheDocument();
+  expect(screen.queryByText(TOPIC_WORDS)).not.toBeInTheDocument();
 });
 
 test('a refused read says why in words, never the server\'s code', async () => {
@@ -199,7 +233,7 @@ test('a refused Forget keeps the row and says why in words', async () => {
   expect(mockFetch).toHaveBeenCalledTimes(1);
 });
 
-test('a Forget whose answer never came says the screen is not sure and reads the list again', async () => {
+test('a Forget whose answer never came reads the list again and says what it found', async () => {
   mockFetch.mockResolvedValueOnce([topicFact, followUpFact]);
   mockCorrect.mockRejectedValueOnce(new TypeError('Failed to fetch'));
   // The second read shows what the server now holds: the forget had landed.
@@ -210,13 +244,51 @@ test('a Forget whose answer never came says the screen is not sure and reads the
     fireEvent.click(screen.getByRole('button', { name: `Forget: ${TOPIC_WORDS}` }));
   });
 
-  expect(notice().textContent).toBe(NOT_SURE);
   expect(mockFetch).toHaveBeenCalledTimes(2);
+  expect(notice().textContent).toBe(GONE);
   expect(screen.queryByText(TOPIC_WORDS)).not.toBeInTheDocument();
   expect(screen.getByText(FOLLOW_UP_WORDS)).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: HEADING })).toHaveFocus();
 });
 
-test('a server failure on Forget is not sure either: it reads the list again, it does not say "refused"', async () => {
+test('an unknown outcome whose second read also fails says the screen is not sure, and never shows the list as empty', async () => {
+  mockFetch.mockResolvedValueOnce([topicFact]);
+  mockCorrect.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  await renderSection();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: `Forget: ${TOPIC_WORDS}` }));
+  });
+
+  expect(notice().textContent).toBe(NOT_SURE);
+  expect(screen.getByText(UNREADABLE)).toBeInTheDocument();
+  expect(screen.queryByText(EMPTY)).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: HEADING })).toHaveFocus();
+});
+
+test('while the list is read again, it stays on screen and every correction is held', async () => {
+  mockFetch.mockResolvedValueOnce([topicFact, followUpFact]);
+  mockCorrect.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  let answerSecond: (facts: RememberedFactView[]) => void = () => {};
+  mockFetch.mockReturnValueOnce(new Promise((resolve) => { answerSecond = resolve; }));
+  await renderSection();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: `Forget: ${TOPIC_WORDS}` }));
+  });
+
+  expect(screen.getByText(FOLLOW_UP_WORDS)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: `Forget: ${FOLLOW_UP_WORDS}` })).toBeDisabled();
+  expect(screen.getByRole('button', { name: `Replace: ${FOLLOW_UP_WORDS}` })).toBeDisabled();
+
+  await act(async () => {
+    answerSecond([followUpFact]);
+  });
+  expect(screen.getByRole('button', { name: `Forget: ${FOLLOW_UP_WORDS}` })).toBeEnabled();
+});
+
+test('a server failure on Forget reads the list again too, and never says "refused"', async () => {
   mockFetch.mockResolvedValueOnce([topicFact]);
   mockCorrect.mockRejectedValueOnce(
     new ShadowMemoryRequestError(500, 'SHADOW could not change what it remembers.', 'Internal server error'),
@@ -228,8 +300,8 @@ test('a server failure on Forget is not sure either: it reads the list again, it
     fireEvent.click(screen.getByRole('button', { name: `Forget: ${TOPIC_WORDS}` }));
   });
 
-  expect(notice().textContent).toBe(NOT_SURE);
   expect(mockFetch).toHaveBeenCalledTimes(2);
+  expect(notice().textContent).toBe(STILL_THERE);
   expect(screen.getByText(TOPIC_WORDS)).toBeInTheDocument();
   expect(screen.queryByText('That did not go through. Nothing was changed. Try again.')).not.toBeInTheDocument();
 });
@@ -241,11 +313,13 @@ test('Replace sends the trimmed value, refuses an empty one, and shows the serve
   await renderSection();
 
   fireEvent.click(screen.getByRole('button', { name: `Replace: ${TOPIC_WORDS}` }));
-  const box = screen.getByLabelText('What should SHADOW have instead?');
+  const box = screen.getByLabelText(REPLACE_LABEL);
   const save = screen.getByRole('button', { name: 'Save' });
 
   expect(box).toHaveFocus();
   expect(box).toHaveClass('input--kiosk');
+  // Said before Save, in the server's words: the typed value is kept, not used.
+  expect(box).toHaveAccessibleDescription(REPLACE_HINT);
   expect(save).toBeDisabled();
   fireEvent.change(box, { target: { value: '   ' } });
   expect(save).toBeDisabled();
@@ -272,7 +346,7 @@ test('another row\'s answer leaves an open replace box and its words alone, and 
   await renderSection();
 
   fireEvent.click(screen.getByRole('button', { name: `Replace: ${TOPIC_WORDS}` }));
-  fireEvent.change(screen.getByLabelText('What should SHADOW have instead?'), { target: { value: 'half typed' } });
+  fireEvent.change(screen.getByLabelText(REPLACE_LABEL), { target: { value: 'half typed' } });
   fireEvent.click(screen.getByRole('button', { name: `Forget: ${FOLLOW_UP_WORDS}` }));
 
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
@@ -282,7 +356,7 @@ test('another row\'s answer leaves an open replace box and its words alone, and 
   });
 
   expect(screen.queryByText(FOLLOW_UP_WORDS)).not.toBeInTheDocument();
-  expect(screen.getByLabelText('What should SHADOW have instead?')).toHaveValue('half typed');
+  expect(screen.getByLabelText(REPLACE_LABEL)).toHaveValue('half typed');
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
 });
 
@@ -293,7 +367,7 @@ test('Cancel closes the replace box, sends nothing and returns to that row\'s Re
   fireEvent.click(screen.getByRole('button', { name: `Replace: ${TOPIC_WORDS}` }));
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
-  expect(screen.queryByLabelText('What should SHADOW have instead?')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(REPLACE_LABEL)).not.toBeInTheDocument();
   expect(mockCorrect).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: `Replace: ${TOPIC_WORDS}` })).toHaveFocus();
 });

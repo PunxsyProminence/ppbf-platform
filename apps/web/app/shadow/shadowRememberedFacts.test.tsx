@@ -3,8 +3,8 @@
  */
 
 /**
- * MEM-1 on the SHADOW page: the "What SHADOW learned about you from your
- * feedback" section is shown to a role that may chat, and a role the page refuses (board) is shown
+ * MEM-1 on the SHADOW page: the "SHADOW's remembered facts about you" section
+ * is shown to a role that may chat, and a role the page refuses (board) is shown
  * the refusal alone -- the memory read is never even sent for it, because the
  * server would only refuse it too (shadowConversations.ts, board refused).
  */
@@ -99,9 +99,9 @@ async function renderPage(): Promise<void> {
   });
 }
 
-const HEADING = 'What SHADOW learned about you from your feedback';
+const HEADING = 'SHADOW\'s remembered facts about you';
 
-test.each(['coach', 'athlete', 'parent'])('a %s sees what SHADOW learned from their feedback', async (role) => {
+test.each(['coach', 'athlete', 'parent'])('a %s sees SHADOW\'s remembered facts about them', async (role) => {
   sessionRole = role;
   await renderPage();
 

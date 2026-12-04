@@ -120,6 +120,7 @@ describe('GET /api/pilot/shadow/memory', () => {
 
     expect(response.status).toBe(200);
     expect(body).toEqual({ success: true, facts });
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
     expect(mockList).toHaveBeenCalledWith(athlete);
   });
 

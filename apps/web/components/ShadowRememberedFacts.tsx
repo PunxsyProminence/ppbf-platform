@@ -14,27 +14,32 @@ import { apiBase } from '@/lib/apiBase';
 import { NOT_SURE, refusalWords } from '@/src/lib/serverRefusalWords';
 
 /**
- * MEM-1: what SHADOW learned about the signed-in person from their feedback,
- * with Forget and Replace (OVERWATCH GO on #2393). Only their own: the server
- * reads the session and nothing here names an account.
+ * MEM-1: SHADOW's remembered facts about the signed-in person, with Forget and
+ * Replace (OVERWATCH GO on #2393). Only their own: the server reads the
+ * session and nothing here names an account.
  *
- * WHAT THIS LIST IS, AND IS NOT. It is the profile's remembered facts, which
- * only the learning loop writes, and only from positive feedback
- * (shadowLearningLoop.ts factsFromSignal). SHADOW also keeps the person's last
- * ten chat topics on the same profile (shadowUserProfile.ts recent_topics);
- * those are not in this list and Forget cannot reach them. So the heading and
- * the empty state speak of what was learned from feedback, never of
- * everything SHADOW remembers.
+ * THIS IS ONE LIST, AND IT IS NAMED AS ONE. It is the profile's
+ * `remembered_facts`, which only the learning loop writes, from positive
+ * feedback (shadowLearningLoop.ts factsFromSignal). The same profile also keeps
+ * the last ten chat topics, the athletes a person discussed, and an answer
+ * style taken from thumbs-ups (shadowUserProfile.ts; shadowLearningLoop.ts
+ * maybeUpdateCommunicationStyle). None of those is in this list and Forget
+ * cannot reach them, so the heading and the empty state name the list and
+ * never claim to be everything SHADOW keeps.
  *
- * Three read states, not two. A list that could not be read must never say
- * "nothing learned"; a person told that has no reason to look again.
+ * Three read states, not two. A list that could not be read must never say it
+ * is empty; a person told that has no reason to look again.
  *
  * A correction has three outcomes, not two. A refusal (4xx) changed nothing,
  * so the row stays and says why. An answer that never came, or a 5xx, may or
- * may not have landed, so the screen says it is not sure and reads the list
- * again rather than guess. The answer shown after a correction that landed is
- * the server's own sentence: it says what was actually done -- including that
- * a replaced value is kept with the request and not used in answers.
+ * may not have landed, so the list is read again and the notice says what
+ * that read found. The answer shown after a correction that landed is the
+ * server's own sentence.
+ *
+ * Replace does not teach SHADOW the typed value: the server keeps it with the
+ * request and never uses it in answers (shadowConversations.ts
+ * submitMemoryCorrection, overwatch's ruling option A). The box says so
+ * before Save, in the server's words, so nobody types believing otherwise.
  */
 export default function ShadowRememberedFacts() {
   const headingId = useId();
@@ -44,7 +49,8 @@ export default function ShadowRememberedFacts() {
   /** Where focus goes after the next render: the heading, the open box, or a row's Replace. */
   const pendingFocus = useRef<{ to: 'heading' } | { to: 'input' } | { to: 'replace'; key: string } | null>(null);
 
-  const [readState, setReadState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
+  const [readState, setReadState] = useState<'unread' | 'loaded' | 'unavailable'>('unread');
+  const [reading, setReading] = useState(true);
   const [readError, setReadError] = useState('');
   const [facts, setFacts] = useState<RememberedFactView[]>([]);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -62,17 +68,20 @@ export default function ShadowRememberedFacts() {
     else replaceButtons.current.get(target.key)?.focus();
   });
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setReadState('loading');
+  /** Reads the list; the facts read, or null when it could not be read. The
+   *  list already on screen stays there while a read is in flight. */
+  const load = useCallback(async (signal?: AbortSignal): Promise<RememberedFactView[] | null> => {
+    setReading(true);
     setReadError('');
     try {
       const next = await fetchOwnRememberedFacts(apiBase(), signal);
-      if (signal?.aborted) return;
+      if (signal?.aborted) return null;
       setFacts(next);
       setErrors({});
       setReadState('loaded');
+      return next;
     } catch (error) {
-      if (signal?.aborted) return;
+      if (signal?.aborted) return null;
       // A refused read (a 4xx: signed out, not allowed) says why; anything
       // else is only that the list could not be read.
       setReadError(
@@ -81,6 +90,9 @@ export default function ShadowRememberedFacts() {
           : '',
       );
       setReadState('unavailable');
+      return null;
+    } finally {
+      if (!signal?.aborted) setReading(false);
     }
   }, []);
 
@@ -97,7 +109,7 @@ export default function ShadowRememberedFacts() {
   }
 
   async function correct(fact: RememberedFactView, correctedValue?: string) {
-    if (busyKey) return;
+    if (busyKey || reading) return;
     setBusyKey(fact.key);
     setNotice('');
     setErrors((prev) => ({ ...prev, [fact.key]: '' }));
@@ -119,20 +131,32 @@ export default function ShadowRememberedFacts() {
       if (error instanceof ShadowMemoryRequestError && error.status >= 400 && error.status < 500) {
         // Refused before anything was written: the row stays and says why.
         setErrors((prev) => ({ ...prev, [fact.key]: refusalWords({ error: error.serverError, status: error.status }) }));
-      } else {
-        // No answer, or a server failure: it may or may not have landed. Read again.
-        setNotice(NOT_SURE);
-        void load();
+        return;
+      }
+      // No answer, or a server failure: it may or may not have landed. Read
+      // the list again and say what that read found, nothing more. PROPOSED.
+      pendingFocus.current = { to: 'heading' };
+      const after = await load();
+      if (after === null) setNotice(NOT_SURE);
+      else if (after.some((item) => item.key === fact.key)) setNotice('Checked again: it is still in the list.');
+      else {
+        if (replacingKey === fact.key) {
+          setReplacingKey(null);
+          setReplaceDraft('');
+        }
+        setNotice('Checked again: it is no longer in the list.');
       }
     } finally {
       setBusyKey(null);
     }
   }
 
+  const held = Boolean(busyKey) || reading;
+
   return (
     <section aria-labelledby={headingId} className="mat-leather mt-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s5)]">
       <h2 id={headingId} ref={headingRef} tabIndex={-1} className="t-eyebrow">
-        What SHADOW learned about you from your feedback
+        SHADOW&apos;s remembered facts about you
       </h2>
 
       {/* aria-live, not role="status": the page already has a status line of
@@ -141,25 +165,41 @@ export default function ShadowRememberedFacts() {
         {notice ? <p className="t-body mt-[var(--s3)]">{notice}</p> : null}
       </div>
 
-      {readState === 'loading' ? (
-        <p className="t-muted mt-[var(--s3)]">Checking what SHADOW learned…</p>
-      ) : readState === 'unavailable' ? (
-        <div className="mt-[var(--s3)] flex flex-wrap items-center gap-[var(--s3)]">
-          <p className="t-body">What SHADOW learned from your feedback could not be read.</p>
-          {readError ? <p className="t-body">{readError}</p> : null}
-          <button type="button" onClick={() => void load()} className="btn btn--ghost">
-            Try again
-          </button>
-        </div>
-      ) : facts.length === 0 ? (
-        <p className="t-muted mt-[var(--s3)]">SHADOW has not learned anything about you from your feedback.</p>
-      ) : (
+      <div aria-live="polite">
+        {readState === 'unread' ? (
+          <p className="t-muted mt-[var(--s3)]">Checking SHADOW&apos;s remembered facts…</p>
+        ) : readState === 'unavailable' ? (
+          <div className="mt-[var(--s3)] grid gap-[var(--s2)]">
+            <p className="t-body">SHADOW&apos;s remembered facts could not be read.</p>
+            {readError ? <p className="t-body">{readError}</p> : null}
+          </div>
+        ) : facts.length === 0 ? (
+          <p className="t-muted mt-[var(--s3)]">SHADOW has no remembered facts about you.</p>
+        ) : null}
+      </div>
+
+      {readState === 'unavailable' ? (
+        <button
+          type="button"
+          disabled={reading}
+          onClick={() => {
+            pendingFocus.current = { to: 'heading' };
+            void load();
+          }}
+          className="btn btn--ghost mt-[var(--s3)] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {reading ? 'Checking…' : 'Try again'}
+        </button>
+      ) : null}
+
+      {readState === 'loaded' && facts.length > 0 ? (
         <ul className="mt-[var(--s3)] grid gap-[var(--s3)]">
           {facts.map((fact, index) => {
             const words = rememberedFactWords(fact);
             const busy = busyKey === fact.key;
             const replacing = replacingKey === fact.key;
             const inputId = `${headingId}-replace-${index}`;
+            const hintId = `${inputId}-hint`;
             return (
               <li
                 key={fact.key}
@@ -170,13 +210,15 @@ export default function ShadowRememberedFacts() {
 
                 {replacing ? (
                   <div className="mt-[var(--s2)] grid gap-[var(--s2)]">
-                    <label htmlFor={inputId} className="t-label">What should SHADOW have instead?</label>
+                    <label htmlFor={inputId} className="t-label">What is right instead?</label>
+                    <p id={hintId} className="t-muted">Saved with your request. SHADOW does not use it in answers.</p>
                     <input
                       id={inputId}
                       ref={replaceInputRef}
                       type="text"
                       value={replaceDraft}
                       maxLength={2000}
+                      aria-describedby={hintId}
                       onChange={(event) => setReplaceDraft(event.target.value)}
                       disabled={busy}
                       className="input input--kiosk w-full"
@@ -184,7 +226,7 @@ export default function ShadowRememberedFacts() {
                     <div className="flex flex-wrap gap-[var(--s2)]">
                       <button
                         type="button"
-                        disabled={Boolean(busyKey) || !replaceDraft.trim()}
+                        disabled={held || !replaceDraft.trim()}
                         onClick={() => void correct(fact, replaceDraft.trim())}
                         className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
                       >
@@ -205,7 +247,7 @@ export default function ShadowRememberedFacts() {
                     <button
                       type="button"
                       aria-label={`Forget: ${words}`}
-                      disabled={Boolean(busyKey)}
+                      disabled={held}
                       onClick={() => void correct(fact)}
                       className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
                     >
@@ -214,7 +256,7 @@ export default function ShadowRememberedFacts() {
                     <button
                       type="button"
                       aria-label={`Replace: ${words}`}
-                      disabled={Boolean(busyKey)}
+                      disabled={held}
                       ref={(node) => {
                         if (node) replaceButtons.current.set(fact.key, node);
                         else replaceButtons.current.delete(fact.key);
@@ -238,7 +280,7 @@ export default function ShadowRememberedFacts() {
             );
           })}
         </ul>
-      )}
+      ) : null}
     </section>
   );
 }

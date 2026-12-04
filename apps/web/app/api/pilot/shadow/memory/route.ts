@@ -12,7 +12,9 @@ export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
     const facts = await listOwnRememberedFacts(principal);
-    return NextResponse.json({ success: true, facts }, { status: 200 });
+    // A person's own memory on a shared gym tablet: never kept by a browser
+    // cache, like the own deletion-request read (data/deletion-request).
+    return NextResponse.json({ success: true, facts }, { status: 200, headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return jsonError(error);
   }
