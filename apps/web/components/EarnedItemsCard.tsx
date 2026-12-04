@@ -1,5 +1,6 @@
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateShort } from '@/src/lib/gymTime';
+import type { AdultCardPart, AdultEarnedItems } from '@/src/server/pilot/adultEarnedItems';
 import { milestoneByKey, recognitionPhrase } from '@/src/shared/achievementPaths';
 
 /**
@@ -258,26 +259,20 @@ export default function EarnedItemsCard({
  * GET /api/pilot/earned/me sends (adultEarnedItems.ts) and nothing else: only
  * the parts the reply names for the reader's role, each item with what earned
  * it. As above, a part with nothing in it is left out, and there is no total,
- * count or hours figure. A coach's own development goal is labelled as theirs
- * and kept away from the certifications, so it never reads as one (plan
- * section 4). The headings and item words are PROPOSED wording.
+ * count or hours figure. A coach's own development goal is never shown as if
+ * it were a certification (plan section 4): it is headed and marked as their
+ * own goal, item by item, in a plain box rather than the brass one, and kept
+ * away from the certifications when another part sits between them. The
+ * headings and item words are PROPOSED wording.
  */
 
-export type AdultEarnedPart =
-  | 'sessions_coached'
-  | 'drills_floor_tested'
-  | 'development_goals_completed'
-  | 'certifications'
-  | 'family_goals_met';
+/** The reply, as the server types it (a type import: nothing of the server module reaches the page). */
+export type AdultEarnedPayload = AdultEarnedItems;
+export type AdultEarnedPart = AdultCardPart;
 
-export interface AdultEarnedPayload {
-  parts: ReadonlyArray<AdultEarnedPart>;
-  sessions_coached: ReadonlyArray<{ sessions: number; earned_on: string }>;
-  drills_floor_tested: ReadonlyArray<{ drill_id: string; name: string; version: number; tested_at: string }>;
-  development_goals_completed: ReadonlyArray<{ goal_id: string; title: string }>;
-  certifications: ReadonlyArray<{ clearance_type_id: string; name: string; issuing_authority: string; issued_on: string }>;
-  family_goals_met: ReadonlyArray<{ goal_id: string; title: string; completed_at: string; child_name: string }>;
-}
+/** A coach's own goal: a plain box, not the brass one the certifications use. */
+const OWN_GOAL_ITEM =
+  'rounded-[var(--r-md)] border-2 border-dashed border-[color:var(--bone-300)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-100)]';
 
 export function AdultEarnedCard({ earned }: { readonly earned: AdultEarnedPayload }) {
   const carries = (part: AdultEarnedPart, items: ReadonlyArray<unknown>) => earned.parts.includes(part) && items.length > 0;
@@ -359,8 +354,9 @@ export function AdultEarnedCard({ earned }: { readonly earned: AdultEarnedPayloa
           <h2 id="earned-development-goals" className={HEADING}>Your own development goals, completed</h2>
           <ul className="space-y-[var(--s2)]" role="list">
             {earned.development_goals_completed.map((goal) => (
-              <li key={goal.goal_id} className={ITEM}>
+              <li key={goal.goal_id} className={OWN_GOAL_ITEM}>
                 {goal.title}
+                <span className={DETAIL}>Your own goal, not a certification</span>
               </li>
             ))}
           </ul>

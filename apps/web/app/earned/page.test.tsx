@@ -9,8 +9,11 @@
  *   1. their own card: the page asks for no one by id, and reads only
  *      GET /api/pilot/earned/me (Q4 A, the person only);
  *   2. a failed read never reads as "nothing here yet", and can be retried;
- *   3. the gate is the plan's seven roles (section 5, line 6), as the client
- *      spells them; the door shows to the same roles and sits in the Office;
+ *      no read is ever served from a cache (a shared gym tablet must not show
+ *      the last person's card);
+ *   3. the gate is the route's own roles (ADULT_CARD_ROLES, the plan's seven,
+ *      section 5, line 6), as the client spells them; the door shows to the
+ *      same roles and sits in the Office;
  *   4. the page's name is one constant, held equal to the h1 and the door, and
  *      it is not the athlete page's name: a coach and a parent already have a
  *      door by that name (FC-1c), for an athlete's page.
@@ -25,6 +28,11 @@ import type { ReactNode } from 'react';
 import AdultEarnedPage from './page';
 import { BUILDING } from '@/components/buildingMap';
 import { ADULT_EARNED_PAGE_NAME, EARNED_PAGE_NAME, EARNED_PAGE_SLUG } from '@/components/EarnedItemsCard';
+import { mapPilotRoleToClubRole } from '@/components/roleSession';
+import { ADULT_CARD_ROLES } from '@/src/server/pilot/adultEarnedItems';
+
+// Only the route's role list is read from the server module; nothing here queries.
+jest.mock('@/src/server/pilot/db', () => ({ query: jest.fn() }));
 
 jest.mock('@/components/RoleStandaloneView', () => ({
   __esModule: true,
@@ -43,8 +51,8 @@ const CARD = {
   family_goals_met: [],
 };
 
-/** The plan's seven roles as the client spells them: organization_admin and admin are both 'admin' there. */
-const PAGE_ROLES = ['coach', 'parent', 'admin', 'staff', 'volunteer', 'board'];
+/** The route's roles as the client spells them: organization_admin and admin are both 'admin' there. */
+const PAGE_ROLES = [...new Set(ADULT_CARD_ROLES.map((role) => mapPilotRoleToClubRole(role)))].sort();
 
 function json(status: number, body: unknown) {
   return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
@@ -75,11 +83,30 @@ describe('an adult\'s own earned page', () => {
     expect(screen.getByText('CPR and First Aid')).toBeTruthy();
   });
 
+  test('no read is served from a cache, the first or a retry', async () => {
+    stub({ status: 500 });
+    await renderPage();
+    stub();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+
+    expect(fetchMock.mock.calls).toHaveLength(1);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: 'no-store', credentials: 'include' });
+  });
+
+  test('the first read asks for no cache too', async () => {
+    stub();
+    await renderPage();
+
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: 'no-store', credentials: 'include' });
+  });
+
   test('a failed read says so, never "nothing here yet", and a retry reads again', async () => {
     stub({ status: 500 });
     await renderPage();
 
-    expect(screen.getByText('This page could not be read right now. Nothing you earned has gone anywhere.')).toBeTruthy();
+    expect(screen.getByText('This page could not be read right now.')).toBeTruthy();
     expect(document.body.textContent).not.toContain('Nothing here yet');
 
     stub();
@@ -93,15 +120,17 @@ describe('an adult\'s own earned page', () => {
     stub({ card: { ok: true, parts: ['certifications'] } });
     await renderPage();
 
-    expect(screen.getByText('This page could not be read right now. Nothing you earned has gone anywhere.')).toBeTruthy();
+    expect(screen.getByText('This page could not be read right now.')).toBeTruthy();
     expect(document.body.textContent).not.toContain('Nothing here yet');
   });
 
-  test('the page admits the plan\'s seven adult gym roles, and no athlete', async () => {
+  test('the page admits the route\'s roles, and no athlete', async () => {
     stub();
     const { container } = render(<AdultEarnedPage />);
     await act(async () => {});
-    expect(container.querySelector('[data-allowed-roles]')?.getAttribute('data-allowed-roles')).toBe(PAGE_ROLES.join(','));
+    const admitted = container.querySelector('[data-allowed-roles]')?.getAttribute('data-allowed-roles')?.split(',') ?? [];
+    expect([...admitted].sort()).toEqual(PAGE_ROLES);
+    expect(PAGE_ROLES).toEqual(['admin', 'board', 'coach', 'parent', 'staff', 'volunteer']);
   });
 });
 
@@ -118,7 +147,7 @@ describe('one name, held in one constant', () => {
 
   test('the door is in the Office, for the same roles the page admits', () => {
     expect(door?.room).toBe('office');
-    expect(door?.roles).toEqual(PAGE_ROLES);
+    expect([...(door?.roles ?? [])].sort()).toEqual(PAGE_ROLES);
   });
 
   test('it is not the athlete page\'s name, so no menu shows two doors of one name', () => {

@@ -22,7 +22,12 @@ import { apiBase } from '@/lib/apiBase';
  * (mapPilotRoleToClubRole). The route refuses everyone else again.
  *
  * A failed read never reads as "nothing here yet": it says it could not be
- * read and offers a retry.
+ * read and offers a retry. The read is never cached (a shared gym tablet must
+ * not show the last person's card).
+ *
+ * NO LINE ABOUT WHO ELSE SEES WHAT. The page is the person's own, but the
+ * certifications on it are also listed on Certified & Cleared for every
+ * signed-in member (plan section 4), so "only you see this" would mislead.
  *
  * The name is ADULT_EARNED_PAGE_NAME and the directory EARNED_PAGE_SLUG
  * (components/EarnedItemsCard.tsx). The <h1> stays a literal because the door
@@ -45,7 +50,12 @@ const LISTS = [
 ] as const;
 
 async function readOwnCard(signal?: AbortSignal): Promise<AdultEarnedPayload> {
-  const response = await fetch(`${apiBase()}/api/pilot/earned/me`, { method: 'GET', credentials: 'include', signal });
+  const response = await fetch(`${apiBase()}/api/pilot/earned/me`, {
+    method: 'GET',
+    credentials: 'include',
+    cache: 'no-store',
+    signal,
+  });
   if (!response.ok) throw new Error('earned');
   const payload = (await response.json()) as Partial<AdultEarnedPayload>;
   if (!Array.isArray(payload.parts) || LISTS.some((list) => !Array.isArray(payload[list]))) {
@@ -92,11 +102,10 @@ export default function AdultEarnedPage() {
     >
       <div className="space-y-[var(--s5)]">
         <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-          <p className="t-eyebrow">Personal</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">What You Have Earned</h1>
+          <h1 className="t-command text-[length:var(--t-xl)]">What You Have Earned</h1>
           <p className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
             {/* PROPOSED wording. */}
-            What you have earned here, and what earned it. Only you see this page.
+            What you have earned here yourself, and what earned it.
           </p>
         </header>
 
@@ -108,7 +117,7 @@ export default function AdultEarnedPage() {
             )}
             {state === 'failed' && (
               <p className="text-[length:var(--t-md)] text-[color:var(--bone-100)]">
-                This page could not be read right now. Nothing you earned has gone anywhere.
+                This page could not be read right now.
               </p>
             )}
           </div>

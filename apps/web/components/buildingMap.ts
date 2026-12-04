@@ -337,7 +337,7 @@ export const BUILDING: readonly Door[] = [
   { href: '/earned', label: 'What You Have Earned', room: 'office',
     roles: ['coach', 'parent', 'admin', 'staff', 'volunteer', 'board'],
     keywords: 'earned my own sessions coached drills floor tested development goals certifications family goals met',
-    hint: 'What you have earned here yourself, each with what earned it. Only you see it.' },
+    hint: 'What you have earned here yourself, each with what earned it.' },
   /* OPERATIONS_ROLES, not OPEN (owner decision, 2026-08-26). The hub stopped
      being a cross-role launcher: it is administration, and only an admin or
      the platform owner may open it. OPEN here advertised it to every role and
