@@ -1,10 +1,11 @@
 import type { NextRequest } from 'next/server';
 
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { resolveLabellingPrincipal, resolvePrincipal } from '@/src/server/pilot/auth';
 import { AnnotationSetSubmittedError, getAnnotationSet } from '@/src/server/pilot/calibration/annotations';
 import { BodyPointsNotInThisVersionError, deleteBodyPoint, markBodyPoints } from '@/src/server/pilot/calibration/bodyPoints';
 import { VideoNotClippableError, assertVideoClippable, getCalibrationClip } from '@/src/server/pilot/calibration/projects';
-import { requirePrincipal } from '@/src/server/pilot/http';
+import { requireLabellingPrincipal } from '@/src/server/pilot/http';
 
 import { DELETE, PUT } from './route';
 
@@ -45,10 +46,20 @@ jest.mock('@/src/server/pilot/audit', () => ({
 
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
-  return { ...actual, requirePrincipal: jest.fn() };
+  return { ...actual, requireLabellingPrincipal: jest.fn() };
 });
 
-const mockPrincipal = requirePrincipal as jest.Mock;
+// The labelling-session tests at the end run the real gate over these.
+jest.mock('@/src/server/pilot/auth', () => ({
+  ...jest.requireActual('@/src/server/pilot/auth'),
+  resolvePrincipal: jest.fn(),
+  resolveLabellingPrincipal: jest.fn(),
+}));
+
+const mockPrincipal = requireLabellingPrincipal as jest.Mock;
+const mockResolve = resolvePrincipal as jest.Mock;
+const mockResolveLabelling = resolveLabellingPrincipal as jest.Mock;
+const realGates = jest.requireActual<typeof import('@/src/server/pilot/http')>('@/src/server/pilot/http');
 const mockGetSet = getAnnotationSet as jest.Mock;
 const mockMark = markBodyPoints as jest.Mock;
 const mockDelete = deleteBodyPoint as jest.Mock;
@@ -296,5 +307,58 @@ describe('the gates, on both methods', () => {
 
     expect(response.status).toBe(400);
     expect((await response.json()).error).toContain('body_moment_id');
+  });
+});
+
+/*
+ * PUNCH-1 item 4 (PR 4a-2): the labelling page calls both methods here, so they take a
+ * labelling session. These run the REAL requireLabellingPrincipal over mocked
+ * resolvers, as the labelling-mode route's suite does. That every other gate
+ * refuses the session is auth.ts's default deny, proven against Postgres in
+ * labellingMode.pg.test.ts.
+ */
+describe('a labelling session, through the real gate', () => {
+  const LABELLING = {
+    ...COACH,
+    signInMethod: 'labelling_pin',
+    labellingModeId: '4a2d0000-0000-4000-8000-000000000001',
+    expiresAt: new Date('2026-12-04T13:00:00.000Z'),
+  };
+  const FULL = { ...COACH, signInMethod: 'magic_link', labellingModeId: null, expiresAt: null };
+  const calls: Array<[string, (r: NextRequest) => Promise<Response>, unknown]> = [
+    ['PUT', PUT, MARK_BODY],
+    ['DELETE', DELETE, { annotation_set_id: 'set-1', body_moment_id: 'm-1', point_code: 'nose' }],
+  ];
+
+  beforeEach(() => {
+    openSetReady();
+    mockPrincipal.mockReset();
+    mockPrincipal.mockImplementation(realGates.requireLabellingPrincipal);
+    mockMark.mockResolvedValue(STORED);
+    mockDelete.mockResolvedValue(true);
+  });
+
+  test.each(calls)('%s serves a labelling session as it serves a full one', async (method, handler, body) => {
+    for (const session of [LABELLING, FULL]) {
+      mockResolveLabelling.mockResolvedValueOnce(session);
+      const response = await handler(request(method, body));
+      expect({ session: session.signInMethod, status: response.status }).toEqual({ session: session.signInMethod, status: 200 });
+    }
+    expect(mockAudit.mock.calls.map(([event]) => event.actor_account_id)).toEqual(['coach-1', 'coach-1']);
+    expect(mockResolve).not.toHaveBeenCalled();
+  });
+
+  test.each(calls)('%s still holds a labelling session to requireAnnotator', async (method, handler, body) => {
+    mockResolveLabelling.mockResolvedValueOnce({ ...LABELLING, role: 'volunteer' });
+
+    expect((await handler(request(method, body))).status).toBe(403);
+    expect(mockGetSet).not.toHaveBeenCalled();
+  });
+
+  test.each(calls)('%s with no session is the gate\'s 401', async (method, handler, body) => {
+    mockResolveLabelling.mockResolvedValueOnce(null);
+
+    expect((await handler(request(method, body))).status).toBe(401);
+    expect(mockGetSet).not.toHaveBeenCalled();
   });
 });

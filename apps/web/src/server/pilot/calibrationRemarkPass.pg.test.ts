@@ -41,9 +41,10 @@ jest.setTimeout(180_000);
 
 // The routes resolve the caller from a session cookie; this suite is about
 // what a signed-in annotator is served, so the principal is supplied directly.
+// All four routes' gate is requireLabellingPrincipal (PUNCH-1 item 4).
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
-  return { ...actual, requirePrincipal: jest.fn() };
+  return { ...actual, requireLabellingPrincipal: jest.fn() };
 });
 
 const PG_USER = 'postgres';
@@ -423,7 +424,7 @@ beforeAll(async () => {
   bodyPointsRoute = await import('../../../app/api/pilot/calibration/body-points/route');
   const http = await import('@/src/server/pilot/http');
   signIn = (accountId, organizationId = ORG_ID) => {
-    (http.requirePrincipal as jest.Mock).mockResolvedValue({
+    (http.requireLabellingPrincipal as jest.Mock).mockResolvedValue({
       accountId,
       role: 'coach',
       organizationId,

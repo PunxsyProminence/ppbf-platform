@@ -20,7 +20,7 @@ import {
   BOXING_ONTOLOGY_VERSION_0_5,
   isInVocabulary,
 } from '@/src/server/pilot/calibration/ontology';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, requireLabellingPrincipal } from '@/src/server/pilot/http';
 
 import {
   assertSetInProgress,
@@ -158,7 +158,7 @@ function toRecordInput(
 /** Records one observed punch, defensive action or (0.5) received punch. */
 export async function POST(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
 
     const body = (await request.json().catch(() => ({}))) as AnnotationEventBody;
@@ -240,7 +240,7 @@ export async function POST(request: NextRequest) {
  */
 export async function PUT(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
 
     const body = (await request.json().catch(() => ({}))) as AnnotationEventBody;
@@ -363,7 +363,7 @@ export async function PUT(request: NextRequest) {
  */
 export async function PATCH(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
 
     // An id that is not a string, or a body that is not an object, is a 400
@@ -430,7 +430,7 @@ export async function PATCH(request: NextRequest) {
  */
 export async function DELETE(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
 
     const body = (await request.json().catch(() => ({}))) as AnnotationEventBody;

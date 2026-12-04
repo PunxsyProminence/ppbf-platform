@@ -13,7 +13,7 @@ import {
   isInVocabulary,
 } from '@/src/server/pilot/calibration/ontology';
 import { getCalibrationProject } from '@/src/server/pilot/calibration/projects';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, requireLabellingPrincipal } from '@/src/server/pilot/http';
 
 import {
   findOwnAnnotationSetForClip,
@@ -42,7 +42,7 @@ export const runtime = 'nodejs';
  */
 export async function GET(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
 
     const { searchParams } = new URL(request.url);
@@ -117,7 +117,7 @@ export async function GET(request: NextRequest) {
  */
 export async function POST(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
 
     const body = (await request.json().catch(() => ({}))) as {

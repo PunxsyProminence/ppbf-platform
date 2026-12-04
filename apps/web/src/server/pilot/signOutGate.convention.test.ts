@@ -76,13 +76,33 @@ const EXEMPT_READER_HANDLERS: Record<string, string[]> = {
   // The one gate that admits a labelling session (sign_in_method
   // 'labelling_pin', PUNCH-1 item 4). resolvePrincipal refuses one, so every
   // other gate does; these handlers are the whole list of what a labelling
-  // session reaches. PR 4a-2 adds the labelling page's own 18 handlers here.
-  // auth/logout takes one too (ruling 4a-1-Q A): it only takes access away.
+  // session reaches. auth/logout takes one too (ruling 4a-1-Q A): it only
+  // takes access away. PR 4a-2 added the 18 handlers below the mode route's:
+  // the whole fetch list of app/teach-shadow/annotation/page.tsx (design
+  // comment 7411059591), each still behind requireAnnotator.
   requireLabellingPrincipal: [
     'app/api/pilot/auth/logout/route.ts#POST',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts#GET',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts#PUT',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts#DELETE',
+    'app/api/pilot/calibration/projects/route.ts#GET',
+    'app/api/pilot/calibration/clips/route.ts#GET',
+    'app/api/pilot/calibration/annotation-set/route.ts#GET',
+    'app/api/pilot/calibration/annotation-set/route.ts#POST',
+    'app/api/pilot/calibration/annotation-set/submit/route.ts#POST',
+    'app/api/pilot/calibration/events/route.ts#POST',
+    'app/api/pilot/calibration/events/route.ts#PUT',
+    'app/api/pilot/calibration/events/route.ts#PATCH',
+    'app/api/pilot/calibration/events/route.ts#DELETE',
+    'app/api/pilot/calibration/body-points/route.ts#GET',
+    'app/api/pilot/calibration/body-points/moments/route.ts#POST',
+    'app/api/pilot/calibration/body-points/moments/route.ts#PUT',
+    'app/api/pilot/calibration/body-points/moments/route.ts#DELETE',
+    'app/api/pilot/calibration/body-points/points/route.ts#PUT',
+    'app/api/pilot/calibration/body-points/points/route.ts#DELETE',
+    'app/api/pilot/calibration/body-points/stance/route.ts#PUT',
+    'app/api/pilot/calibration/body-points/stance/route.ts#DELETE',
+    'app/api/pilot/teach-shadow/footage/[videoId]/stream/route.ts#GET',
   ],
 };
 
@@ -95,6 +115,9 @@ const OTHER_HANDLERS_IN_PINNED_FILES: Record<string, string[]> = {
   // Starting labelling mode needs a full session: a labelling session cannot
   // start another mode or renew its own hour.
   'app/api/pilot/teach-shadow/labelling-mode/route.ts': ['POST'],
+  // Making a study and cutting a clip are not labelling: full session only.
+  'app/api/pilot/calibration/projects/route.ts': ['POST'],
+  'app/api/pilot/calibration/clips/route.ts': ['POST'],
 };
 
 /**
@@ -131,6 +154,16 @@ const EXEMPT_READER_FILES: Record<string, string[]> = {
     'src/server/pilot/http.ts',
     'app/api/pilot/auth/logout/route.ts',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts',
+    'app/api/pilot/calibration/projects/route.ts',
+    'app/api/pilot/calibration/clips/route.ts',
+    'app/api/pilot/calibration/annotation-set/route.ts',
+    'app/api/pilot/calibration/annotation-set/submit/route.ts',
+    'app/api/pilot/calibration/events/route.ts',
+    'app/api/pilot/calibration/body-points/route.ts',
+    'app/api/pilot/calibration/body-points/moments/route.ts',
+    'app/api/pilot/calibration/body-points/points/route.ts',
+    'app/api/pilot/calibration/body-points/stance/route.ts',
+    'app/api/pilot/teach-shadow/footage/[videoId]/stream/route.ts',
     'src/server/pilot/routeGateWalk.ts',
     'src/server/pilot/apiRouteInventory.json',
   ],
