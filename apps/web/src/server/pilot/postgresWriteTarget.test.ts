@@ -81,15 +81,25 @@ const CASES: Record<string, string> = {
   query_hostaddr: 'g.assertDeclaredWriteTarget(C.STAGING + "?hostaddr=10.0.0.5", C.DECLARED_STAGING)',
   query_port: 'g.assertDeclaredWriteTarget(C.STAGING + "?port=6543", C.DECLARED_STAGING)',
   query_sslmode_only: 'g.assertDeclaredWriteTarget(C.STAGING + "?sslmode=require", C.DECLARED_STAGING)',
+  // Whatever its value: the declared host itself, and a repeated key, where pg
+  // keeps the last one.
+  query_host_declared: 'g.assertDeclaredWriteTarget(C.STAGING + "?host=" + C.STAGING_HOST, C.DECLARED_STAGING)',
+  pg_takes_last_host: 'new pg.Client({connectionString: C.STAGING + "?host=" + C.STAGING_HOST + "&host=" + C.PRODUCTION_HOST}).host',
+  query_host_repeated:
+    'g.assertDeclaredWriteTarget(C.STAGING + "?host=" + C.STAGING_HOST + "&host=" + C.PRODUCTION_HOST, C.DECLARED_STAGING)',
+  query_port_repeated: 'g.assertDeclaredWriteTarget(C.STAGING + "?port=5432&port=6543", C.DECLARED_STAGING)',
+  assert_not_a_url: 'g.assertDeclaredWriteTarget("not a url", C.DECLARED_STAGING)',
   env_query_host:
     'g.assertDeclaredWriteTargetFromEnv(C.STAGING + "?host=" + C.PRODUCTION_HOST, {PPBF_EXPECTED_POSTGRES_HOSTNAME: C.STAGING_HOST, PPBF_EXPECTED_POSTGRES_DATABASE: "postgres"})',
-  // Every string the guard accepts for the declared staging target: pg must
-  // connect to that same host and database. Lists the ones where it would not.
+  // Of these strings, each one the guard accepts for the declared staging target
+  // must make pg connect to that host and database, on the URL's own port.
+  // Lists the ones where it would not.
   // (verify-full, not require: pg warns on require when it builds a client.)
   accepted_but_pg_goes_elsewhere: `[
     "", "?sslmode=verify-full", "?host=" + C.PRODUCTION_HOST, "?h%6Fst=" + C.PRODUCTION_HOST,
     "?sslmode=verify-full&host=" + C.PRODUCTION_HOST, "?HOST=" + C.PRODUCTION_HOST, "?host=",
-    "?hostaddr=10.0.0.5", "?port=6543",
+    "?hostaddr=10.0.0.5", "?port=6543", "?host=" + C.STAGING_HOST,
+    "?host=" + C.STAGING_HOST + "&host=" + C.PRODUCTION_HOST, "?port=5432&port=6543",
   ].filter((query) => {
     const connectionString = C.STAGING + query;
     try { g.assertDeclaredWriteTarget(connectionString, C.DECLARED_STAGING); } catch { return false; }
@@ -245,6 +255,17 @@ describe('a connection string that names its target in the query (Q5 A)', () => 
     expectThrew('query_host_empty', 'POSTGRES_TARGET_MISMATCH');
   });
 
+  test('refuses it whatever its value: the declared host itself, or a key given twice (pg keeps the last)', () => {
+    expectResolved('pg_takes_last_host', PRODUCTION_HOST);
+    expectThrew('query_host_declared', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('query_host_repeated', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('query_port_repeated', 'POSTGRES_TARGET_MISMATCH');
+  });
+
+  test('a string that is not a URL keeps its own token', () => {
+    expectThrew('assert_not_a_url', 'INVALID_POSTGRES_CONNECTION_STRING');
+  });
+
   test('refuses a hostaddr or port query parameter', () => {
     expectThrew('query_hostaddr', 'POSTGRES_TARGET_MISMATCH');
     expectThrew('query_port', 'POSTGRES_TARGET_MISMATCH');
@@ -258,7 +279,7 @@ describe('a connection string that names its target in the query (Q5 A)', () => 
     expectResolved('query_sslmode_only', { hostname: STAGING_HOST, database: 'postgres' });
   });
 
-  test('THE POINT: every string it accepts, pg connects to the declared host, port and database', () => {
+  test('THE POINT: of the strings listed, each one it accepts makes pg connect to the declared host and database, on the URL\'s port', () => {
     expectResolved('accepted_but_pg_goes_elsewhere', []);
   });
 });
