@@ -30,12 +30,16 @@ export const runtime = 'nodejs';
  * size the browser read from the file (R1, comment 7398079840). All optional.
  *
  * AN UPLOAD IS NEVER REFUSED OVER THEM. "Filming for teaching the ml should
- * never be restricted." (OD-2026-09-28-006.) The route decides before it
- * stores the row: the insert carries a value only when it is valid and the
- * column exists. Anything else is stored without that value, and the response
- * says which was not saved and why, which the screen shows on that file
- * ("Angle not saved"). Nothing is dropped silently, and nothing is written
- * twice.
+ * never be restricted." (OD-2026-09-28-006.) The route checks each value
+ * against the fixed lists before it stores the row, and the insert carries
+ * only the valid ones. Whether the columns exist is not looked up first: the
+ * insert is tried with them, and a missing column (42703) or a refused value
+ * (23514) fails that insert before any row is written, so the file is stored
+ * by the next try without the fact(s) concerned. Before the migration, each
+ * upload with facts therefore logs one failed insert in PostgreSQL. The
+ * response says which was not saved and why, which the screen shows on that
+ * file ("Angle not saved"). Nothing is dropped silently, and nothing is
+ * written twice.
  *
  * TEACHING FOOTAGE ONLY: a Film Study upload (no take) never carries them
  * (OD-2026-09-28-006 ruling 1, the two never mix).
@@ -102,19 +106,31 @@ function factsToSave(facts: UploadFacts): FactKey[] {
   return FACT_KEYS.filter((key) => value[key] !== null);
 }
 
+/** The check on video_sessions that holds each fact (PR 1a's migration). */
+const FACT_CHECKS: Record<string, FactKey> = {
+  video_sessions_camera_angle_check: 'camera_angle',
+  video_sessions_camera_height_check: 'camera_height',
+  video_sessions_frame_size_check: 'frame_size',
+};
+
 /*
- * Why an insert carrying the facts failed, when the file can still be stored
- * without them. Both fail before a row is written, so the second insert is
- * the only row. 42703: a fact column is missing (1a's migration is not
- * applied). 23514: a check refused a value, which this route's own lists
- * should already have caught; if the refusal was another column's, the
- * insert without the facts fails the same way and is handled as before.
+ * Which facts an insert failed over, and why, when the file can still be
+ * stored without them. A failed insert writes no row, so the next try is the
+ * only row. 42703: a fact column is missing (1a's migration is not applied),
+ * so none of the facts can go in. 23514 on a fact's own check: only that fact
+ * is refused and the others are tried again (1c review A: one bad value must
+ * not cost the good ones). This route's own lists should catch every such
+ * value first, so the refusal is logged by its check's name. 23514 on any
+ * other check: all the facts are set aside, and the insert without them fails
+ * the same way and is handled as before.
  */
-function whyFactsFailed(error: unknown): NotSavedReason | null {
-  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
-  if (code === '42703') return 'not_available_yet';
-  if (code === '23514') return 'not_accepted';
-  return null;
+function factsThatFailed(error: unknown, tried: readonly FactKey[]): { keys: FactKey[]; reason: NotSavedReason } | null {
+  const fields = error && typeof error === 'object' ? (error as { code?: unknown; constraint?: unknown }) : {};
+  if (fields.code === '42703') return { keys: [...tried], reason: 'not_available_yet' };
+  if (fields.code !== '23514') return null;
+  const own = typeof fields.constraint === 'string' ? FACT_CHECKS[fields.constraint] : undefined;
+  console.warn('video upload fact refused by a check', { constraint: typeof fields.constraint === 'string' ? fields.constraint : null });
+  return { keys: own && tried.includes(own) ? [own] : [...tried], reason: 'not_accepted' };
 }
 
 export async function POST(request: NextRequest) {
@@ -394,8 +410,9 @@ export async function POST(request: NextRequest) {
       recordedAt,
       captureSource,
     ];
-    const insertRow = (withFacts: boolean) =>
-      withFacts
+    // The fact columns are named only when there are facts to try; a fact not in `keys` goes in as NULL.
+    const insertRow = (keys: readonly FactKey[]) =>
+      keys.length > 0
         ? query(
             `insert into pilot.video_sessions
                (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title, notes, blob_path, file_name, file_size_bytes, mime_type, status,
@@ -404,7 +421,13 @@ export async function POST(request: NextRequest) {
              values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'quarantined',
                      $11, $12, $13, $14, $15, $16, now(), now(),
                      $17, $18, $19, $20)`,
-            [...rowValues, facts.values.cameraAngle, facts.values.cameraHeight, facts.values.frameWidthPx, facts.values.frameHeightPx],
+            [
+              ...rowValues,
+              keys.includes('camera_angle') ? facts.values.cameraAngle : null,
+              keys.includes('camera_height') ? facts.values.cameraHeight : null,
+              keys.includes('frame_size') ? facts.values.frameWidthPx : null,
+              keys.includes('frame_size') ? facts.values.frameHeightPx : null,
+            ],
           )
         : query(
             `insert into pilot.video_sessions
@@ -415,23 +438,23 @@ export async function POST(request: NextRequest) {
             rowValues,
           );
     try {
-      const toSave = factsToSave(facts);
-      let factsStored = false;
-      if (toSave.length > 0) {
+      // Each failed try sets aside at least one fact, so this ends by the fourth try.
+      let toTry = factsToSave(facts);
+      for (;;) {
         try {
-          await insertRow(true);
-          factsStored = true;
+          await insertRow(toTry);
+          for (const key of toTry) facts.status[key] = 'saved';
+          break;
         } catch (factsError) {
-          const reason = whyFactsFailed(factsError);
-          if (reason === null) throw factsError;
-          for (const key of toSave) {
+          const failed = toTry.length > 0 ? factsThatFailed(factsError, toTry) : null;
+          if (failed === null) throw factsError;
+          for (const key of failed.keys) {
             facts.status[key] = 'not_saved';
-            facts.reasons[key] = reason;
+            facts.reasons[key] = failed.reason;
           }
+          toTry = toTry.filter((key) => !failed.keys.includes(key));
         }
       }
-      if (!factsStored) await insertRow(false);
-      else for (const key of toSave) facts.status[key] = 'saved';
     } catch (insertError) {
       let recorded: boolean | null;
       try {

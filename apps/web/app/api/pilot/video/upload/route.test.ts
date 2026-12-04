@@ -520,6 +520,73 @@ describe('the angle, height and frame size of a take-backed file', () => {
     });
   });
 
+  /* 1c review A: a check refusing one fact must not cost the others. The
+     route's own lists should catch every such value first, so each refusal
+     is also logged by its check's name. */
+  describe('a refusal by one fact\'s own check', () => {
+    let warn: jest.SpyInstance;
+    beforeEach(() => {
+      warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => warn.mockRestore());
+
+    const refusedBy = (constraint: string) =>
+      Object.assign(new Error('violates check constraint'), { code: '23514', constraint });
+
+    test('sets aside only that fact; the others are stored on the next insert', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+      mockQuery.mockResolvedValueOnce(OPEN_TAKE);
+      mockQuery.mockRejectedValueOnce(refusedBy('video_sessions_camera_angle_check'));
+      const response = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', ...FACTS }));
+      expect(response.status).toBe(202);
+      expect(inserts()).toHaveLength(2);
+      expect(String(inserts()[1][0])).toContain(FACT_COLUMNS);
+      expect((inserts()[1][1] as unknown[]).slice(16)).toEqual([null, 'chest', 1920, 1080]);
+      expect((await response.json()).file_marks).toEqual({
+        camera_angle: 'not_saved',
+        camera_height: 'saved',
+        frame_size: 'saved',
+        not_saved_reasons: { camera_angle: 'not_accepted' },
+      });
+      expect(warn).toHaveBeenCalledWith('video upload fact refused by a check', { constraint: 'video_sessions_camera_angle_check' });
+      expect(deletePilotVideoFile).not.toHaveBeenCalled();
+    });
+
+    test('two refused facts take two tries, and the third insert carries the one left', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+      mockQuery.mockResolvedValueOnce(OPEN_TAKE);
+      mockQuery.mockRejectedValueOnce(refusedBy('video_sessions_frame_size_check'));
+      mockQuery.mockRejectedValueOnce(refusedBy('video_sessions_camera_height_check'));
+      const response = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', ...FACTS }));
+      expect(response.status).toBe(202);
+      expect(inserts()).toHaveLength(3);
+      expect((inserts()[1][1] as unknown[]).slice(16)).toEqual(['front_45', 'chest', null, null]);
+      expect((inserts()[2][1] as unknown[]).slice(16)).toEqual(['front_45', null, null, null]);
+      expect((await response.json()).file_marks).toEqual({
+        camera_angle: 'saved',
+        camera_height: 'not_saved',
+        frame_size: 'not_saved',
+        not_saved_reasons: { camera_height: 'not_accepted', frame_size: 'not_accepted' },
+      });
+    });
+
+    test('a refusal by any other check sets all of them aside, and the insert without them is tried', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+      mockQuery.mockResolvedValueOnce(OPEN_TAKE);
+      mockQuery.mockRejectedValueOnce(refusedBy('video_sessions_status_check'));
+      const response = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', ...FACTS }));
+      expect(response.status).toBe(202);
+      expect(inserts()).toHaveLength(2);
+      expect(String(inserts()[1][0])).not.toContain('camera_angle');
+      expect((await response.json()).file_marks).toEqual({
+        camera_angle: 'not_saved',
+        camera_height: 'not_saved',
+        frame_size: 'not_saved',
+        not_saved_reasons: { camera_angle: 'not_accepted', camera_height: 'not_accepted', frame_size: 'not_accepted' },
+      });
+    });
+  });
+
   test('any other failure is the insert\'s own: no second insert, and the stored bytes are cleaned up as before', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({}));
     mockQuery.mockResolvedValueOnce(OPEN_TAKE);
@@ -554,6 +621,10 @@ describe('the angle, height and frame size of a take-backed file', () => {
     ['a fraction', { frame_width_px: '1920.5', frame_height_px: '1080' }, 'frame_size', 'not_a_frame_size'],
     ['a negative side', { frame_width_px: '-1920', frame_height_px: '1080' }, 'frame_size', 'not_a_frame_size'],
     ['an exponent', { frame_width_px: '2e3', frame_height_px: '1080' }, 'frame_size', 'not_a_frame_size'],
+    // Number() reads both of these as 1920: only the digits check stands in the way (1c review B).
+    ['a side in hex', { frame_width_px: '0x780', frame_height_px: '1080' }, 'frame_size', 'not_a_frame_size'],
+    ['a side in binary', { frame_width_px: '0b11110000000', frame_height_px: '1080' }, 'frame_size', 'not_a_frame_size'],
+    ['a height given as an angle', { camera_height: 'front' }, 'camera_height', 'not_on_the_list'],
   ])('%s is not saved, says why, and the file is still stored without it', async (_label, fields, key, reason) => {
     const response = await takeUpload(fields as Record<string, string>);
     expect(response.status).toBe(202);
