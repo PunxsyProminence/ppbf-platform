@@ -715,12 +715,21 @@ describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () =
     }
   });
 
-  test('the test-parent statement refuses a non-parent with a parent test id, and leaves a deleted parent as it was', async () => {
+  test('the test-parent statement refuses a non-parent with a parent test id or one wholly in another gym, and leaves a deleted parent as it was', async () => {
     await client.query('begin');
     try {
       await seedTestOrgAccount({ accountId: 'shadow_guardian_199', role: 'organization_admin' });
+      // No guardian record anywhere, so only the organization condition stops it.
+      await client.query(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag)
+         values ('shadow_guardian_198', 'parent', $1, 'ppbf_local', false)`,
+        [ORG],
+      );
       await client.query(`update pilot.accounts set deleted_at = '2026-01-01T00:00:00Z' where account_id = 'shadow_guardian_105'`);
-      const retired = (await client.query(RETIRE_TEST_PARENTS_SQL, [['shadow_guardian_199', 'shadow_guardian_105'], []])).rows;
+      const retired = (await client.query(
+        RETIRE_TEST_PARENTS_SQL,
+        [['shadow_guardian_199', 'shadow_guardian_198', 'shadow_guardian_105'], []],
+      )).rows;
       expect(retired).toEqual([]);
       const deletedAt = (await client.query<{ d: string }>(
         `select deleted_at::text as d from pilot.accounts where account_id = 'shadow_guardian_105'`,
