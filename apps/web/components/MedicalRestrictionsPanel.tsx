@@ -135,6 +135,29 @@ export function isStaffRestriction(value: unknown): value is StaffRestriction {
     && row.state in STATE_WORDS;
 }
 
+/** One Save of a restriction entry: the fields the server compares for its key, as the route stores them. */
+type SentRecord = Pick<StaffRestriction, 'source' | 'loss_of_consciousness' | 'start_date' | 'minimum_end_date' | 'linked_incident_id' | 'note'>;
+
+function sentOf(form: typeof EMPTY_RECORD): SentRecord {
+  return {
+    source: form.source,
+    loss_of_consciousness: form.loss_of_consciousness,
+    start_date: form.start_date,
+    minimum_end_date: form.minimum_end_date,
+    linked_incident_id: form.linked_incident_id.trim() || null,
+    note: form.note.trim(),
+  };
+}
+
+function sameRecord(a: SentRecord, b: SentRecord): boolean {
+  return a.source === b.source && a.loss_of_consciousness === b.loss_of_consciousness
+    && a.start_date === b.start_date && a.minimum_end_date === b.minimum_end_date
+    && (a.linked_incident_id || null) === (b.linked_incident_id || null) && (a.note || '') === (b.note || '');
+}
+
+/** An earlier Save of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355). */
+const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the restriction record saved as an earlier Save sent it. The change made after that was not saved.';
+
 export default function MedicalRestrictionsPanel({
   athletes = [],
   athleteId: chosenAthlete,
@@ -172,9 +195,21 @@ export default function MedicalRestrictionsPanel({
      Save of it, so a press after a save whose answer was lost is answered with the
      restriction the first one recorded instead of recording it twice
      (medicalRestrictions.ts). Page memory only, never stored on the device.
-     Dropped once the record is confirmed saved, and whenever a new entry starts:
-     another athlete, or the form closed. */
-  const recordKey = useRef<{ athleteId: string; key: string | null } | null>(null);
+     Dropped once the record is confirmed saved -- also when a later read of the
+     list shows it there -- and whenever a new entry starts: another athlete, or
+     the form closed. */
+  const recordKey = useRef<{
+    athleteId: string;
+    key: string | null;
+    /** The list at the entry's first Save, and what each Save of it sent: a new row matching one is the entry saved. */
+    before: ReadonlySet<string> | null;
+    sent: SentRecord[];
+  } | null>(null);
+  // The form as it stands now, for a list read that lands while the coach edits it.
+  const recordNow = useRef(EMPTY_RECORD);
+  useEffect(() => {
+    recordNow.current = record;
+  }, [record]);
 
   const read = useCallback(async (forAthlete: string): Promise<StaffRestriction[] | null> => {
     shownFor.current = forAthlete;
@@ -237,10 +272,12 @@ export default function MedicalRestrictionsPanel({
   };
 
   /** `landed` reads the re-read list and says saved, not_saved or unknown. It is
-      used only when a write got no usable answer (SAVEFAIL-2 P2). */
+      used only when a write got no usable answer (SAVEFAIL-2 P2). `reusedLine` is
+      what a record's REUSED answer says, when the form changed after an earlier Save. */
   const post = async (
     body: Record<string, unknown>,
     landed: (after: StaffRestriction[], before: StaffRestriction[]) => RecheckOutcome,
+    reusedLine?: string,
   ): Promise<boolean> => {
     setBusy(true);
     setRefusal(null);
@@ -248,6 +285,7 @@ export default function MedicalRestrictionsPanel({
     const before = rows;
     let dropped = false;
     let ok = false;
+    let reused = false;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/medical-restrictions`, {
         method: 'POST',
@@ -260,10 +298,12 @@ export default function MedicalRestrictionsPanel({
         // This entry's own key has already recorded a restriction: the key is this
         // entry's alone, so an earlier Save of it landed though its answer was lost,
         // with what the form held then. That is a confirmed save, as
-        // SessionStaffNotesPanel takes its own key's refusal: said as saved, and the
-        // list read below shows the restriction as it was recorded.
+        // SessionStaffNotesPanel takes its own key's refusal; the list read below
+        // shows the restriction as it was recorded. If the form changed after an
+        // earlier Save, that change did not save, and the line says so.
         if (body.action === 'record' && payload.code === 'MEDICAL_RESTRICTION_REQUEST_KEY_REUSED') {
-          if (shownFor.current === forAthlete) setRefusal(recheckLine('the restriction record', 'saved'));
+          reused = true;
+          if (shownFor.current === forAthlete) setRefusal(reusedLine ?? recheckLine('the restriction record', 'saved'));
           return true;
         }
         if (shownFor.current === forAthlete) setRefusal(refusalWords({ error: payload.error, status: response.status }));
@@ -286,6 +326,23 @@ export default function MedicalRestrictionsPanel({
           setRefusal(recheckLine('the restriction record', outcome));
           ok = outcome === 'saved';
         }
+        // Any later read that lists the entry sent under the kept key -- after a
+        // release, LBC date or void on another row too -- is a confirmed save of
+        // it: the entry ends and the form closes, said as saved, or with the
+        // change in the form said not saved. A record this answer settled is not.
+        const kept = recordKey.current;
+        const settled = body.action === 'record' && (ok || reused);
+        if (!settled && after && kept?.athleteId === forAthlete && kept.before && shownFor.current === forAthlete) {
+          const known = kept.before;
+          const saved = after.find((r) => !known.has(r.restriction_id) && kept.sent.some((s) => sameRecord(s, r)));
+          if (saved) {
+            recordKey.current = null;
+            setRecordOpen(false);
+            setRecord(EMPTY_RECORD);
+            const line = sameRecord(saved, sentOf(recordNow.current)) ? recheckLine('the restriction record', 'saved') : SAVED_NOT_CHANGE;
+            setRefusal((shown) => (shown && shown !== line && body.action !== 'record' ? `${shown} ${line}` : line));
+          }
+        }
       }
     }
     return ok;
@@ -304,18 +361,27 @@ export default function MedicalRestrictionsPanel({
       recordKey.current = {
         athleteId,
         key: typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : null,
+        before: rows ? new Set(rows.map((r) => r.restriction_id)) : null,
+        sent: [],
       };
     }
-    const key = recordKey.current.key;
+    const entry = sentOf(record);
+    const { key, sent } = recordKey.current;
+    // Changed since an earlier Save of this entry: then a REUSED answer means that
+    // earlier Save is what saved (the same send would have been answered as a
+    // replay), so this change did not. Every earlier Save counts, not only the
+    // first: a change made and then undone still leaves a changed one saved.
+    const changed = sent.some((s) => !sameRecord(s, entry));
+    sent.push(entry);
     const saved = await post({
       action: 'record',
       athlete_id: athleteId,
-      source: record.source,
-      loss_of_consciousness: record.loss_of_consciousness,
-      start_date: record.start_date,
-      minimum_end_date: record.minimum_end_date,
-      ...(record.linked_incident_id.trim() ? { linked_incident_id: record.linked_incident_id.trim() } : {}),
-      ...(record.note.trim() ? { note: record.note.trim() } : {}),
+      source: entry.source,
+      loss_of_consciousness: entry.loss_of_consciousness,
+      start_date: entry.start_date,
+      minimum_end_date: entry.minimum_end_date,
+      ...(entry.linked_incident_id ? { linked_incident_id: entry.linked_incident_id } : {}),
+      ...(entry.note ? { note: entry.note } : {}),
       ...(key ? { request_key: key } : {}),
     }, (after, before) => {
       const known = new Set(before.map((r) => r.restriction_id));
@@ -324,7 +390,7 @@ export default function MedicalRestrictionsPanel({
         && r.source === record.source)) return 'saved';
       // "Did not save" only when nothing new is on the list at all.
       return added.length === 0 ? 'not_saved' : 'unknown';
-    });
+    }, changed ? SAVED_NOT_CHANGE : undefined);
     if (saved) {
       recordKey.current = null;
       setRecordOpen(false);

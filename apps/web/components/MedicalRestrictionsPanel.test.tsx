@@ -260,8 +260,9 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
   const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the restriction record saved as an earlier Save sent it. The change made after that was not saved.';
 
   /** Every record POST the panel sends, the dropped ones too; `answer` decides each one's reply. */
+  type Reply = 'drop' | { status: number; body: unknown };
   function serve(
-    answer: (n: number) => 'drop' | { status: number; body: unknown },
+    answer: (n: number) => Reply | Promise<Reply>,
     listAfter: (n: number) => unknown[] = () => [],
     readFails: (n: number) => boolean = () => false,
   ) {
@@ -271,7 +272,7 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
       calls.push({ url: String(url), init });
       if (init?.method === 'POST') {
         sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-        const reply = answer(sent.length);
+        const reply = await answer(sent.length);
         if (reply === 'drop') throw new TypeError('Failed to fetch');
         return { ok: reply.status < 300, status: reply.status, json: async () => reply.body } as Response;
       }
@@ -438,8 +439,8 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
   });
 
   /** The list holds ROW; the first Save gets no answer and the re-read ran before it landed. */
-  async function keptWithRowShown(answer: (n: number) => 'drop' | { status: number; body: unknown }) {
-    const sent = serve(answer, (n) => (n >= 2 ? [ROW, LANDED] : [ROW]));
+  async function keptWithRowShown(answer: (n: number) => Reply | Promise<Reply>, listed = (n: number): unknown[] => (n >= 2 ? [ROW, LANDED] : [ROW])) {
+    const sent = serve(answer, listed);
     createPersistentRoleSession('coach');
     render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
@@ -474,6 +475,32 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
     expect(screen.queryByText(SAVED_LINE)).toBeNull();
     expect(screen.queryByLabelText('Start date')).toBeNull();
+  });
+
+  test('a change typed while that read is on its way counts: it is said not saved', async () => {
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => { letGo = resolve; });
+    await keptWithRowShown(async (n) => {
+      if (n === 1) return 'drop';
+      await held;
+      return { status: 200, body: { ok: true } };
+    });
+    recordReleaseOnRow();
+    fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-12-20' } });
+    letGo();
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+  });
+
+  test('a restriction already on file with the same fields is not taken for the entry: the form stays and the next Save sends the same key', async () => {
+    const ON_FILE = { ...LANDED, restriction_id: '0b6b6c4e-6f43-4b8e-9b51-3c2f6d1e9a11' };
+    const sent = await keptWithRowShown((n) => (n === 1 ? 'drop' : { status: 200, body: { ok: true } }), () => [ON_FILE]);
+    recordReleaseOnRow();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    await waitFor(() => expect(calls.filter((c) => c.init?.method === 'GET').length).toBe(3));
+    expect(screen.getByLabelText('Start date')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save restriction' }));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2].request_key).toBe(sent[0].request_key);
   });
 });
 
