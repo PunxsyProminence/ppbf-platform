@@ -12474,6 +12474,7 @@
     "path": "/api/pilot/quotes",
     "gate": "requirePrincipal + requireRole",
     "rolesAdmitted": [
+      "coach",
       "organization_admin",
       "admin"
     ],
@@ -12483,7 +12484,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "QUOTE_WRITE_ROLES = organization_admin, admin. Creates an org quote and writes an audit event; not athlete data.",
+    "notes": "QUOTE_WRITE_ROLES = coach, organization_admin, admin (OD: Jason 2026-12-03, coaches may add). Creates an org quote and writes an audit event; not athlete data.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -12492,7 +12493,7 @@
         "requireRole"
       ],
       "roleLiterals": [
-        "admin,organization_admin"
+        "admin,coach,organization_admin"
       ]
     }
   },
@@ -12511,7 +12512,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "QUOTE_WRITE_ROLES = organization_admin, admin. Updates an org quote (org-scoped updateQuote, 404 if absent) and audits; not athlete data.",
+    "notes": "QUOTE_EDIT_ROLES = organization_admin, admin (a coach adds but does not edit). Updates an org quote (org-scoped updateQuote, 404 if absent) and audits; not athlete data.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
