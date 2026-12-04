@@ -316,7 +316,7 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
   });
 
   test('a lost answer that the re-read shows saved ends the entry: the next record gets a new key', async () => {
-    const sent = serve((n) => (n === 1 ? 'drop' : SAVED), (n) => (n >= 1 ? [NEW_ROW] : []));
+    const sent = serve((n) => (n === 1 ? 'drop' : SAVED), (n) => (n >= 1 ? [LANDED] : []));
     createPersistentRoleSession('coach');
     render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
@@ -456,10 +456,17 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Record release' }));
   }
 
+  function recordLbcOnRow() {
+    fireEvent.change(screen.getByLabelText('Date the LBC was informed'), { target: { value: '2026-11-20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Record LBC date' }));
+  }
+
   test('a later read that lists the entry, after a release on another row, is a confirmed save: the form closes and the next record gets a new key', async () => {
     const sent = await keptWithRowShown((n) => (n === 1 ? 'drop' : n === 2 ? { status: 200, body: { ok: true } } : SAVED));
     recordReleaseOnRow();
     expect(await screen.findByText(SAVED_LINE)).toBeTruthy();
+    // The release saved and the entry saved: no "Not saved" stamp over that.
+    expect(screen.queryAllByText(/Not saved/)).toHaveLength(0);
     expect(screen.queryByLabelText('Start date')).toBeNull();
     fillAndSave('2026-11-12');
     await waitFor(() => expect(sent).toHaveLength(3));
@@ -468,27 +475,71 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent[2].request_key).not.toBe(sent[0].request_key);
   });
 
-  test('a later read that lists the entry while the form holds a change: the form closes, and the change is said not saved', async () => {
+  test('a later read that lists the entry, after an LBC date on another row, while the form holds a change: the form closes, and the change is said not saved', async () => {
     await keptWithRowShown((n) => (n === 1 ? 'drop' : { status: 200, body: { ok: true } }));
     fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-12-20' } });
+    recordLbcOnRow();
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+    expect(screen.queryByText(SAVED_LINE)).toBeNull();
+    expect(screen.queryAllByText(/Not saved/).length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText('Start date')).toBeNull();
+  });
+
+  test('a release that did not save, read with the entry: each line names its own write, and the stamp stays', async () => {
+    await keptWithRowShown(() => 'drop');
     recordReleaseOnRow();
+    expect(await screen.findByText(`The connection dropped, and the screen checked again: the release date did not save. Try again. ${SAVED_LINE}`)).toBeTruthy();
+    expect(screen.queryAllByText(/Not saved/).length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText('Start date')).toBeNull();
+  });
+
+  test("the record's own re-read finds an earlier Save of the entry, not this one: saved as that Save sent it, the change not saved", async () => {
+    // Save 1 landed after its own re-read; Save 2 changed only Loss of consciousness and got no answer either.
+    serve(() => 'drop', (n) => (n >= 2 ? [LANDED] : []));
+    await start();
+    fillAndSave();
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Loss of consciousness'), { target: { value: 'over_1_min' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save restriction' }));
     expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
     expect(screen.queryByText(SAVED_LINE)).toBeNull();
     expect(screen.queryByLabelText('Start date')).toBeNull();
   });
 
-  test('a change typed while that read is on its way counts: it is said not saved', async () => {
+  test('a new row that shares only the dates and source is not this Save: not known, and the form stays', async () => {
+    // Recorded meanwhile by someone else: the same days and source, another loss-of-consciousness answer.
+    const OTHER = { ...LANDED, restriction_id: 'f1d5c1aa-0000-4000-8000-0000000000cc', loss_of_consciousness: 'over_1_min' };
+    serve(() => 'drop', (n) => (n >= 1 ? [OTHER] : []));
+    await start();
+    fillAndSave();
+    expect(await screen.findByText(/It is not known whether the restriction record saved, and the screen could not check\./)).toBeTruthy();
+    expect(screen.queryByText(SAVED_LINE)).toBeNull();
+    expect(screen.getByLabelText('Start date')).toBeTruthy();
+  });
+
+  test('while a Save and its re-read are out, Save and the form are locked: an earlier re-read cannot answer for a later Save', async () => {
     let letGo = () => {};
     const held = new Promise<void>((resolve) => { letGo = resolve; });
-    await keptWithRowShown(async (n) => {
-      if (n === 1) return 'drop';
-      await held;
-      return { status: 200, body: { ok: true } };
-    });
-    recordReleaseOnRow();
-    fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-12-20' } });
+    let posts = 0;
+    calls = [];
+    global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      if (init?.method === 'POST') {
+        posts += 1;
+        throw new TypeError('Failed to fetch');
+      }
+      if (posts > 0) await held;
+      return { ok: true, status: 200, json: async () => ({ ok: true, restrictions: [] }) } as Response;
+    }) as unknown as typeof fetch;
+    await start();
+    fillAndSave();
+    await waitFor(() => expect(calls.filter((c) => c.init?.method === 'GET').length).toBe(2));
+    expect((screen.getByRole('button', { name: 'Saving…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Minimum end date') as HTMLInputElement).disabled).toBe(true);
     letGo();
-    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save restriction' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByLabelText('Minimum end date') as HTMLInputElement).disabled).toBe(false);
   });
 
   test('a restriction already on file with the same fields is not taken for the entry: the form stays and the next Save sends the same key', async () => {
@@ -505,7 +556,8 @@ describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
 });
 
 describe('a save that gets no answer reads again before it invites a retry (SAVEFAIL-2 P2)', () => {
-  const NEW_ROW = { ...ROW, restriction_id: 'f1d5c1aa-0000-4000-8000-0000000000aa', source: 'ringside_affidavit', start_date: '2026-11-10', minimum_end_date: '2026-12-10' };
+  // As the server stores what the form below sends: every field the same (P3 matches on all six).
+  const NEW_ROW = { ...ROW, restriction_id: 'f1d5c1aa-0000-4000-8000-0000000000aa', source: 'ringside_affidavit', loss_of_consciousness: 'unknown', note: '', linked_incident_id: null, start_date: '2026-11-10', minimum_end_date: '2026-12-10' };
 
   async function fillAndSave(readsAfter: 'same' | 'saved' | 'fails') {
     createPersistentRoleSession('coach');

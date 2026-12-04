@@ -158,6 +158,16 @@ function sameRecord(a: SentRecord, b: SentRecord): boolean {
 /** An earlier Save of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355). */
 const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the restriction record saved as an earlier Save sent it. The change made after that was not saved.';
 
+/** What each write is called in its own recheck line, so two lines never name the same thing. */
+const WRITE_WORDS: Record<string, string> = {
+  record: 'the restriction record',
+  release: 'the release date',
+  lbc_informed: 'the LBC date',
+  void: 'the entered-in-error mark',
+};
+/** Lines that say a write saved: the "Not saved" stamp does not head a status line made only of these. */
+const SAVED_LINES: ReadonlySet<string> = new Set(Object.values(WRITE_WORDS).map((words) => recheckLine(words, 'saved')));
+
 export default function MedicalRestrictionsPanel({
   athletes = [],
   athleteId: chosenAthlete,
@@ -205,11 +215,6 @@ export default function MedicalRestrictionsPanel({
     before: ReadonlySet<string> | null;
     sent: SentRecord[];
   } | null>(null);
-  // The form as it stands now, for a list read that lands while the coach edits it.
-  const recordNow = useRef(EMPTY_RECORD);
-  useEffect(() => {
-    recordNow.current = record;
-  }, [record]);
 
   const read = useCallback(async (forAthlete: string): Promise<StaffRestriction[] | null> => {
     shownFor.current = forAthlete;
@@ -314,36 +319,40 @@ export default function MedicalRestrictionsPanel({
       // Not known either way: the re-read below decides what is said.
       dropped = true;
     } finally {
-      setBusy(false);
       // Re-read so the list on screen is what the server says, never what this
       // form assumed -- but only while the same member is still shown. The
       // member picker is also locked while a save runs; this covers the rest.
+      // Everything stays locked until that read lands, so an earlier write's
+      // re-read can never answer for a later Save, and the form cannot change
+      // under it.
       if (shownFor.current === forAthlete) {
         const after = await read(forAthlete);
         if (dropped && shownFor.current === forAthlete) {
           let outcome: RecheckOutcome = 'unknown';
           if (after && before) outcome = landed(after, before);
-          setRefusal(recheckLine('the restriction record', outcome));
+          setRefusal(recheckLine(WRITE_WORDS[String(body.action)] ?? 'the restriction record', outcome));
           ok = outcome === 'saved';
         }
         // Any later read that lists the entry sent under the kept key -- after a
         // release, LBC date or void on another row too -- is a confirmed save of
         // it: the entry ends and the form closes, said as saved, or with the
-        // change in the form said not saved. A record this answer settled is not.
+        // change in the form said not saved. A record answered ok or REUSED is
+        // settled already; a record's own re-read is decided here too.
         const kept = recordKey.current;
-        const settled = body.action === 'record' && (ok || reused);
-        if (!settled && after && kept?.athleteId === forAthlete && kept.before && shownFor.current === forAthlete) {
-          const known = kept.before;
+        const settled = body.action === 'record' && ((ok && !dropped) || reused);
+        const known = kept?.before ?? (body.action === 'record' && before ? new Set(before.map((r) => r.restriction_id)) : null);
+        if (!settled && after && known && kept?.athleteId === forAthlete && shownFor.current === forAthlete) {
           const saved = after.find((r) => !known.has(r.restriction_id) && kept.sent.some((s) => sameRecord(s, r)));
           if (saved) {
             recordKey.current = null;
             setRecordOpen(false);
             setRecord(EMPTY_RECORD);
-            const line = sameRecord(saved, sentOf(recordNow.current)) ? recheckLine('the restriction record', 'saved') : SAVED_NOT_CHANGE;
+            const line = sameRecord(saved, sentOf(record)) ? recheckLine('the restriction record', 'saved') : SAVED_NOT_CHANGE;
             setRefusal((shown) => (shown && shown !== line && body.action !== 'record' ? `${shown} ${line}` : line));
           }
         }
       }
+      setBusy(false);
     }
     return ok;
   };
@@ -386,8 +395,7 @@ export default function MedicalRestrictionsPanel({
     }, (after, before) => {
       const known = new Set(before.map((r) => r.restriction_id));
       const added = after.filter((r) => !known.has(r.restriction_id));
-      if (added.some((r) => r.start_date === record.start_date && r.minimum_end_date === record.minimum_end_date
-        && r.source === record.source)) return 'saved';
+      if (added.some((r) => sent.some((s) => sameRecord(s, r)))) return 'saved';
       // "Did not save" only when nothing new is on the list at all.
       return added.length === 0 ? 'not_saved' : 'unknown';
     }, changed ? SAVED_NOT_CHANGE : undefined);
@@ -588,34 +596,34 @@ export default function MedicalRestrictionsPanel({
               <div className="mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2">
                 <div className="field">
                   <label className="t-label" htmlFor="mr-source">Source</label>
-                  <select id="mr-source" className="select input--kiosk" required value={record.source} onChange={(event) => setRecord((r) => ({ ...r, source: event.target.value }))}>
+                  <select id="mr-source" className="select input--kiosk" required disabled={busy} value={record.source} onChange={(event) => setRecord((r) => ({ ...r, source: event.target.value }))}>
                     <option value="">Choose…</option>
                     {SOURCES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </div>
                 <div className="field">
                   <label className="t-label" htmlFor="mr-loc">Loss of consciousness</label>
-                  <select id="mr-loc" className="select input--kiosk" required value={record.loss_of_consciousness} onChange={(event) => setRecord((r) => ({ ...r, loss_of_consciousness: event.target.value }))}>
+                  <select id="mr-loc" className="select input--kiosk" required disabled={busy} value={record.loss_of_consciousness} onChange={(event) => setRecord((r) => ({ ...r, loss_of_consciousness: event.target.value }))}>
                     <option value="">Choose…</option>
                     {LOC_VALUES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </div>
                 <div className="field">
                   <label className="t-label" htmlFor="mr-start">Start date</label>
-                  <input id="mr-start" type="date" className="input input--kiosk" value={record.start_date} onChange={(event) => setRecord((r) => ({ ...r, start_date: event.target.value }))} />
+                  <input id="mr-start" type="date" className="input input--kiosk" disabled={busy} value={record.start_date} onChange={(event) => setRecord((r) => ({ ...r, start_date: event.target.value }))} />
                 </div>
                 <div className="field">
                   <label className="t-label" htmlFor="mr-end">Minimum end date</label>
-                  <input id="mr-end" type="date" className="input input--kiosk" value={record.minimum_end_date} onChange={(event) => setRecord((r) => ({ ...r, minimum_end_date: event.target.value }))} />
+                  <input id="mr-end" type="date" className="input input--kiosk" disabled={busy} value={record.minimum_end_date} onChange={(event) => setRecord((r) => ({ ...r, minimum_end_date: event.target.value }))} />
                 </div>
               </div>
               <div className="field mt-[var(--s3)]">
                 <label className="t-label" htmlFor="mr-incident">Incident id (optional)</label>
-                <input id="mr-incident" className="input input--kiosk" maxLength={200} value={record.linked_incident_id} onChange={(event) => setRecord((r) => ({ ...r, linked_incident_id: event.target.value }))} />
+                <input id="mr-incident" className="input input--kiosk" maxLength={200} disabled={busy} value={record.linked_incident_id} onChange={(event) => setRecord((r) => ({ ...r, linked_incident_id: event.target.value }))} />
               </div>
               <div className="field mt-[var(--s3)]">
                 <label className="t-label" htmlFor="mr-note">Staff note (optional — the athlete and their parent never see this)</label>
-                <textarea id="mr-note" className="textarea input--kiosk" rows={2} maxLength={2000} value={record.note} onChange={(event) => setRecord((r) => ({ ...r, note: event.target.value }))} />
+                <textarea id="mr-note" className="textarea input--kiosk" rows={2} maxLength={2000} disabled={busy} value={record.note} onChange={(event) => setRecord((r) => ({ ...r, note: event.target.value }))} />
               </div>
               <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
                 <button type="button" className="btn" disabled={busy} aria-busy={busy} onClick={() => void submitRecord()}>
@@ -634,9 +642,11 @@ export default function MedicalRestrictionsPanel({
 
           {refusal ? (
             <div className="mt-[var(--s3)]" role="alert">
-              <span className="stamp stamp--brass stamp--flat stamp--kiosk">
-                <i aria-hidden="true">▲</i> Not saved
-              </span>
+              {refusal.split(/ (?=The connection dropped)/).every((part) => SAVED_LINES.has(part)) ? null : (
+                <span className="stamp stamp--brass stamp--flat stamp--kiosk">
+                  <i aria-hidden="true">▲</i> Not saved
+                </span>
+              )}
               <p className="t-body mt-[var(--s2)]">{refusal}</p>
             </div>
           ) : null}
