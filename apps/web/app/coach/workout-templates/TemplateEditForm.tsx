@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { humanizeContactLevel, scaleLevelName } from '@/src/lib/drillPresentation';
+import { humanizeContactLevel, NOT_SET, scaleLevelName } from '@/src/lib/drillPresentation';
 import { VOCABULARIES } from '@/src/server/pilot/contentImport/vocabularies';
 import type { WorkoutTemplateItemWithDrillHead, WorkoutTemplateRow } from '@/src/server/pilot/workoutTemplates';
 
@@ -80,7 +80,8 @@ function numberOrNull(typed: string): number | null | string {
 function changedParts(template: Template, items: readonly Item[], values: Values): Record<string, unknown> | null {
   const body: Record<string, unknown> = {};
   for (const { key } of TEXT) if (values.text[key] !== shownText(template, key)) body[key] = values.text[key];
-  if (values.difficulty !== (template.difficulty ?? '')) body.difficulty = values.difficulty;
+  // "not set" (lane NOTSET) is the empty option, sent as null, as an empty Minutes box is.
+  if (values.difficulty !== (template.difficulty ?? '')) body.difficulty = values.difficulty === '' ? null : values.difficulty;
   if (values.duration !== asText(template.duration_minutes)) body.duration_minutes = numberOrNull(values.duration);
   if (values.intent !== (template.intent ?? '')) body.intent = values.intent;
   if (values.coachNotes !== (template.coach_notes ?? '')) body.coach_notes = values.coachNotes === '' ? null : values.coachNotes;
@@ -246,11 +247,12 @@ export default function TemplateEditForm({
           ))}
           <div className="field">
             <label htmlFor={id('difficulty')} {...LABEL}>Difficulty</label>
-            {select(id('difficulty'), values.difficulty, VOCABULARIES.difficulty.values, (value) => setValues((prev) => ({ ...prev, difficulty: value })), (value) => value)}
+            {select(id('difficulty'), values.difficulty, ['', ...VOCABULARIES.difficulty.values], (value) => setValues((prev) => ({ ...prev, difficulty: value })), (value) => (value === '' ? NOT_SET : value))}
           </div>
           <div className="field">
             <label htmlFor={id('duration')} {...LABEL}>Minutes</label>
-            <input id={id('duration')} type="text" inputMode="numeric" value={values.duration} onChange={(event) => setValues((prev) => ({ ...prev, duration: event.target.value }))} className="input input--kiosk" />
+            <input id={id('duration')} aria-describedby={id('duration-hint')} type="text" inputMode="numeric" value={values.duration} onChange={(event) => setValues((prev) => ({ ...prev, duration: event.target.value }))} className="input input--kiosk" />
+            <p id={id('duration-hint')} className="text-[length:var(--t-md)] text-[color:var(--bone-200)]">Leave empty for {NOT_SET}.</p>
           </div>
           <div className="field">
             <label htmlFor={id('authorization')} {...LABEL}>Coach authorization</label>

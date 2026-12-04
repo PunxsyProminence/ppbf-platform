@@ -1,0 +1,122 @@
+'use client';
+
+import { useCallback, useRef, useState } from 'react';
+
+import EarnedItemsCard, { type EarnedAudience, type EarnedItemsPayload } from './EarnedItemsCard';
+import { apiBase } from '@/lib/apiBase';
+
+/*
+ * READING ONE ATHLETE'S EARNED ITEMS, FOR THE PAGES THAT SHOW THEM (lane
+ * FLOORCARD: FC-1b's athlete page, FC-1c's guardian and coach pages).
+ *
+ * One read, FC-1a's route, which checks the reader against the athlete on
+ * every call (assertActorCanAccessAthlete). A 200 without the five lists is a
+ * failed read, never "nothing earned"; a failed read says so and offers a
+ * retry.
+ */
+
+export async function readEarnedFor(athleteId: string, signal?: AbortSignal): Promise<EarnedItemsPayload> {
+  const response = await fetch(
+    `${apiBase()}/api/pilot/earned/athlete?athlete_id=${encodeURIComponent(athleteId)}`,
+    { method: 'GET', credentials: 'include', signal },
+  );
+  if (!response.ok) throw new Error('earned');
+  const payload = (await response.json()) as Partial<EarnedItemsPayload> | null;
+  if (
+    !payload
+    || !Array.isArray(payload.session_seals)
+    || !Array.isArray(payload.milestones)
+    || !Array.isArray(payload.recognitions)
+    || !Array.isArray(payload.goals_reached)
+    || !Array.isArray(payload.one_percent_club)
+  ) {
+    throw new Error('shape');
+  }
+  return payload as EarnedItemsPayload;
+}
+
+export type EarnedReading =
+  | { readonly state: 'idle' }
+  | { readonly state: 'loading'; readonly athleteId: string }
+  | { readonly state: 'failed'; readonly athleteId: string }
+  | { readonly state: 'loaded'; readonly athleteId: string; readonly earned: EarnedItemsPayload };
+
+/**
+ * The reading for the athlete picked last, on a page where a person picks one
+ * athlete at a time. Each read is numbered and only the newest is kept, so a
+ * slower answer for the athlete picked before cannot land under the one picked
+ * after: the card names nobody, so nothing on screen would disagree (the guard
+ * SentRecognitions and the guardian's plan page carry for the same reason).
+ */
+export function useEarnedReading(): { reading: EarnedReading; read: (athleteId: string) => void } {
+  const [reading, setReading] = useState<EarnedReading>({ state: 'idle' });
+  const newest = useRef(0);
+
+  const read = useCallback((athleteId: string) => {
+    const mine = ++newest.current;
+    if (!athleteId) {
+      setReading({ state: 'idle' });
+      return;
+    }
+    setReading({ state: 'loading', athleteId });
+    readEarnedFor(athleteId).then(
+      (earned) => {
+        if (newest.current === mine) setReading({ state: 'loaded', athleteId, earned });
+      },
+      () => {
+        if (newest.current === mine) setReading({ state: 'failed', athleteId });
+      },
+    );
+  }, []);
+
+  return { reading, read };
+}
+
+/**
+ * What a picked athlete's reading looks like: whose record it is (the card
+ * itself names nobody), the status lines (only these are announced, not the
+ * whole card when it lands), a 55px retry when the read failed, and the card.
+ * Nothing while nobody is picked.
+ */
+export function EarnedReadingView({
+  reading,
+  audience,
+  subject,
+  onRetry,
+}: {
+  readonly reading: EarnedReading;
+  readonly audience: EarnedAudience;
+  /** The picked athlete's or child's name, as the page's own picker shows it. */
+  readonly subject: string;
+  readonly onRetry: () => void;
+}) {
+  if (reading.state === 'idle') return null;
+  return (
+    <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      {/* PROPOSED wording, as the guardian's plan page heads its panel ("Blocks for <name>"). */}
+      <h2 className="t-command text-[length:var(--t-lg)]">For {subject}</h2>
+      <div aria-live="polite" className="mt-[var(--s3)]">
+        {reading.state === 'loading' && (
+          <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">Reading what they have earned…</p>
+        )}
+        {reading.state === 'failed' && (
+          <p className="text-[length:var(--t-md)] text-[color:var(--bone-100)]">
+            This could not be read right now. This is not a statement that nothing has been earned.
+          </p>
+        )}
+      </div>
+      {reading.state === 'failed' && (
+        <div className="mt-[var(--s3)]">
+          <button
+            type="button"
+            className="btn btn--kiosk min-h-[var(--tap)] text-[length:var(--t-md)]"
+            onClick={onRetry}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+      {reading.state === 'loaded' && <EarnedItemsCard earned={reading.earned} audience={audience} />}
+    </section>
+  );
+}
