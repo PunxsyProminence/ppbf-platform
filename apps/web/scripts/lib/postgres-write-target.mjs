@@ -111,10 +111,12 @@ export function assertDeclaredWriteTarget(connectionString, expected = {}) {
 
   const target = parseConnectionTarget(connectionString);
 
-  // pg reads these differently from `new URL()` above: it parses a string with
-  // a leading space as relative to `postgres://base`, keeps a trailing one in
-  // the database name, and strips only one `/` from the path. Q7 A on #2443
-  // (comment 7425831177).
+  // pg reads some of these differently from `new URL()` above: it parses a
+  // string with a leading space as relative to `postgres://base`, keeps a
+  // trailing one in the database name, and strips only one `/` from the path.
+  // Whitespace around the string is refused whatever its kind, a trailing
+  // newline included, though pg reads that one as the guard does. Q7 A on
+  // #2443 (comment 7425831177).
   const url = new URL(connectionString);
   if (connectionString !== connectionString.trim() || url.pathname.startsWith('//')) {
     throw new Error('POSTGRES_TARGET_MISMATCH');

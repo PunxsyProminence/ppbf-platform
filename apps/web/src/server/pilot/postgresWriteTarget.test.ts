@@ -95,10 +95,13 @@ const CASES: Record<string, string> = {
   pg_leading_space_host: 'new pg.Client({connectionString: " " + C.STAGING}).host',
   pg_trailing_space_database: 'new pg.Client({connectionString: C.STAGING + " "}).database',
   pg_double_slash_database: 'new pg.Client({connectionString: C.STAGING_DOUBLE_SLASH}).database',
+  // A space anywhere makes pg re-encode the string, so a leading tab sends it to `base` too.
+  pg_leading_tab_host: 'new pg.Client({connectionString: "\\t" + C.STAGING + C.QUERY_WITH_SPACE}).host',
   space_leading: 'g.assertDeclaredWriteTarget(" " + C.STAGING, C.DECLARED_STAGING)',
   space_trailing: 'g.assertDeclaredWriteTarget(C.STAGING + " ", C.DECLARED_STAGING)',
   newline_trailing: 'g.assertDeclaredWriteTarget(C.STAGING + "\\n", C.DECLARED_STAGING)',
   path_double_slash: 'g.assertDeclaredWriteTarget(C.STAGING_DOUBLE_SLASH, C.DECLARED_STAGING)',
+  tab_leading: 'g.assertDeclaredWriteTarget("\\t" + C.STAGING + C.QUERY_WITH_SPACE, C.DECLARED_STAGING)',
   env_space_leading:
     'g.assertDeclaredWriteTargetFromEnv(" " + C.STAGING, {PPBF_EXPECTED_POSTGRES_HOSTNAME: C.STAGING_HOST, PPBF_EXPECTED_POSTGRES_DATABASE: "postgres"})',
   env_query_host:
@@ -114,11 +117,15 @@ const CASES: Record<string, string> = {
     "?host=" + C.STAGING_HOST + "&host=" + C.PRODUCTION_HOST, "?port=5432&port=6543",
   ].map((query) => C.STAGING + query),
     " " + C.STAGING, C.STAGING + " ", C.STAGING + "\\n", C.STAGING_DOUBLE_SLASH,
+    "\\t" + C.STAGING + C.QUERY_WITH_SPACE,
   ].filter((connectionString) => {
     try { g.assertDeclaredWriteTarget(connectionString, C.DECLARED_STAGING); } catch { return false; }
     const client = new pg.Client({connectionString});
     return client.host.toLowerCase() !== C.STAGING_HOST || client.port !== 5432 || client.database !== "postgres";
   })`,
+  // The two strings in that list that are meant to pass.
+  meant_to_pass_accepted: `[C.STAGING, C.STAGING + "?sslmode=verify-full"].map((connectionString) =>
+    g.assertDeclaredWriteTarget(connectionString, C.DECLARED_STAGING).hostname)`,
 };
 
 let outcomes: Record<string, Outcome>;
@@ -131,6 +138,7 @@ beforeAll(() => {
     PRODUCTION_HOST,
     DECLARED_STAGING: { hostname: STAGING_HOST, database: 'postgres' },
     STAGING_DOUBLE_SLASH: STAGING.replace(':5432/', ':5432//'),
+    QUERY_WITH_SPACE: '?application_name=a b',
   });
   const body = Object.entries(CASES)
     .map(
@@ -297,8 +305,10 @@ describe('a connection string that names its target in the query (Q5 A)', () => 
     expectResolved('pg_leading_space_host', 'base');
     expectResolved('pg_trailing_space_database', 'postgres ');
     expectResolved('pg_double_slash_database', '/postgres');
+    expectResolved('pg_leading_tab_host', 'base');
     expectThrew('space_leading', 'POSTGRES_TARGET_MISMATCH');
     expectThrew('space_trailing', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('tab_leading', 'POSTGRES_TARGET_MISMATCH');
     expectThrew('newline_trailing', 'POSTGRES_TARGET_MISMATCH');
     expectThrew('path_double_slash', 'POSTGRES_TARGET_MISMATCH');
     expectThrew('env_space_leading', 'POSTGRES_TARGET_MISMATCH');
@@ -306,5 +316,6 @@ describe('a connection string that names its target in the query (Q5 A)', () => 
 
   test('THE POINT: of the strings listed, each one it accepts makes pg connect to the declared host and database, on the URL\'s port', () => {
     expectResolved('accepted_but_pg_goes_elsewhere', []);
+    expectResolved('meant_to_pass_accepted', [STAGING_HOST, STAGING_HOST]);
   });
 });
