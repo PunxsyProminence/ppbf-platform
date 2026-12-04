@@ -16,6 +16,17 @@ jest.mock('@/components/RoleSessionGate', () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
+let mockSessionRole: string | null = null;
+let mockSessionObject: { role: string; expiresAt: number } | null = null;
+jest.mock('@/components/roleSession', () => ({
+  ...jest.requireActual('@/components/roleSession'),
+  getRoleSessionSnapshot: () => {
+    if (!mockSessionRole) return null;
+    if (mockSessionObject?.role !== mockSessionRole) mockSessionObject = { role: mockSessionRole, expiresAt: Date.now() + 3600000 };
+    return mockSessionObject;
+  },
+}));
+
 const QUOTES = [
   {
     quote_id: 'q-1', quote_text: 'HANDS UP. HEAD CLEAR.', speaker: 'the wall', quote_type: 'gym_saying',
@@ -200,4 +211,17 @@ test('a failed save shows the server reason and keeps what was typed', async () 
 
   expect(screen.getByText('That quote is already in the library.')).toBeTruthy();
   expect((screen.getByLabelText('Quote') as HTMLTextAreaElement).value).toBe('Hands up.');
+});
+
+test('a coach can add a quote but is not offered Edit or Switch off', async () => {
+  mockSessionRole = 'coach';
+  global.fetch = mockFetch({ writes: [] });
+  await act(async () => {
+    render(<QuotesPage />);
+  });
+  expect(await screen.findByText('HANDS UP. HEAD CLEAR.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Add quote' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Edit:/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Switch (on|off):/ })).toBeNull();
+  mockSessionRole = null;
 });
