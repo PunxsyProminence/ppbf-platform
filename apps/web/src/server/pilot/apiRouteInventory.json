@@ -4186,6 +4186,33 @@
     }
   },
   {
+    "id": "app/api/pilot/calibration/body-points/agreement/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/calibration/body-points/agreement",
+    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:59-61 -> requireRole coach, organization_admin)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Aggregate body-point agreement for a study, with two coaches and the same coach re-marked kept apart (body-points/agreement/route.ts GET; bodyPoints.ts loadBodyPointAgreement -> bodyPointAgreement.ts). Counts and error figures only; no set, event, account, clip or athlete id; the error figures are withheld below the clip minimum. Same output for coach and organization admin, as the QA report's counts. Reads only clips with no reading in progress at any pass (blinding.ts rules 1 and 2). athleteData false on the qa-report row's precedent: it reads the body-point rows of a study's finished readings but returns no athlete identifier or row. private no-store; no audit row (no read member).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireAnnotator"
+      ],
+      "roleLiterals": []
+    }
+  },
+  {
     "id": "app/api/pilot/calibration/clips/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/calibration/clips",
