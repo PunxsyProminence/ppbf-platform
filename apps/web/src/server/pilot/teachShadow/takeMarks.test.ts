@@ -111,6 +111,8 @@ describe('the fixed lists', () => {
   });
 });
 
+const NOTHING_SHOWN = { fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnlyConfirmed: false };
+
 describe('before the database is updated, every read answers not_applied', () => {
   test.each(['42703', '42P01'])('a missing column or table (%s) reads as not_applied', async (code) => {
     mockQuery.mockRejectedValue(Object.assign(new Error('missing'), { code }));
@@ -129,7 +131,7 @@ describe('before the database is updated, every read answers not_applied', () =>
   test('a write in that window answers not_applied, and the error is not swallowed otherwise', async () => {
     mockWithTransaction.mockRejectedValueOnce(Object.assign(new Error('missing'), { code: '42703' }));
     await expect(
-      setTakeMarks({ principal: coach, captureTakeId: 'take-1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: false }),
+      setTakeMarks({ principal: coach, captureTakeId: 'take-1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: false, shown: NOTHING_SHOWN }),
     ).resolves.toBe('not_applied');
     mockWithTransaction.mockRejectedValueOnce(Object.assign(new Error('missing'), { code: '42P01' }));
     await expect(setFileMarks({ principal: coach, videoSessionId: 'vid-1', changes: { cameraAngle: 'side' } })).resolves.toBe('not_applied');
@@ -153,7 +155,39 @@ describe('the input rules, checked before anything is read or written', () => {
       fighter1BoxerGroupId: fighter1 as string | null,
       fighter2BoxerGroupId: fighter2 as string | null,
       adultsOnly: (rest.length === 0 ? false : rest[0]) as boolean,
+      shown: NOTHING_SHOWN,
     });
+  const BOXER = '00000000-0000-4000-8000-000000000001';
+
+  test.each([
+    ['no screen state', undefined],
+    ['null', null],
+    ['a confirmation that is not true or false', { ...NOTHING_SHOWN, adultsOnlyConfirmed: 'yes' }],
+    ['a boxer that is a number', { ...NOTHING_SHOWN, fighter1BoxerGroupId: 7 }],
+  ])('a take save with %s for what the screen showed is refused', async (_label, shown) => {
+    await expect(
+      setTakeMarks({ principal: coach, captureTakeId: 'take-1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: false, shown: shown as never }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a take id with a NUL byte', 'take-1\u0000', BOXER],
+    ['a take id over 200 characters', 't'.repeat(201), BOXER],
+    ['an empty take id', '', BOXER],
+    ['a boxer id that is not a UUID', 'take-1', 'g-1'],
+    ['a boxer id in capitals', 'take-1', BOXER.toUpperCase().replace('0001', '000A')],
+  ])('%s is not found, before anything is read', async (_label, captureTakeId, fighter1) => {
+    await expect(
+      setTakeMarks({ principal: coach, captureTakeId, fighter1BoxerGroupId: fighter1, fighter2BoxerGroupId: null, adultsOnly: false, shown: NOTHING_SHOWN }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
+
+  test('a file id no row can have is not found, before anything is read', async () => {
+    await expect(setFileMarks({ principal: coach, videoSessionId: 'vid-1\u0007', changes: { cameraAngle: 'side' } })).rejects.toBeInstanceOf(NotFoundError);
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
 
   test.each([
     ['Fighter 2 without Fighter 1', null, 'g-2'],

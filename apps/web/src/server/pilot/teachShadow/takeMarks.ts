@@ -28,7 +28,9 @@ import { ConflictError, NotFoundError, ValidationError } from '../errors';
  * BEFORE THE MIGRATION IS APPLIED (code deployed first), every read and every
  * write answers 'not_applied' (a missing column, 42703, or table, 42P01), the
  * pattern of usabMembership.ts readMembershipIfApplied. Any other failure
- * throws. The callers then show the screen as it is today.
+ * throws, and so does a failed audit write, whatever its code: a broken audit
+ * table is a failure, never "not applied". The callers then show the screen as
+ * it is today.
  *
  * TEACHING FOOTAGE ONLY. A file's marks are read and written only on a file
  * that belongs to a take (capture_take_id set). A Film Study upload has none,
@@ -101,6 +103,24 @@ async function ifApplied<T>(work: () => Promise<T>): Promise<T | NotApplied> {
   }
 }
 
+/*
+ * A take or file id as stored: text of 1 to 200 characters with no control
+ * character. Anything else cannot name a row, so it is "Not found" (or simply
+ * absent from a read) rather than a database error: a NUL byte would fail as
+ * 22021, which would reach the coach as a 500.
+ */
+function isStoredId(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 200) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) return false;
+  }
+  return true;
+}
+
+/** A boxer id is the lowercase UUID the server minted (1a's teach_boxer_groups_id_is_uuid). */
+const BOXER_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 const toIso = (value: Date | string | null): string | null =>
   value === null ? null : value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 
@@ -125,7 +145,12 @@ function audit(
       shadow_mirror: false,
     },
     client,
-  );
+  ).catch(() => {
+    // Rethrown without its code, so ifApplied never reads a broken audit table
+    // (say a renamed column, 42703) as "the migration is not applied". The
+    // transaction still rolls back, and the caller gets a 500.
+    throw new Error('Could not write the audit row for a take mark');
+  });
 }
 
 // ---- The gym's boxers -------------------------------------------------------
@@ -240,6 +265,7 @@ function toTakeMarks(row: TakeMarksRow): TakeMarks {
 
 /** The marks of these takes in this gym, keyed by take. Another gym's take is simply absent. */
 export async function readTakeMarks(organizationId: string, captureTakeIds: string[]): Promise<Map<string, TakeMarks> | NotApplied> {
+  captureTakeIds = captureTakeIds.filter(isStoredId);
   if (captureTakeIds.length === 0) return new Map();
   return ifApplied(async () => {
     const rows = await query<TakeMarksRow>(
@@ -253,13 +279,28 @@ export async function readTakeMarks(organizationId: string, captureTakeIds: stri
 const isBoxerId = (value: unknown): value is string | null =>
   value === null || (typeof value === 'string' && value.length > 0 && value.length <= 200);
 
+/** The take marks a coach's screen showed when they changed them. */
+export interface ShownTakeMarks {
+  fighter1BoxerGroupId: string | null;
+  fighter2BoxerGroupId: string | null;
+  adultsOnlyConfirmed: boolean;
+}
+
 /**
  * Replaces all three take facts in one statement, so a confirmation always
  * goes with the people it was made about: saving the same people still
- * confirmed keeps the first confirmation time; changing who is in frame
- * starts a new one if the coach confirms again, and clears it if not. A take
- * or boxer outside the caller's gym is the same hidden "Not found" as one that
- * does not exist. One audit row per write, naming boxers by letter.
+ * confirmed (in either order) keeps the first confirmation time; changing who
+ * is in frame starts a new one if the coach confirms again, and clears it if
+ * not. A take or boxer outside the caller's gym is the same hidden "Not found"
+ * as one that does not exist. One audit row per write, naming boxers by letter
+ * and saying whether this write made the confirmation.
+ *
+ * A SAVE OVER CHANGED MARKS IS REFUSED, NEVER MERGED. `shown` is what the
+ * coach's screen showed; if the take no longer matches it (another coach
+ * changed who is in frame, or the confirmation, since), the save is a 409 and
+ * nothing is written. Otherwise a stale screen still ticked "adults only"
+ * could confirm again a take another coach had just un-confirmed (review
+ * finding; the expected-state check of usabMembership.ts).
  */
 export async function setTakeMarks(input: {
   principal: PilotPrincipal;
@@ -267,12 +308,25 @@ export async function setTakeMarks(input: {
   fighter1BoxerGroupId: string | null;
   fighter2BoxerGroupId: string | null;
   adultsOnly: boolean;
+  shown: ShownTakeMarks;
 }): Promise<TakeMarks | NotApplied> {
-  const { principal, captureTakeId, fighter1BoxerGroupId: fighter1, fighter2BoxerGroupId: fighter2, adultsOnly } = input;
+  const { principal, captureTakeId, fighter1BoxerGroupId: fighter1, fighter2BoxerGroupId: fighter2, adultsOnly, shown } = input;
   if (!isBoxerId(fighter1) || !isBoxerId(fighter2)) throw new ValidationError('A boxer is chosen from the gym list');
   if (fighter2 !== null && fighter1 === null) throw new ValidationError('Fighter 2 needs a Fighter 1');
   if (fighter2 !== null && fighter2 === fighter1) throw new ValidationError('Fighter 1 and Fighter 2 are different boxers');
   if (typeof adultsOnly !== 'boolean') throw new ValidationError('Adults only is yes or not confirmed');
+  if (
+    shown === null ||
+    typeof shown !== 'object' ||
+    !isBoxerId(shown.fighter1BoxerGroupId) ||
+    !isBoxerId(shown.fighter2BoxerGroupId) ||
+    typeof shown.adultsOnlyConfirmed !== 'boolean'
+  ) {
+    throw new ValidationError('Saving take marks needs the marks the screen showed');
+  }
+  // Shapes no row can have: the same answer as a take or boxer that does not exist.
+  if (!isStoredId(captureTakeId)) throw new NotFoundError('Not found');
+  if ([fighter1, fighter2].some((id) => id !== null && !BOXER_ID_SHAPE.test(id))) throw new NotFoundError('Not found');
 
   return ifApplied(() =>
     withTransaction(async (client) => {
@@ -286,21 +340,44 @@ export async function setTakeMarks(input: {
         );
         if (found.rows.length !== wanted.length) throw new NotFoundError('Not found');
       }
-      const updated = await client.query(
+      // RETURNING reads the new row: true only when this write set the time.
+      const updated = await client.query<{ confirmed_in_this_write: boolean }>(
         `update pilot.capture_takes
             set fighter_1_boxer_group_id = $3::text,
                 fighter_2_boxer_group_id = $4::text,
                 adults_only_confirmed_at = case
                   when $5::boolean then coalesce(
-                    case when fighter_1_boxer_group_id is not distinct from $3::text
-                          and fighter_2_boxer_group_id is not distinct from $4::text
+                    case when (fighter_1_boxer_group_id is not distinct from $3::text
+                               and fighter_2_boxer_group_id is not distinct from $4::text)
+                           or (fighter_1_boxer_group_id is not distinct from $4::text
+                               and fighter_2_boxer_group_id is not distinct from $3::text)
                          then adults_only_confirmed_at end,
                     now())
                   else null end
-          where organization_id = $1 and capture_take_id = $2`,
-        [principal.organizationId, captureTakeId, fighter1, fighter2, adultsOnly],
+          where organization_id = $1 and capture_take_id = $2
+            and fighter_1_boxer_group_id is not distinct from $6::text
+            and fighter_2_boxer_group_id is not distinct from $7::text
+            and (adults_only_confirmed_at is not null) = $8::boolean
+          returning coalesce(adults_only_confirmed_at = now(), false) as confirmed_in_this_write`,
+        [
+          principal.organizationId,
+          captureTakeId,
+          fighter1,
+          fighter2,
+          adultsOnly,
+          shown.fighter1BoxerGroupId,
+          shown.fighter2BoxerGroupId,
+          shown.adultsOnlyConfirmed,
+        ],
       );
-      if (updated.rowCount !== 1) throw new NotFoundError('Not found');
+      if (updated.rows.length !== 1) {
+        const take = await client.query(
+          'select 1 from pilot.capture_takes where organization_id = $1 and capture_take_id = $2',
+          [principal.organizationId, captureTakeId],
+        );
+        if (take.rows.length === 0) throw new NotFoundError('Not found');
+        throw new ConflictError('These marks were changed on another screen. Reload them and try again.');
+      }
       const read = await client.query<TakeMarksRow>(
         `${TAKE_MARKS_SELECT} where t.organization_id = $1 and t.capture_take_id = $2`,
         [principal.organizationId, captureTakeId],
@@ -310,6 +387,7 @@ export async function setTakeMarks(input: {
         fighter_1: marks.fighter1?.label ?? null,
         fighter_2: marks.fighter2?.label ?? null,
         adults_only_confirmed: marks.adultsOnlyConfirmedAt !== null,
+        adults_only_confirmed_in_this_write: updated.rows[0].confirmed_in_this_write,
       });
       return marks;
     }),
@@ -351,6 +429,7 @@ function toFileFacts(row: FileFactsRow): FileFacts {
 
 /** How these capture files were filmed, keyed by file. Another gym's file, or a Film Study upload, is absent. */
 export async function readFileFacts(organizationId: string, videoSessionIds: string[]): Promise<Map<string, FileFacts> | NotApplied> {
+  videoSessionIds = videoSessionIds.filter(isStoredId);
   if (videoSessionIds.length === 0) return new Map();
   return ifApplied(async () => {
     const rows = await query<FileFactsRow>(
@@ -393,6 +472,7 @@ export async function setFileMarks(input: {
   if (has('syncCueMs') && changes.syncCueMs !== null && !isSyncCueMs(changes.syncCueMs)) {
     throw new ValidationError('The sync cue is a time after the start of the file');
   }
+  if (!isStoredId(videoSessionId)) throw new NotFoundError('Not found');
 
   return ifApplied(() =>
     withTransaction(async (client) => {
@@ -400,7 +480,8 @@ export async function setFileMarks(input: {
         `update pilot.video_sessions
             set camera_angle = case when $3::boolean then $4::text else camera_angle end,
                 camera_height = case when $5::boolean then $6::text else camera_height end,
-                sync_cue_ms = case when $7::boolean then $8::integer else sync_cue_ms end
+                sync_cue_ms = case when $7::boolean then $8::integer else sync_cue_ms end,
+                updated_at = now()
           where organization_id = $1 and video_session_id = $2 and capture_take_id is not null
           returning ${FILE_FACTS_COLUMNS}`,
         [

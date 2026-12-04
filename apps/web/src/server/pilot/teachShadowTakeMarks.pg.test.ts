@@ -25,7 +25,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
 
 import type { PilotPrincipal } from './auth';
-import { NotFoundError, ValidationError } from './errors';
+import { ConflictError, NotFoundError, ValidationError } from './errors';
 
 /* ts-jest compiles a plain `await import()` down to require(), which cannot
    load an ES module here. Building it through Function keeps a real dynamic
@@ -175,6 +175,22 @@ async function auditRows(client: Client, entityType: string) {
   return rows;
 }
 
+type TakeWrite = Omit<Parameters<typeof import('./teachShadow/takeMarks').setTakeMarks>[0], 'shown'>;
+
+/** A save from a screen showing the take as it is now, read in the writer's own gym. */
+async function saveTake(write: TakeWrite) {
+  const read = await marks.readTakeMarks(write.principal.organizationId, [write.captureTakeId]);
+  const now = read instanceof Map ? read.get(write.captureTakeId) : undefined;
+  return marks.setTakeMarks({
+    ...write,
+    shown: {
+      fighter1BoxerGroupId: now?.fighter1?.boxerGroupId ?? null,
+      fighter2BoxerGroupId: now?.fighter2?.boxerGroupId ?? null,
+      adultsOnlyConfirmed: (now?.adultsOnlyConfirmedAt ?? null) !== null,
+    },
+  });
+}
+
 beforeAll(async () => {
   PG_PORT = await findFreePort();
   serverProcess = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(PG_PORT)], {
@@ -270,7 +286,7 @@ describe('before the migration is applied', () => {
       await expect(marks.readTakeMarks(ORG_A, ['take-a1'])).resolves.toBe('not_applied');
       await expect(marks.readFileFacts(ORG_A, ['vid-a1'])).resolves.toBe('not_applied');
       await expect(
-        marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: true }),
+        saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: true }),
       ).resolves.toBe('not_applied');
       await expect(marks.setFileMarks({ principal: COACH_A, videoSessionId: 'vid-a1', changes: { cameraAngle: 'side' } })).resolves.toBe('not_applied');
       const { rows } = await client.query(`select count(*)::int as n from pilot.audit_events`);
@@ -330,8 +346,8 @@ describe('the gym boxers', () => {
       const c = (await marks.createBoxerGroup(COACH_A)) as { boxerGroupId: string };
       await marks.createBoxerGroup(COACH_B);
       // Boxer A is Fighter 1 on take 1 (Nov 1) and Fighter 2 on take 2 (Nov 20); Boxer B is Fighter 1 on take 2.
-      await marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a.boxerGroupId, fighter2BoxerGroupId: null, adultsOnly: false });
-      await marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a2', fighter1BoxerGroupId: b.boxerGroupId, fighter2BoxerGroupId: a.boxerGroupId, adultsOnly: false });
+      await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a.boxerGroupId, fighter2BoxerGroupId: null, adultsOnly: false });
+      await saveTake({ principal: COACH_A, captureTakeId: 'take-a2', fighter1BoxerGroupId: b.boxerGroupId, fighter2BoxerGroupId: a.boxerGroupId, adultsOnly: false });
       const list = await marks.listBoxerGroups(ORG_A);
       expect(list).toEqual([
         { boxerGroupId: a.boxerGroupId, label: 'Boxer A', lastFilmedAt: new Date('2026-11-20T10:00:00Z').toISOString() },
@@ -356,7 +372,7 @@ describe('who is in a take, and the adults-only confirmation', () => {
     const client = await freshDatabase(FULL);
     try {
       const { a, b } = await twoBoxers();
-      const saved = await marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: true });
+      const saved = await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: true });
       expect(saved).toMatchObject({
         captureTakeId: 'take-a1',
         fighter1: { boxerGroupId: a, label: 'Boxer A' },
@@ -380,47 +396,52 @@ describe('who is in a take, and the adults-only confirmation', () => {
     try {
       const { a, b } = await twoBoxers();
       const confirmedAt = (s: unknown) => (s as { adultsOnlyConfirmedAt: string | null }).adultsOnlyConfirmedAt;
-      const first = await marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: null, adultsOnly: true });
+      const first = await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: null, adultsOnly: true });
       // Saving the same people again, still confirmed, keeps the first confirmation time.
-      const again = await marks.setTakeMarks({ principal: ADMIN_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: null, adultsOnly: true });
+      const again = await saveTake({ principal: ADMIN_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: null, adultsOnly: true });
       expect(confirmedAt(again)).toBe(confirmedAt(first));
-      // Changing who is in frame without confirming again clears it.
-      const changed = await marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: true });
+      // Changing who is in frame and confirming again makes a new confirmation.
+      const changed = await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: true });
       expect(confirmedAt(changed)).not.toBe(confirmedAt(first));
       expect(confirmedAt(changed)).toEqual(expect.any(String));
-      const unconfirmed = await marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: b, fighter2BoxerGroupId: a, adultsOnly: false });
+      // The same two people with Fighter 1 and Fighter 2 swapped are the same people: the time is kept.
+      const swapped = await saveTake({ principal: ADMIN_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: b, fighter2BoxerGroupId: a, adultsOnly: true });
+      expect(confirmedAt(swapped)).toBe(confirmedAt(changed));
+      // The same people, not confirmed, clears it.
+      const unconfirmed = await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: b, fighter2BoxerGroupId: a, adultsOnly: false });
       expect(confirmedAt(unconfirmed)).toBeNull();
+      // Changing who is in frame without confirming again leaves it cleared.
+      await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: null, adultsOnly: true });
+      const moved = await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: b, fighter2BoxerGroupId: null, adultsOnly: false });
+      expect(confirmedAt(moved)).toBeNull();
       // Clearing everything is allowed.
-      const cleared = await marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: false });
+      const cleared = await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: false });
       expect(cleared).toEqual({ captureTakeId: 'take-a1', fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null });
     } finally {
       await client.end();
     }
   });
 
-  test('each write is one audit row, naming boxers by letter only', async () => {
+  test('each write is one audit row, naming boxers by letter only and saying who made the confirmation', async () => {
     const client = await freshDatabase(FULL);
     try {
       const { a, b } = await twoBoxers();
-      await marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: true });
-      await marks.setTakeMarks({ principal: ADMIN_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: b, fighter2BoxerGroupId: null, adultsOnly: false });
+      await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: true });
+      // A later save of the same people keeps the coach's confirmation: the row says this write did not make it.
+      await saveTake({ principal: ADMIN_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: true });
+      await saveTake({ principal: ADMIN_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: b, fighter2BoxerGroupId: null, adultsOnly: false });
+      const row = (actor: PilotPrincipal, details: Record<string, unknown>) => ({
+        event_type: 'update',
+        actor_account_id: actor.accountId,
+        actor_role: actor.role,
+        organization_id: ORG_A,
+        entity_id: 'take-a1',
+        details,
+      });
       expect(await auditRows(client, 'capture_take')).toEqual([
-        {
-          event_type: 'update',
-          actor_account_id: COACH_A.accountId,
-          actor_role: 'coach',
-          organization_id: ORG_A,
-          entity_id: 'take-a1',
-          details: { fighter_1: 'Boxer A', fighter_2: 'Boxer B', adults_only_confirmed: true },
-        },
-        {
-          event_type: 'update',
-          actor_account_id: ADMIN_A.accountId,
-          actor_role: 'organization_admin',
-          organization_id: ORG_A,
-          entity_id: 'take-a1',
-          details: { fighter_1: 'Boxer B', fighter_2: null, adults_only_confirmed: false },
-        },
+        row(COACH_A, { fighter_1: 'Boxer A', fighter_2: 'Boxer B', adults_only_confirmed: true, adults_only_confirmed_in_this_write: true }),
+        row(ADMIN_A, { fighter_1: 'Boxer A', fighter_2: 'Boxer B', adults_only_confirmed: true, adults_only_confirmed_in_this_write: false }),
+        row(ADMIN_A, { fighter_1: 'Boxer B', fighter_2: null, adults_only_confirmed: false, adults_only_confirmed_in_this_write: false }),
       ]);
     } finally {
       await client.end();
@@ -433,7 +454,7 @@ describe('who is in a take, and the adults-only confirmation', () => {
       const { a } = await twoBoxers();
       const theirs = (await marks.createBoxerGroup(COACH_B)) as { boxerGroupId: string };
       const write = (p: PilotPrincipal, take: string, fighter1: string | null) =>
-        marks.setTakeMarks({ principal: p, captureTakeId: take, fighter1BoxerGroupId: fighter1, fighter2BoxerGroupId: null, adultsOnly: true });
+        saveTake({ principal: p, captureTakeId: take, fighter1BoxerGroupId: fighter1, fighter2BoxerGroupId: null, adultsOnly: true });
       await expect(write(COACH_A, 'take-a1', theirs.boxerGroupId)).rejects.toThrow(new NotFoundError('Not found'));
       await expect(write(COACH_B, 'take-a1', theirs.boxerGroupId)).rejects.toThrow(new NotFoundError('Not found'));
       await expect(write(COACH_A, 'take-b1', a)).rejects.toThrow(new NotFoundError('Not found'));
@@ -454,11 +475,99 @@ describe('who is in a take, and the adults-only confirmation', () => {
     try {
       const { a } = await twoBoxers();
       await expect(
-        marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: a, adultsOnly: true }),
+        saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: a, adultsOnly: true }),
       ).rejects.toBeInstanceOf(ValidationError);
       await expect(
-        marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: a, adultsOnly: true }),
+        saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: a, adultsOnly: true }),
       ).rejects.toBeInstanceOf(ValidationError);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('a save from a screen that no longer matches the take', () => {
+  test('is refused with a 409 and writes nothing, so a stale tick cannot confirm again a take another coach un-confirmed', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const a = ((await marks.createBoxerGroup(COACH_A)) as { boxerGroupId: string }).boxerGroupId;
+      const b = ((await marks.createBoxerGroup(COACH_A)) as { boxerGroupId: string }).boxerGroupId;
+      await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: true });
+      // The admin's screen shows A and B, confirmed. Meanwhile another coach takes Boxer B out of the take.
+      const adminSaw = { fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnlyConfirmed: true };
+      await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: null, adultsOnly: false });
+      const stale = (shown: typeof adminSaw) =>
+        marks.setTakeMarks({ principal: ADMIN_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: true, shown });
+      await expect(stale(adminSaw)).rejects.toThrow(new ConflictError('These marks were changed on another screen. Reload them and try again.'));
+      // The people match but the confirmation does not: still refused.
+      await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: false });
+      await expect(stale(adminSaw)).rejects.toBeInstanceOf(ConflictError);
+      const { rows } = await client.query(
+        `select fighter_1_boxer_group_id, fighter_2_boxer_group_id, adults_only_confirmed_at from pilot.capture_takes where capture_take_id = 'take-a1'`,
+      );
+      expect(rows).toEqual([{ fighter_1_boxer_group_id: a, fighter_2_boxer_group_id: b, adults_only_confirmed_at: null }]);
+      expect(await auditRows(client, 'capture_take')).toHaveLength(3);
+      // After a reload the admin's save goes through.
+      await expect(stale({ fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnlyConfirmed: false })).resolves.toMatchObject({
+        adultsOnlyConfirmedAt: expect.any(String),
+      });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("another gym's take is still not found, whatever the screen showed", async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const shown = { fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnlyConfirmed: false };
+      await expect(
+        marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-b1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: true, shown }),
+      ).rejects.toThrow(new NotFoundError('Not found'));
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('ids no row can have, and a broken audit table', () => {
+  test('a take, file or boxer id no row can have is not found, not a database error, and a read leaves it out', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const shown = { fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnlyConfirmed: false };
+      const take = (captureTakeId: string, fighter1: string | null) =>
+        marks.setTakeMarks({ principal: COACH_A, captureTakeId, fighter1BoxerGroupId: fighter1, fighter2BoxerGroupId: null, adultsOnly: false, shown });
+      await expect(take('take-a1\u0000', null)).rejects.toThrow(new NotFoundError('Not found'));
+      await expect(take('take-a1', 'not-a-uuid\u0000')).rejects.toThrow(new NotFoundError('Not found'));
+      await expect(take('take-a1', '00000000-0000-4000-8000-00000000000A')).rejects.toThrow(new NotFoundError('Not found'));
+      await expect(marks.setFileMarks({ principal: COACH_A, videoSessionId: 'vid-a1\u0000', changes: { cameraAngle: 'side' } })).rejects.toThrow(
+        new NotFoundError('Not found'),
+      );
+      const takes = (await marks.readTakeMarks(ORG_A, ['take-a1\u0000', 'take-a1'])) as Map<string, unknown>;
+      expect([...takes.keys()]).toEqual(['take-a1']);
+      const files = (await marks.readFileFacts(ORG_A, ['vid-a1\u0000', 'x'.repeat(201)])) as Map<string, unknown>;
+      expect(files.size).toBe(0);
+      expect(await auditRows(client, 'capture_take')).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a failed audit write is an error, never read as "not applied", and rolls the write back', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const boxer = ((await marks.createBoxerGroup(COACH_A)) as { boxerGroupId: string }).boxerGroupId;
+      // A renamed audit column fails as 42703, the code a missing take-marks column gives.
+      await client.query('alter table pilot.audit_events rename column details to details_renamed');
+      const failed = 'Could not write the audit row for a take mark';
+      await expect(marks.createBoxerGroup(COACH_A)).rejects.toThrow(failed);
+      await expect(saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: boxer, fighter2BoxerGroupId: null, adultsOnly: true })).rejects.toThrow(failed);
+      await expect(marks.setFileMarks({ principal: COACH_A, videoSessionId: 'vid-a1', changes: { cameraAngle: 'side' } })).rejects.toThrow(failed);
+      const { rows } = await client.query(
+        `select (select count(*)::int from pilot.teach_boxer_groups) as boxers,
+                (select fighter_1_boxer_group_id from pilot.capture_takes where capture_take_id = 'take-a1') as fighter_1,
+                (select camera_angle from pilot.video_sessions where video_session_id = 'vid-a1') as angle`,
+      );
+      expect(rows).toEqual([{ boxers: 1, fighter_1: null, angle: null }]);
     } finally {
       await client.end();
     }
@@ -480,6 +589,9 @@ describe('how a file was filmed', () => {
       await expect(
         marks.setFileMarks({ principal: COACH_A, videoSessionId: 'vid-a1', changes: { cameraAngle: null } }),
       ).resolves.toEqual({ ...NONE, videoSessionId: 'vid-a1', cameraHeight: 'chest', syncCueMs: 1500 });
+      // A mark is a change to the file, so its updated time moves.
+      const { rows: times } = await client.query(`select updated_at > created_at as moved from pilot.video_sessions where video_session_id = 'vid-a1'`);
+      expect(times).toEqual([{ moved: true }]);
       expect((await auditRows(client, 'video_session')).map((row) => [row.actor_account_id, row.entity_id, row.details])).toEqual([
         [COACH_A.accountId, 'vid-a1', { camera_angle: 'front_45', camera_height: 'chest' }],
         [ADMIN_A.accountId, 'vid-a1', { sync_cue_ms: 1500 }],
