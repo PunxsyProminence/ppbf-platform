@@ -395,28 +395,51 @@ describe('who is in a take, and the adults-only confirmation', () => {
     const client = await freshDatabase(FULL);
     try {
       const { a, b } = await twoBoxers();
-      const confirmedAt = (s: unknown) => (s as { adultsOnlyConfirmedAt: string | null }).adultsOnlyConfirmedAt;
-      const first = await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: null, adultsOnly: true });
-      // Saving the same people again, still confirmed, keeps the first confirmation time.
-      const again = await saveTake({ principal: ADMIN_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: null, adultsOnly: true });
-      expect(confirmedAt(again)).toBe(confirmedAt(first));
-      // Changing who is in frame and confirming again makes a new confirmation.
-      const changed = await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: true });
-      expect(confirmedAt(changed)).not.toBe(confirmedAt(first));
-      expect(confirmedAt(changed)).toEqual(expect.any(String));
-      // The same two people with Fighter 1 and Fighter 2 swapped are the same people: the time is kept.
-      const swapped = await saveTake({ principal: ADMIN_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: b, fighter2BoxerGroupId: a, adultsOnly: true });
-      expect(confirmedAt(swapped)).toBe(confirmedAt(changed));
-      // The same people, not confirmed, clears it.
-      const unconfirmed = await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: b, fighter2BoxerGroupId: a, adultsOnly: false });
-      expect(confirmedAt(unconfirmed)).toBeNull();
-      // Changing who is in frame without confirming again leaves it cleared.
-      await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: null, adultsOnly: true });
-      const moved = await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: b, fighter2BoxerGroupId: null, adultsOnly: false });
-      expect(confirmedAt(moved)).toBeNull();
+      const c = ((await marks.createBoxerGroup(COACH_A)) as { boxerGroupId: string }).boxerGroupId;
+      // Each case starts from a confirmation made long ago, so a kept time and a new one cannot tie.
+      const PAST = '2026-01-02T03:04:05.000Z';
+      const from = (fighter1: string, fighter2: string | null) =>
+        client.query(
+          `update pilot.capture_takes
+              set fighter_1_boxer_group_id = $1, fighter_2_boxer_group_id = $2, adults_only_confirmed_at = $3
+            where capture_take_id = 'take-a1'`,
+          [fighter1, fighter2, PAST],
+        );
+      const save = async (fighter1: string | null, fighter2: string | null, adultsOnly: boolean) => {
+        const saved = await saveTake({ principal: ADMIN_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: fighter1, fighter2BoxerGroupId: fighter2, adultsOnly });
+        return (saved as { adultsOnlyConfirmedAt: string | null }).adultsOnlyConfirmedAt;
+      };
+      const isNew = (at: string | null) => at !== null && new Date(at).getTime() > new Date(PAST).getTime();
+
+      // The same people, still confirmed, keep the first time; in either order.
+      await from(a, null);
+      expect(await save(a, null, true)).toBe(PAST);
+      await from(a, b);
+      expect(await save(a, b, true)).toBe(PAST);
+      await from(a, b);
+      expect(await save(b, a, true)).toBe(PAST);
+      // Anyone changed, added or taken out, confirmed again: a new time.
+      await from(a, b);
+      expect(isNew(await save(c, b, true))).toBe(true);
+      await from(a, b);
+      expect(isNew(await save(a, c, true))).toBe(true);
+      await from(a, null);
+      expect(isNew(await save(a, b, true))).toBe(true);
+      await from(a, b);
+      expect(isNew(await save(a, null, true))).toBe(true);
+      // Not confirmed clears it, the same people or not.
+      await from(a, b);
+      expect(await save(a, b, false)).toBeNull();
+      await from(a, b);
+      expect(await save(c, null, false)).toBeNull();
       // Clearing everything is allowed.
-      const cleared = await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: false });
-      expect(cleared).toEqual({ captureTakeId: 'take-a1', fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null });
+      await from(a, b);
+      await expect(saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: false })).resolves.toEqual({
+        captureTakeId: 'take-a1',
+        fighter1: null,
+        fighter2: null,
+        adultsOnlyConfirmedAt: null,
+      });
     } finally {
       await client.end();
     }
@@ -480,6 +503,24 @@ describe('who is in a take, and the adults-only confirmation', () => {
       await expect(
         saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: a, adultsOnly: true }),
       ).rejects.toBeInstanceOf(ValidationError);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('the audit rows', () => {
+  test('every write is audited, and none of it feeds SHADOW (shadow_mirror is false)', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const boxer = ((await marks.createBoxerGroup(COACH_A)) as { boxerGroupId: string }).boxerGroupId;
+      await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: boxer, fighter2BoxerGroupId: null, adultsOnly: true });
+      await marks.setFileMarks({ principal: COACH_A, videoSessionId: 'vid-a1', changes: { cameraAngle: 'side' } });
+      const { rows } = await client.query(
+        `select (select count(*)::int from pilot.audit_events) as audited,
+                (select count(*)::int from pilot.shadow_events) as shadow`,
+      );
+      expect(rows).toEqual([{ audited: 3, shadow: 0 }]);
     } finally {
       await client.end();
     }
