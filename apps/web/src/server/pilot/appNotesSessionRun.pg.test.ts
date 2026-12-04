@@ -549,6 +549,26 @@ describe('a resend of a keyed finish', () => {
     expect(first.app_notes?.notes.map((note) => note.key)).toEqual([kept.note_key, lost.note_key]);
     expect(await showings(gym)).toHaveLength(1);
   });
+
+  test('reuses only this run\'s showings: a later run\'s resend keeps its badges, not an earlier run\'s full showings', async () => {
+    const gym = await newGym('resend-own-run');
+    const earlier = await liveRunWith(gym, [gym.ada]);
+    await finish(gym, earlier, { athlete_contact_levels: levels([gym.ada, 'open_sparring']) });
+    const later = await liveRunWith(gym, [gym.ada]);
+    const body = { athlete_contact_levels: levels([gym.ada, 'open_sparring']), request_key: 'key-1' };
+    await finish(gym, later, body);
+    const recorded = await showings(gym);
+    const own = recorded.filter((row) => row.source_id === later);
+    expect(own.map((row) => row.display)).toEqual(['badge', 'badge']);
+
+    const again = await finish(gym, later, body);
+
+    expect(again.replayed).toBe(true);
+    expect(again.app_notes?.notes.map(({ key, display, event_id }) => ({ key, display, event_id }))).toEqual(
+      own.map((row) => ({ key: row.note_key, display: 'badge', event_id: row.event_id })),
+    );
+    expect(await showings(gym)).toEqual(recorded);
+  });
 });
 
 describe('the notes never block the finish', () => {
