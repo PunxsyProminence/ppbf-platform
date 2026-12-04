@@ -11,7 +11,7 @@ import type { PilotRole } from './contracts';
 import { query } from './db';
 import { readsFullGoals } from './goalProjection';
 import { listConfirmedMembershipsForAthlete, type ConfirmedMembership } from './onePercentClub';
-import { earnedMilestoneKeys } from '@/src/shared/achievementPaths';
+import { CONSISTENCY_THRESHOLDS, earnedMilestoneKeys } from '@/src/shared/achievementPaths';
 
 /**
  * WHAT ONE ATHLETE HAS EARNED, GATHERED FOR THEIR OWN PAGE (lane FLOORCARD,
@@ -51,12 +51,15 @@ import { earnedMilestoneKeys } from '@/src/shared/achievementPaths';
  */
 
 /**
- * The training card's seal ladder (components/TrainingCard.tsx MILESTONES)
- * and the paired TV's (wallDisplay.ts WALL_MILESTONES). Kept here rather than
- * imported from the TV module so this page and the TV do not depend on each
- * other in either direction; earnedItems.test.ts holds the three equal.
+ * The page's seal ladder: the catalogue's consistency track, 1, 5, 13, 34, 89,
+ * 233. The first completed session is on it as "Walked in", because the
+ * achievements panel already counts it as earned (App Overwatch, Q-W A,
+ * PR 2413). The training card and the paired TV keep their own ladder from 5
+ * (TrainingCard.tsx MILESTONES, wallDisplay.ts WALL_MILESTONES), which this
+ * page neither imports nor changes; earnedItems.test.ts holds theirs as this
+ * ladder without its first step.
  */
-export const SESSION_SEAL_THRESHOLDS = [5, 13, 34, 89, 233] as const;
+export const SESSION_SEAL_THRESHOLDS = CONSISTENCY_THRESHOLDS;
 
 export interface EarnedSessionSeal {
   /** How many completed sessions the seal marks. */
