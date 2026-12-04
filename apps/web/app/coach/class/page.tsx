@@ -64,7 +64,12 @@ function ClassScreen() {
   // live run in place. Gym TVs reads the latest, so it never works from an older copy.
   const [liveRun, setLiveRunState] = useState<LiveSessionScriptRun | null>(null);
   const [reportedRun, setReportedRun] = useState<LiveSessionScriptRun | null>(null);
+  // The run on this screen, set as each change is asked for (never after a render): a finish's
+  // answer can land from a console that has gone (a kept finish sent again), and is then about an
+  // earlier session than the one shown (SP-14; OVERWATCH 7419556953 on #2432).
+  const screenRunId = useRef<string | null>(null);
   const setLiveRun = useCallback((run: LiveSessionScriptRun | null) => {
+    screenRunId.current = run?.run_id ?? null;
     setLiveRunState(run);
     setReportedRun(null);
   }, []);
@@ -75,6 +80,9 @@ function ClassScreen() {
   // next session; null when the finish sent no levels. The lines are about the session that line
   // names, whenever its answer lands.
   const [settledLevels, setSettledLevels] = useState<SettledContactLevels | null>(null);
+  // An earlier session's finish that landed while a newer session is on the screen: its own line
+  // and its levels' lines, above the newer session's console, which stays. Until the next start.
+  const [earlierSettled, setEarlierSettled] = useState<{ line: string; levels: SettledContactLevels | null } | null>(null);
   // They name members and carry P22's words: any drop of the save queue (a sign-out, another
   // account, a 401) takes them off the screen at once, as the queue's own words go (a shared floor
   // tablet; SessionRunPresence does the same).
@@ -84,6 +92,7 @@ function ClassScreen() {
       if (saveQueueGeneration() === seen) return;
       seen = saveQueueGeneration();
       setSettledLevels(null);
+      setEarlierSettled(null);
     });
   }, []);
   // The words said after a start about what started (below), and the class they were said for:
@@ -91,6 +100,7 @@ function ClassScreen() {
   // (reviewer Q on #2259).
   const startedNote = useRef<{ text: string; classId: string } | null>(null);
   const onRunChange = useCallback((run: LiveSessionScriptRun) => {
+    screenRunId.current = run.run_id;
     setReportedRun(run);
     const said = startedNote.current;
     if (said && run.class_id !== said.classId) {
@@ -220,6 +230,7 @@ function ClassScreen() {
     setStartError('');
     setNotice('');
     setSettledLevels(null);
+    setEarlierSettled(null);
     try {
       const outcome = await startClassSession({ scriptId: null, classId: classChoice, classPlan: classChoice !== null });
       if ((outcome.kind === 'started' || outcome.kind === 'already_live') && outcome.run) {
@@ -275,6 +286,17 @@ function ClassScreen() {
           </div>
         )}
 
+        {/* An earlier session's finish that landed while this one is on the screen (SP-14): its line
+            and its levels' lines, information on mat-paper, until the next start. */}
+        <div role="status" data-surface="kiosk">
+          {earlierSettled && (
+            <div className="mat-paper mt-[var(--s5)] rounded-[var(--r-md)] p-[var(--s3)]" data-testid="earlier-settled">
+              <p className="t-body">{earlierSettled.line}</p>
+            </div>
+          )}
+        </div>
+        {earlierSettled?.levels && <SessionContactLevelsOutcome settled={earlierSettled.levels} />}
+
         {/* A status region that stays on the page while its words come and go, so a notice is
             announced when it appears, as the Start section goes (reviewer Q on #2259). */}
         <div role="status">
@@ -307,13 +329,17 @@ function ClassScreen() {
                     // from an older copy of the switch or of which run is live.
                     onRunChange={onRunChange}
                     onSettled={(settled) => {
+                      const recorded = `recorded as ${settled.run_state === 'abandoned' ? 'abandoned' : 'completed'}. `
+                        + 'It is settled and can no longer be changed from this screen.';
+                      // An earlier session's (its console has gone): the session on the screen stays.
+                      if (screenRunId.current !== null && screenRunId.current !== settled.run_id) {
+                        setEarlierSettled({ line: `An earlier session was ${recorded}`, levels: settled.levels ?? null });
+                        return;
+                      }
                       setLiveRun(null);
                       resetClassChoice();
                       setSettledLevels(settled.levels ?? null);
-                      setNotice(
-                        `This session was recorded as ${settled.run_state === 'abandoned' ? 'abandoned' : 'completed'}. `
-                        + 'It is settled and can no longer be changed from this screen.',
-                      );
+                      setNotice(`This session was ${recorded}`);
                     }}
                     onRunGone={(message) => {
                       setLiveRun(null);
