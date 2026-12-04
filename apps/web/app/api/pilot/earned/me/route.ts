@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
-import { ADULT_CARD_ROLES, readAdultEarnedItems } from '@/src/server/pilot/adultEarnedItems';
+import { readAdultEarnedItems } from '@/src/server/pilot/adultEarnedItems';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
@@ -21,10 +21,15 @@ export const runtime = 'nodejs';
  * (FC-1b), and an API path nobody reads is not where a name lives.
  */
 
+// Written out here, as FC-1a's route does, so the route inventory's guard can
+// read the roles (it reads a list in the route file, not an imported one).
+// route.test.ts holds it equal to adultEarnedItems.ts ADULT_CARD_ROLES.
+const ADULT_CARD_READER_ROLES = ['coach', 'organization_admin', 'admin', 'staff', 'volunteer', 'board', 'parent'] as const;
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
-    requireRole(principal, [...ADULT_CARD_ROLES]);
+    requireRole(principal, [...ADULT_CARD_READER_ROLES]);
 
     const earned = await readAdultEarnedItems({
       organizationId: principal.organizationId,

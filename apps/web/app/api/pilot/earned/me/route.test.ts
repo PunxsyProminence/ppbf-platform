@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { GET } from './route';
-import { readAdultEarnedItems } from '@/src/server/pilot/adultEarnedItems';
+import { ADULT_CARD_ROLES, readAdultEarnedItems } from '@/src/server/pilot/adultEarnedItems';
 import { requirePrincipal } from '@/src/server/pilot/http';
 
 // WHO MAY READ AN ADULT'S CARD (lane FLOORCARD, FC-3a). App Overwatch, plan
@@ -50,8 +50,17 @@ beforeEach(() => {
   mockRead.mockResolvedValue(CARD);
 });
 
+// Every role there is (contracts.ts PilotRole): the seven adult gym roles are
+// admitted, and the other two refused.
+const ADMITTED = ['coach', 'organization_admin', 'admin', 'staff', 'volunteer', 'board', 'parent'];
+const REFUSED = ['athlete', 'platform_owner'];
+
 describe('GET /api/pilot/earned/me', () => {
-  test.each(['coach', 'organization_admin', 'admin', 'staff', 'volunteer', 'board', 'parent'])(
+  test('the roles the route admits are exactly the roles that have a card', () => {
+    expect([...ADULT_CARD_ROLES]).toEqual(ADMITTED);
+  });
+
+  test.each(ADMITTED)(
     'a signed-in %s reads their own card',
     async (role) => {
       mockRequirePrincipal.mockResolvedValue(principal(role));
@@ -63,7 +72,7 @@ describe('GET /api/pilot/earned/me', () => {
     },
   );
 
-  test.each(['athlete', 'platform_owner'])('a signed-in %s is refused, and nothing is read', async (role) => {
+  test.each(REFUSED)('a signed-in %s is refused, and nothing is read', async (role) => {
     mockRequirePrincipal.mockResolvedValue(principal(role));
     const response = await GET(request());
 

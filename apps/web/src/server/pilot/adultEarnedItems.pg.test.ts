@@ -3,15 +3,18 @@
 // at request time:
 //
 //   1. SESSIONS COACHED: a seal per rung (5, 13, ...) the coach's COMPLETED runs have crossed,
-//      dated by the crossing run; an abandoned, live or state-less run never counts, nor another
-//      coach's, nor a run in another gym;
-//   2. DRILLS FLOOR-TESTED: each drill this coach marked, once, dated by their first mark;
-//   3. DEVELOPMENT GOALS: the coach's own goals marked completed, and only those;
-//   4. CERTIFICATIONS (Q5 A): current, unexpired, of an active type, and never state-statutory;
-//      never the document, the verifier or the verifier's note;
+//      dated by the gym's night of the crossing run; an abandoned, live or state-less run never
+//      counts, nor another coach's, nor a run in another gym;
+//   2. DRILLS FLOOR-TESTED: each drill version this coach marked in this gym, once, dated by their
+//      first mark;
+//   3. DEVELOPMENT GOALS: the coach's own goals in this gym marked completed, and only those;
+//   4. CERTIFICATIONS (Q5 A): current, unexpired (an expiry of today still counts), of an active
+//      type, and never state-statutory, revoked or stored as expired; never the document, the
+//      verifier or the verifier's note;
 //   5. FAMILY GOALS MET (Q8 A): for this guardian's linked children under 18, the completed goals
 //      the family goals page shows them, never another guardian's, a retired one, an adult
-//      child's, a deleted child's or an unlinked child's;
+//      child's, a deleted child's or an unlinked child's; a child who leaves the guardian's page
+//      mid-read takes only their own goals off the card;
 //   6. WHICH PARTS: each role's card carries only its own parts; the board's is empty.
 //
 // Spins up the same disposable, local-only embedded Postgres the other suites use. It NEVER
@@ -45,6 +48,7 @@ jest.mock('./db', () => ({
 
 import { readAdultEarnedItems } from './adultEarnedItems';
 import type { PilotRole } from './contracts';
+import * as guardianAccessModule from './guardianAccess';
 
 jest.setTimeout(180_000);
 
@@ -235,23 +239,52 @@ async function run(
 
 const day = (n: number) => `2026-01-${String(n).padStart(2, '0')}`;
 
-async function drill(client: Client, drillId: string, name: string) {
+async function drill(
+  client: Client,
+  drillId: string,
+  name: string,
+  { organizationId = ORG, lineageId = drillId, version = 1, active = true, supersedes = null as string | null } = {},
+) {
   await client.query(
+    // A version no longer active is a superseded one (one head per lineage).
     `insert into pilot.drill_library
-       (organization_id, drill_id, lineage_id, name, category, target_behavior, purpose,
-        standard_setup, execution, what_good_looks_like, what_bad_looks_like, field_provenance)
-     values ($1, $2, $2, $3, 'technical', 't', 'p', 's', 'e', 'g', 'b',
+       (organization_id, drill_id, lineage_id, version, active, superseded_at, supersedes_drill_id, name, category,
+        target_behavior, purpose, standard_setup, execution, what_good_looks_like, what_bad_looks_like, field_provenance)
+     values ($1, $2, $3, $4, $5, case when $5 then null else now() end, $6, $7, 'technical', 't', 'p', 's', 'e', 'g', 'b',
              'COACHING-CRAFT DRAFT — no directly relevant research retrieved; REQUIRES FLOOR VALIDATION')`,
-    [ORG, drillId, name],
+    [organizationId, drillId, lineageId, version, active, supersedes, name],
   );
 }
 
-async function floorTest(client: Client, validationId: string, drillId: string, by: string, role: string, at: string) {
+async function floorTest(
+  client: Client,
+  validationId: string,
+  drillId: string,
+  by: string,
+  role: string,
+  at: string,
+  organizationId = ORG,
+) {
   await client.query(
     `insert into pilot.drill_floor_validations
        (organization_id, validation_id, drill_id, validated_by_account_id, validated_by_role, validated_at)
      values ($1, $2, $3, $4, $5, $6)`,
-    [ORG, validationId, drillId, by, role, at],
+    [organizationId, validationId, drillId, by, role, at],
+  );
+}
+
+async function developmentGoal(
+  client: Client,
+  goalId: string,
+  coach: string,
+  title: string,
+  status: string,
+  organizationId = ORG,
+) {
+  await client.query(
+    `insert into pilot.coach_development_goals (organization_id, goal_id, coach_account_id, title, development_focus, status)
+     values ($1, $2, $3, $4, 'Their own words.', $5)`,
+    [organizationId, goalId, coach, title, status],
   );
 }
 
@@ -379,6 +412,46 @@ describe('sessions coached', () => {
       expect((await read(COACH, 'coach')).sessions_coached).toEqual([]);
     });
   });
+
+  test.each(['in_progress', 'abandoned', 'legacy'] as const)(
+    'a %s run never makes up the fifth: four completed runs and one more that is not completed earn nothing',
+    async (state) => {
+      await withDatabase(async (client) => {
+        for (let n = 1; n <= 4; n += 1) await run(client, `run-c-${n}`, COACH, day(n), 'completed');
+        await run(client, 'run-not-completed', COACH, day(5), state);
+        expect((await read(COACH, 'coach')).sessions_coached).toEqual([]);
+      });
+    },
+  );
+
+  test('a seal is dated by the gym\'s night: an evening class the server filed under the next UTC day, and a date the coach gave kept as given', async () => {
+    await withDatabase(async (client) => {
+      // Production and staging report TimeZone = UTC (athleteCheckIns.ts).
+      await client.query(`set time zone 'UTC'`);
+      for (let n = 1; n <= 4; n += 1) await run(client, `run-c-${n}`, COACH, day(n), 'completed');
+      // The fifth: 7:15pm Eastern on Mon 5 Jan, which is already 6 Jan in UTC, so the writer's
+      // default (the server's current_date) stored 6 Jan.
+      await client.query(
+        `insert into pilot.session_script_runs
+           (organization_id, run_id, delivered_by_account_id, delivered_on, run_state, started_at, ended_at, paused_seconds)
+         values ($1, 'run-evening', $2, '2026-01-06', 'completed', '2026-01-06T00:15:00Z', '2026-01-06T01:30:00Z', 0)`,
+        [ORG, COACH],
+      );
+      for (let n = 6; n <= 12; n += 1) await run(client, `run-c-${n}`, COACH, day(n + 4), 'completed');
+      // The thirteenth: started on 31 Jan, but the coach said it was the night of 20 Jan.
+      await client.query(
+        `insert into pilot.session_script_runs
+           (organization_id, run_id, delivered_by_account_id, delivered_on, run_state, started_at, ended_at, paused_seconds)
+         values ($1, 'run-said', $2, '2026-01-20', 'completed', '2026-01-31T15:00:00Z', '2026-01-31T16:00:00Z', 0)`,
+        [ORG, COACH],
+      );
+
+      expect((await read(COACH, 'coach')).sessions_coached).toEqual([
+        { sessions: 13, earned_on: '2026-01-20' },
+        { sessions: 5, earned_on: '2026-01-05' },
+      ]);
+    });
+  });
 });
 
 describe('drills floor-tested', () => {
@@ -389,16 +462,33 @@ describe('drills floor-tested', () => {
       await floorTest(client, 'v-1', 'drl-slip', COACH, 'coach', '2026-01-05T15:00:00.000Z');
       await floorTest(client, 'v-2', 'drl-slip', COACH, 'coach', '2026-02-01T15:00:00.000Z');
       await floorTest(client, 'v-3', 'drl-pads', OTHER_COACH, 'coach', '2026-01-07T15:00:00.000Z');
+      // The same coach's mark at the other gym is that gym's, not this card's.
+      await drill(client, 'drl-elsewhere', 'Rope work', { organizationId: OTHER_ORG });
+      await floorTest(client, 'v-4', 'drl-elsewhere', COACH, 'coach', '2026-01-08T15:00:00.000Z', OTHER_ORG);
 
       expect((await read(COACH, 'coach')).drills_floor_tested).toEqual([
-        { drill_id: 'drl-slip', name: 'Slip line', tested_at: '2026-01-05T15:00:00.000Z' },
+        { drill_id: 'drl-slip', name: 'Slip line', version: 1, tested_at: '2026-01-05T15:00:00.000Z' },
+      ]);
+    });
+  });
+
+  test('two versions of one drill are two floor tests, told apart by the version', async () => {
+    await withDatabase(async (client) => {
+      await drill(client, 'drl-slip', 'Slip line', { active: false });
+      await drill(client, 'drl-slip-2', 'Slip line', { lineageId: 'drl-slip', version: 2, supersedes: 'drl-slip' });
+      await floorTest(client, 'v-1', 'drl-slip', COACH, 'coach', '2026-01-05T15:00:00.000Z');
+      await floorTest(client, 'v-2', 'drl-slip-2', COACH, 'coach', '2026-03-01T15:00:00.000Z');
+
+      expect((await read(COACH, 'coach')).drills_floor_tested).toEqual([
+        { drill_id: 'drl-slip-2', name: 'Slip line', version: 2, tested_at: '2026-03-01T15:00:00.000Z' },
+        { drill_id: 'drl-slip', name: 'Slip line', version: 1, tested_at: '2026-01-05T15:00:00.000Z' },
       ]);
     });
   });
 });
 
 describe('development goals completed', () => {
-  test('only the coach\'s own goals marked completed', async () => {
+  test('only the coach\'s own goals in this gym marked completed', async () => {
     await withDatabase(async (client) => {
       for (const [goalId, coach, title, status] of [
         ['cdg-1', COACH, 'Wrap hands for the whole class', 'completed'],
@@ -407,12 +497,10 @@ describe('development goals completed', () => {
         ['cdg-4', COACH, 'Referee a bout', 'cancelled'],
         ['cdg-5', OTHER_COACH, 'Not this coach\'s goal', 'completed'],
       ] as const) {
-        await client.query(
-          `insert into pilot.coach_development_goals (organization_id, goal_id, coach_account_id, title, development_focus, status)
-           values ($1, $2, $3, $4, 'Their own words.', $5)`,
-          [ORG, goalId, coach, title, status],
-        );
+        await developmentGoal(client, goalId, coach, title, status);
       }
+      // The same coach's completed goal at the other gym belongs to that gym's card.
+      await developmentGoal(client, 'cdg-6', COACH, 'A goal at the other gym', 'completed', OTHER_ORG);
       expect((await read(COACH, 'coach')).development_goals_completed).toEqual([
         { goal_id: 'cdg-1', title: 'Wrap hands for the whole class' },
       ]);
@@ -429,6 +517,9 @@ describe('certifications', () => {
       await clearanceType(client, 'ct-first', 'First Steps', 'federal');
       await clearanceType(client, 'ct-bg', 'Background Check', 'state_statutory');
       await clearanceType(client, 'ct-retired', 'Retired Course', 'governing_body', false);
+      await clearanceType(client, 'ct-revoked', 'Officiating Basics', 'governing_body');
+      await clearanceType(client, 'ct-stored-expired', 'Hand Wrapping', 'internal_approval');
+      await clearanceType(client, 'ct-today', 'Ringside Safety', 'governing_body');
       await clearance(client, STAFF, 'ct-safesport', 'current');
       await clearance(client, STAFF, 'ct-coach', 'current', { issuedOn: '2025-06-01', expiresOn: '2099-01-01' });
       // Its expiry has quietly passed: lapsed, as Certified & Cleared reads it.
@@ -436,10 +527,19 @@ describe('certifications', () => {
       await clearance(client, STAFF, 'ct-first', 'submitted');
       await clearance(client, STAFF, 'ct-bg', 'current');
       await clearance(client, STAFF, 'ct-retired', 'current');
+      // Revoked, and stored as expired, each with an expiry still ahead: neither is held.
+      await clearance(client, STAFF, 'ct-revoked', 'revoked', { expiresOn: '2099-01-01' });
+      await clearance(client, STAFF, 'ct-stored-expired', 'expired', { expiresOn: '2099-01-01' });
+      // It expires today (UTC): still held today, as Certified & Cleared reads it (deriveCredentialBand).
+      const { rows: [{ today }] } = await client.query<{ today: string }>(
+        `select to_char((now() at time zone 'UTC')::date, 'YYYY-MM-DD') as today`,
+      );
+      await clearance(client, STAFF, 'ct-today', 'current', { expiresOn: today });
       await clearance(client, VOLUNTEER, 'ct-coach', 'current');
 
       const card = await read(STAFF, 'staff');
       expect(card.certifications).toEqual([
+        { clearance_type_id: 'ct-today', name: 'Ringside Safety', issuing_authority: 'An Authority', issued_on: '2026-01-10' },
         { clearance_type_id: 'ct-safesport', name: 'SafeSport Core', issuing_authority: 'An Authority', issued_on: '2026-01-10' },
         { clearance_type_id: 'ct-coach', name: 'USA Boxing Coach', issuing_authority: 'An Authority', issued_on: '2025-06-01' },
       ]);
@@ -486,6 +586,24 @@ describe('family goals met', () => {
     });
   });
 
+  test('a child who leaves the guardian\'s page mid-read takes only their own goals off the card', async () => {
+    await withDatabase(async (client) => {
+      await familyGoal(client, KID, 'Shadowbox at home', GUARDIAN, 'parent');
+      // The child list still names a child whose link is gone by the time their goals are read
+      // (deleted, or 18 at the gym's midnight, in between): the reader refuses that child.
+      const realIds = guardianAccessModule.guardianAthleteIds;
+      const spy = jest
+        .spyOn(guardianAccessModule, 'guardianAthleteIds')
+        .mockImplementationOnce(async (organizationId, accountId) => [...(await realIds(organizationId, accountId)), OTHER_KID]);
+      try {
+        const met = (await read(GUARDIAN, 'parent')).family_goals_met;
+        expect(met.map((goal) => goal.title)).toEqual(['Shadowbox at home']);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
   test('newest met first', async () => {
     await withDatabase(async (client) => {
       await familyGoal(client, KID, 'Met first', GUARDIAN, 'parent');
@@ -512,12 +630,16 @@ describe('which parts each card carries', () => {
       for (let n = 1; n <= 5; n += 1) await run(client, `run-${n}`, account, day(n), 'completed');
       await drill(client, 'drl-slip', 'Slip line');
       await floorTest(client, 'v-1', 'drl-slip', account, 'organization_admin', '2026-01-05T15:00:00.000Z');
+      await developmentGoal(client, 'cdg-1', account, 'Their completed goal', 'completed');
+      // A family goal the guardian of KID may read (a staff goal).
+      await familyGoal(client, KID, 'Pack the bag the night before', COACH, 'coach');
 
       const card = await read(account, role);
       expect(card.parts).toEqual(parts);
+      // Every part the role carries is filled from those records, and no other part is.
       const filled = (['sessions_coached', 'drills_floor_tested', 'development_goals_completed', 'certifications', 'family_goals_met'] as const)
         .filter((part) => card[part].length > 0);
-      expect(filled.every((part) => (parts as readonly string[]).includes(part))).toBe(true);
+      expect(filled).toEqual(parts);
     });
   });
 

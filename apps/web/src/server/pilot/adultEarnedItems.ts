@@ -1,5 +1,7 @@
+import { GYM_TIME_ZONE } from '@/src/lib/gymTime';
 import type { PilotRole } from './contracts';
 import { query } from './db';
+import { NotFoundError } from './errors';
 import { listFamilyGoalsForGuardian } from './familyGoals';
 import { guardianAthleteIds } from './guardianAccess';
 import { CONSISTENCY_THRESHOLDS } from '@/src/shared/achievementPaths';
@@ -25,7 +27,8 @@ import { CONSISTENCY_THRESHOLDS } from '@/src/shared/achievementPaths';
  *   - a coached run counts only once it is completed. A run with no state
  *     (written before run states existed) is not counted, since nothing says
  *     it finished; an abandoned one never counts. The idle sweep only ever
- *     settles a stale run as abandoned, so this read does not run it;
+ *     settles a stale run as abandoned, so this read does not run it. A seal
+ *     is dated by the gym's day the crossing run was on (below);
  *   - a family goal unticked by its writer leaves (family goals header);
  *   - a lapsed, expired or revoked certification leaves, and an expiry date
  *     that has quietly passed counts as lapsed, as on Certified & Cleared
@@ -76,6 +79,12 @@ export interface CoachedSessionSeal {
 export interface FloorTestedDrill {
   drill_id: string;
   name: string;
+  /**
+   * Each version of a reference drill is its own floor test (drill floor
+   * validations migration), and a superseded v1 and an active v2 may share a
+   * name, so the version tells two of them apart.
+   */
+  version: number;
   /** When this person first marked it floor-tested (ISO, UTC). */
   tested_at: string;
 }
@@ -112,15 +121,32 @@ export interface AdultEarnedItems {
 
 const ISO_UTC = `'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`;
 
-/** Each seal this coach's completed runs have crossed, dated by the crossing run. */
+/**
+ * WHICH NIGHT A RUN WAS. delivered_on is "which night this was" when the
+ * coach's client sends it (runs/route.ts). When it does not (no page sends it
+ * today), the writer fills in the database server's current_date
+ * (sessionScriptRuns.ts), and that server runs on UTC (athleteCheckIns.ts),
+ * so an evening class from 7 or 8pm Eastern is filed under the next day. That
+ * default is exactly the server's day the run started (current_date and now()
+ * share the transaction), so where delivered_on equals it, the night is the
+ * gym's day the run started instead; a date the coach gave is kept as given.
+ */
+const RUN_NIGHT = `case when delivered_on = started_at::date
+                       then (started_at at time zone '${GYM_TIME_ZONE}')::date
+                       else delivered_on end`;
+
+/** Each seal this coach's completed runs have crossed, dated by the night of the crossing run. */
 export async function listCoachedSessionSeals(organizationId: string, accountId: string): Promise<CoachedSessionSeal[]> {
   return query<CoachedSessionSeal>(
-    `select ranked.run_number::int as sessions, ranked.crossed_on as earned_on
+    `select ranked.run_number::int as sessions, to_char(ranked.night, 'YYYY-MM-DD') as earned_on
      from (
-       select to_char(delivered_on, 'YYYY-MM-DD') as crossed_on,
-              row_number() over (order by delivered_on asc, ended_at asc, run_id asc) as run_number
-       from pilot.session_script_runs
-       where organization_id = $1 and delivered_by_account_id = $2 and run_state = 'completed'
+       select runs.night,
+              row_number() over (order by runs.night asc, runs.ended_at asc, runs.run_id asc) as run_number
+       from (
+         select ${RUN_NIGHT} as night, ended_at, run_id
+         from pilot.session_script_runs
+         where organization_id = $1 and delivered_by_account_id = $2 and run_state = 'completed'
+       ) runs
      ) ranked
      where ranked.run_number = any($3::int[])
      order by ranked.run_number desc`,
@@ -128,15 +154,15 @@ export async function listCoachedSessionSeals(organizationId: string, accountId:
   );
 }
 
-/** Each drill this person marked floor-tested, once, dated by their first mark. */
+/** Each drill version this person marked floor-tested, once, dated by their first mark. */
 export async function listFloorTestedDrills(organizationId: string, accountId: string): Promise<FloorTestedDrill[]> {
   return query<FloorTestedDrill>(
-    `select v.drill_id, d.name,
+    `select v.drill_id, d.name, d.version,
             to_char(min(v.validated_at) at time zone 'UTC', ${ISO_UTC}) as tested_at
      from pilot.drill_floor_validations v
      join pilot.drill_library d on d.organization_id = v.organization_id and d.drill_id = v.drill_id
      where v.organization_id = $1 and v.validated_by_account_id = $2
-     group by v.drill_id, d.name
+     group by v.drill_id, d.name, d.version
      order by min(v.validated_at) desc, v.drill_id`,
     [organizationId, accountId],
   );
@@ -191,7 +217,14 @@ export async function listMetFamilyGoals(organizationId: string, accountId: stri
   const nameOf = new Map(children.map((child) => [child.athlete_id, child.full_name]));
   const perChild = await Promise.all(
     childIds.map(async (athleteId) => {
-      const goals = await listFamilyGoalsForGuardian(organizationId, accountId, athleteId);
+      // The link is checked again inside the reader. A child deleted, or
+      // turning 18 at the gym's midnight, between the two reads is no longer
+      // this guardian's to see: that child's goals leave, the rest of the card
+      // stays.
+      const goals = await listFamilyGoalsForGuardian(organizationId, accountId, athleteId).catch((error: unknown) => {
+        if (error instanceof NotFoundError) return [];
+        throw error;
+      });
       return goals
         .filter((goal) => goal.state === 'completed' && goal.completed_at !== null)
         .map((goal) => ({
