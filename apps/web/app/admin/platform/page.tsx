@@ -552,8 +552,8 @@ export default function PlatformConsole() {
       showFeedback(
         'success',
         result.cleared === true
-          ? `${accountId}’s Microsoft sign-in is reset. They are signed out on every device, and their next`
-            + ' Microsoft sign-in links again.'
+          ? `${accountId}’s Microsoft sign-in is reset. They are signed out on every device, and nothing is`
+            + ' linked until they next sign in with Microsoft.'
           : result.cleared === false
             ? `${accountId} had no Microsoft account linked, so nothing changed.`
             : `The reset for ${accountId} was accepted, but the answer did not say whether a Microsoft account`
@@ -1220,9 +1220,9 @@ export default function PlatformConsole() {
         <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Gym Membership</h2>
           <p className="t-body mt-[var(--s3)]">
-            Sets one account&apos;s role in the selected gym and switches its membership on or off. The account
-            moves to this gym with this role and is switched on or off with it, and they are signed out on every
-            device.
+            Sets one account&apos;s role in the selected gym and switches its membership on or off. The account&apos;s
+            own role and gym become these, it is switched on or off with them, and they are signed out on every
+            device. A membership it holds in another gym is left as it is.
           </p>
           <div className="mt-[var(--s4)] space-y-[var(--s3)]">
             <label className="field">
@@ -1230,7 +1230,10 @@ export default function PlatformConsole() {
               <input
                 type="text"
                 value={membershipAccountId}
-                onChange={(event) => setMembershipAccountId(event.target.value)}
+                onChange={(event) => {
+                  setArmed(null);
+                  setMembershipAccountId(event.target.value);
+                }}
                 placeholder="account-id"
                 className="input font-mono"
               />
@@ -1239,7 +1242,10 @@ export default function PlatformConsole() {
               <span className="t-label">Role</span>
               <select
                 value={membershipRole}
-                onChange={(event) => setMembershipRole(event.target.value)}
+                onChange={(event) => {
+                  setArmed(null);
+                  setMembershipRole(event.target.value);
+                }}
                 className="select"
               >
                 {MEMBERSHIP_ROLES.map((role) => (
@@ -1312,9 +1318,9 @@ export default function PlatformConsole() {
         <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Reset Microsoft Sign-In</h2>
           <p className="t-body mt-[var(--s3)]">
-            Any account in any gym, not only the gym selected above. If a Microsoft account is linked to the
-            login, this unlinks it and signs them out on every device; their next Microsoft sign-in links the
-            Microsoft account that holds their address then.
+            Any other account, in any gym, not only the gym selected above. If a Microsoft account is linked to the
+            login, this unlinks it and signs them out on every device. Nothing is linked until they next sign in
+            with Microsoft.
           </p>
           <div className="mt-[var(--s4)] space-y-[var(--s3)]">
             <label className="field">
@@ -1322,7 +1328,10 @@ export default function PlatformConsole() {
               <input
                 type="text"
                 value={unbindAccountId}
-                onChange={(event) => setUnbindAccountId(event.target.value)}
+                onChange={(event) => {
+                  setArmed(null);
+                  setUnbindAccountId(event.target.value);
+                }}
                 placeholder="account-id"
                 className="input font-mono"
               />

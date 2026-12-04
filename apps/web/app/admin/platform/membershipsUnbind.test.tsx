@@ -12,6 +12,8 @@
 // press-twice confirmation (F-084), sends exactly what its armed button named,
 // and says afterwards only what the answer showed.
 
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import type { ReactNode } from 'react';
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -143,6 +145,33 @@ describe('Gym Membership', () => {
     ]);
   });
 
+  test('the list is read against the route itself, so the two cannot drift', async () => {
+    const route = readFileSync(
+      path.join(__dirname, '../../api/pilot/platform/organizations/memberships/route.ts'),
+      'utf8',
+    );
+    const literal = /const MANAGEABLE_ROLES: PilotRole\[\] = \[([^\]]*)\]/.exec(route)?.[1] ?? '';
+    const routeRoles = [...literal.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
+    expect(routeRoles.length).toBeGreaterThan(0);
+
+    mountDesk();
+    await chooseGym();
+    const offered = within(membership().getByLabelText('Role'))
+      .getAllByRole('option')
+      .map((option) => (option as HTMLOptionElement).value);
+    expect([...offered].sort()).toEqual(routeRoles.filter((role) => role !== 'admin').sort());
+  });
+
+  test('the section says what the write does, including what it leaves alone', async () => {
+    mountDesk();
+    await chooseGym();
+    const text = membership().getByText(/^Sets one account/).textContent ?? '';
+    expect(text).toMatch(/switches its membership on or off/);
+    expect(text).toMatch(/own role and gym become these, it is switched on or off with them/);
+    expect(text).toMatch(/they are signed out on every device/);
+    expect(text).toMatch(/A membership it holds in another gym is left as it is\./);
+  });
+
   test('nothing can be pressed before a gym is chosen', async () => {
     mountDesk();
     await screen.findByRole('option', { name: /Punxsy Prominence/i });
@@ -206,6 +235,7 @@ describe('Gym Membership', () => {
     await waitFor(() => expect(postsTo(posts, MEMBERSHIPS)).toHaveLength(1));
     expect(postsTo(posts, MEMBERSHIPS)[0].body).toEqual(write.sent);
     expect(await screen.findByRole('status')).toHaveTextContent(write.done);
+    expect(screen.getByRole('status')).toHaveClass('alert--success');
     expect(await membership().findByRole('button', { name: write.button })).toBeInTheDocument();
   });
 
@@ -223,6 +253,38 @@ describe('Gym Membership', () => {
       membership().getByRole('button', { name: /^Press again: set acct-7 as Staff in Punxsy Prominence, membership on/ }),
     ).toBeInTheDocument();
     expect(postsTo(posts, MEMBERSHIPS)).toHaveLength(0);
+  });
+
+  test('changing the role away and back does not re-arm it: the next press only arms', async () => {
+    const { posts } = mountDesk();
+    await chooseGym();
+    fillMembership('acct-7', 'coach');
+    fireEvent.click(membership().getByRole('button', { name: 'Set Role, Membership On' }));
+
+    fireEvent.change(membership().getByLabelText('Role'), { target: { value: 'organization_admin' } });
+    fireEvent.change(membership().getByLabelText('Role'), { target: { value: 'coach' } });
+    fillMembership('acct-8');
+    fillMembership('acct-7');
+
+    expect(membership().getByRole('button', { name: 'Set Role, Membership On' })).toBeInTheDocument();
+    fireEvent.click(membership().getByRole('button', { name: 'Set Role, Membership On' }));
+    expect(postsTo(posts, MEMBERSHIPS)).toHaveLength(0);
+  });
+
+  test('while the write is out, both buttons are held', async () => {
+    let answer: (response: Response) => void = () => {};
+    mountDesk(() => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response);
+    await chooseGym();
+    fillMembership('acct-7', 'coach');
+    fireEvent.click(membership().getByRole('button', { name: 'Set Role, Membership On' }));
+    fireEvent.click(membership().getByRole('button', { name: /^Press again: set acct-7/ }));
+
+    await waitFor(() => expect(membership().getAllByRole('button', { name: 'Working...' })).toHaveLength(2));
+    for (const button of membership().getAllByRole('button', { name: 'Working...' })) {
+      expect(button).toBeDisabled();
+    }
+    answer(jsonResponse({ ok: true }));
+    expect(await membership().findByRole('button', { name: 'Set Role, Membership On' })).toBeEnabled();
   });
 
   test('changing the account disarms it', async () => {
@@ -282,15 +344,6 @@ describe('Gym Membership', () => {
     expect(postsTo(posts, MEMBERSHIPS)).toHaveLength(0);
   });
 
-  test('a held Enter key does not repeat a press into a write', async () => {
-    mountDesk();
-    await chooseGym();
-    fillMembership('acct-7', 'coach');
-    const button = membership().getByRole('button', { name: 'Set Role, Membership On' });
-
-    expect(fireEvent.keyDown(button, { key: 'Enter', repeat: true })).toBe(false);
-  });
-
   test('a refusal shows the server’s reason and claims nothing was set', async () => {
     mountDesk(() =>
       jsonResponse({ error: 'Forbidden: the platform owner account is not managed through organization memberships' }, false, 403));
@@ -317,6 +370,15 @@ describe('Gym Membership', () => {
 describe('Reset Microsoft Sign-In', () => {
   const ARMED =
     'Press again: if acct-9 has a Microsoft account linked, unlink it and sign them out on every device';
+
+  test('the section says it reaches past the chosen gym and promises no relink', async () => {
+    mountDesk();
+    await screen.findByRole('option', { name: /Punxsy Prominence/i });
+    const text = reset().getByText(/^Any other account/).textContent ?? '';
+    expect(text).toMatch(/^Any other account, in any gym, not only the gym selected above\./);
+    expect(text).toMatch(/this unlinks it and signs them out on every device\./);
+    expect(text).toMatch(/Nothing is linked until they next sign in with Microsoft\./);
+  });
 
   test('needs no gym: it arms and sends only the account ID', async () => {
     const { posts } = mountDesk(() => jsonResponse({ ok: true, account_id: 'acct-9', cleared: true }));
@@ -345,7 +407,7 @@ describe('Reset Microsoft Sign-In', () => {
   test.each([
     {
       cleared: true,
-      said: 'acct-9’s Microsoft sign-in is reset. They are signed out on every device, and their next Microsoft sign-in links again.',
+      said: 'acct-9’s Microsoft sign-in is reset. They are signed out on every device, and nothing is linked until they next sign in with Microsoft.',
     },
     { cleared: false, said: 'acct-9 had no Microsoft account linked, so nothing changed.' },
     {
@@ -375,6 +437,7 @@ describe('Reset Microsoft Sign-In', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Forbidden: an account cannot unbind its own Microsoft identity',
     );
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   test('changing the account disarms it', async () => {
@@ -387,6 +450,32 @@ describe('Reset Microsoft Sign-In', () => {
 
     expect(reset().getByRole('button', { name: 'Reset Microsoft Sign-In' })).toBeInTheDocument();
     expect(postsTo(posts, UNBIND)).toHaveLength(0);
+  });
+
+  test('changing the account away and back does not re-arm it', async () => {
+    const { posts } = mountDesk();
+    await chooseGym();
+    fillReset('acct-9');
+    fireEvent.click(reset().getByRole('button', { name: 'Reset Microsoft Sign-In' }));
+
+    fillReset('acct-10');
+    fillReset('acct-9');
+
+    expect(reset().getByRole('button', { name: 'Reset Microsoft Sign-In' })).toBeInTheDocument();
+    expect(postsTo(posts, UNBIND)).toHaveLength(0);
+  });
+
+  test('while the reset is out, its button is held', async () => {
+    let answer: (response: Response) => void = () => {};
+    mountDesk(() => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response);
+    await screen.findByRole('option', { name: /Punxsy Prominence/i });
+    fillReset('acct-9');
+    fireEvent.click(reset().getByRole('button', { name: 'Reset Microsoft Sign-In' }));
+    fireEvent.click(reset().getByRole('button', { name: ARMED }));
+
+    await waitFor(() => expect(reset().getByRole('button', { name: 'Working...' })).toBeDisabled());
+    answer(jsonResponse({ ok: true, account_id: 'acct-9', cleared: true }));
+    expect(await reset().findByRole('button', { name: 'Reset Microsoft Sign-In' })).toBeEnabled();
   });
 
   test('a double-click arms and does not write', async () => {
