@@ -334,6 +334,36 @@
     }
   },
   {
+    "id": "app/api/pilot/earned/athlete/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/earned/athlete",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "athlete",
+      "coach",
+      "parent"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "requireRole earned/athlete/route.ts:39 (athlete, coach, parent only: FLOORCARD plan Q1 A); assertActorCanAccessAthlete :46; one athlete's earned items (session seals, milestones, recognitions, goals reached, confirmed 1% Club). The first athlete and guardian read of a confirmed 1% Club membership (named fields only, onePercentClub.ts listConfirmedMembershipsForAthlete).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete,coach,parent"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/admin/accounts/microsoft-unbind/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/admin/accounts/microsoft-unbind",
@@ -4145,6 +4175,33 @@
     "looksWrong": "",
     "confidence": "high",
     "notes": "Clears the stance type of one event in the caller's own in-progress set (stance/route.ts DELETE); no clippability check. Writes + audit. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only (loadOwnAnnotationSet); no coach-athlete assignment check, as for every calibration annotation route.\"",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireAnnotator"
+      ],
+      "roleLiterals": []
+    }
+  },
+  {
+    "id": "app/api/pilot/calibration/body-points/agreement/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/calibration/body-points/agreement",
+    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:59-61 -> requireRole coach, organization_admin)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Aggregate body-point agreement for a study, with two coaches and the same coach re-marked kept apart (body-points/agreement/route.ts GET; bodyPoints.ts loadBodyPointAgreement -> bodyPointAgreement.ts). Counts and error figures only; no set, event, account, clip or athlete id; the error figures are withheld below the clip minimum. Same output for coach and organization admin, as the QA report's counts. Reads only clips with no reading in progress at any pass (blinding.ts rules 1 and 2). athleteData false on the qa-report row's precedent: it reads the body-point rows of a study's finished readings but returns no athlete identifier or row. private no-store; no audit row (no read member).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -17381,6 +17438,39 @@
       ],
       "roleLiterals": [
         "organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/earned/me/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/earned/me",
+    "gate": "requirePrincipal + requireRole (the seven adult gym roles, listed in route.ts); self-only by accountId, no id parameter",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin",
+      "staff",
+      "volunteer",
+      "board",
+      "parent"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane FLOORCARD FC-3a. The signed-in adult's own earned card (plan Q4 A: the person only): a coach's seals for completed runs they delivered (dated by the gym's night of the crossing run), drill versions they floor-tested, their own completed development goals; current non-state-statutory certifications (Q5 A; never document_ref, verified_by_account_id or verification_note) for coach, gym admin, staff and volunteer; for a parent, the family goals met for their linked children under 18 through listFamilyGoalsForGuardian (athleteData true for that part only); the board's card is empty. Every read is keyed to principal.accountId (adultEarnedItems.ts).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,board,coach,organization_admin,parent,staff,volunteer"
       ]
     }
   }

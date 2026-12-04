@@ -53,8 +53,14 @@ import { startableTrackFor } from './startableTracks';
 // on #2289): every block matching is the same start, none matching is a new
 // one, and some matching is refused with nothing written, because that request
 // cannot be told apart from a new start and writing only the unmatched blocks
-// made half a second copy. A stored start id would settle it fully; that is a
-// schema change, not made here.
+// made half a second copy.
+//
+// ONE START ID PER START (lane TRK-1 follow-ups, READ-1 section 3b): every
+// block one start writes carries the same start_id, made once here. The plan
+// reads (athletePlanProgress.ts, athletePlanAdvance.ts) group a start by it, so
+// deleting or re-dating another block never moves this start's blocks into
+// another start. A repeat that returns the blocks already written writes no
+// id. The repeat check above still matches on dates, as before.
 //
 // CHECKED AGAIN INSIDE THE WRITE (W6-FIX, Codex on #2271): the membership and
 // the athlete are read again in the write transaction, each row share-locked
@@ -287,6 +293,7 @@ export async function startAthleteOnTrack(
 
     const blocks: StartedTrackBlock[] = [];
     let wrote = 0;
+    const startId = randomUUID();
     for (const [index, trackBlock] of blockResult.rows.entries()) {
       const window = dates[index];
 
@@ -305,8 +312,8 @@ export async function startAthleteOnTrack(
       const inserted = await client.query<Omit<StartedTrackBlock, 'block_order'>>(
         `insert into pilot.athlete_development_blocks
            (organization_id, block_id, athlete_id, title, training_emphasis,
-            starts_on, ends_on, status, created_by_account_id, source_track_block_id)
-         values ($1, $2, $3, $4, $5, $6::date, $7::date, 'draft', $8, $9)
+            starts_on, ends_on, status, created_by_account_id, source_track_block_id, start_id)
+         values ($1, $2, $3, $4, $5, $6::date, $7::date, 'draft', $8, $9, $10::uuid)
          returning ${BLOCK_RETURNING}`,
         [
           organizationId,
@@ -318,6 +325,7 @@ export async function startAthleteOnTrack(
           window.ends_on,
           input.actor.accountId,
           trackBlock.track_block_id,
+          startId,
         ],
       );
       blocks.push({ ...inserted.rows[0], block_order: trackBlock.block_order });
@@ -339,7 +347,7 @@ export async function startAthleteOnTrack(
             action: 'start_on_track',
             track_id: track.track_id,
             blocks_written: wrote,
-            fields: ['title', 'training_emphasis', 'starts_on', 'ends_on', 'status', 'source_track_block_id'],
+            fields: ['title', 'training_emphasis', 'starts_on', 'ends_on', 'status', 'source_track_block_id', 'start_id'],
           },
           shadow_mirror: false,
         },
