@@ -126,24 +126,54 @@ describe('what it says', () => {
 });
 
 describe('the PIN box', () => {
-  test('is a password box for four digits, with nothing to fill it from', async () => {
+  test('is a password box for four digits, marked as a new password so no sign-in password fills it', async () => {
     mountPanel();
     await screen.findByText('Not set.');
     const box = screen.getByLabelText('PIN');
     expect(box).toHaveAttribute('type', 'password');
     expect(box).toHaveAttribute('inputMode', 'numeric');
-    expect(box).toHaveAttribute('autoComplete', 'off');
+    expect(box).toHaveAttribute('autoComplete', 'new-password');
     expect(box).toHaveAttribute('maxLength', '4');
   });
 
-  test('the form posts, so it can never put the PIN in an address', async () => {
+  test('the form posts and no field has a name, so it can never put the PIN in an address', async () => {
     mountPanel();
     await screen.findByText('Not set.');
-    expect(screen.getByLabelText('PIN').closest('form')).toHaveAttribute('method', 'post');
+    const form = screen.getByLabelText('PIN').closest('form');
+    expect(form).toHaveAttribute('method', 'post');
+    expect(form?.querySelectorAll('[name]')).toHaveLength(0);
+  });
+
+  test('what is typed never reaches the page’s HTML', async () => {
+    const { view } = mountPanel();
+    await screen.findByText('Not set.');
+    fill('Coach R', '0427');
+
+    expect(screen.getByLabelText('PIN')).toHaveValue('0427');
+    expect(screen.getByLabelText('PIN')).not.toHaveAttribute('value');
+    expect(view.container.innerHTML).not.toContain('0427');
   });
 });
 
 describe('saving', () => {
+  test('Save is off until the first read is back, so a late read cannot stand over a save', async () => {
+    let answer: (response: Response) => void = () => {};
+    mountPanel(() => new Promise<Response>((resolve) => { answer = resolve; }) as unknown as Response);
+
+    expect(await screen.findByText('Checking…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save My PIN' })).toBeDisabled();
+
+    answer(jsonResponse({ has_pin: true, display_name: 'Coach R', set_at: '2026-11-30T15:00:00.000Z' }));
+
+    expect(await screen.findByRole('button', { name: 'Replace My PIN' })).toBeEnabled();
+  });
+
+  test('after a failed read, Save is on', async () => {
+    mountPanel(() => jsonResponse({ error: 'nope' }, false, 500));
+    await screen.findByText('Could not read whether you have a labelling PIN.');
+    expect(screen.getByRole('button', { name: 'Save My PIN' })).toBeEnabled();
+  });
+
   test('sends the name and PIN once, in a PUT body only, then reads the status again', async () => {
     let saved = false;
     const { calls } = mountPanel(
@@ -162,9 +192,10 @@ describe('saving', () => {
     expect(put.url).toBe(PIN_URL);
     expect(put.url).not.toContain('0427');
     expect(JSON.parse(String(put.init?.body))).toEqual({ display_name: 'Coach R', pin: '0427' });
-    expect(await screen.findByText('Your labelling PIN is saved.')).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent('Your labelling PIN is saved.');
     expect(await screen.findByText('Set, under the name Coach R, on December 1, 2026.')).toBeInTheDocument();
     expect(calls.filter((call) => (call.init?.method ?? 'GET') === 'GET')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Replace My PIN' })).toBeEnabled();
   });
 
   test('replacing says replaced', async () => {
@@ -211,11 +242,49 @@ describe('saving', () => {
       expect(JSON.stringify(spy.mock.calls)).not.toContain('0427');
     }
     expect(window.location.href).not.toContain('0427');
+    expect(screen.getByRole('button', { name: 'Save My PIN' })).toBeEnabled();
+  });
+
+  test('a save that never reaches the server says so, and Save comes back', async () => {
+    mountPanel(undefined, () => { throw new Error('network down'); });
+    await screen.findByText('Not set.');
+    fill('Coach R', '0427');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save My PIN' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save your labelling PIN.');
+    expect(screen.getByRole('status')).toHaveTextContent('');
+    expect(screen.getByLabelText('PIN')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Save My PIN' })).toBeEnabled();
+  });
+
+  test('a save after a refusal clears the refusal, and a refusal after a save clears the notice', async () => {
+    let refuse = true;
+    mountPanel(undefined, () => (refuse ? jsonResponse({ error: 'Name taken' }, false, 409) : jsonResponse({ ok: true })));
+    await screen.findByText('Not set.');
+
+    fill('Coach R', '0427');
+    fireEvent.click(screen.getByRole('button', { name: 'Save My PIN' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Name taken');
+
+    refuse = false;
+    fill('Coach R', '0427');
+    fireEvent.click(screen.getByRole('button', { name: 'Save My PIN' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Your labelling PIN is saved.'));
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    refuse = true;
+    fill('Coach R', '0427');
+    fireEvent.click(screen.getByRole('button', { name: 'Save My PIN' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Name taken');
+    expect(screen.getByRole('status')).toHaveTextContent('');
   });
 
   test.each([
     { name: 'Coach R', pin: '042', said: 'The labelling PIN must be exactly 4 digits.' },
     { name: 'Coach R', pin: '04a7', said: 'The labelling PIN must be exactly 4 digits.' },
+    { name: 'Coach R', pin: '04271', said: 'The labelling PIN must be exactly 4 digits.' },
+    { name: 'C'.repeat(41), pin: '0427', said: 'Enter a name, up to 40 characters.' },
     { name: '   ', pin: '0427', said: 'Enter a name, up to 40 characters.' },
   ])('$said: nothing is sent and the box is emptied', async ({ name, pin, said }) => {
     const { calls } = mountPanel();

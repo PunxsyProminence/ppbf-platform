@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDate } from '@/src/lib/gymTime';
@@ -16,10 +16,13 @@ import { isOrganizationAdminSessionRole, usePilotSession } from '@/components/us
  * the organization admin alias), so nothing is drawn or asked for anyone else.
  *
  * THE PIN IS NEVER SHOWN BACK, LOGGED OR PUT IN A URL. It lives only in the
- * password box until the save is sent, goes only in the PUT's JSON body, and
- * the box is emptied the moment the save is sent, whatever the answer. The
- * form posts, so it cannot fall back to an address. No notice, error or
- * console line carries it.
+ * password box until the save is sent: the box is uncontrolled, so React never
+ * copies what is typed into the page's HTML, and it is marked as a new
+ * password, as the repo's other new-PIN boxes are, so a password manager does
+ * not fill a sign-in password into it. The PIN goes only in the PUT's JSON
+ * body, and the box is emptied the moment the save is sent, whatever the
+ * answer. The form posts and no field has a name, so it cannot fall back to an
+ * address. No notice, error or console line carries it.
  */
 
 const PIN_URL = '/api/pilot/teach-shadow/labeller-pin';
@@ -56,7 +59,7 @@ function LabellingPinForm() {
   const [status, setStatus] = useState<PinStatus | null>(null);
   const [readFailed, setReadFailed] = useState(false);
   const [name, setName] = useState('');
-  const [pin, setPin] = useState('');
+  const pinBox = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -79,8 +82,9 @@ function LabellingPinForm() {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const entered = pin;
-    setPin('');
+    const box = pinBox.current;
+    const entered = box?.value ?? '';
+    if (box) box.value = '';
     setNotice('');
     setError('');
     if (!/^[0-9]{4}$/.test(entered)) {
@@ -116,6 +120,9 @@ function LabellingPinForm() {
   }
 
   const setOn = status?.has_pin ? formatGymDate(status.set_at ?? '') : null;
+  // Save waits for the first read, so whether this saves or replaces is known,
+  // and no earlier read can land after a save and stand over its answer.
+  const firstReadBack = status !== null || readFailed;
 
   return (
     <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
@@ -133,11 +140,10 @@ function LabellingPinForm() {
               ? `Set, under the name ${status.display_name ?? ''}${setOn ? `, on ${setOn}` : ''}.`
               : 'Not set.'}
       </p>
-      {notice && (
-        <p role="status" className="t-body mt-[var(--s3)]">
-          {notice}
-        </p>
-      )}
+      {/* Always mounted: a live region inserted already filled is often not announced. */}
+      <p role="status" className={notice ? 't-body mt-[var(--s3)]' : 't-body'}>
+        {notice}
+      </p>
       {error && (
         <p role="alert" className="t-body mt-[var(--s3)] text-[color:var(--restricted-ink)]">
           {error}
@@ -158,16 +164,15 @@ function LabellingPinForm() {
         <label className="field">
           <span className="t-label">PIN</span>
           <input
+            ref={pinBox}
             type="password"
-            value={pin}
-            onChange={(event) => setPin(event.target.value)}
             inputMode="numeric"
-            autoComplete="off"
+            autoComplete="new-password"
             maxLength={4}
             className="input font-mono"
           />
         </label>
-        <button type="submit" disabled={busy} className="btn sm:col-span-2 disabled:opacity-50">
+        <button type="submit" disabled={busy || !firstReadBack} className="btn sm:col-span-2 disabled:opacity-50">
           {busy ? 'Saving…' : status?.has_pin ? 'Replace My PIN' : 'Save My PIN'}
         </button>
       </form>

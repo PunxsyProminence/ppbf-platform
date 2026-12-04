@@ -56,6 +56,7 @@ type MemberRow = ReturnType<typeof member>;
 const MEMBERS: MemberRow[] = [
   member('admin-1', 'organization_admin'),
   member('peer-admin@example.com', 'organization_admin'),
+  member('legacy-admin@example.com', 'admin'),
   member('coach@example.com', 'coach'),
   member('gone-coach@example.com', 'coach', { active_flag: false, membership_active: false }),
   member('staff@example.com', 'staff'),
@@ -126,10 +127,10 @@ afterEach(() => {
 });
 
 describe('where it is offered', () => {
-  it('on a switched-on coach or organization admin row, the admin’s own included', async () => {
+  it('on a switched-on coach or organization admin row (the legacy admin role too), the admin’s own included', async () => {
     await renderConsole();
 
-    for (const who of ['admin-1', 'peer-admin@example.com', 'coach@example.com']) {
+    for (const who of ['admin-1', 'peer-admin@example.com', 'legacy-admin@example.com', 'coach@example.com']) {
       expect(within(rowOf(who)).getByRole('button', { name: clearName(who) })).not.toBeNull();
     }
   });
