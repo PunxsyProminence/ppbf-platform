@@ -1,7 +1,9 @@
 // An athlete's earned page never reaches the gym TV, the wall or the Wall of
 // Names (lane FLOORCARD, FC-1a; OD-2026-10-07-008 ruling 1 keeps the paired TV
 // to initials and session milestones, and the signed-out wall to classes and a
-// head count).
+// head count). Nor does an adult's own card (FC-3a, adultEarnedItems.ts; plan
+// section 4: nothing from an adult's card goes to the TV, the wall or a
+// signed-out page), which for a parent carries their children's names.
 //
 // HOW. Starting from every TV and wall entry point, this follows the local
 // import graph (relative and "@/" specifiers, to any depth) and fails if it
@@ -28,6 +30,7 @@ const ENTRY_POINTS = [
 
 const FORBIDDEN = [
   path.join(WEB_ROOT, 'src/server/pilot/earnedItems.ts'),
+  path.join(WEB_ROOT, 'src/server/pilot/adultEarnedItems.ts'),
   path.join(WEB_ROOT, 'app/api/pilot/earned') + path.sep,
 ];
 
