@@ -87,6 +87,8 @@ const TARGET_QUERY_PARAMETERS = new Set(['host', 'hostaddr', 'port']);
  *                                     / MISSING_PPBF_EXPECTED_POSTGRES_DATABASE
  *   * the expected values present but disagreeing -> POSTGRES_TARGET_MISMATCH
  *   * a `host`, `hostaddr` or `port` query parameter -> POSTGRES_TARGET_MISMATCH
+ *   * whitespace around the string, or a path that starts with `//`
+ *                                  -> POSTGRES_TARGET_MISMATCH
  *
  * The missing case is an error rather than a skip on purpose. A guard that
  * silently does nothing when unconfigured protects the environments that
@@ -109,7 +111,16 @@ export function assertDeclaredWriteTarget(connectionString, expected = {}) {
 
   const target = parseConnectionTarget(connectionString);
 
-  for (const name of new URL(connectionString).searchParams.keys()) {
+  // pg reads these differently from `new URL()` above: it parses a string with
+  // a leading space as relative to `postgres://base`, keeps a trailing one in
+  // the database name, and strips only one `/` from the path. Q7 A on #2443
+  // (comment 7425831177).
+  const url = new URL(connectionString);
+  if (connectionString !== connectionString.trim() || url.pathname.startsWith('//')) {
+    throw new Error('POSTGRES_TARGET_MISMATCH');
+  }
+
+  for (const name of url.searchParams.keys()) {
     if (TARGET_QUERY_PARAMETERS.has(name.toLowerCase())) {
       throw new Error('POSTGRES_TARGET_MISMATCH');
     }

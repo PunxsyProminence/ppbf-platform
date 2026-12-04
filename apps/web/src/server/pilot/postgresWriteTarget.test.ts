@@ -89,19 +89,32 @@ const CASES: Record<string, string> = {
     'g.assertDeclaredWriteTarget(C.STAGING + "?host=" + C.STAGING_HOST + "&host=" + C.PRODUCTION_HOST, C.DECLARED_STAGING)',
   query_port_repeated: 'g.assertDeclaredWriteTarget(C.STAGING + "?port=5432&port=6543", C.DECLARED_STAGING)',
   assert_not_a_url: 'g.assertDeclaredWriteTarget("not a url", C.DECLARED_STAGING)',
+
+  // pg reads a string with whitespace around it, or a `//` path, differently
+  // from the guard's URL parse (Q7 A on #2443, comment 7425831177).
+  pg_leading_space_host: 'new pg.Client({connectionString: " " + C.STAGING}).host',
+  pg_trailing_space_database: 'new pg.Client({connectionString: C.STAGING + " "}).database',
+  pg_double_slash_database: 'new pg.Client({connectionString: C.STAGING_DOUBLE_SLASH}).database',
+  space_leading: 'g.assertDeclaredWriteTarget(" " + C.STAGING, C.DECLARED_STAGING)',
+  space_trailing: 'g.assertDeclaredWriteTarget(C.STAGING + " ", C.DECLARED_STAGING)',
+  newline_trailing: 'g.assertDeclaredWriteTarget(C.STAGING + "\\n", C.DECLARED_STAGING)',
+  path_double_slash: 'g.assertDeclaredWriteTarget(C.STAGING_DOUBLE_SLASH, C.DECLARED_STAGING)',
+  env_space_leading:
+    'g.assertDeclaredWriteTargetFromEnv(" " + C.STAGING, {PPBF_EXPECTED_POSTGRES_HOSTNAME: C.STAGING_HOST, PPBF_EXPECTED_POSTGRES_DATABASE: "postgres"})',
   env_query_host:
     'g.assertDeclaredWriteTargetFromEnv(C.STAGING + "?host=" + C.PRODUCTION_HOST, {PPBF_EXPECTED_POSTGRES_HOSTNAME: C.STAGING_HOST, PPBF_EXPECTED_POSTGRES_DATABASE: "postgres"})',
   // Of these strings, each one the guard accepts for the declared staging target
   // must make pg connect to that host and database, on the URL's own port.
   // Lists the ones where it would not.
   // (verify-full, not require: pg warns on require when it builds a client.)
-  accepted_but_pg_goes_elsewhere: `[
+  accepted_but_pg_goes_elsewhere: `[...[
     "", "?sslmode=verify-full", "?host=" + C.PRODUCTION_HOST, "?h%6Fst=" + C.PRODUCTION_HOST,
     "?sslmode=verify-full&host=" + C.PRODUCTION_HOST, "?HOST=" + C.PRODUCTION_HOST, "?host=",
     "?hostaddr=10.0.0.5", "?port=6543", "?host=" + C.STAGING_HOST,
     "?host=" + C.STAGING_HOST + "&host=" + C.PRODUCTION_HOST, "?port=5432&port=6543",
-  ].filter((query) => {
-    const connectionString = C.STAGING + query;
+  ].map((query) => C.STAGING + query),
+    " " + C.STAGING, C.STAGING + " ", C.STAGING + "\\n", C.STAGING_DOUBLE_SLASH,
+  ].filter((connectionString) => {
     try { g.assertDeclaredWriteTarget(connectionString, C.DECLARED_STAGING); } catch { return false; }
     const client = new pg.Client({connectionString});
     return client.host.toLowerCase() !== C.STAGING_HOST || client.port !== 5432 || client.database !== "postgres";
@@ -117,6 +130,7 @@ beforeAll(() => {
     STAGING_HOST,
     PRODUCTION_HOST,
     DECLARED_STAGING: { hostname: STAGING_HOST, database: 'postgres' },
+    STAGING_DOUBLE_SLASH: STAGING.replace(':5432/', ':5432//'),
   });
   const body = Object.entries(CASES)
     .map(
@@ -277,6 +291,17 @@ describe('a connection string that names its target in the query (Q5 A)', () => 
 
   test('still accepts other query parameters, such as sslmode', () => {
     expectResolved('query_sslmode_only', { hostname: STAGING_HOST, database: 'postgres' });
+  });
+
+  test('refuses a string pg reads differently: whitespace around it, or a `//` path (Q7 A)', () => {
+    expectResolved('pg_leading_space_host', 'base');
+    expectResolved('pg_trailing_space_database', 'postgres ');
+    expectResolved('pg_double_slash_database', '/postgres');
+    expectThrew('space_leading', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('space_trailing', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('newline_trailing', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('path_double_slash', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('env_space_leading', 'POSTGRES_TARGET_MISMATCH');
   });
 
   test('THE POINT: of the strings listed, each one it accepts makes pg connect to the declared host and database, on the URL\'s port', () => {
