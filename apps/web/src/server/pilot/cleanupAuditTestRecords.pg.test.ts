@@ -1638,7 +1638,7 @@ describe('the apply\'s locks', () => {
         /^select 1 from pilot\.session_tokens where organization_id = \$1 and revoked_at is null for update$/]],
       // OBSERVED on the full schema: the organization tables no foreign key on organization_id holds back.
       [{ organizationId: HIIT_FIT_ID }, ['hiit-fit'], [/^select 1 from pilot\.organizations where organization_id = \$1 for update$/,
-        /^lock table pilot\."recording_sessions", pilot\."shadow_evidence_claims", pilot\."shadow_evidence_items", pilot\."shadow_message_citations", pilot\."video_sessions" in share mode$/]],
+        /^lock table pilot\."recording_sessions", pilot\."shadow_evidence_claims", pilot\."shadow_evidence_items", pilot\."shadow_message_citations", pilot\."teach_boxer_groups", pilot\."video_sessions" in share mode$/]],
     ] as Array<[Options, string[], RegExp[]]>) {
       const { client } = await freshDatabase();
       try {

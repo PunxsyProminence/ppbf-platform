@@ -42,6 +42,7 @@ import {
   msFromMediaSeconds,
 } from '@/src/lib/clipTime';
 import ClusterNav from '@/components/ClusterNav';
+import RemarkStart from './RemarkStart';
 
 /**
  * THE ANNOTATION BENCH -- one coach, one clip, one independent reading.
@@ -130,6 +131,8 @@ interface AnnotationSet {
   ontology_version: string;
   status: string;
   submitted_at: string | null;
+  /** 1 for a first reading; a re-mark is 2 or more (the calibration-remark-pass migration). */
+  pass_number: number;
 }
 
 interface AnnotationEvent {
@@ -568,6 +571,11 @@ export default function CoachCalibrationPage() {
      read (another clip, or the same set before an event write) is dropped on
      arrival rather than overwriting what a later read put on screen. */
   const bodyReadToken = useRef(0);
+  /** Bumped whenever a pass is shown again after a read (showPass). The clip
+   * load reads its body points only after the stream link, and skips them if a
+   * re-mark or a re-read has shown a pass in the meantime: that pass's own
+   * read is the current one. */
+  const passShown = useRef(0);
 
   /* The set is read-only unless it is open and belongs to this session's
      annotator. `null` (no set opened yet) is also read-only -- there is
@@ -575,6 +583,11 @@ export default function CoachCalibrationPage() {
      Written this way round so a status this build has never heard of fails
      CLOSED rather than open. */
   const canEdit = annotationSet !== null && annotationSet.status === 'in_progress';
+  /* Which pass is on screen. Unreadable is null, and then nothing offers a
+     re-mark: blinding.ts fails closed on an unreadable pass number too. */
+  const passNumber = annotationSet !== null && Number.isInteger(annotationSet.pass_number) && annotationSet.pass_number >= 1
+    ? annotationSet.pass_number
+    : null;
 
   /* A set whose version holds body points. Everything below that marks a
      point is behind this; a 0.1 set never sees it. */
@@ -800,27 +813,44 @@ export default function CoachCalibrationPage() {
     setAnnotationSet(payload.set ?? null);
     setEvents(payload.events ?? []);
     setCurrentMs(payload.clip.start_ms);
+    const shownBefore = passShown.current;
     await loadStream(payload.clip.video_session_id);
+    if (passShown.current !== shownBefore) return;
     await loadBodyData(payload.set ?? null);
   }, [loadBodyData, loadStream]);
 
-  const reloadEvents = useCallback(async (currentClipId: string) => {
+  /** The caller's latest pass on a clip and its events, read again, or the
+   * refusal's sentence. Nothing on screen changes. */
+  const readLatestPass = useCallback(async (currentClipId: string): Promise<
+    { set: AnnotationSet | null; events: AnnotationEvent[] } | { refusal: string }
+  > => {
     const response = await fetch(
       `${apiBase()}/api/pilot/calibration/annotation-set?calibration_clip_id=${encodeURIComponent(currentClipId)}`,
       { credentials: 'include', cache: 'no-store' },
     );
-    if (!response.ok) {
-      setRefusal(await readError(response));
-      return;
-    }
+    if (!response.ok) return { refusal: await readError(response) };
     const payload = (await response.json()) as {
       set?: AnnotationSet | null;
       events?: AnnotationEvent[];
     };
-    setAnnotationSet(payload.set ?? null);
-    setEvents(payload.events ?? []);
-    await loadBodyData(payload.set ?? null);
+    return { set: payload.set ?? null, events: payload.events ?? [] };
+  }, []);
+
+  const showPass = useCallback(async (set: AnnotationSet | null, shownEvents: AnnotationEvent[]) => {
+    passShown.current += 1;
+    setAnnotationSet(set);
+    setEvents(shownEvents);
+    await loadBodyData(set);
   }, [loadBodyData]);
+
+  const reloadEvents = useCallback(async (currentClipId: string) => {
+    const latest = await readLatestPass(currentClipId);
+    if ('refusal' in latest) {
+      setRefusal(latest.refusal);
+      return;
+    }
+    await showPass(latest.set, latest.events);
+  }, [readLatestPass, showPass]);
 
   /* ------------------------------------------------------------------ *
    * Transport. Every position that reaches the media element or a form
@@ -939,6 +969,73 @@ export default function CoachCalibrationPage() {
       setBusy(false);
     }
   }, [clip, loadBodyData]);
+
+  /* A re-mark (item 3). The server opens the next pass, empty, and from then
+     on serves its annotator only that pass (blinding.ts rule 1). So:
+     - the page first reads the clip again. If another screen has re-marked
+       it since, this screen shows the latest pass and asks for nothing, so
+       it never opens pass 3 under a sentence that says pass 2;
+     - once the request is sent, the shown pass leaves the screen whatever the
+       answer, and the latest pass is read again. A refusal can come after the
+       server opened the next pass (an audit failure, another window), and a
+       lost answer says nothing either way; only the re-read can tell. */
+  const remarkSet = useCallback(async () => {
+    if (!clip || !annotationSet) return;
+    const clipId = clip.calibration_clip_id;
+    const shown = annotationSet;
+    const unreadable = 'This screen could not read the clip again.';
+    setBusy(true);
+    setRefusal('');
+    setNotice('');
+    try {
+      const before = await readLatestPass(clipId).catch(() => ({ refusal: unreadable }));
+      if ('refusal' in before) {
+        setRefusal(before.refusal);
+        return;
+      }
+      if (before.set?.annotation_set_id !== shown.annotation_set_id || before.set.status !== 'submitted') {
+        await showPass(before.set, before.events);
+        setNotice('This clip changed on another screen. This screen now shows your latest pass, and nothing was re-marked.');
+        return;
+      }
+      let refused = '';
+      try {
+        const response = await fetch(`${apiBase()}/api/pilot/calibration/annotation-set`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ calibration_clip_id: clipId, remark: true }),
+        });
+        if (!response.ok) refused = await readError(response);
+      } catch {
+        refused = 'The re-mark got no answer.';
+      }
+      setDraft(null);
+      setConfirmingSubmit(false);
+      setConfirmingEventAction(null);
+      setActiveMomentId(null);
+      setActivePointCode(null);
+      setUndoStack([]);
+      await showPass(null, []);
+      const after = await readLatestPass(clipId).catch(() => ({ refusal: unreadable }));
+      if ('refusal' in after) {
+        setRefusal([refused, after.refusal, 'Reload the page to see your latest pass.'].filter(Boolean).join(' '));
+        return;
+      }
+      await showPass(after.set, after.events);
+      if (refused) {
+        setRefusal(refused);
+        return;
+      }
+      if (after.set && after.set.status === 'in_progress' && after.set.pass_number > shown.pass_number) {
+        setNotice(after.events.length === 0
+          ? `Pass ${after.set.pass_number} is open and empty. Mark the clip as you see it now.`
+          : `Pass ${after.set.pass_number} was already open and holds what you marked in it. Carry on marking the clip as you see it now.`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [annotationSet, clip, readLatestPass, showPass]);
 
   const saveDraft = useCallback(async () => {
     if (!draft || !annotationSet || !clip) return;
@@ -1617,6 +1714,7 @@ export default function CoachCalibrationPage() {
                   </h2>
                   {annotationSet ? (
                     <span className={canEdit ? 'badge badge--monitor' : 'badge badge--cleared'}>
+                      {passNumber !== null && passNumber > 1 ? `Pass ${passNumber} · ` : ''}
                       {canEdit ? 'In progress' : 'Submitted · read-only'}
                     </span>
                   ) : null}
@@ -1790,9 +1888,19 @@ export default function CoachCalibrationPage() {
                 <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
                   This set was submitted{annotationSet.submitted_at ? '' : ''} and is read-only. It
                   cannot be reopened, here or anywhere else -- a pass that could be revised after
-                  seeing the other annotator&apos;s work would not be an independent reading. A
-                  genuine re-annotation is a new set.
+                  seeing the other annotator&apos;s work would not be an independent reading.
                 </p>
+              ) : null}
+              {annotationSet.status === 'submitted' && passNumber !== null ? (
+                project && project.ontology_version !== annotationSet.ontology_version ? (
+                  // The route refuses this re-mark (annotation-set/route.ts); say so before a press.
+                  <p className="t-muted mt-[var(--s3)]">
+                    This pass was labelled under {annotationSet.ontology_version} and the project is now
+                    stamped {project.ontology_version}, so it cannot be re-marked.
+                  </p>
+                ) : (
+                  <RemarkStart passNumber={passNumber} busy={busy} onRemark={() => { void remarkSet(); }} />
+                )
               ) : null}
 
               {events.length === 0 ? (
