@@ -786,6 +786,36 @@ describe('a finish sent with a request key', () => {
     });
   });
 
+  test('a resend after members are deleted leaves them out: no level read back, no P22 words or notes', async () => {
+    const gym = await newGym('key-deleted');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben, gym.cy]);
+    await restrict(gym, gym.ben);
+    await restrict(gym, gym.cy);
+    const levels = { session: 'conditioned', members: members([gym.ada, 'none'], [gym.ben, 'open_sparring'], [gym.cy, 'light_technical']) };
+    const first = await keyedFinish(gym, runId, 'key-1', levels);
+    expect(first.extra).toEqual({
+      contact_levels: {
+        state: 'saved',
+        saved: members([gym.ada, 'none'], [gym.cy, 'light_technical']),
+        not_saved: [{ athlete_id: gym.ben, reason: 'MEDICAL_RESTRICTION', message: expect.stringMatching(P22_WORDS) }],
+      },
+      medical_restriction_notes: [expect.objectContaining({ athlete_id: gym.cy, on_file: true })],
+    });
+    const after = { stored: await stored(gym, runId), audits: await auditCount(gym) };
+    await client.query(
+      `update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = any($2::text[])`,
+      [gym.organizationId, [gym.ben, gym.cy]],
+    );
+
+    const again = await keyedFinish(gym, runId, 'key-1', levels);
+    expect(again.replayed).toBe(true);
+    expect(again.extra).toEqual({
+      contact_levels: { state: 'saved', saved: members([gym.ada, 'none']), not_saved: [] },
+      medical_restriction_notes: [],
+    });
+    expect({ stored: await stored(gym, runId), audits: await auditCount(gym) }).toEqual(after);
+  });
+
   test('a keyed finish saves exactly as the plain one does, notes included', async () => {
     const gym = await newGym('key-save');
     const runId = await liveRunWith(gym, [gym.ada, gym.ben]);

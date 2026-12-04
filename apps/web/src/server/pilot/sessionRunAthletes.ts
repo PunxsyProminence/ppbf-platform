@@ -611,13 +611,23 @@ async function storedContactLevels(
     contact_levels: { state: record.state, saved: [], not_saved: [] },
     medical_restriction_notes: [],
   };
+  // Deletion scope B (deletedAthletes.ts): a member deleted since the save is left out of the answer,
+  // their stored level and P22's words with them, as every reader of a row tied to them leaves it out.
+  // P22's own reads do not check it, so it is checked here, before P22 is asked.
+  const { rows: gone } = await client.query<{ athlete_id: string }>(
+    `select athlete_id from pilot.athletes
+      where organization_id = $1 and athlete_id = any($2::text[]) and deleted_at is not null`,
+    [organizationId, [...record.saved, ...record.not_saved].map((m) => m.athlete_id)],
+  );
+  const deleted = new Set(gone.map((row) => row.athlete_id));
   const entryDay = sessionDay(run);
-  if (record.saved.length > 0) {
+  const saved = record.saved.filter((m) => !deleted.has(m.athlete_id));
+  if (saved.length > 0) {
     const { rows } = await client.query<MemberContactLevel>(
       `select athlete_id, contact_level from pilot.session_run_athletes
         where organization_id = $1 and run_id = $2 and athlete_id = any($3::text[]) and contact_level is not null
         order by athlete_id`,
-      [organizationId, run.run_id, record.saved.map((m) => m.athlete_id)],
+      [organizationId, run.run_id, saved.map((m) => m.athlete_id)],
     );
     for (const row of rows) {
       answer.contact_levels.saved.push(row);
@@ -626,6 +636,7 @@ async function storedContactLevels(
     }
   }
   for (const { athlete_id, reason } of record.not_saved) {
+    if (deleted.has(athlete_id)) continue;
     if (reason !== MEDICAL_RESTRICTION_REFUSAL_CODE) {
       answer.contact_levels.not_saved.push({ athlete_id, reason });
       continue;
