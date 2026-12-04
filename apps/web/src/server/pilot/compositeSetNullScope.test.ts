@@ -8,10 +8,13 @@
 //
 // This reads every migration source in infra/azure and fails on any such key
 // that is not in RESCOPED, the list of keys a later migration re-scopes. Each
-// entry names its fixing file, and the test fails if that file is missing or
-// does not re-add that key with a column list, so the list cannot hide a key
-// that nothing fixes (App Overwatch's condition on PR #2438, comment
-// 7420963897, Q2). The fix for a new key is the column-list form,
+// entry is pinned to the file that created the key, so the same name broken
+// again in another file is caught; and it names its fixing file and pointer
+// column, and the test fails if that file is missing or does not re-add that
+// key as SET NULL (<that pointer>), so the list cannot hide a key that nothing
+// fixes (App Overwatch's condition on PR #2438, comment 7420963897, Q2). A
+// column list that names organization_id is flagged too: it is the same 23502.
+// The fix for a new key is the column-list form,
 // `on delete set null (<pointer column>)`, PostgreSQL 15 or later.
 //
 // Source text only: a key built by dynamic SQL (execute format(...)) is not
@@ -23,16 +26,40 @@ import path from 'node:path';
 
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 
-/** Keys a later migration re-scopes: constraint name -> the fixing file. */
-const RESCOPED: Record<string, string> = {
-  pilot_waivers_parent_fk: 'pilot_slice_postgres_waiver_parent_fk_migration.sql',
-  video_sessions_recording_session_fk: 'pilot_slice_postgres_composite_set_null_scope_migration.sql',
-  video_sessions_capture_take_fk: 'pilot_slice_postgres_composite_set_null_scope_migration.sql',
-  pilot_intervention_executions_decision_fk: 'pilot_slice_postgres_composite_set_null_scope_migration.sql',
-  pilot_intervention_executions_session_run_fk: 'pilot_slice_postgres_composite_set_null_scope_migration.sql',
-  pilot_recognitions_standard_fk: 'pilot_slice_postgres_composite_set_null_scope_migration.sql',
-  pilot_calibration_events_counter_fk: 'pilot_slice_postgres_composite_set_null_scope_migration.sql',
-  pilot_calibration_events_defends_fk: 'pilot_slice_postgres_composite_set_null_scope_migration.sql',
+const CAPDEL = 'pilot_slice_postgres_composite_set_null_scope_migration.sql';
+
+/**
+ * Keys a later migration re-scopes: constraint name -> the file that created
+ * it in the whole-key form, the file that re-scopes it, and the one column the
+ * fix lets SET NULL clear.
+ */
+const RESCOPED: Record<string, { created: string; fixed: string; pointer: string }> = {
+  pilot_waivers_parent_fk: {
+    created: 'pilot_slice_postgres_guardian_media_consent_migration.sql',
+    fixed: 'pilot_slice_postgres_waiver_parent_fk_migration.sql',
+    pointer: 'parent_id',
+  },
+  video_sessions_recording_session_fk: {
+    created: 'pilot_slice_postgres_capture_sessions_migration.sql', fixed: CAPDEL, pointer: 'recording_session_id',
+  },
+  video_sessions_capture_take_fk: {
+    created: 'pilot_slice_postgres_capture_sessions_migration.sql', fixed: CAPDEL, pointer: 'capture_take_id',
+  },
+  pilot_intervention_executions_decision_fk: {
+    created: 'pilot_slice_postgres_intervention_executions_migration.sql', fixed: CAPDEL, pointer: 'decision_id',
+  },
+  pilot_intervention_executions_session_run_fk: {
+    created: 'pilot_slice_postgres_intervention_executions_migration.sql', fixed: CAPDEL, pointer: 'session_run_id',
+  },
+  pilot_recognitions_standard_fk: {
+    created: 'pilot_slice_postgres_behavior_standards_migration.sql', fixed: CAPDEL, pointer: 'standard_id',
+  },
+  pilot_calibration_events_counter_fk: {
+    created: 'pilot_slice_postgres_calibration_annotations_migration.sql', fixed: CAPDEL, pointer: 'counter_against_event_id',
+  },
+  pilot_calibration_events_defends_fk: {
+    created: 'pilot_slice_postgres_calibration_annotations_migration.sql', fixed: CAPDEL, pointer: 'defends_against_event_id',
+  },
 };
 
 type WholeKey = { file: string; line: number; name: string | null; columns: string[] };
@@ -59,7 +86,10 @@ function clauseAfter(sql: string, from: number): string {
   return sql.slice(from, end);
 }
 
-/** Every multi-column foreign key whose SET NULL / SET DEFAULT has no column list. */
+/**
+ * Every multi-column foreign key whose SET NULL / SET DEFAULT has no column
+ * list, or a list that names organization_id.
+ */
 function findWholeKeySetNull(sql: string, file = '<sql>'): WholeKey[] {
   const text = withoutComments(sql);
   const found: WholeKey[] = [];
@@ -67,8 +97,9 @@ function findWholeKeySetNull(sql: string, file = '<sql>'): WholeKey[] {
   for (let m = key.exec(text); m; m = key.exec(text)) {
     const columns = m[1].split(',').map((c) => c.trim()).filter(Boolean);
     if (columns.length < 2) continue;
-    const action = /on\s+delete\s+set\s+(?:null|default)\b(\s*\()?/i.exec(clauseAfter(text, m.index + m[0].length));
-    if (!action || action[1]) continue;
+    const action = /on\s+delete\s+set\s+(?:null|default)\b(?:\s*\(([^)]*)\))?/i.exec(clauseAfter(text, m.index + m[0].length));
+    if (!action) continue;
+    if (action[1] !== undefined && !/\borganization_id\b/i.test(action[1])) continue;
     const named = /constraint\s+"?(\w+)"?\s*$/i.exec(text.slice(Math.max(0, m.index - 200), m.index));
     found.push({
       file,
@@ -78,6 +109,11 @@ function findWholeKeySetNull(sql: string, file = '<sql>'): WholeKey[] {
     });
   }
   return found;
+}
+
+/** The keys RESCOPED does not cover: unnamed, unlisted, or found outside the file that created them. */
+function notRescoped(keys: WholeKey[]): WholeKey[] {
+  return keys.filter((k) => k.name === null || RESCOPED[k.name]?.created !== k.file);
 }
 
 function migrationSources(): Array<[string, string]> {
@@ -92,28 +128,32 @@ describe('composite ON DELETE SET NULL keys carry a column list', () => {
   const whole = migrationSources().flatMap(([file, sql]) => findWholeKeySetNull(sql, file));
 
   test('every whole-key composite SET NULL in infra/azure is re-scoped by a later migration', () => {
-    const unfixed = whole.filter((k) => k.name === null || !(k.name in RESCOPED));
+    const unfixed = notRescoped(whole);
     // A failure here is a new key in the shape that fails at delete time. Write
     // `on delete set null (<pointer column>)` instead.
     expect(unfixed.map((k) => `${k.file}:${k.line} ${k.name ?? '(unnamed)'} (${k.columns.join(', ')})`)).toEqual([]);
   });
 
-  test('the list holds only keys that are still found, so a stale entry cannot linger', () => {
-    expect([...new Set(whole.map((k) => k.name))].sort()).toEqual(Object.keys(RESCOPED).sort());
+  test('the list holds only keys that are still found where it says, so a stale entry cannot linger', () => {
+    expect(whole.map((k) => `${k.file} ${k.name}`).sort())
+      .toEqual(Object.entries(RESCOPED).map(([name, { created }]) => `${created} ${name}`).sort());
   });
 
-  test.each(Object.entries(RESCOPED))('%s: its fixing file exists and re-adds it with a column list', (name, file) => {
-    const fixing = path.join(INFRA_DIR, file);
+  test.each(Object.entries(RESCOPED))('%s: its fixing file exists and re-adds it as SET NULL (its pointer)', (name, { fixed, pointer }) => {
+    const fixing = path.join(INFRA_DIR, fixed);
     expect(fs.existsSync(fixing)).toBe(true);
     const text = withoutComments(fs.readFileSync(fixing, 'utf8'));
-    const readd = new RegExp(`add\\s+constraint\\s+${name}\\s+foreign\\s+key[^;]*?on\\s+delete\\s+set\\s+null\\s*\\(\\s*\\w+\\s*\\)`, 'i');
+    const readd = new RegExp(
+      `add\\s+constraint\\s+${name}\\s+foreign\\s+key[^;]*?on\\s+delete\\s+set\\s+null\\s*\\(\\s*${pointer}\\s*\\)`,
+      'i',
+    );
     expect(text).toMatch(readd);
-    expect(findWholeKeySetNull(text, file)).toEqual([]);
+    expect(findWholeKeySetNull(text, fixed)).toEqual([]);
   });
 });
 
 describe('the scan itself', () => {
-  test('flags a named or unnamed whole-key composite, inline or added later, SET NULL or SET DEFAULT', () => {
+  test('flags a named or unnamed whole-key composite, inline or added later, SET NULL or SET DEFAULT, or a list naming organization_id', () => {
     const sql = `
       create table pilot.a (
         organization_id text not null,
@@ -124,11 +164,14 @@ describe('the scan itself', () => {
       );
       alter table pilot.d add constraint d_e_fk
         foreign key (organization_id, e_id) references pilot.e(organization_id, e_id)
-        on delete set null not valid;`;
+        on delete set null not valid;
+      alter table pilot.f add constraint f_g_fk
+        foreign key (organization_id, g_id) references pilot.g(organization_id, g_id) on delete set null (organization_id, g_id);`;
     expect(findWholeKeySetNull(sql).map((k) => [k.name, k.line])).toEqual([
       ['a_b_fk', 5],
       [null, 7],
       ['d_e_fk', 10],
+      ['f_g_fk', 13],
     ]);
   });
 
@@ -143,6 +186,16 @@ describe('the scan itself', () => {
       -- foreign key (organization_id, b_id) references pilot.b(organization_id, b_id) on delete set null
       /* foreign key (organization_id, b_id) references pilot.b(organization_id, b_id) on delete set null */`;
     expect(findWholeKeySetNull(sql)).toEqual([]);
+  });
+
+  test('a re-scoped name broken again in a later file is still flagged', () => {
+    const sql = `
+      alter table pilot.recognitions add constraint pilot_recognitions_standard_fk
+        foreign key (organization_id, standard_id) references pilot.behavior_standards(organization_id, standard_id)
+        on delete set null;`;
+    expect(notRescoped(findWholeKeySetNull(sql, 'pilot_slice_postgres_later_migration.sql')).map((k) => k.name))
+      .toEqual(['pilot_recognitions_standard_fk']);
+    expect(notRescoped(findWholeKeySetNull(sql, RESCOPED.pilot_recognitions_standard_fk.created))).toEqual([]);
   });
 
   test('a key whose clause ends at a comma does not borrow the next key\'s action', () => {

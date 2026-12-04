@@ -37,6 +37,10 @@
 --
 -- POSTGRESQL 15 IS REQUIRED for the column-list form; this refuses by name on
 -- anything older and changes nothing. The runner logs server_version_num first.
+-- The check is a DO block of its own, ahead of the one that alters the keys:
+-- PL/pgSQL parses every statement of a block before it runs the first, so in
+-- the same block an older server would stop at `set null (` with a syntax
+-- error and never reach the named refusal.
 --
 -- RE-RUNNABLE AND SHAPE-AWARE. PostgreSQL cannot change a key's delete action
 -- in place, so each key is dropped and re-added under its own name, in this
@@ -53,15 +57,19 @@
 -- (apps/web/scripts/pilot-apply-composite-set-null-scope-migration.mjs) opens
 -- the transaction and sets lock_timeout first.
 
-do $pilot_composite_set_null_scope$
-declare
-  missing text;
+do $pilot_composite_set_null_scope_pg15$
 begin
   if current_setting('server_version_num')::int < 150000 then
     raise exception 'COMPOSITE_SET_NULL_SCOPE_REQUIRES_PG15: server_version_num is %, and ON DELETE SET NULL (column) needs 150000 or later. Nothing was changed.',
       current_setting('server_version_num');
   end if;
+end
+$pilot_composite_set_null_scope_pg15$;
 
+do $pilot_composite_set_null_scope$
+declare
+  missing text;
+begin
   -- Every table these keys join must already exist: this follows the
   -- capture-sessions, intervention-executions, behavior-standards and
   -- calibration-annotations migrations.

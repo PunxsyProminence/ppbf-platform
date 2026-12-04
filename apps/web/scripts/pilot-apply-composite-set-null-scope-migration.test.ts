@@ -1,6 +1,7 @@
 // Guards the transaction of the composite-set-null-scope migration runner (lane CAPDEL; plan
 // docs/current/CAPDEL_PLAN.md, App Overwatch's GO on PR #2438, comment 7420963897): set local
-// lock_timeout = '10s' is the first statement after BEGIN (before any DDL), COMMIT comes only after
+// lock_timeout = '10s' is the first statement after BEGIN and set local statement_timeout = '30s' the
+// second (both before any DDL), COMMIT comes only after
 // readiness passes, and a lock timeout or a failed readiness rolls back and surfaces. The form of
 // pilot-apply-earned-choices-migration.test.ts. The pg client is stubbed; the SQL itself is covered by
 // src/server/pilot/compositeSetNullScopeMigration.pg.test.ts. The module is loaded in a real node
@@ -61,12 +62,12 @@ describe('pilot-apply-composite-set-null-scope-migration transaction', () => {
     expect(runStub(false, 'ready').keys).toEqual(KEYS);
   });
 
-  test('issues set local lock_timeout right after BEGIN, before the migration SQL', () => {
+  test('issues set local lock_timeout right after BEGIN, then statement_timeout, before the migration SQL', () => {
     const r = runStub(false, 'none');
     // The stub returns no readiness row, so the run fails after the DDL and rolls back; the
     // order is what is checked.
     expect(r.message).toBe('COMPOSITE_SET_NULL_SCOPE_NOT_READY: readiness');
-    expect(r.statements.slice(0, 3)).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL']);
+    expect(r.statements.slice(0, 4)).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local statement_timeout = '30s'", 'MIGRATION_SQL']);
     expect(r.statements[r.statements.length - 1]).toBe('ROLLBACK');
     expect(r.statements).not.toContain('COMMIT');
   });
@@ -74,13 +75,13 @@ describe('pilot-apply-composite-set-null-scope-migration transaction', () => {
   test('commits only after readiness passes', () => {
     const r = runStub(false, 'ready');
     expect(r.message).toBe('');
-    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'READINESS', 'COMMIT']);
+    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local statement_timeout = '30s'", 'MIGRATION_SQL', 'READINESS', 'COMMIT']);
   });
 
   test('a failed readiness names what failed, rolls back and never commits', () => {
     const r = runStub(false, 'not_ready');
     expect(r.message).toBe('COMPOSITE_SET_NULL_SCOPE_NOT_READY: video_capture_take_scoped');
-    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'READINESS', 'ROLLBACK']);
+    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local statement_timeout = '30s'", 'MIGRATION_SQL', 'READINESS', 'ROLLBACK']);
   });
 
   test('a part the readiness read did not return counts as missing', () => {
@@ -92,6 +93,6 @@ describe('pilot-apply-composite-set-null-scope-migration transaction', () => {
   test('a lock timeout rolls back, never commits, and surfaces the error', () => {
     const r = runStub(true, 'ready');
     expect(r.code).toBe('55P03');
-    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'ROLLBACK']);
+    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local statement_timeout = '30s'", 'MIGRATION_SQL', 'ROLLBACK']);
   });
 });

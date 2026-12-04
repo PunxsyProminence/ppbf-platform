@@ -31,6 +31,10 @@
 //    the four migrations that created the keys does not undo them.
 // 6. The runner refuses a database where a key is unscoped, a look-alike, or
 //    where a NOT NULL column was loosened or a pointer tightened.
+// 7. Which tables the first apply holds ACCESS EXCLUSIVE until COMMIT, and that
+//    its lock_timeout and statement_timeout end with its transaction.
+// 8. Below PostgreSQL 15 the named refusal runs before PostgreSQL reads any
+//    column list (simulated: the bound raised, one list broken).
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -761,11 +765,23 @@ describe('the keys still keep rows inside one gym and one set', () => {
       const otherDecision = await addDecision(after, OTHER_ORG, ATHLETE, OTHER_COACH);
       await expect(addExecution(after, 'exec-capdel-cross', { decision: otherDecision }))
         .rejects.toMatchObject(foreignKey('pilot_intervention_executions_decision_fk'));
-      await expect(addExecution(after, 'exec-capdel-cross-2', { run: 'run-that-does-not-exist' }))
+      // A run and a standard that exist, in the other gym.
+      await after.query(
+        `insert into pilot.session_script_runs
+           (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on, run_state, started_at, ended_at)
+         values ($1, 'run-capdel-other', null, null, $2, current_date, 'completed', now() - interval '1 hour', now())`,
+        [OTHER_ORG, OTHER_COACH],
+      );
+      await after.query(
+        `insert into pilot.behavior_standards (organization_id, standard_id, standard_name, recognition_kind, created_by_account_id)
+         values ($1, 'std-capdel-other', 'Other gym standard', 'good_partner', $2)`,
+        [OTHER_ORG, OTHER_COACH],
+      );
+      await expect(addExecution(after, 'exec-capdel-cross-2', { run: 'run-capdel-other' }))
         .rejects.toMatchObject(foreignKey('pilot_intervention_executions_session_run_fk'));
       await expect(after.query(
         `insert into pilot.recognitions (organization_id, recognition_id, athlete_id, coach_account_id, coach_display_name, kind, standard_id)
-         values ($1, 'rec-capdel-cross', $2, $3, 'Coach', 'good_partner', 'std-nowhere')`,
+         values ($1, 'rec-capdel-cross', $2, $3, 'Coach', 'good_partner', 'std-capdel-other')`,
         [ORG, ATHLETE, COACH],
       )).rejects.toMatchObject(foreignKey('pilot_recognitions_standard_fk'));
 
@@ -795,8 +811,9 @@ describe('re-running', () => {
       }
       await applyMigrationTransaction(client, migrationSql);
       expect(await keyShapes(client)).toEqual(shapes);
-      // The lock timeout was set local to the runner's transaction.
+      // Both timeouts were set local to the runner's transaction.
       expect((await client.query('show lock_timeout')).rows[0].lock_timeout).toBe('0');
+      expect((await client.query('show statement_timeout')).rows[0].statement_timeout).toBe('0');
     });
   });
 
@@ -810,6 +827,60 @@ describe('re-running', () => {
       }
       expect(await keyShapes(client)).toEqual(shapes);
       await expect(readinessOnly(client)).resolves.toBeUndefined();
+    });
+  });
+});
+
+describe('the first apply', () => {
+  test('holds ACCESS EXCLUSIVE until COMMIT on each table that holds a key and each table a key points at', async () => {
+    // Dropping a foreign key locks the table it points at as well (PostgreSQL's
+    // RemoveTriggerById). The runner's comment and the PR body name this list.
+    await withClone(BEFORE, async (client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query(migrationSql);
+        const held = await client.query<{ relname: string }>(
+          `select distinct c.relname from pg_locks l join pg_class c on c.oid = l.relation
+            where l.pid = pg_backend_pid() and c.relnamespace = 'pilot'::regnamespace
+              and c.relkind = 'r' and l.mode = 'AccessExclusiveLock'
+            order by 1`,
+        );
+        expect(held.rows.map((r) => r.relname)).toEqual([
+          'behavior_standards',
+          'calibration_annotation_events',
+          'capture_takes',
+          'intervention_executions',
+          'recognitions',
+          'recording_sessions',
+          'session_script_runs',
+          'shadow_decisions',
+          'video_sessions',
+        ]);
+      } finally {
+        await client.query('ROLLBACK');
+      }
+    });
+  });
+
+  test('below PostgreSQL 15 the named refusal runs before PostgreSQL reads a column list', async () => {
+    // Simulated on this server: the bound is raised past any real version and
+    // one column list is broken, as `set null (` reads to an older parser.
+    const swap = (text: string, from: string, to: string) => {
+      expect(text.split(from)).toHaveLength(2);
+      return text.replace(from, to);
+    };
+    const broken = swap(migrationSql, 'on delete set null (decision_id)', 'on delete set null (,)');
+    const oldServer = swap(broken, "current_setting('server_version_num')::int < 150000", "current_setting('server_version_num')::int < 999999");
+    await withClone(BEFORE, async (client) => {
+      // Control: the broken list on its own is a syntax error.
+      await expect(applyMigrationTransaction(client, broken)).rejects.toMatchObject({ code: '42601' });
+      await expect(applyMigrationTransaction(client, oldServer))
+        .rejects.toThrow(/^COMPOSITE_SET_NULL_SCOPE_REQUIRES_PG15: server_version_num is \d+, .*Nothing was changed\.$/);
+      const scoped = await client.query<{ n: number }>(
+        `select count(*)::int as n from pg_constraint where confdelsetcols is not null and conname = any($1::text[])`,
+        [KEYS.map(([, name]) => name)],
+      );
+      expect(scoped.rows[0].n).toBe(0);
     });
   });
 });

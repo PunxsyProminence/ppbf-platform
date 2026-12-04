@@ -126,16 +126,24 @@ ${Object.entries(SCOPED_KEYS).map(([key, [table, name, columns, target, targetCo
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // The first apply drops and re-adds seven keys: ACCESS EXCLUSIVE on each
-    // referencing table while it is altered, and the re-added key is checked
-    // against every row. Rather than queue behind a long transaction already
-    // holding a lock there, with those tables' traffic queued behind this
-    // one, give up after 10 seconds and let the operator re-run in a quieter
-    // moment (LOCKTO-FIX, #2377). Nothing is half-applied: it is one
-    // transaction. A re-run (every release re-runs the `all` list) drops and
-    // adds nothing and takes no table lock
-    // (compositeSetNullScopeMigration.pg.test.ts reads pg_locks to show it).
+    // The first apply drops and re-adds seven keys. Dropping a foreign key
+    // takes ACCESS EXCLUSIVE on the table that holds it AND on the table it
+    // points at, held to COMMIT, so the first apply blocks even plain reads of
+    // nine tables until it is done (compositeSetNullScopeMigration.pg.test.ts
+    // lists them from pg_locks), and each re-added key is checked against
+    // every row. Two bounds, both local to this transaction:
+    //  - lock_timeout: rather than queue behind a long transaction already
+    //    holding one of those tables, with that table's traffic queued behind
+    //    this one, give up after 10 seconds (LOCKTO-FIX, #2377);
+    //  - statement_timeout: lock_timeout counts each lock on its own, so
+    //    several waits in a row could stretch the time the earlier tables
+    //    stay blocked; the whole apply gives up after 30 seconds.
+    // Either way nothing is half-applied (one transaction) and the operator
+    // re-runs in a quieter moment. A re-run (every release re-runs the `all`
+    // list) drops and adds nothing and takes no table lock (the pg suite reads
+    // pg_locks to show that too).
     await client.query("set local lock_timeout = '10s'");
+    await client.query("set local statement_timeout = '30s'");
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);
     const row = readiness.rows[0];
