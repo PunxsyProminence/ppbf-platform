@@ -794,6 +794,10 @@ export interface LabellingSessionMint {
   expiresAt: Date;
 }
 
+// Taken by a switch and by an end of the same mode, so neither runs on rows
+// the other has written but not yet committed (review A1).
+const LOCK_MODE_SQL = "select pg_advisory_xact_lock(hashtext('pilot.labelling_mode|' || $1))";
+
 function labellingModeOf(principal: LabellingPrincipal): string {
   if (!principal.labellingModeId) {
     throw new Error('Forbidden: this is not a labelling session');
@@ -839,11 +843,15 @@ export async function startLabellingMode(principal: PilotPrincipal): Promise<Lab
 export async function switchLabeller(
   current: LabellingPrincipal,
   nextAccountId: string,
-): Promise<LabellingSessionMint & { role: PilotRole }> {
+): Promise<LabellingSessionMint & { role: PilotRole; secondsLeft: number }> {
   const modeId = labellingModeOf(current);
   const token = createOpaqueToken();
+  // Loaded here, not at the top: labellerCredentials imports this module and
+  // builds its decoy hash on load, which no other importer of auth.ts should pay.
+  const { eligibleLabellerSql } = await import('./labellerCredentials');
   return withTransaction(async (client) => {
-    const minted = await client.query<{ labelling_mode_id: string; expires_at: Date }>(
+    await client.query(LOCK_MODE_SQL, [modeId]);
+    const minted = await client.query<{ labelling_mode_id: string; expires_at: Date; seconds_left: number }>(
       `with ended as (
          update pilot.session_tokens set revoked_at = now()
           where token_hash = $1 and organization_id = $2 and labelling_mode_id = $3
@@ -852,38 +860,55 @@ export async function switchLabeller(
        )
        insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method, labelling_mode_id)
        select $4, $5, e.organization_id, e.expires_at, 'labelling_pin', e.labelling_mode_id from ended e
-       returning labelling_mode_id, expires_at`,
+       returning labelling_mode_id, expires_at, greatest(0, floor(extract(epoch from expires_at - now())))::int as seconds_left`,
       [labellingTokenHash(current.sessionToken), current.organizationId, modeId, labellingTokenHash(token), nextAccountId],
     );
     if (minted.rowCount !== 1) {
       throw new Error('Unauthorized: this labelling mode has ended');
     }
     // The picked labeller's role here, for the audit, read in the same
-    // transaction: no live labelling membership, no switch.
+    // transaction under the PIN check's own eligibility: none, no switch.
     const member = await client.query<{ role: PilotRole }>(
-      `select role from pilot.organization_memberships
-        where account_id = $1 and organization_id = $2 and active_flag = true
-          and role in ('coach', 'organization_admin', 'admin')`,
+      `select om.role from pilot.accounts a
+         join pilot.organization_memberships om
+           on om.account_id = a.account_id and om.organization_id = $2 and om.active_flag = true
+        where a.account_id = $1 and om.role in ('coach', 'organization_admin', 'admin')
+          and ${eligibleLabellerSql('$2')}`,
       [nextAccountId, current.organizationId],
     );
     if (member.rows.length !== 1) {
       throw new Error('Forbidden: that person cannot label here');
     }
-    const { labelling_mode_id: labellingModeId, expires_at: expiresAt } = minted.rows[0];
-    return { token, labellingModeId, expiresAt, role: member.rows[0].role };
+    const { labelling_mode_id: labellingModeId, expires_at: expiresAt, seconds_left: secondsLeft } = minted.rows[0];
+    return { token, labellingModeId, expiresAt, secondsLeft, role: member.rows[0].role };
   });
 }
 
-/** Ends this labelling mode: revokes its live row, in one transaction. */
-export async function endLabellingMode(principal: LabellingPrincipal): Promise<boolean> {
-  const modeId = labellingModeOf(principal);
+/**
+ * Ends the labelling mode the caller's cookie belongs to: every live row of
+ * it, so a switch that committed after the caller resolved ends too. The mode
+ * comes from the cookie's own row, found under its key even if that switch
+ * revoked it. Returns how many rows it revoked.
+ */
+export async function endLabellingMode(principal: LabellingPrincipal): Promise<number> {
+  labellingModeOf(principal);
   return withTransaction(async (client) => {
+    const own = await client.query<{ labelling_mode_id: string; organization_id: string | null }>(
+      `select labelling_mode_id, organization_id from pilot.session_tokens
+        where token_hash = $1 and labelling_mode_id is not null`,
+      [labellingTokenHash(principal.sessionToken)],
+    );
+    if (own.rows.length !== 1) {
+      return 0;
+    }
+    const { labelling_mode_id: modeId, organization_id: organizationId } = own.rows[0];
+    await client.query(LOCK_MODE_SQL, [modeId]);
     const ended = await client.query(
       `update pilot.session_tokens set revoked_at = now()
-        where token_hash = $1 and labelling_mode_id = $2 and revoked_at is null`,
-      [labellingTokenHash(principal.sessionToken), modeId],
+        where labelling_mode_id = $1 and ($2::text is null or organization_id = $2) and revoked_at is null`,
+      [modeId, organizationId],
     );
-    return ended.rowCount === 1;
+    return ended.rowCount ?? 0;
   });
 }
 

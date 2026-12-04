@@ -3330,7 +3330,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "logout/route.ts revokes only the cookie's own token (logoutWithToken) and writes a logout audit row. Touches only the caller's session. The gate is the sign-out reader (http.ts requirePrincipalForSignOut): same authentication as requirePrincipal without the mustChangePin stop, so a user forced to change PIN can log out of a shared tablet; signOutGate.convention.test.ts pins its callers to the two logout routes.",
+    "notes": "logout/route.ts revokes only the cookie's own token (logoutWithToken), or for a labelling session every live row of its labelling mode (endLabellingMode), and writes a logout audit row. Touches only the caller's session or labelling mode. The gate is the sign-out reader (http.ts requirePrincipalForSignOut): same authentication as requirePrincipal without the mustChangePin stop, so a user forced to change PIN can log out of a shared tablet. When it finds nobody, requireLabellingPrincipal (ruling 4a-1-Q A); signOutGate.convention.test.ts pins the callers of each.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipalForSignOut",

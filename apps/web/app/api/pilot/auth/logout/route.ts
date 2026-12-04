@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-import { logoutWithToken } from '@/src/server/pilot/auth';
+import { endLabellingMode, logoutWithToken } from '@/src/server/pilot/auth';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { PILOT_SESSION_COOKIE } from '@/src/server/pilot/env';
 import { jsonError, requireLabellingPrincipal, requirePrincipalForSignOut } from '@/src/server/pilot/http';
@@ -17,7 +17,8 @@ export const runtime = 'nodejs';
  *
  * For the same reason a labelling session (PUNCH-1 item 4, ruling 4a-1-Q A)
  * signs out here too, through requireLabellingPrincipal, tried only when the
- * full reader finds nobody. logout-all does not take one.
+ * full reader finds nobody; that ends its whole labelling mode, as DELETE
+ * labelling-mode does. logout-all does not take one.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -26,8 +27,11 @@ export async function POST(request: NextRequest) {
       throw error;
     });
     const token = request.cookies.get(PILOT_SESSION_COOKIE)?.value;
+    const labelling = 'labellingModeId' in principal && principal.labellingModeId ? principal : null;
 
-    if (token) {
+    if (labelling) {
+      await endLabellingMode(labelling);
+    } else if (token) {
       await logoutWithToken(token);
     }
 
@@ -38,7 +42,7 @@ export async function POST(request: NextRequest) {
       organization_id: principal.organizationId,
       entity_type: 'account',
       entity_id: principal.accountId,
-      details: {},
+      details: labelling ? { action: 'labelling_mode_logout' } : {},
     });
 
     const response = NextResponse.json({ ok: true });

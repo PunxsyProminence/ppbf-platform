@@ -206,6 +206,40 @@ async function auditRows(action: string) {
   return rows;
 }
 
+async function liveRowsOfMode(modeId: string): Promise<number> {
+  const { rows } = await client.query(
+    'select count(*)::int as n from pilot.session_tokens where labelling_mode_id = $1 and revoked_at is null',
+    [modeId],
+  );
+  return rows[0].n;
+}
+
+/** Holds the next transaction until released; `reached` settles when it is asked for. */
+function holdNextTransaction(): { reached: Promise<void>; release: () => void } {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let entered!: () => void;
+  const reached = new Promise<void>((resolve) => { entered = resolve; });
+  const mockTx = withTransaction as jest.Mock;
+  const original = mockTx.getMockImplementation()!;
+  mockTx.mockImplementationOnce(async (fn: (c: unknown) => Promise<unknown>) => {
+    entered();
+    await gate;
+    return original(fn);
+  });
+  return { reached, release };
+}
+
+/** Waits until some backend is blocked on a lock (pg_locks), or fails after five seconds. */
+async function untilABackendWaits(): Promise<void> {
+  for (let tries = 0; tries < 250; tries += 1) {
+    const { rows } = await client.query('select count(*)::int as n from pg_locks where not granted');
+    if (rows[0].n > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error('no backend ever waited on a lock');
+}
+
 /** Every row of every table outside the catalogs, as text, except the limiter's buckets. */
 async function everyTableExceptBuckets(): Promise<Record<string, string>> {
   const { rows: tables } = await client.query(
@@ -583,6 +617,26 @@ describe('switch, and the clock', () => {
   });
 });
 
+// Review of 4a-1, A3.
+describe('the switch cookie and the clocks', () => {
+  test('its maxAge is the seconds left by the database clock, whatever the app clock reads', async () => {
+    const { token } = await startMode(COACH_A);
+    const realNow = Date.now.bind(Date);
+    const skew = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 2 * 60 * 60 * 1000);
+    const response = await (async () => {
+      try {
+        return await switchRoute(request('PUT', token, MODE_URL, { account_id: COACH_B, pin: PIN_B }));
+      } finally {
+        skew.mockRestore();
+      }
+    })();
+    expect(response.status).toBe(200);
+    const next = response.cookies.get(PILOT_SESSION_COOKIE)!;
+    expect(next.maxAge).toBeGreaterThan(3590);
+    expect(next.maxAge).toBeLessThanOrEqual(Math.ceil((await row(next.value)).seconds_left));
+  });
+});
+
 describe('a failed PIN', () => {
   test('changes no table but the limiter\'s buckets, writes no audit row, and leaves the labeller signed in', async () => {
     const { token, modeId } = await startMode(COACH_A);
@@ -635,6 +689,141 @@ describe('end', () => {
       actor_account_id: COACH_A,
       details: { action: 'labelling_mode_end' },
     });
+  });
+});
+
+// Review of 4a-1, A1: an end ends the mode, not only the row its cookie named.
+describe('an end that races a switch', () => {
+  test('DELETE resolved before a switch commits still ends the mode, the next labeller\'s row included', async () => {
+    const { token, modeId } = await startMode(COACH_A);
+    const audits = (await auditRows('labelling_mode_end')).length;
+    const held = holdNextTransaction();
+    const end = endModeRoute(request('DELETE', token));
+    await held.reached;
+    const put = await switchRoute(request('PUT', token, MODE_URL, { account_id: COACH_B, pin: PIN_B }));
+    expect(put.status).toBe(200);
+    expect(await liveRowsOfMode(modeId)).toBe(1);
+    held.release();
+
+    const ended = await end;
+    expect(ended.status).toBe(200);
+    expect(ended.cookies.get(PILOT_SESSION_COOKIE)).toMatchObject({ value: '', maxAge: 0 });
+    expect(await liveRowsOfMode(modeId)).toBe(0);
+    expect(await resolveLabellingPrincipal(request('GET', put.cookies.get(PILOT_SESSION_COOKIE)!.value))).toBeNull();
+    expect((await auditRows('labelling_mode_end')).length).toBe(audits + 1);
+  });
+
+  test('/auth/logout resolved before a switch commits ends the mode too, and says so in its audit row', async () => {
+    const { token, modeId } = await startMode(COACH_A);
+    const held = holdNextTransaction();
+    const out = logoutPost(request('POST', token, 'http://localhost/api/pilot/auth/logout'));
+    await held.reached;
+    const put = await switchRoute(request('PUT', token, MODE_URL, { account_id: COACH_B, pin: PIN_B }));
+    expect(put.status).toBe(200);
+    held.release();
+
+    const response = await out;
+    expect(response.status).toBe(200);
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)).toMatchObject({ value: '', maxAge: 0 });
+    expect(await liveRowsOfMode(modeId)).toBe(0);
+    expect((await auditRows('labelling_mode_logout')).at(-1)).toMatchObject({ event_type: 'logout', actor_account_id: COACH_A });
+  });
+
+  test('a second end with nothing left to revoke answers 200 and clears the cookie, with no second audit row', async () => {
+    const { token } = await startMode(COACH_A);
+    const audits = (await auditRows('labelling_mode_end')).length;
+    const held = holdNextTransaction();
+    const late = endModeRoute(request('DELETE', token));
+    await held.reached;
+    expect((await endModeRoute(request('DELETE', token))).status).toBe(200);
+    held.release();
+
+    const response = await late;
+    expect(response.status).toBe(200);
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)).toMatchObject({ value: '', maxAge: 0 });
+    expect((await auditRows('labelling_mode_end')).length).toBe(audits + 1);
+  });
+
+  // Each transaction on its own connection, so the two really overlap: the
+  // switch has minted but not committed when the end runs.
+  test('an end that meets a switch still in flight waits on the mode\'s lock, then ends the row that switch minted', async () => {
+    const { token, modeId } = await startMode(COACH_A);
+    const mockTx = withTransaction as jest.Mock;
+    const original = mockTx.getMockImplementation()!;
+    let minted!: () => void;
+    const switchMinted = new Promise<void>((resolve) => { minted = resolve; });
+    let commit!: () => void;
+    const mayCommit = new Promise<void>((resolve) => { commit = resolve; });
+    mockTx.mockImplementation(async (fn: (c: unknown) => Promise<unknown>) => {
+      const own = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+      await own.connect();
+      try {
+        await own.query('BEGIN');
+        const result = await fn({
+          query: async (text: string, params?: unknown[]) => {
+            const out = await own.query(text, params);
+            if (text.includes('with ended as')) {
+              minted();
+              await mayCommit;
+            }
+            return out;
+          },
+        });
+        await own.query('COMMIT');
+        return result;
+      } catch (error) {
+        await own.query('ROLLBACK');
+        throw error;
+      } finally {
+        await own.end();
+      }
+    });
+    try {
+      const put = switchRoute(request('PUT', token, MODE_URL, { account_id: COACH_B, pin: PIN_B }));
+      await switchMinted;
+      const end = endModeRoute(request('DELETE', token));
+      await untilABackendWaits();
+      commit();
+      expect((await put).status).toBe(200);
+      expect((await end).status).toBe(200);
+    } finally {
+      mockTx.mockImplementation(original);
+    }
+    expect(await liveRowsOfMode(modeId)).toBe(0);
+  });
+});
+
+// Review of 4a-1, A2: the switch re-checks, in its own transaction, the same
+// eligibility the PIN check used.
+describe('the switch\'s own eligibility check', () => {
+  test('an inactive account, a deleted account, another organization\'s account and an inactive membership each roll back and mint nothing', async () => {
+    const OTHER_ORG = 'org-lm-other';
+    await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [OTHER_ORG]);
+    const cases: Array<[string, string, boolean, Date | null, boolean]> = [
+      ['coach-lm-inactive', ORG, false, null, true],
+      ['coach-lm-deleted', ORG, true, new Date(), true],
+      ['coach-lm-elsewhere', OTHER_ORG, true, null, true],
+      ['coach-lm-lapsed', ORG, true, null, false],
+    ];
+    for (const [accountId, organizationId, accountActive, deletedAt, membershipActive] of cases) {
+      await client.query(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag, deleted_at)
+         values ($1, 'coach', $2, 'microsoft', $3, $4)`,
+        [accountId, organizationId, accountActive, deletedAt],
+      );
+      await client.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', $3)`,
+        [accountId, organizationId, membershipActive],
+      );
+    }
+    for (const [accountId] of cases) {
+      const { token } = await startMode(COACH_A);
+      const current = (await resolveLabellingPrincipal(request('GET', token)))!;
+      await expect(switchLabeller(current, accountId)).rejects.toThrow(/^Forbidden/);
+      expect({ accountId, revoked: (await row(token)).revoked_at }).toEqual({ accountId, revoked: null });
+      const minted = await client.query('select count(*)::int as n from pilot.session_tokens where account_id = $1', [accountId]);
+      expect({ accountId, minted: minted.rows[0].n }).toEqual({ accountId, minted: 0 });
+    }
   });
 });
 

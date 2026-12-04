@@ -407,7 +407,9 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
       + 'for a role gate to decide. Its session gate is '
       + 'requirePrincipalForSignOut, so an athlete sent to /change-pin can '
       + 'still sign out of a shared gym tablet (signOutGate.convention.test.ts '
-      + 'pins who may call it).',
+      + 'pins who may call it). When that finds nobody it tries '
+      + 'requireLabellingPrincipal (ruling 4a-1-Q A): a labelling session signs '
+      + 'out too, ending its own labelling mode.',
   ],
   [
     'app/api/pilot/auth/session/route.ts#POST',

@@ -251,7 +251,7 @@ describe('GET: the mode this device is in', () => {
 describe('PUT: switch labeller', () => {
   beforeEach(() => {
     mockVerify.mockResolvedValue({ account_id: 'coach-b', display_name: 'Coach B' });
-    mockSwitch.mockResolvedValue({ token: 'next-token', labellingModeId: MODE_ID, expiresAt: ENDS_AT, role: 'coach' });
+    mockSwitch.mockResolvedValue({ token: 'next-token', labellingModeId: MODE_ID, expiresAt: ENDS_AT, secondsLeft: 1234, role: 'coach' });
   });
 
   it('checks the PIN against the picked labeller with the station key, then switches', async () => {
@@ -272,13 +272,11 @@ describe('PUT: switch labeller', () => {
     expectPrivateNoStore(response);
   });
 
-  it('sets the new cookie for the seconds left in the mode, never a fresh hour', async () => {
+  it('sets the new cookie for the seconds left in the mode by the database clock, never a fresh hour', async () => {
     mockResolveLabelling.mockResolvedValue(labelling());
     const response = await PUT(request('PUT', { account_id: 'coach-b', pin: '2580' }));
     const cookie = response.cookies.get(PILOT_SESSION_COOKIE);
-    expect(cookie).toMatchObject({ value: 'next-token', httpOnly: true, sameSite: 'lax', path: '/' });
-    expect(cookie?.maxAge).toBeLessThanOrEqual(30 * 60);
-    expect(cookie?.maxAge).toBeGreaterThan(30 * 60 - 10);
+    expect(cookie).toMatchObject({ value: 'next-token', httpOnly: true, sameSite: 'lax', path: '/', maxAge: 1234 });
   });
 
   it('audits a login with the NEW labeller as actor, and never the PIN', async () => {
@@ -346,6 +344,7 @@ describe('PUT: switch labeller', () => {
 describe('DELETE: end labelling mode', () => {
   it('revokes the labelling session, clears the cookie and audits a logout', async () => {
     mockResolveLabelling.mockResolvedValue(labelling());
+    mockEnd.mockResolvedValue(2);
     const response = await DELETE(request('DELETE'));
 
     expect(response.status).toBe(200);
@@ -369,6 +368,15 @@ describe('DELETE: end labelling mode', () => {
       details: { action: 'labelling_mode_end' },
     });
     expectPrivateNoStore(response);
+  });
+
+  it('when another end got there first and nothing was left to revoke, still answers 200 and clears the cookie, with no audit row', async () => {
+    mockResolveLabelling.mockResolvedValue(labelling());
+    mockEnd.mockResolvedValue(0);
+    const response = await DELETE(request('DELETE'));
+    expect(response.status).toBe(200);
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)).toMatchObject({ value: '', maxAge: 0 });
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 
   it('has no role gate: a labelling session can always end itself, whatever its role now resolves to', async () => {

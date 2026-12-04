@@ -302,6 +302,20 @@ describe('the session readers that skip the bootstrap-PIN stop are called only w
     expect(source.slice(...body!)).toContain('mustChangePin');
   });
 
+  // The labelling admission itself is readSession(request, true) in auth.ts.
+  // A third caller there would let a labelling session through a resolver no
+  // pin above names, with every other check still green (review of 4a-1, B1).
+  test('inside auth.ts only resolvePrincipal and resolveLabellingPrincipal call readSession', () => {
+    const source = blankLiterals(fs.readFileSync(path.join(WEB_ROOT, 'src/server/pilot/auth.ts'), 'utf8'));
+    const bodies = collectFunctionBodies(source);
+    const callers = [...bodies.entries()]
+      .filter(([, span]) => calledNames(source, span).includes('readSession'))
+      .map(([name]) => name)
+      .sort();
+    expect(callers).toEqual(['resolveLabellingPrincipal', 'resolvePrincipal']);
+    expect(source.slice(...bodies.get('resolvePrincipal')!)).toContain('readSession(request, false)');
+  });
+
   // http.ts is an allowed file, so the scan would not notice one of the gates
   // every other route is built on being re-pointed at an exempt reader -- and
   // every route using that gate would lose the PIN stop at once. Read http.ts

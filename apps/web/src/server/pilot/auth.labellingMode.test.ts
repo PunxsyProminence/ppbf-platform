@@ -30,6 +30,7 @@ import {
 import { query, queryOne, withTransaction } from './db';
 import { PILOT_SESSION_COOKIE } from './env';
 import { requireLabellingPrincipal } from './http';
+import { eligibleLabellerSql } from './labellerCredentials';
 import { hashToken } from './security';
 
 /** The key a labelling row is stored under (ruling 4a-m-Q2 A), stated here independently. */
@@ -248,34 +249,45 @@ describe('the three writes each run in one transaction, and never outside it', (
   // (review of 4a-m, F1 and F6), never taken from the request or recomputed.
   test('switch revokes the live, unexpired row of this mode and mints the next labeller from that row, in one statement', async () => {
     txClient.query
-      .mockResolvedValueOnce({ rows: [{ labelling_mode_id: MODE_ID, expires_at: ENDS }], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [{ labelling_mode_id: MODE_ID, expires_at: ENDS, seconds_left: 1234 }], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [{ role: 'organization_admin' }], rowCount: 1 });
     const minted = await switchLabeller(labellingPrincipal(), 'admin-b');
 
     expect(mockWithTransaction).toHaveBeenCalledTimes(1);
     expect(mockQuery).not.toHaveBeenCalled();
-    const [[swap, swapParams], [member, memberParams]] = statements();
+    const [[lock, lockParams], [swap, swapParams], [member, memberParams]] = statements();
+    // The mode's lock, the one an end takes too (review of 4a-1, A1).
+    expect(lock).toContain('pg_advisory_xact_lock');
+    expect(lockParams).toEqual([MODE_ID]);
     expect(swap).toContain('set revoked_at = now()');
     expect(swap).toContain('revoked_at is null');
     expect(swap).toContain('expires_at > clock_timestamp()');
     expect(swap).toContain('returning organization_id, labelling_mode_id, expires_at');
     expect(swap).toContain("select $4, $5, e.organization_id, e.expires_at, 'labelling_pin', e.labelling_mode_id");
     expect(swapParams).toEqual([labellingKey('tablet-token'), 'org-1', MODE_ID, labellingKey(minted.token), 'admin-b']);
+    // The seconds left come from the database clock (review of 4a-1, A3).
+    expect(swap).toContain('floor(extract(epoch from expires_at - now()))');
     expect(member).toContain('pilot.organization_memberships');
     expect(member).toContain("role in ('coach', 'organization_admin', 'admin')");
+    // The PIN check's own eligibility (review of 4a-1, A2).
+    expect(member).toContain(eligibleLabellerSql('$2'));
     expect(memberParams).toEqual(['admin-b', 'org-1']);
-    expect(minted).toMatchObject({ labellingModeId: MODE_ID, expiresAt: ENDS, role: 'organization_admin' });
+    expect(minted).toMatchObject({ labellingModeId: MODE_ID, expiresAt: ENDS, secondsLeft: 1234, role: 'organization_admin' });
   });
 
   test('switch mints nothing for a mode that has ended or expired', async () => {
-    txClient.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+    txClient.query
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 });
     await expect(switchLabeller(labellingPrincipal(), 'admin-b')).rejects.toThrow(/^Unauthorized/);
-    expect(statements()).toHaveLength(1);
+    expect(statements()).toHaveLength(2);
   });
 
   test('switch is undone when the picked labeller holds no labelling membership here', async () => {
     txClient.query
-      .mockResolvedValueOnce({ rows: [{ labelling_mode_id: MODE_ID, expires_at: ENDS }], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [{ labelling_mode_id: MODE_ID, expires_at: ENDS, seconds_left: 1 }], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [], rowCount: 0 });
     await expect(switchLabeller(labellingPrincipal(), 'parent-b')).rejects.toThrow(/^Forbidden/);
   });
@@ -304,13 +316,29 @@ describe('the three writes each run in one transaction, and never outside it', (
     expect(statements()).toHaveLength(0);
   });
 
-  test('end revokes this mode\'s live row only', async () => {
-    txClient.query.mockResolvedValueOnce({ rows: [], rowCount: 1 });
-    expect(await endLabellingMode(labellingPrincipal())).toBe(true);
+  // Review of 4a-1, A1: an end ends the mode, not only the cookie's row, so a
+  // switch that committed after the caller resolved is ended too.
+  test('end finds the mode by the cookie\'s own row, takes the mode\'s lock, and revokes every live row of it', async () => {
+    txClient.query
+      .mockResolvedValueOnce({ rows: [{ labelling_mode_id: MODE_ID, organization_id: 'org-1' }], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [], rowCount: 2 });
+    expect(await endLabellingMode(labellingPrincipal())).toBe(2);
     expect(mockWithTransaction).toHaveBeenCalledTimes(1);
-    const [[sql, params]] = statements();
-    expect(sql).toContain('set revoked_at = now()');
-    expect(sql).toContain('labelling_mode_id = $2');
-    expect(params).toEqual([labellingKey('tablet-token'), MODE_ID]);
+    const [[own, ownParams], [lock, lockParams], [end, endParams]] = statements();
+    expect(own).not.toContain('revoked_at');
+    expect(ownParams).toEqual([labellingKey('tablet-token')]);
+    expect(lock).toContain('pg_advisory_xact_lock');
+    expect(lockParams).toEqual([MODE_ID]);
+    expect(end).toContain('set revoked_at = now()');
+    expect(end).toContain('where labelling_mode_id = $1');
+    expect(end).not.toContain('token_hash');
+    expect(endParams).toEqual([MODE_ID, 'org-1']);
+  });
+
+  test('end revokes nothing when the cookie names no labelling row', async () => {
+    txClient.query.mockResolvedValueOnce({ rows: [], rowCount: 0 });
+    expect(await endLabellingMode(labellingPrincipal())).toBe(0);
+    expect(statements()).toHaveLength(1);
   });
 });

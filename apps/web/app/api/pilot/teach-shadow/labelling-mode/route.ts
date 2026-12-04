@@ -133,8 +133,8 @@ export async function PUT(request: NextRequest) {
     });
 
     const response = NextResponse.json({ ok: true, ends_at: minted.expiresAt.toISOString() });
-    // The seconds left in the mode, rounded down: the cookie never outlives the row.
-    setSessionCookie(response, minted.token, Math.max(0, Math.floor((minted.expiresAt.getTime() - Date.now()) / 1000)));
+    // The whole seconds left in the mode, by the database clock: the cookie never outlives the row.
+    setSessionCookie(response, minted.token, minted.secondsLeft);
     return privateNoStore(response);
   } catch (error) {
     return privateNoStore(jsonError(error));
@@ -147,17 +147,18 @@ export async function DELETE(request: NextRequest) {
     if (!principal.labellingModeId) {
       throw new Error('Forbidden: only a labelling session ends labelling mode');
     }
-    await endLabellingMode(principal);
-
-    await writePilotAuditEvent({
-      event_type: 'logout',
-      actor_account_id: principal.accountId,
-      actor_role: principal.role,
-      organization_id: principal.organizationId,
-      entity_type: 'account',
-      entity_id: principal.accountId,
-      details: { action: 'labelling_mode_end' },
-    });
+    // Every live row of the mode; none left means another end got there first.
+    if ((await endLabellingMode(principal)) > 0) {
+      await writePilotAuditEvent({
+        event_type: 'logout',
+        actor_account_id: principal.accountId,
+        actor_role: principal.role,
+        organization_id: principal.organizationId,
+        entity_type: 'account',
+        entity_id: principal.accountId,
+        details: { action: 'labelling_mode_end' },
+      });
+    }
 
     const response = NextResponse.json({ ok: true });
     setSessionCookie(response, '', 0);
