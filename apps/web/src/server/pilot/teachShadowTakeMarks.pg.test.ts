@@ -273,9 +273,6 @@ describe('before the migration is applied', () => {
         marks.setTakeMarks({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: true }),
       ).resolves.toBe('not_applied');
       await expect(marks.setFileMarks({ principal: COACH_A, videoSessionId: 'vid-a1', changes: { cameraAngle: 'side' } })).resolves.toBe('not_applied');
-      await expect(
-        marks.recordUploadFacts({ organizationId: ORG_A, videoSessionId: 'vid-a1', cameraAngle: 'side', cameraHeight: 'chest', frameWidthPx: 1920, frameHeightPx: 1080 }),
-      ).resolves.toBe('not_applied');
       const { rows } = await client.query(`select count(*)::int as n from pilot.audit_events`);
       expect(rows).toEqual([{ n: 0 }]);
     } finally {
@@ -511,36 +508,18 @@ describe('how a file was filmed', () => {
     }
   });
 
-  test('the upload records the angle, height and frame size; a size it could not read stays not recorded', async () => {
+  test('the frame size reads back as stored; a size never recorded reads null; other files are absent', async () => {
     const client = await freshDatabase(FULL);
     try {
-      await expect(
-        marks.recordUploadFacts({ organizationId: ORG_A, videoSessionId: 'vid-a1', cameraAngle: 'side', cameraHeight: 'head', frameWidthPx: 1080, frameHeightPx: 1920 }),
-      ).resolves.toBe('saved');
-      await expect(
-        marks.recordUploadFacts({ organizationId: ORG_B, videoSessionId: 'vid-b1', cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null }),
-      ).resolves.toBe('saved');
-      // Another gym's file is never touched, and neither is a Film Study upload: the teaching marks
-      // stay on teaching footage (OD-2026-09-28-006 ruling 1, the two never mix).
-      await expect(
-        marks.recordUploadFacts({ organizationId: ORG_B, videoSessionId: 'vid-a1', cameraAngle: 'rear', cameraHeight: 'floor', frameWidthPx: 1, frameHeightPx: 1 }),
-      ).resolves.toBe('not_found');
-      await expect(
-        marks.recordUploadFacts({ organizationId: ORG_A, videoSessionId: 'vid-film', cameraAngle: 'rear', cameraHeight: 'floor', frameWidthPx: 1, frameHeightPx: 1 }),
-      ).resolves.toBe('not_found');
+      // The upload route (1c) writes the size the browser read; here it is set directly.
+      await client.query(`update pilot.video_sessions set frame_width_px = 1080, frame_height_px = 1920 where video_session_id = 'vid-a1'`);
+      await client.query(`update pilot.video_sessions set frame_width_px = 640, frame_height_px = 480 where video_session_id in ('vid-film', 'vid-b1')`);
       const facts = await marks.readFileFacts(ORG_A, ['vid-a1', 'vid-film', 'vid-b1']);
+      // Only gym A's capture file: a Film Study upload and another gym's file are never read
+      // (OD-2026-09-28-006 ruling 1, the two never mix).
       expect([...(facts as Map<string, unknown>).values()]).toEqual([
-        { ...NONE, videoSessionId: 'vid-a1', cameraAngle: 'side', cameraHeight: 'head', frameWidthPx: 1080, frameHeightPx: 1920 },
+        { ...NONE, videoSessionId: 'vid-a1', frameWidthPx: 1080, frameHeightPx: 1920 },
       ]);
-      const { rows } = await client.query(
-        `select video_session_id, camera_angle, frame_width_px from pilot.video_sessions where video_session_id in ('vid-film', 'vid-b1') order by 1`,
-      );
-      expect(rows).toEqual([
-        { video_session_id: 'vid-b1', camera_angle: null, frame_width_px: null },
-        { video_session_id: 'vid-film', camera_angle: null, frame_width_px: null },
-      ]);
-      // No audit row: these facts are part of the upload.
-      expect(await auditRows(client, 'video_session')).toEqual([]);
     } finally {
       await client.end();
     }

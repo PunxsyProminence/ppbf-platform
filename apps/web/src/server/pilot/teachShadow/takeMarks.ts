@@ -425,38 +425,3 @@ export async function setFileMarks(input: {
     }),
   );
 }
-
-/**
- * What the capture screen knew at upload: the angle and height the coach
- * picked on that phone, and the frame size the browser read from the file.
- * Part of the upload, so no audit row of its own. The caller (the upload
- * route) passes null for anything it could not use; nothing is refused here
- * that the route already checked, and a value off the list is a programming
- * error, not a coach's.
- */
-export async function recordUploadFacts(input: {
-  organizationId: string;
-  videoSessionId: string;
-  cameraAngle: CameraAngle | null;
-  cameraHeight: CameraHeight | null;
-  frameWidthPx: number | null;
-  frameHeightPx: number | null;
-}): Promise<'saved' | 'not_found' | NotApplied> {
-  const { organizationId, videoSessionId, cameraAngle, cameraHeight, frameWidthPx, frameHeightPx } = input;
-  if (cameraAngle !== null && !isCameraAngle(cameraAngle)) throw new ValidationError('The angle is chosen from the list');
-  if (cameraHeight !== null && !isCameraHeight(cameraHeight)) throw new ValidationError('The height is chosen from the list');
-  const sizeKnown = frameWidthPx !== null || frameHeightPx !== null;
-  if (sizeKnown && !(isFrameSide(frameWidthPx) && isFrameSide(frameHeightPx))) {
-    throw new ValidationError('A frame size is both sides, each from 1 to 16384 pixels');
-  }
-  return ifApplied(async () => {
-    const rows = await query<{ video_session_id: string }>(
-      `update pilot.video_sessions
-          set camera_angle = $3::text, camera_height = $4::text, frame_width_px = $5::integer, frame_height_px = $6::integer
-        where organization_id = $1 and video_session_id = $2 and capture_take_id is not null
-        returning video_session_id`,
-      [organizationId, videoSessionId, cameraAngle, cameraHeight, frameWidthPx, frameHeightPx],
-    );
-    return rows.length === 1 ? 'saved' : 'not_found';
-  });
-}

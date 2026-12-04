@@ -20,7 +20,6 @@ import {
   listBoxerGroups,
   readFileFacts,
   readTakeMarks,
-  recordUploadFacts,
   setFileMarks,
   setTakeMarks,
 } from './takeMarks';
@@ -136,10 +135,6 @@ describe('before the database is updated, every read answers not_applied', () =>
     await expect(setFileMarks({ principal: coach, videoSessionId: 'vid-1', changes: { cameraAngle: 'side' } })).resolves.toBe('not_applied');
     mockWithTransaction.mockRejectedValueOnce(new NotFoundError('Not found'));
     await expect(setFileMarks({ principal: coach, videoSessionId: 'vid-1', changes: { cameraAngle: 'side' } })).rejects.toBeInstanceOf(NotFoundError);
-    mockQuery.mockRejectedValueOnce(Object.assign(new Error('missing'), { code: '42703' }));
-    await expect(
-      recordUploadFacts({ organizationId: 'org-1', videoSessionId: 'vid-1', cameraAngle: 'side', cameraHeight: null, frameWidthPx: 1920, frameHeightPx: 1080 }),
-    ).resolves.toBe('not_applied');
   });
 
   test('no read is made for an empty list', async () => {
@@ -186,24 +181,5 @@ describe('the input rules, checked before anything is read or written', () => {
   ])('a file mark write with %s is refused', async (_label, changes) => {
     await expect(setFileMarks({ principal: coach, videoSessionId: 'vid-1', changes: changes as never })).rejects.toBeInstanceOf(ValidationError);
     expect(mockWithTransaction).not.toHaveBeenCalled();
-  });
-
-  test.each([
-    ['one frame side alone', { frameWidthPx: 1920, frameHeightPx: null }],
-    ['a frame side of 0', { frameWidthPx: 0, frameHeightPx: 1080 }],
-    ['an angle off the list', { cameraAngle: 'diagonal' }],
-  ])('the upload facts with %s are refused before any write', async (_label, facts) => {
-    await expect(
-      recordUploadFacts({
-        organizationId: 'org-1',
-        videoSessionId: 'vid-1',
-        cameraAngle: null,
-        cameraHeight: null,
-        frameWidthPx: null,
-        frameHeightPx: null,
-        ...(facts as object),
-      }),
-    ).rejects.toBeInstanceOf(ValidationError);
-    expect(mockQuery).not.toHaveBeenCalled();
   });
 });
