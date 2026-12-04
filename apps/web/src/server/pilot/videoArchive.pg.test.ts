@@ -388,6 +388,19 @@ describe('the released teaching footage read', () => {
   beforeEach(async () => { client = await seededDatabase('video_archive_list'); });
   afterEach(async () => { await client.end(); });
 
+  test('a second recording session in the gym adds no row and lends no take its context (the join is on the take\'s own session)', async () => {
+    await client.query(
+      `insert into pilot.recording_sessions
+         (recording_session_id, organization_id, created_by_account_id, training_context, join_code, state)
+       values ('rs-second', $1, $2, 'sparring', 'JOIN2', 'closed')`,
+      [ORG, COACH],
+    );
+    const { items } = await readReleasedTeachingFootage(ORG, null, 50);
+    const ids = items.map((item) => item.video_session_id);
+    expect([...ids].sort()).toStrictEqual([BARE_VIDEO, TAUGHT_VIDEO].sort());
+    expect(items.map((item) => item.training_context)).toStrictEqual(['shadowboxing', 'shadowboxing']);
+  });
+
   test('lists released teaching footage, and counts its clips without multiplying them', async () => {
     const { items } = await readReleasedTeachingFootage(ORG, null, 50);
     const taught = items.find((item) => item.video_session_id === TAUGHT_VIDEO);

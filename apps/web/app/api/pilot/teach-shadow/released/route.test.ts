@@ -272,3 +272,38 @@ describe('the take marks for the cut screen (PUNCH-1, PR 2b)', () => {
     expect(mockReadFileFacts).not.toHaveBeenCalled();
   });
 });
+
+describe('the file facts as the route answers them (review B, PR 2b)', () => {
+  test('every file fact passes through, and camera_view stays as stored, never the angle (2a-Q1 A)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal());
+    mockQuery.mockResolvedValueOnce([releasedRow({ video_session_id: 'vs-1', camera_view: 'by the door' })]);
+    mockReadTakeMarks.mockResolvedValueOnce(new Map());
+    mockReadFileFacts.mockResolvedValueOnce(new Map([['vs-1', { videoSessionId: 'vs-1', cameraAngle: 'side', cameraHeight: 'chest', frameWidthPx: 1920, frameHeightPx: 1080, syncCueMs: 1500 }]]));
+    const body = await (await GET(request())).json();
+    expect(body.items[0].file_facts).toStrictEqual({ cameraAngle: 'side', cameraHeight: 'chest', frameWidthPx: 1920, frameHeightPx: 1080, syncCueMs: 1500 });
+    expect(body.items[0].camera_view).toBe('by the door');
+  });
+
+  test('a marks read failing with an error that has no code still leaves the list, logged with code null', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal());
+    mockQuery.mockResolvedValueOnce([releasedRow()]);
+    mockReadTakeMarks.mockResolvedValueOnce(new Map());
+    mockReadFileFacts.mockRejectedValueOnce(new TypeError('boom'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    expect(warn).toHaveBeenCalledWith('released footage file marks read failed', { code: null });
+    warn.mockRestore();
+  });
+
+  test('a code that is not a string is not logged', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal());
+    mockQuery.mockResolvedValueOnce([releasedRow()]);
+    mockReadTakeMarks.mockResolvedValueOnce(new Map());
+    mockReadFileFacts.mockRejectedValueOnce(Object.assign(new Error('x'), { code: { detail: 'row data' } }));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await GET(request());
+    expect(warn).toHaveBeenCalledWith('released footage file marks read failed', { code: null });
+    warn.mockRestore();
+  });
+});
