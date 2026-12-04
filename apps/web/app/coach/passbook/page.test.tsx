@@ -479,7 +479,7 @@ describe('behaviour reports on the book (lane REC, REC-2)', () => {
     expect(reportCalls()).toEqual([{ url: expect.stringMatching(/behaviour-observations\?athleteId=ath-1$/), method: 'GET' }]);
     const section = screen.getByRole('region', { name: 'Behaviour reports' });
     expect(section.textContent).toContain('Drops the right hand after the jab');
-    expect(document.body.textContent).not.toContain('coach.login@example.org');
+    expect(document.body.outerHTML).not.toContain('coach.login@example.org');
   });
 
   test('a book that is not loaded reads no reports', async () => {
@@ -500,7 +500,7 @@ describe('behaviour reports on the book (lane REC, REC-2)', () => {
     await act(async () => { release(); });
     expect(screen.getByRole('heading', { name: 'Ben Boxer' })).toBeTruthy();
     expect(reportCalls().map((call) => call.url.split('athleteId=')[1])).toEqual(['ath-1', 'ath-2']);
-    expect(screen.getByRole('region', { name: 'Behaviour reports' }).textContent).toContain('No behaviour reports recorded.');
+    expect(screen.getByRole('region', { name: 'Behaviour reports' }).textContent).toContain('No behaviour reports to show.');
     expect(document.body.textContent).not.toContain('Drops the right hand after the jab');
   });
 });

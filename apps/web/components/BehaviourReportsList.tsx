@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDay } from '@/src/lib/gymTime';
+import { formatGymDateTime } from '@/src/lib/gymTime';
 import { roleWords } from '@/src/shared/roleWords';
 
 /*
@@ -22,10 +22,12 @@ import { roleWords } from '@/src/shared/roleWords';
  * episode, session and task-context keys, and the source quality.
  *
  * A failed read says so and is never "no reports". An answer naming another
- * athlete, or a row that is not a report, is not shown at all.
+ * athlete, or a row that is not a report, is not shown at all. The route
+ * leaves out the taps of a sampled window still open (listBehaviourObservations),
+ * so an empty list is "none to show", never "none recorded".
  */
 
-/** listBehaviourObservations' default limit (behaviourObservations.ts): the route returns at most this many. */
+/** listBehaviourObservations' default limit (behaviourObservations.ts), which the route uses: it returns at most this many rows, replaced versions included. */
 const REPORT_LIMIT = 200;
 
 type Row = Record<string, unknown>;
@@ -102,27 +104,29 @@ export default function BehaviourReportsList({ athleteId }: { athleteId: string 
   } else if (read.state === 'unavailable') {
     body = <p role="alert" className="t-body text-[color:var(--restricted-ink)]">Behaviour reports could not be loaded. Try again.</p>;
   } else if (read.rows.length === 0) {
-    body = <p className="t-body text-[color:var(--bone-300)]">No behaviour reports recorded.</p>;
+    body = <p className="t-body text-[color:var(--bone-300)]">No behaviour reports to show.</p>;
   } else {
-    // A coach's later report of the same moment replaces their first; only the newer one is listed.
+    // A writer's later report of the same moment replaces their first (the
+    // database lets only the same account revise); only the newer one is listed.
     const replaced = new Set(read.rows.map((row) => text(row.supersedes_observation_id)).filter(Boolean));
     const shown = read.rows.filter((row) => !replaced.has(text(row.observation_id)));
     body = (
       <>
-        {read.rows.length >= REPORT_LIMIT ? <p className="t-body">Showing the newest {REPORT_LIMIT} reports.</p> : null}
+        {/* Counted on the rows read, not the rows listed: replaced versions are among the 200. */}
+        {read.rows.length >= REPORT_LIMIT ? <p className="t-body">Only the newest {REPORT_LIMIT} reports were read; older ones are not listed.</p> : null}
         <ul className="space-y-[var(--s3)]">
           {shown.map((row) => (
             <li key={text(row.observation_id)} className="space-y-[var(--s1)]">
               <p className="t-body">
                 <span className="font-semibold">{text(row.behaviour_label) || 'Unnamed behaviour'}</span>
-                {' · '}{formatGymDay(text(row.observed_at)) ?? 'Day not recorded'}
+                {' · '}{formatGymDateTime(text(row.observed_at)) ?? 'Time not recorded'}
                 {' · '}<span className="font-semibold">{row.polarity === 'occurrence' ? 'Shown' : row.polarity === 'counterexample' ? 'Not shown' : wordFor({}, row.polarity)}</span>
               </p>
               <p className="t-body">Task: {wordFor(TASK_WORDS, row.task_constraint)} · {cause(row)}</p>
               {text(row.note).trim() ? <p className="t-body text-[color:var(--bone-300)]">{text(row.note)}</p> : null}
               <p className="t-body text-[color:var(--bone-300)]">
                 Written by: {roleWords(text(row.author_role)) || 'Not recorded'}
-                {text(row.supersedes_observation_id) ? ' · Changed by the coach who made it' : ''}
+                {text(row.supersedes_observation_id) ? ' · Changed later by the person who wrote it' : ''}
               </p>
             </li>
           ))}

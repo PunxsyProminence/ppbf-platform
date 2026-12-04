@@ -10,9 +10,10 @@
  * - each report in words (Shown / Not shown, never colour alone), without the
  *   observer's account id, the episode, session or task keys, or the source
  *   quality;
- * - a coach's revision listed once, marked;
+ * - a revision listed once, marked, and an unrevised report not marked;
  * - the 200-row cut said, never read as the whole record;
- * - a failed or refused read never read as "no reports";
+ * - a failed or refused read never read as "no reports", and an empty list
+ *   "none to show", not "none recorded" (open-window taps are left out);
  * - an answer naming another athlete not shown at all.
  */
 
@@ -52,7 +53,8 @@ function report(overrides: Record<string, unknown> = {}) {
     author_role: 'coach',
     supersedes_observation_id: null,
     note: 'Cue was to throw fast, not to return',
-    observed_at: '2026-10-05T22:15:00.000Z',
+    // 02:30 UTC on the 6th is the evening of the 5th at the gym (America/New_York).
+    observed_at: '2026-10-06T02:30:00.000Z',
     created_at: '2026-10-05T22:16:00.000Z',
     ...overrides,
   };
@@ -64,6 +66,15 @@ async function show(athleteId = 'ath-1') {
 }
 
 const pageText = () => document.body.textContent ?? '';
+// Each text node as its own words: textContent runs lines together ("ShownTask"), which hides a word's edges.
+function pageWords(): string {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const words: string[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) words.push(node.textContent ?? '');
+  return words.join(' ');
+}
+// Text, attributes, ids and aria: everything the page carries.
+const pageHtml = () => document.body.outerHTML;
 
 test('reads this athlete\'s reports once, by GET, and writes nothing', async () => {
   await show();
@@ -78,14 +89,16 @@ test('a report reads in words; the account id, keys and source quality stay off 
       observations: [
         report(),
         report({ observation_id: 'obs-2', polarity: 'counterexample', task_constraint: 'live', attribution_target: 'unresolved', attribution_certainty: 'uncertain', note: '', author_role: 'organization_admin' }),
+        report({ observation_id: 'obs-3', task_constraint: 'controlled', attribution_target: 'athlete', attribution_certainty: 'uncertain' }),
+        report({ observation_id: 'obs-4', attribution_target: 'task_design', attribution_certainty: 'stated' }),
       ],
     },
   };
   await show();
   const items = screen.getAllByRole('listitem').map((item) => item.textContent ?? '');
-  expect(items).toHaveLength(2);
+  expect(items).toHaveLength(4);
   expect(items[0]).toContain('Drops the right hand after the jab');
-  expect(items[0]).toContain('October 5, 2026');
+  expect(items[0]).toContain('October 5, 2026 at 10:30 PM');
   expect(items[0]).toContain('Shown');
   expect(items[0]).not.toContain('Not shown');
   expect(items[0]).toContain('Task: Constrained live');
@@ -96,9 +109,14 @@ test('a report reads in words; the account id, keys and source quality stay off 
   expect(items[1]).toContain('Task: Live');
   expect(items[1]).toContain('Cause not said');
   expect(items[1]).toContain('Written by: Gym Admin');
-  const text = pageText();
-  for (const hidden of ['coach.login@example.org', 'episode-secret-1', 'session-key-secret', 'context-key-secret', 'quality-secret', 'bk_0123456789abcdef', 'constrained_live', 'coach_cue']) {
-    expect(text).not.toContain(hidden);
+  // "Cause not said" is the unresolved cause, not an unsure one.
+  expect(items[2]).toContain('Task: Controlled');
+  expect(items[2]).toContain('Cause: The athlete (not sure)');
+  expect(items[3]).toContain('Cause: How the task was set (said for sure)');
+  for (const item of items) expect(item).not.toContain('Changed later');
+  const html = pageHtml();
+  for (const hidden of ['coach.login@example.org', 'episode-secret-1', 'session-key-secret', 'context-key-secret', 'quality-secret', 'bk_0123456789abcdef', 'constrained_live', 'coach_cue', 'obs-1', 'ath-1']) {
+    expect(html).not.toContain(hidden);
   }
 });
 
@@ -106,7 +124,9 @@ test('no tier, label or bar is drawn beside the reports', async () => {
   answer = { status: 200, body: { ok: true, observations: [report(), report({ observation_id: 'obs-2' })] } };
   await show();
   expect(document.querySelector('progress, meter, [role="progressbar"], [role="meter"]')).toBeNull();
-  expect(pageText()).not.toMatch(/\btier\b|%/i);
+  // The tier engine's own names (patterns/tiers.ts) and any share.
+  expect(pageWords()).toContain('Shown');
+  expect(pageWords()).not.toMatch(/\b(tier|emerging|pattern|established)\b|%/i);
 });
 
 test('a report its coach later changed is listed once, the newer one, marked', async () => {
@@ -125,9 +145,11 @@ test('a report its coach later changed is listed once, the newer one, marked', a
   expect(items).toHaveLength(1);
   expect(items[0]).toContain('On second look, held it');
   expect(items[0]).toContain('Not shown');
-  expect(items[0]).toContain('Changed by the coach who made it');
+  expect(items[0]).toContain('Changed later by the person who wrote it');
   expect(pageText()).not.toContain('First call');
 });
+
+const CUT = 'Only the newest 200 reports were read; older ones are not listed.';
 
 test.each([
   [200, true],
@@ -139,18 +161,31 @@ test.each([
   };
   await show();
   expect(screen.getAllByRole('listitem')).toHaveLength(count);
-  expect(pageText().includes('Showing the newest 200 reports.')).toBe(cut);
+  expect(pageText().includes(CUT)).toBe(cut);
 });
 
-test('no reports reads as none recorded', async () => {
+test('200 rows back with 10 of them replaced: 190 listed, and the cut still said (it counts rows read)', async () => {
+  const observations = Array.from({ length: 200 }, (_, index) => (index < 10
+    ? report({ observation_id: `rev-${index}`, supersedes_observation_id: `obs-${index}` })
+    : report({ observation_id: `obs-${index - 10}` })));
+  answer = { status: 200, body: { ok: true, observations } };
   await show();
-  expect(pageText()).toContain('No behaviour reports recorded.');
+  expect(screen.getAllByRole('listitem')).toHaveLength(190);
+  expect(pageText()).toContain(CUT);
+});
+
+test('no reports reads as none to show, not none recorded (taps of a window still open are left out by the route)', async () => {
+  await show();
+  expect(pageText()).toContain('No behaviour reports to show.');
+  expect(pageText()).not.toMatch(/recorded/i);
 });
 
 test.each([
   ['a refusal', { status: 403, body: { error: 'Forbidden' } }, 'Behaviour reports could not be shown for this athlete.'],
   ['not found (how the route answers an athlete out of reach)', { status: 404, body: { error: 'Not found' } }, 'Behaviour reports could not be shown for this athlete.'],
   ['a failed read', { status: 500, body: { error: 'Internal server error' } }, 'Behaviour reports could not be loaded. Try again.'],
+  ['a failed read that still carries a list', { status: 502, body: { ok: false, observations: [] } }, 'Behaviour reports could not be loaded. Try again.'],
+  ['a row with no report id', { status: 200, body: { ok: true, observations: [report({ observation_id: 7 })] } }, 'Behaviour reports could not be loaded. Try again.'],
   ['an answer with no list', { status: 200, body: { ok: true } }, 'Behaviour reports could not be loaded. Try again.'],
   ['a report naming another athlete', { status: 200, body: { ok: true, observations: [report(), report({ observation_id: 'obs-9', athlete_id: 'ath-2', note: 'Someone else' })] } }, 'Behaviour reports could not be loaded. Try again.'],
   ['a row that is not a report', { status: 200, body: { ok: true, observations: [report(), null] } }, 'Behaviour reports could not be loaded. Try again.'],
@@ -158,18 +193,41 @@ test.each([
   answer = given;
   await show();
   expect(pageText()).toContain(words);
-  expect(pageText()).not.toContain('No behaviour reports recorded.');
+  expect(pageText()).not.toContain('No behaviour reports to show.');
   expect(screen.queryAllByRole('listitem')).toHaveLength(0);
   expect(pageText()).not.toContain('Someone else');
   expect(pageText()).not.toContain('Internal server error');
 });
 
-test('words sit at the floor\'s text classes', async () => {
-  answer = { status: 200, body: { ok: true, observations: [report()] } };
-  await show();
-  for (const line of screen.getByRole('listitem').querySelectorAll('p')) {
-    expect(line.className).toContain('t-body');
+// Every word on the section sits under a class the kiosk surface floors at 19.1px.
+function expectFloorClasses() {
+  const section = document.querySelector('section');
+  expect(section).not.toBeNull();
+  const walker = document.createTreeWalker(section!, NodeFilter.SHOW_TEXT);
+  let checked = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.textContent?.trim()) continue;
+    checked += 1;
+    expect(node.parentElement?.closest('.t-body, .t-eyebrow')).not.toBeNull();
   }
+  expect(checked).toBeGreaterThan(1);
+}
+
+test.each([
+  ['loading', null],
+  ['a list at the cut', { status: 200, body: { ok: true, observations: Array.from({ length: 200 }, (_, index) => report({ observation_id: `obs-${index}` })) } }],
+  ['none to show', { status: 200, body: { ok: true, observations: [] } }],
+  ['refused', { status: 403, body: {} }],
+  ['failed', { status: 500, body: {} }],
+])('words sit at the floor\'s text classes: %s', async (_label, given) => {
+  if (given === null) {
+    global.fetch = jest.fn(() => new Promise<Response>(() => {})) as unknown as typeof fetch;
+  } else {
+    answer = given;
+  }
+  await show();
+  expectFloorClasses();
+  expect(screen.getByRole('heading', { name: 'Behaviour reports' }).className).toContain('t-eyebrow');
 });
 
 test('asked about another athlete, the first athlete\'s reports are not drawn while the next loads, nor when they land late', async () => {
