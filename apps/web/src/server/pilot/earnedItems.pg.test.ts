@@ -1,0 +1,398 @@
+// Real PostgreSQL contract test for readEarnedItems (lane FLOORCARD, FC-1a; plan
+// docs/current/FLOORCARD_PLAN.md). What the page shows follows the award, at read time:
+//
+//   1. SESSION SEALS: one per rung of the ladder the athlete's COMPLETED sessions have crossed,
+//      dated by the crossing session; an incomplete session never counts;
+//   2. MILESTONES: the athlete's own mark taken back inside the ten minutes (OD-2026-10-17-003)
+//      is gone on the next read; a coach's award stays;
+//   3. GOALS REACHED: an own-words goal whose "I did it" was taken back is gone; a goal still being
+//      worked on was never there; "why it matters" goes to the athlete and the coach, never the
+//      guardian (OD-2026-10-12-011);
+//   4. RECOGNITIONS: the athlete's, signed with the coach's name, never the account;
+//   5. 1% CLUB: only a CONFIRMED membership, never an open, withdrawn or expired nomination, and
+//      never the nominator or the votes;
+//   6. ONE ATHLETE: nothing of another athlete's reaches the page.
+//
+// Spins up the same disposable, local-only embedded Postgres the other suites use. It NEVER
+// connects to production or staging.
+
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import type { Readable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
+
+import { Client } from 'pg';
+
+let activeClient: Client | null = null;
+
+jest.mock('./db', () => ({
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    const result = await activeClient.query(text, params);
+    return result.rows;
+  }),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    const result = await activeClient.query(text, params);
+    return result.rows[0] ?? null;
+  }),
+}));
+
+import {
+  awardMilestone,
+  createPersonalGoal,
+  createRecognition,
+  markPersonalGoalReached,
+  undoPersonalGoalReached,
+  undoSelfMilestone,
+} from './achievements';
+import { readEarnedItems } from './earnedItems';
+
+jest.setTimeout(180_000);
+
+const PG_USER = 'postgres';
+const PG_PASSWORD = 'postgres';
+const DATA_DIR = path.join(os.tmpdir(), `ppbf-earned-items-pg-test-${Date.now()}`);
+const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
+const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
+const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
+const TEMPLATE_DB = 'earned_items_template';
+
+const ORG = 'org-earned-items';
+const COACH = 'acct-earned-coach';
+const ATHLETE_ACCOUNT = 'acct-earned-athlete';
+const ATHLETE = 'ATH-EARNED-1';
+const OTHER_ATHLETE = 'ATH-EARNED-2';
+const MILE = 'conditioning.mile_unbroken';
+const WRAPS = 'craft.wraps_own_hands';
+
+const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
+  specifier: string,
+) => Promise<Record<string, unknown>>;
+
+let PG_PORT: number;
+let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
+let applyFullSchema: (client: Client, opts?: { infraDir?: string }) => Promise<unknown>;
+let databaseCounter = 0;
+
+function connectionStringFor(database: string): string {
+  return `postgres://${PG_USER}:${PG_PASSWORD}@localhost:${PG_PORT}/${database}`;
+}
+
+async function findFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (address === null || typeof address === 'string') {
+        reject(new Error('Could not determine a free port'));
+        return;
+      }
+      const { port } = address;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function createDatabase(name: string, template?: string): Promise<Client> {
+  const admin = new Client({ connectionString: connectionStringFor('postgres') });
+  await admin.connect();
+  await admin.query(`drop database if exists ${name} with (force)`);
+  await admin.query(template ? `create database ${name} template ${template}` : `create database ${name}`);
+  await admin.end();
+  const client = new Client({ connectionString: connectionStringFor(name) });
+  await client.connect();
+  return client;
+}
+
+/** The whole schema (in the `all` order) and the people, built once; each test gets a copy. */
+async function buildTemplate(): Promise<void> {
+  const client = await createDatabase(TEMPLATE_DB);
+  try {
+    await applyFullSchema(client, { infraDir: INFRA_DIR });
+    await client.query(
+      `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+      [ORG],
+    );
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider)
+       values ($1, 'coach', $3, 'microsoft'), ($2, 'athlete', $3, 'microsoft')`,
+      [COACH, ATHLETE_ACCOUNT, ORG],
+    );
+    for (const athleteId of [ATHLETE, OTHER_ATHLETE]) {
+      await client.query(
+        `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+           emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, 'Earned Athlete', '2012-03-04', 'fly', 'active', 'contact', true, $3, now(), now())`,
+        [ORG, athleteId, COACH],
+      );
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+async function withDatabase(run: (client: Client) => Promise<void>): Promise<void> {
+  databaseCounter += 1;
+  const client = await createDatabase(`earned_items_${databaseCounter}`, TEMPLATE_DB);
+  activeClient = client;
+  try {
+    await run(client);
+  } finally {
+    activeClient = null;
+    await client.end();
+  }
+}
+
+/** One session on a calendar day; completed or not. */
+async function session(client: Client, athleteId: string, sessionId: string, day: string, completed: boolean) {
+  await client.query(
+    `insert into pilot.sessions (organization_id, session_id, athlete_id, date, rpe, rpe_method, notes,
+       completed_flag, created_at, updated_at)
+     values ($1, $2, $3, $4, 5, 'athlete_post_session_self_report', '', $5, now(), now())`,
+    [ORG, sessionId, athleteId, day, completed],
+  );
+}
+
+/** Day N of a run of consecutive days from 2026-09-01. */
+function dayOf(n: number): string {
+  const date = new Date(Date.UTC(2026, 8, 1 + n));
+  return date.toISOString().slice(0, 10);
+}
+
+async function nomination(
+  client: Client,
+  params: { id: string; athleteId?: string; status: 'open' | 'confirmed' | 'withdrawn' | 'expired' },
+) {
+  await client.query(
+    `insert into pilot.one_percent_nominations (organization_id, nomination_id, athlete_id, source,
+       nominated_by_account_id, nominated_by_role, nominated_by_display_name, nominator_note, milestone_key,
+       status, withdrawal_reason, expires_at, decided_at)
+     values ($1, $2, $3, 'coach_nomination', $4, 'coach', 'Coach Earned', 'a private note', null,
+       $5, $6, now() + interval '30 days', $7)`,
+    [
+      ORG,
+      params.id,
+      params.athleteId ?? ATHLETE,
+      COACH,
+      params.status,
+      params.status === 'withdrawn' ? 'moved away' : null,
+      params.status === 'open' ? null : '2026-11-23T18:00:00Z',
+    ],
+  );
+}
+
+beforeAll(async () => {
+  PG_PORT = await findFreePort();
+  serverProcess = spawn(process.execPath, [SERVER_SCRIPT_PATH, DATA_DIR, String(PG_PORT)], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderrOutput = '';
+  serverProcess.stderr.on('data', (chunk) => {
+    stderrOutput += chunk.toString();
+  });
+  await new Promise<void>((resolve, reject) => {
+    const rl = readline.createInterface({ input: serverProcess.stdout });
+    const timeout = setTimeout(() => {
+      rl.close();
+      reject(new Error(`Embedded Postgres did not become ready in time. stderr:\n${stderrOutput}`));
+    }, 120_000);
+    rl.on('line', (line) => {
+      if (line.includes('EMBEDDED_PG_READY')) {
+        clearTimeout(timeout);
+        rl.close();
+        resolve();
+      }
+    });
+    serverProcess.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Embedded Postgres process exited early (code ${code}). stderr:\n${stderrOutput}`));
+    });
+  });
+
+  const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+  applyFullSchema = fullSchema.applyFullSchema as typeof applyFullSchema;
+  await buildTemplate();
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(safetyTimer);
+      resolve();
+    };
+    const safetyTimer = setTimeout(finish, 15_000);
+    safetyTimer.unref();
+    serverProcess.once('exit', finish);
+    serverProcess.kill('SIGTERM');
+  });
+  await fs.rm(DATA_DIR, { recursive: true, force: true }).catch(() => {});
+});
+
+function read(readerRole: 'athlete' | 'coach' | 'parent' = 'athlete', athleteId = ATHLETE) {
+  return readEarnedItems({ organizationId: ORG, athleteId, readerRole });
+}
+
+describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
+  test('session seals: completed sessions only, dated by the crossing session', async () => {
+    await withDatabase(async (client) => {
+      // 14 completed sessions on days 1..14, with an incomplete one before each of the 5th and the
+      // 13th: if incomplete sessions counted, both crossings would land a day earlier.
+      for (let n = 1; n <= 14; n += 1) {
+        if (n === 5 || n === 13) await session(client, ATHLETE, `s-skip-${n}`, dayOf(n * 2 - 1), false);
+        await session(client, ATHLETE, `s-${String(n).padStart(2, '0')}`, dayOf(n * 2), true);
+      }
+      // Another athlete's 40 completed sessions must not lend this one a seal.
+      for (let n = 1; n <= 40; n += 1) await session(client, OTHER_ATHLETE, `o-${n}`, dayOf(n), true);
+
+      const earned = await read();
+      expect(earned.session_seals).toEqual([
+        { sessions: 13, earned_on: dayOf(26) },
+        { sessions: 5, earned_on: dayOf(10) },
+      ]);
+
+      const other = await read('coach', OTHER_ATHLETE);
+      expect(other.session_seals.map((s) => s.sessions)).toEqual([34, 13, 5]);
+    });
+  });
+
+  test('milestones: an athlete\'s own mark taken back is gone; a coach\'s award stays', async () => {
+    await withDatabase(async () => {
+      await awardMilestone({
+        organizationId: ORG, athleteId: ATHLETE, milestoneKey: MILE, awardedByRole: 'self',
+        awardedByAccountId: ATHLETE_ACCOUNT,
+      });
+      await awardMilestone({
+        organizationId: ORG, athleteId: ATHLETE, milestoneKey: WRAPS, awardedByRole: 'coach',
+        awardedByAccountId: COACH, note: 'Wrapped clean',
+      });
+      await awardMilestone({
+        organizationId: ORG, athleteId: OTHER_ATHLETE, milestoneKey: MILE, awardedByRole: 'coach',
+        awardedByAccountId: COACH,
+      });
+
+      expect((await read()).milestones.map((m) => m.milestone_key).sort()).toEqual([MILE, WRAPS].sort());
+
+      expect(await undoSelfMilestone({
+        organizationId: ORG, athleteId: ATHLETE, milestoneKey: MILE, actorAccountId: ATHLETE_ACCOUNT,
+      })).not.toBeNull();
+
+      const after = await read();
+      expect(after.milestones).toEqual([
+        expect.objectContaining({ milestone_key: WRAPS, awarded_by_role: 'coach', note: 'Wrapped clean' }),
+      ]);
+      expect(JSON.stringify(after)).not.toContain(COACH);
+      expect(JSON.stringify(after)).not.toContain(ATHLETE_ACCOUNT);
+    });
+  });
+
+  test('goals reached: a taken-back "I did it" is gone; why it matters never reaches the guardian', async () => {
+    await withDatabase(async () => {
+      const reached = await createPersonalGoal({
+        organizationId: ORG, athleteId: ATHLETE, ownWords: 'Skip rope for five minutes',
+        whyItMatters: 'Because I quit last time', setByRole: 'athlete',
+      });
+      const slip = await createPersonalGoal({
+        organizationId: ORG, athleteId: ATHLETE, ownWords: 'Run a mile', setByRole: 'athlete',
+      });
+      await createPersonalGoal({
+        organizationId: ORG, athleteId: ATHLETE, ownWords: 'Still working on this', setByRole: 'athlete',
+      });
+      const othersGoal = await createPersonalGoal({
+        organizationId: ORG, athleteId: OTHER_ATHLETE, ownWords: 'Somebody else', setByRole: 'athlete',
+      });
+
+      expect(await markPersonalGoalReached(ORG, reached.goal_id, ATHLETE)).not.toBeNull();
+      expect(await markPersonalGoalReached(ORG, slip.goal_id, ATHLETE)).not.toBeNull();
+      expect(await markPersonalGoalReached(ORG, othersGoal.goal_id, OTHER_ATHLETE)).not.toBeNull();
+      expect((await read()).goals_reached.map((g) => g.goal_id).sort())
+        .toEqual([reached.goal_id, slip.goal_id].sort());
+
+      expect(await undoPersonalGoalReached(ORG, slip.goal_id, ATHLETE)).not.toBeNull();
+
+      const athleteView = await read('athlete');
+      expect(athleteView.goals_reached).toEqual([
+        expect.objectContaining({
+          goal_id: reached.goal_id,
+          title: 'Skip rope for five minutes',
+          why_it_matters: 'Because I quit last time',
+        }),
+      ]);
+      expect((await read('coach')).goals_reached[0].why_it_matters).toBe('Because I quit last time');
+
+      const guardianView = await read('parent');
+      expect(guardianView.goals_reached.map((g) => g.goal_id)).toEqual([reached.goal_id]);
+      expect(Object.keys(guardianView.goals_reached[0]).sort()).toEqual(['goal_id', 'reached_at', 'title']);
+      expect(JSON.stringify(guardianView)).not.toContain('Because I quit last time');
+    });
+  });
+
+  test('recognitions: this athlete\'s, signed with the coach\'s name and never the account', async () => {
+    await withDatabase(async () => {
+      await createRecognition({
+        organizationId: ORG, athleteId: ATHLETE, coachAccountId: COACH, coachDisplayName: 'Coach Earned',
+        kind: 'helped_someone', note: 'Held pads for the new kid',
+      });
+      await createRecognition({
+        organizationId: ORG, athleteId: OTHER_ATHLETE, coachAccountId: COACH, coachDisplayName: 'Coach Earned',
+        kind: 'good_partner',
+      });
+
+      const earned = await read('parent');
+      expect(earned.recognitions).toEqual([
+        expect.objectContaining({
+          coach_display_name: 'Coach Earned', kind: 'helped_someone', note: 'Held pads for the new kid',
+        }),
+      ]);
+      expect(earned.recognitions_capped).toBe(false);
+      expect(JSON.stringify(earned)).not.toContain(COACH);
+    });
+  });
+
+  test('1% Club: only a confirmed membership, with no nominator, note or vote', async () => {
+    await withDatabase(async (client) => {
+      await nomination(client, { id: 'nom-open', status: 'open' });
+      await nomination(client, { id: 'nom-withdrawn', status: 'withdrawn' });
+      await nomination(client, { id: 'nom-expired', status: 'expired' });
+      await nomination(client, { id: 'nom-confirmed', status: 'confirmed' });
+      await nomination(client, { id: 'nom-other-confirmed', athleteId: OTHER_ATHLETE, status: 'confirmed' });
+
+      const earned = await read('parent');
+      expect(earned.one_percent_club).toHaveLength(1);
+      expect(earned.one_percent_club[0]).toMatchObject({
+        nomination_id: 'nom-confirmed', source: 'coach_nomination', milestone_key: null,
+      });
+      expect(Object.keys(earned.one_percent_club[0]).sort())
+        .toEqual(['decided_at', 'milestone_key', 'nomination_id', 'source']);
+      expect(new Date(String(earned.one_percent_club[0].decided_at)).toISOString()).toBe('2026-11-23T18:00:00.000Z');
+      const text = JSON.stringify(earned);
+      expect(text).not.toContain('a private note');
+      expect(text).not.toContain('Coach Earned');
+      expect(text).not.toContain(COACH);
+    });
+  });
+
+  test('an athlete with nothing yet gets empty lists, not an error and not a zero count', async () => {
+    await withDatabase(async () => {
+      const earned = await read();
+      expect(earned).toEqual({
+        athlete_id: ATHLETE,
+        session_seals: [],
+        milestones: [],
+        recognitions: [],
+        recognitions_capped: false,
+        goals_reached: [],
+        one_percent_club: [],
+      });
+    });
+  });
+});

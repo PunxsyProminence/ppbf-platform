@@ -469,6 +469,38 @@ export async function withdrawNomination(input: {
   return getNomination(input.organizationId, input.nominationId);
 }
 
+/**
+ * ONE ATHLETE'S CONFIRMED MEMBERSHIPS, for that athlete's own earned page
+ * (lane FLOORCARD, FC-1a; option B of Jason's 2026-12-04 ruling puts
+ * "confirmed 1% Club" on the page the athlete, a coach and a linked guardian
+ * read). The caller has already decided the reader may open this athlete.
+ *
+ * NAMED FIELDS, AND FEW OF THEM. The fact, how it started and the day the vote
+ * confirmed it. Not the nominator's account, name or note, and not the votes:
+ * those are the staff's (the 1% Club screen), and a family reading who voted
+ * how would turn a confirmation into a tally. Confirmed is permanent (the
+ * migration's header), so this read has nothing to expire and writes nothing.
+ */
+export interface ConfirmedMembership {
+  nomination_id: string;
+  source: NominationSource;
+  milestone_key: string | null;
+  decided_at: string | null;
+}
+
+export async function listConfirmedMembershipsForAthlete(
+  organizationId: string,
+  athleteId: string,
+): Promise<ConfirmedMembership[]> {
+  return query<ConfirmedMembership>(
+    `select nomination_id, source, milestone_key, decided_at::text as decided_at
+     from pilot.one_percent_nominations
+     where organization_id = $1 and athlete_id = $2 and status = 'confirmed'
+     order by decided_at desc nulls last, nomination_id asc`,
+    [organizationId, athleteId],
+  );
+}
+
 /** Confirmed members only -- the roster this module actually exists to produce. */
 export async function listMembers(organizationId: string): Promise<NominationRow[]> {
   await expireStaleOpenNominations(organizationId);
