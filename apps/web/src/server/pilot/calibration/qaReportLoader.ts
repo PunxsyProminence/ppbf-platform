@@ -95,8 +95,13 @@ type PairChoice =
  * tested: with three readings the adjudication surface makes a person name
  * the pair before anything can be recorded, so one row after the last
  * submission is a choice made among all of them.
+ *
+ * Exported so the body-point agreement loader (bodyPoints.ts) takes its
+ * two-coach pair from here: both read-outs compare the same two readings of a
+ * clip and neither pairs on its own. That loader reads fewer clips than this
+ * one (none with any pass in progress), never a different pair.
  */
-function choosePair(
+export function choosePair(
   sets: readonly AnnotationSetRow[],
   adjudications: readonly AdjudicationRow[],
 ): PairChoice {
