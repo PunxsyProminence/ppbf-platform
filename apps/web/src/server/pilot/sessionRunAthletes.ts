@@ -1,11 +1,15 @@
+import type { PoolClient } from 'pg';
+
 import type { ActorIdentity } from './access';
 import { writePilotAuditEvent } from './audit';
 import { organizationActionableRoster } from './coachAthleteRoster';
+import { VOCABULARIES } from './contentImport/vocabularies';
 import { query, withTransaction } from './db';
 import { ForbiddenError } from './errors';
+import { gymDayOf, isGatedContactLevel, MEDICAL_RESTRICTION_REFUSAL_CODE, type MedicalRestrictionNote, medicalRestrictionNote, medicalRestrictionRefusal } from './medicalRestrictions';
 import { copyTapToRegister, type RegisterResult, undoTapOnRegister } from './sessionRunClass';
-import { closeRunWindows, SessionScriptRunError } from './sessionScriptRuns';
-import { lockLiveAthlete, lockStaffMembership, staffNoteRoleInOrganization, staffRoleReachingAthlete } from './sessionStaffNotes';
+import { closeRunWindows, type FinishExtra, SessionScriptRunError, type SessionScriptRunRow } from './sessionScriptRuns';
+import { lockLiveAthlete, lockStaffMembership, staffNoteRoleInOrganization, staffRoleReachingAthlete, type StaffNoteRole } from './sessionStaffNotes';
 
 // WHO WAS IN A SESSION (audit finding F-067).
 //
@@ -370,4 +374,275 @@ export async function staffPermittedAthletes(actor: ActorIdentity): Promise<Perm
   return (await organizationActionableRoster(actor.organizationId))
     .map(({ athlete_id, full_name }) => ({ athlete_id, full_name }))
     .sort((a, b) => a.full_name.localeCompare(b.full_name) || a.athlete_id.localeCompare(b.athlete_id));
+}
+
+// THE CONTACT LEVEL REACHED (SP-14, D-SP14; lane SP14, PR SP14-2a): what the session reached, on the
+// run (contact_level_reached), and each member marked here, on their mark (contact_level); columns of
+// the session-run-contact-level migration. Null is "Not set", never "none". Session detail, not
+// attendance: nothing here writes pilot.activity_log, the register or any attendance table.
+//
+// Saved only with the finish, in its transaction (Q1 A, OVERWATCH 7399446736 on #2410): the run route
+// hands what contactLevelsOnFinish builds to the run module, which may not name this table (the
+// staff-only gate pins it to the idle sweep). Who writes: the finish's rule, and per member the marks'
+// rule (actor still staff here, athlete still live, a standing mark on this run), in the marks' lock
+// order: account, membership, run, athlete, mark. One answer, not_marked_present, for every member
+// without a standing mark, so it says nothing about the id.
+//
+// P22 (medicalRestrictions.ts, called only), on the session's gym day (the run's start): at
+// controlled_sparring or open_sparring a member a restriction blocks is not saved and is listed with
+// P22's refusal words, while the rest save and the run settles (Q2 A); below sparring the level saves
+// with P22's note. "Not set" is never sent: nothing written, nothing checked, no note
+// (OD-2026-12-02-005 item 6). The session's own level is not a member's entry, so P22 does not gate it.
+// Before the migration, the writes' savepoint rolls back and the answer says nothing was saved.
+
+const CONTACT_LEVELS: readonly string[] = VOCABULARIES.contact_level.values;
+
+export function isContactLevel(value: unknown): value is string {
+  return typeof value === 'string' && CONTACT_LEVELS.includes(value);
+}
+
+/** The levels as the coach's screen sent them. A member left at "Not set" is not sent. */
+export interface AskedContactLevels {
+  /** The session's own level; null = "Not set". */
+  session: string | null;
+  members: readonly MemberContactLevel[];
+}
+
+export interface MemberContactLevel {
+  athlete_id: string;
+  contact_level: string;
+}
+
+export type ContactLevelRefusal = 'not_permitted' | 'not_marked_present' | typeof MEDICAL_RESTRICTION_REFUSAL_CODE | 'not_available';
+
+export interface ContactLevelsAnswer {
+  contact_levels: {
+    /** not_saved: nothing was written (the actor is no longer staff here, or the columns are not there yet). */
+    state: 'saved' | 'not_saved';
+    saved: MemberContactLevel[];
+    not_saved: { athlete_id: string; reason: ContactLevelRefusal; message?: string }[];
+  };
+  medical_restriction_notes: ({ athlete_id: string } & MedicalRestrictionNote)[];
+}
+
+/** What a missing column or table raises before the migration is applied. */
+const NOT_THERE = new Set(['42703', '42P01']);
+const isNotThere = (error: unknown) => NOT_THERE.has(String((error as { code?: unknown } | null)?.code));
+
+/**
+ * The levels part of End session's finish, for one request (FinishExtra, sessionScriptRuns.ts). Members
+ * are taken in athlete id order, so the request key records the same ask whatever order they came in.
+ */
+export function contactLevelsOnFinish(actor: ActorIdentity, asked: AskedContactLevels): FinishExtra<ContactLevelsAnswer> {
+  const members = [...asked.members].sort((a, b) => (a.athlete_id < b.athlete_id ? -1 : a.athlete_id > b.athlete_id ? 1 : 0));
+  let role: StaffNoteRole | null = null;
+  return {
+    asked: { contact_level_reached: asked.session, athlete_contact_levels: members },
+    async lockActor(client) {
+      role = await lockStaffMembership(client, actor);
+    },
+    save: (client, run) => saveContactLevels(client, actor, role, run, asked.session, members),
+    // A resend by someone no longer staff here is told only that, as a first send would be: no level
+    // read back and no P22 words.
+    stored: async (client, run) => (role ? storedContactLevels(client, actor, run, members) : notPermitted(members)),
+  };
+}
+
+const notPermitted = (members: readonly MemberContactLevel[]): ContactLevelsAnswer => ({
+  contact_levels: {
+    state: 'not_saved',
+    saved: [],
+    not_saved: members.map(({ athlete_id }) => ({ athlete_id, reason: 'not_permitted' as const })),
+  },
+  medical_restriction_notes: [],
+});
+
+/** The gym day the session is checked on: its start's (never delivered_on, which is the day it was created). */
+const sessionDay = (run: SessionScriptRunRow) => (run.started_at ? gymDayOf(run.started_at) : null);
+
+/** P22 for one member on the session's day: the refusal at a sparring level, else the note (or none). */
+type NotSavedRow = ContactLevelsAnswer['contact_levels']['not_saved'][number];
+type NoteRow = ContactLevelsAnswer['medical_restriction_notes'][number];
+
+async function p22For(
+  client: PoolClient,
+  organizationId: string,
+  member: MemberContactLevel,
+  entryDay: string | null,
+): Promise<{ refusal: NotSavedRow; note?: undefined } | { refusal?: undefined; note: NoteRow | null }> {
+  const note = await medicalRestrictionNote({ organizationId, athleteId: member.athlete_id, entryDay, client });
+  if (note && isGatedContactLevel(member.contact_level)) {
+    return { refusal: { athlete_id: member.athlete_id, reason: MEDICAL_RESTRICTION_REFUSAL_CODE, message: medicalRestrictionRefusal(note).message } };
+  }
+  return { note: note ? { athlete_id: member.athlete_id, ...note } : null };
+}
+
+async function saveContactLevels(
+  client: PoolClient,
+  actor: ActorIdentity,
+  role: StaffNoteRole | null,
+  run: SessionScriptRunRow,
+  session: string | null,
+  members: readonly MemberContactLevel[],
+): Promise<ContactLevelsAnswer> {
+  if (!role) return notPermitted(members);
+  const { organizationId } = actor;
+  const entryDay = sessionDay(run);
+  const saved: MemberContactLevel[] = [];
+  const notSaved: NotSavedRow[] = [];
+  const notes: NoteRow[] = [];
+  // The athletes, then their marks, each locked until the finish commits, in athlete id order: the
+  // marks' lock order (lockLiveAthlete, then the mark) in two statements, not two per member.
+  const { rows: athletes } = await client.query<{ athlete_id: string; deleted_at: string | null }>(
+    `select athlete_id, deleted_at from pilot.athletes
+      where organization_id = $1 and athlete_id = any($2::text[])
+      order by athlete_id
+        for share`,
+    [organizationId, members.map((m) => m.athlete_id)],
+  );
+  const live = athletes.filter((a) => a.deleted_at === null).map((a) => a.athlete_id);
+  const { rows: marks } = await client.query<{ athlete_id: string }>(
+    `select athlete_id from pilot.session_run_athletes
+      where organization_id = $1 and run_id = $2 and athlete_id = any($3::text[]) and removed_at is null
+      order by athlete_id
+        for update`,
+    [organizationId, run.run_id, live],
+  );
+  const marked = new Set(marks.map((m) => m.athlete_id));
+  for (const member of members) {
+    if (!marked.has(member.athlete_id)) {
+      notSaved.push({ athlete_id: member.athlete_id, reason: 'not_marked_present' });
+      continue;
+    }
+    const p22 = await p22For(client, organizationId, member, entryDay);
+    if (p22.refusal) {
+      notSaved.push(p22.refusal);
+      continue;
+    }
+    saved.push(member);
+    if (p22.note) notes.push(p22.note);
+  }
+
+  let answer: ContactLevelsAnswer = { contact_levels: { state: 'saved', saved, not_saved: notSaved }, medical_restriction_notes: notes };
+  await client.query('SAVEPOINT session_run_contact_levels');
+  try {
+    if (session !== null) {
+      await client.query(
+        `update pilot.session_script_runs set contact_level_reached = $3
+          where organization_id = $1 and run_id = $2`,
+        [organizationId, run.run_id, session],
+      );
+    }
+    if (saved.length > 0) {
+      await client.query(
+        `update pilot.session_run_athletes as m set contact_level = v.contact_level
+           from unnest($3::text[], $4::text[]) as v(athlete_id, contact_level)
+          where m.organization_id = $1 and m.run_id = $2 and m.athlete_id = v.athlete_id and m.removed_at is null`,
+        [organizationId, run.run_id, saved.map((m) => m.athlete_id), saved.map((m) => m.contact_level)],
+      );
+    }
+    await client.query('RELEASE SAVEPOINT session_run_contact_levels');
+  } catch (error) {
+    if (!isNotThere(error)) throw error;
+    await client.query('ROLLBACK TO SAVEPOINT session_run_contact_levels');
+    answer = {
+      contact_levels: {
+        state: 'not_saved',
+        saved: [],
+        not_saved: members.map((member) => notSaved.find((row) => row.athlete_id === member.athlete_id)
+          ?? { athlete_id: member.athlete_id, reason: 'not_available' as const }),
+      },
+      medical_restriction_notes: [],
+    };
+  }
+
+  // The marks' history lives in audit events (header). One record of this save, which a resend of
+  // the finish's key answers from (storedContactLevels): what was written, and each member not saved
+  // by reason code only. Never P22's words, dates or note; the athletes nested, so it is not read as
+  // activity on an athlete's own session.
+  const { state, saved: written, not_saved: refused } = answer.contact_levels;
+  await writePilotAuditEvent(
+    {
+      event_type: 'update',
+      actor_account_id: actor.accountId,
+      actor_role: role,
+      organization_id: organizationId,
+      entity_type: 'session_script_run',
+      entity_id: run.run_id,
+      details: {
+        run_id: run.run_id,
+        action: 'contact_levels',
+        state,
+        contact_level_reached: state === 'saved' ? session : null,
+        saved: written,
+        not_saved: refused.map(({ athlete_id, reason }) => ({ athlete_id, reason })),
+      },
+      shadow_mirror: false,
+    },
+    client,
+  );
+  return answer;
+}
+
+/**
+ * A resend of a finish whose key already landed: what that finish saved, writing nothing. It answers
+ * from saveContactLevels' record of the save, in the same transaction as the finish, and the levels
+ * as stored; only P22's words and notes are read again, as P22 says them now. No record means the save
+ * never ran: the actor was no longer staff here.
+ */
+async function storedContactLevels(
+  client: PoolClient,
+  actor: ActorIdentity,
+  run: SessionScriptRunRow,
+  members: readonly MemberContactLevel[],
+): Promise<ContactLevelsAnswer> {
+  const { organizationId } = actor;
+  const { rows: records } = await client.query<{ details: { state: ContactLevelsAnswer['contact_levels']['state']; saved: MemberContactLevel[]; not_saved: NotSavedRow[] } }>(
+    `select details from pilot.audit_events
+      where organization_id = $1 and entity_type = 'session_script_run' and entity_id = $2
+        and details->>'action' = 'contact_levels'
+      order by audit_id
+      limit 1`,
+    [organizationId, run.run_id],
+  );
+  const record = records[0]?.details;
+  if (!record) return notPermitted(members);
+  const answer: ContactLevelsAnswer = {
+    contact_levels: { state: record.state, saved: [], not_saved: [] },
+    medical_restriction_notes: [],
+  };
+  // Deletion scope B (deletedAthletes.ts): a member deleted since the save is left out of the answer,
+  // their stored level and P22's words with them, as every reader of a row tied to them leaves it out.
+  // P22's own reads do not check it, so it is checked here, before P22 is asked.
+  const { rows: gone } = await client.query<{ athlete_id: string }>(
+    `select athlete_id from pilot.athletes
+      where organization_id = $1 and athlete_id = any($2::text[]) and deleted_at is not null`,
+    [organizationId, [...record.saved, ...record.not_saved].map((m) => m.athlete_id)],
+  );
+  const deleted = new Set(gone.map((row) => row.athlete_id));
+  const entryDay = sessionDay(run);
+  const saved = record.saved.filter((m) => !deleted.has(m.athlete_id));
+  if (saved.length > 0) {
+    const { rows } = await client.query<MemberContactLevel>(
+      `select athlete_id, contact_level from pilot.session_run_athletes
+        where organization_id = $1 and run_id = $2 and athlete_id = any($3::text[]) and contact_level is not null
+        order by athlete_id`,
+      [organizationId, run.run_id, saved.map((m) => m.athlete_id)],
+    );
+    for (const row of rows) {
+      answer.contact_levels.saved.push(row);
+      const note = await medicalRestrictionNote({ organizationId, athleteId: row.athlete_id, entryDay, client });
+      if (note) answer.medical_restriction_notes.push({ athlete_id: row.athlete_id, ...note });
+    }
+  }
+  for (const { athlete_id, reason } of record.not_saved) {
+    if (deleted.has(athlete_id)) continue;
+    if (reason !== MEDICAL_RESTRICTION_REFUSAL_CODE) {
+      answer.contact_levels.not_saved.push({ athlete_id, reason });
+      continue;
+    }
+    const note = await medicalRestrictionNote({ organizationId, athleteId: athlete_id, entryDay, client });
+    answer.contact_levels.not_saved.push(note ? { athlete_id, reason, message: medicalRestrictionRefusal(note).message } : { athlete_id, reason });
+  }
+  return answer;
 }
