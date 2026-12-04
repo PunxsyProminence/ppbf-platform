@@ -540,6 +540,12 @@ describe('a save from a screen that no longer matches the take', () => {
       const stale = (shown: typeof adminSaw) =>
         marks.setTakeMarks({ principal: ADMIN_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: true, shown });
       await expect(stale(adminSaw)).rejects.toThrow(new ConflictError('These marks were changed on another screen. Reload them and try again.'));
+      // Only Fighter 1 differs, or only Fighter 2, both still confirmed: each is refused on its own.
+      const c = ((await marks.createBoxerGroup(COACH_A)) as { boxerGroupId: string }).boxerGroupId;
+      await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: c, fighter2BoxerGroupId: b, adultsOnly: true });
+      await expect(stale(adminSaw)).rejects.toBeInstanceOf(ConflictError);
+      await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: c, adultsOnly: true });
+      await expect(stale(adminSaw)).rejects.toBeInstanceOf(ConflictError);
       // The people match but the confirmation does not: still refused.
       await saveTake({ principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnly: false });
       await expect(stale(adminSaw)).rejects.toBeInstanceOf(ConflictError);
@@ -547,7 +553,7 @@ describe('a save from a screen that no longer matches the take', () => {
         `select fighter_1_boxer_group_id, fighter_2_boxer_group_id, adults_only_confirmed_at from pilot.capture_takes where capture_take_id = 'take-a1'`,
       );
       expect(rows).toEqual([{ fighter_1_boxer_group_id: a, fighter_2_boxer_group_id: b, adults_only_confirmed_at: null }]);
-      expect(await auditRows(client, 'capture_take')).toHaveLength(3);
+      expect(await auditRows(client, 'capture_take')).toHaveLength(5);
       // After a reload the admin's save goes through.
       await expect(stale({ fighter1BoxerGroupId: a, fighter2BoxerGroupId: b, adultsOnlyConfirmed: false })).resolves.toMatchObject({
         adultsOnlyConfirmedAt: expect.any(String),
