@@ -10,7 +10,8 @@
 // pass; below the clip minimum only counts show, in the page's own words;
 // figures that are not the route's shape are an error, not a crash; a new
 // study starts from nothing; the section sits on the kiosk surface; and a late
-// answer for another study is dropped.
+// answer for another study, or for an earlier request for the same study, is
+// dropped.
 
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
