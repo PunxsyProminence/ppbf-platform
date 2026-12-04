@@ -157,6 +157,17 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
     expect(offenders).toEqual([]);
   });
 
+  // Whose body points a gold record took (calibration-gold-body-points, PR 7a):
+  // for now only its migration's runner names the table. The PR that writes
+  // or reads it adds its file here by name.
+  const GOLD_READINGS = 'calibration_gold_body_readings';
+  const MAY_NAME_GOLD_READINGS = new Set(['apps/web/scripts/pilot-apply-calibration-gold-body-points-migration.mjs']);
+
+  test('no runtime file but its migration runner names the gold readings table', () => {
+    const naming = files.filter((file) => fs.readFileSync(file, 'utf8').includes(GOLD_READINGS)).map(relative);
+    expect(naming).toEqual([...MAY_NAME_GOLD_READINGS]);
+  });
+
   test('no runtime file outside the body-points routes imports the module, the events route apart', () => {
     const offenders = files
       .filter((file) => IMPORTS_MODULE.test(fs.readFileSync(file, 'utf8')))

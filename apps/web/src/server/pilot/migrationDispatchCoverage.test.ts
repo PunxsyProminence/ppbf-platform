@@ -485,5 +485,10 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // pilot.drill_library, which drill-library-v3 creates; its SQL refuses to
     // run without that table.
     expect(at('drill-exit-correction-fields')).toBeGreaterThan(at('drill-library-v3'));
+    // calibration-gold-body-points keys its tables to pilot.calibration_gold_records,
+    // which calibration-gold creates, and to pilot.teach_boxer_groups, which
+    // capture-take-marks creates; its SQL refuses to run without either.
+    expect(at('calibration-gold-body-points')).toBeGreaterThan(at('calibration-gold'));
+    expect(at('calibration-gold-body-points')).toBeGreaterThan(at('capture-take-marks'));
   });
 });

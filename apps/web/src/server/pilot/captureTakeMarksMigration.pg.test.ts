@@ -911,8 +911,9 @@ describe('the boxer table names nobody', () => {
   });
 
   // A later migration that links to the boxer table (a hold-out set, an export) changes this test
-  // and the runner's BOXER_GROUP_KEYS_IN by name, on purpose: the link is then reviewed.
-  test('the only foreign keys touching it are the two from a take; none reaches a member or a participant table', async () => {
+  // and the runner's BOXER_GROUP_KEYS_IN by name, on purpose: the link is then reviewed. The held-out
+  // key is calibration-gold-body-points' (7a), which names no person either.
+  test('the only foreign keys touching it are the two from a take and the held-out one; none reaches a member or a participant table', async () => {
     const client = await cloneOf(FULL);
     try {
       const { rows } = await client.query(
@@ -925,6 +926,7 @@ describe('the boxer table names nobody', () => {
       expect(rows).toEqual([
         { conname: 'capture_takes_fighter_1_boxer_group_fk', from_table: 'pilot.capture_takes', to_table: 'pilot.teach_boxer_groups' },
         { conname: 'capture_takes_fighter_2_boxer_group_fk', from_table: 'pilot.capture_takes', to_table: 'pilot.teach_boxer_groups' },
+        { conname: 'teach_heldout_boxer_groups_boxer_group_fk', from_table: 'pilot.teach_heldout_boxer_groups', to_table: 'pilot.teach_boxer_groups' },
       ]);
       // Every foreign key on a take that uses a new column goes to the boxer table and nowhere else.
       const { rows: takeKeys } = await client.query(
@@ -1187,6 +1189,29 @@ describe('the runner refuses a database that does not hold every piece', () => {
       'a third key from a take',
       `alter table pilot.capture_takes add constraint capture_takes_extra_boxer_fk
          foreign key (organization_id, fighter_1_boxer_group_id) references pilot.teach_boxer_groups(organization_id, boxer_group_id)`,
+      'boxer_groups_links_ready',
+    ],
+    // The held-out key's name is accepted only from the held-out table (calibration-gold-body-points).
+    [
+      'a take key under the held-out name',
+      `alter table pilot.capture_takes add constraint teach_heldout_boxer_groups_boxer_group_fk
+         foreign key (organization_id, fighter_1_boxer_group_id) references pilot.teach_boxer_groups(organization_id, boxer_group_id)`,
+      'boxer_groups_links_ready',
+    ],
+    [
+      'another table pointing at the boxer table under the held-out name',
+      `create table pilot.boxer_names_test (organization_id text, boxer_group_id text, name text,
+         constraint teach_heldout_boxer_groups_boxer_group_fk foreign key (organization_id, boxer_group_id)
+           references pilot.teach_boxer_groups(organization_id, boxer_group_id))`,
+      'boxer_groups_links_ready',
+    ],
+    [
+      'a second key from the held-out table',
+      `create table pilot.teach_heldout_boxer_groups (organization_id text, boxer_group_id text, other_id text,
+         constraint teach_heldout_boxer_groups_boxer_group_fk foreign key (organization_id, boxer_group_id)
+           references pilot.teach_boxer_groups(organization_id, boxer_group_id),
+         constraint teach_heldout_boxer_groups_other_fk foreign key (organization_id, other_id)
+           references pilot.teach_boxer_groups(organization_id, boxer_group_id))`,
       'boxer_groups_links_ready',
     ],
     ['the id check dropped', 'alter table pilot.teach_boxer_groups drop constraint teach_boxer_groups_id_is_uuid', 'boxer_groups_keys_ready'],
