@@ -575,6 +575,89 @@ describe('comparisons that are refused rather than answered', () => {
   });
 });
 
+describe('one annotator\'s blind re-mark is a pair only when asked for by name', () => {
+  // Lane PUNCH-1, item 5. The default keeps refusing two readings by one
+  // annotator; only `same_annotator_repeat` admits them, and it then refuses
+  // two annotators and two copies of one pass.
+  const PASS_2 = makeSet({ annotation_set_id: 'set-a2', pass_number: 2 });
+  const inPass2 = () => makeEvent({ annotation_set_id: 'set-a2', event_id: 'evt-a2' });
+
+  function refusalOf(run: () => unknown): string {
+    try {
+      run();
+    } catch (error) {
+      expect(error).toBeInstanceOf(ComparisonNotEligibleError);
+      return (error as ComparisonNotEligibleError).reason;
+    }
+    throw new Error('expected a refusal');
+  }
+
+  test('without the option, a first pass and a re-mark by one annotator are still refused', () => {
+    expect(refusalOf(() => compareAnnotationSets(SET_A, [makeEvent()], PASS_2, [inPass2()]))).toBe(
+      'SAME_ANNOTATOR',
+    );
+  });
+
+  test('with it, pass 1 and pass 2 by one annotator are compared like any pair', () => {
+    const result = compareAnnotationSets(
+      SET_A,
+      [makeEvent()],
+      PASS_2,
+      [inPass2()],
+      PILOT_MATCHING_POLICY_IN_USE,
+      'same_annotator_repeat',
+    );
+    expect(result.pairings).toHaveLength(1);
+    expect(result.pairings[0].outcome).toBe('MATCHED');
+  });
+
+  test('with it, two annotators are refused', () => {
+    expect(
+      refusalOf(() =>
+        compareAnnotationSets(SET_A, [makeEvent()], SET_B, [inB()], PILOT_MATCHING_POLICY_IN_USE, 'same_annotator_repeat'),
+      ),
+    ).toBe('DIFFERENT_ANNOTATORS');
+  });
+
+  test('with it, two sets carrying the same pass number are refused', () => {
+    const otherPass1 = makeSet({ annotation_set_id: 'set-a-copy', pass_number: 1 });
+    expect(
+      refusalOf(() =>
+        compareAnnotationSets(
+          SET_A,
+          [makeEvent()],
+          otherPass1,
+          [makeEvent({ annotation_set_id: 'set-a-copy', event_id: 'evt-copy' })],
+          PILOT_MATCHING_POLICY_IN_USE,
+          'same_annotator_repeat',
+        ),
+      ),
+    ).toBe('SAME_PASS');
+  });
+
+  test('a pairing value it does not know keeps the default refusal', () => {
+    expect(
+      refusalOf(() =>
+        compareAnnotationSets(SET_A, [makeEvent()], PASS_2, [inPass2()], PILOT_MATCHING_POLICY_IN_USE, 'any_pair' as never),
+      ),
+    ).toBe('SAME_ANNOTATOR');
+  });
+
+  test('with it, the other refusals still hold: an open re-mark is not a reading', () => {
+    const openPass2 = makeSet({ annotation_set_id: 'set-a2', pass_number: 2, status: 'in_progress', submitted_at: null });
+    expect(
+      refusalOf(() =>
+        compareAnnotationSets(SET_A, [makeEvent()], openPass2, [inPass2()], PILOT_MATCHING_POLICY_IN_USE, 'same_annotator_repeat'),
+      ),
+    ).toBe('NOT_BOTH_SUBMITTED');
+    expect(
+      refusalOf(() =>
+        compareAnnotationSets(SET_A, [makeEvent()], SET_A, [makeEvent()], PILOT_MATCHING_POLICY_IN_USE, 'same_annotator_repeat'),
+      ),
+    ).toBe('SAME_SET');
+  });
+});
+
 describe('the matching policy is a stated choice, not a hidden constant', () => {
   test('the pilot policy is marked UNCALIBRATED and uses no tolerance', () => {
     expect(PILOT_MATCHING_POLICY_V0_UNCALIBRATED.calibrationState).toBe('UNCALIBRATED');
