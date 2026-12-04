@@ -98,10 +98,15 @@ let passbookResponses: Record<string, { status: number; body: unknown }>;
 let holdAna: Promise<void> | null;
 let holdAnaOnce: Promise<void> | null;
 let fetchMock: jest.Mock;
+// Answers for the record reads a row opens (lane REC, REC-1), by path.
+let detailAnswers: Record<string, { status: number; body: unknown }>;
+let holdDetail: Promise<void> | null;
 
 beforeEach(() => {
   holdAna = null;
   holdAnaOnce = null;
+  holdDetail = null;
+  detailAnswers = {};
   passbookResponses = {
     'ath-1': { status: 200, body: { passbook: book('ath-1', 'Ana Boxer') } },
     'ath-2': { status: 200, body: { passbook: { ...book('ath-2', 'Ben Boxer'), pages: { ...book('ath-2', 'Ben Boxer').pages, attendance: [], sessions: [], readiness: [], goals: [], progression_gaps: [], corner: { coach: {}, guardians: [], observations: [] } } } } },
@@ -129,6 +134,11 @@ beforeEach(() => {
         return respond(500, {});
       }
       return respond(r.status, r.body);
+    }
+    const detail = Object.keys(detailAnswers).find((path) => url.includes(path));
+    if (detail) {
+      if (holdDetail) await holdDetail;
+      return respond(detailAnswers[detail].status, detailAnswers[detail].body);
     }
     return respond(404, {});
   });
@@ -440,7 +450,94 @@ test('the door to the page is shown to the same roles as the page', async () => 
 test('an own-words goal with no metric and no date reads as such, with no blank fields', async () => {
   await open();
   const goals = screen.getByRole('heading', { name: 'Goals' }).closest('section')!;
-  const lines = Array.from(goals.querySelectorAll('li')).map((li) => li.textContent ?? '');
+  // The row's own words; its Open control (lane REC, REC-1) sits beside them.
+  const lines = Array.from(goals.querySelectorAll('li')).map((li) => li.querySelector('span')?.textContent ?? '');
   expect(lines[1]).toBe('Keep my hands up · no target date · active');
   expect(goals.textContent).not.toMatch(/·\s*·|by\s*·/);
+});
+
+// Lane REC, REC-1 (plan #2394): a session or goal row opens that one record by
+// its id. The detail's own fields and states are pinned in
+// components/recordDetails.test.tsx; this pins the page's half: the id sent is
+// the row's, the athlete is the book's, and a pick of another athlete closes
+// what was open.
+describe('opening one record (lane REC, REC-1)', () => {
+  const session = {
+    session_id: 's1', athlete_id: 'ath-1', date: '2026-10-01', rpe: null, rpe_method: 'UNKNOWN', duration_minutes: 45,
+    notes: 'Felt slow', completed_flag: true, created_at: '2026-10-01T22:00:00.000Z', updated_at: '2026-10-01T23:30:00.000Z',
+    checked_out_at: '2026-10-01T23:30:00.000Z', close_method: 'athlete_check_out', coach_id: 'coach.login@example.org',
+  };
+
+  function posted(path: string): Array<Record<string, unknown>> {
+    return fetchMock.mock.calls
+      .filter(([url]) => String(url).includes(path))
+      .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as Record<string, unknown>);
+  }
+
+  beforeEach(() => {
+    detailAnswers = {
+      '/api/pilot/sessions/get': { status: 200, body: { found: true, session } },
+      '/api/pilot/coach-reviews/list': { status: 200, body: { items: [] } },
+      '/api/pilot/goals/get': {
+        status: 200,
+        body: { found: true, goal: { goal_id: 'go1', athlete_id: 'ath-1', title: 'Make weight', target_date: '2026-11-15', metric: 'kg', status: 'active', category: null, progress_percent: null, goal_kind: 'smart', own_words: '', why_it_matters: '', created_at: '2026-09-01T12:00:00.000Z', updated_at: '2026-09-01T12:00:00.000Z' } },
+      },
+    };
+  });
+
+  test('nothing is read until a row is opened', async () => {
+    await open();
+    expect(posted('/api/pilot/sessions/get')).toEqual([]);
+    expect(posted('/api/pilot/goals/get')).toEqual([]);
+  });
+
+  test('Open on a session reads that one session and shows it; account ids stay off the page', async () => {
+    await open();
+    const toggle = screen.getByRole('button', { name: 'Open session of October 1, 2026' });
+    expect(toggle.className).toContain('btn--tap');
+    await act(async () => { fireEvent.click(toggle); });
+    expect(posted('/api/pilot/sessions/get')).toEqual([{ session_id: 's1' }]);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('45 minutes');
+    expect(text).toContain('No coach reviews of this session.');
+    expect(text).not.toContain('coach.login@example.org');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Close session of October 1, 2026' })); });
+    expect(document.body.textContent).not.toContain('45 minutes');
+  });
+
+  test('Open on a goal reads that one goal', async () => {
+    await open();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open goal Make weight' })); });
+    expect(posted('/api/pilot/goals/get')).toEqual([{ goal_id: 'go1' }]);
+    expect(document.body.textContent).toContain('ProgressNot reported yet');
+  });
+
+  test('choosing another athlete closes what was open, and coming back opens nothing', async () => {
+    await open();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open session of October 1, 2026' })); });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+    });
+    expect(document.body.textContent).not.toContain('45 minutes');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } });
+    });
+    expect(screen.getByRole('button', { name: 'Open session of October 1, 2026' }).getAttribute('aria-expanded')).toBe('false');
+    expect(document.body.textContent).not.toContain('45 minutes');
+    expect(posted('/api/pilot/sessions/get')).toHaveLength(1);
+  });
+
+  test('a session answer still on its way when another athlete is chosen never renders', async () => {
+    let release!: () => void;
+    await open();
+    holdDetail = new Promise<void>((resolve) => { release = resolve; });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open session of October 1, 2026' })); });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+    });
+    await act(async () => { release(); });
+    expect(screen.getByRole('heading', { name: 'Ben Boxer' })).toBeTruthy();
+    expect(document.body.textContent).not.toContain('45 minutes');
+  });
 });
