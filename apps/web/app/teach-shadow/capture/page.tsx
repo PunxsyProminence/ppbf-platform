@@ -7,6 +7,7 @@ import { apiBase } from '@/lib/apiBase';
 import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
 import { formatGymDateTime } from '@/lib/gymTime';
 import ClusterNav from '@/components/ClusterNav';
+import { formatMediaOffset } from '@/src/lib/clipTime';
 import { readVideoFrameSize } from '@/src/lib/videoFrameSize';
 import {
   CAMERA_ANGLES,
@@ -149,7 +150,7 @@ function fileFactLines(file: TakeFile, angleNotSaved: boolean): FactLine[] {
       : unset('Frame: Not recorded');
   const cue =
     typeof file.syncCueMs === 'number'
-      ? set(`Sync cue: ${(file.syncCueMs / 1000).toFixed(2)} s`)
+      ? set(`Sync cue: ${formatMediaOffset(file.syncCueMs)}`)
       : unset('Sync cue: Not marked');
   return [angle, height, frame, cue];
 }

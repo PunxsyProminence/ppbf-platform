@@ -198,7 +198,7 @@ describe('the take marks for the cut screen (PUNCH-1, PR 2b)', () => {
     expect(body.items[0]).toMatchObject({ capture_take_id: 'take-1', training_context: 'sparring' });
   });
 
-  test('before the migration the items are as before and marks_available is false', async () => {
+  test('before the migration the items carry no marks and no file facts, and marks_available is false', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
     mockQuery.mockResolvedValueOnce([releasedRow()]);
 
@@ -257,7 +257,7 @@ describe('the take marks for the cut screen (PUNCH-1, PR 2b)', () => {
     expect(response.status).toBe(200);
     expect(body.marks_available).toBe(false);
     expect(body.items[0]).not.toHaveProperty('marks');
-    expect(warn).toHaveBeenCalledWith('released footage marks read failed', { code: '08006' });
+    expect(warn).toHaveBeenCalledWith(`released footage ${which} marks read failed`, { code: '08006' });
     warn.mockRestore();
   });
 

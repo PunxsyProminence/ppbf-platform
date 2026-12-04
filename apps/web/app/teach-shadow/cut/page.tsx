@@ -56,8 +56,8 @@ interface ReleasedFootage {
   archived: boolean;
   /* With take marks (lane PUNCH-1, PR 2b; plan #2390 Q3 A): the take, what it
      was filming, who is in it, this file's angle (2a-Q1 A) and its sync
-     cue. Absent before the capture-take-marks migration, when the page is
-     exactly as it was. */
+     cue. Before the capture-take-marks migration `marks` and `file_facts`
+     are absent, and the page shows no cue and no panel. */
   capture_take_id?: string;
   training_context?: string | null;
   marks?: TakeMarksWire | null;
@@ -79,8 +79,9 @@ function readable(term: string): string {
 export default function CutStudyClipPage() {
   const [footage, setFootage] = useState<ReleasedFootage[]>([]);
   const [marksAvailable, setMarksAvailable] = useState(false);
-  const [cueBusy, setCueBusy] = useState(false);
-  const [cueMessage, setCueMessage] = useState('');
+  /* The sync cue's save, for the file it was made on (review A finding 2): a
+     save still running, or its refusal, is shown on that file only. */
+  const [cueSave, setCueSave] = useState<{ videoSessionId: string; busy: boolean; message: string } | null>(null);
   const [projects, setProjects] = useState<CalibrationProject[]>([]);
   /* The vocabularies this build can label (the projects route's
      annotatable_ontology_versions). Null until read, and when the route sends
@@ -105,8 +106,16 @@ export default function CutStudyClipPage() {
   const [samplingReason, setSamplingReason] = useState<string>(CLIP_SAMPLING_REASONS[0]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  /* Which read is the current one. A reply to an earlier list read, or to the
+     link of a file the coach has since left, is dropped on arrival rather
+     than putting another file's footage or stale marks on screen. */
+  const listRead = useRef(0);
+  const listsReading = useRef(0);
+  const streamFor = useRef<string | null>(null);
 
   const loadLists = useCallback(async () => {
+    const read = ++listRead.current;
+    listsReading.current += 1;
     try {
       const [footageResponse, projectsResponse] = await Promise.all([
         fetch(`${apiBase()}/api/pilot/teach-shadow/released`, { credentials: 'include' }),
@@ -119,6 +128,7 @@ export default function CutStudyClipPage() {
       const projectsPayload = (await projectsResponse.json().catch(() => ({}))) as {
         projects?: CalibrationProject[]; annotatable_ontology_versions?: string[]; error?: string;
       };
+      if (read !== listRead.current) return;
 
       if (!footageResponse.ok) throw new Error(footagePayload.error || 'Released footage could not be read.');
       if (!projectsResponse.ok) throw new Error(projectsPayload.error || 'The studies could not be read.');
@@ -148,11 +158,20 @@ export default function CutStudyClipPage() {
       );
       setError('');
     } catch (readError) {
+      if (read !== listRead.current) return;
       setError(readError instanceof Error ? readError.message : 'This page could not be loaded.');
     } finally {
+      listsReading.current -= 1;
       setLoaded(true);
     }
   }, []);
+
+  /* A save while a list read is out: that read may have left before the save
+     and would put the old value back on arrival (review A finding 3), so it
+     is superseded by a fresh read. */
+  const rereadIfReading = useCallback(() => {
+    if (listsReading.current > 0) void loadLists();
+  }, [loadLists]);
 
   useEffect(() => {
     void (async () => { await loadLists(); })();
@@ -166,6 +185,7 @@ export default function CutStudyClipPage() {
    * watch unscanned video. Same rule the annotation page states for itself.
    */
   const loadStream = useCallback(async (nextVideoSessionId: string) => {
+    streamFor.current = nextVideoSessionId;
     setStreamNotice('');
     setStreamUrl('');
     const response = await fetch(
@@ -173,6 +193,7 @@ export default function CutStudyClipPage() {
       { credentials: 'include', cache: 'no-store' },
     );
     const payload = (await response.json().catch(() => ({}))) as { stream_url?: string; error?: string };
+    if (streamFor.current !== nextVideoSessionId) return;
     if (!response.ok) {
       setStreamNotice(payload.error || 'That footage could not be opened.');
       return;
@@ -188,7 +209,8 @@ export default function CutStudyClipPage() {
     setEndMs(null);
     setCurrentMs(0);
     setNotice('');
-    setCueMessage('');
+    // The cue's save status is kept: it is keyed to its file, so it shows on
+    // that file only, including a refusal that lands after the coach left it.
     void loadStream(nextVideoSessionId);
   }
 
@@ -200,29 +222,31 @@ export default function CutStudyClipPage() {
    */
   async function saveSyncCue(syncCueMs: number | null) {
     if (!videoSessionId) return;
-    setCueBusy(true);
-    setCueMessage('');
+    const savingFor = videoSessionId;
+    const settle = (message: string) =>
+      setCueSave((now) => (now && now.videoSessionId === savingFor ? { videoSessionId: savingFor, busy: false, message } : now));
+    setCueSave({ videoSessionId: savingFor, busy: true, message: '' });
     try {
       const response = await fetch(`${apiBase()}/api/pilot/video/capture-session`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'set_file_marks', video_session_id: videoSessionId, sync_cue_ms: syncCueMs }),
+        body: JSON.stringify({ action: 'set_file_marks', video_session_id: savingFor, sync_cue_ms: syncCueMs }),
       });
       const payload = (await response.json().catch(() => ({}))) as { file?: { syncCueMs: number | null }; error?: string };
       if (!response.ok || !payload.file) throw new Error(payload.error || 'The sync cue could not be saved.');
       const saved = payload.file.syncCueMs;
       setFootage((items) =>
         items.map((item) =>
-          item.video_session_id === videoSessionId && item.file_facts
+          item.video_session_id === savingFor && item.file_facts
             ? { ...item, file_facts: { ...item.file_facts, syncCueMs: saved } }
             : item,
         ),
       );
+      settle('');
+      rereadIfReading();
     } catch (cueError) {
-      setCueMessage(cueError instanceof Error ? cueError.message : 'The sync cue could not be saved.');
-    } finally {
-      setCueBusy(false);
+      settle(cueError instanceof Error ? cueError.message : 'The sync cue could not be saved.');
     }
   }
 
@@ -307,6 +331,8 @@ export default function CutStudyClipPage() {
   const opened = footage.find((item) => item.video_session_id === videoSessionId) ?? null;
   const openedTake = marksAvailable && opened?.capture_take_id ? opened.capture_take_id : null;
   const openedCue = marksAvailable && opened?.file_facts ? opened.file_facts.syncCueMs : undefined;
+  const openedCueSave = cueSave && cueSave.videoSessionId === videoSessionId ? cueSave : null;
+  const footagePlaying = Boolean(streamUrl) && !streamNotice;
   const spanIsUsable = startMs !== null && endMs !== null && endMs > startMs;
   const canCut = Boolean(projectId) && Boolean(videoSessionId) && spanIsUsable && clipCode.trim().length > 0;
 
@@ -540,7 +566,7 @@ export default function CutStudyClipPage() {
                   <button
                     type="button"
                     className="btn btn--ghost"
-                    disabled={!streamUrl || cueBusy || busy || currentMs < 1}
+                    disabled={!footagePlaying || openedCueSave?.busy || busy || currentMs < 1}
                     onClick={() => { void saveSyncCue(currentMs); }}
                   >
                     <span aria-hidden="true">⌖ </span>The cue is here
@@ -549,18 +575,23 @@ export default function CutStudyClipPage() {
                     <button
                       type="button"
                       className="btn btn--ghost"
-                      disabled={cueBusy || busy}
+                      disabled={openedCueSave?.busy || busy}
                       onClick={() => { void saveSyncCue(null); }}
                     >
-                      <span aria-hidden="true">○ </span>Clear the cue
+                      <span aria-hidden="true">✕ </span>Clear the cue
                     </button>
                   ) : null}
                 </div>
-                <p role="status" className="t-body mt-[var(--s2)]">{cueBusy ? 'Saving…' : cueMessage}</p>
+                {footagePlaying && currentMs < 1 ? (
+                  <p className="t-body mt-[var(--s2)]">Play or step the footage to the cue, then mark it.</p>
+                ) : null}
+                <p role="status" className="t-body mt-[var(--s2)]">
+                  {openedCueSave?.busy ? 'Saving…' : openedCueSave?.message ?? ''}
+                </p>
               </div>
             ) : null}
 
-            {openedTake && opened?.marks ? (
+            {openedTake && opened?.marks && footagePlaying ? (
               <div className="mt-[var(--s4)]">
                 <TakeMarksPanel
                   key={openedTake}
@@ -569,11 +600,12 @@ export default function CutStudyClipPage() {
                   marks={opened.marks}
                   lastTakeMarks={null}
                   disabled={busy}
-                  onSaved={(marks) =>
+                  onSaved={(marks) => {
                     setFootage((items) =>
                       items.map((item) => (item.capture_take_id === openedTake ? { ...item, marks } : item)),
-                    )
-                  }
+                    );
+                    rereadIfReading();
+                  }}
                   onStale={() => { void loadLists(); }}
                 />
               </div>

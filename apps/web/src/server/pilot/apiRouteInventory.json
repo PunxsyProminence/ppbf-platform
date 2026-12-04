@@ -15883,7 +15883,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Lists released teaching footage and labelling progress; uploaderAccountId decided from session; no athlete name crosses it. With the capture-take-marks migration, each item also carries its take's marks (boxer letters, adults-only time) and the file's facts through takeMarks.ts, and marks_available; before it, or on a failed read, the items are as before.",
+    "notes": "Lists released teaching footage and labelling progress; uploaderAccountId decided from session; no athlete name crosses it. Each item carries its capture_take_id and the session's training_context. With the capture-take-marks migration, each item also carries its take's marks (boxer letters, adults-only time) and the file's facts through takeMarks.ts, and marks_available is true; before it, or on a failed read, marks_available is false and there are no marks or file facts.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

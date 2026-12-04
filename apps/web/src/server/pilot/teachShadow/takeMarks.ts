@@ -63,8 +63,9 @@ export type NotApplied = 'not_applied';
 /*
  * FOR LIST SCREENS ONLY (PR 2b): the held and released lists are how a coach
  * reaches their footage, and the marks gate nothing, so there a failed marks
- * read of any kind is logged (its code only) and the list goes out as it was
- * before the marks. Writes, and the capture screen's own reads, still throw.
+ * read of any kind is logged (its code only) and the list goes out without
+ * the marks. Every function in this module still throws on such a failure;
+ * only callers that wrap it here skip.
  */
 export async function readForListOrSkip<T>(where: string, read: () => Promise<T | NotApplied>): Promise<T | NotApplied> {
   try {

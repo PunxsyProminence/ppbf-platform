@@ -11,7 +11,7 @@
 // calibration lab unusable and is the reason this page exists.
 
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import CutStudyClipPage from './page';
@@ -506,6 +506,129 @@ describe('take marks and the sync cue on the cut screen (PUNCH-1, PR 2b)', () =>
     // The other angle of the same take, opened next, shows the saved confirmation without a re-read.
     fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
     expect(await screen.findByRole('button', { name: /Yes/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  /** A response the test hands back when it chooses. */
+  function held() {
+    let release!: (response: Response) => void;
+    const promise = new Promise<Response>((resolve) => { release = resolve; });
+    return { promise, release };
+  }
+
+  test('a link that answers after the coach opened another file is dropped: the open file plays, and its cue is the one saved', async () => {
+    const posts: Array<Record<string, unknown>> = [];
+    const firstLink = held();
+    const base = mockFetch({
+      released: withMarks([MARKED, { ...SAME_TAKE_OTHER_ANGLE, take_number: 3 }]),
+      captureSession: (body) => {
+        posts.push(body);
+        return jsonResponse({ ok: true, file: { videoSessionId: body.video_session_id, syncCueMs: body.sync_cue_ms } });
+      },
+    });
+    global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === STREAM_URL('vs-live')) {
+        await base(input, init);
+        return firstLink.promise;
+      }
+      if (String(input) === STREAM_URL('vs-side')) {
+        await base(input, init);
+        return jsonResponse({ ok: true, stream_url: 'https://blob.example/side.webm?sas' });
+      }
+      return base(input, init);
+    }) as typeof fetch;
+    render(<CutStudyClipPage />);
+    const [openLive, openSide] = await screen.findAllByRole('button', { name: 'Open this take' });
+    fireEvent.click(openLive!);
+    fireEvent.click(openSide!);
+    const player = await screen.findByTestId('cutter-player');
+    await waitFor(() => expect(player).toHaveAttribute('src', 'https://blob.example/side.webm?sas'));
+    await act(async () => { firstLink.release(jsonResponse({ ok: true, stream_url: 'https://blob.example/live.webm?sas' })); });
+    expect(screen.getByTestId('cutter-player')).toHaveAttribute('src', 'https://blob.example/side.webm?sas');
+    fireEvent.timeUpdate(screen.getByTestId('cutter-player'), { target: { currentTime: 4 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ video_session_id: 'vs-side', sync_cue_ms: 4000 });
+  });
+
+  test('a cue save still running, or its refusal, shows on its own file only', async () => {
+    const save = held();
+    mockFetch({
+      released: withMarks([MARKED, { ...SAME_TAKE_OTHER_ANGLE, take_number: 3 }]),
+      captureSession: () => { throw new Error('replaced below'); },
+    });
+    const base = global.fetch;
+    global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === CAPTURE_SESSION_URL) return save.promise;
+      return base(input, init);
+    }) as typeof fetch;
+    render(<CutStudyClipPage />);
+    const player = await openTake();
+    fireEvent.timeUpdate(player, { target: { currentTime: 2 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Saving…');
+    // The coach moves to the other angle while the save is out (the open file's button reads "Open again").
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
+    await waitFor(() => expect(screen.getByText(/^Take 3 · /).textContent).toContain('· Open'));
+    expect(screen.getByTestId('sync-cue')).not.toHaveTextContent('Saving…');
+    await act(async () => { save.release(jsonResponse({ error: 'Not found' }, false)); });
+    expect(screen.getByTestId('sync-cue')).not.toHaveTextContent('Not found');
+    // Back on the first file, its refusal is there.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent('Not found'));
+  });
+
+  test('a list read that left before a cue save does not put the old cue back', async () => {
+    let releasedReads = 0;
+    const staleRead = held();
+    const cueAfterSave = { ...MARKED, file_facts: { ...MARKED.file_facts, syncCueMs: 1500 } };
+    mockFetch({
+      captureSession: (body) => body.action === 'set_take_marks'
+        ? ({ ok: false, status: 409, json: async () => ({ error: 'changed' }) } as Response)
+        : jsonResponse({ ok: true, file: { videoSessionId: 'vs-live', syncCueMs: 1500 } }),
+    });
+    const base = global.fetch;
+    global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === RELEASED_URL) {
+        releasedReads += 1;
+        await base(input, init);
+        if (releasedReads === 1) return jsonResponse({ ok: true, items: [MARKED], marks_available: true });
+        if (releasedReads === 2) return staleRead.promise;
+        return jsonResponse({ ok: true, items: [cueAfterSave], marks_available: true });
+      }
+      return base(input, init);
+    }) as typeof fetch;
+    render(<CutStudyClipPage />);
+    const player = await openTake();
+    // A 409 on the panel starts a list read, which is held.
+    fireEvent.click(await screen.findByRole('button', { name: /Yes/ }));
+    await waitFor(() => expect(releasedReads).toBe(2));
+    fireEvent.timeUpdate(player, { target: { currentTime: 1.5 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    await waitFor(() => expect(releasedReads).toBe(3));
+    await act(async () => { staleRead.release(jsonResponse({ ok: true, items: [MARKED], marks_available: true })); });
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent(`✓ Sync cue: ${formatMediaOffset(1500)}`);
+  });
+
+  test('no footage, no panel: a refused link shows neither the cue button nor the adults-only question', async () => {
+    mockFetch({
+      released: withMarks(),
+      stream: () => jsonResponse({ error: 'That footage could not be opened.' }, false),
+    });
+    render(<CutStudyClipPage />);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Open this take' }))[0]!);
+    await screen.findByText('That footage could not be opened.');
+    expect(screen.queryByTestId('take-marks')).toBeNull();
+    expect(screen.getByRole('button', { name: /The cue is here/ })).toBeDisabled();
+  });
+
+  test('at the start of the footage the cue block says what to do, not only a disabled button', async () => {
+    mockFetch({ released: withMarks() });
+    render(<CutStudyClipPage />);
+    const player = await openTake();
+    await waitFor(() => expect(player).toHaveAttribute('src', 'https://blob.example/take.webm?sas'));
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Play or step the footage to the cue, then mark it.');
+    fireEvent.timeUpdate(player, { target: { currentTime: 0.5 } });
+    expect(screen.getByTestId('sync-cue')).not.toHaveTextContent('Play or step the footage to the cue');
   });
 
   test('a panel save refused because another screen changed the take re-reads the list', async () => {

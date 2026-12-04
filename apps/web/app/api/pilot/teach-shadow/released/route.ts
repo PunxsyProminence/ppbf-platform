@@ -33,8 +33,10 @@ export const runtime = 'nodejs';
  * file's take and how the file was filmed, so the cut screen can mark takes
  * filmed before the capture screen had marks. Read through takeMarks.ts only.
  * Before the capture-take-marks migration, or if either read fails for any
- * reason, `marks_available` is false and every item is exactly today's: the
- * list is how a coach reaches their footage, and the marks gate nothing.
+ * reason, `marks_available` is false and the items carry no `marks` and no
+ * `file_facts`: the list is how a coach reaches their footage, and the marks
+ * gate nothing. (Each item now always carries its `capture_take_id` and
+ * `training_context`, from releasedFootage.ts.)
  * The angle in `file_facts` is also what the Teach Shadow home's released
  * list and the cut screen's picker show for the file (2a-Q1 A).
  */
@@ -60,8 +62,8 @@ export async function GET(request: NextRequest) {
     if (released.items.length === 0) return NextResponse.json({ ok: true, ...released, marks_available: false });
 
     const [marks, facts] = await Promise.all([
-      readForListOrSkip('released footage', () => readTakeMarks(principal.organizationId, [...new Set(released.items.map((item) => item.capture_take_id))])),
-      readForListOrSkip('released footage', () => readFileFacts(principal.organizationId, released.items.map((item) => item.video_session_id))),
+      readForListOrSkip('released footage take', () => readTakeMarks(principal.organizationId, [...new Set(released.items.map((item) => item.capture_take_id))])),
+      readForListOrSkip('released footage file', () => readFileFacts(principal.organizationId, released.items.map((item) => item.video_session_id))),
     ]);
     if (marks === 'not_applied' || facts === 'not_applied') {
       return NextResponse.json({ ok: true, ...released, marks_available: false });
