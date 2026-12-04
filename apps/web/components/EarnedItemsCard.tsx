@@ -28,9 +28,9 @@ import { milestoneByKey, recognitionPhrase } from '@/src/shared/achievementPaths
  * page around it carries the 55px taps.
  */
 
-/** The page's name and path segment, held here once. Working name until Jason names the page (FC-1b). */
-export const EARNED_PAGE_NAME = 'Earned';
-export const EARNED_PAGE_SLUG = 'earned';
+/** The page's name and path segment, held here once. Jason named it "Locker" (App Overwatch on PR 2415, 2026-12-04). */
+export const EARNED_PAGE_NAME = 'Locker';
+export const EARNED_PAGE_SLUG = 'locker';
 
 /**
  * An adult's own page (FC-3b), at /EARNED_PAGE_SLUG. A name of its own, since a
