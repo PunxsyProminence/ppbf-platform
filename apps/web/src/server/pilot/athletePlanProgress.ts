@@ -22,9 +22,13 @@ import { ForbiddenError } from './errors';
 // targets, not locks, and the coach's marks are what move an athlete along.
 //
 // ONE ENTRY PER START. An athlete can be started on the same plan more than
-// once; each start wrote its own set of blocks. The k-th development block the
-// athlete holds for a given plan block, oldest first, belongs to start k, so
-// two starts read as two entries that never share a mark.
+// once; each start wrote its own set of blocks, so two starts read as two
+// entries that never share a mark. Which blocks are one start is
+// STARTED_PLAN_BLOCKS below, shared with athletePlanAdvance.ts: the start id
+// the start path stores on every block of one start (lane TRK-1 follow-ups,
+// READ-1 section 3b) where it is set, and, for a block written before that
+// column existed, the computed start as before (the k-th such block the
+// athlete holds for a given plan block, oldest first, belongs to start k).
 //
 // IN THE ORDER THEY WERE STARTED (W6-FIX, Codex on #2275 and #2280). The
 // starts come back oldest first: by the earliest time any of a start's blocks
@@ -125,6 +129,50 @@ interface MarkRow {
   issue_id: string | null;
 }
 
+/**
+ * The athlete's blocks that were started from a plan, each with the start it
+ * belongs to, as SQL common table expressions ending in `started_plan_blocks`
+ * ($1 the organization, $2 the athlete). Shared by this read and
+ * athletePlanAdvance.ts so the two can never disagree on what one start is.
+ *
+ *   * A block with a start_id belongs to that start: the start path writes one
+ *     id on every block of one start, so deleting or re-dating another block
+ *     never moves it into another start.
+ *   * A block with none (every block written before the column existed) keeps
+ *     the computed grouping it always had: the k-th such block the athlete
+ *     holds for its plan block, oldest first, is in start k. It is counted
+ *     among blocks with no start id only, so on those rows it is exactly the
+ *     number it was.
+ *   * start_number: a plan version's starts numbered 1, 2, ... in the order
+ *     they were written (a start's earliest block; the computed k, then the
+ *     id, break a tie). On blocks with no start id this is the same k as
+ *     before: the k-th block of a plan block is never older than the (k-1)-th.
+ */
+export const STARTED_PLAN_BLOCKS = `
+  plan_blocks as (
+    select d.organization_id, d.block_id, d.athlete_id, d.title, d.status, d.starts_on, d.ends_on,
+           d.created_at, d.start_id, b.track_id, b.block_order,
+           case when d.start_id is null then
+             row_number() over (
+               partition by d.source_track_block_id, d.start_id is null order by d.created_at, d.block_id)
+           end as computed_start
+      from pilot.athlete_development_blocks d
+      join pilot.track_blocks b
+        on b.organization_id = d.organization_id and b.track_block_id = d.source_track_block_id
+     where d.organization_id = $1 and d.athlete_id = $2 and d.source_track_block_id is not null
+  ),
+  plan_starts as (
+    select p.*,
+           min(p.created_at) over (partition by p.track_id, p.start_id, p.computed_start) as start_written_at
+      from plan_blocks p
+  ),
+  started_plan_blocks as (
+    select s.*,
+           dense_rank() over (
+             partition by s.track_id order by s.start_written_at, s.computed_start, s.start_id) as start_number
+      from plan_starts s
+  )`;
+
 /** The athlete's started plans, or null when the athlete is not in this organization or not one the actor reaches. */
 export async function getAthletePlanProgress(
   actor: ActorIdentity,
@@ -146,19 +194,16 @@ export async function getAthletePlanProgress(
 
   const organizationId = actor.organizationId;
   const blocks = await query<BlockRow>(
-    `select d.block_id, d.title, d.status, d.starts_on::text as starts_on, d.ends_on::text as ends_on,
-            b.track_id, t.lineage_id as track_lineage_id, t.name as track_name, b.block_order,
-            (row_number() over (partition by d.source_track_block_id order by d.created_at, d.block_id))::int as start_number,
-            d.created_at
-       from pilot.athlete_development_blocks d
-       join pilot.track_blocks b
-         on b.organization_id = d.organization_id and b.track_block_id = d.source_track_block_id
+    `with ${STARTED_PLAN_BLOCKS}
+     select d.block_id, d.title, d.status, d.starts_on::text as starts_on, d.ends_on::text as ends_on,
+            d.track_id, t.lineage_id as track_lineage_id, t.name as track_name, d.block_order,
+            d.start_number::int as start_number, d.created_at
+       from started_plan_blocks d
        join pilot.training_tracks t
-         on t.organization_id = b.organization_id and t.track_id = b.track_id
-      where d.organization_id = $1 and d.athlete_id = $2 and d.source_track_block_id is not null
-        and ($3::text is null or t.lineage_id = (
+         on t.organization_id = d.organization_id and t.track_id = d.track_id
+      where ($3::text is null or t.lineage_id = (
           select lineage_id from pilot.training_tracks where organization_id = $1 and track_id = $3))
-      order by b.track_id, start_number, b.block_order`,
+      order by d.track_id, d.start_number, d.block_order`,
     [organizationId, athleteId, trackId],
   );
   if (blocks.length === 0) return { athlete_id: athleteId, plans: [] };

@@ -14,6 +14,11 @@ import { render, screen, within } from '@testing-library/react';
 
 import AdminSystemPage from './page';
 
+// One router object for every render: a fresh one per render loops with the role-session store
+// (AGENT_KERNEL.md, "A hang with no output").
+const router = { push: jest.fn(), replace: jest.fn(), refresh: jest.fn() };
+jest.mock('next/navigation', () => ({ useRouter: () => router }));
+
 jest.mock('@/src/server/pilot/pageGuard', () => ({
   requirePageRole: async () => ({ accountId: 'acct_1', organizationId: 'org_1', role: 'organization_admin' }),
 }));
@@ -211,11 +216,17 @@ test('a retraction check shows its result and that no decision is recorded yet',
   ]);
 });
 
-test('the gym view writes nothing and shows no route or job inventory', async () => {
+// SYS-2: the two local-findings forms (raise, advance) are the only forms that are not GET filters.
+test('opening the gym view writes nothing, its filters are GET forms, and it shows no route or job inventory', async () => {
+  global.fetch = jest.fn() as unknown as typeof fetch;
+  answers.findings = [FINDING];
   await renderGym();
+  expect(global.fetch).not.toHaveBeenCalled();
   const forms = Array.from(document.querySelectorAll('form'));
   expect(forms.length).toBeGreaterThan(0);
-  for (const form of forms) {
+  const writing = forms.filter((form) => ['Raise a finding', 'Advance a finding'].includes(form.getAttribute('aria-label') ?? ''));
+  expect(writing.map((form) => form.getAttribute('aria-label'))).toEqual(['Raise a finding', 'Advance a finding']);
+  for (const form of forms.filter((item) => !writing.includes(item))) {
     expect(form.getAttribute('method')).toBe('get');
     expect(form.getAttribute('action')).toBe('/admin/system');
   }

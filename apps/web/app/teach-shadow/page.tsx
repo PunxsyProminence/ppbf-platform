@@ -6,6 +6,7 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
+import LabellingPinPanel from '@/components/LabellingPinPanel';
 import { cameraViewWords } from '@/src/server/pilot/teachShadow/cameraFacts';
 
 /*
@@ -1041,6 +1042,10 @@ export default function TeachShadowHomePage() {
               </ul>
             )}
           </section>
+
+          {/* The member's own labelling PIN (lane OFF, OFF-3). Draws nothing
+              for a session the labeller-pin route refuses. */}
+          <LabellingPinPanel />
 
           <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">
             <BackHome />

@@ -25,6 +25,13 @@ jest.mock('@/components/RoleSessionGate', () => ({
   default: ({ children }: { readonly children: ReactNode }) => children,
 }));
 
+// The labelling PIN panel reads the session and its own route; it has its
+// own suite (components/LabellingPinPanel.test.tsx).
+jest.mock('@/components/LabellingPinPanel', () => ({
+  __esModule: true,
+  default: () => <div data-testid="labelling-pin-panel" />,
+}));
+
 jest.mock('next/link', () => ({
   __esModule: true,
   default: ({ children, href }: { readonly children: ReactNode; readonly href: string }) => (
@@ -295,6 +302,12 @@ test('the two doors point at capture and annotation', async () => {
     'href',
     '/teach-shadow/annotation',
   );
+});
+
+test('the page carries the labelling PIN panel (lane OFF, OFF-3)', async () => {
+  await renderLoaded();
+
+  expect(screen.getByTestId('labelling-pin-panel')).toBeInTheDocument();
 });
 
 test('the measure door points at the agreement screen', async () => {
