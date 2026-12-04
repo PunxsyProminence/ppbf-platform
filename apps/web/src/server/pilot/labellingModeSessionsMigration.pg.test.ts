@@ -809,6 +809,13 @@ describe('the runner refuses a database that does not hold every piece', () => {
       /: one_labeller_per_mode_ready$/,
     ],
     [
+      'the index on the mode id and an expression (its column list alone still reads as the mode id)',
+      `drop index pilot.idx_pilot_session_tokens_labelling_mode_live;
+       create unique index idx_pilot_session_tokens_labelling_mode_live on pilot.session_tokens (labelling_mode_id, (account_id || ''))
+         where labelling_mode_id is not null and revoked_at is null`,
+      /: one_labeller_per_mode_ready$/,
+    ],
+    [
       'the index marked not valid (a failed concurrent build leaves one)',
       `update pg_index set indisvalid = false where indexrelid = 'pilot.idx_pilot_session_tokens_labelling_mode_live'::regclass`,
       /: one_labeller_per_mode_ready$/,
