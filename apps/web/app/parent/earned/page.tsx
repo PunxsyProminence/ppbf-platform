@@ -5,7 +5,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import BackHome from '@/components/BackHome';
 import { EARNED_PAGE_NAME, EARNED_PAGE_SLUG } from '@/components/EarnedItemsCard';
 import { EarnedReadingView, useEarnedReading } from '@/components/earnedRead';
-import FamilyChildPicker, { openingChild, type FamilyChild } from '@/components/FamilyChildPicker';
+import FamilyChildPicker, { familyChildLabel, openingChild, type FamilyChild } from '@/components/FamilyChildPicker';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 
@@ -76,6 +76,9 @@ export default function ParentEarnedPage() {
     return () => controller.abort();
   }, []);
 
+  const active = children.find((child) => child.athlete_id === activeChildId);
+  const subject = active ? familyChildLabel(active, children) : 'Your child';
+
   return (
     <RoleStandaloneView
       roleLabel={EARNED_PAGE_NAME}
@@ -121,7 +124,7 @@ export default function ParentEarnedPage() {
           </section>
         )}
 
-        <EarnedReadingView reading={reading} audience="family" onRetry={() => read(activeChildId)} />
+        <EarnedReadingView reading={reading} audience="family" subject={subject} onRetry={() => read(activeChildId)} />
 
         {/* The one back link (FAM-18), at the foot on the family ground. */}
         <div className="flex flex-wrap gap-[var(--s3)]">

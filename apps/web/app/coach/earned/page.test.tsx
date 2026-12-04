@@ -12,7 +12,9 @@
  *   4. the items are framed as a third person reads them (audience 'family');
  *   5. one name; the door and the page are the coach's only (App Overwatch
  *      Q1 A: no gym-admin line);
- *   6. the floor minimums: no text under --t-md, and 55px controls.
+ *   6. the floor minimums: the page's own text is --t-md or larger, and its
+ *      controls wear the kiosk classes that lift them to 55px. The kiosk
+ *      surface itself (the layout) is held by src/design/kioskTapFloor.test.tsx.
  */
 
 import fs from 'node:fs';
@@ -62,10 +64,18 @@ function json(status: number, body: unknown) {
 
 let fetchMock: jest.Mock;
 
-function stub({ rosterStatus = 200, earnedStatus = 200, earnedBody }: { rosterStatus?: number; earnedStatus?: number; earnedBody?: unknown } = {}) {
+function stub({
+  rosterStatus = 200,
+  rosterBody,
+  earnedStatus = 200,
+  earnedBody,
+}: { rosterStatus?: number; rosterBody?: unknown; earnedStatus?: number; earnedBody?: unknown } = {}) {
   fetchMock = jest.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes('/api/pilot/athletes/list')) return json(rosterStatus, rosterStatus === 200 ? { items: ROSTER } : {});
+    if (url.includes('/api/pilot/athletes/list')) {
+      if (rosterBody !== undefined) return json(rosterStatus, rosterBody);
+      return json(rosterStatus, rosterStatus === 200 ? { items: ROSTER } : {});
+    }
     if (url.includes('/api/pilot/earned/athlete')) {
       const id = new URL(url, 'http://localhost').searchParams.get('athlete_id');
       if (earnedBody !== undefined) return json(earnedStatus, earnedBody);
@@ -107,8 +117,21 @@ describe('the coach\'s earned page', () => {
 
     await pick('ath-a');
     expect(earnedReads()).toEqual(['ath-a']);
+    // Whose record it is: the card itself names nobody.
+    expect(screen.getByRole('heading', { name: 'For Avery Roe' })).toBeTruthy();
     expect(screen.getByText('They marked it themselves', { exact: false })).toBeTruthy();
     expect(document.body.textContent).not.toContain('You marked it');
+  });
+
+  test('picking nobody again reads nobody and clears the record', async () => {
+    stub();
+    await renderPage();
+    await pick('ath-a');
+    await pick('');
+
+    expect(earnedReads()).toEqual(['ath-a']);
+    expect(screen.queryByText('“ath-a”')).toBeNull();
+    expect(document.body.textContent).not.toContain('could not be read');
   });
 
   test('a slow answer for the athlete picked before never lands under the athlete picked after', async () => {
@@ -136,12 +159,40 @@ describe('the coach\'s earned page', () => {
     expect(screen.queryByText('“ath-a”')).toBeNull();
   });
 
-  test('a roster that could not be read says so, and no record is read', async () => {
-    stub({ rosterStatus: 500 });
+  test.each([
+    ['a refused roster read', { rosterStatus: 500 }],
+    ['a 200 without the list', { rosterBody: { ok: true } }],
+  ])('%s says so, is not an empty gym, and reads no record', async (_label, options) => {
+    stub(options);
     await renderPage();
 
     expect(screen.getByText('The athlete list could not be read, so there is nobody to pick. Reload the page to try again.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('No athletes on your roster');
     expect(earnedReads()).toEqual([]);
+  });
+
+  test('a late failure for the athlete picked before never replaces the athlete picked after', async () => {
+    stub();
+    let failA: (() => void) | undefined;
+    const base = fetchMock.getMockImplementation() as (input: RequestInfo | URL) => Promise<Response>;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      if (String(input).includes('athlete_id=ath-a')) {
+        await new Promise<void>((resolve) => { failA = resolve; });
+        return json(500, { ok: false });
+      }
+      return base(input);
+    });
+    await renderPage();
+
+    await pick('ath-a');
+    await pick('ath-b');
+    await act(async () => {
+      failA?.();
+    });
+    await act(async () => {});
+
+    expect(screen.getByText('“ath-b”')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('could not be read');
   });
 
   test('a failed record read says so, never "nothing here yet", and a retry reads again', async () => {
@@ -203,11 +254,14 @@ describe('the floor minimums (a coach reads this on the floor)', () => {
     expect(source.split('\n').filter((line) => BELOW_FLOOR.test(line))).toEqual([]);
   });
 
-  test('the picker and the retry are 55px controls', async () => {
+  test('the picker and the retry wear the kiosk classes that make them 55px', async () => {
+    // The design system's .select and .btn set their own height unlayered, which a
+    // Tailwind height cannot beat; .input--kiosk and .btn--kiosk are what lift them
+    // (kioskTapFloor.test.tsx records the measurement).
     stub({ earnedStatus: 500 });
     await renderPage();
     await pick('ath-a');
-    expect(screen.getByLabelText('Athlete').className).toContain('min-h-[var(--tap)]');
-    expect(screen.getByRole('button', { name: 'Try again' }).className).toContain('min-h-[var(--tap)]');
+    expect(screen.getByLabelText('Athlete').className.split(' ')).toEqual(expect.arrayContaining(['select', 'input--kiosk']));
+    expect(screen.getByRole('button', { name: 'Try again' }).className.split(' ')).toContain('btn--kiosk');
   });
 });

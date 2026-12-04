@@ -60,6 +60,7 @@ export default function CoachEarnedPage() {
   }, []);
 
   const sorted = [...roster].sort((a, b) => (a.full_name ?? '').localeCompare(b.full_name ?? ''));
+  const subject = roster.find((athlete) => athlete.athlete_id === athleteId)?.full_name || 'Unnamed athlete';
 
   return (
     <RoleStandaloneView
@@ -93,7 +94,7 @@ export default function CoachEarnedPage() {
             <label htmlFor="earned-athlete" className="text-[length:var(--t-md)] font-semibold">Athlete</label>
             <select
               id="earned-athlete"
-              className="select min-h-[var(--tap)] text-[length:var(--t-md)]"
+              className="select input--kiosk"
               value={athleteId}
               onChange={(event) => {
                 setAthleteId(event.target.value);
@@ -110,7 +111,7 @@ export default function CoachEarnedPage() {
           </div>
         </section>
 
-        <EarnedReadingView reading={reading} audience="family" onRetry={() => read(athleteId)} />
+        <EarnedReadingView reading={reading} audience="family" subject={subject} onRetry={() => read(athleteId)} />
       </div>
     </RoleStandaloneView>
   );

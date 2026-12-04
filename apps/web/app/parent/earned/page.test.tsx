@@ -63,11 +63,15 @@ let fetchMock: jest.Mock;
 function stub({
   kids = KIDS as Array<{ athlete_id: string; full_name: string }>,
   kidsStatus = 200,
+  kidsBody,
   earnedStatus = 200,
-}: { kids?: Array<{ athlete_id: string; full_name: string }>; kidsStatus?: number; earnedStatus?: number } = {}) {
+}: { kids?: Array<{ athlete_id: string; full_name: string }>; kidsStatus?: number; kidsBody?: unknown; earnedStatus?: number } = {}) {
   fetchMock = jest.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes('/api/pilot/athletes/list')) return json(kidsStatus, kidsStatus === 200 ? { items: kids } : {});
+    if (url.includes('/api/pilot/athletes/list')) {
+      if (kidsBody !== undefined) return json(kidsStatus, kidsBody);
+      return json(kidsStatus, kidsStatus === 200 ? { items: kids } : {});
+    }
     if (url.includes('/api/pilot/earned/athlete')) {
       const id = new URL(url, 'http://localhost').searchParams.get('athlete_id');
       return json(earnedStatus, earnedStatus === 200 ? earnedFor(id === 'kid-b' ? 13 : 5) : { ok: false });
@@ -126,7 +130,8 @@ describe('the guardian\'s earned page', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Blake Doe' }));
     });
     await act(async () => {});
-    // Blake's answer (13 sessions) is on screen.
+    // Blake's answer (13 sessions) is on screen, under Blake's name.
+    expect(screen.getByRole('heading', { name: 'For Blake Doe' })).toBeTruthy();
     const blakeText = document.body.textContent;
     await act(async () => {
       releaseA?.();
@@ -137,8 +142,11 @@ describe('the guardian\'s earned page', () => {
     expect(document.body.textContent).toBe(blakeText);
   });
 
-  test('children that could not be read are not "no child linked", and no record is read', async () => {
-    stub({ kidsStatus: 500 });
+  test.each([
+    ['a refused read', { kidsStatus: 500 }],
+    ['a 200 without the list', { kidsBody: { ok: true } }],
+  ])('children that could not be read (%s) are not "no child linked", and no record is read', async (_label, options) => {
+    stub(options);
     await renderPage();
 
     expect(screen.getByText('Your linked children could not be loaded. This is not a statement that you have none. Reload and try again.')).toBeTruthy();

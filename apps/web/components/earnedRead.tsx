@@ -73,24 +73,29 @@ export function useEarnedReading(): { reading: EarnedReading; read: (athleteId: 
 }
 
 /**
- * What a picked athlete's reading looks like: the status lines (only these are
- * announced, not the whole card when it lands), a 55px retry when the read
- * failed, and the card. Nothing while nobody is picked.
+ * What a picked athlete's reading looks like: whose record it is (the card
+ * itself names nobody), the status lines (only these are announced, not the
+ * whole card when it lands), a 55px retry when the read failed, and the card.
+ * Nothing while nobody is picked.
  */
 export function EarnedReadingView({
   reading,
   audience,
+  subject,
   onRetry,
 }: {
   readonly reading: EarnedReading;
   readonly audience: EarnedAudience;
+  /** The picked athlete's or child's name, as the page's own picker shows it. */
+  readonly subject: string;
   readonly onRetry: () => void;
 }) {
   if (reading.state === 'idle') return null;
   return (
     <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
-      {/* PROPOSED wording. */}
-      <div aria-live="polite">
+      {/* PROPOSED wording, as the guardian's plan page heads its panel ("Blocks for <name>"). */}
+      <h2 className="t-command text-[length:var(--t-lg)]">For {subject}</h2>
+      <div aria-live="polite" className="mt-[var(--s3)]">
         {reading.state === 'loading' && (
           <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">Reading what they have earned…</p>
         )}
