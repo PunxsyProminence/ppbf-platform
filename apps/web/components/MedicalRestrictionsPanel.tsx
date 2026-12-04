@@ -135,6 +135,39 @@ export function isStaffRestriction(value: unknown): value is StaffRestriction {
     && row.state in STATE_WORDS;
 }
 
+/** One Save of a restriction entry: the fields the server compares for its key, as the route stores them. */
+type SentRecord = Pick<StaffRestriction, 'source' | 'loss_of_consciousness' | 'start_date' | 'minimum_end_date' | 'linked_incident_id' | 'note'>;
+
+function sentOf(form: typeof EMPTY_RECORD): SentRecord {
+  return {
+    source: form.source,
+    loss_of_consciousness: form.loss_of_consciousness,
+    start_date: form.start_date,
+    minimum_end_date: form.minimum_end_date,
+    linked_incident_id: form.linked_incident_id.trim() || null,
+    note: form.note.trim(),
+  };
+}
+
+function sameRecord(a: SentRecord, b: SentRecord): boolean {
+  return a.source === b.source && a.loss_of_consciousness === b.loss_of_consciousness
+    && a.start_date === b.start_date && a.minimum_end_date === b.minimum_end_date
+    && (a.linked_incident_id || null) === (b.linked_incident_id || null) && (a.note || '') === (b.note || '');
+}
+
+/** An earlier Save of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355). */
+const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the restriction record saved as an earlier Save sent it. The change made after that was not saved.';
+
+/** What each write is called in its own recheck line, so two lines never name the same thing. */
+const WRITE_WORDS: Record<string, string> = {
+  record: 'the restriction record',
+  release: 'the release date',
+  lbc_informed: 'the LBC date',
+  void: 'the entered-in-error mark',
+};
+/** Lines that say a write saved: the "Not saved" stamp does not head a status line made only of these. */
+const SAVED_LINES: ReadonlySet<string> = new Set(Object.values(WRITE_WORDS).map((words) => recheckLine(words, 'saved')));
+
 export default function MedicalRestrictionsPanel({
   athletes = [],
   athleteId: chosenAthlete,
@@ -167,6 +200,21 @@ export default function MedicalRestrictionsPanel({
   // The athlete the panel is showing NOW. A read that comes back after the
   // coach picked someone else must not paint that other child's list.
   const shownFor = useRef('');
+  /* ONE ENTRY, ONE RESTRICTION (P3, OD-2026-11-19-009 "Failed saves"). The key of
+     the restriction entry in the record form: made on its first Save, sent on every
+     Save of it, so a press after a save whose answer was lost is answered with the
+     restriction the first one recorded instead of recording it twice
+     (medicalRestrictions.ts). Page memory only, never stored on the device.
+     Dropped once the record is confirmed saved -- also when a later read of the
+     list shows it there -- and whenever a new entry starts: another athlete, or
+     the form closed. */
+  const recordKey = useRef<{
+    athleteId: string;
+    key: string | null;
+    /** The list at the entry's first Save, and what each Save of it sent: a new row matching one is the entry saved. */
+    before: ReadonlySet<string> | null;
+    sent: SentRecord[];
+  } | null>(null);
 
   const read = useCallback(async (forAthlete: string): Promise<StaffRestriction[] | null> => {
     shownFor.current = forAthlete;
@@ -202,6 +250,7 @@ export default function MedicalRestrictionsPanel({
   useEffect(() => {
     if (chosenAthlete === undefined) return;
     /* eslint-disable react-hooks/set-state-in-effect */
+    recordKey.current = null;
     setRefusal(null);
     setRecordOpen(false);
     setRecord(EMPTY_RECORD);
@@ -219,6 +268,7 @@ export default function MedicalRestrictionsPanel({
 
   const chooseAthlete = (next: string) => {
     setPickedAthlete(next);
+    recordKey.current = null;
     setRefusal(null);
     setRecordOpen(false);
     setRecord(EMPTY_RECORD);
@@ -227,10 +277,12 @@ export default function MedicalRestrictionsPanel({
   };
 
   /** `landed` reads the re-read list and says saved, not_saved or unknown. It is
-      used only when a write got no usable answer (SAVEFAIL-2 P2). */
+      used only when a write got no usable answer (SAVEFAIL-2 P2). `reusedLine` is
+      what a record's REUSED answer says, when the form changed after an earlier Save. */
   const post = async (
     body: Record<string, unknown>,
     landed: (after: StaffRestriction[], before: StaffRestriction[]) => RecheckOutcome,
+    reusedLine?: string,
   ): Promise<boolean> => {
     setBusy(true);
     setRefusal(null);
@@ -238,6 +290,7 @@ export default function MedicalRestrictionsPanel({
     const before = rows;
     let dropped = false;
     let ok = false;
+    let reused = false;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/medical-restrictions`, {
         method: 'POST',
@@ -246,7 +299,18 @@ export default function MedicalRestrictionsPanel({
         body: JSON.stringify(body),
       });
       if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; code?: unknown };
+        // This entry's own key has already recorded a restriction: the key is this
+        // entry's alone, so an earlier Save of it landed though its answer was lost,
+        // with what the form held then. That is a confirmed save, as
+        // SessionStaffNotesPanel takes its own key's refusal; the list read below
+        // shows the restriction as it was recorded. If the form changed after an
+        // earlier Save, that change did not save, and the line says so.
+        if (body.action === 'record' && payload.code === 'MEDICAL_RESTRICTION_REQUEST_KEY_REUSED') {
+          reused = true;
+          if (shownFor.current === forAthlete) setRefusal(reusedLine ?? recheckLine('the restriction record', 'saved'));
+          return true;
+        }
         if (shownFor.current === forAthlete) setRefusal(refusalWords({ error: payload.error, status: response.status }));
         return false;
       }
@@ -255,19 +319,40 @@ export default function MedicalRestrictionsPanel({
       // Not known either way: the re-read below decides what is said.
       dropped = true;
     } finally {
-      setBusy(false);
       // Re-read so the list on screen is what the server says, never what this
       // form assumed -- but only while the same member is still shown. The
       // member picker is also locked while a save runs; this covers the rest.
+      // Everything stays locked until that read lands, so an earlier write's
+      // re-read can never answer for a later Save, and the form cannot change
+      // under it.
       if (shownFor.current === forAthlete) {
         const after = await read(forAthlete);
         if (dropped && shownFor.current === forAthlete) {
           let outcome: RecheckOutcome = 'unknown';
           if (after && before) outcome = landed(after, before);
-          setRefusal(recheckLine('the restriction record', outcome));
+          setRefusal(recheckLine(WRITE_WORDS[String(body.action)] ?? 'the restriction record', outcome));
           ok = outcome === 'saved';
         }
+        // Any later read that lists the entry sent under the kept key -- after a
+        // release, LBC date or void on another row too -- is a confirmed save of
+        // it: the entry ends and the form closes, said as saved, or with the
+        // change in the form said not saved. A record answered ok or REUSED is
+        // settled already; a record's own re-read is decided here too.
+        const kept = recordKey.current;
+        const settled = body.action === 'record' && ((ok && !dropped) || reused);
+        const known = kept?.before ?? (body.action === 'record' && before ? new Set(before.map((r) => r.restriction_id)) : null);
+        if (!settled && after && known && kept?.athleteId === forAthlete && shownFor.current === forAthlete) {
+          const saved = after.find((r) => !known.has(r.restriction_id) && kept.sent.some((s) => sameRecord(s, r)));
+          if (saved) {
+            recordKey.current = null;
+            setRecordOpen(false);
+            setRecord(EMPTY_RECORD);
+            const line = sameRecord(saved, sentOf(record)) ? recheckLine('the restriction record', 'saved') : SAVED_NOT_CHANGE;
+            setRefusal((shown) => (shown && shown !== line && body.action !== 'record' ? `${shown} ${line}` : line));
+          }
+        }
       }
+      setBusy(false);
     }
     return ok;
   };
@@ -281,24 +366,41 @@ export default function MedicalRestrictionsPanel({
       setRefusal('Enter the start date and the minimum end date.');
       return;
     }
+    if (recordKey.current?.athleteId !== athleteId) {
+      recordKey.current = {
+        athleteId,
+        key: typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : null,
+        before: rows ? new Set(rows.map((r) => r.restriction_id)) : null,
+        sent: [],
+      };
+    }
+    const entry = sentOf(record);
+    const { key, sent } = recordKey.current;
+    // Changed since an earlier Save of this entry: then a REUSED answer means that
+    // earlier Save is what saved (the same send would have been answered as a
+    // replay), so this change did not. Every earlier Save counts, not only the
+    // first: a change made and then undone still leaves a changed one saved.
+    const changed = sent.some((s) => !sameRecord(s, entry));
+    sent.push(entry);
     const saved = await post({
       action: 'record',
       athlete_id: athleteId,
-      source: record.source,
-      loss_of_consciousness: record.loss_of_consciousness,
-      start_date: record.start_date,
-      minimum_end_date: record.minimum_end_date,
-      ...(record.linked_incident_id.trim() ? { linked_incident_id: record.linked_incident_id.trim() } : {}),
-      ...(record.note.trim() ? { note: record.note.trim() } : {}),
+      source: entry.source,
+      loss_of_consciousness: entry.loss_of_consciousness,
+      start_date: entry.start_date,
+      minimum_end_date: entry.minimum_end_date,
+      ...(entry.linked_incident_id ? { linked_incident_id: entry.linked_incident_id } : {}),
+      ...(entry.note ? { note: entry.note } : {}),
+      ...(key ? { request_key: key } : {}),
     }, (after, before) => {
       const known = new Set(before.map((r) => r.restriction_id));
       const added = after.filter((r) => !known.has(r.restriction_id));
-      if (added.some((r) => r.start_date === record.start_date && r.minimum_end_date === record.minimum_end_date
-        && r.source === record.source)) return 'saved';
+      if (added.some((r) => sent.some((s) => sameRecord(s, r)))) return 'saved';
       // "Did not save" only when nothing new is on the list at all.
       return added.length === 0 ? 'not_saved' : 'unknown';
-    });
+    }, changed ? SAVED_NOT_CHANGE : undefined);
     if (saved) {
+      recordKey.current = null;
       setRecordOpen(false);
       setRecord(EMPTY_RECORD);
     }
@@ -494,40 +596,40 @@ export default function MedicalRestrictionsPanel({
               <div className="mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2">
                 <div className="field">
                   <label className="t-label" htmlFor="mr-source">Source</label>
-                  <select id="mr-source" className="select input--kiosk" required value={record.source} onChange={(event) => setRecord((r) => ({ ...r, source: event.target.value }))}>
+                  <select id="mr-source" className="select input--kiosk" required disabled={busy} value={record.source} onChange={(event) => setRecord((r) => ({ ...r, source: event.target.value }))}>
                     <option value="">Choose…</option>
                     {SOURCES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </div>
                 <div className="field">
                   <label className="t-label" htmlFor="mr-loc">Loss of consciousness</label>
-                  <select id="mr-loc" className="select input--kiosk" required value={record.loss_of_consciousness} onChange={(event) => setRecord((r) => ({ ...r, loss_of_consciousness: event.target.value }))}>
+                  <select id="mr-loc" className="select input--kiosk" required disabled={busy} value={record.loss_of_consciousness} onChange={(event) => setRecord((r) => ({ ...r, loss_of_consciousness: event.target.value }))}>
                     <option value="">Choose…</option>
                     {LOC_VALUES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                 </div>
                 <div className="field">
                   <label className="t-label" htmlFor="mr-start">Start date</label>
-                  <input id="mr-start" type="date" className="input input--kiosk" value={record.start_date} onChange={(event) => setRecord((r) => ({ ...r, start_date: event.target.value }))} />
+                  <input id="mr-start" type="date" className="input input--kiosk" disabled={busy} value={record.start_date} onChange={(event) => setRecord((r) => ({ ...r, start_date: event.target.value }))} />
                 </div>
                 <div className="field">
                   <label className="t-label" htmlFor="mr-end">Minimum end date</label>
-                  <input id="mr-end" type="date" className="input input--kiosk" value={record.minimum_end_date} onChange={(event) => setRecord((r) => ({ ...r, minimum_end_date: event.target.value }))} />
+                  <input id="mr-end" type="date" className="input input--kiosk" disabled={busy} value={record.minimum_end_date} onChange={(event) => setRecord((r) => ({ ...r, minimum_end_date: event.target.value }))} />
                 </div>
               </div>
               <div className="field mt-[var(--s3)]">
                 <label className="t-label" htmlFor="mr-incident">Incident id (optional)</label>
-                <input id="mr-incident" className="input input--kiosk" maxLength={200} value={record.linked_incident_id} onChange={(event) => setRecord((r) => ({ ...r, linked_incident_id: event.target.value }))} />
+                <input id="mr-incident" className="input input--kiosk" maxLength={200} disabled={busy} value={record.linked_incident_id} onChange={(event) => setRecord((r) => ({ ...r, linked_incident_id: event.target.value }))} />
               </div>
               <div className="field mt-[var(--s3)]">
                 <label className="t-label" htmlFor="mr-note">Staff note (optional — the athlete and their parent never see this)</label>
-                <textarea id="mr-note" className="textarea input--kiosk" rows={2} maxLength={2000} value={record.note} onChange={(event) => setRecord((r) => ({ ...r, note: event.target.value }))} />
+                <textarea id="mr-note" className="textarea input--kiosk" rows={2} maxLength={2000} disabled={busy} value={record.note} onChange={(event) => setRecord((r) => ({ ...r, note: event.target.value }))} />
               </div>
               <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s3)]">
                 <button type="button" className="btn" disabled={busy} aria-busy={busy} onClick={() => void submitRecord()}>
                   {busy ? 'Saving…' : 'Save restriction'}
                 </button>
-                <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setRecordOpen(false); setRecord(EMPTY_RECORD); setRefusal(null); }}>
+                <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { recordKey.current = null; setRecordOpen(false); setRecord(EMPTY_RECORD); setRefusal(null); }}>
                   Cancel
                 </button>
               </div>
@@ -540,9 +642,11 @@ export default function MedicalRestrictionsPanel({
 
           {refusal ? (
             <div className="mt-[var(--s3)]" role="alert">
-              <span className="stamp stamp--brass stamp--flat stamp--kiosk">
-                <i aria-hidden="true">▲</i> Not saved
-              </span>
+              {refusal.split(/ (?=The connection dropped)/).every((part) => SAVED_LINES.has(part)) ? null : (
+                <span className="stamp stamp--brass stamp--flat stamp--kiosk">
+                  <i aria-hidden="true">▲</i> Not saved
+                </span>
+              )}
               <p className="t-body mt-[var(--s2)]">{refusal}</p>
             </div>
           ) : null}
