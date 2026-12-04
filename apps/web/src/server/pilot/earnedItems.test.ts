@@ -16,6 +16,7 @@ import {
 import { listConfirmedMembershipsForAthlete } from './onePercentClub';
 import { SESSION_SEAL_THRESHOLDS, readEarnedItems } from './earnedItems';
 import { WALL_MILESTONES } from './wallDisplay';
+import { CONSISTENCY_THRESHOLDS } from '@/src/shared/achievementPaths';
 import { MILESTONES as TRAINING_CARD_SEALS } from '@/components/TrainingCard';
 
 jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
@@ -113,10 +114,12 @@ beforeEach(() => {
   ]);
 });
 
-describe('the seal ladder is the training card\'s and the TV\'s', () => {
-  test('one ladder in three places', () => {
-    expect([...SESSION_SEAL_THRESHOLDS]).toEqual([...TRAINING_CARD_SEALS]);
-    expect([...SESSION_SEAL_THRESHOLDS]).toEqual([...WALL_MILESTONES]);
+describe('the page\'s seal ladder', () => {
+  test('starts at the first session (Q-W A); the training card and the TV keep theirs from 5', () => {
+    expect([...SESSION_SEAL_THRESHOLDS]).toEqual([1, 5, 13, 34, 89, 233]);
+    expect([...SESSION_SEAL_THRESHOLDS]).toEqual([...CONSISTENCY_THRESHOLDS]);
+    expect([...TRAINING_CARD_SEALS]).toEqual(SESSION_SEAL_THRESHOLDS.slice(1));
+    expect([...WALL_MILESTONES]).toEqual(SESSION_SEAL_THRESHOLDS.slice(1));
   });
 });
 
@@ -128,7 +131,7 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
     const [sql, params] = sealQueryCalls()[0];
     expect(sql).toContain('completed_flag = true');
     expect(sql).toContain('row_number() over (order by date asc, session_id asc)');
-    expect(params).toEqual([ORG, ATHLETE, [5, 13, 34, 89, 233]]);
+    expect(params).toEqual([ORG, ATHLETE, [1, 5, 13, 34, 89, 233]]);
     for (const read of [mockAwards, mockGoals, mockMemberships]) {
       expect(read).toHaveBeenCalledWith(ORG, ATHLETE);
     }

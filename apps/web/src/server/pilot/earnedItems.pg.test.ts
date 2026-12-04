@@ -272,10 +272,10 @@ function read(readerRole: 'athlete' | 'coach' | 'parent' = 'athlete', athleteId 
 describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
   test('session seals: completed sessions only, dated by the crossing session', async () => {
     await withDatabase(async (client) => {
-      // 14 completed sessions on days 1..14, with an incomplete one before each of the 5th and the
-      // 13th: if incomplete sessions counted, both crossings would land a day earlier.
+      // 14 completed sessions, with an incomplete one the day before each of the 1st, 5th and 13th:
+      // if incomplete sessions counted, every crossing would land a day earlier.
       for (let n = 1; n <= 14; n += 1) {
-        if (n === 5 || n === 13) await session(client, ATHLETE, `s-skip-${n}`, dayOf(n * 2 - 1), false);
+        if (n === 1 || n === 5 || n === 13) await session(client, ATHLETE, `s-skip-${n}`, dayOf(n * 2 - 1), false);
         await session(client, ATHLETE, `s-${String(n).padStart(2, '0')}`, dayOf(n * 2), true);
       }
       // Another athlete's 40 completed sessions must not lend this one a seal.
@@ -285,10 +285,12 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
       expect(earned.session_seals).toEqual([
         { sessions: 13, earned_on: dayOf(26) },
         { sessions: 5, earned_on: dayOf(10) },
+        // "Walked in": the first completed session (Q-W A).
+        { sessions: 1, earned_on: dayOf(2) },
       ]);
 
       const other = await read('coach', OTHER_ATHLETE);
-      expect(other.session_seals.map((s) => s.sessions)).toEqual([34, 13, 5]);
+      expect(other.session_seals.map((s) => s.sessions)).toEqual([34, 13, 5, 1]);
     });
   });
 
@@ -456,7 +458,7 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
 
       // The other gym's read sees its own child's record, so the rows are really there.
       const elsewhere = await readEarnedItems({ organizationId: OTHER_ORG, athleteId: ATHLETE, readerRole: 'coach' });
-      expect(elsewhere.session_seals.map((s) => s.sessions)).toEqual([5]);
+      expect(elsewhere.session_seals.map((s) => s.sessions)).toEqual([5, 1]);
       expect(elsewhere.milestones).toHaveLength(1);
       expect(elsewhere.recognitions).toHaveLength(1);
       expect(elsewhere.goals_reached).toHaveLength(1);
