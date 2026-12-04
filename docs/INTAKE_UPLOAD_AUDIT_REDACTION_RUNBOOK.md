@@ -24,7 +24,8 @@ key that carried the name; `details.knowledge_gap` was a fixed sentence per clas
 - Not touched: any other event_type. The upload's other audit rows (`shadow_classification`,
   `shadow_routing`) never held the name (`git show 40df6e742^`). The name also sits outside
   `pilot.audit_events` (the intake tables, `pilot.shadow_events` payloads,
-  `pilot.shadow_authority_checks` metadata); this ruling does not cover those.
+  `pilot.shadow_authority_checks` metadata). App Overwatch applied this ruling's principle to the
+  copies there (OD-2026-12-03-017 item 7); `redact-intake-file-name-copies`, below, reports them.
 - One `pilot.audit_events` row (`event_type = 'update'`, `entity_type = 'audit_details_redaction'`,
   `entity_id` = the organization, or `no-organization`) per affected organization, holding the
   fingerprint, counts, the redacted audit_ids and the ruling.
@@ -58,3 +59,51 @@ whether it has `research_requirement`). The apply re-reads the rows with them lo
 approved. It also refuses if the update touches a different number of rows than planned, if any row
 in scope is left unredacted, or if any other key of a planned row changed, and commits only after
 those checks. The CI suite `redactIntakeUploadAudit.pg.test.ts` is the rehearsal.
+
+## The copies outside the audit rows — `redact-intake-file-name-copies`
+
+An upload also writes the file name into up to five tables
+(`apps/web/app/api/pilot/shadow/upload/route.ts`; a refused upload writes only its authority check,
+and an upload into an existing case writes no case). App Overwatch's GO on #2398
+(OD-2026-12-03-017 item 7) covers four of them. Q1 A: the copies; the
+document's own name, `pilot.intake_documents.file_name`, stays, because reviewers open the document
+by it. Q2 A: every row that matches by structure, at any date, so the tool can be run again.
+
+| Table | Rows it selects (by structure, never a text match) | The copy |
+|---|---|---|
+| `pilot.shadow_events` | `event_name` `SHADOW_UPLOAD_CLASSIFIED_AND_ROUTED`, `entity_type` `shadow_intake` | `payload.file_name`, `payload.research_requirement` |
+| `pilot.shadow_authority_checks` | `action` `intake.shadow_upload`, allowed or refused | `metadata.file_name` |
+| `pilot.intake_cases` | `source_shadow_intake_id` set | `payload.file_name`; `summary` only when it is exactly `SHADOW upload: ` and that name |
+| `pilot.shadow_intake` | every row (the upload is its only writer) | `file_name` |
+
+A jsonb that already holds `redacted_at` is counted as done.
+
+**Report only, for now.** The workflow has no mode input and the tool refuses an apply
+(`APPLY_NOT_AVAILABLE`). It prints the `plan_fingerprint`, then, per table, `to_redact` and
+`already_redacted` (with `holding_file_name` and `holding_research_requirement` for
+`shadow_events`, and `summary_other_form` for `intake_cases`), then
+`stored_paths_outside_quarantine`. The scope is always every organization. It never prints an id, an organization,
+a date or a value. Apply mode comes in a later PR, and it will act only on a reviewed fingerprint.
+
+**Stored paths (Q4 A, #2398 comment 7398684036).** From 2026-07-13 to 2026-07-24 the route stored each upload under a path
+that held the file name. The report counts those rows by structure: `shadow_intake.file_path` and
+`intake_documents.blob_path` not under `quarantine/`, and the `pilot.documents` rows promoted from
+them. Nothing changes them: the path is the stored file's key. If a count is not 0, renaming the
+stored files is separate work, which App Overwatch assigns; it needs storage access.
+
+### Running it (Overwatch)
+
+The job runs on the Azure runner when `PPBF_AZURE_DB_RUNNER` is `'true'` and the run is from main.
+- The runner's guard admits it only once the runner image carries its line in
+  `infra/gh-runner/allowed-jobs.txt`: a rebuild and a roll (`infra/gh-runner/README.md`, Upkeep).
+  Until then, a dispatch from main with the switch on is refused by the guard; nothing is read.
+- The runner stops an hour after its container starts (`REPLICA_TIMEOUT_SECONDS` 3600), and `launch`
+  starts it before the production approval is asked for. Dispatch production when the approver is
+  ready. If the approval came too late, cancel the run and dispatch again. Re-run with "Re-run all
+  jobs", never "Re-run failed jobs".
+
+1. `target` staging. A smoke test of the workflow.
+2. `target` production, on Jason's word. It runs in the `production` environment, so it waits for
+   that environment's GitHub approval. Report the counts and the fingerprint to Jason.
+3. It can be run again, production each time on Jason's word. A later report counts what is left,
+   including rows that uploads have written since.
