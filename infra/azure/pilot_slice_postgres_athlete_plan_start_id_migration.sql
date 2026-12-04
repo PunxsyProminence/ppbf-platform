@@ -26,9 +26,30 @@
 --    and no index under it, so a delete on workout_issues scanned the marks.
 --    Partial, because most marks name no issue. It changes no behaviour.
 --
--- Idempotent like every migration in this directory: `add column if not
--- exists`, `create index if not exists`, and `comment on` re-states the same
--- text. No begin;/commit; here: the runner
+-- A RE-RUN TAKES NO LOCK. The `all` chain re-runs this file on every release,
+-- and `add column if not exists` / `create index if not exists` take their
+-- table lock BEFORE they look, so on their own they would queue an ACCESS
+-- EXCLUSIVE lock on pilot.athlete_development_blocks every release (every read
+-- of the table waiting behind it). Each change below reads the catalog first
+-- and runs only when its object is missing (the FU-1 pattern, #2380); the
+-- catalog reads take no table lock.
+--
+-- Each guard RETURNS early rather than wrapping its statement in `if ... then`,
+-- so the create index and the alter table each begin a statement of their own.
+-- The pre-deploy schema check (apps/web/scripts/pilot-verify-schema.mjs) splits
+-- a file on `;` and reads only a statement that STARTS with `create index` or
+-- `alter table`; wrapped in an if, both objects would drop out of what it
+-- expects, unnoticed. athletePlanStartIdMigration.pg.test.ts pins that it reads
+-- both.
+--
+-- THE INDEX FIRST, THE COLUMN LAST, on the first apply. Locks are held to the
+-- commit, so the ACCESS EXCLUSIVE lock on the blocks table is taken last and
+-- held only for the rest of the transaction. Waiting for it while holding the
+-- index build's SHARE lock on the marks table holds up writes to the marks for
+-- up to the runner's lock_timeout (reads go on); the other order would hold up
+-- every read of the blocks instead.
+--
+-- No begin;/commit; here: the runner
 -- (apps/web/scripts/pilot-apply-athlete-plan-start-id-migration.mjs) opens the
 -- transaction and sets its lock timeout.
 --
@@ -55,12 +76,45 @@ begin
 end;
 $$;
 
-alter table pilot.athlete_development_blocks
-  add column if not exists start_id uuid null;
+-- The index under the marks' issue key (item 2 above), only when it is missing.
+do $$
+begin
+  if to_regclass('pilot.idx_athlete_track_session_progress_by_issue') is not null then
+    return;
+  end if;
+  create index if not exists idx_athlete_track_session_progress_by_issue
+    on pilot.athlete_track_session_progress(organization_id, issue_id)
+    where issue_id is not null;
+end;
+$$;
 
-create index if not exists idx_athlete_track_session_progress_by_issue
-  on pilot.athlete_track_session_progress(organization_id, issue_id)
-  where issue_id is not null;
+-- The start id (item 1 above), only when it is missing. Nullable, no default,
+-- no backfill.
+do $$
+begin
+  if exists (
+    select 1 from pg_attribute
+     where attrelid = to_regclass('pilot.athlete_development_blocks')
+       and attname = 'start_id' and not attisdropped
+  ) then
+    return;
+  end if;
+  alter table pilot.athlete_development_blocks
+    add column if not exists start_id uuid null;
+end;
+$$;
 
-comment on column pilot.athlete_development_blocks.start_id is
-  'Optional. One id shared by every block one start of a training plan wrote (athleteTrackStart.ts). The plan reads group a start by it; null (every block written before it existed, and every block written by hand) keeps the computed grouping. Says which blocks belong together and nothing else: no load, readiness or adherence is derived from it.';
+-- Its comment, only when it differs (COMMENT ON takes a lock on the table too).
+do $$
+declare
+  wanted constant text := 'Optional. One id shared by every block one start of a training plan wrote (athleteTrackStart.ts). The plan reads group a start by it, and null (every block written before it existed, and every block written by hand) keeps the computed grouping. Says which blocks belong together and nothing else: no load, readiness or adherence is derived from it.';
+begin
+  if col_description(
+       to_regclass('pilot.athlete_development_blocks'),
+       (select attnum from pg_attribute
+         where attrelid = to_regclass('pilot.athlete_development_blocks') and attname = 'start_id' and not attisdropped)
+     ) is distinct from wanted then
+    execute format('comment on column pilot.athlete_development_blocks.start_id is %L', wanted);
+  end if;
+end;
+$$;

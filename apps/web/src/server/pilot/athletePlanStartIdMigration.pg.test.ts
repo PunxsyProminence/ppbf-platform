@@ -18,10 +18,14 @@
 //    names.
 // 2. It changes no row: every block written before it reads start_id null.
 // 3. It is re-runnable: a second and third apply through the runner change
-//    nothing, and the index is still there.
+//    nothing, and the index is still there. A re-run's statements lock
+//    nothing, and the whole re-run (with the readiness read) holds up no read
+//    or write of either table.
 // 4. The runner refuses a database where it never ran, and one where the
-//    column or the index is not what this migration makes.
-// 5. It refuses, by name, a database missing a table it depends on.
+//    column or the index is not what this migration makes (another type, a
+//    default, no predicate, other columns, left invalid).
+// 5. It refuses, by name, a database missing anything it depends on.
+// 6. The pre-deploy schema check reads both objects out of the file.
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -52,6 +56,7 @@ const DATA_DIR = path.join(os.tmpdir(), `ppbf-athlete-plan-start-id-pg-test-${Da
 const SERVER_SCRIPT_PATH = path.resolve(__dirname, '../../../scripts/test-embedded-pg-server.mjs');
 const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
 const RUNNER_PATH = path.resolve(__dirname, '../../../scripts/pilot-apply-athlete-plan-start-id-migration.mjs');
+const VERIFY_SCHEMA_PATH = path.resolve(__dirname, '../../../scripts/pilot-verify-schema.mjs');
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 const MIGRATION_FILE = 'pilot_slice_postgres_athlete_plan_start_id_migration.sql';
 const SOURCE_TRACK_FILE = 'pilot_slice_postgres_athlete_development_block_source_track_migration.sql';
@@ -378,6 +383,24 @@ describe('where the migration sits', () => {
   });
 });
 
+describe('the pre-deploy schema check', () => {
+  test('pilot-verify-schema.mjs reads the file and expects the column and the index, and nothing else', async () => {
+    // The guards return early so that each change starts a statement of its own:
+    // the check reads only a statement that STARTS with `alter table` or
+    // `create index`, and inside an `if` both would drop out of what it expects.
+    process.env.PPBF_SCHEMA_VERIFY_SKIP_MAIN = 'true';
+    const verify = await nativeDynamicImport(pathToFileURL(VERIFY_SCHEMA_PATH).href);
+    const expected = (verify.expectedObjectsFrom as (files: string[]) => Record<string, Set<string>>)([
+      path.join(INFRA_DIR, MIGRATION_FILE),
+    ]);
+    expect([...expected.columns]).toEqual(['athlete_development_blocks.start_id']);
+    expect([...expected.indexes]).toEqual([INDEX]);
+    expect([...expected.tables]).toEqual([]);
+    expect([...expected.constraints]).toEqual([]);
+    expect([...expected.views]).toEqual([]);
+  });
+});
+
 describe('what it adds', () => {
   test('before it there is no start id and no issue index; after it, a nullable uuid with no default and the partial index', async () => {
     const before = await cloneOf(BEFORE);
@@ -469,6 +492,66 @@ describe('it is re-runnable', () => {
     }
   });
 
+  test('a re-run never holds up a read or a write: it finishes through the runner while another transaction holds both tables in EXCLUSIVE mode', async () => {
+    // EXCLUSIVE conflicts with every lock mode but ACCESS SHARE, so this
+    // finishing shows the whole re-run (the file, then the readiness read)
+    // takes nothing a read or a write would wait on. Unguarded, `add column if
+    // not exists` takes ACCESS EXCLUSIVE and `create index if not exists`
+    // SHARE before they look; every release re-runs this file, so each would
+    // queue here for the runner's 10-second lock_timeout and fail the release,
+    // and the blocks table's every read would queue behind it meanwhile.
+    const after = await cloneOf(AFTER);
+    const holder = new Client({ connectionString: connectionStringFor(after.database as string) });
+    await holder.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('lock table pilot.athlete_development_blocks, pilot.athlete_track_session_progress in exclusive mode');
+      const started = Date.now();
+      await applyMigrationTransaction(after, migrationSql);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(await startIdColumn(after)).toEqual([{ data_type: 'uuid', is_nullable: 'YES', column_default: null }]);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => {});
+      await holder.end();
+      await after.end();
+    }
+  });
+
+  test('the file locks nothing on a re-run, and on the first apply only what its header names', async () => {
+    const heldAfter = async (client: Client) => {
+      await client.query('BEGIN');
+      try {
+        await client.query(migrationSql);
+        return (
+          await client.query(
+            `select c.relname, l.mode from pg_locks l join pg_class c on c.oid = l.relation
+              where l.pid = pg_backend_pid() and c.relnamespace = 'pilot'::regnamespace
+              order by 1, 2`,
+          )
+        ).rows;
+      } finally {
+        await client.query('ROLLBACK');
+      }
+    };
+    const after = await cloneOf(AFTER);
+    const before = await cloneOf(BEFORE);
+    try {
+      expect(await heldAfter(after)).toEqual([]);
+      // SHARE on the marks for the index build; ACCESS EXCLUSIVE on the blocks
+      // for the column, SHARE UPDATE EXCLUSIVE for its comment; and the new
+      // index's own lock on itself.
+      expect(await heldAfter(before)).toEqual([
+        { relname: 'athlete_development_blocks', mode: 'AccessExclusiveLock' },
+        { relname: 'athlete_development_blocks', mode: 'ShareUpdateExclusiveLock' },
+        { relname: 'athlete_track_session_progress', mode: 'ShareLock' },
+        { relname: INDEX, mode: 'AccessExclusiveLock' },
+      ]);
+    } finally {
+      await after.end();
+      await before.end();
+    }
+  });
+
   test('a start id written after it survives a re-run untouched', async () => {
     const after = await cloneOf(AFTER);
     try {
@@ -514,6 +597,53 @@ describe('the runner refuses what this migration did not make', () => {
       await wrongType.end();
       await noPredicate.end();
       await otherColumns.end();
+    }
+  });
+
+  test('a start_id with a default, or an index left invalid, is refused, and a re-run does not paper over either', async () => {
+    // A default would give every block written by hand or by older code a start
+    // id of its own, so each would read as a start by itself. An invalid index
+    // (a failed concurrent build) is never used by the planner.
+    const withDefault = await cloneOf(AFTER);
+    const invalidIndex = await cloneOf(AFTER);
+    try {
+      await withDefault.query(
+        `alter table pilot.athlete_development_blocks alter column start_id set default '00000000-0000-4000-8000-00000000c001'::uuid`,
+      );
+      await expect(applyMigrationTransaction(withDefault, migrationSql)).rejects.toThrow('ATHLETE_PLAN_START_ID_NOT_READY: start_id_ready');
+
+      await invalidIndex.query(`update pg_catalog.pg_index set indisvalid = false where indexrelid = to_regclass('pilot.${INDEX}')`);
+      await expect(applyMigrationTransaction(invalidIndex, migrationSql)).rejects.toThrow('ATHLETE_PLAN_START_ID_NOT_READY: issue_index_ready');
+    } finally {
+      await withDefault.end();
+      await invalidIndex.end();
+    }
+  });
+
+  test('without the source-track column it stops, by name, and leaves nothing behind', async () => {
+    const before = await cloneOf(BEFORE);
+    try {
+      await before.query('alter table pilot.athlete_development_blocks drop column source_track_block_id cascade');
+      await expect(applyMigrationTransaction(before, migrationSql)).rejects.toThrow(
+        'ATHLETE_PLAN_START_ID_NOT_READY: pilot.athlete_development_blocks.source_track_block_id does not exist',
+      );
+      expect(await issueIndex(before)).toEqual([]);
+      expect(await startIdColumn(before)).toEqual([]);
+    } finally {
+      await before.end();
+    }
+  });
+
+  test('without the marks table it stops, by name, and leaves nothing behind', async () => {
+    const before = await cloneOf(BEFORE);
+    try {
+      await before.query('drop table pilot.athlete_track_session_progress cascade');
+      await expect(applyMigrationTransaction(before, migrationSql)).rejects.toThrow(
+        'ATHLETE_PLAN_START_ID_NOT_READY: pilot.athlete_track_session_progress does not exist',
+      );
+      expect(await startIdColumn(before)).toEqual([]);
+    } finally {
+      await before.end();
     }
   });
 
