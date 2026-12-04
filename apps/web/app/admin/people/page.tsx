@@ -1783,8 +1783,9 @@ function PeopleConsoleContent({
                   Signed in, {strandedGuardians.length === 1 ? 'this account shows' : 'these accounts show'} no
                   children at all. Add the same email address again on “Add Coach, Staff Or Guardian”, choose
                   Parent / Guardian, and name their athlete.
-                  {/* staffProvisioning refuses an address held by a ppbf_local login. */}
-                  {strandedGuardians.some(isOldPinLogin)
+                  {/* staffProvisioning refuses an address held by a ppbf_local login.
+                      Said only where the row draws Repair Sign-In. */}
+                  {microsoftSession && strandedGuardians.some(canRepairSignIn)
                     && ' A login marked “Cannot sign in: old PIN login” needs Repair Sign-In on its row first.'}
                 </p>
                 <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
@@ -2173,8 +2174,10 @@ function PeopleConsoleContent({
                                repaired first. */
                             <p className="max-w-[34ch]">
                               {isOldPinLogin(member)
-                                ? 'This guardian resolves no children. Use Repair Sign-In first, then invite the same'
-                                  + ' email address again on “Add Coach, Staff Or Guardian” and name the athlete.'
+                                ? microsoftSession && canRepairSignIn(member)
+                                  ? 'This guardian resolves no children. Use Repair Sign-In first, then invite the same'
+                                    + ' email address again on “Add Coach, Staff Or Guardian” and name the athlete.'
+                                  : 'This guardian resolves no children.'
                                 : 'This guardian resolves no children, so they sign in to an empty page. Invite the same'
                                   + ' email address again on “Add Coach, Staff Or Guardian” and name the athlete to'
                                   + ' repair it.'}

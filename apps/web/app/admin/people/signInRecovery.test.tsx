@@ -525,6 +525,29 @@ describe('a guardian linked to no athlete', () => {
     expect(within(rowOf('old-parent@example.com')).queryByText(/they sign in to an empty page/)).toBeNull();
   });
 
+  it('names the repair step only where the row draws Repair Sign-In', async () => {
+    await renderConsole({
+      members: [
+        member('coach@example.com', 'coach'),
+        // An old PIN login with no address: no Repair button on its row.
+        member('old-nomail-parent', 'parent', { auth_provider: 'ppbf_local', login_email: null }),
+      ],
+    });
+
+    expect(screen.getByText(/1 guardian linked to no athlete/)).not.toBeNull();
+    expect(screen.queryByText(/needs Repair Sign-In on its row first/)).toBeNull();
+    expect(screen.queryByText(/Use Repair Sign-In first/)).toBeNull();
+    expect(screen.queryByText(/they sign in to an empty page/)).toBeNull();
+  });
+
+  it('on a PIN session the repair step is not named either', async () => {
+    mockSession.authProvider = 'ppbf_local';
+    await renderConsole();
+
+    expect(screen.queryByText(/needs Repair Sign-In on its row first/)).toBeNull();
+    expect(screen.queryByText(/Use Repair Sign-In first/)).toBeNull();
+  });
+
   it('on a Microsoft login: no repair step is named', async () => {
     await renderConsole({
       members: [
