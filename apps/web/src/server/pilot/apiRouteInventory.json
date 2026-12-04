@@ -16020,7 +16020,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Ends labelling mode: endLabellingMode revokes the labelling session in the caller's own cookie, the cookie is cleared, audit logout {action: labelling_mode_end}. Self-scoped like logout; the request names no account, and a full session is refused rather than signed out.",
+    "notes": "Ends labelling mode: endLabellingMode finds the mode by the row of the caller's own cookie and revokes every live row of that mode, so a hand-over is ended too; the cookie is cleared; audit logout {action: labelling_mode_end}, only when a row was revoked. Self-scoped like logout; the request names no account, and a full session is refused rather than signed out.",
     "mechanical": {
       "sessionGates": [
         "requireLabellingPrincipal"

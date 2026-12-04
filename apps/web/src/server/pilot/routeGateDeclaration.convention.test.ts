@@ -633,9 +633,10 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
   [
     'app/api/pilot/teach-shadow/labelling-mode/route.ts#DELETE',
     'SELF-SCOPED, the way logout is. It ends labelling mode on this device: '
-      + 'it revokes the one labelling session in the caller\'s own cookie '
-      + '(endLabellingMode, by the cookie\'s token hash and the resolved '
-      + 'principal\'s mode id) and clears the cookie. The request names no '
+      + 'endLabellingMode finds the mode by the row of the caller\'s own cookie '
+      + '(its labelling: token key) and, under the mode\'s lock, revokes every '
+      + 'live row of that mode in that row\'s gym, so a hand-over that committed '
+      + 'a moment before ends too; then it clears the cookie. The request names no '
       + 'account. It refuses a full session with 403, so it never signs '
       + 'anybody out of the full app. No role gate, so a labeller whose role '
       + 'has since changed can still end the session (design comment '
