@@ -16,9 +16,10 @@
 -- checks, foreign keys and indexes:
 --
 -- 1. pilot.teach_boxer_groups -- one row per boxer, per gym, NAMING NOBODY.
---    A server-minted id, the gym, a number (shown as "Boxer A", "Boxer B",
---    ... "Boxer AA"; the letter is derived from the number on screen, never
---    stored) and when it was made. There is no name, label, note, member,
+--    A server-minted id (a lowercase UUID, by check, so the key itself cannot
+--    carry a name or an athlete id), the gym, a number (shown as "Boxer A",
+--    "Boxer B", ... "Boxer AA"; the letter is derived from the number on
+--    screen, never stored) and when it was made. There is no name, label, note, member,
 --    participant or account column, and no free text at all: teaching footage
 --    names nobody (OD-2026-09-28-006 ruling 2), and the restricted link to the
 --    person filmed "is never a model input" (capture-participants migration
@@ -34,8 +35,8 @@
 --    another gym's boxer. Default MATCH SIMPLE: a take with no boxer set (every
 --    existing take) is not checked. ON DELETE RESTRICT: no code deletes a
 --    boxer, and a boxer named on a take must not vanish from under it. A
---    take's own delete (a session's retention delete cascades to its takes, as
---    today) is never blocked by this.
+--    take's own delete (for example through its session's ON DELETE CASCADE)
+--    is never blocked by these keys.
 --
 -- 3. pilot.capture_takes.adults_only_confirmed_at -- when a coach confirmed
 --    that everyone visible in this take is an adult; NULL is "not confirmed".
@@ -52,8 +53,8 @@
 --    file (the video element's videoWidth and videoHeight) at upload. Both or
 --    neither: NULL is "not recorded", and 0 or a negative size cannot be
 --    stored, so an unknown size is never shown as 0. Each is at most 16384, a
---    bound against a garbage value (twice the 7680 px width of 8K), not a
---    claim about any camera. Per file, because each phone in a grouped take
+--    bound against a garbage value (2^14, a little more than twice the
+--    7680 px width of 8K), not a claim about any camera. Per file, because each phone in a grouped take
 --    films at its own size, so a take has no single size. THERE IS NO FRAME
 --    RATE COLUMN: the video element exposes no frame rate, only counts of the
 --    frames it has played, and a rate is not estimated from those.
@@ -72,7 +73,9 @@
 --    browser gives a position as a time, and there is no frame rate to turn a
 --    time into a frame number (point 5). NULL is "not marked". It is above 0:
 --    a cue on the very first frame cannot be told from a recording that
---    started after the cue, and 0 must never stand in for "not marked".
+--    started after the cue, and 0 must never stand in for "not marked". No
+--    upper bound is set on purpose: no source gives a longest file, and the
+--    integer's own limit (about 24.8 days) is far past any recording.
 --
 -- THESE MARKS GATE NOTHING. "Filming for teaching the ml should never be
 -- restricted." (OD-2026-09-28-006 ruling 2.) Recording, attaching, cutting,
@@ -94,8 +97,10 @@
 -- every migration on every dispatch. Every change to an existing table is
 -- behind a catalog guard read BEFORE altering (`add column if not exists` and
 -- `create index if not exists` would each lock the table first and check
--- after), so a re-run takes no lock on pilot.capture_takes or
--- pilot.video_sessions, and puts back any one piece that went missing.
+-- after), so a re-run of this SQL takes no lock on pilot.capture_takes or
+-- pilot.video_sessions, and puts back any one piece that went missing. (The
+-- runner's readiness check after it opens each table for a moment; see the
+-- runner.)
 --
 -- DEPENDS ON pilot.capture_takes and pilot.video_sessions' capture columns
 -- (capture-sessions).
@@ -113,6 +118,8 @@ create table if not exists pilot.teach_boxer_groups (
   organization_id text not null,
   group_number integer not null,
   created_at timestamptz not null default now(),
+  constraint teach_boxer_groups_id_is_uuid
+    check (boxer_group_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
   constraint teach_boxer_groups_number_positive check (group_number > 0),
   constraint teach_boxer_groups_number_unique unique (organization_id, group_number),
   -- Not redundant with the primary key: it is the target of the composite

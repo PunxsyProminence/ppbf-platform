@@ -84,6 +84,11 @@ const SESSION_B = 'rs-takemarks-b';
 const TAKE_B = 'take-takemarks-b';
 const VIDEO_OLD = 'vid-takemarks-old';
 const VIDEO_LOOSE = 'vid-takemarks-loose';
+// A released file on a second closed take (no marks, like every released file today), and one
+// loose upload in each other status, so a rule that bites only on some status is seen.
+const TAKE_READY = 'take-takemarks-ready';
+const VIDEO_READY = 'vid-takemarks-ready';
+const OTHER_STATUSES = ['uploaded', 'infected', 'processing', 'error', 'archived'] as const;
 
 const ANGLES = ['front', 'front_45', 'side', 'rear_45', 'rear', 'overhead'];
 const NEW_TAKE_COLUMNS = ['fighter_1_boxer_group_id', 'fighter_2_boxer_group_id', 'adults_only_confirmed_at'];
@@ -103,6 +108,8 @@ const CHECKS = {
   video_sessions_camera_angle_check:
     "CHECK (((camera_angle IS NULL) OR (camera_angle = ANY (ARRAY['front'::text, 'front_45'::text, 'side'::text, 'rear_45'::text, 'rear'::text, 'overhead'::text]))))",
   teach_boxer_groups_number_positive: 'CHECK ((group_number > 0))',
+  teach_boxer_groups_id_is_uuid:
+    "CHECK ((boxer_group_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))",
   video_sessions_camera_height_check:
     "CHECK (((camera_height IS NULL) OR (camera_height = ANY (ARRAY['floor'::text, 'waist'::text, 'chest'::text, 'head'::text, 'above_head'::text]))))",
   video_sessions_sync_cue_check: 'CHECK (((sync_cue_ms IS NULL) OR (sync_cue_ms > 0)))',
@@ -187,22 +194,23 @@ async function addSessionAndTake(client: Client, org: string, coach: string, ses
 /** A file, inserted with the upload route's own column list (app/api/pilot/video/upload/route.ts). */
 async function addFile(
   client: Client,
-  params: { id: string; org: string; coach: string; session: string | null; take: string | null; cameraView: string | null },
+  params: { id: string; org: string; coach: string; session: string | null; take: string | null; cameraView: string | null; status?: string },
 ) {
   await client.query(
     `insert into pilot.video_sessions
        (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title, notes, blob_path, file_name, file_size_bytes, mime_type, status,
         recording_session_id, capture_take_id, camera_view_id, camera_view, recorded_at, capture_source, created_at, updated_at)
-     values ($1, $2, $3, null, 'Take', '', $2 || '/' || $1 || '/t.webm', 't.webm', 1024, 'video/webm', 'quarantined',
+     values ($1, $2, $3, null, 'Take', '', $2 || '/' || $1 || '/t.webm', 't.webm', 1024, 'video/webm', $8,
              $4, $5, $6, $7, now(), 'in_app_recording', now(), now())`,
-    [params.id, params.org, params.coach, params.session, params.take, randomUUID(), params.cameraView],
+    [params.id, params.org, params.coach, params.session, params.take, randomUUID(), params.cameraView, params.status ?? 'quarantined'],
   );
 }
 
 /**
- * Two gyms. In gym A, a closed session with one closed take and its file, the angle typed as
- * free text the way the capture screen takes it today, plus one ungrouped upload. In gym B, a
- * session with one take.
+ * Two gyms. In gym A, a closed session with two closed takes: the first with its file, the angle
+ * typed as free text the way the capture screen takes it today, the second with a released
+ * ('ready') file. Plus one ungrouped upload in each other status. In gym B, a session with one
+ * take.
  */
 async function seed(client: Client): Promise<void> {
   await client.query(
@@ -217,9 +225,18 @@ async function seed(client: Client): Promise<void> {
   await addSessionAndTake(client, ORG_A, COACH_A, SESSION_OLD, TAKE_OLD);
   await addFile(client, { id: VIDEO_OLD, org: ORG_A, coach: COACH_A, session: SESSION_OLD, take: TAKE_OLD, cameraView: 'left corner, by the ropes' });
   await addFile(client, { id: VIDEO_LOOSE, org: ORG_A, coach: COACH_A, session: null, take: null, cameraView: null });
+  for (const status of OTHER_STATUSES) {
+    await addFile(client, { id: `vid-takemarks-${status}`, org: ORG_A, coach: COACH_A, session: null, take: null, cameraView: null, status });
+  }
   await client.query(
     `update pilot.capture_takes set state = 'closed', closed_at = now() where capture_take_id = $1`,
     [TAKE_OLD],
+  );
+  await addSessionAndTake(client, ORG_A, COACH_A, SESSION_OLD, TAKE_READY, 2);
+  await addFile(client, { id: VIDEO_READY, org: ORG_A, coach: COACH_A, session: SESSION_OLD, take: TAKE_READY, cameraView: 'front', status: 'ready' });
+  await client.query(
+    `update pilot.capture_takes set state = 'closed', closed_at = now() where capture_take_id = $1`,
+    [TAKE_READY],
   );
   await client.query(
     `update pilot.recording_sessions set state = 'closed', closed_at = now() where recording_session_id = $1`,
@@ -494,9 +511,8 @@ describe('where the migration sits', () => {
     ]) {
       expect(walked.constraints.has(name)).toBe(true);
     }
-    // The guarded columns and indexes sit inside a `do` block, which the walk does not read; the
-    // runner's readiness reads them back instead (tested below).
-    expect(walked.columns.has('capture_takes.fighter_1_boxer_group_id')).toBe(false);
+    // The guarded columns and indexes sit inside a `do` block; the runner's readiness reads them
+    // back (tested below), whether or not this walk sees them.
   });
 
   test('the file creates one table, alters only the take and file tables, drops nothing and writes no row', () => {
@@ -514,6 +530,10 @@ describe('where the migration sits', () => {
     expect(sql).not.toMatch(/\bnot\s+valid\b/);
     expect(sql).not.toMatch(/\bcascade\b/);
     expect(sql).not.toMatch(/^\s*(begin|commit)\s*;/m);
+    // THESE MARKS GATE NOTHING: no trigger, rule, policy, function or view comes with them, and row
+    // security is not switched on, so nothing can refuse a recording, an upload or a release.
+    expect(sql).not.toMatch(/\bcreate\s+(or\s+replace\s+)?(function|procedure|trigger|rule|policy|view|materialized)\b/);
+    expect(sql).not.toMatch(/\brow\s+level\s+security\b|\bgrant\b|\brevoke\b/);
     // Nothing here reads or names a member or a restricted participant table.
     expect(sql).not.toMatch(/\b(athletes|athlete_id|capture_participants|recording_session_participants|video_capture_participants)\b/);
   });
@@ -538,8 +558,9 @@ describe('existing takes keep working', () => {
       // The typed angle is kept exactly as written.
       expect(now.files.find((file) => file.video_session_id === VIDEO_OLD)?.camera_view).toBe('left corner, by the ropes');
       // Every take and file is still in the database.
-      expect(now.takes).toHaveLength(2);
-      expect(now.files).toHaveLength(2);
+      expect(now.takes).toHaveLength(3);
+      expect(now.files).toHaveLength(3 + OTHER_STATUSES.length);
+      expect(now.files.find((file) => file.video_session_id === VIDEO_READY)?.status).toBe('ready');
     } finally {
       await before.end();
       await after.end();
@@ -598,6 +619,92 @@ describe('existing takes keep working', () => {
           { camera_angle: null, frame_width_px: null, frame_height_px: null, camera_height: null, sync_cue_ms: null },
         ]);
       }
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('the marks gate nothing', () => {
+  /** The take and file tables as they are, less this migration's own pieces, plus rules, policies and row security. */
+  async function othersOn(client: Client, table: string, ownNames: string[]) {
+    const { columns, constraints, indexes, triggers } = await shape(client, table);
+    const own = (text: string | undefined) => ownNames.some((name) => text === name || (text ?? '').includes(` ${name} `));
+    const { rows: security } = await client.query(
+      `select relrowsecurity, relforcerowsecurity from pg_class where oid = $1::regclass`,
+      [table],
+    );
+    const { rows: rules } = await client.query(
+      `select rulename from pg_rules where schemaname || '.' || tablename = $1 order by 1`,
+      [table],
+    );
+    const { rows: policies } = await client.query(`select polname from pg_policy where polrelid = $1::regclass order by 1`, [table]);
+    return {
+      columns: columns.filter((c) => !own(c.attname)),
+      constraints: constraints.filter((c) => !own(c.conname)),
+      indexes: indexes.filter((c) => !own(c.indexdef)),
+      triggers,
+      security,
+      rules,
+      policies,
+    };
+  }
+
+  const TAKE_PIECES = [
+    ...NEW_TAKE_COLUMNS,
+    'capture_takes_fighter_1_boxer_group_fk',
+    'capture_takes_fighter_2_boxer_group_fk',
+    'capture_takes_fighter_2_needs_fighter_1',
+    'capture_takes_fighters_distinct',
+    'idx_capture_takes_fighter_1_group',
+    'idx_capture_takes_fighter_2_group',
+  ];
+  const FILE_PIECES = [
+    ...NEW_FILE_COLUMNS,
+    'video_sessions_camera_angle_check',
+    'video_sessions_frame_size_check',
+    'video_sessions_camera_height_check',
+    'video_sessions_sync_cue_check',
+  ];
+
+  test('nothing else is added to the take and file tables: no trigger, rule, policy, other rule or index, and row security unchanged', async () => {
+    const before = await cloneOf(BEFORE);
+    const after = await cloneOf(AFTER);
+    try {
+      expect(await othersOn(after, 'pilot.capture_takes', TAKE_PIECES)).toEqual(await othersOn(before, 'pilot.capture_takes', TAKE_PIECES));
+      expect(await othersOn(after, 'pilot.video_sessions', FILE_PIECES)).toEqual(await othersOn(before, 'pilot.video_sessions', FILE_PIECES));
+      // And the boxer table carries none of these either.
+      const groups = await othersOn(after, 'pilot.teach_boxer_groups', []);
+      expect({ triggers: groups.triggers, rules: groups.rules, policies: groups.policies, security: groups.security }).toEqual({
+        triggers: [],
+        rules: [],
+        policies: [],
+        security: [{ relrowsecurity: false, relforcerowsecurity: false }],
+      });
+    } finally {
+      await before.end();
+      await after.end();
+    }
+  });
+
+  test('a capture file with no marks is stored and released as today, in every status', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      // The scanner's release: a quarantined capture file goes to ready with no angle, height,
+      // size, sync cue, boxer or confirmation set.
+      await expect(
+        client.query(`update pilot.video_sessions set status = 'ready' where video_session_id = $1`, [VIDEO_OLD]),
+      ).resolves.toMatchObject({ rowCount: 1 });
+      for (const status of ['uploaded', 'quarantined', 'infected', 'processing', 'ready', 'error', 'archived']) {
+        await expect(
+          addFile(client, { id: `vid-${randomUUID()}`, org: ORG_B, coach: COACH_B, session: SESSION_B, take: TAKE_B, cameraView: null, status }),
+        ).resolves.toBeUndefined();
+      }
+      const { rows } = await client.query(
+        `select count(*)::int as n from pilot.video_sessions
+          where status = 'ready' and camera_angle is null and frame_width_px is null and camera_height is null and sync_cue_ms is null`,
+      );
+      expect(rows).toEqual([{ n: 3 }]);
     } finally {
       await client.end();
     }
@@ -776,7 +883,8 @@ describe('who is in frame', () => {
       await expect(
         client.query(`delete from pilot.teach_boxer_groups where boxer_group_id = $1`, [boxer]),
       ).rejects.toMatchObject({ code: '23001', constraint: 'capture_takes_fighter_1_boxer_group_fk' });
-      // A session's retention delete cascades to its takes, as today; the boxer stays.
+      // A take's own delete is not blocked by these keys (here through its session's ON DELETE
+      // CASCADE, as the capture-sessions migration has it); the boxer stays.
       await client.query(`delete from pilot.recording_sessions where recording_session_id = $1`, [SESSION_B]);
       const { rows } = await client.query(`select count(*)::int as n from pilot.teach_boxer_groups where boxer_group_id = $1`, [boxer]);
       expect(rows).toEqual([{ n: 1 }]);
@@ -802,6 +910,8 @@ describe('the boxer table names nobody', () => {
     }
   });
 
+  // A later migration that links to the boxer table (a hold-out set, an export) changes this test
+  // and the runner's BOXER_GROUP_KEYS_IN by name, on purpose: the link is then reviewed.
   test('the only foreign keys touching it are the two from a take; none reaches a member or a participant table', async () => {
     const client = await cloneOf(FULL);
     try {
@@ -833,6 +943,22 @@ describe('the boxer table names nobody', () => {
             and confrelid = 'pilot.teach_boxer_groups'::regclass`,
       );
       expect(restricted).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe("a boxer's id", () => {
+  test('is a lowercase UUID, so the key itself cannot carry a name or a member id', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      for (const bad of ['Boxer A', 'athlete-123', 'g-1', randomUUID().toUpperCase(), `${randomUUID()} `, '']) {
+        await expect(
+          client.query(`insert into pilot.teach_boxer_groups (boxer_group_id, organization_id, group_number) values ($1, $2, 1)`, [bad, ORG_A]),
+        ).rejects.toMatchObject({ code: '23514', constraint: 'teach_boxer_groups_id_is_uuid' });
+      }
+      await expect(addGroup(client, ORG_A, 1)).resolves.toMatch(/^[0-9a-f-]{36}$/);
     } finally {
       await client.end();
     }
@@ -880,19 +1006,40 @@ describe('re-running the migration', () => {
     }
   });
 
+  test('the earlier migrations, re-run after this one (the `all` chain), leave its pieces and rows as they are', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      const boxer = await addGroup(client, ORG_A, 1);
+      await setFighters(client, TAKE_OLD, boxer, null);
+      await setAngle(client, VIDEO_OLD, 'side');
+      const before = { rows: await allRows(client), pieces: await ownPieces(client) };
+      for (const file of migrationFilesInOrder) {
+        await client.query('BEGIN');
+        await client.query(await fs.readFile(path.join(INFRA_DIR, file), 'utf8'));
+        await client.query('COMMIT');
+      }
+      expect({ rows: await allRows(client), pieces: await ownPieces(client) }).toEqual(before);
+      await expect(readinessOnly(client)).resolves.toBeUndefined();
+    } finally {
+      await client.end();
+    }
+  });
+
+  const HELD_BOXER = '00000000-0000-4000-8000-000000000001';
+
   test('does not wait on a write in progress to any of the three tables', async () => {
     const client = await cloneOf(AFTER);
     const writer = new Client({ connectionString: connectionStringFor(lastClone) });
     await writer.connect();
     try {
-      await client.query(`insert into pilot.teach_boxer_groups (boxer_group_id, organization_id, group_number) values ('g-held', $1, 1)`, [ORG_A]);
+      await client.query(`insert into pilot.teach_boxer_groups (boxer_group_id, organization_id, group_number) values ($1, $2, 1)`, [HELD_BOXER, ORG_A]);
       // An open transaction holding ROW EXCLUSIVE on each table, as a coach's save does, and SHARE
       // UPDATE EXCLUSIVE, as a VACUUM or ANALYZE does. An unguarded add column, add constraint or
       // create index would wait here.
       await writer.query('BEGIN');
       await writer.query(`update pilot.capture_takes set closed_at = closed_at where capture_take_id = $1`, [TAKE_OLD]);
       await writer.query(`update pilot.video_sessions set updated_at = updated_at where video_session_id = $1`, [VIDEO_OLD]);
-      await writer.query(`update pilot.teach_boxer_groups set created_at = created_at where boxer_group_id = 'g-held'`);
+      await writer.query(`update pilot.teach_boxer_groups set created_at = created_at where boxer_group_id = $1`, [HELD_BOXER]);
       await writer.query('lock table pilot.capture_takes, pilot.video_sessions, pilot.teach_boxer_groups in share update exclusive mode');
       // The runner's lock_timeout is 10 s: a re-run that waited for a lock would be refused here.
       await expect(applyMigrationTransaction(client, migrationSql)).resolves.toBeUndefined();
@@ -902,6 +1049,44 @@ describe('re-running the migration', () => {
       await client.end();
     }
   });
+
+  test('asks for nothing stronger than ACCESS SHARE: it runs while another session holds EXCLUSIVE on all three tables', async () => {
+    const client = await cloneOf(AFTER);
+    const holder = new Client({ connectionString: connectionStringFor(lastClone) });
+    await holder.connect();
+    try {
+      // EXCLUSIVE conflicts with every lock mode but ACCESS SHARE, so a re-run that finishes while it
+      // is held asked for ACCESS SHARE at most: printing the checks, defaults and index conditions
+      // opens each table for it and lets go at once.
+      await holder.query('BEGIN');
+      await holder.query('lock table pilot.capture_takes, pilot.video_sessions, pilot.teach_boxer_groups in exclusive mode');
+      await expect(applyMigrationTransaction(client, migrationSql)).resolves.toBeUndefined();
+      await holder.query('ROLLBACK');
+    } finally {
+      await holder.end();
+      await client.end();
+    }
+  });
+
+  test.each(['capture_takes', 'video_sessions', 'teach_boxer_groups'])(
+    'behind ACCESS EXCLUSIVE on pilot.%s it gives up at the lock timeout and changes nothing',
+    async (table) => {
+      const client = await cloneOf(AFTER);
+      const holder = new Client({ connectionString: connectionStringFor(lastClone) });
+      await holder.connect();
+      try {
+        // The one wait a re-run has: an ALTER TABLE, VACUUM FULL, CLUSTER or LOCK TABLE in progress.
+        await holder.query('BEGIN');
+        await holder.query(`lock table pilot.${table} in access exclusive mode`);
+        await expect(applyMigrationTransaction(client, migrationSql)).rejects.toMatchObject({ code: '55P03' });
+        await holder.query('ROLLBACK');
+        await expect(readinessOnly(client)).resolves.toBeUndefined();
+      } finally {
+        await holder.end();
+        await client.end();
+      }
+    },
+  );
 
   const removals: Array<[string, string]> = [
     ['a fighter column', 'alter table pilot.capture_takes drop column fighter_2_boxer_group_id'],
@@ -938,7 +1123,7 @@ describe('the runner refuses a database that does not hold every piece', () => {
     const client = await cloneOf(BEFORE);
     try {
       await expect(readinessOnly(client)).rejects.toThrow(
-        /^CAPTURE_TAKE_MARKS_NOT_READY: boxer_groups_columns_ready, boxer_groups_keys_ready, take_columns_ready, take_checks_ready, take_foreign_keys_ready, take_indexes_ready, camera_angle_ready, frame_size_ready, camera_height_ready, sync_cue_ready$/,
+        /^CAPTURE_TAKE_MARKS_NOT_READY: boxer_groups_columns_ready, boxer_groups_keys_ready, boxer_groups_links_ready, take_columns_ready, take_checks_ready, take_foreign_keys_ready, take_indexes_ready, camera_angle_ready, frame_size_ready, camera_height_ready, sync_cue_ready$/,
       );
     } finally {
       await client.end();
@@ -952,9 +1137,59 @@ describe('the runner refuses a database that does not hold every piece', () => {
     [
       'the org-scoped unique dropped',
       'alter table pilot.capture_takes drop constraint capture_takes_fighter_1_boxer_group_fk, drop constraint capture_takes_fighter_2_boxer_group_fk; alter table pilot.teach_boxer_groups drop constraint teach_boxer_groups_org_scoped_unique',
-      'boxer_groups_keys_ready, take_foreign_keys_ready',
+      'boxer_groups_keys_ready, boxer_groups_links_ready, take_foreign_keys_ready',
     ],
     ['the number check dropped', 'alter table pilot.teach_boxer_groups drop constraint teach_boxer_groups_number_positive', 'boxer_groups_keys_ready'],
+    // Cases only the named check can see (reviewer B on 1a: with these absent, removing that check
+    // left the suite green, because a dropped column takes its checks and keys with it).
+    ['the primary key dropped', 'alter table pilot.teach_boxer_groups drop constraint teach_boxer_groups_pkey', 'boxer_groups_keys_ready'],
+    ['the gym made optional on the boxer table', 'alter table pilot.teach_boxer_groups alter column organization_id drop not null', 'boxer_groups_columns_ready'],
+    ['the boxer id given a default', 'alter table pilot.teach_boxer_groups alter column boxer_group_id set default gen_random_uuid()::text', 'boxer_groups_columns_ready'],
+    [
+      'a fighter column given a default',
+      `alter table pilot.capture_takes alter column fighter_2_boxer_group_id set default '00000000-0000-4000-8000-000000000002'`,
+      'take_columns_ready',
+    ],
+    ['a frame-size column widened to bigint', 'alter table pilot.video_sessions alter column frame_height_px type bigint', 'frame_size_ready'],
+    ['the sync-cue column widened to bigint', 'alter table pilot.video_sessions alter column sync_cue_ms type bigint', 'sync_cue_ready'],
+    [
+      'the height column made required',
+      `update pilot.video_sessions set camera_height = 'chest'; alter table pilot.video_sessions alter column camera_height set not null`,
+      'camera_height_ready',
+    ],
+    [
+      'the sync-cue column made required',
+      'update pilot.video_sessions set sync_cue_ms = 1; alter table pilot.video_sessions alter column sync_cue_ms set not null',
+      'sync_cue_ready',
+    ],
+    // The whole shape of the boxer table, not only its expected pieces (reviewer A on 1a: a table
+    // that already existed with a name column and a key to the members passed).
+    ['a name column on the boxer table', 'alter table pilot.teach_boxer_groups add column boxer_name text', 'boxer_groups_columns_ready'],
+    [
+      'a key from the boxer table to the members',
+      `alter table pilot.teach_boxer_groups add column athlete_id text,
+         add constraint teach_boxer_groups_athlete_fk foreign key (organization_id, athlete_id)
+           references pilot.athletes(organization_id, athlete_id)`,
+      'boxer_groups_columns_ready, boxer_groups_keys_ready',
+    ],
+    [
+      'another table pointing at the boxer table',
+      `create table pilot.boxer_names_test (boxer_group_id text references pilot.teach_boxer_groups(boxer_group_id), name text)`,
+      'boxer_groups_links_ready',
+    ],
+    [
+      'a third key from a take',
+      `alter table pilot.capture_takes add constraint capture_takes_extra_boxer_fk
+         foreign key (organization_id, fighter_1_boxer_group_id) references pilot.teach_boxer_groups(organization_id, boxer_group_id)`,
+      'boxer_groups_links_ready',
+    ],
+    ['the id check dropped', 'alter table pilot.teach_boxer_groups drop constraint teach_boxer_groups_id_is_uuid', 'boxer_groups_keys_ready'],
+    [
+      'the id check loosened to any text',
+      `alter table pilot.teach_boxer_groups drop constraint teach_boxer_groups_id_is_uuid;
+       alter table pilot.teach_boxer_groups add constraint teach_boxer_groups_id_is_uuid check (boxer_group_id <> '')`,
+      'boxer_groups_keys_ready',
+    ],
     ['the adults-only column made not null', `update pilot.capture_takes set adults_only_confirmed_at = now(); alter table pilot.capture_takes alter column adults_only_confirmed_at set not null`, 'take_columns_ready'],
     ['the adults-only column retyped', 'alter table pilot.capture_takes alter column adults_only_confirmed_at type timestamp', 'take_columns_ready'],
     [
@@ -994,6 +1229,22 @@ describe('the runner refuses a database that does not hold every piece', () => {
       'take_foreign_keys_ready',
     ],
     [
+      'a foreign key that cascades on update',
+      `alter table pilot.capture_takes drop constraint capture_takes_fighter_1_boxer_group_fk;
+       alter table pilot.capture_takes add constraint capture_takes_fighter_1_boxer_group_fk
+         foreign key (organization_id, fighter_1_boxer_group_id)
+         references pilot.teach_boxer_groups(organization_id, boxer_group_id) on delete restrict on update cascade`,
+      'take_foreign_keys_ready',
+    ],
+    [
+      'a deferrable foreign key',
+      `alter table pilot.capture_takes drop constraint capture_takes_fighter_2_boxer_group_fk;
+       alter table pilot.capture_takes add constraint capture_takes_fighter_2_boxer_group_fk
+         foreign key (organization_id, fighter_2_boxer_group_id)
+         references pilot.teach_boxer_groups(organization_id, boxer_group_id) on delete restrict deferrable initially deferred`,
+      'take_foreign_keys_ready',
+    ],
+    [
       'a foreign key with no delete rule',
       `alter table pilot.capture_takes drop constraint capture_takes_fighter_1_boxer_group_fk;
        alter table pilot.capture_takes add constraint capture_takes_fighter_1_boxer_group_fk
@@ -1025,6 +1276,26 @@ describe('the runner refuses a database that does not hold every piece', () => {
          where fighter_2_boxer_group_id is not null`,
       'take_indexes_ready',
     ],
+    [
+      'a BRIN index in place of the btree',
+      `drop index pilot.idx_capture_takes_fighter_2_group;
+       create index idx_capture_takes_fighter_2_group on pilot.capture_takes using brin (organization_id, fighter_2_boxer_group_id)
+         where fighter_2_boxer_group_id is not null`,
+      'take_indexes_ready',
+    ],
+    [
+      'an index under another collation',
+      `drop index pilot.idx_capture_takes_fighter_1_group;
+       create index idx_capture_takes_fighter_1_group on pilot.capture_takes(organization_id collate "C", fighter_1_boxer_group_id)
+         where fighter_1_boxer_group_id is not null`,
+      'take_indexes_ready',
+    ],
+    // A default stamps every file with a value nobody picked; the checks alone would not notice.
+    ['the angle column given a default', `alter table pilot.video_sessions alter column camera_angle set default 'front'`, 'camera_angle_ready'],
+    ['the angle column under another collation', 'alter table pilot.video_sessions alter column camera_angle type text collate "C"', 'camera_angle_ready'],
+    ['a frame-size column given a default', 'alter table pilot.video_sessions alter column frame_width_px set default 1920', 'frame_size_ready'],
+    ['the height column given a default', `alter table pilot.video_sessions alter column camera_height set default 'chest'`, 'camera_height_ready'],
+    ['the sync-cue column given a default', 'alter table pilot.video_sessions alter column sync_cue_ms set default 1', 'sync_cue_ready'],
     [
       'the angle check widened',
       `alter table pilot.video_sessions drop constraint video_sessions_camera_angle_check;

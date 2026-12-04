@@ -44,8 +44,30 @@ const FIGHTER_2_NEEDS_FIGHTER_1_DEFINITION =
 const FIGHTERS_DISTINCT_DEFINITION =
   'CHECK (((fighter_2_boxer_group_id IS NULL) OR (fighter_2_boxer_group_id <> fighter_1_boxer_group_id)))';
 const NUMBER_POSITIVE_DEFINITION = 'CHECK ((group_number > 0))';
+export const BOXER_ID_IS_UUID_DEFINITION =
+  "CHECK ((boxer_group_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))";
+
+// The database's default collation, the one a text column gets when none is named (the form
+// pilot-apply-scheduler-class-plan-migration.mjs reads it in).
+const DEFAULT_COLLATION = "(select oid from pg_collation where collname = 'default' and collnamespace = 'pg_catalog'::regnamespace)";
+
+// THE BOXER TABLE'S WHOLE SHAPE, not only its expected pieces: on a real database this check is
+// the only one that runs, and a table that already existed with a name column or a key to
+// pilot.athletes would otherwise pass (create table if not exists leaves it as it is). Its exact
+// live columns, its exact constraints, and exactly the two take keys pointing at it. A later
+// migration that adds to this table changes this list by name, which is the point.
+const BOXER_GROUP_COLUMNS = ['boxer_group_id', 'created_at', 'group_number', 'organization_id'];
+const BOXER_GROUP_CONSTRAINTS = [
+  'teach_boxer_groups_id_is_uuid',
+  'teach_boxer_groups_number_positive',
+  'teach_boxer_groups_number_unique',
+  'teach_boxer_groups_org_scoped_unique',
+  'teach_boxer_groups_pkey',
+];
+const BOXER_GROUP_KEYS_IN = ['capture_takes_fighter_1_boxer_group_fk', 'capture_takes_fighter_2_boxer_group_fk'];
 
 const quote = (text) => `'${text.replace(/'/g, "''")}'`;
+const textArray = (values) => `array[${values.map(quote).join(', ')}]::text[]`;
 
 /** A validated constraint of this name, kind and printed definition on this table. */
 function constraintIs(table, name, contype, definition) {
@@ -61,13 +83,15 @@ function constraintIs(table, name, contype, definition) {
  * text (the print names the referenced table with or without its schema,
  * depending on search_path): (organization_id, <column>) to the boxer table's
  * (organization_id, boxer_group_id), MATCH SIMPLE, ON DELETE RESTRICT,
- * validated.
+ * ON UPDATE NO ACTION, not deferrable, validated (the checks
+ * pilot-apply-scheduler-class-plan-migration.mjs makes on its keys).
  */
 function fighterKeyIs(name, column) {
   return `exists (
       select 1 from pg_constraint c
        where c.conrelid = ${TAKES} and c.conname = ${quote(name)} and c.contype = 'f' and c.convalidated
          and c.confrelid = ${GROUPS} and c.confdeltype = 'r' and c.confmatchtype = 's'
+         and c.confupdtype = 'a' and not c.condeferrable
          and array(select a.attname::text from unnest(c.conkey) with ordinality k(n, i)
                      join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n order by k.i)
              = array['organization_id', ${quote(column)}]
@@ -77,11 +101,16 @@ function fighterKeyIs(name, column) {
     )`;
 }
 
-/** A valid, plain, partial index of this name on (organization_id, <column>) where <column> is not null. */
+/**
+ * A valid, plain btree partial index of this name on (organization_id, <column>), each column under
+ * the default collation, no expressions, where <column> is not null.
+ */
 function fighterIndexIs(name, column) {
   return `exists (
       select 1 from pg_index x join pg_class i on i.oid = x.indexrelid
        where x.indrelid = ${TAKES} and i.relname = ${quote(name)} and x.indisvalid and not x.indisunique
+         and i.relam = (select oid from pg_am where amname = 'btree') and x.indexprs is null
+         and string_to_array(x.indcollation::text, ' ')::oid[] = array[${DEFAULT_COLLATION}, ${DEFAULT_COLLATION}]::oid[]
          and array(select a.attname::text from unnest(x.indkey::int2[]) with ordinality k(n, o)
                      join pg_attribute a on a.attrelid = x.indrelid and a.attnum = k.n order by k.o)
              = array['organization_id', ${quote(column)}]
@@ -89,7 +118,7 @@ function fighterIndexIs(name, column) {
     )`;
 }
 
-/** Each (column, type, not null, default) here is present on the table. */
+/** Each (column, type, not null, default) here is present on the table; a text column under the default collation. */
 function columnsAre(table, columns) {
   const wanted = columns
     .map(([name, type, notNull, defaultExpr]) => `(${quote(name)}, ${quote(type)}, ${notNull}, ${defaultExpr === null ? 'null::text' : quote(defaultExpr)})`)
@@ -101,6 +130,7 @@ function columnsAre(table, columns) {
         left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
        where format_type(a.atttypid, a.atttypmod) = w.type and a.attnotnull = w.not_null
          and pg_get_expr(d.adbin, d.adrelid) is not distinct from w.default_expr
+         and (w.type <> 'text' or a.attcollation = ${DEFAULT_COLLATION})
     )`;
 }
 
@@ -117,13 +147,30 @@ const READINESS_QUERY = `
       ['organization_id', 'text', true, null],
       ['group_number', 'integer', true, null],
       ['created_at', 'timestamp with time zone', true, 'now()'],
-    ])} as boxer_groups_columns_ready,
+    ])}
+      and array(select a.attname::text from pg_attribute a
+                 where a.attrelid = ${GROUPS} and a.attnum > 0 and not a.attisdropped order by 1)
+          = ${textArray(BOXER_GROUP_COLUMNS)}
+      as boxer_groups_columns_ready,
     ${GROUPS} is not null
       and ${constraintIs(GROUPS, 'teach_boxer_groups_pkey', 'p', 'PRIMARY KEY (boxer_group_id)')}
       and ${constraintIs(GROUPS, 'teach_boxer_groups_number_unique', 'u', 'UNIQUE (organization_id, group_number)')}
       and ${constraintIs(GROUPS, 'teach_boxer_groups_org_scoped_unique', 'u', 'UNIQUE (organization_id, boxer_group_id)')}
       and ${constraintIs(GROUPS, 'teach_boxer_groups_number_positive', 'c', NUMBER_POSITIVE_DEFINITION)}
+      and ${constraintIs(GROUPS, 'teach_boxer_groups_id_is_uuid', 'c', BOXER_ID_IS_UUID_DEFINITION)}
+      -- PostgreSQL 18 also records each NOT NULL as a constraint (contype 'n'); the columns check
+      -- above covers those.
+      and array(select c.conname::text from pg_constraint c
+                 where c.conrelid = ${GROUPS} and c.contype <> 'n' order by 1)
+          = ${textArray(BOXER_GROUP_CONSTRAINTS)}
       as boxer_groups_keys_ready,
+    ${GROUPS} is not null and ${TAKES} is not null
+      and array(select c.conname::text from pg_constraint c
+                 where c.confrelid = ${GROUPS} and c.contype = 'f' order by 1)
+          = ${textArray(BOXER_GROUP_KEYS_IN)}
+      and not exists (select 1 from pg_constraint c
+                       where c.confrelid = ${GROUPS} and c.contype = 'f' and c.conrelid <> ${TAKES})
+      as boxer_groups_links_ready,
     ${TAKES} is not null and ${columnsAre(TAKES, [
       ['fighter_1_boxer_group_id', 'text', false, null],
       ['fighter_2_boxer_group_id', 'text', false, null],
@@ -170,7 +217,12 @@ export async function applyMigrationTransaction(client, sql) {
     // Rather than queue behind a long transaction already holding a lock on
     // either, give up and let the operator re-run in a quieter moment.
     // Nothing is half-applied: it is one transaction. A re-run of an applied
-    // migration reads the catalog and takes no lock on either table.
+    // migration alters nothing, so the SQL itself takes no lock; readiness
+    // then prints the checks, defaults and index conditions, which takes a
+    // momentary ACCESS SHARE lock on each of the three tables. That waits
+    // only behind ACCESS EXCLUSIVE (an ALTER TABLE, VACUUM FULL, CLUSTER or
+    // LOCK TABLE), never behind a coach's write or a VACUUM; the pg suite
+    // pins both halves.
     await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);
