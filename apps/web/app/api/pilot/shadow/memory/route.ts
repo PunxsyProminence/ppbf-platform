@@ -1,7 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
-import { submitMemoryCorrection } from '@/src/server/pilot/shadowConversations';
+import { listOwnRememberedFacts, submitMemoryCorrection } from '@/src/server/pilot/shadowConversations';
+
+// What SHADOW remembers about the caller (MEM-1). Gated exactly like the POST
+// below (OVERWATCH GO on #2393, Q2 A): a signed-in principal, and the server
+// function reads only that principal's own account in its own organization,
+// with board refused. Nothing in the request is read: no parameter can name
+// another account.
+export async function GET(request: NextRequest) {
+  try {
+    const principal = await requirePrincipal(request);
+    const facts = await listOwnRememberedFacts(principal);
+    return NextResponse.json({ success: true, facts }, { status: 200 });
+  } catch (error) {
+    return jsonError(error);
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {

@@ -5,6 +5,7 @@ import {
   loadConversationMessages,
   loadHumanReviewExchange,
   listConversations,
+  listOwnRememberedFacts,
   requestOwnShadowDataDeletion,
   resolveConversation,
   submitMemoryCorrection,
@@ -306,6 +307,96 @@ describe('SHADOW durable conversation isolation', () => {
       action: 'replace',
     })).rejects.toThrow('Forbidden: board role cannot access account-level SHADOW memory');
     expect(mockedQuery).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * MEM-1: a person reads what SHADOW remembers about them, so they can forget
+ * or replace it (OVERWATCH GO on #2393, Q2 A: gated exactly like the POST).
+ * What is pinned: the read is the caller's own profile row and nobody else's,
+ * board is refused before any query, the hand-picked weight never leaves the
+ * server, and the support word comes from the observation count.
+ */
+describe('listOwnRememberedFacts: a person reads their own SHADOW memory', () => {
+  beforeEach(() => {
+    mockedQuery.mockReset();
+    mockedQuery.mockResolvedValue([]);
+  });
+
+  it('reads only the caller\'s own profile row, by account and organization', async () => {
+    await listOwnRememberedFacts(actor);
+    expect(mockedQuery).toHaveBeenCalledTimes(1);
+    const [sql, params] = mockedQuery.mock.calls[0];
+    expect(String(sql)).toContain('from pilot.shadow_user_profiles');
+    expect(String(sql)).toMatch(/where account_id = \$1\s+and organization_id = \$2/);
+    expect(params).toEqual(['account-a', 'org-a']);
+  });
+
+  it('refuses board before reading anything', async () => {
+    await expect(listOwnRememberedFacts({ ...actor, role: 'board' })).rejects.toThrow(
+      'Forbidden: board role cannot access account-level SHADOW memory',
+    );
+    expect(mockedQuery).not.toHaveBeenCalled();
+  });
+
+  it('refuses an account with no organization before reading anything', async () => {
+    await expect(listOwnRememberedFacts({ ...actor, organizationId: '' })).rejects.toThrow(
+      'Forbidden: SHADOW data requires an organization-scoped account',
+    );
+    expect(mockedQuery).not.toHaveBeenCalled();
+  });
+
+  it('returns key, value, support word and dates, and never the weight', async () => {
+    mockedQuery.mockResolvedValueOnce([{
+      remembered_facts: [
+        {
+          key: 'engaged_topic_recovery', value: 'true', confidence: 0.8,
+          observationCount: 5, firstObservedAt: '2026-11-01T10:00:00.000Z', updatedAt: '2026-11-20T10:00:00.000Z',
+        },
+        { key: 'asks_follow_up_questions', value: 'true', confidence: 0.7, observationCount: 2, updatedAt: '2026-11-21T10:00:00.000Z' },
+        { key: 'prefers_deep_analysis', value: 'true', confidence: 0.75, updatedAt: '2026-08-01T10:00:00.000Z' },
+      ],
+    }] as never);
+
+    const facts = await listOwnRememberedFacts(actor);
+
+    expect(facts).toEqual([
+      {
+        key: 'engaged_topic_recovery', value: 'true', support: 'consistent',
+        firstObservedAt: '2026-11-01T10:00:00.000Z', updatedAt: '2026-11-20T10:00:00.000Z',
+      },
+      {
+        key: 'asks_follow_up_questions', value: 'true', support: 'repeated',
+        firstObservedAt: null, updatedAt: '2026-11-21T10:00:00.000Z',
+      },
+      {
+        // A fact written before counting existed reads as one observation.
+        key: 'prefers_deep_analysis', value: 'true', support: 'single observation',
+        firstObservedAt: null, updatedAt: '2026-08-01T10:00:00.000Z',
+      },
+    ]);
+    expect(JSON.stringify(facts)).not.toContain('confidence');
+    expect(JSON.stringify(facts)).not.toContain('0.8');
+  });
+
+  it('answers an empty list when there is no profile row', async () => {
+    mockedQuery.mockResolvedValueOnce([] as never);
+    await expect(listOwnRememberedFacts(actor)).resolves.toEqual([]);
+  });
+
+  it('skips an entry with no usable key and keeps a non-text value as unknown', async () => {
+    mockedQuery.mockResolvedValueOnce([{
+      remembered_facts: [
+        { value: 'true' },
+        { key: '   ', value: 'true' },
+        { key: 'stance', value: 42, observationCount: 1 },
+        'not an object',
+      ],
+    }] as never);
+
+    await expect(listOwnRememberedFacts(actor)).resolves.toEqual([
+      { key: 'stance', value: null, support: 'single observation', firstObservedAt: null, updatedAt: null },
+    ]);
   });
 });
 

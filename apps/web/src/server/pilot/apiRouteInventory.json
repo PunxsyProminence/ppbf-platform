@@ -14578,6 +14578,35 @@
     }
   },
   {
+    "id": "app/api/pilot/shadow/memory/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/shadow/memory",
+    "gate": "requirePrincipal only (no role gate); self-scoped by principal.accountId and organizationId",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin",
+      "coach",
+      "athlete",
+      "parent",
+      "volunteer",
+      "staff"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "MEM-1 (OVERWATCH GO on #2393, Q2 A: gated exactly like the POST). memory/route.ts GET requirePrincipal; shadowConversations.ts listOwnRememberedFacts reads only the caller's own remembered_facts (account_id and organization_id from the principal) and refuses board before any query; the stored weight (confidence) is not returned. rolesAdmitted as the POST (all but board).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [],
+      "roleLiterals": []
+    }
+  },
+  {
     "id": "app/api/pilot/shadow/memory/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/shadow/memory",
