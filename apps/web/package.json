@@ -358,6 +358,7 @@
     "test:migrations:medical-restrictions": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/medicalRestrictions.pg.test.ts --testTimeout=300000",
     "test:migrations:medical-restriction-issuer": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/medicalRestrictionIssuerMigration.pg.test.ts --testTimeout=240000",
     "test:migrations:capture-take-marks": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/captureTakeMarksMigration.pg.test.ts --testTimeout=240000",
+    "test:migrations:take-marks": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/teachShadowTakeMarks.pg.test.ts --testTimeout=240000",
     "test:migrations:assessment-catalog": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentCatalog.pg.test.ts --testTimeout=300000",
     "test:migrations:assessment-catalog-dataset": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentCatalogDataset.pg.test.ts --testTimeout=300000",
     "test:migrations:assessment-catalog-seed": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentCatalogSeed.pg.test.ts --testTimeout=300000",
