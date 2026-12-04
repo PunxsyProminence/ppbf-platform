@@ -19,6 +19,7 @@ duplicate-reference-drills.yml:duplicates
 import-shadow-research.yml:import
 load-licensed-excerpts.yml:load
 move-policy-shelf.yml:move
+redact-intake-file-name-copies.yml:report
 redact-intake-upload-audit.yml:redact
 release-one-approval.yml:production
 repair-research-baseline.yml:repair

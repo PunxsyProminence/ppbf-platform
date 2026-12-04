@@ -57,6 +57,7 @@ const COVERED = [
   'import-shadow-research.yml',
   'load-licensed-excerpts.yml',
   'move-policy-shelf.yml',
+  'redact-intake-file-name-copies.yml',
   'redact-intake-upload-audit.yml',
   'repair-research-baseline.yml',
   'rescope-library-baseline.yml',
