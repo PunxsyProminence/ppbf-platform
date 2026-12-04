@@ -6,6 +6,8 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import ClusterNav from '@/components/ClusterNav';
 
+import BodyPointAgreementSection from './BodyPointAgreementSection';
+
 /*
  * LABEL AGREEMENT. Where two coaches labelled the same clip differently.
  *
@@ -18,10 +20,10 @@ import ClusterNav from '@/components/ClusterNav';
  * athlete, and the route sends nothing that could. The page says so, because a
  * table of disagreements reads as a scoreboard unless it is told not to.
  *
- * BODY POINTS ARE NOT IN IT YET, AND THE PAGE SAYS THAT TOO
- * (OD-2026-10-02-008). The owner has asked for elbow, shoulder, hip, knee and
- * foot labels; this report knows only today's punch and defense labels, and a
- * reader must not take silence about body points for agreement on them.
+ * BODY POINTS HAVE THEIR OWN SECTION (BodyPointAgreementSection.tsx, lane
+ * PUNCH-1 item 6), from their own route. The punch and defense report above it
+ * knows nothing of body points, and its scope note now says where they are
+ * instead of saying they are missing (OD-2026-10-02-008).
  *
  * Wire shapes are declared here rather than imported from the calibration
  * modules, which would pull the Postgres driver into the browser bundle.
@@ -324,8 +326,8 @@ export default function LabelAgreementPage() {
             ) : null}
 
             <p className="t-body mt-[var(--s4)] max-w-2xl" data-testid="scope-note">
-              This measures the labelling, not a coach and not an athlete. Body-point labels (elbow,
-              shoulder, hips, knees, feet) are not included yet.
+              This measures the labelling, not a coach and not an athlete. Body points are measured in their
+              own section below.
             </p>
 
             {payload.report && payload.comparison_count > 0 ? (
@@ -393,6 +395,8 @@ export default function LabelAgreementPage() {
             ) : null}
           </section>
         ) : null}
+
+        {studyId ? <BodyPointAgreementSection studyId={studyId} /> : null}
 
         <p className="mt-[var(--s5)]">
           <Link href="/teach-shadow" className="underline">Back to Teach Shadow</Link>

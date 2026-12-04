@@ -5,8 +5,9 @@
 // LABEL AGREEMENT -- one sentence first, detail behind a button.
 //
 // What this suite pins: the sentence never states a percentage the report
-// withheld, the page says body points are not included, a gym with one study
-// is not asked to pick it, and a coach who is sent no progress sees none.
+// withheld, the page says where body points are measured, a gym with one study
+// is not asked to pick it, and a coach who is sent no progress sees none. The
+// body-point section's own behaviour is BodyPointAgreementSection.test.tsx's.
 
 import '@testing-library/jest-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -28,6 +29,7 @@ jest.mock('next/link', () => ({
 
 const PROJECTS_URL = '/api/pilot/calibration/projects';
 const REPORT_URL = (id: string) => `/api/pilot/calibration/qa-report?calibration_project_id=${id}`;
+const BODY_POINTS_URL = (id: string) => `/api/pilot/calibration/body-points/agreement?calibration_project_id=${id}`;
 
 // An unrecognised URL is recorded and fails the test, rather than answered
 // ok:true and mistaken for a working page.
@@ -80,6 +82,11 @@ function mockFetch(studies: unknown[], reports: Record<string, { status?: number
     if (url.endsWith(PROJECTS_URL)) return answer(200, { projects: studies });
     for (const [id, entry] of Object.entries(reports)) {
       if (url.endsWith(REPORT_URL(id))) return answer(entry.status ?? 200, entry.body);
+      // The body-point section reads its own route; a study without body
+      // points answers here, so this suite sees only the page's own lines.
+      if (url.endsWith(BODY_POINTS_URL(id))) {
+        return answer(200, { ok: true, project_name: 'Jab study', ontology_version: 'boxing-ontology-0.1', agreement: null });
+      }
     }
     unexpectedRequests.push(url);
     return answer(500, { error: `unexpected request ${url}` });
@@ -108,12 +115,13 @@ test('one study opens straight onto its sentence, with no picker', async () => {
   expect(screen.queryByTestId('below-minimum')).not.toBeInTheDocument();
 });
 
-test('says body points are not included, and that nobody is being scored', async () => {
+test('says body points are measured in their own section, and that nobody is being scored', async () => {
   mockFetch([STUDY], { 'proj-1': { body: report() } });
   render(<LabelAgreementPage />);
 
   const note = await screen.findByTestId('scope-note');
-  expect(note).toHaveTextContent('Body-point labels (elbow, shoulder, hips, knees, feet) are not included yet.');
+  expect(note).toHaveTextContent('Body points are measured in their own section below.');
+  expect(note).not.toHaveTextContent('not included');
   expect(note).toHaveTextContent('not a coach and not an athlete');
 });
 
@@ -423,4 +431,17 @@ test('no text sits on the wall when the studies themselves cannot be read', asyn
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The studies could not be read.'));
   expect(screen.queryByText(/There is no study yet\./)).not.toBeInTheDocument();
   expect(textOnTheWall(container)).toEqual([]);
+});
+
+test('the body-point section reads the chosen study, and only once one is chosen', async () => {
+  const fetchMock = mockFetch([STUDY, OTHER_STUDY], { 'proj-2': { body: report({ project_name: 'Hook study' }) } });
+  render(<LabelAgreementPage />);
+
+  const picker = await screen.findByLabelText('Study');
+  expect(screen.queryByTestId('body-points')).not.toBeInTheDocument();
+
+  fireEvent.change(picker, { target: { value: 'proj-2' } });
+  expect(await screen.findByTestId('no-body-points')).toBeInTheDocument();
+  const asked = fetchMock.mock.calls.map(([input]) => String(input)).filter((url) => url.includes('/body-points/'));
+  expect(asked).toEqual([expect.stringMatching(/\/api\/pilot\/calibration\/body-points\/agreement\?calibration_project_id=proj-2$/)]);
 });
