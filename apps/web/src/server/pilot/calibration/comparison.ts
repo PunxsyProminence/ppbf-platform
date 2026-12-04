@@ -472,6 +472,9 @@ function diffMatchedPair(
   return { disagreements, boundaryDeltas };
 }
 
+/** Which kind of pair a comparison is (see compareAnnotationSets). */
+export type ComparisonPairing = 'two_annotators' | 'same_annotator_repeat';
+
 /**
  * Compares two submitted annotation sets over the same clip.
  *
@@ -493,7 +496,6 @@ function diffMatchedPair(
  * passes it (bodyPointAgreement.ts; a guard in bodyPointAgreement.test.ts
  * holds that line); adjudication and the QA report keep the refusal.
  */
-export type ComparisonPairing = 'two_annotators' | 'same_annotator_repeat';
 
 export function compareAnnotationSets(
   setA: AnnotationSetRow,

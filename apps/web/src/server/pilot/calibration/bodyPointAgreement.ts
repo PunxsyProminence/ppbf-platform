@@ -27,27 +27,41 @@ import { CALIBRATION_MINIMUM_COMPARISONS } from './qaReadModel';
 //   * same_coach_remarked -- one annotator's first pass against their own
 //                            later pass (the blind re-mark, item 3).
 // Events are matched by the comparison in use (policy v1), and for the same
-// coach through its same-annotator pairing, which nothing else passes.
+// coach through its same-annotator pairing, which nothing else passes. The
+// caller passes at most one two-coach pair per clip, and at most one
+// same-coach pair per clip and annotator (pass 1 against their latest pass);
+// a repeat, or a pair from another organization, is refused, not pooled.
 //
 // WHAT IS COMPARED. For each matched event, the moments of one slot (start,
-// middle, end). A middle moment read as two different kinds (contact against
-// full extension) is "middle read differently" and its points are not
-// compared: that is a disagreement about WHEN, not WHERE. For each point:
+// middle, end). Two kinds of difference are about WHEN, not WHERE, so the
+// points of such a moment are not compared, and each is counted on its own:
+//   * a middle moment read as two kinds (contact against full extension) is
+//     "middle read differently";
+//   * two moments more than the matching policy's tolerance apart in time are
+//     "marked at different times". A start or end sits on each reading's own
+//     event edge, so two matched events with different edges put the same
+//     body at two instants. The tolerance is the one under which the
+//     comparison itself reports no boundary disagreement (comparison.ts), so
+//     no new number is made up here (PROPOSAL, put to App Overwatch).
+// For each point:
 //   * placed against not visible -> a visibility disagreement;
 //   * both not visible           -> agreed not visible;
 //   * both placed                -> an error, measured as the distance between
 //     the two marks in the frame's pixels, divided by the body's size at that
-//     moment: neck to mid-hip, or shoulder centre to mid-hip when the neck is
-//     not placed (PUNCH-0 s4.1 stage 3, TS-W8). The size is each reading's
-//     own, and the two are averaged so the figure does not depend on which
-//     reading is called A;
+//     moment: neck to mid-hip, or shoulder centre to mid-hip when either
+//     reading has no neck (PUNCH-0 s4.1 stage 3, TS-W8). Both readings use the
+//     same one. The size is each reading's own, and the two are averaged so
+//     the figure does not depend on which reading is called A (a builder's
+//     choice, stated in the PR);
 //   * anything else              -> not measured: a point missing on a side,
 //     no frame size or two different frame sizes, or no body size on a side.
 //     Never 0.
 //
 // WHAT LEAVES. Per point and moment slot, per kind: counts, and the median and
-// 90th-percentile error. Below CALIBRATION_MINIMUM_COMPARISONS compared clips
-// of a kind, the error figures are null and only counts leave (OD-2026-10-02-006).
+// 90th-percentile error (nearest rank: below ten values it is the largest).
+// A cell's figures leave only when at least CALIBRATION_MINIMUM_COMPARISONS
+// clips gave it a measured value; below that only counts leave
+// (OD-2026-10-02-006), so a figure never rests on one clip.
 // Nothing is keyed by annotator, set, event or boxer: it measures the
 // labelling, not a coach and not an athlete.
 
@@ -62,6 +76,7 @@ export interface AgreementMoment {
   readonly event_id: string;
   readonly moment_slot: string;
   readonly moment_kind: string;
+  readonly observation_ms: number;
   readonly source_frame_width_px: number | null;
   readonly source_frame_height_px: number | null;
   readonly points: readonly AgreementPoint[];
@@ -89,10 +104,12 @@ export interface BodyPointAgreementCell {
   /** Every point looked at: measured + agreedNotVisible + visibilityDisagreements + notMeasured. */
   pointPairs: number;
   measured: number;
+  /** Distinct clips with at least one measured value here; the figures need the minimum. */
+  clipsMeasured: number;
   agreedNotVisible: number;
   visibilityDisagreements: number;
   notMeasured: number;
-  /** As a fraction of body size. Null below the minimum, or with nothing measured. */
+  /** As a fraction of body size. Null below the minimum of clips measured. */
   medianError: number | null;
   p90Error: number | null;
 }
@@ -103,10 +120,10 @@ export interface BodyPointAgreementForKind {
   readingPairs: number;
   matchedEvents: number;
   middleReadDifferently: number;
+  /** Two moments of one slot further apart in time than the policy's tolerance. */
+  markedAtDifferentTimes: number;
   /** A moment one reading marked on a matched event and the other did not. */
   momentsOnOneSideOnly: number;
-  /** False below the minimum: the error figures are then null. */
-  errorsShown: boolean;
   cells: BodyPointAgreementCell[];
 }
 
@@ -114,6 +131,8 @@ export interface BodyPointAgreement {
   ontologyVersion: string;
   minimumClips: number;
   matchingPolicyVersion: string;
+  /** The moment-time tolerance used: the matching policy's own. */
+  momentToleranceMs: number;
   kinds: Record<BodyPointPairKind, BodyPointAgreementForKind>;
 }
 
@@ -132,20 +151,40 @@ function distance(p: Pixel, q: Pixel): number {
   return Math.hypot(p.x - q.x, p.y - q.y);
 }
 
-/** Neck to mid-hip; shoulder centre to mid-hip when the neck is not placed. Null when neither can be measured. */
-function bodySize(moment: AgreementMoment, width: number, height: number): number | null {
+function positive(size: number): number | null {
+  return size > 0 ? size : null;
+}
+
+function neckSize(moment: AgreementMoment, width: number, height: number): number | null {
   const midHip = placedAt(moment, 'mid_hip', width, height);
-  if (!midHip) return null;
   const neck = placedAt(moment, 'neck', width, height);
-  if (neck) {
-    const size = distance(neck, midHip);
-    return size > 0 ? size : null;
-  }
+  return midHip && neck ? positive(distance(neck, midHip)) : null;
+}
+
+function shoulderSize(moment: AgreementMoment, width: number, height: number): number | null {
+  const midHip = placedAt(moment, 'mid_hip', width, height);
   const left = placedAt(moment, 'left_shoulder', width, height);
   const right = placedAt(moment, 'right_shoulder', width, height);
-  if (!left || !right) return null;
-  const size = distance({ x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 }, midHip);
-  return size > 0 ? size : null;
+  if (!midHip || !left || !right) return null;
+  return positive(distance({ x: (left.x + right.x) / 2, y: (left.y + right.y) / 2 }, midHip));
+}
+
+/** The two readings' body sizes, by one definition for both: neck to mid-hip
+ * when both have it, else shoulder centre to mid-hip when both have that.
+ * Null when neither definition holds on both. */
+function bodySizes(
+  a: AgreementMoment,
+  b: AgreementMoment,
+  width: number,
+  height: number,
+): [number, number] | null {
+  const neckA = neckSize(a, width, height);
+  const neckB = neckSize(b, width, height);
+  if (neckA !== null && neckB !== null) return [neckA, neckB];
+  const shouldersA = shoulderSize(a, width, height);
+  const shouldersB = shoulderSize(b, width, height);
+  if (shouldersA !== null && shouldersB !== null) return [shouldersA, shouldersB];
+  return null;
 }
 
 /** The frame both readings were marked on, or null when either is missing or they differ. */
@@ -166,21 +205,51 @@ function percentile90(sorted: readonly number[]): number {
   return sorted[Math.ceil(0.9 * sorted.length) - 1];
 }
 
-function checkPair(pair: AgreementPair, ontologyVersion: string): void {
-  const { set: a } = pair.a;
-  const { set: b } = pair.b;
-  if (a.ontology_version !== ontologyVersion || b.ontology_version !== ontologyVersion) {
-    throw new Error(`Forbidden: a reading in this pair is not stamped ${ontologyVersion}`);
+/** A pair this read model cannot take. A fault in what the caller passed, not
+ * a refusal to the person asking: it names no request field. */
+export class BodyPointAgreementInputError extends Error {
+  constructor(message: string) {
+    super(`Body-point agreement input: ${message}`);
+    this.name = 'BodyPointAgreementInputError';
   }
-  const passesFit = pair.kind === 'two_coaches'
-    ? a.pass_number === 1 && b.pass_number === 1
-    : a.pass_number === 1 && b.pass_number > 1;
-  if (!passesFit) {
-    throw new Error(`Forbidden: the passes in this pair do not fit a ${pair.kind} pair`);
+}
+
+function checkPairs(pairs: readonly AgreementPair[], organizationId: string, ontologyVersion: string): void {
+  const seen = new Set<string>();
+  for (const pair of pairs) {
+    if (!isInVocabulary(BODY_POINT_PAIR_KINDS, pair.kind)) {
+      throw new BodyPointAgreementInputError(`${String(pair.kind)} is not a kind of pair`);
+    }
+    const { set: a } = pair.a;
+    const { set: b } = pair.b;
+    if (a.organization_id !== organizationId || b.organization_id !== organizationId) {
+      throw new BodyPointAgreementInputError('a reading in this pair belongs to another organization');
+    }
+    if (a.ontology_version !== ontologyVersion || b.ontology_version !== ontologyVersion) {
+      throw new BodyPointAgreementInputError(`a reading in this pair is not stamped ${ontologyVersion}`);
+    }
+    const passesFit = pair.kind === 'two_coaches'
+      ? a.pass_number === 1 && b.pass_number === 1
+      : a.pass_number === 1 && b.pass_number > 1;
+    if (!passesFit) {
+      throw new BodyPointAgreementInputError(`the passes in this pair do not fit a ${pair.kind} pair`);
+    }
+    const key = pair.kind === 'two_coaches'
+      ? `${pair.kind}|${a.calibration_clip_id}`
+      : `${pair.kind}|${a.calibration_clip_id}|${a.annotator_account_id}`;
+    if (seen.has(key)) {
+      throw new BodyPointAgreementInputError(
+        pair.kind === 'two_coaches'
+          ? 'more than one two_coaches pair for one clip'
+          : 'more than one same_coach_remarked pair for one clip and annotator',
+      );
+    }
+    seen.add(key);
   }
 }
 
 export function buildBodyPointAgreement(input: {
+  organizationId: string;
   ontologyVersion: string;
   pairs: readonly AgreementPair[];
   minimumClips?: number;
@@ -188,8 +257,9 @@ export function buildBodyPointAgreement(input: {
 }): BodyPointAgreement {
   const { ontologyVersion, pairs } = input;
   if (!isInVocabulary(BODY_POINT_ONTOLOGY_VERSIONS, ontologyVersion)) {
-    throw new Error(`Forbidden: ${ontologyVersion} has no body points to compare`);
+    throw new BodyPointAgreementInputError(`${ontologyVersion} has no body points to compare`);
   }
+  checkPairs(pairs, input.organizationId, ontologyVersion);
   const minimumClips = input.minimumClips ?? CALIBRATION_MINIMUM_COMPARISONS;
   const policy = input.policy ?? PILOT_MATCHING_POLICY_IN_USE;
   const pointList = BODY_POINTS_BY_VERSION[ontologyVersion];
@@ -198,16 +268,19 @@ export function buildBodyPointAgreement(input: {
   for (const kind of BODY_POINT_PAIR_KINDS) {
     const ofKind = pairs.filter((pair) => pair.kind === kind);
     const errors = new Map<string, number[]>();
+    const measuredClips = new Map<string, Set<string>>();
     const cells = new Map<string, BodyPointAgreementCell>();
     for (const momentSlot of MOMENT_SLOTS) {
       for (const pointCode of pointList) {
         const key = `${momentSlot}|${pointCode}`;
         errors.set(key, []);
+        measuredClips.set(key, new Set());
         cells.set(key, {
           momentSlot,
           pointCode,
           pointPairs: 0,
           measured: 0,
+          clipsMeasured: 0,
           agreedNotVisible: 0,
           visibilityDisagreements: 0,
           notMeasured: 0,
@@ -218,10 +291,11 @@ export function buildBodyPointAgreement(input: {
     }
     let matchedEvents = 0;
     let middleReadDifferently = 0;
+    let markedAtDifferentTimes = 0;
     let momentsOnOneSideOnly = 0;
 
     for (const pair of ofKind) {
-      checkPair(pair, ontologyVersion);
+      const clipId = pair.a.set.calibration_clip_id;
       const comparison = compareAnnotationSets(
         pair.a.set,
         pair.a.events,
@@ -249,9 +323,12 @@ export function buildBodyPointAgreement(input: {
             middleReadDifferently += 1;
             continue;
           }
+          if (!(Math.abs(momentA.observation_ms - momentB.observation_ms) <= policy.overlapToleranceMs)) {
+            markedAtDifferentTimes += 1;
+            continue;
+          }
           const frame = sharedFrame(momentA, momentB);
-          const sizeA = frame ? bodySize(momentA, frame.width, frame.height) : null;
-          const sizeB = frame ? bodySize(momentB, frame.width, frame.height) : null;
+          const sizes = frame ? bodySizes(momentA, momentB, frame.width, frame.height) : null;
           for (const pointCode of pointList) {
             const key = `${momentSlot}|${pointCode}`;
             const cell = cells.get(key)!;
@@ -267,12 +344,13 @@ export function buildBodyPointAgreement(input: {
               || (stateA === 'not_visible' && stateB === 'placed')
             ) {
               cell.visibilityDisagreements += 1;
-            } else if (stateA === 'placed' && stateB === 'placed' && frame && sizeA !== null && sizeB !== null) {
+            } else if (stateA === 'placed' && stateB === 'placed' && frame && sizes) {
               const at = placedAt(momentA, pointCode, frame.width, frame.height);
               const bt = placedAt(momentB, pointCode, frame.width, frame.height);
               if (at && bt) {
                 cell.measured += 1;
-                errors.get(key)!.push(distance(at, bt) / ((sizeA + sizeB) / 2));
+                measuredClips.get(key)!.add(clipId);
+                errors.get(key)!.push(distance(at, bt) / ((sizes[0] + sizes[1]) / 2));
               } else {
                 cell.notMeasured += 1;
               }
@@ -285,10 +363,10 @@ export function buildBodyPointAgreement(input: {
     }
 
     const clipsCompared = new Set(ofKind.map((pair) => pair.a.set.calibration_clip_id)).size;
-    const errorsShown = clipsCompared >= minimumClips;
     for (const [key, cell] of cells) {
+      cell.clipsMeasured = measuredClips.get(key)!.size;
       const sorted = [...errors.get(key)!].sort((x, y) => x - y);
-      if (errorsShown && sorted.length > 0) {
+      if (cell.clipsMeasured >= minimumClips && sorted.length > 0) {
         cell.medianError = median(sorted);
         cell.p90Error = percentile90(sorted);
       }
@@ -299,8 +377,8 @@ export function buildBodyPointAgreement(input: {
       readingPairs: ofKind.length,
       matchedEvents,
       middleReadDifferently,
+      markedAtDifferentTimes,
       momentsOnOneSideOnly,
-      errorsShown,
       cells: [...cells.values()],
     };
   }
@@ -309,6 +387,7 @@ export function buildBodyPointAgreement(input: {
     ontologyVersion,
     minimumClips,
     matchingPolicyVersion: policy.policyVersion,
+    momentToleranceMs: policy.overlapToleranceMs,
     kinds,
   };
 }

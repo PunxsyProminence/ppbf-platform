@@ -635,6 +635,14 @@ describe('one annotator\'s blind re-mark is a pair only when asked for by name',
     ).toBe('SAME_PASS');
   });
 
+  test('a pairing value it does not know keeps the default refusal', () => {
+    expect(
+      refusalOf(() =>
+        compareAnnotationSets(SET_A, [makeEvent()], PASS_2, [inPass2()], PILOT_MATCHING_POLICY_IN_USE, 'any_pair' as never),
+      ),
+    ).toBe('SAME_ANNOTATOR');
+  });
+
   test('with it, the other refusals still hold: an open re-mark is not a reading', () => {
     const openPass2 = makeSet({ annotation_set_id: 'set-a2', pass_number: 2, status: 'in_progress', submitted_at: null });
     expect(
