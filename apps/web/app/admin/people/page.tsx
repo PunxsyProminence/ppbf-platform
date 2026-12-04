@@ -1468,7 +1468,7 @@ function PeopleConsoleContent({
       const who = personLabel(accountId);
       setNotice(
         payload.cleared === true
-          ? `${who}'s Microsoft sign-in is reset. They are signed out on every device, and their next Microsoft sign-in links again.`
+          ? `${who}'s Microsoft sign-in is reset. They are signed out on every device, and nothing is linked until they next sign in with Microsoft.`
           : payload.cleared === false
             ? `${who} had no Microsoft account linked, so nothing changed.`
             : `The reset for ${who} was accepted, but the answer did not say whether a Microsoft account was linked.`,
@@ -2347,8 +2347,8 @@ function PeopleConsoleContent({
                                 <>
                                   <p className="max-w-[34ch]">
                                     If a Microsoft account is linked to {personLabel(member.account_id)}&apos;s login,
-                                    this unlinks it and signs them out on every device. Their next Microsoft sign-in
-                                    links the Microsoft account that holds their address now.
+                                    this unlinks it and signs them out on every device. Nothing is linked until they
+                                    next sign in with Microsoft.
                                   </p>
                                   <div className="flex flex-wrap gap-[var(--s2)]">
                                     <button

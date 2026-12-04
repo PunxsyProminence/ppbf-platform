@@ -9,8 +9,9 @@
  *
  * RESET MICROSOFT SIGN-IN (CL-A19; OD-2026-10-06-016 rulings 1 and 2): POST
  * /api/pilot/admin/accounts/microsoft-unbind. Unlinks the Microsoft account a
- * login is bound to and signs that person out on every device, so their next
- * Microsoft sign-in links the account that holds the address now. The server
+ * login is bound to and signs that person out on every device; nothing is
+ * linked until they next sign in with Microsoft, and that sign-in can still be
+ * refused (switched off, gym closed, directory user on another login). The server
  * refuses the caller's own account and anyone not an active member of this
  * gym, so the row offers it only on another member's Microsoft-provider login
  * that is switched on. `cleared` false means nothing was linked and nothing
@@ -223,7 +224,7 @@ describe('Reset Microsoft Sign-In: it asks first', () => {
     expect(callsTo(mock, '/accounts/microsoft-unbind')).toHaveLength(0);
     const row = rowOf('coach@example.com');
     expect(within(row).getByText(/this unlinks it and signs them out on every device/)).not.toBeNull();
-    expect(within(row).getByText(/next Microsoft sign-in links the Microsoft account that holds their address now/)).not.toBeNull();
+    expect(within(row).getByText(/Nothing is linked until they next sign in with Microsoft\./)).not.toBeNull();
   });
 
   it('Keep backs out without sending', async () => {
@@ -250,7 +251,7 @@ describe('Reset Microsoft Sign-In: the reset', () => {
     expect(init.method).toBe('POST');
     expect(JSON.parse(String(init.body))).toEqual({ account_id: 'coach@example.com' });
     expect(await screen.findByText(
-      "coach@example.com's Microsoft sign-in is reset. They are signed out on every device, and their next Microsoft sign-in links again.",
+      "coach@example.com's Microsoft sign-in is reset. They are signed out on every device, and nothing is linked until they next sign in with Microsoft.",
     )).not.toBeNull();
     // Never a heavier sibling.
     expect(callsTo(mock, '/accounts/deactivate')).toHaveLength(0);
