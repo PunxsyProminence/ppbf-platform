@@ -577,7 +577,24 @@ describe('a live bout: answer, link, void and the KO restriction (9c)', () => {
     const listed = [...(source.match(/export const MEDICAL_RESTRICTION_SOURCES = \[([\s\S]*?)\] as const/)?.[1] ?? '')
       .matchAll(/'([a-z0-9_]+)'/gi)].map((m) => m[1]);
     expect(SOURCE_WORDS.map(([key]) => key)).toEqual(listed);
-    expect(listed).toHaveLength(3);
+    expect(listed).toHaveLength(4);
+  });
+
+  // Lane BB2-FU, PR FU-4: the words of the Medical restrictions panel, one
+  // shared list, so a linked restriction never reads as a stored key.
+  test('a restriction from any source reads in the medical restrictions panel\'s words, never its key', async () => {
+    await show([bout({ bout_id: KO, method: 'ko', result: 'lost', lesson_note: 'x', restriction_issued: 'yes', bout_date: '2026-10-02' })], [], {}, [
+      restriction({ restriction_id: R1, start_date: '2026-10-02', source: 'usab_unsanctioned_event' }),
+      restriction({ restriction_id: R2, start_date: '2026-10-03', source: 'other' }),
+    ]);
+    await click('Link a medical restriction');
+    const select = within(row()).getByLabelText('Medical restriction starting on or after this bout') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      'Choose the restriction',
+      'From Oct 2, 2026 · USA Boxing (unsanctioned event, 30-day medical suspension) · minimum end date Nov 1, 2026',
+      'From Oct 3, 2026 · Other · minimum end date Nov 1, 2026',
+    ]);
+    expect(row().textContent).not.toContain('usab_unsanctioned_event');
   });
 
   test.each([
@@ -625,7 +642,7 @@ describe('a live bout: answer, link, void and the KO restriction (9c)', () => {
     const select = within(row()).getByLabelText('Medical restriction starting on or after this bout') as HTMLSelectElement;
     expect([...select.options].map((o) => o.textContent)).toEqual([
       'Choose the restriction',
-      'From Oct 2, 2026 · Ringside Restriction Affidavit · minimum end date Nov 1, 2026',
+      'From Oct 2, 2026 · Ringside physician (Restriction Affidavit) · minimum end date Nov 1, 2026',
       'From Oct 20, 2026 · Training knockout or concussion · minimum end date Nov 1, 2026',
     ]);
     fireEvent.change(select, { target: { value: R2 } });
