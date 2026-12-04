@@ -62,12 +62,13 @@ function json(status: number, body: unknown) {
 
 let fetchMock: jest.Mock;
 
-function stub({ rosterStatus = 200, earnedStatus = 200 } = {}) {
+function stub({ rosterStatus = 200, earnedStatus = 200, earnedBody }: { rosterStatus?: number; earnedStatus?: number; earnedBody?: unknown } = {}) {
   fetchMock = jest.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/api/pilot/athletes/list')) return json(rosterStatus, rosterStatus === 200 ? { items: ROSTER } : {});
     if (url.includes('/api/pilot/earned/athlete')) {
       const id = new URL(url, 'http://localhost').searchParams.get('athlete_id');
+      if (earnedBody !== undefined) return json(earnedStatus, earnedBody);
       return json(earnedStatus, earnedStatus === 200 ? earnedFor(id) : { ok: false });
     }
     throw new Error(`unexpected ${url}`);
@@ -158,6 +159,15 @@ describe('the coach\'s earned page', () => {
     await act(async () => {});
     expect(earnedReads()).toEqual(['ath-a']);
     expect(screen.getByText('“ath-a”')).toBeTruthy();
+  });
+
+  test('a 200 without the five lists is a failed read, not "nothing here yet"', async () => {
+    stub({ earnedBody: { ok: true, session_seals: [], milestones: [], recognitions: [], goals_reached: [] } });
+    await renderPage();
+    await pick('ath-a');
+
+    expect(screen.getByText('This could not be read right now. This is not a statement that nothing has been earned.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('Nothing here yet');
   });
 
   test('the page is the coach\'s only (Q1 A)', async () => {
