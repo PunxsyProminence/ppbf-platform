@@ -1,0 +1,129 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+
+import EarnedItemsCard, { EARNED_PAGE_NAME, type EarnedItemsPayload } from '@/components/EarnedItemsCard';
+import RoleStandaloneView from '@/components/RoleStandaloneView';
+import { apiBase } from '@/lib/apiBase';
+
+/*
+ * The athlete's own earned page (lane FLOORCARD, FC-1b; plan
+ * docs/current/FLOORCARD_PLAN.md section 2). Read-only: what they have
+ * earned here, each with what earned it.
+ *
+ * THEIR OWN RECORD. The page names no athlete of its own choosing: it asks the
+ * session who is signed in and reads that athlete, and the route checks the
+ * id against the session again (assertActorCanAccessAthlete: an athlete reads
+ * only their own).
+ *
+ * A failed read never reads as "nothing earned yet": it says it could not be
+ * read and offers a retry.
+ *
+ * The name is EARNED_PAGE_NAME and the directory EARNED_PAGE_SLUG
+ * (components/EarnedItemsCard.tsx). The <h1> stays a literal because the door
+ * label test reads it (components/doorLabelsMatchTitles.test.ts); page.test.tsx
+ * holds the h1, the door label, the constant and the directory equal.
+ */
+
+type LoadState = 'loading' | 'loaded' | 'failed';
+
+async function readOwnEarned(signal?: AbortSignal): Promise<EarnedItemsPayload> {
+  const sessionResponse = await fetch(`${apiBase()}/api/pilot/auth/session`, {
+    method: 'POST',
+    credentials: 'include',
+    signal,
+  });
+  const session = (await sessionResponse.json()) as { authenticated?: boolean; athlete_id?: string };
+  if (!sessionResponse.ok || !session.authenticated || !session.athlete_id) throw new Error('session');
+
+  const response = await fetch(
+    `${apiBase()}/api/pilot/earned/athlete?athlete_id=${encodeURIComponent(session.athlete_id)}`,
+    { method: 'GET', credentials: 'include', signal },
+  );
+  if (!response.ok) throw new Error('earned');
+  const payload = (await response.json()) as Partial<EarnedItemsPayload>;
+  if (
+    !Array.isArray(payload.session_seals)
+    || !Array.isArray(payload.milestones)
+    || !Array.isArray(payload.recognitions)
+    || !Array.isArray(payload.goals_reached)
+    || !Array.isArray(payload.one_percent_club)
+  ) {
+    throw new Error('shape');
+  }
+  return payload as EarnedItemsPayload;
+}
+
+export default function AthleteEarnedPage() {
+  const [earned, setEarned] = useState<EarnedItemsPayload | null>(null);
+  const [state, setState] = useState<LoadState>('loading');
+
+  /** The retry: reads again and shows the result. */
+  async function show() {
+    try {
+      setEarned(await readOwnEarned());
+      setState('loaded');
+    } catch {
+      setState('failed');
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const read = await readOwnEarned(controller.signal);
+        setEarned(read);
+        setState('loaded');
+      } catch {
+        if (controller.signal.aborted) return;
+        setState('failed');
+      }
+    })();
+    return () => controller.abort();
+  }, []);
+
+  return (
+    <RoleStandaloneView
+      roleLabel={EARNED_PAGE_NAME}
+      routeLabel="/athlete/earned"
+      allowedRoles={['athlete']}
+      showShellHeader={false}
+    >
+      <div className="space-y-[var(--s5)]">
+        <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+          <p className="t-eyebrow">Athlete · Personal</p>
+          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Earned</h1>
+          <p className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+            {/* PROPOSED wording; who can see it is App Overwatch's plan Q1 A. */}
+            What you have earned here. You, your coach and your guardian can see this page.
+          </p>
+        </header>
+
+        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]" aria-live="polite">
+          {state === 'loading' && (
+            <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">Reading what you have earned…</p>
+          )}
+          {state === 'failed' && (
+            <div className="space-y-[var(--s3)]">
+              <p className="text-[length:var(--t-md)] text-[color:var(--bone-100)]">
+                This page could not be read right now. Nothing you earned has gone anywhere.
+              </p>
+              <button
+                type="button"
+                className="btn btn--kiosk min-h-[var(--tap)] text-[length:var(--t-md)]"
+                onClick={() => {
+                  setState('loading');
+                  void show();
+                }}
+              >
+                Try again
+              </button>
+            </div>
+          )}
+          {state === 'loaded' && earned && <EarnedItemsCard earned={earned} audience="athlete" />}
+        </section>
+      </div>
+    </RoleStandaloneView>
+  );
+}
