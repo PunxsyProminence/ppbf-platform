@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 import { GET, POST } from './route';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { ConflictError } from '@/src/server/pilot/errors';
 import {
   getMedicalRestrictionById,
   recordLbcInformed,
@@ -154,4 +155,69 @@ test('a coach is refused a void before any row is read; an admin needs a reason'
   expect((await post({ action: 'void', restriction_id: ID, reason: '   ' })).status).toBe(400);
   expect((await post({ action: 'void', restriction_id: ID, reason: 'wrong member' })).status).toBe(200);
   expect(mockVoid).toHaveBeenCalledWith(expect.objectContaining({ actorRole: 'organization_admin', reason: 'wrong member' }));
+});
+
+describe('a record sent with a request key (P3, lane SAVEFAIL-P3)', () => {
+  beforeEach(() => mockPrincipal.mockResolvedValue(as('coach')));
+
+  test('passes the key to the module as sent; a record without one passes none', async () => {
+    expect((await post({ ...RECORD, request_key: ' k-1 ' })).status).toBe(201);
+    expect(mockRecord).toHaveBeenLastCalledWith(expect.objectContaining({ requestKey: ' k-1 ' }));
+    expect((await post(RECORD)).status).toBe(201);
+    expect(mockRecord).toHaveBeenLastCalledWith(expect.objectContaining({ requestKey: null }));
+  });
+
+  test('release, LBC date and void take no key: their strict bodies still refuse it', async () => {
+    mockPrincipal.mockResolvedValue(as('organization_admin'));
+    for (const body of [
+      { action: 'release', restriction_id: ID, release_signed_on: '2026-11-01', request_key: 'k-1' },
+      { action: 'lbc_informed', restriction_id: ID, lbc_informed_on: '2026-11-01', request_key: 'k-1' },
+      { action: 'void', restriction_id: ID, reason: 'wrong member', request_key: 'k-1' },
+    ]) {
+      expect((await post(body)).status).toBe(400);
+    }
+    expect(mockRelease).not.toHaveBeenCalled();
+    expect(mockLbc).not.toHaveBeenCalled();
+    expect(mockVoid).not.toHaveBeenCalled();
+  });
+
+  test("the module's refusal of a reused key reaches the panel as a 409 with its code", async () => {
+    mockRecord.mockRejectedValue(new ConflictError(
+      'This request was already used to record a different restriction.',
+      'MEDICAL_RESTRICTION_REQUEST_KEY_REUSED',
+    ));
+    const res = await post({ ...RECORD, request_key: 'k-1' });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual(expect.objectContaining({ code: 'MEDICAL_RESTRICTION_REQUEST_KEY_REUSED' }));
+  });
+
+  test('a replay from the module is answered with that restriction and replayed: true, at the status of a first save', async () => {
+    mockRecord.mockResolvedValue({ ...ROW, replayed: true });
+    const res = await post({ ...RECORD, request_key: 'k-1' });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body).toEqual({ ok: true, restriction: { ...ROW, state: expect.any(String) }, replayed: true });
+  });
+
+  test('a first record carries no replayed flag', async () => {
+    const body = await (await post({ ...RECORD, request_key: 'k-1' })).json();
+    expect(body).not.toHaveProperty('replayed');
+    expect(body.restriction).not.toHaveProperty('replayed');
+  });
+
+  test.each([
+    ['blank', ''],
+    ['all spaces', '   '],
+    ['over 200 characters', 'k'.repeat(201)],
+    ['not text', 42],
+    ['holding a NUL', `k${String.fromCharCode(0)}1`],
+  ])('a key %s is refused and nothing is recorded', async (_label, key) => {
+    expect((await post({ ...RECORD, request_key: key })).status).toBe(400);
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  test('200 characters is kept', async () => {
+    expect((await post({ ...RECORD, request_key: 'k'.repeat(200) })).status).toBe(201);
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ requestKey: 'k'.repeat(200) }));
+  });
 });
