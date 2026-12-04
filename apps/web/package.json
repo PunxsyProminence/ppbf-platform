@@ -353,6 +353,7 @@
     "test:migrations:medical-restrictions": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/medicalRestrictions.pg.test.ts --testTimeout=300000",
     "test:migrations:medical-restriction-issuer": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/medicalRestrictionIssuerMigration.pg.test.ts --testTimeout=240000",
     "test:migrations:session-run-contact-level": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sessionRunContactLevelMigration.pg.test.ts --testTimeout=240000",
+    "test:migrations:session-run-contact-level-save": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sessionRunContactLevels.pg.test.ts --testTimeout=240000",
     "test:migrations:assessment-catalog": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentCatalog.pg.test.ts --testTimeout=300000",
     "test:migrations:assessment-catalog-dataset": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentCatalogDataset.pg.test.ts --testTimeout=300000",
     "test:migrations:assessment-catalog-seed": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentCatalogSeed.pg.test.ts --testTimeout=300000",

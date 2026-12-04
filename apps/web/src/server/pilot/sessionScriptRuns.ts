@@ -853,6 +853,65 @@ export async function finishSessionScriptRun(
   return withTransaction((client) => settleRun(client, organizationId, runId, input));
 }
 
+/**
+ * More that a finish saves in its own transaction, under the run's lock, before the run settles.
+ * SP-14's contact levels are the one use (lane SP14): the presence module builds it
+ * (sessionRunAthletes.ts contactLevelsOnFinish) and the run route hands it in. It is handed in, not
+ * imported, because this module may not name the marks table (the staff-only gate pins it to the
+ * idle sweep) and the presence module already imports this one.
+ */
+export interface FinishExtra<T extends object> {
+  /** Recorded with a finish's request key beside the outcome, so the same key with other levels is refused. */
+  asked: Record<string, unknown>;
+  /** First in the transaction, before the run's row lock. LOCK ORDER: account, membership, run, athlete, mark. */
+  lockActor(client: PoolClient): Promise<void>;
+  /** Under the run's lock, with the run found owned and live, before it settles. */
+  save(client: PoolClient, run: SessionScriptRunRow): Promise<T>;
+  /** A resend of a key that already landed: what is stored, writing nothing. */
+  stored(client: PoolClient, run: SessionScriptRunRow): Promise<T>;
+}
+
+/**
+ * finishSessionScriptRun with more saved in the same transaction (FinishExtra). The run is read under
+ * its row lock, after the actor's own rows, and given the same answers as requireOwnLiveRun: another
+ * coach's run reads as missing, and a settled run is refused.
+ */
+export async function finishSessionScriptRunWith<T extends object>(
+  organizationId: string,
+  accountId: string,
+  runId: string,
+  input: FinishSessionScriptRunInput,
+  extra: FinishExtra<T>,
+): Promise<{ run: SessionScriptRunRow; extra: T }> {
+  if (!TERMINAL_STATES.includes(input.runState)) {
+    throw new SessionScriptRunError('SESSION_RUN_STATE_INVALID', 422);
+  }
+  return withTransaction(async (client) => {
+    await extra.lockActor(client);
+    const row = await lockRunRow(client, organizationId, runId);
+    if (!row || row.delivered_by_account_id !== accountId) {
+      throw new SessionScriptRunError('SESSION_RUN_NOT_FOUND', 404);
+    }
+    if (row.run_state !== 'in_progress') {
+      throw new SessionScriptRunError('SESSION_RUN_NOT_LIVE', 409);
+    }
+    const saved = await extra.save(client, row);
+    return { run: await settleRun(client, organizationId, runId, input), extra: saved };
+  });
+}
+
+/** The run's row, locked for update until the transaction ends; null when there is none. */
+async function lockRunRow(client: PoolClient, organizationId: string, runId: string): Promise<SessionScriptRunRow | null> {
+  const { rows } = await client.query<SessionScriptRunRow>(
+    `select ${RUN_COLUMNS}
+       from pilot.session_script_runs
+      where organization_id = $1 and run_id = $2
+        for update`,
+    [organizationId, runId],
+  );
+  return rows[0] ?? null;
+}
+
 /** A run action as the coach's screen asked it: what a request key is recorded with. */
 export type RunActionAsked =
   | { action: 'advance'; toBlockId: string }
@@ -869,6 +928,8 @@ export interface KeyedRunActionAnswer {
   run: LiveSessionScriptRun | SessionScriptRunRow | null;
   /** True when this key was already recorded for the run: this send wrote nothing. */
   replayed: boolean;
+  /** A finish given a FinishExtra: what it saved, or on a replay what is stored. */
+  extra?: object;
 }
 
 /** What the audit event records of the action: its target, never a coach's notes. */
@@ -898,28 +959,32 @@ function recordedAsk(asked: RunActionAsked): Record<string, unknown> {
  * the key is recorded on the run's audit event in the same transaction, so it is recorded if and
  * only if the action was written. READ COMMITTED, set here: a resend that waited on the lock sees
  * the first send's commit.
+ *
+ * A finish given a FinishExtra (SP-14's contact levels) locks the actor's rows before the run's,
+ * records the extra's ask with the key, saves it before the run settles, and on a replay answers
+ * with what is stored.
  */
 export async function keyedSessionScriptRunAction(
   actor: { organizationId: string; accountId: string; role: PilotRole },
   runId: string,
   requestKey: string,
   asked: RunActionAsked,
+  /** A finish's FinishExtra (finishSessionScriptRunWith); ignored for any other action. */
+  extra?: FinishExtra<object>,
 ): Promise<KeyedRunActionAnswer> {
   if (asked.action === 'finish' && !TERMINAL_STATES.includes(asked.input.runState)) {
     throw new SessionScriptRunError('SESSION_RUN_STATE_INVALID', 422);
   }
   const { organizationId, accountId } = actor;
-  const recorded = recordedAsk(asked);
+  const more = asked.action === 'finish' ? extra : undefined;
+  // Without more, exactly what a finish's key was recorded with before (a kept finish from a page
+  // loaded earlier still matches its key).
+  const recorded = more ? { ...recordedAsk(asked), ...more.asked } : recordedAsk(asked);
   return withTransaction(async (client) => {
     await client.query('set transaction isolation level read committed');
-    const { rows: locked } = await client.query<SessionScriptRunRow>(
-      `select ${RUN_COLUMNS}
-         from pilot.session_script_runs
-        where organization_id = $1 and run_id = $2
-          for update`,
-      [organizationId, runId],
-    );
-    const row = locked[0];
+    // The actor's own rows before the run's (LOCK ORDER, FinishExtra).
+    if (more) await more.lockActor(client);
+    const row = await lockRunRow(client, organizationId, runId);
     if (!row || row.delivered_by_account_id !== accountId) {
       throw new SessionScriptRunError('SESSION_RUN_NOT_FOUND', 404);
     }
@@ -937,14 +1002,17 @@ export async function keyedSessionScriptRunAction(
       // A finish's key is recorded only by the finish that settled this run; a live action's run may
       // have ended since (another device, the idle close), and then there is no live run to show.
       const live = row.run_state === 'in_progress' && row.started_at !== null;
-      return { run: live ? toLiveRun(row) : asked.action === 'finish' ? row : null, replayed: true };
+      const run = live ? toLiveRun(row) : asked.action === 'finish' ? row : null;
+      return more ? { run, replayed: true, extra: await more.stored(client, row) } : { run, replayed: true };
     }
     if (row.run_state !== 'in_progress') {
       throw new SessionScriptRunError('SESSION_RUN_NOT_LIVE', 409);
     }
 
     let run: LiveSessionScriptRun | SessionScriptRunRow;
+    let saved: object | undefined;
     if (asked.action === 'finish') {
+      if (more) saved = await more.save(client, row);
       run = await settleRun(client, organizationId, runId, asked.input);
     } else {
       let statement: { text: string; values: unknown[] };
@@ -981,7 +1049,7 @@ export async function keyedSessionScriptRunAction(
       },
       client,
     );
-    return { run, replayed: false };
+    return saved ? { run, replayed: false, extra: saved } : { run, replayed: false };
   });
 }
 
