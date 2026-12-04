@@ -151,7 +151,7 @@ function request(method: string, token: string | null, url = MODE_URL, body?: un
 }
 
 /** A full session for the account, as a sign-in path would mint it. Returns the raw token. */
-async function fullSession(accountId: string, method = 'magic_link'): Promise<string> {
+async function fullSession(accountId: string, method: string | null = 'magic_link'): Promise<string> {
   const token = createOpaqueToken();
   await client.query(
     `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method)
@@ -319,6 +319,11 @@ describe('the default deny: a labelling session reaches nothing outside its list
       signInMethod: 'labelling_pin',
       labellingModeId: modeId,
     });
+  });
+
+  test('a session whose method was never recorded (null) still resolves: the deny is `is distinct from`, not `<>`', async () => {
+    const token = await fullSession(COACH_A, null);
+    expect(await resolvePrincipal(request('GET', token))).toMatchObject({ accountId: COACH_A, signInMethod: null });
   });
 
   test('a page gate sends it to /login, and lets a full session through', async () => {
