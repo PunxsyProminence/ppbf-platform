@@ -252,16 +252,12 @@ describe('SHADOW memory corrections are applied, against real Postgres', () => {
 
   // MEM-1 (#2393): the read behind the screen's list. Against real Postgres
   // because the scope is the where clause; the mocked tests only read the SQL.
-  test('the read returns the requester\'s own facts only, without the stored weight, and follows a forget', async () => {
+  test('the read returns the requester\'s own facts, without the stored weight, and follows a forget', async () => {
     await withDatabase('ppbf_test_memory_read', async (client) => {
       const setFacts = `update pilot.shadow_user_profiles set remembered_facts = $3::jsonb
                          where account_id = $1 and organization_id = $2`;
       await client.query(setFacts, [OTHER_ACCOUNT, ORG, JSON.stringify([fact('other_person_fact', 'x')])]);
       await client.query(setFacts, [ACCOUNT, OTHER_ORG, JSON.stringify([fact('other_gym_fact', 'y')])]);
-      // Rewrite the requester's row last, so the other two come before it in
-      // table order: the reader takes the first row, so a dropped account or
-      // organization condition would read someone else's facts below.
-      await client.query(setFacts, [ACCOUNT, ORG, JSON.stringify([fact('stance', 'orthodox'), fact('prefers_concise_answers', 'true')])]);
 
       const own = { support: 'single observation', firstObservedAt: null, updatedAt: '2026-10-01T00:00:00.000Z' };
       expect(await listOwnRememberedFacts(actor)).toEqual([
@@ -271,12 +267,18 @@ describe('SHADOW memory corrections are applied, against real Postgres', () => {
 
       await submitMemoryCorrection({ actor, factKey: 'stance', action: 'forget' });
       expect((await listOwnRememberedFacts(actor)).map((item) => item.key)).toEqual(['prefers_concise_answers']);
+    });
+  });
 
-      await client.query(
-        `delete from pilot.shadow_user_profiles where account_id = $1 and organization_id = $2`,
-        [ACCOUNT, ORG],
-      );
-      expect(await listOwnRememberedFacts(actor)).toEqual([]);
+  // The scope proof, independent of the order Postgres returns rows in (the
+  // reader takes the first): each caller below has no profile of their own,
+  // while another account in the same gym and the same account in another
+  // gym do. A dropped account or organization condition returns their facts
+  // instead of [].
+  test('the read never falls through to another person in the gym, or the same account in another gym', async () => {
+    await withDatabase('ppbf_test_memory_read_scope', async () => {
+      expect(await listOwnRememberedFacts({ ...actor, accountId: 'acct-memory-no-profile' })).toEqual([]);
+      expect(await listOwnRememberedFacts({ ...actor, organizationId: 'org-memory-no-profile' })).toEqual([]);
     });
   });
 
