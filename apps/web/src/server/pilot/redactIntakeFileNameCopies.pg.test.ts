@@ -721,6 +721,9 @@ describe('refusals', () => {
   test.each([
     ['no phrase', { apply: true, expectFingerprint: GOOD }, 'APPLY_WITHOUT_CONFIRM_PHRASE'],
     ['a wrong phrase', { apply: true, confirm: CONFIRM.toLowerCase(), expectFingerprint: GOOD }, 'APPLY_WITHOUT_CONFIRM_PHRASE'],
+    ['the audit-row redaction\'s phrase', { apply: true, confirm: 'REDACT INTAKE UPLOAD AUDIT ROWS', expectFingerprint: GOOD }, 'APPLY_WITHOUT_CONFIRM_PHRASE'],
+    ['the phrase and a trailing space', { apply: true, confirm: `${CONFIRM} `, expectFingerprint: GOOD }, 'APPLY_WITHOUT_CONFIRM_PHRASE'],
+    ['the phrase and more after it', { apply: true, confirm: `${CONFIRM} NOW`, expectFingerprint: GOOD }, 'APPLY_WITHOUT_CONFIRM_PHRASE'],
     ['no fingerprint', { apply: true, confirm: CONFIRM }, 'APPLY_WITHOUT_EXPECTED_FINGERPRINT'],
     ['a malformed fingerprint', { apply: true, confirm: CONFIRM, expectFingerprint: `sha256:${'A'.repeat(64)}` }, 'INVALID_EXPECTED_FINGERPRINT'],
     ['a short fingerprint', { apply: true, confirm: CONFIRM, expectFingerprint: 'sha256:abc' }, 'INVALID_EXPECTED_FINGERPRINT'],
@@ -836,6 +839,7 @@ describe('the apply', () => {
       for (const row of rows) {
         expect(Object.keys(row.details).sort()).toEqual(['plan_fingerprint', 'redacted_at', 'rows_redacted', 'ruling', 'selection']);
         expect(row.details).toMatchObject({ plan_fingerprint: plan.fingerprint, redacted_at: result.redacted_at, selection });
+        expect(row.details.ruling).toMatch(/^Jason 2026-11-09, 'Redact the names' \(OD-2026-11-09-003\), applied by App Overwatch to the copies .* \(OD-2026-12-03-017 item 7; lane REDACT-2, Q1 A and Q2 A\)/);
         const text = JSON.stringify(row.details);
         expect(text).not.toContain(SENTINEL);
         for (const [label, id] of Object.entries(ids)) expect([label, text.includes(id)]).toEqual([label, false]);

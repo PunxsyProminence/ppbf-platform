@@ -141,11 +141,11 @@ function toolStep(npmBody: string) {
 }
 
 /** Runs the record step over `toolOutput` (null: no file) and returns the summary it wrote. */
-function summaryFor(toolOutput: string | null, mode = 'report'): string {
+function summaryFor(toolOutput: string | null, mode = 'report', jobStatus = 'success'): string {
   return inTemp((temp) => {
     if (toolOutput !== null) fs.writeFileSync(path.join(temp, 'tool-output.txt'), toolOutput);
     const summary = path.join(temp, 'summary.md');
-    const run = bash(runScript(RECORD_STEP), { RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, TARGET: 'production', MODE: mode, JOB_STATUS: 'success' });
+    const run = bash(runScript(RECORD_STEP), { RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, TARGET: 'production', MODE: mode, JOB_STATUS: jobStatus });
     if (run.status !== 0) throw new Error(run.output);
     return fs.readFileSync(summary, 'utf8');
   });
@@ -285,6 +285,8 @@ describe(`${FILE}: the report job's shape (reviewer B's surviving mutants)`, () 
   });
 
   test('the guard is the first step of report, and the steps run in this order', () => {
+    // Every step is named, so none can slip in between unlisted.
+    expect([...report.matchAll(/^ {6}- (\S+)/gm)].map((m) => m[1])).toEqual(Array(10).fill('name:'));
     expect([...report.matchAll(/^ {6}- name: (.+)$/gm)].map((m) => m[1])).toEqual([
       GUARD_STEP,
       'Resolve Target Resource Group',
@@ -430,7 +432,9 @@ describe(`${FILE}: the record step, run`, () => {
   test('an apply on a stale fingerprint: the refusal is shown, with both fingerprints', () => {
     const stale = `sha256:${'c'.repeat(64)}`;
     const output = realApply(stale);
-    const summary = summaryFor(output, 'apply');
+    const summary = summaryFor(output, 'apply', 'failure');
+    expect(summary).toContain('- result: `failure`');
+    expect(summary).not.toContain('success');
     expect(summary).toContain('The tool refused or failed:');
     expect(summary).toMatch(new RegExp(`\\{"event":"intake\\.file_name_copies_redaction\\.refused","reason":"PLAN_FINGERPRINT_MISMATCH","expected":"${stale}","actual":"sha256:[0-9a-f]{64}"\\}`));
     expect(summary).not.toContain('The tool finished');

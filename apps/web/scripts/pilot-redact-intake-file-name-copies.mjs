@@ -396,14 +396,14 @@ export async function redactIntakeFileNameCopies(client, options = {}, { log = d
       const before = (await client.query(keptBeforeSql(spec), [orgs, ids])).rows;
       const copy = new Map(planned.map((row) => [`${row.org}\u0000${row.id}`, row.summary_is_copy === true]));
       const beforeRows = before.map((row) => ({ ...row, copy: copy.get(`${row.org}\u0000${row.id}`) ?? false }));
-      // The selection is restated on the update itself, so a planned row that no
-      // longer matches is not touched -- and the count check catches it.
+      // The selection is restated on the update itself, as a second guard. The
+      // rows are locked, so none should stop matching; one that did would be
+      // left untouched, and the count check below would refuse.
       const updated = (await client.query(updateSql(spec), [...spec.params, orgs, ids, REDACTION_MARKER, ...(spec.column ? [redactedAt] : [])])).rowCount ?? 0;
       if (updated !== planned.length) return await refuseInside('UPDATE_COUNT_MISMATCH', { table, planned: planned.length, updated });
       rowsRedacted[table] = updated;
       const params = [JSON.stringify(beforeRows), REDACTION_MARKER, ...(spec.column ? [redactedAt] : []), ...(spec.summary ? [CASE_SUMMARY_PREFIX] : [])];
       const check = (await client.query(endStateSql(spec), params)).rows[0];
-      if (before.length !== planned.length) mismatches.push(`${table}.rows_not_found=${planned.length - before.length}`);
       for (const [name, value] of Object.entries(check)) if (Number(value) !== 0) mismatches.push(`${table}.${name}=${value}`);
     }
     const after = await readCopiesPlan(client);
