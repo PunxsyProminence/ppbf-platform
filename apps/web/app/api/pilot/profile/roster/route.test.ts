@@ -410,4 +410,31 @@ describe('portrait_pending_since: which portraits wait for a coach to look and d
     expect(items.map((item) => item.athlete_id)).toEqual(['ATH-ACTIVE']);
     expect(JSON.stringify(items)).not.toContain('acct-withdrawn');
   });
+
+  // The portrait routes find the subject through getSubjectIdentity, which
+  // treats a login marked deleted as nobody (accountNotDeletedSql). A row the
+  // coach could never open or decide must not be listed as waiting.
+  test.each(['', '?scope=organization'])(
+    'a login marked deleted over a live athlete row is nobody here (roster%s)',
+    async (search) => {
+      mockGetAccountProfiles.mockImplementation(profileWith('pending_review'));
+      // The stand-in drops the deleted login from the join only if the route
+      // asks for it there, as Postgres would.
+      mockQuery.mockImplementation(async (sql: string, params: readonly unknown[] = []) => {
+        if (!sql.includes('pilot.athletes')) return [];
+        const joinDropsDeletedLogin =
+          /on acc\.organization_id = a\.organization_id and acc\.athlete_id = a\.athlete_id\s+and acc\.deleted_at is null/.test(sql);
+        return answerAthletesQuery(sql, params).map((row) => (
+          'account_id' in row && row.account_id === 'acct-active' && joinDropsDeletedLogin ? { ...row, account_id: null } : row
+        ));
+      });
+
+      const items = await rosterItems(search);
+
+      // The athlete stays on the roster; the deleted login does not.
+      expect(items.map((item) => item.athlete_id)).toEqual(['ATH-ACTIVE']);
+      expect(items[0]).not.toHaveProperty('portrait_pending_since');
+      expect(JSON.stringify(items)).not.toContain('acct-active');
+    },
+  );
 });

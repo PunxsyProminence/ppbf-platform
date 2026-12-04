@@ -60,12 +60,18 @@ export async function GET(request: NextRequest) {
     // indexes for exactly this predicate
     // (idx_athletes_active_org ... where deleted_at is null) because the
     // active-record path is meant to be every read.
+    //
+    // A login marked deleted is nobody here either (lane PRIV review): the
+    // join drops it, as getSubjectIdentity does for the portrait routes, so
+    // its row carries no account_id and nothing keyed by one -- no face, no
+    // portrait waiting for a review nobody could open.
     const rows = wholeOrganization
       ? await query<RosterRow>(
         `select a.athlete_id, acc.account_id, a.full_name, a.dob, a.coach_id
            from pilot.athletes a
            left join pilot.accounts acc
              on acc.organization_id = a.organization_id and acc.athlete_id = a.athlete_id
+            and acc.deleted_at is null
           where a.organization_id = $1
             and a.deleted_at is null
           order by a.full_name asc`,
@@ -82,6 +88,7 @@ export async function GET(request: NextRequest) {
            from pilot.athletes a
            left join pilot.accounts acc
              on acc.organization_id = a.organization_id and acc.athlete_id = a.athlete_id
+            and acc.deleted_at is null
           where a.organization_id = $1
             and a.athlete_id = any($2::text[])
             and a.deleted_at is null
@@ -119,8 +126,8 @@ export async function GET(request: NextRequest) {
 
       const portrait = decidePortrait(subject, relationship, now);
 
-      // A PORTRAIT WAITING FOR A COACH TO LOOK AND DECIDE (lane PRIV; Jason
-      // 2026-12-03 "A: Build the coach screen (Recommended)", which replaces
+      // A PORTRAIT WAITING FOR A COACH TO LOOK AND DECIDE (lane PRIV;
+      // OD-2026-12-03-015, "A: Build the coach screen (Recommended)", which replaces
       // the 2026-08-29 admin-only decision for the screen; OD-2026-10-09-002;
       // OD-2026-10-12-016 status note Q5). /coach/portrait-review lists these.
       // Only a coach is told: an organization admin decides from

@@ -110,7 +110,7 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
     '/coach/adult-pathway', '/coach/disciplines', '/coach/parent-resources', '/coach/mental-skills', '/coach/assessments',
     // Lane W4-6, SC-2: Overwatch's W4-6 Q5 A, with four of the five other "Who needs you" pages.
     '/coach/stopped-coming',
-    // Lane PRIV: the coach's portrait review (Jason 2026-12-03 "A: Build the coach screen").
+    // Lane PRIV: the coach's portrait review (OD-2026-12-03-015, "A: Build the coach screen").
     '/coach/portrait-review',
   ],
   book: [

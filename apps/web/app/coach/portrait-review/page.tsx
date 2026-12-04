@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import BackHome from '@/components/BackHome';
 import { apiBase } from '@/lib/apiBase';
@@ -9,7 +9,7 @@ import { formatGymDateTimeShort } from '@/src/lib/gymTime';
 /**
  * THE COACH'S PORTRAIT REVIEW (lane PRIV).
  *
- * Jason, 2026-12-03: "A: Build the coach screen (Recommended)", which replaces
+ * OD-2026-12-03-015, Jason: "A: Build the coach screen (Recommended)", which replaces
  * the 2026-08-29 "portrait review stays admin-only" decision for the screen.
  * The rules are the server's, unchanged: every coach of the athlete's gym may
  * release or block an athlete's portrait after looking at it
@@ -62,15 +62,22 @@ export default function CoachPortraitReviewPage() {
   const [errorMessage, setErrorMessage] = useState('');
   const [actionMessage, setActionMessage] = useState('');
   const [busy, setBusy] = useState<Set<string>>(new Set());
-  // One face on screen at a time, and none until the coach asks.
-  const [shownAccountId, setShownAccountId] = useState<string | null>(null);
+  // One face on screen at a time, and none until the coach asks. Keyed on the
+  // photograph: a replacement arriving on a reload stays hidden until asked
+  // for, because opening it records a look.
+  const [shownKey, setShownKey] = useState<string | null>(null);
   const [inspected, setInspected] = useState<Set<string>>(new Set());
   const [unavailable, setUnavailable] = useState<Set<string>>(new Set());
+  const loadSeq = useRef(0);
 
   const load = useCallback(async () => {
+    // Only the newest read lands: two decisions each reload, and an older
+    // answer arriving last must not bring back a row already decided.
+    const seq = ++loadSeq.current;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/profile/roster?scope=organization`, { credentials: 'include' });
       const payload = (await response.json().catch(() => ({}))) as { items?: RosterRow[]; error?: string };
+      if (seq !== loadSeq.current) return;
       if (!response.ok || !Array.isArray(payload.items)) {
         throw new Error(payload.error || 'Unable to load the portraits waiting for review.');
       }
@@ -81,6 +88,7 @@ export default function CoachPortraitReviewPage() {
       )));
       setErrorMessage('');
     } catch (error) {
+      if (seq !== loadSeq.current) return;
       setItems([]);
       setErrorMessage(error instanceof Error ? error.message : 'Unable to load the portraits waiting for review.');
     }
@@ -93,8 +101,8 @@ export default function CoachPortraitReviewPage() {
   }, [load]);
 
   async function decide(item: WaitingPortrait, decision: Decision) {
-    // The only place a release is sent: an unseen photograph never gets one,
-    // whatever button or shortcut asked. Block is never slowed.
+    // A second lock behind the disabled button, so no future control can send
+    // a release for an unseen photograph. Block is never slowed.
     if (decision === 'release' && !inspected.has(portraitKey(item))) return;
     const accountId = item.account_id;
     setBusy((prev) => new Set(prev).add(accountId));
@@ -110,9 +118,9 @@ export default function CoachPortraitReviewPage() {
         throw new Error(payload.error || 'Unable to record the decision.');
       }
       setActionMessage(decision === 'release' ? 'Portrait released.' : 'Portrait blocked.');
-      setShownAccountId((current) => (current === accountId ? null : current));
     } catch (error) {
-      // A refused decision leaves the face up: the coach is still working on it.
+      // A refused decision leaves the face up while it is still the same
+      // photograph: the coach is still working on it.
       setActionMessage(error instanceof Error ? error.message : 'Unable to record the decision.');
     } finally {
       setBusy((prev) => {
@@ -179,7 +187,7 @@ export default function CoachPortraitReviewPage() {
                 <tbody>
                   {items.map((item) => {
                     const key = portraitKey(item);
-                    const isShown = shownAccountId === item.account_id;
+                    const isShown = shownKey === key;
                     const isInspected = inspected.has(key);
                     const isBusy = busy.has(item.account_id);
                     return (
@@ -191,7 +199,7 @@ export default function CoachPortraitReviewPage() {
                             <div className="flex flex-col gap-[var(--s2)]">
                               <button
                                 type="button"
-                                onClick={() => setShownAccountId(isShown ? null : item.account_id)}
+                                onClick={() => setShownKey(isShown ? null : key)}
                                 className={`btn--lever ${TAP}`}
                               >
                                 {isShown ? 'Hide portrait' : 'Show portrait'}
@@ -232,7 +240,6 @@ export default function CoachPortraitReviewPage() {
                                     server-side copy of an undecided athlete's face. */}
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                 <img
-                                  key={key}
                                   src={reviewPortraitUrl(item)}
                                   alt={`Portrait submitted for ${item.full_name}, awaiting review`}
                                   decoding="async"
@@ -247,7 +254,16 @@ export default function CoachPortraitReviewPage() {
                                       return next;
                                     });
                                   }}
-                                  onError={() => setUnavailable((prev) => new Set(prev).add(key))}
+                                  // A photo that no longer loads locks Release again, even after
+                                  // an earlier look: the page says it cannot be released.
+                                  onError={() => {
+                                    setUnavailable((prev) => new Set(prev).add(key));
+                                    setInspected((prev) => {
+                                      const next = new Set(prev);
+                                      next.delete(key);
+                                      return next;
+                                    });
+                                  }}
                                 />
                                 {unavailable.has(key) ? (
                                   <div className="mt-[var(--s3)] flex flex-col gap-[var(--s2)]">

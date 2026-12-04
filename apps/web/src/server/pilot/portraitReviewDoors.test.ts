@@ -21,15 +21,18 @@ import path from 'node:path';
  * screen). Since then he ruled that a coach must look at a child's portrait
  * before releasing it (OD-2026-10-09-002) and that every coach of the gym is in
  * a minor's photo circle (OD-2026-10-12-016 status note Q5). On 2026-12-03 he
- * answered "A: Build the coach screen (Recommended)", which replaces the
+ * answered "A: Build the coach screen (Recommended)" (OD-2026-12-03-015), which replaces the
  * 2026-08-29 decision for the screen (lane PRIV). The rules the screen runs on
  * are the route's, unchanged; the last test below holds them.
  *
  * What this still guards: the admin console stays on the admin route (the two
  * paths are one segment apart and look identical on screen), the only screen
  * on the broader route is the coach's and it is gated to coaches, both doors
- * stay reachable, and the broader route's gate is neither widened nor narrowed
- * as a side effect of a screen.
+ * stay reachable, and the broader route's role line and reviewer expression
+ * still read exactly as they did (an added or dropped clause fails here). It
+ * reads source text, so it cannot see behaviour: what the gate admits and
+ * refuses, the look before a release included, is held by
+ * profilePhotoReviewRoute.atomicity.test.ts.
  */
 
 const webRoot = path.resolve(__dirname, '../../..');
@@ -88,7 +91,8 @@ describe('portrait review doors', () => {
     // It looks through the review-only route that records the look, never the
     // released read path.
     expect(screen?.code).toContain('/api/pilot/admin/portrait-review/photo/');
-    expect(screen?.code).not.toMatch(/\/api\/pilot\/profile\/photo\/\$\{/);
+    // Any profile/photo path but the decision itself is the released read path.
+    expect(screen?.code).not.toMatch(/\/api\/pilot\/profile\/photo\/(?!review\b)/);
   });
 
   it('keeps the admin console pointed at the admin route, not the broader one', () => {
@@ -111,8 +115,11 @@ describe('portrait review doors', () => {
       'utf8',
     );
     expect(route).toContain("requireRole(principal, ['organization_admin', 'admin', 'coach'])");
-    expect(route).toContain("relationship === 'coach_of_subject'");
-    expect(route).toContain("relationship === 'self'");
+    // The whole reviewer expression, to its semicolon: a clause added to it
+    // (another relationship) or taken from it fails here.
+    expect(route).toMatch(
+      /const mayReview = isOrganizationAdminRole\(principal\.role\)\s*\|\| relationship === 'coach_of_subject'\s*\|\| relationship === 'self';/,
+    );
     // The look before a non-self release is the rule the coach screen rests on.
     expect(route).toContain("decision === 'release' && relationship !== 'self'");
     expect(route).toContain("'portrait_review_image_viewed'");

@@ -44,8 +44,8 @@ export const runtime = 'nodejs';
  * The gate below admits organization admins, an athlete's coaches (since issue
  * #1480 C2 every coach of the athlete's gym), and the account itself.
  *
- *   - Coaches decide here from /coach/portrait-review (lane PRIV). Jason,
- *     2026-12-03: "A: Build the coach screen (Recommended)", which replaces the
+ *   - Coaches decide here from /coach/portrait-review (lane PRIV).
+ *     OD-2026-12-03-015: "A: Build the coach screen (Recommended)", which replaces the
  *     owner decision of 2026-08-29 that portrait review stays admin-only, for
  *     the screen. The screen lists from profile/roster, shows the photograph
  *     through admin/portrait-review/photo/[accountId] (which records the look),
