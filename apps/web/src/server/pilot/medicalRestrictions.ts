@@ -41,9 +41,19 @@ import { ConflictError, ForbiddenError, ValidationError } from './errors';
  * copy reaches the SHADOW event feed.
  */
 
+/**
+ * Who issued the restriction. 'usab_unsanctioned_event' is the 30-day medical
+ * suspension USA Boxing places on an athlete found in an unsanctioned event
+ * (USA Boxing Sanction Manual, 29 Dec 2023, p.8; lane BB2-FU, PR FU-4). The
+ * database admits it once the medical-restriction-issuer migration has run
+ * (FU-1); before that the insert is refused, as a 400 (recordMedicalRestriction).
+ * The words a screen shows for each are src/lib/medicalRestrictionWords.ts,
+ * in this order, which is the order of the Source choice ("Other" last).
+ */
 export const MEDICAL_RESTRICTION_SOURCES = [
   'ringside_affidavit',
   'training_knockout_or_concussion',
+  'usab_unsanctioned_event',
   'other',
 ] as const;
 export type MedicalRestrictionSource = (typeof MEDICAL_RESTRICTION_SOURCES)[number];
@@ -223,6 +233,7 @@ export interface RecordMedicalRestrictionInput {
  */
 export type RecordedMedicalRestriction = MedicalRestrictionRow & { replayed?: true };
 const REQUEST_KEY_INDEX = 'pilot_medical_restrictions_one_per_request_key';
+const SOURCE_CHECK = 'pilot_medical_restrictions_source_check';
 
 async function restrictionOfRequestKey(
   input: RecordMedicalRestrictionInput,
@@ -312,6 +323,14 @@ export async function recordMedicalRestriction(input: RecordMedicalRestrictionIn
     if (requestKey !== null && code === '23505' && constraint === REQUEST_KEY_INDEX) {
       const landed = await restrictionOfRequestKey(input, requestKey);
       if (landed) return landed;
+    }
+    // A database the medical-restriction-issuer migration (FU-1) has not reached
+    // refuses 'usab_unsanctioned_event' on the source check. Nothing was written
+    // (the transaction rolled back, audit row included), so this request is
+    // refused, a 400 in the route's words, never a 500. Only that check: any
+    // other refusal goes on as before.
+    if (code === '23514' && constraint === SOURCE_CHECK) {
+      throw new ValidationError('Unsupported source: this source cannot be recorded yet');
     }
     throw error;
   }

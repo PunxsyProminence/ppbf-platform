@@ -643,6 +643,81 @@ test.each([
   expect(calls.some((c) => c.init?.method === 'POST')).toBe(false);
 });
 
+/*
+ * THE ISSUER, NAMED (lane BB2-FU, PR FU-4; plan PR #2379, GO'd there). The
+ * Source choice names who issued the restriction, from the one list the bout
+ * records panel also reads. No source line is on the screen (the GO), and
+ * nothing is chosen for the coach.
+ */
+describe('the Source words name the issuer (FU-4)', () => {
+  const USAB = 'USA Boxing (unsanctioned event, 30-day medical suspension)';
+
+  test('the choice offers the four sources in their words, "Choose…" first and still chosen', async () => {
+    await openRecordForm();
+    const options = [...(screen.getByLabelText('Source') as HTMLSelectElement).options].map((o) => [o.value, o.textContent]);
+    expect(options).toEqual([
+      ['', 'Choose…'],
+      ['ringside_affidavit', 'Ringside physician (Restriction Affidavit)'],
+      ['training_knockout_or_concussion', 'Training knockout or concussion'],
+      ['usab_unsanctioned_event', USAB],
+      ['other', 'Other'],
+    ]);
+    expect(selected('Source').value).toBe('');
+    expect(document.body.textContent).not.toMatch(/Sanction Manual|Rule Book|p\.\s?8/);
+  });
+
+  test('choosing the USA Boxing suspension sends its key, and no end date is filled in for it', async () => {
+    await openRecordForm();
+    fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'usab_unsanctioned_event' } });
+    expect((screen.getByLabelText('Minimum end date') as HTMLInputElement).value).toBe('');
+    fireEvent.change(screen.getByLabelText('Loss of consciousness'), { target: { value: 'none' } });
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-11-10' } });
+    fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-12-10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save restriction' }));
+    await waitFor(() => expect(calls.some((c) => c.init?.method === 'POST')).toBe(true));
+    const sent = calls.find((c) => c.init?.method === 'POST');
+    expect(JSON.parse(String(sent?.init?.body))).toMatchObject({
+      action: 'record', source: 'usab_unsanctioned_event', start_date: '2026-11-10', minimum_end_date: '2026-12-10',
+    });
+  });
+
+  test.each([
+    ['usab_unsanctioned_event', USAB],
+    ['ringside_affidavit', 'Ringside physician (Restriction Affidavit)'],
+  ])('a record from %s reads its words, never its key', async (source, words) => {
+    createPersistentRoleSession('coach');
+    respondWith([{ ...ROW, source }]);
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    await openFor('In force — release needed');
+    expect(screen.getByText(`Source: ${words}. Loss of consciousness: Over 1 minute.`)).toBeTruthy();
+    expect(document.body.textContent).not.toContain(source);
+  });
+
+  test("a database that does not take the new source yet: the server's 400 reads as its words, and the form stays", async () => {
+    createPersistentRoleSession('coach');
+    calls = [];
+    global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      if (init?.method === 'POST') {
+        return { ok: false, status: 400, json: async () => ({ error: 'Unsupported source: this source cannot be recorded yet' }) } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, restrictions: [] }) } as Response;
+    }) as unknown as typeof fetch;
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    await openFor('No medical restriction on file for this athlete.');
+    fireEvent.click(screen.getByRole('button', { name: 'Record a restriction' }));
+    fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'usab_unsanctioned_event' } });
+    fireEvent.change(screen.getByLabelText('Loss of consciousness'), { target: { value: 'none' } });
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-11-10' } });
+    fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-12-10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save restriction' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Not saved');
+    expect(alert.textContent).toContain('Unsupported source: this source cannot be recorded yet');
+    expect((screen.getByLabelText('Source') as HTMLSelectElement).value).toBe('usab_unsanctioned_event');
+  });
+});
+
 test('after a save the next record starts at "Choose…" again', async () => {
   await openRecordForm();
   fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'other' } });
