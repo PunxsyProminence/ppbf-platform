@@ -320,7 +320,11 @@ export default function SessionScriptLiveDelivery({
   // never persisted, and any drift lasts only until the next server response.
   const [displaySeconds, setDisplaySeconds] = useState(initialRun.elapsed_seconds);
 
+  // The run this console is on now, set with it (a run taken over in place changes it): a kept
+  // finish's answer for the run it had before is not this run settling (SP-14).
+  const runIdNow = useRef(initialRun.run_id);
   const applyServerRun = useCallback((next: LiveSessionScriptRun) => {
+    runIdNow.current = next.run_id;
     setRun(next);
     setDisplaySeconds(next.elapsed_seconds);
   }, []);
@@ -494,7 +498,10 @@ export default function SessionScriptLiveDelivery({
     };
   }, []);
   const settledByThisConsole = useCallback((settled: SettledRunSummary) => {
-    settledHere.current = true;
+    // Only this console's own run settling quiets it: a kept finish for the run it had before a
+    // takeover in place lands as an earlier session's, and the console goes on with its run (the
+    // page keeps it; OVERWATCH 7419556953 on #2432, reviewer A).
+    if (settled.run_id === runIdNow.current) settledHere.current = true;
     onSettled(settled);
   }, [onSettled]);
   // SP-14 (lane SP14): the names of the members marked here when the finish was sent, so the page
