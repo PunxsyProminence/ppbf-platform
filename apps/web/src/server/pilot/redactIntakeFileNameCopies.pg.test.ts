@@ -21,7 +21,7 @@
 // Local-only embedded Postgres. The script's run() is called only with a
 // connection string this suite built for its own embedded server.
 
-import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import { type ChildProcessByStdio, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
@@ -78,6 +78,7 @@ let redact: RedactFn;
 let runTool: RunFn;
 let readPlan: PlanFn;
 let fingerprintFor: FingerprintFn;
+let selection: Record<string, Record<string, unknown>>;
 let databaseCounter = 0;
 // Every id the fixture writes, by a name the tests use.
 const ids: Record<string, string> = {};
@@ -321,6 +322,7 @@ beforeAll(async () => {
   runTool = tool.run as RunFn;
   readPlan = tool.readCopiesPlan as PlanFn;
   fingerprintFor = tool.fingerprintFor as FingerprintFn;
+  selection = tool.SELECTION as Record<string, Record<string, unknown>>;
 
   const admin = new Client({ connectionString: connectionStringFor('postgres') });
   await admin.connect();
@@ -401,9 +403,54 @@ describe('which rows are copies', () => {
         [ids.authOtherAction],
       );
       await client.query(`update pilot.shadow_authority_checks set action = 'intake.shadow_upload' where authority_check_id = $1`, [ids.authOtherAction]);
+      await client.query(`update pilot.intake_cases set payload = '["file_name"]'::jsonb where intake_case_id = $1`, [ids.case_a1]);
       const plan = await readPlan(client);
       expect(planIds(plan, 'shadow_events')).not.toContain(arrayEvent);
       expect(planIds(plan, 'shadow_authority_checks')).not.toContain(ids.authOtherAction);
+      expect(planIds(plan, 'intake_cases')).not.toContain(ids.case_a1);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('an upload event holding research_requirement alone is a copy', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const onlyRequirement = await insertEvent(client, {
+        org: ORG_A,
+        payload: { research_requirement: `Review medical_form (${fileName('r1')}) and validate routing to Admin SHADOW Queue.` },
+      });
+      const plan = await readPlan(client);
+      expect(planIds(plan, 'shadow_events')).toContain(onlyRequirement);
+      expect(plan.counts.shadow_events).toEqual({ to_redact: 5, already_redacted: 1, holding_file_name: 4, holding_research_requirement: 4 });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("a case summary is the writer's form only when it is exactly 'SHADOW upload: ' and the file name", async () => {
+    const { client } = await freshDatabase();
+    try {
+      await client.query("update pilot.intake_cases set summary = summary || ' (seen)' where intake_case_id = $1", [ids.case_a1]);
+      const plan = await readPlan(client);
+      expect(plan.rows.intake_cases.find((row) => row.id === ids.case_a1)).toMatchObject({ summary_is_copy: false });
+      expect(plan.rows.intake_cases.find((row) => row.id === ids.case_a2)).toMatchObject({ summary_is_copy: true });
+      expect(plan.counts.intake_cases.summary_other_form).toBe(2);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('already-redacted counts hold only rows of the selection itself', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const done = { file_name: MARKER, redacted_at: '2026-12-01T00:00:00.000Z', redacted_fields: ['file_name'] };
+      await insertEvent(client, { org: ORG_A, name: 'SHADOW_INTAKE_CASE_APPROVED', payload: done });
+      await insertEvent(client, { org: ORG_A, entity: 'intake_case', payload: done });
+      await insertAuthority(client, { org: ORG_A, action: 'intake.review_action', metadata: done });
+      await insertCase(client, { org: ORG_A, sourceIntakeId: null, summary: 'x', payload: done });
+      const plan = await readPlan(client);
+      expect(plan.counts).toEqual(EXPECTED_COUNTS);
     } finally {
       await client.end();
     }
@@ -448,7 +495,7 @@ describe('the report writes nothing', () => {
     }
   });
 
-  test('it opens a read-only transaction first and issues no write statement', async () => {
+  test('it opens one read-only snapshot first and issues no write statement', async () => {
     const { client } = await freshDatabase();
     try {
       const statements: string[] = [];
@@ -460,7 +507,9 @@ describe('the report writes nothing', () => {
       };
       const result = await redact(recording as unknown as Client, {}, { log: () => {} });
       expect(result.status).toBe('report');
-      expect(statements[0]).toBe('begin transaction read only');
+      // Repeatable read: every table is planned from the same snapshot, so the
+      // counts and the fingerprint describe one moment, not eight.
+      expect(statements[0]).toBe('begin transaction isolation level repeatable read, read only');
       expect(statements[statements.length - 1]).toBe('rollback');
       expect(statements.filter((text) => /^\s*(update|insert|delete|alter|drop|truncate)\b/i.test(text))).toEqual([]);
     } finally {
@@ -495,6 +544,12 @@ describe('the fingerprint', () => {
     ['a row moves to another organization', async (c: Client) => {
       await c.query('update pilot.shadow_authority_checks set organization_id = $2 where authority_check_id = $1', [ids.auth_a1, ORG_B]);
     }],
+    // Same counts, same organization, same keys: only the row's id tells them apart.
+    ['a planned event is replaced by another of the same organization and keys', async (c: Client) => {
+      const old = await c.query<{ payload: Record<string, unknown> }>('select payload from pilot.shadow_events where shadow_event_id = $1', [ids.event_a1]);
+      await c.query('delete from pilot.shadow_events where shadow_event_id = $1', [ids.event_a1]);
+      await insertEvent(c, { org: ORG_A, payload: old.rows[0].payload });
+    }],
   ])('changes when %s', async (_label, change) => {
     const { client } = await freshDatabase();
     try {
@@ -515,6 +570,39 @@ describe('the fingerprint', () => {
       expect(fingerprintFor(material)).toBe(plan.fingerprint);
       expect(fingerprintFor(material, MARKER)).toBe(plan.fingerprint);
       expect(fingerprintFor(material, `${MARKER} `)).not.toBe(plan.fingerprint);
+    } finally {
+      await client.end();
+    }
+  });
+
+  // The selecting SQL has no ORDER BY: a later re-plan may get the rows back in another order.
+  test('does not depend on the order the rows come back in', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const plan = await readPlan(client);
+      const reversed = Object.fromEntries(Object.entries(plan.rows).map(([table, rows]) => [table, rows.map((row) => Object.values(row)).reverse()]));
+      const rotated = Object.fromEntries(Object.entries(plan.rows).map(([table, rows]) => [table, [...rows.slice(1), ...rows.slice(0, 1)].map((row) => Object.values(row))]));
+      expect(plan.rows.shadow_events.length).toBeGreaterThan(1);
+      expect(fingerprintFor(reversed)).toBe(plan.fingerprint);
+      expect(fingerprintFor(rotated)).toBe(plan.fingerprint);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('changes when the selection it was planned under changes', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const plan = await readPlan(client);
+      const material = Object.fromEntries(Object.entries(plan.rows).map(([table, rows]) => [table, rows.map((row) => Object.values(row))]));
+      const original = selection.shadow_events.entity_type;
+      try {
+        selection.shadow_events.entity_type = 'intake_case';
+        expect(fingerprintFor(material)).not.toBe(plan.fingerprint);
+      } finally {
+        selection.shadow_events.entity_type = original;
+      }
+      expect(fingerprintFor(material)).toBe(plan.fingerprint);
     } finally {
       await client.end();
     }
@@ -601,7 +689,8 @@ describe('run(): the command line and the target check', () => {
       end: async () => {},
       query: async (text: string) => {
         if (text.startsWith('select')) {
-          const error = Object.assign(new Error(`relation holds ${SENTINEL}`), { code: '42P01', detail: SENTINEL });
+          // pg's DatabaseError carries a constraint field even when it names none.
+          const error = Object.assign(new Error(`relation holds ${SENTINEL}`), { code: '42P01', detail: SENTINEL, constraint: undefined });
           throw error;
         }
         return { rows: [] };
@@ -609,6 +698,53 @@ describe('run(): the command line and the target check', () => {
     };
     const result = await runTool(envFor('unused'), [], { createClient: () => failing, log: out.log });
     expect(result).toMatchObject({ status: 'failed', code: '42P01' });
+    expect(result.constraint).toBeUndefined();
     expect(out.text()).not.toContain(SENTINEL);
+    expect(out.text()).not.toContain('undefined');
+  });
+
+  describe('as a command (node scripts/pilot-redact-intake-file-name-copies.mjs)', () => {
+    // Only PATH, NODE_ENV and the given values: nothing else from this runner's environment reaches the tool.
+    const runScript = (env: Record<string, string>) =>
+      spawnSync(process.execPath, [TOOL_PATH], { env: { PATH: process.env.PATH ?? '', NODE_ENV: 'test', ...env }, encoding: 'utf8', timeout: 120_000 });
+
+    test('a report exits 0 and prints only the counts and the fingerprint', async () => {
+      const { client, name } = await freshDatabase();
+      try {
+        const before = await snapshot(client);
+        const result = runScript(envFor(name));
+        expect(result.status).toBe(0);
+        expect(result.stderr).toBe('');
+        const printed = JSON.parse(result.stdout) as Record<string, unknown>;
+        expect(Object.keys(printed).sort()).toEqual(['event', 'mode', 'note', 'plan_fingerprint', 'tables']);
+        expect(printed).toMatchObject({ event: 'intake.file_name_copies_redaction.report', mode: 'report', tables: EXPECTED_COUNTS });
+        expect(printed.plan_fingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
+        const text = result.stdout;
+        for (const value of [SENTINEL, MARKER, '@', ORG_A, ORG_B, ACCOUNT_A, ACCOUNT_B, name]) expect(text).not.toContain(value);
+        for (const [label, id] of Object.entries(ids)) expect([label, text.includes(id)]).toEqual([label, false]);
+        expect(await snapshot(client)).toEqual(before);
+      } finally {
+        await client.end();
+      }
+    });
+
+    test('a refusal exits 1 and prints only its reason', () => {
+      const result = runScript(envFor('unused', { PPBF_INTAKE_COPIES_REDACT_APPLY: 'true' }));
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(JSON.parse(result.stderr)).toEqual({ event: 'intake.file_name_copies_redaction.refused', reason: 'APPLY_NOT_AVAILABLE' });
+    });
+
+    // pg reads sslrootcert while the client is built, before run() can catch:
+    // the error reaches the command's own catch, and its message holds the path.
+    test('a failure outside run() exits 1 and prints the error name only', () => {
+      const missing = path.join(os.tmpdir(), `${SENTINEL}-no-such-dir`, 'root.crt');
+      const connectionString = `${connectionStringFor('unused')}?sslrootcert=${encodeURIComponent(missing)}`;
+      const result = runScript(envFor('unused', { AZURE_POSTGRES_CONNECTION_STRING: connectionString }));
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).not.toContain(SENTINEL);
+      expect(JSON.parse(result.stderr)).toEqual({ event: 'intake.file_name_copies_redaction.failed', reason: 'Error' });
+    });
   });
 });

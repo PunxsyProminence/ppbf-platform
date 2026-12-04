@@ -43,7 +43,7 @@
  *
  *   TARGET GUARD   PPBF_EXPECTED_POSTGRES_HOSTNAME / _DATABASE must match
  *                  AZURE_POSTGRES_CONNECTION_STRING, before a client exists.
- *   READ ONLY      `begin transaction read only`, the plan, roll back.
+ *   READ ONLY      one repeatable-read, read-only transaction: the plan, roll back.
  *   REPORT ONLY    This version has no apply. PPBF_INTAKE_COPIES_REDACT_APPLY
  *                  set to exactly 'true' is refused (APPLY_NOT_AVAILABLE).
  *
@@ -216,7 +216,8 @@ export async function redactIntakeFileNameCopies(client, options = {}, { log = d
   }
   let open = false;
   try {
-    await client.query('begin transaction read only');
+    // One snapshot for every table, so the counts and the fingerprint describe one moment.
+    await client.query('begin transaction isolation level repeatable read, read only');
     open = true;
     await client.query("set local lock_timeout = '10s'");
     await client.query("set local statement_timeout = '5min'");
@@ -269,10 +270,11 @@ export async function run(env = process.env, argv = process.argv.slice(2), { cre
     return await redactIntakeFileNameCopies(client, parsed.options, { log });
   } catch (error) {
     // Name, code and constraint only: a database error's message or detail can quote a row's values.
+    const field = (key) => (error && typeof error === 'object' && error[key] != null ? String(error[key]) : undefined);
     const failure = {
       reason: error instanceof Error ? error.name : 'UnknownError',
-      code: error && typeof error === 'object' && 'code' in error ? String(error.code) : undefined,
-      constraint: error && typeof error === 'object' && 'constraint' in error ? String(error.constraint) : undefined,
+      code: field('code'),
+      constraint: field('constraint'),
     };
     log('failed', failure);
     return { status: 'failed', ...failure };
