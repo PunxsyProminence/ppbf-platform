@@ -884,6 +884,9 @@ describe('the apply', () => {
     ['another column', 'shadow_intake', "new.classification := 'changed';", 'shadow_intake.other_changed=3'],
     ['a summary', 'intake_cases', "new.summary := new.summary || '.';", 'intake_cases.wrong_summary=4'],
     ['a stamp', 'shadow_events', "new.payload := new.payload || '{\"redacted_at\": \"1999-01-01T00:00:00.000Z\"}'::jsonb;", 'shadow_events.wrong_stamp=4'],
+    ['a copy, put back', 'shadow_events', "new.payload := new.payload || jsonb_build_object('file_name', old.payload->'file_name');", 'shadow_events.text_left=4'],
+    ['the list of fields', 'shadow_authority_checks', "new.metadata := new.metadata || '{\"redacted_fields\": []}'::jsonb;", 'shadow_authority_checks.wrong_fields=4'],
+    ['the row\'s id', 'shadow_events', 'new.shadow_event_id := new.shadow_event_id + 1000000;', 'shadow_events.missing=4'],
   ])('a change to %s during the update: END_STATE_MISMATCH, everything rolled back', async (_label, table, change, mismatch) => {
     const { client } = await freshDatabase();
     try {
@@ -947,7 +950,7 @@ describe('the apply', () => {
       await redact(recording as unknown as Client, applyWith(plan.fingerprint), { log: () => {} });
       expect(statements[0]).toBe('begin transaction isolation level repeatable read');
       const firstWrite = statements.findIndex((text) => /^\s*(update|insert)/i.test(text));
-      const locked = statements.slice(0, firstWrite).filter((text) => /for update\s*$/i.test(text));
+      const locked = statements.slice(0, firstWrite).filter((text) => /for no key update\s*$/i.test(text));
       expect(locked).toHaveLength(4);
       expect(statements[statements.length - 1]).toBe('commit');
     } finally {

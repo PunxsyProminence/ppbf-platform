@@ -66,10 +66,11 @@
  *                  and its planned keys; the end state checked (the copies hold
  *                  the marker, each jsonb holds this run's redacted_at and
  *                  redacted_fields, every other key and column hashes as
- *                  before, nothing left in scope); one pilot.audit_events row
- *                  per affected organization (counts and the fingerprint, no
- *                  ids, no text); commit. Rows are kept. It prints the plan's
- *                  counts and fingerprint, then the counts redacted.
+ *                  before, nothing left in scope in its snapshot); one
+ *                  pilot.audit_events row per affected organization (counts
+ *                  and the fingerprint, no ids, no text); commit. Rows are
+ *                  kept. It prints the plan's counts and fingerprint, then the
+ *                  counts redacted.
  *
  * Usage: npm run pilot:redact-intake-file-name-copies (no arguments: the scope
  * is always every organization).
@@ -160,7 +161,7 @@ const TABLES = {
 };
 const rowsSql = (spec, lock) => `select ${spec.id}::text as id, organization_id as org${spec.flagSql}
              from ${spec.table}
-            where ${spec.scope}${lock ? '\n            for update' : ''}`;
+            where ${spec.scope}${lock ? '\n            for no key update' : ''}`;
 export const TABLE_NAMES = Object.keys(TABLES);
 
 /** Counted only, never planned or changed, and not part of the fingerprint (Q4 A). */
