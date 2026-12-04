@@ -1396,6 +1396,14 @@ export default function AthleteWorkspace() {
   const sessionWriteChainRef = useRef<Promise<void>>(Promise.resolve());
   const checkingOutRef = useRef(false);
   const checkingInRef = useRef(false);
+  /* ONE START, ONE SESSION (P3, OD-2026-11-19-009 "Failed saves"; lane
+     SAVEFAIL-P3). The session id is the start's key: the sessions route answers
+     a POST of an id it already holds by writing that row again, not by opening a
+     second session. So the start a press makes -- its id and gym day -- is kept
+     here, in page memory only, and a later press sends that same start until it
+     is known to have landed: a stored answer, or a session read that lists it.
+     Another athlete or another gym day makes a new one. */
+  const pendingStartRef = useRef<{ athleteId: string; sessionId: string; date: string } | null>(null);
   /* The note the session row holds right now, as far as this tab knows -- what
      a coach can read. A publication that lands WHILE check-out is waiting on
      the chain updates it here, synchronously, so the note check-out replays is
@@ -2036,6 +2044,9 @@ export default function AthleteWorkspace() {
          tomorrow. Stale rows are left exactly as they are -- not closed, not
          rewritten -- they simply stop being mistaken for the session the
          athlete is standing in. */
+      if (sessions.some((session) => session.sessionId === pendingStartRef.current?.sessionId)) {
+        pendingStartRef.current = null;
+      }
       const gymToday = gymDayIso(new Date());
       const open = sessions.find((session) => (
         !session.completed && gymDayIso(session.createdAt) === gymToday
@@ -2369,11 +2380,14 @@ export default function AthleteWorkspace() {
     checkingInRef.current = true;
     setIsCheckingIn(true);
 
-    const sessionId = `session_${Date.now()}`;
     // The gym's day, not UTC's: from about 8 pm Eastern the UTC day is already
     // tomorrow, which filed an evening check-in under a date the athlete's own
     // screen (gymDayIso above) does not call today.
     const sessionDate = gymDayIso(now) ?? now.toISOString().slice(0, 10);
+    const kept = pendingStartRef.current;
+    const resend = kept !== null && kept.athleteId === backendAthleteId && kept.date === sessionDate;
+    const sessionId = resend ? kept.sessionId : `session_${Date.now()}`;
+    pendingStartRef.current = { athleteId: backendAthleteId, sessionId, date: sessionDate };
     // What this write stores is the fixed system placeholder, always -- see
     // CHECK-IN SHARES NOTHING below. It exists only because pilot.sessions
     // requires a non-empty note. Until A-FIN-01 the empty case stored "Auto
@@ -2390,7 +2404,45 @@ export default function AthleteWorkspace() {
        the athlete had not chosen to send. */
     const checkInNote = NO_ATHLETE_NOTE_PLACEHOLDER;
 
+    /* Whether the athlete's sessions list this start, read again rather than
+       assumed (SAVEFAIL-2 P2): 'unknown' when the read itself fails. */
+    const readStart = async (): Promise<'saved' | 'not_saved' | 'unknown'> => {
+      try {
+        const reread = await fetch(
+          `${apiBase()}/api/pilot/sessions/list?athlete_id=${encodeURIComponent(backendAthleteId)}`,
+          { method: 'GET', credentials: 'include' },
+        );
+        const listed = reread.ok ? ((await reread.json()) as { items?: unknown[] } | null) : null;
+        if (listed && Array.isArray(listed.items)) {
+          return listed.items.some((item) => (item as { session_id?: unknown } | null)?.session_id === sessionId)
+            ? 'saved'
+            : 'not_saved';
+        }
+      } catch {
+        // Could not check.
+      }
+      return 'unknown';
+    };
+    const startSaved = () => {
+      pendingStartRef.current = null;
+      setBackendSyncMessage('The connection dropped, and the screen checked again: your training start saved.');
+      setCheckInFailed(false);
+      void loadStoredSessions();
+      void loadTrainingCard();
+    };
+
     try {
+      /* A kept start is checked before it is sent again. It may have landed
+         and been closed since (the inactivity sweep, or End training on
+         another device), and the route would write the start over that
+         session: open again, its note and close record gone. Listed: it
+         landed, and this press is answered with that. Not listed, or the read
+         failed: the same start is sent. */
+      if (resend && (await readStart()) === 'saved') {
+        startSaved();
+        return;
+      }
+
       const sessionResponse = await fetch(`${apiBase()}/api/pilot/sessions`, {
         method: 'POST',
         credentials: 'include',
@@ -2414,6 +2466,7 @@ export default function AthleteWorkspace() {
       });
 
       if (sessionResponse.ok) {
+        pendingStartRef.current = null;
         // Only a stored session becomes the active one. An athlete offered a
         // check-out for a session the app never wrote would lose everything
         // they typed into it at the moment they tried to hand it over.
@@ -2451,30 +2504,12 @@ export default function AthleteWorkspace() {
     } catch (error) {
       /* No answer is not "nothing was saved": that is not known. The plain
          line is shown, never error.message (the browser's own text). Read the
-         sessions again BEFORE inviting a retry: every press makes a new
-         session id, so a repeat of a start that landed would open a second
-         session (SAVEFAIL-2 P2). */
+         sessions again BEFORE inviting a retry (SAVEFAIL-2 P2); a retry sends
+         this same start again (ONE START, ONE SESSION). */
       if (isConnectionDrop(error)) {
-        let outcome: 'saved' | 'not_saved' | 'unknown' = 'unknown';
-        try {
-          const reread = await fetch(
-            `${apiBase()}/api/pilot/sessions/list?athlete_id=${encodeURIComponent(backendAthleteId)}`,
-            { method: 'GET', credentials: 'include' },
-          );
-          const listed = reread.ok ? ((await reread.json()) as { items?: unknown[] } | null) : null;
-          if (listed && Array.isArray(listed.items)) {
-            outcome = listed.items.some((item) => (item as { session_id?: unknown } | null)?.session_id === sessionId)
-              ? 'saved'
-              : 'not_saved';
-          }
-        } catch {
-          outcome = 'unknown';
-        }
+        const outcome = await readStart();
         if (outcome === 'saved') {
-          setBackendSyncMessage('The connection dropped, and the screen checked again: your training start saved.');
-          setCheckInFailed(false);
-          void loadStoredSessions();
-          void loadTrainingCard();
+          startSaved();
           return;
         }
         setBackendSyncMessage(outcome === 'not_saved'
