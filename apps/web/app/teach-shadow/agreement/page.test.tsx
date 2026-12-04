@@ -395,6 +395,57 @@ test('a report still on its way when the choice goes back to "choose a study" is
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
+/** Every report waits until the test answers it, by its place in the order the reports were asked for. */
+function holdEveryReport() {
+  const waiting: Array<(value: unknown) => void> = [];
+  const answer = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+  global.fetch = jest.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(PROJECTS_URL)) return Promise.resolve(answer(200, { projects: [STUDY, OTHER_STUDY] }));
+    if (url.includes('/body-points/')) return Promise.resolve(answer(200, { ok: true, project_name: 'Jab study', agreement: null }));
+    return new Promise((resolve) => { waiting.push(resolve); });
+  }) as unknown as typeof fetch;
+  return {
+    answer,
+    answerReport: (index: number, value: unknown) => act(async () => {
+      waiting[index](value);
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+    }),
+  };
+}
+
+async function chooseAThenBThenAWithNoAnswerYet() {
+  render(<LabelAgreementPage />);
+  const picker = await screen.findByLabelText('Study');
+  fireEvent.change(picker, { target: { value: 'proj-1' } });
+  fireEvent.change(picker, { target: { value: 'proj-2' } });
+  fireEvent.change(picker, { target: { value: 'proj-1' } });
+}
+
+test('A, then B, then A again, with no answer yet: reports for B and for the first A, arriving early, are not shown', async () => {
+  const { answer, answerReport } = holdEveryReport();
+  await chooseAThenBThenAWithNoAnswerYet();
+
+  await answerReport(1, answer(200, report({ project_name: 'Hook study', comparison_count: 3 })));
+  expect(screen.queryByTestId('headline')).not.toBeInTheDocument();
+  await answerReport(0, answer(200, report({ comparison_count: 1 })));
+  expect(screen.queryByTestId('headline')).not.toBeInTheDocument();
+
+  await answerReport(2, answer(200, report({ comparison_count: 9 })));
+  expect(screen.getByTestId('headline')).toHaveTextContent(/^9 clips compared\./);
+});
+
+test('A, then B, then A again: the first A answering early, then the newest A refused, shows the refusal alone', async () => {
+  const { answer, answerReport } = holdEveryReport();
+  await chooseAThenBThenAWithNoAnswerYet();
+
+  await answerReport(0, answer(200, report({ comparison_count: 1 })));
+  expect(screen.queryByTestId('headline')).not.toBeInTheDocument();
+  await answerReport(2, answer(403, { error: 'Forbidden: role not allowed' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Forbidden: role not allowed');
+  expect(screen.queryByTestId('headline')).not.toBeInTheDocument();
+});
+
 test('figures that arrive half-formed are an error, not a crash', async () => {
   mockFetch([STUDY], { 'proj-1': { body: { comparison_count: 3, report: { disagreementCounts: {} } } } });
   render(<LabelAgreementPage />);
