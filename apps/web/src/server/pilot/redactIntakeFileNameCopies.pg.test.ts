@@ -52,6 +52,7 @@ const MARKER = "[redacted 2026-11-09: intake file name; Jason 2026-11-09 'Redact
 const UPLOAD_EVENT = 'SHADOW_UPLOAD_CLASSIFIED_AND_ROUTED';
 // Stands in for a child's name in a saved file name. Must never be printed.
 const SENTINEL = 'SENTINEL-CHILD-Avery-Example';
+const CONFIRM = 'REDACT INTAKE FILE NAME COPIES';
 
 const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
@@ -716,11 +717,18 @@ describe('the fingerprint', () => {
 });
 
 describe('refusals', () => {
-  test('an apply request is refused before any statement (report mode only in this version)', async () => {
+  const GOOD = `sha256:${'a'.repeat(64)}`;
+  test.each([
+    ['no phrase', { apply: true, expectFingerprint: GOOD }, 'APPLY_WITHOUT_CONFIRM_PHRASE'],
+    ['a wrong phrase', { apply: true, confirm: CONFIRM.toLowerCase(), expectFingerprint: GOOD }, 'APPLY_WITHOUT_CONFIRM_PHRASE'],
+    ['no fingerprint', { apply: true, confirm: CONFIRM }, 'APPLY_WITHOUT_EXPECTED_FINGERPRINT'],
+    ['a malformed fingerprint', { apply: true, confirm: CONFIRM, expectFingerprint: `sha256:${'A'.repeat(64)}` }, 'INVALID_EXPECTED_FINGERPRINT'],
+    ['a short fingerprint', { apply: true, confirm: CONFIRM, expectFingerprint: 'sha256:abc' }, 'INVALID_EXPECTED_FINGERPRINT'],
+  ])('an apply with %s is refused before any statement', async (_label, options, reason) => {
     const statements: string[] = [];
     const recording = { query: (text: string) => { statements.push(text); return Promise.resolve({ rows: [] }); } };
-    const result = await redact(recording as unknown as Client, { apply: true }, { log: () => {} });
-    expect(result).toMatchObject({ status: 'refused', reason: 'APPLY_NOT_AVAILABLE' });
+    const result = await redact(recording as unknown as Client, options, { log: () => {} });
+    expect(result).toMatchObject({ status: 'refused', reason });
     expect(statements).toEqual([]);
   });
 
@@ -730,6 +738,221 @@ describe('refusals', () => {
     const result = await redact(recording as unknown as Client, { apply: 'false' }, { log: () => {} });
     expect(result).toMatchObject({ status: 'refused', reason: 'INVALID_APPLY' });
     expect(statements).toEqual([]);
+  });
+});
+
+// The four tables as they stand, every column, keyed by organization and id.
+const COPY_TABLES: Record<string, string> = {
+  shadow_events: 'shadow_event_id', shadow_authority_checks: 'authority_check_id', intake_cases: 'intake_case_id', shadow_intake: 'intake_id',
+};
+type Row = Record<string, unknown> & { organization_id: string };
+async function copyTables(target: Client): Promise<Record<string, Map<string, Row>>> {
+  const out: Record<string, Map<string, Row>> = {};
+  for (const [table, id] of Object.entries(COPY_TABLES)) {
+    const rows = (await target.query<{ id: string; row: Row }>(`select ${id}::text as id, to_jsonb(t) as row from pilot.${table} t`)).rows;
+    out[table] = new Map(rows.map((r) => [`${r.row.organization_id}|${r.id}`, r.row]));
+  }
+  return out;
+}
+
+// What an applied row must be: the copies replaced by the marker, the stamps
+// added, and nothing else changed.
+function expectedAfter(table: string, row: Row, redactedAt: string): Row {
+  const copy = JSON.parse(JSON.stringify(row)) as Row;
+  if (table === 'shadow_intake') return { ...copy, file_name: MARKER };
+  const column = table === 'shadow_authority_checks' ? 'metadata' : 'payload';
+  const jsonb = copy[column] as Record<string, unknown>;
+  const fields: string[] = [];
+  for (const key of table === 'shadow_events' ? ['file_name', 'research_requirement'] : ['file_name']) {
+    if (key in jsonb) { jsonb[key] = MARKER; fields.push(key); }
+  }
+  if (table === 'intake_cases' && row.summary === `SHADOW upload: ${(row.payload as Record<string, unknown>).file_name}`) {
+    copy.summary = `SHADOW upload: ${MARKER}`;
+    fields.push('summary');
+  }
+  return { ...copy, [column]: { ...jsonb, redacted_at: redactedAt, redacted_fields: fields } };
+}
+
+async function records(target: Client) {
+  return (await target.query<{ organization_id: string; entity_id: string; event_type: string; details: Record<string, unknown> }>(
+    `select organization_id, entity_id, event_type, details from pilot.audit_events
+      where entity_type = 'intake_file_name_redaction' order by organization_id`,
+  )).rows;
+}
+
+const applyWith = (expectFingerprint: string) => ({ apply: true, confirm: CONFIRM, expectFingerprint });
+
+describe('the apply', () => {
+  test('replaces only the planned copies, keeps every row and every other key and column, and leaves the near misses', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const plan = await readPlan(client);
+      const before = await copyTables(client);
+      const out = recorder();
+      const result = await redact(client, applyWith(plan.fingerprint), { log: out.log });
+      expect(result).toMatchObject({
+        status: 'applied',
+        plan_fingerprint: plan.fingerprint,
+        rows_redacted: { shadow_events: 4, shadow_authority_checks: 4, intake_cases: 4, shadow_intake: 3 },
+        organizations: 2,
+      });
+      const redactedAt = result.redacted_at as string;
+      expect(redactedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      const after = await copyTables(client);
+      for (const table of Object.keys(COPY_TABLES)) {
+        const planned = new Set(plan.rows[table].map((row) => `${row.org}|${row.id}`));
+        expect([table, [...after[table].keys()].sort()]).toEqual([table, [...before[table].keys()].sort()]);
+        for (const [key, row] of before[table]) {
+          const expected = planned.has(key) ? expectedAfter(table, row, redactedAt) : row;
+          expect([table, key, after[table].get(key)]).toEqual([table, key, expected]);
+        }
+      }
+      // The other form of summary is left; its payload copy is not.
+      const other = after.intake_cases.get(`${ORG_B}|${ids.caseOtherForm}`) as Row;
+      expect(other.summary).toBe(`Renamed: ${SENTINEL}`);
+      expect((other.payload as Record<string, unknown>).redacted_fields).toEqual(['file_name']);
+      // Not a copy: intake_documents keeps the document's own name (Q1 A).
+      const documents = await client.query<{ n: number }>(`select count(*)::int as n from pilot.intake_documents where file_name like $1`, [`${SENTINEL}%`]);
+      expect(documents.rows[0].n).toBe(3);
+      expect(out.text()).not.toContain(SENTINEL);
+      for (const [label, id] of Object.entries(ids)) expect([label, out.text().includes(id)]).toEqual([label, false]);
+      for (const value of [ORG_A, ORG_B, '@', redactedAt]) expect(out.text()).not.toContain(value);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('writes one record per affected organization: counts and the fingerprint, no ids, no text', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const plan = await readPlan(client);
+      const result = await redact(client, applyWith(plan.fingerprint), { log: () => {} });
+      const rows = await records(client);
+      expect(rows.map((row) => [row.organization_id, row.entity_id, row.event_type])).toEqual([[ORG_A, ORG_A, 'update'], [ORG_B, ORG_B, 'update']]);
+      expect(rows.map((row) => row.details.rows_redacted)).toEqual([
+        { shadow_events: 3, shadow_authority_checks: 3, intake_cases: 2, shadow_intake: 2 },
+        { shadow_events: 1, shadow_authority_checks: 1, intake_cases: 2, shadow_intake: 1 },
+      ]);
+      for (const row of rows) {
+        expect(Object.keys(row.details).sort()).toEqual(['plan_fingerprint', 'redacted_at', 'rows_redacted', 'ruling', 'selection']);
+        expect(row.details).toMatchObject({ plan_fingerprint: plan.fingerprint, redacted_at: result.redacted_at, selection });
+        const text = JSON.stringify(row.details);
+        expect(text).not.toContain(SENTINEL);
+        for (const [label, id] of Object.entries(ids)) expect([label, text.includes(id)]).toEqual([label, false]);
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a report after it finds nothing to redact, and an apply on that fingerprint writes nothing', async () => {
+    const { client } = await freshDatabase();
+    try {
+      await redact(client, applyWith((await readPlan(client)).fingerprint), { log: () => {} });
+      const report = await redact(client, {}, { log: () => {} });
+      for (const counts of Object.values(report.tables ?? {})) expect(counts.to_redact).toBe(0);
+      const before = await snapshot(client);
+      const again = await redact(client, applyWith(report.plan_fingerprint as string), { log: () => {} });
+      expect(again).toEqual({ status: 'nothing-to-redact', plan_fingerprint: report.plan_fingerprint });
+      expect(await snapshot(client)).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a matching row written after the report: PLAN_FINGERPRINT_MISMATCH before any write', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const reviewed = (await readPlan(client)).fingerprint;
+      await insertUpload(client, ORG_B, 'late');
+      const before = await snapshot(client);
+      const out = recorder();
+      const result = await redact(client, applyWith(reviewed), { log: out.log });
+      expect(result).toMatchObject({ status: 'refused', reason: 'PLAN_FINGERPRINT_MISMATCH', expected: reviewed });
+      expect(result.actual).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(result.actual).not.toBe(reviewed);
+      expect(await snapshot(client)).toEqual(before);
+      expect(await records(client)).toEqual([]);
+      expect(out.text()).not.toContain(SENTINEL);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    ['another key of the jsonb', 'shadow_authority_checks', "new.metadata := new.metadata || '{\"document_type\": \"changed\"}'::jsonb;", 'shadow_authority_checks.other_changed=4'],
+    ['another column', 'shadow_intake', "new.classification := 'changed';", 'shadow_intake.other_changed=3'],
+    ['a summary', 'intake_cases', "new.summary := new.summary || '.';", 'intake_cases.wrong_summary=4'],
+    ['a stamp', 'shadow_events', "new.payload := new.payload || '{\"redacted_at\": \"1999-01-01T00:00:00.000Z\"}'::jsonb;", 'shadow_events.wrong_stamp=4'],
+  ])('a change to %s during the update: END_STATE_MISMATCH, everything rolled back', async (_label, table, change, mismatch) => {
+    const { client } = await freshDatabase();
+    try {
+      await client.query(`create function pilot.rc_tamper() returns trigger language plpgsql as $$ begin ${change} return new; end $$`);
+      await client.query(`create trigger rc_tamper before update on pilot.${table} for each row execute function pilot.rc_tamper()`);
+      const plan = await readPlan(client);
+      const before = await snapshot(client);
+      const result = await redact(client, applyWith(plan.fingerprint), { log: () => {} });
+      expect(result).toMatchObject({ status: 'refused', reason: 'END_STATE_MISMATCH' });
+      expect(result.mismatches).toContain(mismatch);
+      expect(await snapshot(client)).toEqual(before);
+      expect(await records(client)).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a planned row the update skips: UPDATE_COUNT_MISMATCH, everything rolled back', async () => {
+    const { client } = await freshDatabase();
+    try {
+      await client.query('create function pilot.rc_skip() returns trigger language plpgsql as $$ begin return null; end $$');
+      await client.query('create trigger rc_skip before update on pilot.shadow_intake for each row execute function pilot.rc_skip()');
+      const plan = await readPlan(client);
+      const before = await snapshot(client);
+      const result = await redact(client, applyWith(plan.fingerprint), { log: () => {} });
+      expect(result).toMatchObject({ status: 'refused', reason: 'UPDATE_COUNT_MISMATCH', table: 'shadow_intake', planned: 3, updated: 0 });
+      expect(await snapshot(client)).toEqual(before);
+      expect(await records(client)).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a matching row written during the update: END_STATE_MISMATCH (left in scope), everything rolled back', async () => {
+    const { client } = await freshDatabase();
+    try {
+      await client.query(`create function pilot.rc_late() returns trigger language plpgsql as $$ begin
+        insert into pilot.shadow_authority_checks
+          select (jsonb_populate_record(null::pilot.shadow_authority_checks, to_jsonb(c)
+            || jsonb_build_object('authority_check_id', c.authority_check_id + 1000000, 'metadata', jsonb_build_object('file_name', 'late')))).*
+            from pilot.shadow_authority_checks c where c.action = 'intake.shadow_upload' limit 1;
+        return null; end $$`);
+      await client.query('create trigger rc_late after update on pilot.shadow_authority_checks for each statement execute function pilot.rc_late()');
+      const plan = await readPlan(client);
+      const before = await snapshot(client);
+      const result = await redact(client, applyWith(plan.fingerprint), { log: () => {} });
+      expect(result).toMatchObject({ status: 'refused', reason: 'END_STATE_MISMATCH', mismatches: ['shadow_authority_checks.left_in_scope=1'] });
+      expect(await snapshot(client)).toEqual(before);
+      expect(await records(client)).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('it opens a read-write repeatable-read transaction and locks the plan rows before it writes', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const plan = await readPlan(client);
+      const statements: string[] = [];
+      const recording = { query: (text: string, values?: unknown[]) => { statements.push(text); return client.query(text, values); } };
+      await redact(recording as unknown as Client, applyWith(plan.fingerprint), { log: () => {} });
+      expect(statements[0]).toBe('begin transaction isolation level repeatable read');
+      const firstWrite = statements.findIndex((text) => /^\s*(update|insert)/i.test(text));
+      const locked = statements.slice(0, firstWrite).filter((text) => /for update\s*$/i.test(text));
+      expect(locked).toHaveLength(4);
+      expect(statements[statements.length - 1]).toBe('commit');
+    } finally {
+      await client.end();
+    }
   });
 });
 
@@ -750,7 +973,9 @@ describe('run(): the command line and the target check', () => {
     ['no connection string', { AZURE_POSTGRES_CONNECTION_STRING: '' }, [], 'MISSING_CONNECTION_STRING'],
     ['an argument (the scope is always every organization)', {}, ['--all-organizations'], 'UNKNOWN_ARGUMENT'],
     ['an organization argument', {}, ['--organization', ORG_A], 'UNKNOWN_ARGUMENT'],
-    ['PPBF_INTAKE_COPIES_REDACT_APPLY=true', { PPBF_INTAKE_COPIES_REDACT_APPLY: 'true' }, [], 'APPLY_NOT_AVAILABLE'],
+    ['an apply with no phrase', { PPBF_INTAKE_COPIES_REDACT_APPLY: 'true', PPBF_INTAKE_COPIES_REDACT_EXPECT_FINGERPRINT: `sha256:${'a'.repeat(64)}` }, [], 'APPLY_WITHOUT_CONFIRM_PHRASE'],
+    ['an apply with no fingerprint', { PPBF_INTAKE_COPIES_REDACT_APPLY: 'true', PPBF_INTAKE_COPIES_REDACT_CONFIRM: CONFIRM }, [], 'APPLY_WITHOUT_EXPECTED_FINGERPRINT'],
+    ['an apply with a malformed fingerprint', { PPBF_INTAKE_COPIES_REDACT_APPLY: 'true', PPBF_INTAKE_COPIES_REDACT_CONFIRM: CONFIRM, PPBF_INTAKE_COPIES_REDACT_EXPECT_FINGERPRINT: 'sha256:abc' }, [], 'INVALID_EXPECTED_FINGERPRINT'],
   ])('refuses %s before a client is created', async (_label, overrides, argv, reason) => {
     const createClient = jest.fn();
     const out = recorder();
@@ -834,11 +1059,37 @@ describe('run(): the command line and the target check', () => {
       }
     });
 
+    test('an apply on the reviewed fingerprint exits 0 and prints only counts and the fingerprint', async () => {
+      const { client, name } = await freshDatabase();
+      try {
+        const reviewed = JSON.parse(runScript(envFor(name)).stdout).plan_fingerprint as string;
+        const result = runScript(envFor(name, {
+          PPBF_INTAKE_COPIES_REDACT_APPLY: 'true', PPBF_INTAKE_COPIES_REDACT_CONFIRM: CONFIRM, PPBF_INTAKE_COPIES_REDACT_EXPECT_FINGERPRINT: reviewed,
+        }));
+        expect(result.status).toBe(0);
+        expect(result.stderr).toBe('');
+        const lines = result.stdout.trimEnd().split('\n');
+        expect(JSON.parse(lines[lines.length - 1])).toEqual({
+          event: 'intake.file_name_copies_redaction.completed',
+          mode: 'apply',
+          plan_fingerprint: reviewed,
+          rows_redacted: { shadow_events: 4, shadow_authority_checks: 4, intake_cases: 4, shadow_intake: 3 },
+          organizations: 2,
+        });
+        expect(JSON.parse(lines.slice(0, -1).join('\n'))).toMatchObject({ event: 'intake.file_name_copies_redaction.plan', mode: 'apply', plan_fingerprint: reviewed });
+        for (const value of [SENTINEL, MARKER, '@', ORG_A, ORG_B, ACCOUNT_A, ACCOUNT_B, name]) expect(result.stdout).not.toContain(value);
+        for (const [label, id] of Object.entries(ids)) expect([label, result.stdout.includes(id)]).toEqual([label, false]);
+        expect((await records(client)).length).toBe(2);
+      } finally {
+        await client.end();
+      }
+    });
+
     test('a refusal exits 1 and prints only its reason', () => {
       const result = runScript(envFor('unused', { PPBF_INTAKE_COPIES_REDACT_APPLY: 'true' }));
       expect(result.status).toBe(1);
       expect(result.stdout).toBe('');
-      expect(JSON.parse(result.stderr)).toEqual({ event: 'intake.file_name_copies_redaction.refused', reason: 'APPLY_NOT_AVAILABLE' });
+      expect(JSON.parse(result.stderr)).toEqual({ event: 'intake.file_name_copies_redaction.refused', reason: 'APPLY_WITHOUT_CONFIRM_PHRASE' });
     });
 
     // pg reads sslrootcert while the client is built, before run() can catch:

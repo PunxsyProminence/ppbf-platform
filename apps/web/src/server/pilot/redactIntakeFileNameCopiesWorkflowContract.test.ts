@@ -1,18 +1,19 @@
 // The dispatch contract of .github/workflows/redact-intake-file-name-copies.yml,
-// the only way the intake file name copies report (lane REDACT-2, PR 2) reaches
-// a real database. OD-2026-11-09-003 ("Redact the names"), applied to the
-// copies by App Overwatch (OD-2026-12-03-017 item 7; Q4 A on #2398).
+// the only way the intake file name copies tool (lane REDACT-2, PRs 2 and 3)
+// reaches a real database. OD-2026-11-09-003 ("Redact the names"), applied to
+// the copies by App Overwatch (OD-2026-12-03-017 item 7; Q4 A on #2398).
 //
-// Pinned here, from the real file: two inputs and no mode, so this version can
-// only report; nothing sets PPBF_INTAKE_COPIES_REDACT_APPLY; the job runs in
+// Pinned here, from the real file: the five inputs, `report` first in the
+// mode choice; the three PPBF_INTAKE_COPIES_REDACT_ variables set only on the
+// tool step, from the inputs, through env; the job runs in
 // the environment named by `target`; the secrets are exactly
 // repair-research-baseline.yml's; free text reaches the shell only through the
 // environment; `report` takes its runner from a `launch` job built as
 // cleanup-audit-test-records.yml's is. The guard, tool, record and route steps
 // are extracted and RUN by bash (npm replaced by a function), the method of
 // cleanupAuditTestRecordsWorkflowContract.test.ts. The record step reads the
-// real tool's own output: its report, from a stand-in client that returns no
-// rows, and its refusal with no connection string.
+// real tool's own output: its report and an apply with nothing to redact, from
+// a stand-in client that returns no rows, and its refusals.
 //
 // WHAT THIS CANNOT SHOW. Nothing here evaluates a GitHub expression, talks to
 // Azure or checks the production environment's approval rule. The tool's own
@@ -30,7 +31,7 @@ const FILE = 'redact-intake-file-name-copies.yml';
 const TOOL = path.join(REPO_ROOT, 'apps/web/scripts/pilot-redact-intake-file-name-copies.mjs');
 const NPM_SCRIPT = 'pilot:redact-intake-file-name-copies';
 const GUARD_STEP = 'Confirm Explicit Target';
-const TOOL_STEP = 'Report The Intake File Name Copies';
+const TOOL_STEP = 'Report Or Redact The Intake File Name Copies';
 const RECORD_STEP = 'Record The Report';
 
 function readWorkflow(file: string): string {
@@ -140,11 +141,11 @@ function toolStep(npmBody: string) {
 }
 
 /** Runs the record step over `toolOutput` (null: no file) and returns the summary it wrote. */
-function summaryFor(toolOutput: string | null): string {
+function summaryFor(toolOutput: string | null, mode = 'report'): string {
   return inTemp((temp) => {
     if (toolOutput !== null) fs.writeFileSync(path.join(temp, 'tool-output.txt'), toolOutput);
     const summary = path.join(temp, 'summary.md');
-    const run = bash(runScript(RECORD_STEP), { RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, TARGET: 'production', JOB_STATUS: 'success' });
+    const run = bash(runScript(RECORD_STEP), { RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, TARGET: 'production', MODE: mode, JOB_STATUS: 'success' });
     if (run.status !== 0) throw new Error(run.output);
     return fs.readFileSync(summary, 'utf8');
   });
@@ -163,6 +164,22 @@ function realReport(): string {
   return result.stdout;
 }
 
+/**
+ * The real tool's apply, printed by its own log, from the same stand-in client:
+ * the report's fingerprint, then an apply on `fingerprint` (that one when null).
+ */
+function realApply(fingerprint: string | null): string {
+  const script = `
+    const tool = await import(${JSON.stringify(pathToFileURL(TOOL).href)});
+    const client = { query: async (text) => ({ rows: text.includes('starts_with') ? [{ shadow_intake: 0, intake_documents: 0, documents: 0 }] : [] }) };
+    const report = await tool.redactIntakeFileNameCopies(client, {}, { log: () => {} });
+    await tool.redactIntakeFileNameCopies(client, { apply: true, confirm: tool.CONFIRM_PHRASE, expectFingerprint: ${JSON.stringify(fingerprint)} ?? report.plan_fingerprint });
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', cwd: path.dirname(TOOL) });
+  if (result.status !== 0) throw new Error(result.stderr);
+  return `${result.stdout}${result.stderr}`;
+}
+
 /** The real tool's refusal with no connection string, as the tool step captures it (2>&1). */
 function realRefusal(): { status: number | null; output: string } {
   const env = { PATH: process.env.PATH ?? '' } as unknown as NodeJS.ProcessEnv;
@@ -171,7 +188,7 @@ function realRefusal(): { status: number | null; output: string } {
 }
 
 describe(`${FILE}: what a dispatch can ask for`, () => {
-  test('dispatch only, with exactly two inputs: the target and its retyped copy', () => {
+  test('dispatch only, with five inputs: the target, its retyped copy, the mode, the phrase and the fingerprint', () => {
     expect(text).toMatch(/^on:\n {2}workflow_dispatch:\n {4}inputs:\n/m);
     expect(text).not.toMatch(/^\s+(schedule|push|pull_request|pull_request_target|workflow_run|workflow_call):/m);
     const inputs: string[] = [];
@@ -181,16 +198,24 @@ describe(`${FILE}: what a dispatch can ask for`, () => {
       const key = /^ {6}([^ :#][^:]*):/.exec(line);
       if (key) inputs.push(key[1]);
     }
-    expect(inputs).toEqual(['target', 'confirm_target']);
+    expect(inputs).toEqual(['target', 'confirm_target', 'mode', 'confirm_phrase', 'expected_fingerprint']);
     expect(text).toContain('      target:\n        description: Database environment\n        required: true\n        type: choice\n        options:\n          - staging\n          - production\n');
     expect(text).toContain('      confirm_target:\n        description: Retype the target exactly\n        required: true\n        type: string\n');
   });
 
-  test('report only: no line of code names the apply variable or any other PPBF_INTAKE_COPIES_REDACT_ variable', () => {
-    expect(code.filter((line) => line.includes('PPBF_INTAKE_COPIES_REDACT_'))).toEqual([]);
-    expect(code.filter((line) => /inputs\.(mode|confirm_redact|expected_fingerprint)\b/.test(line))).toEqual([]);
-    // The tool still refuses an apply, whatever reaches it.
-    expect(fs.readFileSync(TOOL, 'utf8')).toContain("if (apply === true) return { reason: 'APPLY_NOT_AVAILABLE' };");
+  test('the apply variables are set on the tool step only, from the inputs, and apply only when mode is apply', () => {
+    const lines = [
+      "          PPBF_INTAKE_COPIES_REDACT_APPLY: ${{ inputs.mode == 'apply' && 'true' || 'false' }}",
+      '          PPBF_INTAKE_COPIES_REDACT_CONFIRM: ${{ inputs.confirm_phrase }}',
+      '          PPBF_INTAKE_COPIES_REDACT_EXPECT_FINGERPRINT: ${{ inputs.expected_fingerprint }}',
+    ];
+    expect(code.filter((line) => line.includes('PPBF_INTAKE_COPIES_REDACT_'))).toEqual(lines);
+    expect(stepText(TOOL_STEP)).toContain(`        env:\n${lines.join('\n')}\n        run: |\n`);
+    expect(code.filter((line) => /inputs\.(mode|confirm_phrase|expected_fingerprint)\b/.test(line))).toEqual([
+      ...lines, '          MODE: ${{ inputs.mode }}',
+    ]);
+    // The tool's own refusals stand behind these: the phrase and a well-formed fingerprint, or no client.
+    expect(fs.readFileSync(TOOL, 'utf8')).toContain("export const CONFIRM_PHRASE = 'REDACT INTAKE FILE NAME COPIES';");
   });
 
   test('two jobs, report and launch; only report runs in the environment named by target; a group of its own', () => {
@@ -234,6 +259,21 @@ describe(`${FILE}: the report job's shape (reviewer B's surviving mutants)`, () 
       '      confirm_target:',
       '        description: Retype the target exactly',
       '        required: true',
+      '        type: string',
+      '      mode:',
+      '        description: report writes nothing; apply needs the two fields below',
+      '        required: true',
+      '        type: choice',
+      '        options:',
+      '          - report',
+      '          - apply',
+      '      confirm_phrase:',
+      '        description: For apply only, type REDACT INTAKE FILE NAME COPIES',
+      '        required: false',
+      '        type: string',
+      '      expected_fingerprint:',
+      '        description: For apply only, the plan_fingerprint of the reviewed report',
+      '        required: false',
       '        type: string',
       '',
     ].join('\n'));
@@ -314,11 +354,10 @@ describe(`${FILE}: the tool step, run`, () => {
     expect(run.stdout.filter((line) => line.startsWith('NPM_ARG:'))).toEqual(['NPM_ARG:run', `NPM_ARG:${NPM_SCRIPT}`]);
   });
 
-  test('it runs in apps/web under `shell: bash` with no env of its own', () => {
+  test('it runs in apps/web under `shell: bash`', () => {
     const step = stepText(TOOL_STEP);
     expect(step).toContain('        working-directory: apps/web\n');
     expect(step).toContain('        shell: bash\n');
-    expect(step).not.toMatch(/^ {8}env:/m);
   });
 
   test('the real tool\'s refusal fails the step through tee and is captured for the summary', () => {
@@ -365,6 +404,36 @@ describe(`${FILE}: the record step, run`, () => {
     expect(summary).toContain('No report was captured; read the job log.');
     expect(summary).not.toContain('refused or failed');
     expect(summary).not.toContain('The counts per table are in the job log');
+  });
+
+  test('an apply: the summary says apply, carries the plan fingerprint and shows the tool\'s closing line', () => {
+    const output = realApply(null);
+    const fingerprint = /"plan_fingerprint": "(sha256:[0-9a-f]{64})"/.exec(output)?.[1];
+    expect(fingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
+    const closing = `{"event":"intake.file_name_copies_redaction.nothing-to-redact","plan_fingerprint":"${fingerprint}"}`;
+    expect(output).toContain(closing);
+    const summary = summaryFor(output, 'apply');
+    expect(summary).toContain('### Intake file name copies (apply)');
+    expect(summary).toContain('- mode: `apply`');
+    expect(summary).not.toContain('nothing was written');
+    expect(summary).toContain(`- plan fingerprint: \`${fingerprint}\``);
+    expect(summary).toContain(`The tool finished:\n\n\`\`\`json\n${closing}\n\`\`\``);
+    expect(summary).not.toContain('to_redact');
+  });
+
+  test('an apply that completed shows its counts line, as the tool prints it', () => {
+    const closing = `{"event":"intake.file_name_copies_redaction.completed","mode":"apply","plan_fingerprint":"sha256:${'d'.repeat(64)}","rows_redacted":{"shadow_events":4},"organizations":2}`;
+    const summary = summaryFor(`{\n  "event": "intake.file_name_copies_redaction.plan",\n  "plan_fingerprint": "sha256:${'d'.repeat(64)}",\n}\n${closing}\n`, 'apply');
+    expect(summary).toContain(`The tool finished:\n\n\`\`\`json\n${closing}\n\`\`\``);
+  });
+
+  test('an apply on a stale fingerprint: the refusal is shown, with both fingerprints', () => {
+    const stale = `sha256:${'c'.repeat(64)}`;
+    const output = realApply(stale);
+    const summary = summaryFor(output, 'apply');
+    expect(summary).toContain('The tool refused or failed:');
+    expect(summary).toMatch(new RegExp(`\\{"event":"intake\\.file_name_copies_redaction\\.refused","reason":"PLAN_FINGERPRINT_MISMATCH","expected":"${stale}","actual":"sha256:[0-9a-f]{64}"\\}`));
+    expect(summary).not.toContain('The tool finished');
   });
 
   test('a fingerprint-shaped value that is not the report\'s key is not taken', () => {
