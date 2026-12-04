@@ -193,11 +193,14 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
   },
   'account_profiles.photo_blob_path': {
     tier: 'minor_circle',
-    enforcedBy: ['profileVisibility.ts#decidePortrait'],
+    enforcedBy: ['profileVisibility.ts#decidePortrait', '../../../app/api/pilot/profile/roster/route.ts#portraitPendingSince'],
     note:
       'photo_content_type and photo_review_state travel with it. The circle is applied '
       + 'per-relationship by profileDb.ts, which calls assertActorCanAccessAthlete FIRST and then '
-      + 'narrows -- the record tier is the floor, never the ceiling.',
+      + 'narrows -- the record tier is the floor, never the ceiling. A pending portrait\'s upload time '
+      + '(profile/roster portrait_pending_since) goes to a coach caller only, by role: every coach of the '
+      + 'gym may look and decide (OD-2026-10-12-016 Q5; OD-2026-12-03-015), the face itself still only '
+      + 'through the review route that records the look.',
   },
   'account_profiles.display_nickname': {
     tier: 'minor_circle',
