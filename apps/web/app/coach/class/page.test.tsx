@@ -503,6 +503,29 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
     expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
   });
 
+  test('a start that is refused still takes the last session\'s lines away, with the line they sat under', async () => {
+    serve({
+      live: () => jsonResponse({ run: plainRun() }),
+      athletes: () => jsonResponse(MARKED),
+      start: () => jsonResponse({ error: 'SESSION_CLASS_ALREADY_LIVE', message: 'Another live session is already running this class.' }, false, 409),
+      patch: (body) => jsonResponse({
+        run: settledRun(body),
+        contact_levels: { state: 'saved', saved: [], not_saved: [{ athlete_id: 'ath-3', reason: 'not_marked_present' }] },
+        medical_restriction_notes: [],
+      }),
+    });
+    await open();
+    await finishWithLevels();
+    expect(await screen.findByTestId('contact-levels-outcome')).toBeInTheDocument();
+
+    const start = screen.getByRole('button', { name: 'Start' });
+    await waitFor(() => expect(start).not.toBeDisabled());
+    await act(async () => { fireEvent.click(start); });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Another live session is already running this class.');
+    expect(screen.queryByText(/recorded as completed/i)).toBeNull();
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+  });
+
   test('the next session\'s start takes the last session\'s lines away', async () => {
     serve({
       live: () => jsonResponse({ run: plainRun() }),

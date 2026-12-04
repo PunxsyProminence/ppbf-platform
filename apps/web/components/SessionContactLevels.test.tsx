@@ -348,8 +348,20 @@ describe('what a settled finish answered for its levels', () => {
     expect(settledLevelsOf({ run: {}, contact_levels: levels, medical_restriction_notes: [] }, NAMES)).toEqual({
       answer: { contact_levels: levels, medical_restriction_notes: [] }, names: NAMES,
     });
+    expect(settledLevelsOf({ run: {}, contact_levels: levels, medical_restriction_notes: [] }, NAMES)?.answer).not.toHaveProperty('app_notes');
     const withNotes = settledLevelsOf({ run: {}, contact_levels: levels, medical_restriction_notes: [], app_notes: null }, NAMES);
     expect(withNotes?.answer).toHaveProperty('app_notes', null);
+  });
+
+  it('a finish that saved nobody at a sparring level has no notes, and says nothing about notes', () => {
+    // The route leaves app_notes out when nobody was saved at a sparring level: that is none, not unknown.
+    const settled = settledLevelsOf({
+      run: {},
+      contact_levels: { state: 'saved', saved: [{ athlete_id: 'ath-1', contact_level: 'conditioned' }], not_saved: [] },
+      medical_restriction_notes: [],
+    }, NAMES);
+    const { container } = outcome(settled as SettledContactLevels);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('P22\'s own words for a member it held back and for a member it noted, each named', () => {
