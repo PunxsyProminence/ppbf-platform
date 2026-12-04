@@ -104,7 +104,9 @@ function allowedText(column: ColumnSpec, linking: boolean): string {
 }
 
 function columnLine(column: ColumnSpec, linking: boolean): string {
-  const head = `- ${column.name} (${column.required ? 'required' : 'optional'}): ${allowedText(column, linking)}.`;
+  // A required column with a blankMeans must be in the file, and a blank cell there means what it says (lane NOTSET).
+  const need = column.required ? (column.blankMeans === undefined ? 'required' : 'required column, may be blank') : 'optional';
+  const head = `- ${column.name} (${need}): ${allowedText(column, linking)}.`;
   // The spec's description of drill_id says what MAY go there (a new:<short-name> drill too); the prompt says only what it allows.
   if (column.references === 'drill') return head;
   const blank = column.blankDefault ?? column.blankMeans;

@@ -2588,21 +2588,23 @@ describe('shipped features are not described to the athlete as unbuilt', () => {
    cards in one open row at the top of each Progress tab: the three that sat in
    the collapsed "More in your workspace" at the foot of every tab, moved with
    the same words and links, and My Development Plan and Mental Skills, titled
-   with their page titles. The disclosure is gone. */
-describe('the Progress tabs open with the five Progress pages', () => {
+   with their page titles. The disclosure is gone. Lane FLOORCARD (FC-1b) adds
+   the sixth, Locker, the athlete's earned page (plan section 2). */
+describe('the Progress tabs open with the six Progress pages', () => {
   const PAGES: Array<[string, string, string]> = [
     ['My Film', 'Open My Film', '/athlete/video-analysis'],
     ['My Progression', 'Open My Progression', '/athlete/progression-intelligence'],
     ['Sparring Log', 'Open Sparring Log', '/athlete/dashboard/sparring'],
     ['My Development Plan', 'Open My Development Plan', '/athlete/development-blocks'],
     ['Mental Skills', 'Open Mental Skills', '/athlete/mental-skills'],
+    ['Locker', 'Open Locker', '/athlete/locker'],
   ];
 
   function progressRow(): HTMLElement | null {
     return document.querySelector<HTMLElement>('[data-progress-pages]');
   }
 
-  test.each(['Goals', 'Attempts', 'Tracks'])('%s opens with all five cards, each titled and linked to its page', async (tab) => {
+  test.each(['Goals', 'Attempts', 'Tracks'])('%s opens with all six cards, each titled and linked to its page', async (tab) => {
     await renderWorkspace();
     openTab(tab);
 
@@ -2624,6 +2626,7 @@ describe('the Progress tabs open with the five Progress pages', () => {
 
     expect(screen.getByText('What your coach is working on with you over the next several weeks, in their words.')).toBeTruthy();
     expect(screen.getByText('Your self-talk cue and your imagery sessions.')).toBeTruthy();
+    expect(screen.getByText('What you have earned here, and what earned it.')).toBeTruthy();
   });
 
   test('the row comes before the tab\'s own content', async () => {

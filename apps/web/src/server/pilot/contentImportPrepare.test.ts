@@ -287,6 +287,31 @@ describe('content:prepare refuses', () => {
     expect(hashTree(seedData)).toEqual(before);
   });
 
+  // Lane NOTSET (App Overwatch, Q3 = C on #2441): a template's difficulty and length may be "not set", said
+  // by a blank cell. A file that leaves either column out says nothing, so it is refused and the committed
+  // values stay; read as blank, it would have blanked them in the committed seed.
+  it('a templates file without difficulty or duration_minutes, and writes nothing; a blank cell in each is a revision to not set', () => {
+    const committed = table('workout-templates/seed_workout_templates.csv', REAL_SEED_DATA).find((row) => row.template_id === TEMPLATE);
+    if (!committed) throw new Error('fixture template missing');
+    expect(committed.difficulty).not.toBe('');
+    expect(committed.duration_minutes).not.toBe('');
+    const revised = { ...committed, intent: `${committed.intent} Revised.`, lineage_id: '', version: '', active: '', created_by_account_id: '', organization_id: '' };
+    for (const omitted of ['difficulty', 'duration_minutes']) {
+      writePackageFile('seed_workout_templates.csv', [revised], [omitted]);
+      const before = hashTree(seedData);
+      const { code, output } = prepare(true);
+      expect(code).toBe(1);
+      expect(output).toMatch(new RegExp(`\\[missing_column\\].*${omitted}`));
+      expect(hashTree(seedData)).toEqual(before);
+    }
+
+    writePackageFile('seed_workout_templates.csv', [{ ...revised, difficulty: '', duration_minutes: '' }]);
+    expect(prepare(true).code).toBe(0);
+    expect(table('workout-templates/seed_workout_templates.csv').find((row) => row.template_id === TEMPLATE)).toMatchObject({
+      intent: revised.intent, difficulty: '', duration_minutes: '',
+    });
+  });
+
   it('a merge that would leave a blocking problem the committed files do not have', () => {
     // The package is valid on its own: one drill's A/B/C with B as the start.
     // But its A row reuses a scale_id another committed drill already holds,
