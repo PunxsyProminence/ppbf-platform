@@ -11829,7 +11829,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Release or block a pending portrait (route.ts:22-92); deletes the blob on block. Coach reach via assertViewerMayReachSubject (route.ts:40), then org admin or coach_of_subject or self (route.ts:46-48). A release by anyone but self requires this reviewer's portrait_review_image_viewed row for the current photo_uploaded_at (lane W7, FT-7); self is exempt per OD-2026-10-06-005 (CL-A20); block is ungated. Audited.",
+    "notes": "Release or block a pending portrait; deletes the blob on block. Screen caller: /coach/portrait-review (lane PRIV; OD-2026-12-03-015, coach screen built); the admin console uses admin/portrait-review instead. Coach reach via assertViewerMayReachSubject (route.ts:85), then org admin or coach_of_subject or self (route.ts:96-98). A release by anyone but self requires this reviewer's portrait_review_image_viewed row for the current photo_uploaded_at (lane W7, FT-7); self is exempt per OD-2026-10-06-005 (CL-A20); block is ungated. Audited.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -11905,7 +11905,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Roster of athlete id, account id, full name, ring name, corner, photo availability for the athletes the caller reaches (athleteIdsForCoach: coach of record UNION active coverage, lane P1), or the whole gym when scope=organization and caller is org admin. dob is selected but only feeds the portrait decision; is_mine and coach_of_subject stay coach-of-record. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
+    "notes": "Roster of athlete id, account id, full name, ring name, corner, photo availability for the athletes the caller reaches (athleteIdsForCoach: coach of record UNION active coverage, lane P1), or the whole gym when scope=organization (coach, organization admin or admin, issue #1480). dob is selected but only feeds the portrait decision; is_mine stays coach-of-record, coach_of_subject is every coach of the gym (issue #1480 C2). Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes. Lane PRIV (OD-2026-12-03-015): for a coach caller only, a row whose portrait is pending_review (with a blob and a photo_uploaded_at) carries portrait_pending_since (photo_uploaded_at, exact text), which /coach/portrait-review lists; the face itself is still decided by decidePortrait. A login marked deleted is dropped from the account join, as getSubjectIdentity drops it for the portrait routes.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14597,6 +14597,36 @@
       "roleLiterals": [
         "<[...SHADOW_PHI_ROLES]>"
       ]
+    }
+  },
+  {
+    "id": "app/api/pilot/shadow/memory/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/shadow/memory",
+    "gate": "requirePrincipal only (no role gate); self-scoped by principal.accountId and organizationId",
+    "rolesAdmitted": [
+      "platform_owner",
+      "organization_admin",
+      "admin",
+      "coach",
+      "athlete",
+      "parent",
+      "volunteer",
+      "staff"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "No role gate by design, same as the POST: any signed-in member with an organization, platform_owner included, reads its OWN SHADOW memory; board refused inside listOwnRememberedFacts.",
+    "confidence": "medium",
+    "notes": "MEM-1 (OVERWATCH GO on #2393, Q2 A: gated exactly like the POST). memory/route.ts GET requirePrincipal; shadowConversations.ts listOwnRememberedFacts reads only the caller's own remembered_facts (account_id and organization_id from the principal; unique per pair, pilot_slice_postgres.sql) and refuses board before any query; the stored weight (confidence) is not returned. rolesAdmitted: every membership role but board (organization_memberships.role check).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [],
+      "roleLiterals": []
     }
   },
   {

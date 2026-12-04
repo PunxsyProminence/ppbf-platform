@@ -1143,6 +1143,12 @@ describe('the runner refuses a database that does not hold every piece', () => {
     // Cases only the named check can see (reviewer B on 1a: with these absent, removing that check
     // left the suite green, because a dropped column takes its checks and keys with it).
     ['the primary key dropped', 'alter table pilot.teach_boxer_groups drop constraint teach_boxer_groups_pkey', 'boxer_groups_keys_ready'],
+    // Under its own name, so only the definition check can see it (mutation B-M2 stayed green without this).
+    [
+      'the primary key widened under its own name',
+      'alter table pilot.teach_boxer_groups drop constraint teach_boxer_groups_pkey; alter table pilot.teach_boxer_groups add constraint teach_boxer_groups_pkey primary key (boxer_group_id, organization_id)',
+      'boxer_groups_keys_ready',
+    ],
     ['the gym made optional on the boxer table', 'alter table pilot.teach_boxer_groups alter column organization_id drop not null', 'boxer_groups_columns_ready'],
     ['the boxer id given a default', 'alter table pilot.teach_boxer_groups alter column boxer_group_id set default gen_random_uuid()::text', 'boxer_groups_columns_ready'],
     [

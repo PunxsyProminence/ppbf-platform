@@ -165,6 +165,9 @@ describe('the input rules, checked before anything is read or written', () => {
     ['null', null],
     ['a confirmation that is not true or false', { ...NOTHING_SHOWN, adultsOnlyConfirmed: 'yes' }],
     ['a boxer that is a number', { ...NOTHING_SHOWN, fighter1BoxerGroupId: 7 }],
+    // No stored boxer has these shapes, and a NUL byte would reach the database as 22021, a 500 (1c review A).
+    ['a Fighter 1 with a NUL byte', { ...NOTHING_SHOWN, fighter1BoxerGroupId: '\u0000' }],
+    ['a Fighter 2 that is not a boxer id', { ...NOTHING_SHOWN, fighter2BoxerGroupId: 'Boxer A' }],
   ])('a take save with %s for what the screen showed is refused', async (_label, shown) => {
     await expect(
       setTakeMarks({ principal: coach, captureTakeId: 'take-1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: false, shown: shown as never }),

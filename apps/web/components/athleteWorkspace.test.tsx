@@ -38,6 +38,8 @@ let announcementsFail = false;
 let rabbitHolesByAnchor: Record<string, RabbitHoleLessonItem[]> = {};
 let rabbitHolesFail = false;
 let storedSessions: Array<Record<string, unknown>> = [];
+// sessions/get, read when a past session's Details opens (lane REC, REC-1).
+let sessionGetAnswer: { status: number; body: unknown } | null = null;
 let sessionListFails = false;
 /* Whether the server says an after-sparring answer is due (lane U3 B4 tests). */
 let sparringAfterDue = false;
@@ -245,6 +247,7 @@ beforeEach(() => {
   rabbitHolesByAnchor = {};
   rabbitHolesFail = false;
   storedSessions = [];
+  sessionGetAnswer = null;
   sessionListFails = false;
   sparringAfterDue = false;
   schedulerRegistrations = [];
@@ -353,6 +356,10 @@ beforeEach(() => {
     }
     if (createDropped && sessionListFailsAfterDrop && url.includes('/api/pilot/sessions/list')) {
       throw new TypeError('Failed to fetch');
+    }
+    if (url.includes('/api/pilot/sessions/get') && sessionGetAnswer) {
+      const answer = sessionGetAnswer;
+      return { ok: answer.status < 400, status: answer.status, json: async () => answer.body } as unknown as Response;
     }
     if (url.includes('/api/pilot/sessions/list')) {
       if (sessionListFails) {
@@ -5280,13 +5287,56 @@ describe('A-FIN-01: the session note is the athlete\'s words, or a placeholder t
     await renderWorkspace();
 
     const history = (await screen.findByText('Your Last Sessions')).parentElement as HTMLElement;
-    const rows = within(history).getAllByRole('listitem').map((row) => row.textContent ?? '');
+    // Each row's words end before its Details control (lane REC, REC-1).
+    const rows = within(history).getAllByRole('listitem').map((row) => (row.textContent ?? '').replace(/Details for .*$/, ''));
     expect(rows).toHaveLength(5);
     expect(rows.filter((row) => row.endsWith('No notes on this one.'))).toHaveLength(4);
     expect(rows.some((row) => row.endsWith('Hands were down in round three.'))).toBe(true);
     // The system's sentences are never printed as the athlete's.
     expect(rows.some((row) => row.includes(NO_NOTE_PLACEHOLDER))).toBe(false);
     expect(rows.some((row) => row.includes('Auto check-in readiness'))).toBe(false);
+  });
+
+  // Lane REC, REC-1 (plan #2394; Overwatch GO Q1 A): a past session opens by its id from
+  // sessions/get, which sends the athlete named fields of their own session. The detail's
+  // fields and states are pinned in recordDetails.test.tsx; this pins the workspace's half.
+  test('Details on a last session reads that one session and shows it; no coach review is asked for', async () => {
+    storedSessions = [openSessionRow({
+      session_id: 'session_a', notes: 'Hands were down in round three.', completed_flag: true,
+      created_at: '2026-08-01T17:00:00.000Z', updated_at: '2026-08-01T18:30:00.000Z',
+    })];
+    sessionGetAnswer = {
+      status: 200,
+      body: { found: true, session: {
+        session_id: 'session_a', athlete_id: 'ath_test', date: '2026-08-01', rpe: 6, rpe_method: 'athlete_post_session_self_report',
+        duration_minutes: 50, notes: 'Hands were down in round three.', completed_flag: true,
+        created_at: '2026-08-01T17:00:00.000Z', updated_at: '2026-08-01T18:30:00.000Z',
+        checked_out_at: '2026-08-01T18:30:00.000Z', close_method: 'athlete_check_out', last_activity_at: null, inactivity_minutes: null,
+      } },
+    };
+    await renderWorkspace();
+
+    const details = await screen.findByRole('button', { name: /^Details for / });
+    expect(details.className).toContain('btn--tap');
+    expect(fetchCalls.filter((call) => call.url.includes('/api/pilot/sessions/get'))).toEqual([]);
+    await act(async () => { fireEvent.click(details); });
+    expect(fetchCalls.filter((call) => call.url.includes('/api/pilot/sessions/get'))).toEqual([
+      expect.objectContaining({ method: 'POST', body: { session_id: 'session_a' } }),
+    ]);
+    expect(await screen.findByText('50 minutes')).toBeTruthy();
+    expect(screen.getByText('RPE 6, your own rating after the session')).toBeTruthy();
+    expect(screen.getByText('You checked out')).toBeTruthy();
+    expect(fetchCalls.filter((call) => call.url.includes('/api/pilot/coach-reviews'))).toEqual([]);
+    expect(fetchCalls.filter((call) => call.url.includes('/api/pilot/goals/get'))).toEqual([]);
+  });
+
+  test('Details whose read fails says so, never an empty session', async () => {
+    storedSessions = [openSessionRow({ session_id: 'session_a', completed_flag: true, created_at: '2026-08-01T17:00:00.000Z' })];
+    sessionGetAnswer = { status: 500, body: { error: 'Internal server error' } };
+    await renderWorkspace();
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^Details for / })); });
+    expect(await screen.findByText('This session could not be loaded. Try again.')).toBeTruthy();
+    expect(screen.queryByText('Minutes trained')).toBeNull();
   });
 
   test('a session check-in writes the session and nothing else: no wellness record, no readiness row', async () => {
