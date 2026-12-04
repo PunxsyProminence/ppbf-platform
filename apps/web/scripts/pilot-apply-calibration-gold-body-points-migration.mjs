@@ -127,6 +127,26 @@ function guardTriggerIs(table, name, tgtype, signature) {
       )`;
 }
 
+/**
+ * The table itself, in the web-push and email-alert-sends runners' form: an
+ * ordinary, logged table, without row-level security, without a rule (a
+ * DO INSTEAD rule could swallow a cascade's delete), neither inheriting nor
+ * inherited, and every internal trigger of its keys enabled, on this table and
+ * on the table each key points at.
+ */
+function tableIsPlain(table) {
+  return `coalesce((
+      select c.relkind = 'r' and c.relpersistence = 'p' and not c.relrowsecurity
+        and not exists (select 1 from pg_rewrite r where r.ev_class = c.oid)
+        and not exists (select 1 from pg_inherits i where i.inhrelid = c.oid or i.inhparent = c.oid)
+        and not exists (
+          select 1 from pg_trigger g join pg_constraint k on k.oid = g.tgconstraint
+           where k.conrelid = c.oid and g.tgenabled not in ('O', 'A')
+        )
+        from pg_class c where c.oid = ${table}
+    ), false)`;
+}
+
 // Readiness asserts the result, not the attempt: every piece is read back from
 // the catalog, and a database where one is missing, retyped, loosened or not
 // validated is refused, naming the piece. The guard functions' bodies are not
@@ -134,6 +154,7 @@ function guardTriggerIs(table, name, tgtype, signature) {
 // readiness finds is the one in this commit's SQL.
 const READINESS_QUERY = `
   select
+    ${tableIsPlain(HELDOUT)} as heldout_table_ready,
     ${columnsAre(HELDOUT, HELDOUT_COLUMNS, [
       ['organization_id', 'text', null],
       ['boxer_group_id', 'text', null],
@@ -148,6 +169,7 @@ const READINESS_QUERY = `
     ${guardFunctionIs('pilot.teach_heldout_boxer_groups_guard()')} as heldout_guard_function_ready,
     ${guardTriggerIs(HELDOUT, 'teach_heldout_boxer_groups_guard', 27, 'pilot.teach_heldout_boxer_groups_guard()')}
       as heldout_guard_trigger_ready,
+    ${tableIsPlain(READINGS)} as readings_table_ready,
     ${columnsAre(READINGS, READINGS_COLUMNS, [
       ['organization_id', 'text', null],
       ['gold_record_id', 'text', null],

@@ -42,6 +42,19 @@
 -- PostgreSQL runs the cascades: the body-moments guard's form
 -- (calibration-body-points).
 --
+-- KNOWN LIMITS (PR 7a review):
+--   - TRUNCATE passes both guards, which fire on rows. It needs the table's
+--     owner or the TRUNCATE privilege, no runtime file issues one, and
+--     readiness cannot see that one happened. No TRUNCATE guard is added: it
+--     would refuse `truncate pilot.organizations ... cascade`, which
+--     rehomeTestLogin.pg.test.ts runs.
+--   - "Promoted in this transaction" rests on promoted_at being written only by
+--     promotion. The gold freeze holds the provenance columns, not promoted_at
+--     or promoted_by_account_id, so re-stamping an earlier promotion's
+--     promoted_at with now() meets the rule. gold.ts promotes only from
+--     'candidate'; a direct writer could. This migration alters no existing
+--     table, so it leaves that open.
+--
 -- Idempotent (capture-take-marks' form): the tables by `create table if not
 -- exists`, the functions by `create or replace`, and every key, check, trigger
 -- and index behind a catalog read BEFORE it is added, so a re-run of this SQL

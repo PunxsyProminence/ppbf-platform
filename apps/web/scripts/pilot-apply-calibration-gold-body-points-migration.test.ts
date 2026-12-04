@@ -13,12 +13,14 @@ import { pathToFileURL } from 'node:url';
 const RUNNER = pathToFileURL(path.resolve(__dirname, 'pilot-apply-calibration-gold-body-points-migration.mjs')).href;
 
 const READY_ROW = {
+  heldout_table_ready: true,
   heldout_columns_ready: true,
   heldout_constraints_ready: true,
   heldout_organization_key_ready: true,
   heldout_boxer_group_key_ready: true,
   heldout_guard_function_ready: true,
   heldout_guard_trigger_ready: true,
+  readings_table_ready: true,
   readings_columns_ready: true,
   readings_constraints_ready: true,
   readings_organization_key_ready: true,

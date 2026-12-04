@@ -131,12 +131,14 @@ const setOf = (key: CaseKey, side: 'a' | 'b') => `set-goldbody-${key}-${side}`;
 const eventOf = (key: CaseKey, side: 'a' | 'b') => `ev-goldbody-${key}-${side}`;
 
 const ALL_KEYS = [
+  'heldout_table_ready',
   'heldout_columns_ready',
   'heldout_constraints_ready',
   'heldout_organization_key_ready',
   'heldout_boxer_group_key_ready',
   'heldout_guard_function_ready',
   'heldout_guard_trigger_ready',
+  'readings_table_ready',
   'readings_columns_ready',
   'readings_constraints_ready',
   'readings_organization_key_ready',
@@ -1005,13 +1007,13 @@ describe('re-running the migration', () => {
   });
 
   const removals: Array<[string, string, string]> = [
-    ['the held-out table', `drop table ${HELDOUT}`, 'heldout_columns_ready, heldout_constraints_ready, heldout_organization_key_ready, heldout_boxer_group_key_ready, heldout_guard_trigger_ready'],
+    ['the held-out table', `drop table ${HELDOUT}`, 'heldout_table_ready, heldout_columns_ready, heldout_constraints_ready, heldout_organization_key_ready, heldout_boxer_group_key_ready, heldout_guard_trigger_ready'],
     ['the held-out primary key', `alter table ${HELDOUT} drop constraint teach_heldout_boxer_groups_pkey`, 'heldout_constraints_ready'],
     ['the held-out gym key', `alter table ${HELDOUT} drop constraint teach_heldout_boxer_groups_organization_fk`, 'heldout_constraints_ready, heldout_organization_key_ready'],
     ['the held-out boxer key', `alter table ${HELDOUT} drop constraint teach_heldout_boxer_groups_boxer_group_fk`, 'heldout_constraints_ready, heldout_boxer_group_key_ready'],
     ['the held-out trigger', `drop trigger teach_heldout_boxer_groups_guard on ${HELDOUT}`, 'heldout_guard_trigger_ready'],
     ['the held-out guard', 'drop function pilot.teach_heldout_boxer_groups_guard() cascade', 'heldout_guard_function_ready, heldout_guard_trigger_ready'],
-    ['the readings table', `drop table ${READINGS}`, 'readings_columns_ready, readings_constraints_ready, readings_organization_key_ready, readings_record_key_ready, readings_event_key_ready, readings_event_index_ready, readings_guard_trigger_ready'],
+    ['the readings table', `drop table ${READINGS}`, 'readings_table_ready, readings_columns_ready, readings_constraints_ready, readings_organization_key_ready, readings_record_key_ready, readings_event_key_ready, readings_event_index_ready, readings_guard_trigger_ready'],
     ['the reading primary key', `alter table ${READINGS} drop constraint pilot_calibration_gold_body_readings_pkey`, 'readings_constraints_ready'],
     ['the side check', `alter table ${READINGS} drop constraint pilot_calibration_gold_body_readings_from_set_check`, 'readings_constraints_ready'],
     ['the reading gym key', `alter table ${READINGS} drop constraint pilot_calibration_gold_body_readings_organization_fk`, 'readings_constraints_ready, readings_organization_key_ready'],
@@ -1072,7 +1074,46 @@ describe('the runner refuses a database that does not hold every piece', () => {
   const builtIn = (fn: string) =>
     `create or replace function ${fn}() returns trigger language internal as 'suppress_redundant_updates_trigger'`;
 
+  // The boxer key's internal trigger on the boxer table: the one that cascades a boxer's deletion here.
+  const disableBoxerKeyCascade = `do $disable$ begin
+      execute (select format('alter table pilot.teach_boxer_groups disable trigger %I', g.tgname)
+                 from pg_trigger g join pg_constraint k on k.oid = g.tgconstraint
+                where k.conname = 'teach_heldout_boxer_groups_boxer_group_fk' and g.tgrelid = 'pilot.teach_boxer_groups'::regclass
+                  and g.tgtype & 8 <> 0);
+    end $disable$`;
+
   const loosened: Array<[string, string, string]> = [
+    // The tables themselves: ordinary and logged, no row-level security, no rule, no inheritance, every key trigger on.
+    [
+      'the held-out table partitioned, with every piece in place',
+      `drop table ${H};
+       create table ${H} (organization_id text not null, boxer_group_id text not null, held_out_at timestamptz not null default now())
+         partition by list (organization_id);
+       alter table ${H} add constraint teach_heldout_boxer_groups_pkey primary key (organization_id, boxer_group_id),
+         add constraint teach_heldout_boxer_groups_organization_fk foreign key (organization_id)
+           references pilot.organizations(organization_id) on delete cascade,
+         add constraint teach_heldout_boxer_groups_boxer_group_fk foreign key (organization_id, boxer_group_id)
+           references pilot.teach_boxer_groups(organization_id, boxer_group_id) on delete cascade;
+       create trigger teach_heldout_boxer_groups_guard before update or delete on ${H}
+         for each row execute function pilot.teach_heldout_boxer_groups_guard()`,
+      'heldout_table_ready',
+    ],
+    ['the readings table unlogged', `alter table ${R} set unlogged`, 'readings_table_ready'],
+    ['row-level security on the held-out table', `alter table ${H} enable row level security`, 'heldout_table_ready'],
+    ['a rule doing nothing instead of a held-out delete', `create rule goldbody_keep as on delete to ${H} do instead nothing`, 'heldout_table_ready'],
+    ['a rule doing nothing instead of a reading insert', `create rule goldbody_keep as on insert to ${R} do instead nothing`, 'readings_table_ready'],
+    ['a table inheriting from the readings table', `create table pilot.goldbody_readings_child () inherits (${R})`, 'readings_table_ready'],
+    [
+      'the held-out table inheriting from another',
+      `create table pilot.goldbody_heldout_parent (organization_id text, boxer_group_id text); alter table ${H} inherit pilot.goldbody_heldout_parent`,
+      'heldout_table_ready',
+    ],
+    [
+      'the held-out key triggers disabled, the guard left on',
+      `alter table ${H} disable trigger all; alter table ${H} enable trigger teach_heldout_boxer_groups_guard`,
+      'heldout_table_ready',
+    ],
+    ['the boxer key\'s cascade on the boxer table disabled', disableBoxerKeyCascade, 'heldout_table_ready'],
     // Columns: exactly these, NOT NULL, typed, defaulted, under the default collation.
     ['a name column on the held-out table', `alter table ${H} add column boxer_name text`, 'heldout_columns_ready'],
     ['the held-out time made optional', `alter table ${H} alter column held_out_at drop not null`, 'heldout_columns_ready'],
@@ -1122,6 +1163,12 @@ describe('the runner refuses a database that does not hold every piece', () => {
     ['a BRIN event index', replaceIndex(`index idx_calibration_gold_body_readings_event on ${R} using brin (organization_id, annotation_set_id, source_event_id)`), 'readings_event_index_ready'],
     ['the event index under another collation', replaceIndex(`index idx_calibration_gold_body_readings_event on ${R}(organization_id collate "C", annotation_set_id, source_event_id)`), 'readings_event_index_ready'],
     ['an expression in the event index', replaceIndex(`index idx_calibration_gold_body_readings_event on ${R}(organization_id, annotation_set_id, lower(source_event_id))`), 'readings_event_index_ready'],
+    // The same three names and three key collations as the real index, so only its expression gives it away.
+    [
+      'an expression in the event index, the column carried as INCLUDE',
+      replaceIndex(`index idx_calibration_gold_body_readings_event on ${R}(organization_id, annotation_set_id, lower(source_event_id)) include (source_event_id)`),
+      'readings_event_index_ready',
+    ],
     // Functions: PL/pgSQL trigger functions.
     ['the held-out guard swapped for a built-in', builtIn('pilot.teach_heldout_boxer_groups_guard'), 'heldout_guard_function_ready'],
     ['the reading guard swapped for a built-in', builtIn('pilot.calibration_gold_body_readings_guard'), 'readings_guard_function_ready'],
