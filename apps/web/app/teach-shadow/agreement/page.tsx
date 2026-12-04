@@ -155,9 +155,11 @@ export default function LabelAgreementPage() {
   const [payload, setPayload] = useState<AgreementPayload | null>(null);
   const [error, setError] = useState('');
   const [showDetail, setShowDetail] = useState(false);
-  // The study most recently asked for. An answer for any other is dropped, so
-  // a slow first study cannot paint its figures under the second one's name.
-  const wanted = useRef('');
+  // Each choice of study, "choose a study" included, takes the next number, and
+  // only the latest may write. So a slow answer is dropped, even for the same
+  // study chosen again (A, then B, then A): checking the study id alone let the
+  // first A answer through.
+  const latest = useRef(0);
 
   const loadStudies = useCallback(async () => {
     try {
@@ -176,7 +178,7 @@ export default function LabelAgreementPage() {
     }
   }, []);
 
-  const loadAgreement = useCallback(async (id: string) => {
+  const loadAgreement = useCallback(async (id: string, request: number) => {
     setPayload(null);
     setError('');
     try {
@@ -192,9 +194,9 @@ export default function LabelAgreementPage() {
       ) {
         throw new Error('The agreement figures could not be read.');
       }
-      if (wanted.current === id) setPayload(body as AgreementPayload);
+      if (latest.current === request) setPayload(body as AgreementPayload);
     } catch (readError) {
-      if (wanted.current !== id) return;
+      if (latest.current !== request) return;
       setError(readError instanceof Error ? readError.message : 'The agreement figures could not be read.');
     }
   }, []);
@@ -204,9 +206,10 @@ export default function LabelAgreementPage() {
   }, [loadStudies]);
 
   useEffect(() => {
-    wanted.current = studyId;
+    latest.current += 1;
+    const request = latest.current;
     void (async () => {
-      if (studyId) await loadAgreement(studyId);
+      if (studyId) await loadAgreement(studyId, request);
       else setPayload(null);
     })();
   }, [studyId, loadAgreement]);

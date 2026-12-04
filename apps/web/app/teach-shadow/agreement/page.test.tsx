@@ -6,8 +6,9 @@
 //
 // What this suite pins: the sentence never states a percentage the report
 // withheld, the page says where body points are, in every state a study is
-// chosen, a gym with one study is not asked to pick it, and a coach who is sent
-// no progress sees none. The body-point section's own behaviour is
+// chosen, a gym with one study is not asked to pick it, a coach who is sent no
+// progress sees none, and a late report for an earlier choice of study, the
+// same study included, is dropped. The body-point section's own behaviour is
 // BodyPointAgreementSection.test.tsx's.
 
 import '@testing-library/jest-dom';
@@ -326,6 +327,123 @@ test('a slow answer for the first study is not shown under the second', async ()
   // Back to "choose a study" clears the figures rather than leaving them up.
   fireEvent.change(picker, { target: { value: '' } });
   await waitFor(() => expect(screen.queryByTestId('headline')).not.toBeInTheDocument());
+});
+
+/** The FIRST report for proj-1 waits to be released. Every other report answers at once: proj-2 with 3 clips, proj-1 again with 9. */
+function holdFirstReportForA() {
+  let release: (value: unknown) => void = () => {};
+  let held = false;
+  const answer = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+  global.fetch = jest.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(PROJECTS_URL)) return Promise.resolve(answer(200, { projects: [STUDY, OTHER_STUDY] }));
+    if (url.includes('/body-points/')) return Promise.resolve(answer(200, { ok: true, project_name: 'Jab study', agreement: null }));
+    if (url.endsWith(REPORT_URL('proj-2'))) return Promise.resolve(answer(200, report({ project_name: 'Hook study', comparison_count: 3 })));
+    if (!held && url.endsWith(REPORT_URL('proj-1'))) {
+      held = true;
+      return new Promise((resolve) => { release = resolve; });
+    }
+    return Promise.resolve(answer(200, report({ comparison_count: 9 })));
+  }) as unknown as typeof fetch;
+  return {
+    answer,
+    // Inside act, so a late report that got through would be on screen before
+    // the checks that follow.
+    releaseFirst: (late: unknown) => act(async () => {
+      release(late);
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+    }),
+  };
+}
+
+async function chooseAThenBThenA() {
+  render(<LabelAgreementPage />);
+  const picker = await screen.findByLabelText('Study');
+  fireEvent.change(picker, { target: { value: 'proj-1' } });
+  fireEvent.change(picker, { target: { value: 'proj-2' } });
+  await waitFor(() => expect(screen.getByTestId('headline')).toHaveTextContent(/^3 clips compared\./));
+  fireEvent.change(picker, { target: { value: 'proj-1' } });
+  await waitFor(() => expect(screen.getByTestId('headline')).toHaveTextContent(/^9 clips compared\./));
+}
+
+test('A, then B, then A again: the first report for A, arriving last, is not shown over the newer one', async () => {
+  const { answer, releaseFirst } = holdFirstReportForA();
+  await chooseAThenBThenA();
+
+  await releaseFirst(answer(200, report({ comparison_count: 1 })));
+  expect(screen.getByTestId('headline')).toHaveTextContent(/^9 clips compared\./);
+});
+
+test('A, then B, then A again: a late refusal of the first report for A is not shown over the newer one', async () => {
+  const { answer, releaseFirst } = holdFirstReportForA();
+  await chooseAThenBThenA();
+
+  await releaseFirst(answer(403, { error: 'Forbidden: role not allowed' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByTestId('headline')).toHaveTextContent(/^9 clips compared\./);
+});
+
+test('a report still on its way when the choice goes back to "choose a study" is not shown', async () => {
+  const { answer, releaseFirst } = holdFirstReportForA();
+  render(<LabelAgreementPage />);
+  const picker = await screen.findByLabelText('Study');
+  fireEvent.change(picker, { target: { value: 'proj-1' } });
+  fireEvent.change(picker, { target: { value: '' } });
+
+  await releaseFirst(answer(200, report({ comparison_count: 1 })));
+  expect(screen.queryByTestId('headline')).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+/** Every report waits until the test answers it, by its place in the order the reports were asked for. */
+function holdEveryReport() {
+  const waiting: Array<(value: unknown) => void> = [];
+  const answer = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+  global.fetch = jest.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(PROJECTS_URL)) return Promise.resolve(answer(200, { projects: [STUDY, OTHER_STUDY] }));
+    if (url.includes('/body-points/')) return Promise.resolve(answer(200, { ok: true, project_name: 'Jab study', agreement: null }));
+    return new Promise((resolve) => { waiting.push(resolve); });
+  }) as unknown as typeof fetch;
+  return {
+    answer,
+    answerReport: (index: number, value: unknown) => act(async () => {
+      waiting[index](value);
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+    }),
+  };
+}
+
+async function chooseAThenBThenAWithNoAnswerYet() {
+  render(<LabelAgreementPage />);
+  const picker = await screen.findByLabelText('Study');
+  fireEvent.change(picker, { target: { value: 'proj-1' } });
+  fireEvent.change(picker, { target: { value: 'proj-2' } });
+  fireEvent.change(picker, { target: { value: 'proj-1' } });
+}
+
+test('A, then B, then A again, with no answer yet: reports for B and for the first A, arriving early, are not shown', async () => {
+  const { answer, answerReport } = holdEveryReport();
+  await chooseAThenBThenAWithNoAnswerYet();
+
+  await answerReport(1, answer(200, report({ project_name: 'Hook study', comparison_count: 3 })));
+  expect(screen.queryByTestId('headline')).not.toBeInTheDocument();
+  await answerReport(0, answer(200, report({ comparison_count: 1 })));
+  expect(screen.queryByTestId('headline')).not.toBeInTheDocument();
+
+  await answerReport(2, answer(200, report({ comparison_count: 9 })));
+  expect(screen.getByTestId('headline')).toHaveTextContent(/^9 clips compared\./);
+});
+
+test('A, then B, then A again: the first A answering early, then the newest A refused, shows the refusal alone', async () => {
+  const { answer, answerReport } = holdEveryReport();
+  await chooseAThenBThenAWithNoAnswerYet();
+
+  await answerReport(0, answer(200, report({ comparison_count: 1 })));
+  expect(screen.queryByTestId('headline')).not.toBeInTheDocument();
+  await answerReport(2, answer(403, { error: 'Forbidden: role not allowed' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Forbidden: role not allowed');
+  expect(screen.queryByTestId('headline')).not.toBeInTheDocument();
 });
 
 test('figures that arrive half-formed are an error, not a crash', async () => {
