@@ -508,8 +508,14 @@ describe('only bodyPoints.ts feeds this read model', () => {
     // bodyPoints.ts may read (bodyPoints.test.ts). Its one caller is that
     // module's loader, reached only through the body-points routes, so the
     // figures cannot be computed from rows read some other way.
+    //
+    // ANY STRING THAT ENDS IN THE MODULE'S NAME, not a list of import forms:
+    // tsconfig maps `@/*` to both ./src/* and ./*, so `@/server/...` resolves
+    // as well as `@/src/server/...`, and a path can be relative to any depth,
+    // re-exported with `export *`, required, or imported dynamically from a
+    // template literal. Each of those ends in the name inside quotes.
     const repoRoot = path.resolve(__dirname, '../../../../../..');
-    const importsIt = /from\s+['"](?:@\/src\/server\/pilot\/calibration\/bodyPointAgreement|\.{1,2}\/(?:calibration\/)?bodyPointAgreement)['"]|\bbodyPointAgreement['"]\s*\)/;
+    const importsIt = /['"`](?:[^'"`\n]*\/)?bodyPointAgreement(?:\.[cm]?[jt]sx?)?['"`]/;
     const importers: string[] = [];
     const walk = (dir: string) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -525,5 +531,25 @@ describe('only bodyPoints.ts feeds this read model', () => {
     walk(path.join(repoRoot, 'apps', 'web'));
     walk(path.join(repoRoot, 'packages'));
     expect(importers.sort()).toStrictEqual(['apps/web/src/server/pilot/calibration/bodyPoints.ts']);
+  });
+
+  test('bodyPoints.ts takes from it and passes none of it on', () => {
+    // A re-export would hand the measuring to every importer of bodyPoints.ts
+    // without this module's name appearing in their files.
+    const text = fs.readFileSync(path.join(__dirname, 'bodyPoints.ts'), 'utf8');
+    expect(text).not.toMatch(/export\s*\*\s*from/);
+    expect(text).not.toMatch(/export\s+(?:type\s+)?\{[^}]*\}\s*from\s*['"`][^'"`]*bodyPointAgreement/);
+    const taken = [...text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]\.\/bodyPointAgreement['"]/g)]
+      .flatMap((match) => match[1].split(','))
+      .map((name) => name.replace(/^\s*type\s+/, '').split(/\s+as\s+/).pop()!.trim())
+      .filter(Boolean);
+    expect(taken).toContain('buildBodyPointAgreement');
+    const passedOn = [...text.matchAll(/export\s+(?:type\s+)?\{([^}]*)\}/g)]
+      .flatMap((match) => match[1].split(','))
+      .map((name) => name.replace(/^\s*type\s+/, '').split(/\s+as\s+/)[0].trim());
+    for (const name of taken) {
+      expect(passedOn).not.toContain(name);
+      expect(text).not.toMatch(new RegExp(`export\\s+(?:const|let|var)\\s+\\w+\\s*(?::[^=]*)?=\\s*${name}\\b`));
+    }
   });
 });

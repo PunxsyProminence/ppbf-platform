@@ -972,6 +972,20 @@ describe('agreement across a study (lane PUNCH-1, item 5)', () => {
     for (const id of [...sets.flatMap((set) => [set.setId, set.clipId]), ...events.rows.map((row) => row.event_id), COACH_A, COACH_B]) {
       expect(wire).not.toContain(id);
     }
+
+    // Coach A opens a third pass on the first clip and has not submitted it.
+    // That clip leaves both kinds: nothing on a clip with a reading in
+    // progress is read (blinding.ts rules 1 and 2, over every pass).
+    expect(await annotations.openNextAnnotationPass({
+      organizationId: ORG_ID,
+      annotationSetId: crypto.randomUUID(),
+      calibrationClipId: sets[0].clipId,
+      annotatorAccountId: COACH_A,
+      ontologyVersion: V04,
+      afterPassNumber: 2,
+    })).not.toBeNull();
+    const withOneOpen = (await bodyPoints.loadBodyPointAgreement(ORG_ID, projectId))!.agreement!.kinds;
+    expect([withOneOpen.two_coaches.clipsCompared, withOneOpen.same_coach_remarked.clipsCompared]).toEqual([4, 4]);
   });
 
   test('a study of another organization reads as none, and a vocabulary without body points has no agreement', async () => {

@@ -14,7 +14,7 @@ import {
 import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 
-import { GET } from './route';
+import { GET, runtime } from './route';
 
 /**
  * BODY-POINT AGREEMENT, AT THE WIRE (lane PUNCH-1, item 5).
@@ -339,22 +339,11 @@ describe('which readings are paired', () => {
     expect([...bodyReads].sort()).toEqual(['clip-1-set-a-pass1', 'clip-1-set-a-pass2', 'clip-1-set-b-pass1']);
   });
 
-  test('a second coach still marking holds the two-coach pair back, and their reading is never read', async () => {
-    stage({ 'clip-1': [reading('clip-1', 'a', 1), reading('clip-1', 'b', 1, { status: 'in_progress' }), reading('clip-1', 'a', 2)] });
-
-    const { body } = await read();
-
-    expect(compared(body)).toEqual({ two: 0, same: 1 });
-    expect(bodyReads).not.toContain('clip-1-set-b-pass1');
-    expect(mockEvents.mock.calls.map(([, setId]) => setId)).not.toContain('clip-1-set-b-pass1');
-  });
-
-  test('the re-mark is the latest submitted pass; a pass still being marked is never read', async () => {
+  test('the re-mark is the latest pass by number, whatever the list order: pass 1 against pass 3, not pass 2', async () => {
     stage({ 'clip-1': [
       reading('clip-1', 'a', 1),
-      reading('clip-1', 'a', 2, { dx: 0.02 }),
       reading('clip-1', 'a', 3),
-      reading('clip-1', 'a', 4, { status: 'in_progress' }),
+      reading('clip-1', 'a', 2, { dx: 0.02 }),
     ] });
 
     const { body } = await read();
@@ -404,9 +393,149 @@ describe('which readings are paired', () => {
     expect(compared(body)).toEqual({ two: 1, same: 1 });
     expect(bodyReads.filter((id) => id.startsWith('clip-old'))).toEqual([]);
   });
+
+  test('a two-coach pair with one reading under another vocabulary is left out, either way round', async () => {
+    stage({
+      'clip-x': [reading('clip-x', 'a', 1), reading('clip-x', 'b', 1, { version: 'boxing-ontology-0.3' })],
+      'clip-y': [reading('clip-y', 'a', 1, { version: 'boxing-ontology-0.3' }), reading('clip-y', 'b', 1)],
+    });
+
+    const { response, body } = await read();
+
+    expect(response.status).toBe(200);
+    expect(compared(body)).toEqual({ two: 0, same: 0 });
+    expect(bodyReads).toEqual([]);
+  });
+
+  test('a re-mark under another vocabulary than its pass 1 is left out, either way round', async () => {
+    // The database refuses this (a later pass opens in its pass's vocabulary,
+    // annotations.ts); the loader's own check is pinned all the same.
+    stage({
+      'clip-x': [reading('clip-x', 'a', 1), reading('clip-x', 'a', 2, { version: 'boxing-ontology-0.3' })],
+      'clip-y': [reading('clip-y', 'a', 1, { version: 'boxing-ontology-0.3' }), reading('clip-y', 'a', 2)],
+    });
+
+    const { response, body } = await read();
+
+    expect(response.status).toBe(200);
+    expect(compared(body)).toEqual({ two: 0, same: 0 });
+    expect(bodyReads).toEqual([]);
+  });
+});
+
+// Blinding rules 1 and 2 (blinding.ts) read over EVERY pass, as
+// resolveAdjudicationEligibility reads them: one reading in progress on a clip
+// leaves the whole clip out of both kinds, and nothing on it is read.
+describe('a clip with any reading in progress is not read at all', () => {
+  const nothingReadOn = (clip: string) => {
+    expect(bodyReads.filter((id) => id.startsWith(`${clip}-`))).toEqual([]);
+    expect(mockEvents.mock.calls.map(([, setId]) => setId).filter((id) => id.startsWith(`${clip}-`))).toEqual([]);
+    expect(mockAdjudications.mock.calls.map(([, clipId]) => clipId)).not.toContain(clip);
+  };
+
+  test('two first passes submitted and a third still marking: no pair, as the QA report', async () => {
+    stage({ 'clip-1': [reading('clip-1', 'a', 1), reading('clip-1', 'b', 1), reading('clip-1', 'c', 1, { status: 'in_progress' })] });
+
+    const { body } = await read();
+
+    expect(compared(body)).toEqual({ two: 0, same: 0 });
+    nothingReadOn('clip-1');
+  });
+
+  test('a pass 1 still open is never read, even beside a submitted later pass', async () => {
+    stage({ 'clip-1': [reading('clip-1', 'a', 1, { status: 'in_progress' }), reading('clip-1', 'a', 2)] });
+
+    const { response, body } = await read();
+
+    expect(response.status).toBe(200);
+    expect(compared(body)).toEqual({ two: 0, same: 0 });
+    nothingReadOn('clip-1');
+  });
+
+  test('a second coach still marking: the first coach\'s re-mark is not shown either (rule 2)', async () => {
+    stage({
+      'clip-1': [reading('clip-1', 'a', 1), reading('clip-1', 'b', 1, { status: 'in_progress' }), reading('clip-1', 'a', 2)],
+      'clip-2': usualClip('clip-2'),
+    });
+
+    const { body } = await read();
+
+    expect(compared(body)).toEqual({ two: 1, same: 1 });
+    nothingReadOn('clip-1');
+    expect([...bodyReads].sort()).toEqual(['clip-2-set-a-pass1', 'clip-2-set-a-pass2', 'clip-2-set-b-pass1']);
+  });
+
+  test('a later pass still open: pass 1 is not compared with pass 2 while pass 3 is marked blind (rule 1)', async () => {
+    stage({ 'clip-1': [
+      reading('clip-1', 'a', 1),
+      reading('clip-1', 'a', 2, { dx: 0.02 }),
+      reading('clip-1', 'a', 3, { status: 'in_progress' }),
+    ] });
+
+    const { body } = await read();
+
+    expect(compared(body)).toEqual({ two: 0, same: 0 });
+    nothingReadOn('clip-1');
+  });
+
+  test('a re-mark still open: the two coaches\' first passes are not compared while one of them re-marks (rule 1)', async () => {
+    stage({ 'clip-1': [
+      reading('clip-1', 'a', 1),
+      reading('clip-1', 'b', 1, { dx: 0.01 }),
+      reading('clip-1', 'a', 2, { status: 'in_progress' }),
+    ] });
+
+    const { body } = await read();
+
+    expect(compared(body)).toEqual({ two: 0, same: 0 });
+    nothingReadOn('clip-1');
+  });
 });
 
 describe('what leaves', () => {
+  test('an unexpected failure is a 500 with no detail', async () => {
+    stage({ 'clip-1': usualClip('clip-1') });
+    mockClips.mockRejectedValue(new Error('connection terminated: postgres://user:secret@db'));
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const { response, body } = await read();
+
+    expect(response.status).toBe(500);
+    expect(body).toEqual({ error: 'Internal server error' });
+    // The log carries the error's class, not its message.
+    expect(logged).toHaveBeenCalledWith('unhandled-route-error', { errorClass: 'Error' });
+    logged.mockRestore();
+  });
+
+  test('the route runs on Node, where the database client runs', () => {
+    expect(runtime).toBe('nodejs');
+  });
+
+  test('the answer is the listed fields and nothing else, at every level', async () => {
+    stage({ 'clip-1': usualClip('clip-1') });
+
+    const { body } = await read();
+
+    const keys = (value: object) => Object.keys(value).sort();
+    expect(keys(body)).toEqual(['agreement', 'ok', 'ontology_version', 'project_name']);
+    expect(body).toMatchObject({ ok: true, project_name: 'Jab study', ontology_version: V });
+    expect(keys(body.agreement)).toEqual(['kinds', 'matchingPolicyVersion', 'minimumClips', 'momentToleranceMs']);
+    expect(keys(body.agreement.kinds)).toEqual(['same_coach_remarked', 'two_coaches']);
+    for (const kind of Object.values(body.agreement.kinds) as Array<{ cells: object[] }>) {
+      expect(keys(kind)).toEqual([
+        'cells', 'clipsCompared', 'markedAtDifferentTimes', 'matchedEvents',
+        'middleReadDifferently', 'momentsOnOneSideOnly', 'readingPairs',
+      ]);
+      expect(kind.cells.length).toBeGreaterThan(0);
+      for (const cell of kind.cells) {
+        expect(keys(cell)).toEqual([
+          'agreedNotVisible', 'clipsMeasured', 'measured', 'medianError', 'momentSlot',
+          'notMeasured', 'p90Error', 'pointCode', 'pointPairs', 'visibilityDisagreements',
+        ]);
+      }
+    }
+  });
+
   test('five clips: the error figures leave, and no set, event, moment, point, clip, account or athlete id does', async () => {
     const clips = Object.fromEntries(['c1', 'c2', 'c3', 'c4', 'c5'].map((clip) => [clip, usualClip(clip)]));
     stage(clips);

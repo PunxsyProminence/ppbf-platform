@@ -61,7 +61,10 @@ import { CALIBRATION_MINIMUM_COMPARISONS } from './qaReadModel';
 // 90th-percentile error (nearest rank: below ten values it is the largest).
 // A cell's figures leave only when at least CALIBRATION_MINIMUM_COMPARISONS
 // clips gave it a measured value; below that only counts leave
-// (OD-2026-10-02-006), so a figure never rests on one clip.
+// (OD-2026-10-02-006). The median and 90th percentile are taken over the
+// measured values pooled across those clips, so the floor is on how many
+// clips contribute, not on how much each one weighs: one clip with many
+// punches can still carry most of a cell's values.
 // Nothing is keyed by annotator, set, event or boxer: it measures the
 // labelling, not a coach and not an athlete.
 
