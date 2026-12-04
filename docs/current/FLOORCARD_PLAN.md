@@ -2,6 +2,18 @@
 
 Plan only, no code. Main read at `ee2fc79f0f2bfcd087f7023eef89d0d9d27d799b` (2026-12-03 20:36 -0500). Labels: OBSERVED (read in code or file, with file:line), INFERRED, UNVERIFIED. Nothing here is built until "OVERWATCH: GO". Sizes in section 7 are my estimates (INFERRED).
 
+## Answers (recorded 2026-12-04)
+
+- **GO** (App Overwatch, this PR, comment 7399447220): Q1 A, Q2 A, Q4 A (the person only), Q5 A (current certifications except the state-statutory ones), Q7 A, Q8 A.
+- **Q-W A** (App Overwatch on PR 2413): the first completed session shows as "Walked in".
+- **Jason, 2026-12-04** (App Overwatch, this PR, comment 7416015535):
+  - **Q3 B:** Jason sets the finish ladder. FC-2b waits for it, and nothing is built for the finishes until App Overwatch posts it here.
+  - **Q6 C:** no new adult recognition record. FC-6a and FC-6b are dropped, so the plan has one migration (`earned-choices`, FC-2a, merged). Adult cards carry existing records only, and a board member's card says only that nothing is on it yet. Under Q8 A, a parent's card is family goals met (no adult recognitions).
+  - **Names:**
+    - The athlete's page is **Locker**, at `/athlete/locker`, `/coach/locker` and `/parent/locker`. The coach's and guardian's doors carry the name too. The Room Map's room "The Locker" keeps its name.
+    - An adult's own page is **What You Have Earned**, at `/earned`.
+    - The reads stay under `/api/pilot/earned/` (`athlete` merged in FC-1a; `me` in FC-3a).
+
 ## 0. Sources
 
 - **The ruling.** Jason 2026-12-04, App Overwatch question dialog, answer *"C: Every user"* (against the recommended A; the records PR is to follow, so this plan cites it from the lane brief). Option C as put: "B for athletes, plus cards for coaches, staff and parents. Needs new accomplishment records for adults. 2 or more lanes, about 6 or more PRs." Option B as put: a read-only page of what the athlete has already earned (session seals, milestones, coach recognitions, goals reached, confirmed 1% Club), each with what earned it, plus the athlete chooses what is on display and a locker finish and pins their own goal (stored choices, one migration). The cost was stated to Jason once: adults have nothing to earn in the app today, so C needs new accomplishment records for them.
@@ -45,8 +57,8 @@ Plan only, no code. Main read at `ee2fc79f0f2bfcd087f7023eef89d0d9d27d799b` (202
   - Confirmed 1% Club: "1% Club", the decided date, and how it started in the 1% Club screen's existing words (`coach/one-percent-club/page.tsx:41-43`; a milestone-surfaced one must not read as a person's nomination, migration :38-40). Not sent: the nominator's account id, name or note, and the votes (INFERRED as the safe minimum; the ruling names the membership, not the vote).
 - **Follows the award, at read time.** Every read recomputes from the live rows: an undone milestone (`undone_at` set) or an undone goal (`reached_at` null) is simply not there on the next read; recognitions and confirmed memberships never leave; seals follow the session rows. Nothing is copied into a new table, so there is no second record to fall out of step.
 - **Who sees it** (applied from the code and the mock; gym admin in Q1): the athlete; any coach of the gym (the whole-gym reach above); a linked guardian, dormant at 18. Everyone who may open it sees the same items, framed for the audience the way `AthleteAchievements` frames 'family' (no ceremony or bell on a guardian's or coach's screen).
-- **Screens.** `/athlete/<slug>` (athlete; door from the Athlete Workspace corridor row), `/parent/<slug>` (guardian; the chosen-child pattern of the other parent pages), `/coach/<slug>` (coach; one athlete at a time, picked the way `/coach/recognition` picks, `components/SentRecognitions.tsx:10-21`). `<slug>` is held in one constant and set with the name.
-- **Name.** The page name and slug live in one constant. FC-1b posts on its PR that the name is needed; App Overwatch gets it from Jason. FC-1b does not reach READY-FOR-MERGE-CHECK without it. "Floor Card" is not used (section 0).
+- **Screens.** `/athlete/<slug>` (athlete; door from the Athlete Workspace corridor row), `/parent/<slug>` (guardian; the chosen-child pattern of the other parent pages), `/coach/<slug>` (coach; one athlete at a time, picked the way `/coach/recognition` picks, `components/SentRecognitions.tsx:10-21`). `<slug>` is held in one constant and set with the name: `locker`.
+- **Name.** The page name and slug live in one constant. FC-1b posts on its PR that the name is needed; App Overwatch gets it from Jason. FC-1b does not reach READY-FOR-MERGE-CHECK without it. "Floor Card" is not used (section 0). Jason's name: **Locker** (see Answers).
 - **Look.** Built from `design-system/` (the seal and stamp classes the training card uses; Law 2, rarity is material never colour, as the mock says). The mock's gear art is "placeholder geometry ... for the artist" (`floor-card.html`, closing note); no plate or image is made or placed by this lane. Floor minimums: 55px taps, 19.1px text.
 - **Off the TV and off public pages.** Nothing on this page goes to `/api/pilot/tv/*`, `/api/pilot/wall`, the Wall of Names or any signed-out page. The session seals already on the paired TV (OD-2026-10-07-008 ruling 1) are unchanged. FC-1a carries a test that the wall and TV modules do not import the new read, seen red by adding the import.
 - **Minors.** No new warning, gate or disclaimer (L1 rule). No count of anything is shown beside another athlete's.
@@ -56,10 +68,10 @@ Plan only, no code. Main read at `ee2fc79f0f2bfcd087f7023eef89d0d9d27d799b` (202
 - **What is stored** (one migration, `pilot_slice_postgres_earned_choices_migration.sql`, working name): per athlete, one row: `finish` (a closed list, CHECK) and `pinned_goal_id` (nullable); and per item, whether it is "out" (on display) or "in the bag", keyed by kind and the item's own key (seal threshold, `milestone_key`, `recognition_id`, `goal_id`, `nomination_id`). `organization_id` on every row, composite foreign key to `pilot.athletes`, cascade with the athlete, no points, score, rank or count column. Idempotent, no `begin;/commit;` (runner convention), with its `pilot:apply-*` runner, registered in `apps/web/package.json`, `.github/workflows/apply-migrations.yml` and `migrationDispatchCoverage.test.ts`. I never apply it.
 - **A choice never outlives its award.** The read shows a choice only while the item it names is live. An undone milestone's choice is ignored, not deleted; a later real mark of the same milestone (the same row comes back, undo migration :12-15) shows with the choice the athlete made. You choose what is on display; you do not choose what you have (the mock's words).
 - **Pinned goal.** One of the athlete's own own-words goals (`goal_kind = 'own_words'`). If that goal goes, the pin shows nothing. The guardian sees the pinned goal's title, never "why it matters".
-- **Locker finish.** The athlete picks from the finishes they have unlocked. What unlocks each is Q3. Unlocks are computed at read time from live awards, so a finish unlocked by a mark that is undone falls back to the starting finish on display, and the stored choice stays.
+- **Locker finish.** The athlete picks from the finishes they have unlocked. What unlocks each: Jason sets the ladder (Q3 B); FC-2b waits for it. Unlocks are computed at read time from live awards, so a finish unlocked by a mark that is undone falls back to the starting finish on display, and the stored choice stays.
 - **Who writes.** The athlete only, for their own record (a coach or guardian reads the choices, never sets them). New write route, `requireRole(['athlete'])` plus the own-id arm of `assertActorCanAccessAthlete`; one audit event per change, field names only.
 
-## 4. Adults (FC-3 to FC-6)
+## 4. Adults (FC-3)
 
 "Every user" (the ruling): every gym role gets a card of their own. Roles (OBSERVED, `contracts.ts:4-13`): coach; staff, volunteer, organization_admin (with its alias admin, `access.ts:15-17`) and board, read here as the ruling's "staff"; parent. The platform owner is not of the gym and is refused gym records (`access.ts:385`), so gets no card (INFERRED; say if wrong).
 
@@ -72,15 +84,15 @@ Existing records first. Each is read at request time and follows its record. No 
 | Coach | **Own development goals completed**: `coach_development` (migration :168-239, self-entered; header :28-60 forbids totals, hours and progress numbers). Each completed goal by itself, labelled as the coach's own goal. | Never summed; never beside a certification as if it were one. |
 | Coach, staff, volunteer, gym admin | **Certifications held**: `pilot.person_clearances` (`clearance_register` migration :52-75), `status = 'current'` (which requires an admin's check, :73-74), with the type's name and issued date. Already shown to every signed-in user on `/staff-credentials` (`app/staff-credentials/page.tsx:169-178`; `listStaffCredentialStatus` `clearanceRegister.ts:486`), so a card adds no new reader. Which types: Q5. | Sensitive: never `document_ref`, `verified_by_account_id` or `verification_note` (`clearanceRegister.ts:472-476`). A lapsed one leaves the card. |
 | Parent | **Family goals met**: `pilot.family_goals`, `state = 'completed'` with `completed_at` (`family_goals` migration :100-103), the goals this guardian may read (their own and staff's for their child, migration header :25-30, `listFamilyGoalsForGuardian` `familyGoals.ts:130`). | Unticking is allowed (header :15-17), so it follows the record. Not counted: parent tasks (`parentTasks.ts:8-14`: household errands such as "bring gloves", not accomplishments), consents and waivers (safeguarding records). |
-| Board | No existing record is an accomplishment (`board_seats` is a seat held, not something earned). | Card is empty until FC-6, and says only that nothing is on it yet. |
+| Board | No existing record is an accomplishment (`board_seats` is a seat held, not something earned). | Card is empty (Q6 C: no new record), and says only that nothing is on it yet. |
 
 Considered and not proposed: volunteer hours in `pilot.activity_log` (`gym_service`, `community_service`): `recordActivity` (`activityLog.ts:100`) has no caller outside tests, so nothing writes it today, and a running total of hours is a number a card should not carry. Audit events, waivers entered, compliance records, coverage grants: safeguarding or admin records, not accomplishments.
 
-**New table, NEEDS GO (FC-6).** So that staff, volunteers, board members and parents have something real to earn: `pilot.adult_recognitions`, a copy of `pilot.recognitions`'s shape for an adult member: append-only, a closed list of positive kinds, a note of at most 140 characters, who gave it (display name kept; account id never sent to readers), no points, score or rank column. Who may give one, and whether it is built at all: Q6. The kinds list goes to App Overwatch in FC-6a before it is written.
+**No new table (Q6 C, Jason 2026-12-04).** The proposed `pilot.adult_recognitions` (FC-6) is not built. Adult cards carry the existing records above only.
 
 **Who sees an adult's card:** Q4. Recommended: the person only.
 
-**Screens.** One page, `/<slug>` (working), gated to the adult gym roles, showing the signed-in person's own card; a door in the Office corridor. A parent has both their own card there and their child's page at `/parent/<slug>`. Nothing from an adult's card goes to the TV, the wall, the Wall of Names or any signed-out page.
+**Screens.** One page, **What You Have Earned** at `/earned`, gated to the adult gym roles, showing the signed-in person's own card; a door in the Office corridor. A parent has both their own card there and their child's Locker at `/parent/locker`. Nothing from an adult's card goes to the TV, the wall, the Wall of Names or any signed-out page.
 
 ## 5. Permission, role and gate lines this plan names (for App Overwatch's approval)
 
@@ -92,7 +104,7 @@ No existing route or page changes its roles. New lines only:
 4. FC-2b: `PUT /api/pilot/<slug>/choices`: `requireRole(['athlete'])`, own id only.
 5. FC-3a: `GET /api/pilot/<slug>/me`: `requireRole` over coach, organization_admin, admin, staff, volunteer, board, parent; no id parameter; reads only `actor.accountId`'s rows.
 6. FC-3b: `/<slug>`: page gate, the same seven roles.
-7. FC-6b (only with GO on Q6): `POST /api/pilot/<slug>/adult-recognitions`: the givers Q6 names.
+7. ~~FC-6b: `POST /api/pilot/<slug>/adult-recognitions`~~: dropped (Q6 C). No such line.
 
 Each new route gets its row in `apps/web/src/server/pilot/apiRouteInventory.json` (registration-file exception).
 
@@ -115,10 +127,10 @@ Each new route gets its row in `apps/web/src/server/pilot/apiRouteInventory.json
 | FC-2c | The athlete's controls (out or in the bag, finish, pin) | `components/EarnedItemsCard.tsx`; `app/athlete/<slug>/page.tsx`; tests | ~220 | none |
 | FC-3a | Adult cards from existing records (coach, staff, volunteer, gym admin, parent, board): server read and route | new `src/server/pilot/adultEarnedItems.ts`; new `app/api/pilot/<slug>/me/route.ts`; `apiRouteInventory.json` (+1); tests, pg test wired as FC-1a | ~300 | none |
 | FC-3b | The adult card page and its door | new `app/<slug>/page.tsx`; `components/EarnedItemsCard.tsx` (adult kinds); `components/buildingMap.ts` (+1 row); tests | ~200 | none |
-| FC-6a | NEEDS GO (Q6). The adult recognitions migration and runner | new `infra/azure/pilot_slice_postgres_adult_recognitions_migration.sql`, runner, registrations, pg test | ~300 | `adult-recognitions` |
-| FC-6b | NEEDS GO. Give one (route and the giver's screen); show them on adult cards | new route, `adultEarnedItems.ts`, a giver's screen named in the PR, tests | ~350 | none |
+| ~~FC-6a~~ | Dropped (Q6 C): no adult recognitions migration | | | |
+| ~~FC-6b~~ | Dropped (Q6 C) | | | |
 
-Nine to ten build PRs, two migrations (one if Q6 is C). The ruling put C at "2 or more lanes": FC-1 and FC-2 (athlete) and FC-3 and FC-6 (adults) share only `EarnedItemsCard.tsx` and the registration files, so App Overwatch may hand FC-3 onward to a second lane once FC-1b has merged; this lane can also build them in order.
+Eight build PRs (FC-1a, 1b, 1c, 2a, 2b, 2c, 3a, 3b) and one migration (`earned-choices`), since Q6 is C. FC-2b waits for Jason's finish ladder (Q3 B), and FC-2c follows FC-2b. The ruling put C at "2 or more lanes": FC-1 and FC-2 (athlete) and FC-3 (adults) share only `EarnedItemsCard.tsx` and the registration files. The GO kept one lane "for now" and leaves a second lane for FC-3 to App Overwatch after FC-1b merges.
 
 **Each build PR:** tests written first and seen red on main; two adversarial reviewers (fresh-context subagents given the brief and the diff), since every PR here touches minors' records or a permission line; CI green; the declaration block and `MIGRATIONS:` line; then READY-FOR-MERGE-CHECK. App Overwatch merges and applies migrations.
 
