@@ -150,11 +150,12 @@ function summaryFor(toolOutput: string | null): string {
   });
 }
 
-/** The real tool's report, printed by its own log, from a client that returns no rows. */
+/** The real tool's report, printed by its own log, from a client that returns no planned rows. */
 function realReport(): string {
   const script = `
     const tool = await import(${JSON.stringify(pathToFileURL(TOOL).href)});
-    const client = { query: async () => ({ rows: [] }) };
+    const paths = { shadow_intake: 2, intake_documents: 2, documents: 1 };
+    const client = { query: async (text) => ({ rows: text.includes('starts_with') ? [paths] : [] }) };
     await tool.redactIntakeFileNameCopies(client, {});
   `;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', cwd: path.dirname(TOOL) });
@@ -279,8 +280,11 @@ describe(`${FILE}: the record step, run`, () => {
     expect(summary).toContain('- mode: `report` (nothing was written)');
     expect(summary).toContain(`- plan fingerprint: \`${fingerprint}\``);
     expect(summary).toContain('- result: `success`');
+    expect(report).toContain('"stored_paths_outside_quarantine"');
     expect(summary).toContain('The counts per table are in the job log');
+    expect(summary).not.toContain('No report was captured');
     expect(summary).not.toContain('to_redact');
+    expect(summary).not.toContain('stored_paths');
     expect(summary).not.toContain('"event"');
   });
 
@@ -292,10 +296,12 @@ describe(`${FILE}: the record step, run`, () => {
     expect(summary).toContain('{"event":"intake.file_name_copies_redaction.refused","reason":"MISSING_CONNECTION_STRING"}');
   });
 
-  test('with no output file it records no fingerprint and does not fail', () => {
+  test('with no output file it records no fingerprint, points to the log, and does not fail', () => {
     const summary = summaryFor(null);
     expect(summary).toContain('- plan fingerprint: `none`');
+    expect(summary).toContain('No report was captured; read the job log.');
     expect(summary).not.toContain('refused or failed');
+    expect(summary).not.toContain('The counts per table are in the job log');
   });
 
   test('a fingerprint-shaped value that is not the report\'s key is not taken', () => {

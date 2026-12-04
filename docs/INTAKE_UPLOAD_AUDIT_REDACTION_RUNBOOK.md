@@ -24,8 +24,8 @@ key that carried the name; `details.knowledge_gap` was a fixed sentence per clas
 - Not touched: any other event_type. The upload's other audit rows (`shadow_classification`,
   `shadow_routing`) never held the name (`git show 40df6e742^`). The name also sits outside
   `pilot.audit_events` (the intake tables, `pilot.shadow_events` payloads,
-  `pilot.shadow_authority_checks` metadata). App Overwatch applied this ruling's principle to those
-  copies (OD-2026-12-03-017 item 7); `redact-intake-file-name-copies`, below, handles them.
+  `pilot.shadow_authority_checks` metadata). App Overwatch applied this ruling's principle to the
+  copies there (OD-2026-12-03-017 item 7); `redact-intake-file-name-copies`, below, reports them.
 - One `pilot.audit_events` row (`event_type = 'update'`, `entity_type = 'audit_details_redaction'`,
   `entity_id` = the organization, or `no-organization`) per affected organization, holding the
   fingerprint, counts, the redacted audit_ids and the ruling.
@@ -83,7 +83,7 @@ A jsonb that already holds `redacted_at` is counted as done.
 `plan_fingerprint`. The scope is always every organization. It never prints an id, an organization,
 a date or a value. Apply mode comes in a later PR, and it will act only on a reviewed fingerprint.
 
-**Stored paths (Q4 A).** From 2026-07-13 to 2026-07-24 the route stored each upload under a path
+**Stored paths (Q4 A, #2398 comment 7398684036).** From 2026-07-13 to 2026-07-24 the route stored each upload under a path
 that held the file name. The report counts those rows by structure: `shadow_intake.file_path` and
 `intake_documents.blob_path` not under `quarantine/`, and the `pilot.documents` rows promoted from
 them. Nothing changes them: the path is the stored file's key. If a count is not 0, renaming the
@@ -92,11 +92,16 @@ stored files is separate work, which App Overwatch assigns; it needs storage acc
 ### Running it (Overwatch)
 
 The job runs on the Azure runner when `PPBF_AZURE_DB_RUNNER` is `'true'` and the run is from main.
-The runner's guard admits it only once the runner image carries its line in
-`infra/gh-runner/allowed-jobs.txt`: a rebuild and a roll (`infra/gh-runner/README.md`, Upkeep).
+- The runner's guard admits it only once the runner image carries its line in
+  `infra/gh-runner/allowed-jobs.txt`: a rebuild and a roll (`infra/gh-runner/README.md`, Upkeep).
+  Until then, a dispatch from main with the switch on is refused by the guard; nothing is read.
+- The runner stops an hour after its container starts (`REPLICA_TIMEOUT_SECONDS` 3600), and `launch`
+  starts it before the production approval is asked for. Dispatch production when the approver is
+  ready. If the approval came too late, cancel the run and dispatch again. Re-run with "Re-run all
+  jobs", never "Re-run failed jobs".
 
 1. `target` staging. A smoke test of the workflow.
 2. `target` production, on Jason's word. It runs in the `production` environment, so it waits for
    that environment's GitHub approval. Report the counts and the fingerprint to Jason.
-3. Run it again at any time. A later report counts what is left, including rows that uploads have
-   written since.
+3. It can be run again, production each time on Jason's word. A later report counts what is left,
+   including rows that uploads have written since.

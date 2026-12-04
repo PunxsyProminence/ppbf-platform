@@ -1,6 +1,6 @@
 name: redact-intake-file-name-copies
 
-# Reports the intake file name where the athlete intake upload copies it,
+# Counts the copies of the intake file name the athlete intake upload makes
 # outside pilot.audit_events: the SHADOW event payload, the authority-check
 # metadata, and the intake tables' copies (intake_cases, shadow_intake). The
 # file name is often a child's. Jason ruled 2026-11-09, "Redact the names"
@@ -23,8 +23,11 @@ name: redact-intake-file-name-copies
 # `launch` job at the end of this file, session-token-cleanup.yml's pattern;
 # OD-2026-11-17-008: GitHub places some ubuntu-latest jobs on AWS machines,
 # which the database firewall does not admit). Otherwise on GitHub's runner.
-# RE-RUN WITH "Re-run all jobs", never "Re-run failed jobs": `report` alone
-# would wait for this attempt's runner, which is gone.
+# The runner stops an hour after its container starts (azure-runner.conf,
+# REPLICA_TIMEOUT_SECONDS), and `launch` starts it before the production
+# approval is asked for: its boot, the approval and the report must all fit in
+# that hour. RE-RUN WITH "Re-run all jobs", never "Re-run failed jobs":
+# `report` alone would wait for this attempt's runner, which is gone.
 #
 # Run order and what Jason approves: docs/INTAKE_UPLOAD_AUDIT_REDACTION_RUNBOOK.md.
 
@@ -184,9 +187,10 @@ jobs:
               echo '```json'
               printf '%s\n' "$REFUSED"
               echo '```'
+            elif [ -n "$FINGERPRINT" ]; then
+              echo 'The counts per table are in the job log, in the report line.'
             else
-              echo 'The counts per table are in the job log, in the report line. They hold no'
-              echo 'id, organization, date or value.'
+              echo 'No report was captured; read the job log.'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
