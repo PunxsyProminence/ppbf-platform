@@ -469,6 +469,43 @@ export async function withdrawNomination(input: {
   return getNomination(input.organizationId, input.nominationId);
 }
 
+/**
+ * ONE ATHLETE'S CONFIRMED MEMBERSHIPS, for that athlete's own earned page
+ * (lane FLOORCARD, FC-1a; option B of Jason's 2026-12-04 ruling puts
+ * "confirmed 1% Club" on the page the athlete, a coach and a linked guardian
+ * read). The caller has already decided the reader may open this athlete.
+ *
+ * NAMED FIELDS, AND FEW OF THEM. The fact, how it started and the day the vote
+ * confirmed it. Not the nominator's account, name or note, and not the votes:
+ * those are the staff's (the 1% Club screen), and a family reading who voted
+ * how would turn a confirmation into a tally. Confirmed is permanent (the
+ * migration's header), so this read has nothing to expire and writes nothing.
+ * decided_at is an ISO instant in UTC (to_char, not ::text, which follows the
+ * session DateStyle), so a phone's date parser reads it.
+ */
+export interface ConfirmedMembership {
+  nomination_id: string;
+  source: NominationSource;
+  milestone_key: string | null;
+  decided_at: string | null;
+}
+
+export async function listConfirmedMembershipsForAthlete(
+  organizationId: string,
+  athleteId: string,
+): Promise<ConfirmedMembership[]> {
+  return query<ConfirmedMembership>(
+    `select n.nomination_id, n.source, n.milestone_key,
+            to_char(n.decided_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as decided_at
+     from ${NOMINATION_FROM}
+     where n.organization_id = $1 and n.athlete_id = $2 and n.status = 'confirmed'
+       -- Scope B: a deleted athlete's nominations are marked deleted with them.
+       and a.deleted_at is null
+     order by n.decided_at desc nulls last, n.nomination_id asc`,
+    [organizationId, athleteId],
+  );
+}
+
 /** Confirmed members only -- the roster this module actually exists to produce. */
 export async function listMembers(organizationId: string): Promise<NominationRow[]> {
   await expireStaleOpenNominations(organizationId);

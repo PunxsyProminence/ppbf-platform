@@ -398,6 +398,36 @@ describe('starting an athlete on a track', () => {
     }
   });
 
+  test('TRK-1 follow-up: a start writes one start id on all its blocks; another start writes another; a repeat writes none', async () => {
+    const client = await database('ts_start_id');
+    try {
+      const startIds = async () => (await client.query<{ block_id: string; start_id: string | null }>(
+        `select block_id, start_id from pilot.athlete_development_blocks
+          where organization_id = $1 and athlete_id = $2 order by starts_on, block_id`,
+        [ORG_ID, ADULT_ID],
+      )).rows;
+      const input = { actor: COACH, athleteId: ADULT_ID, trackId: FT1_TRACK_ID, startsOn: '2026-12-01' };
+      const first = await startAthleteOnTrack(input);
+      const afterFirst = await startIds();
+      expect(afterFirst.map((row) => row.block_id)).toEqual(first!.blocks.map((block) => block.block_id));
+      const firstId = afterFirst[0].start_id;
+      expect(firstId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(afterFirst.every((row) => row.start_id === firstId)).toBe(true);
+
+      // The repeat returns the same blocks and writes no start id of its own.
+      await startAthleteOnTrack(input);
+      expect(await startIds()).toEqual(afterFirst);
+
+      await startAthleteOnTrack({ ...input, startsOn: '2027-01-12' });
+      const later = (await startIds()).slice(3);
+      expect(later).toHaveLength(3);
+      expect(later.every((row) => row.start_id === later[0].start_id)).toBe(true);
+      expect(later[0].start_id).not.toBe(firstId);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('W6-FIX #2271:224: a repeat that matches only part of a start (some blocks re-dated since) writes nothing and says why', async () => {
     const client = await database('ts_partial');
     try {

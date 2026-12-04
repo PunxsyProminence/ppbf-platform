@@ -137,6 +137,18 @@ function canResetMicrosoft(member: Member): boolean {
   return member.auth_provider === 'microsoft' && member.role !== 'platform_owner' && !isSwitchedOffRow(member);
 }
 
+/**
+ * Clear Labelling PIN (lane OFF, OFF-3; OD-2026-10-03-001 H3: an organization
+ * admin can clear it but never see or choose it). The rows whose role here can
+ * hold one (LABELLER_ACCOUNT_ROLES, labellerCredentials.ts), switched on. The
+ * roster cannot say who has a PIN; the DELETE's `cleared` answer does.
+ */
+const LABELLING_PIN_ROLES: readonly string[] = ['coach', 'organization_admin', 'admin'];
+
+function canClearLabellingPin(member: Member): boolean {
+  return LABELLING_PIN_ROLES.includes(member.role) && !isSwitchedOffRow(member);
+}
+
 /** How a repaired login signs in, from the credential policy, as the Sign-in column says it. */
 function repairedSignInWords(role: string, email: string): string {
   let credential: ReturnType<typeof requiredCredentialFor> | null = null;
@@ -158,7 +170,7 @@ function repairedSignInWords(role: string, email: string): string {
  */
 function rowStillOffers(
   member: Member | undefined,
-  control: 'code' | 'signOut' | 'deactivate' | 'reset' | 'repair',
+  control: 'code' | 'signOut' | 'deactivate' | 'reset' | 'repair' | 'clearPin',
 ): boolean {
   if (!member) return false;
   if (control === 'code') {
@@ -167,6 +179,7 @@ function rowStillOffers(
   if (control === 'signOut') return !isSwitchedOffAthlete(member);
   if (control === 'reset') return canResetMicrosoft(member);
   if (control === 'repair') return canRepairSignIn(member);
+  if (control === 'clearPin') return canClearLabellingPin(member);
   return canSwitchSignIn(member) && !isSwitchedOffRow(member);
 }
 
@@ -556,6 +569,8 @@ function PeopleConsoleContent({
      its role signs in by (#115). Each armed per row, like Deactivate. */
   const [resetArmedId, setResetArmedId] = useState<string | null>(null);
   const [repairArmedId, setRepairArmedId] = useState<string | null>(null);
+  /* Clear Labelling PIN (lane OFF, OFF-3), armed per row the same way. */
+  const [clearPinArmedId, setClearPinArmedId] = useState<string | null>(null);
   /* THE NAME THE GYM TYPES for a coach or staff member (parent-portal Q1
      part B; the screens that name coaches read it from the next pull request
      on, so this page claims nothing about what families see). One row edits at a time;
@@ -669,6 +684,7 @@ function PeopleConsoleContent({
       setDeactivateArmedId((id) => (rowStillOffers(byId(id), 'deactivate') ? id : null));
       setResetArmedId((id) => (rowStillOffers(byId(id), 'reset') ? id : null));
       setRepairArmedId((id) => (rowStillOffers(byId(id), 'repair') ? id : null));
+      setClearPinArmedId((id) => (rowStillOffers(byId(id), 'clearPin') ? id : null));
       // A role filter nobody holds any more is dropped for good: left in place,
       // it would switch itself back on when someone with that role is added later.
       setRosterRole((role) => (role === 'all' || nextMembers.some((m) => roleLabel(m.role) === role) ? role : 'all'));
@@ -845,6 +861,7 @@ function PeopleConsoleContent({
     || accountId === deactivateArmedId
     || accountId === resetArmedId
     || accountId === repairArmedId
+    || accountId === clearPinArmedId
     || accountId === nameEditId
     || accountId === pendingUnlink?.accountId
     || accountId === pendingMove?.accountId;
@@ -1476,6 +1493,41 @@ function PeopleConsoleContent({
       await load();
     } catch (resetError) {
       setError(resetError instanceof Error ? resetError.message : 'Could not reset that Microsoft sign-in');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Clear Labelling PIN: DELETE /api/pilot/teach-shadow/labeller-pin. Nothing
+   * on the roster shows a PIN, so there is nothing to re-read.
+   */
+  async function handleClearLabellingPin(accountId: string) {
+    setBusy(true);
+    setNotice('');
+    setError('');
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/teach-shadow/labeller-pin`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ account_id: accountId }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; cleared?: unknown };
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.error || 'Could not clear that labelling PIN');
+      }
+      setClearPinArmedId(null);
+      const who = personLabel(accountId);
+      setNotice(
+        payload.cleared === true
+          ? `${who}'s labelling PIN is cleared. They set a new one themselves on Teach Shadow.`
+          : payload.cleared === false
+            ? `${who} had no labelling PIN, so nothing changed.`
+            : `The clear for ${who} was accepted, but the answer did not say whether there was a PIN.`,
+      );
+    } catch (clearError) {
+      setError(clearError instanceof Error ? clearError.message : 'Could not clear that labelling PIN');
     } finally {
       setBusy(false);
     }
@@ -2418,6 +2470,45 @@ function PeopleConsoleContent({
                                   className="btn--lever disabled:opacity-50"
                                 >
                                   Repair Sign-In
+                                </button>
+                              )
+                            )}
+
+                            {canClearLabellingPin(member) && (
+                              clearPinArmedId === member.account_id ? (
+                                <>
+                                  <p className="max-w-[34ch]">
+                                    Clears {personLabel(member.account_id)}&apos;s labelling PIN, if they have one.
+                                    They set a new one themselves on Teach Shadow.
+                                  </p>
+                                  <div className="flex flex-wrap gap-[var(--s2)]">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleClearLabellingPin(member.account_id)}
+                                      className="btn btn--danger disabled:opacity-50"
+                                    >
+                                      Confirm Clear
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => setClearPinArmedId(null)}
+                                      className="btn btn--ghost disabled:opacity-50"
+                                    >
+                                      Keep
+                                    </button>
+                                  </div>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  aria-label={`Clear labelling PIN for ${personLabel(member.account_id)}`}
+                                  onClick={() => setClearPinArmedId(member.account_id)}
+                                  className="btn btn--ghost disabled:opacity-50"
+                                >
+                                  Clear Labelling PIN
                                 </button>
                               )
                             )}
