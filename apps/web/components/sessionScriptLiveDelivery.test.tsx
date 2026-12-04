@@ -3721,6 +3721,25 @@ describe('the contact levels at End session (lane SP14)', () => {
     expect(onSettled.mock.calls[0][1]).toBe(true);
   });
 
+  // The control: a drop before the finish is sent (another coach signed in, say) leaves that finish
+  // the names of who is marked here when it is sent.
+  it('a drop before the finish is sent leaves its answer the names of who was marked here', async () => {
+    act(() => { resetSaveQueueForTests(); });
+    const { onSettled } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      patch: () => jsonResponse({
+        run: settledRow,
+        contact_levels: { state: 'saved', saved: [], not_saved: [{ athlete_id: 'ath-1', reason: 'MEDICAL_RESTRICTION', message: 'Not saved: words.' }] },
+        medical_restriction_notes: [],
+      }),
+    });
+    await openPanel();
+    level('Contact level: Ada Reyes', 'open_sparring');
+    await finish();
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled.mock.calls[0][0].levels.names).toEqual({ 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' });
+  });
+
   it('a drop while a lost finish answer is being found: the run is handed over as settled, with no members\' names', async () => {
     const finished: { land?: (response: Response) => void } = {};
     const { onSettled } = await renderLive(liveRun(), {
