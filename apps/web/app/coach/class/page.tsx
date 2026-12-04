@@ -73,6 +73,13 @@ function ClassScreen() {
   // What the settled session's contact levels answered (lane SP14), shown under its line until the
   // next session; null when the finish sent no levels.
   const [settledLevels, setSettledLevels] = useState<SettledContactLevels | null>(null);
+  // The run this screen shows now, for a settle that arrives late: a kept finish for an earlier run
+  // that lands while a newer one is live never puts that earlier run's lines on this one's screen
+  // (reviewer on SP14-3).
+  const shownRunId = useRef<string | null>(null);
+  useEffect(() => {
+    shownRunId.current = shownRun?.run_id ?? null;
+  }, [shownRun]);
   // The words said after a start about what started (below), and the class they were said for:
   // they go if the session is tied to another class or untied, as they would then read as untrue
   // (reviewer Q on #2259).
@@ -296,7 +303,8 @@ function ClassScreen() {
                     onSettled={(settled) => {
                       setLiveRun(null);
                       resetClassChoice();
-                      setSettledLevels(settled.levels ?? null);
+                      const showing = shownRunId.current;
+                      setSettledLevels(showing === null || showing === settled.run_id ? settled.levels ?? null : null);
                       setNotice(
                         `This session was recorded as ${settled.run_state === 'abandoned' ? 'abandoned' : 'completed'}. `
                         + 'It is settled and can no longer be changed from this screen.',

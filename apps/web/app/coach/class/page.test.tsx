@@ -426,7 +426,13 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
       { athlete_id: 'ath-2', full_name: 'Ben Ortiz', marked_at: '2026-11-19T22:06:00.000Z' },
       { athlete_id: 'ath-3', full_name: 'Cy Marsh', marked_at: '2026-11-19T22:07:00.000Z' },
     ],
-    gym: [],
+    // The route names who is marked here from the gym's own list (runs/[runId]/athletes/route.ts:87-88).
+    gym: [
+      { athlete_id: 'ath-1', full_name: 'Ada Reyes' },
+      { athlete_id: 'ath-2', full_name: 'Ben Ortiz' },
+      { athlete_id: 'ath-3', full_name: 'Cy Marsh' },
+      { athlete_id: 'ath-4', full_name: 'Dee Lowe' },
+    ],
   };
   const P22_WORDS = 'A USA Boxing medical restriction is on file for this member. No sparring until 2026-12-01. Training below sparring still saves.';
   const NOTE = {
@@ -546,6 +552,56 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
     await act(async () => { fireEvent.click(start); });
     expect(await screen.findByRole('heading', { name: 'Plain session' })).toBeInTheDocument();
     expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+  });
+
+  // Reviewer finding (SP14-3, before it opened): a kept finish whose answer lands after a newer session
+  // started never puts the earlier session's lines on the newer one's screen.
+  test('a kept finish that lands while a newer session is on the screen shows none of its lines there', async () => {
+    jest.useFakeTimers();
+    resetSaveQueueForTests();
+    createPersistentRoleSession('coach');
+    let liveNow: unknown = plainRun();
+    let sends = 0;
+    serve({
+      live: () => jsonResponse({ run: liveNow }),
+      athletes: () => jsonResponse(MARKED),
+      start: () => { liveNow = plainRun({ run_id: 'ssrun_2' }); return jsonResponse({ run: liveNow }); },
+      patch: (body) => {
+        sends += 1;
+        // The first send lands but its answer is lost; the resend's answer carries the levels.
+        if (sends === 1) { liveNow = null; throw new TypeError('Failed to fetch'); }
+        const answer = jsonResponse({
+          run: settledRun(body),
+          replayed: true,
+          contact_levels: { state: 'saved', saved: [], not_saved: [{ athlete_id: 'ath-3', reason: 'not_marked_present' }] },
+          medical_restriction_notes: [],
+        });
+        // The kept save reads its answer through a clone (saveQueue's answerOf).
+        return Object.assign(answer, { clone: () => answer });
+      },
+    });
+    const base = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => (String(input).endsWith('/api/pilot/auth/session')
+      ? jsonResponse({ authenticated: true, account_id: 'acct_coach_1' })
+      : base(input, init))) as unknown as typeof fetch;
+    await open();
+    await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+    await act(async () => { fireEvent.click(await screen.findByText('End session...')); await jest.advanceTimersByTimeAsync(0); });
+    fireEvent.change(screen.getByLabelText('Contact level: Cy Marsh'), { target: { value: 'conditioned' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record as completed' })); await jest.advanceTimersByTimeAsync(0); });
+    expect(sends).toBe(1);
+    // Gym TVs says the session is not live: the page reads again, finds none, and the console goes.
+    await act(async () => { await (tvPanel.props?.onRunStale as () => Promise<void>)(); await jest.advanceTimersByTimeAsync(0); });
+    const start = await screen.findByRole('button', { name: 'Start' });
+    await act(async () => { await jest.advanceTimersByTimeAsync(100); });
+    await act(async () => { fireEvent.click(start); await jest.advanceTimersByTimeAsync(0); });
+    expect(tvPanel.props?.liveRun).toEqual(expect.objectContaining({ run_id: 'ssrun_2' }));
+    // The kept finish is sent again and its answer lands now.
+    await act(async () => { await jest.advanceTimersByTimeAsync(16_000); });
+    expect(sends).toBe(2);
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+    act(() => { resetSaveQueueForTests(); });
+    jest.useRealTimers();
   });
 });
 

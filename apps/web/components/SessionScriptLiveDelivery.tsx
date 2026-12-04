@@ -18,6 +18,7 @@ import SessionNoShows from '@/components/SessionNoShows';
 import SessionContactLevels, {
   NO_CHOICES,
   contactLevelsBody,
+  sentLevels,
   sentSparringMember,
   settledLevelsOf,
   type ContactLevelChoices,
@@ -499,10 +500,10 @@ export default function SessionScriptLiveDelivery({
   // SP-14 (lane SP14): the names of the members marked here when the finish was sent, so the page
   // can name them in what the finish answered. One finish is in hand at a time.
   const finishNames = useRef<Readonly<Record<string, string>>>({});
-  // The finish's answer, with what it answered for the levels sent with it (none: the run as before).
+  // The finish's answer, with what it answered for the levels its body sent (none sent: the run as before).
   const settledFromAnswer = useCallback(
-    (payload: Record<string, unknown>, settled: SettledRunSummary): SettledRunSummary => {
-      const levels = settledLevelsOf(payload, finishNames.current);
+    (payload: Record<string, unknown>, settled: SettledRunSummary, body: Record<string, unknown>): SettledRunSummary => {
+      const levels = settledLevelsOf(payload, body, finishNames.current);
       return levels ? { ...settled, levels } : settled;
     },
     [],
@@ -948,8 +949,7 @@ export default function SessionScriptLiveDelivery({
       if (settled === 'unreadable') setActionError(RUN_UNCHECKED);
       else if (settled) {
         // Its answer was lost: what it answered for any levels sent with it is not known, never none.
-        const sentLevels = 'contact_level_reached' in body || 'athlete_contact_levels' in body;
-        settledByThisConsole(sentLevels
+        settledByThisConsole(sentLevels(body)
           ? { ...settled, levels: { answer: null, names: finishNames.current, sentSparring: sentSparringMember(body) } }
           : settled);
       } else setActionError(RUN_END_UNKNOWN);
@@ -1008,7 +1008,7 @@ export default function SessionScriptLiveDelivery({
               if (payload.replayed === true) void resyncAfterNotLive();
               return;
             }
-            if (body.action === 'finish') settledByThisConsole(settledFromAnswer(payload, payload.run));
+            if (body.action === 'finish') settledByThisConsole(settledFromAnswer(payload, payload.run, body));
             else applyServerRun(payload.run as LiveSessionScriptRun);
           })();
         },
@@ -1100,7 +1100,7 @@ export default function SessionScriptLiveDelivery({
           return;
         }
         if (body.action === 'finish') {
-          settledByThisConsole(settledFromAnswer(payload, payload.run));
+          settledByThisConsole(settledFromAnswer(payload, payload.run, body));
           return;
         }
         applyServerRun(payload.run as LiveSessionScriptRun);
@@ -1149,9 +1149,25 @@ export default function SessionScriptLiveDelivery({
   const [whatDidNot, setWhatDidNot] = useState('');
   const [settleFieldError, setSettleFieldError] = useState('');
   // SP-14 (lane SP14): the contact levels chosen in the panel (kept while it closes and opens again),
-  // and who is marked here as the panel last read it ('unknown' while it reads, fails, or is closed).
-  const [levelChoices, setLevelChoices] = useState<ContactLevelChoices>(NO_CHOICES);
-  const [markedHere, setMarkedHere] = useState<MarkedHere>('unknown');
+  // and who is marked here as the screen's own list shows it (SessionRunPresence, waiting taps
+  // applied). Both belong to the run they were made on: a run swapped in by a resync starts at "Not
+  // set", and its list is 'reading' until its own list reports.
+  const [levelChoicesFor, setLevelChoicesFor] = useState<{ runId: string; choices: ContactLevelChoices }>(
+    { runId: initialRun.run_id, choices: NO_CHOICES },
+  );
+  const levelChoices = levelChoicesFor.runId === run.run_id ? levelChoicesFor.choices : NO_CHOICES;
+  const setLevelChoices = useCallback(
+    (choices: ContactLevelChoices) => setLevelChoicesFor({ runId: run.run_id, choices }),
+    [run.run_id],
+  );
+  const [markedFor, setMarkedFor] = useState<{ runId: string; marked: MarkedHere }>(
+    { runId: initialRun.run_id, marked: 'reading' },
+  );
+  const markedHere: MarkedHere = markedFor.runId === run.run_id ? markedFor.marked : 'reading';
+  const markedFromPresence = useCallback(
+    (marked: MarkedHere) => setMarkedFor({ runId: run.run_id, marked }),
+    [run.run_id],
+  );
 
   function finishBody(runState: 'completed' | 'abandoned'): Record<string, unknown> | null {
     const body: Record<string, unknown> = { action: 'finish', run_state: runState };
@@ -1183,7 +1199,7 @@ export default function SessionScriptLiveDelivery({
     setSettleFieldError('');
     const body = finishBody(runState);
     if (!body) return;
-    finishNames.current = markedHere === 'unknown'
+    finishNames.current = typeof markedHere === 'string'
       ? {}
       : Object.fromEntries(markedHere.map((athlete) => [athlete.athlete_id, athlete.full_name]));
     await mutateRun(body, `finish-${runState}`);
@@ -1477,6 +1493,7 @@ export default function SessionScriptLiveDelivery({
         classId={run.class_id ?? null}
         onPresentCount={presentFromMarks}
         onCountForFinish={finishCountFromMarks}
+        onMarkedForFinish={markedFromPresence}
         onRunNotLive={() => void resyncAfterNotLive()}
         isFinishWaiting={isFinishWaiting}
       />
@@ -1647,13 +1664,7 @@ export default function SessionScriptLiveDelivery({
                 )}
               </div>
             </div>
-            <SessionContactLevels
-              runId={run.run_id}
-              presentCount={athletesPresentMarks}
-              choices={levelChoices}
-              onChoices={setLevelChoices}
-              onMarked={setMarkedHere}
-            />
+            <SessionContactLevels marked={markedHere} choices={levelChoices} onChoices={setLevelChoices} />
             <label className="inline-flex min-h-[var(--tap)] items-center gap-[var(--s2)]">
               <input
                 type="checkbox"

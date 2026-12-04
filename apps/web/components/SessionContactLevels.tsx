@@ -1,9 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-
 import AppNotesList, { readNotesAnswer } from '@/components/AppNotesList';
-import { apiBase } from '@/lib/apiBase';
 import { humanizeContactLevel } from '@/src/lib/drillPresentation';
 
 // THE SESSION'S CONTACT LEVEL, AT END SESSION (SP-14, D-SP14; lane SP14, plan PR #2410 section 6).
@@ -15,10 +12,12 @@ import { humanizeContactLevel } from '@/src/lib/drillPresentation';
 // body. The levels go with the finish ("Record as completed" / "Record as abandoned"); nothing here
 // holds, gates or warns on those buttons.
 //
-// WHO IS MARKED HERE is read from GET .../runs/[runId]/athletes when the panel opens, and again
-// when the marks change (as the no-shows offer reads its count again). Until it answers, or when it
-// cannot be read, no athlete's level goes with the finish: unknown, never none. The session's own
-// level still does.
+// WHO IS MARKED HERE is the class screen's own list (SessionRunPresence): the marks as read, with
+// the taps still waiting on this page applied, as the finish's "Athletes present" counts them
+// (#2182). The waiting taps are sent before the finish, so these are the marks that stand when it
+// lands, and the rows never disagree with the list beside them. Until that list is read, or when it
+// cannot be, no athlete's level goes with the finish: unknown, never none. The session's own level
+// still does. (Reviewers on SP14-3: a list the panel read for itself went stale between reads.)
 //
 // AFTER THE SESSION SETTLES the class page shows, under its "This session was recorded ..." line,
 // what the finish answered (SessionContactLevelsOutcome): P22's own words for each member it held
@@ -47,8 +46,8 @@ export interface MarkedAthlete {
   readonly athlete_id: string;
   readonly full_name: string;
 }
-/** Who is marked here as last read; 'unknown' until a read answers, or when it could not be read. */
-export type MarkedHere = readonly MarkedAthlete[] | 'unknown';
+/** Who is marked here, as the class screen's list shows it: 'reading' until it is read, 'unreadable' when it could not be. */
+export type MarkedHere = readonly MarkedAthlete[] | 'reading' | 'unreadable';
 
 /** The level a member's row shows: their own when the coach changed it, else the session's. */
 export function rowLevel(choices: ContactLevelChoices, athleteId: string): ContactLevel | null {
@@ -63,7 +62,7 @@ export function rowLevel(choices: ContactLevelChoices, athleteId: string): Conta
 export function contactLevelsBody(choices: ContactLevelChoices, marked: MarkedHere): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   if (choices.session !== null) body.contact_level_reached = choices.session;
-  if (marked !== 'unknown') {
+  if (typeof marked !== 'string') {
     const members = marked
       .map((athlete) => ({ athlete_id: athlete.athlete_id, contact_level: rowLevel(choices, athlete.athlete_id) }))
       .filter((member) => member.contact_level !== null);
@@ -77,11 +76,6 @@ export function sentSparringMember(body: Record<string, unknown>): boolean {
   const members = body.athlete_contact_levels;
   return Array.isArray(members) && members.some((member) => SPARRING.has(String((member as { contact_level?: unknown }).contact_level)));
 }
-
-const isMarked = (value: unknown): value is MarkedAthlete => {
-  const row = value as Partial<MarkedAthlete> | null;
-  return !!row && typeof row.athlete_id === 'string' && typeof row.full_name === 'string';
-};
 
 // input--kiosk: the legacy .select minimum (46px, unlayered) beats both kiosk tap rules and any
 // min-h utility (sweep finding P-2); this modifier is what lifts a select to --tap. The surface's own
@@ -104,51 +98,20 @@ function LevelSelect({ label, value, onChange }: { label: string; value: Contact
  * The fields in the End session panel. The choices are the console's (they stay while the panel
  * closes and opens again); who is marked here is read here and handed up with onMarked.
  */
+/**
+ * The fields in the End session panel. The choices are the console's (they stay while the panel
+ * closes and opens again), and so is who is marked here: the class screen's own list
+ * (SessionRunPresence), handed down as it shows it.
+ */
 export default function SessionContactLevels({
-  runId,
-  presentCount,
+  marked,
   choices,
   onChoices,
-  onMarked,
 }: {
-  readonly runId: string;
-  /** The marks here, as last read: a change reads who is marked here again. */
-  readonly presentCount: number | null;
+  readonly marked: MarkedHere;
   readonly choices: ContactLevelChoices;
   readonly onChoices: (choices: ContactLevelChoices) => void;
-  readonly onMarked: (marked: MarkedHere) => void;
 }) {
-  const [read, setRead] = useState<{ state: 'loading' } | { state: 'failed' } | { state: 'loaded'; marked: readonly MarkedAthlete[] }>({ state: 'loading' });
-  const latest = useRef(0);
-
-  useEffect(() => {
-    const ticket = ++latest.current;
-    void (async () => {
-      let next: { state: 'failed' } | { state: 'loaded'; marked: readonly MarkedAthlete[] };
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/session-scripts/runs/${encodeURIComponent(runId)}/athletes`, {
-          method: 'GET',
-          credentials: 'include',
-        });
-        const payload = (await response.json().catch(() => null)) as { present?: unknown } | null;
-        next = response.ok && payload && Array.isArray(payload.present) && payload.present.every(isMarked)
-          ? { state: 'loaded', marked: (payload.present as MarkedAthlete[]).map(({ athlete_id, full_name }) => ({ athlete_id, full_name })) }
-          : { state: 'failed' };
-      } catch {
-        next = { state: 'failed' };
-      }
-      // Only the newest read: an older answer landing late never paints over it.
-      if (ticket === latest.current) setRead(next);
-    })();
-  }, [runId, presentCount]);
-
-  // Who is marked here, for the finish: the list once read, otherwise unknown. Reported again on
-  // every read, and unknown when the panel goes, so a finish never sends a list it no longer shows.
-  useEffect(() => {
-    onMarked(read.state === 'loaded' ? read.marked : 'unknown');
-  }, [read, onMarked]);
-  useEffect(() => () => onMarked('unknown'), [onMarked]);
-
   return (
     // data-surface="kiosk" (Law 5): every control and line inside is held to the 55px tap and 19.1px text.
     <div data-surface="kiosk" className="space-y-[var(--s3)]" data-testid="session-contact-levels">
@@ -160,15 +123,15 @@ export default function SessionContactLevels({
           onChange={(session) => onChoices({ ...choices, session })}
         />
       </label>
-      {read.state === 'loading' && <p className={TEXT} role="status">Reading who is marked here...</p>}
-      {read.state === 'failed' && (
+      {marked === 'reading' && <p className={TEXT} role="status">Reading who is marked here...</p>}
+      {marked === 'unreadable' && (
         <p className={TEXT} data-testid="contact-levels-unread">
           Who is marked here could not be read, so no athlete&apos;s level goes with the finish. The session&apos;s level still does.
         </p>
       )}
-      {read.state === 'loaded' && read.marked.length > 0 && (
+      {typeof marked !== 'string' && marked.length > 0 && (
         <ul className="space-y-[var(--s2)]" aria-label="Contact level for each athlete marked here">
-          {read.marked.map((athlete) => (
+          {marked.map((athlete) => (
             <li key={athlete.athlete_id} className="flex flex-wrap items-center gap-[var(--s3)]">
               <span className={TEXT}>{athlete.full_name}</span>
               <LevelSelect
@@ -190,7 +153,8 @@ export default function SessionContactLevels({
 /**
  * The level extras a settled finish hands the page: the finish's answer as it came (read here, never
  * trusted as typed), and the names of the members marked here when it was sent. `answer` null: the
- * finish sent levels but its answer could not be read (a lost answer, found settled afterwards).
+ * finish sent levels but what they answered is not known (a lost answer found settled afterwards, or
+ * an answer without them).
  */
 export interface SettledContactLevels {
   readonly answer: {
@@ -204,9 +168,22 @@ export interface SettledContactLevels {
   readonly sentSparring?: boolean;
 }
 
-/** The finish's answer, with the extras a finish sent with levels carries; undefined when it carries none. */
-export function settledLevelsOf(payload: Record<string, unknown>, names: Readonly<Record<string, string>>): SettledContactLevels | undefined {
-  if (!('contact_levels' in payload)) return undefined;
+/** Whether a finish body sent any level: only then does its answer say anything about levels. */
+export const sentLevels = (body: Record<string, unknown>): boolean =>
+  'contact_level_reached' in body || 'athlete_contact_levels' in body;
+
+/**
+ * The extras a finish's answer carries for the levels its body sent. undefined: the body sent none,
+ * so the run is handed over as before. An answer without them, to a body that sent some, is not
+ * known (answer null), never "nothing to say".
+ */
+export function settledLevelsOf(
+  payload: Record<string, unknown>,
+  body: Record<string, unknown>,
+  names: Readonly<Record<string, string>>,
+): SettledContactLevels | undefined {
+  if (!sentLevels(body)) return undefined;
+  if (!('contact_levels' in payload)) return { answer: null, names, sentSparring: sentSparringMember(body) };
   return {
     answer: {
       contact_levels: payload.contact_levels,
@@ -217,53 +194,89 @@ export function settledLevelsOf(payload: Record<string, unknown>, names: Readonl
   };
 }
 
-interface Line { athlete_id: string; text: string }
-const rows = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((row) => !!row && typeof row === 'object') as Record<string, unknown>[] : []);
+const KNOWN_REASONS: ReadonlySet<string> = new Set(['not_permitted', 'not_marked_present', 'MEDICAL_RESTRICTION', 'not_available']);
+const isRow = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object';
+const hasId = (row: Record<string, unknown>): row is Record<string, unknown> & { athlete_id: string } => typeof row.athlete_id === 'string';
+
+/** The levels' answer, read; null when its shape is not the route's, so it is shown as not checked. */
+function readLevels(value: unknown): { state: 'saved' | 'not_saved'; notSaved: unknown[] } | null {
+  if (!isRow(value)) return null;
+  if (value.state !== 'saved' && value.state !== 'not_saved') return null;
+  if (!Array.isArray(value.saved) || !Array.isArray(value.not_saved)) return null;
+  return { state: value.state, notSaved: value.not_saved };
+}
+
+const CARD = 'mat-paper rounded-[var(--r-md)] p-[var(--s3)]';
+const UNCHECKED_WORDS = 'Whether the contact levels sent with this finish were saved could not be checked.';
 
 /**
  * What a settled finish's levels answered, under the page's "This session was recorded ..." line.
- * Only P22's and P14's own words, plus PROPOSED lines for a member no longer marked here and for
- * levels that were not saved or could not be read back.
+ * Only P22's and P14's own words, plus PROPOSED lines for a member no longer marked here, a member
+ * not saved without words, and levels that were not saved or could not be checked. A row it cannot
+ * read is never dropped as if nothing happened: the levels are then said to be not checked.
+ *
+ * The text sits in its own element inside each card: a voice class on the mat-paper card itself
+ * would take the card's ink and leave bone on paper (reviewer measured 1.05:1).
  */
 export function SessionContactLevelsOutcome({ settled }: { readonly settled: SettledContactLevels }) {
   const nameOf = (athleteId: string) => settled.names[athleteId] ?? null;
-  const named = (athleteId: string) => nameOf(athleteId) ?? 'An athlete marked here';
-  if (settled.answer === null) {
+  const named = (athleteId: string) => nameOf(athleteId) ?? 'An athlete';
+  const levels = settled.answer === null ? null : readLevels(settled.answer.contact_levels);
+  const notes: unknown = settled.answer?.medical_restriction_notes;
+  if (settled.answer === null || levels === null || !Array.isArray(notes)) {
+    const sparring = settled.answer === null ? settled.sentSparring : true;
     return (
       <div data-surface="kiosk" className="mt-[var(--s4)] space-y-[var(--s3)]" data-testid="contact-levels-outcome">
-        <p className={`mat-paper rounded-[var(--r-md)] p-[var(--s3)] ${TEXT}`}>
-          Whether the contact levels sent with this finish were saved could not be checked.
-        </p>
-        {settled.sentSparring && <AppNotesList answer="not_checked" />}
+        <div className={CARD} data-testid="contact-levels-unchecked"><p className={TEXT}>{UNCHECKED_WORDS}</p></div>
+        {sparring && <AppNotesList answer="not_checked" />}
       </div>
     );
   }
-  const levels = settled.answer.contact_levels as { state?: unknown; not_saved?: unknown } | undefined;
-  const notSaved = rows(levels?.not_saved);
-  const held: Line[] = notSaved
-    .filter((row) => row.reason === 'MEDICAL_RESTRICTION' && typeof row.athlete_id === 'string' && typeof row.message === 'string')
-    .map((row) => ({ athlete_id: row.athlete_id as string, text: row.message as string }));
-  const noted: Line[] = rows(settled.answer.medical_restriction_notes)
-    .filter((row) => typeof row.athlete_id === 'string' && typeof row.message === 'string')
-    .map((row) => ({ athlete_id: row.athlete_id as string, text: row.message as string }));
-  const notMarked = notSaved
-    .filter((row) => row.reason === 'not_marked_present' && typeof row.athlete_id === 'string')
-    .map((row) => row.athlete_id as string);
-  const nothingSaved = levels?.state === 'not_saved';
+  const nothingSaved = levels.state === 'not_saved';
+  const notSaved = levels.notSaved.filter(isRow).filter(hasId);
+  const noteRows = notes.filter(isRow).filter(hasId).filter((row) => typeof row.message === 'string');
+  // Anything it cannot draw: a row without a member, a reason it does not know, P22's note without words.
+  const unreadable = levels.notSaved.length - notSaved.length + notes.length - noteRows.length
+    + notSaved.filter((row) => typeof row.reason !== 'string' || !KNOWN_REASONS.has(row.reason)).length;
+  const held = notSaved
+    .filter((row) => row.reason === 'MEDICAL_RESTRICTION' && typeof row.message === 'string')
+    .map((row) => ({ athlete_id: row.athlete_id, text: row.message as string }));
+  const noted = noteRows.map((row) => ({ athlete_id: row.athlete_id, text: row.message as string }));
+  // P22 held this member back, and the answer has no words for it (a resend after the restriction
+  // left the record): still named as not saved. Refusals the "not saved" line already covers are not
+  // repeated per member.
+  const notSavedPlain = notSaved
+    .filter((row) => (row.reason === 'MEDICAL_RESTRICTION' && typeof row.message !== 'string')
+      || ((row.reason === 'not_permitted' || row.reason === 'not_available') && !nothingSaved))
+    .map((row) => row.athlete_id);
+  const notMarked = notSaved.filter((row) => row.reason === 'not_marked_present').map((row) => row.athlete_id);
   const hasNotes = 'app_notes' in settled.answer;
-  if (!held.length && !noted.length && !notMarked.length && !nothingSaved && !hasNotes) return null;
+  const p22 = [...held, ...noted];
+  if (!p22.length && !notSavedPlain.length && !notMarked.length && !nothingSaved && !unreadable && !hasNotes) return null;
   return (
     <div data-surface="kiosk" className="mt-[var(--s4)] space-y-[var(--s3)]" data-testid="contact-levels-outcome">
       {nothingSaved && (
-        <p className={`mat-paper rounded-[var(--r-md)] p-[var(--s3)] ${TEXT}`} data-testid="contact-levels-not-saved">
-          The contact levels were not saved with this session.
-        </p>
+        <div className={CARD} data-testid="contact-levels-not-saved">
+          <p className={TEXT}>The contact levels were not saved with this session.</p>
+        </div>
       )}
-      {[...held, ...noted].length > 0 && (
+      {unreadable > 0 && (
+        <div className={CARD} data-testid="contact-levels-unchecked"><p className={TEXT}>{UNCHECKED_WORDS}</p></div>
+      )}
+      {p22.length > 0 && (
         <ul className="space-y-[var(--s2)]" aria-label="USA Boxing medical restrictions">
-          {[...held, ...noted].map((line, index) => (
-            <li key={`${line.athlete_id}:${index}`} className={`mat-paper rounded-[var(--r-md)] p-[var(--s3)] ${TEXT}`} data-testid="contact-levels-p22">
-              <strong>{named(line.athlete_id)}</strong>: {line.text}
+          {p22.map((line, index) => (
+            <li key={`${line.athlete_id}:${index}`} className={CARD} data-testid="contact-levels-p22">
+              <p className={TEXT}><strong>{named(line.athlete_id)}</strong>: {line.text}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {notSavedPlain.length > 0 && (
+        <ul className="space-y-[var(--s2)]" aria-label="Contact levels not saved">
+          {notSavedPlain.map((athleteId) => (
+            <li key={athleteId} className={CARD} data-testid="contact-levels-member-not-saved">
+              <p className={TEXT}>No contact level was saved for <strong>{named(athleteId)}</strong>.</p>
             </li>
           ))}
         </ul>
@@ -271,8 +284,8 @@ export function SessionContactLevelsOutcome({ settled }: { readonly settled: Set
       {notMarked.length > 0 && (
         <ul className="space-y-[var(--s2)]" aria-label="Athletes no longer marked here">
           {notMarked.map((athleteId) => (
-            <li key={athleteId} className={`mat-paper rounded-[var(--r-md)] p-[var(--s3)] ${TEXT}`} data-testid="contact-levels-not-marked">
-              <strong>{named(athleteId)}</strong> was no longer marked here when the session ended, so no contact level was saved for them.
+            <li key={athleteId} className={CARD} data-testid="contact-levels-not-marked">
+              <p className={TEXT}><strong>{named(athleteId)}</strong> was no longer marked here when the session ended, so no contact level was saved for them.</p>
             </li>
           ))}
         </ul>
