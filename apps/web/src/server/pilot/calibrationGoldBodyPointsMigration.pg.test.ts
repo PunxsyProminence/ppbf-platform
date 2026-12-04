@@ -837,14 +837,18 @@ describe('once stored, final', () => {
 
   // Each guard admits a DELETE once any one row its keys point at is gone: the
   // form that lets every cascade through, in whatever order PostgreSQL runs it.
-  // Replica mode removes the one parent row alone, with no cascade and no trigger.
+  // An UPDATE is refused whatever is gone: that rule does not wait on the
+  // parents. Replica mode removes the one parent row alone, with no cascade and
+  // no trigger.
   test.each([
     ['the gym', READINGS, `delete from pilot.organizations where organization_id = '${ORG}'`],
     ['the gold record', READINGS, `delete from pilot.calibration_gold_records where gold_record_id = 'gold-goldbody-accept_a'`],
     ['the event', READINGS, `delete from pilot.calibration_annotation_events where event_id = 'ev-goldbody-accept_a-a'`],
     ['the gym', HELDOUT, `delete from pilot.organizations where organization_id = '${ORG}'`],
     ['the boxer', HELDOUT, `delete from pilot.teach_boxer_groups where boxer_group_id = '${GROUP}'`],
-  ])('with %s gone, a row of %s may be deleted', async (_parent, table, removeParent) => {
+  ])('with %s gone, a row of %s may be deleted, and still not changed', async (_parent, table, removeParent) => {
+    const column = table === READINGS ? 'created_at' : 'held_out_at';
+    const refusal = table === READINGS ? final : heldOutFinal;
     const client = await cloneOf(AFTER);
     try {
       await commitReadingAndHeldOut(client);
@@ -852,6 +856,9 @@ describe('once stored, final', () => {
       await client.query(`set local session_replication_role = replica`);
       expect((await client.query(removeParent)).rowCount).toBe(1);
       await client.query(`set local session_replication_role = origin`);
+      await client.query('SAVEPOINT change');
+      expect(await errorOf(client.query(`update ${table} set ${column} = ${column}`))).toMatchObject(refusal);
+      await client.query('ROLLBACK TO SAVEPOINT change');
       expect((await client.query(`delete from ${table}`)).rowCount).toBe(1);
       await client.query('ROLLBACK');
     } finally {
