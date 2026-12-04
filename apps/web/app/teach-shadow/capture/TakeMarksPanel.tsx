@@ -22,9 +22,17 @@ import { formatGymDateShort } from '@/lib/gymTime';
  * "Same as last take" copies the marks this page last saw on the take before
  * (Q2 A: nothing carries over by itself; the copy is the coach's own tap).
  *
- * Fighter 2 empty is stored as no second boxer, so once Fighter 1 is set it
- * reads "No one else"; before that it reads "Not marked" and waits for
- * Fighter 1 (the database holds Fighter 2 to needing Fighter 1).
+ * A CONFIRMATION GOES WITH THE PEOPLE IT WAS MADE ABOUT (plan #2390 item 1b).
+ * A save that changes who is in the take sends "not confirmed", so the coach
+ * taps Yes again for the new people; only the same people, in either order,
+ * keep it (the rule `setTakeMarks` applies to the stored time).
+ *
+ * Fighter 2 empty is stored as no second boxer. On a solo take (shadowboxing,
+ * heavy bag) it reads "No one else" once Fighter 1 is set; on any other take
+ * it reads "Not marked", because the database cannot tell "no one else" from
+ * "not marked" there (plan item 2: every unset mark reads "Not marked").
+ * Before Fighter 1 is set, Fighter 2 waits for it (the database holds
+ * Fighter 2 to needing Fighter 1).
  */
 
 export interface TakeBoxerWire {
@@ -41,7 +49,8 @@ export interface TakeMarksWire {
 interface BoxerOption {
   boxer_group_id: string;
   label: string;
-  last_filmed_at: string | null;
+  /** Undefined only for a boxer on the take that the list does not have yet. */
+  last_filmed_at: string | null | undefined;
 }
 
 interface MarksChange {
@@ -52,6 +61,14 @@ interface MarksChange {
 
 const NOT_MARKED = '';
 
+/** How long the boxer list may take before the panel says it could not be read. */
+export const BOXER_LIST_READ_MS = 6000;
+
+/** Training contexts with one person in frame (plan #2390 item 2). */
+const SOLO_CONTEXTS: ReadonlySet<string> = new Set(['shadowboxing', 'heavy_bag']);
+
+const STALE_MESSAGE = 'These marks were changed on another screen. They have been read again.';
+
 export function sameMarks(a: TakeMarksWire, b: TakeMarksWire): boolean {
   return (
     (a.fighter1?.boxerGroupId ?? null) === (b.fighter1?.boxerGroupId ?? null) &&
@@ -61,12 +78,22 @@ export function sameMarks(a: TakeMarksWire, b: TakeMarksWire): boolean {
 }
 
 function optionText(boxer: BoxerOption): string {
+  // A boxer on the take that the list does not have yet: its letter only.
+  if (boxer.last_filmed_at === undefined) return boxer.label;
   const filmed = boxer.last_filmed_at ? formatGymDateShort(boxer.last_filmed_at) : null;
   return filmed ? `${boxer.label} · last filmed ${filmed}` : `${boxer.label} · not filmed yet`;
 }
 
+/** The people on a take, in either order: what a confirmation was made about. */
+function samePeople(a: MarksChange, b: MarksChange): boolean {
+  const people = (change: MarksChange) =>
+    [change.fighter1, change.fighter2].filter((id) => id !== null).sort().join(' ');
+  return people(a) === people(b);
+}
+
 export default function TakeMarksPanel({
   captureTakeId,
+  trainingContext,
   marks,
   lastTakeMarks,
   disabled,
@@ -74,6 +101,7 @@ export default function TakeMarksPanel({
   onStale,
 }: {
   captureTakeId: string;
+  trainingContext: string;
   marks: TakeMarksWire;
   lastTakeMarks: TakeMarksWire | null;
   disabled: boolean;
@@ -81,28 +109,44 @@ export default function TakeMarksPanel({
   onStale: () => void;
 }) {
   const [boxers, setBoxers] = useState<BoxerOption[] | null>(null);
+  const [listUnread, setListUnread] = useState(false);
+  const [listTry, setListTry] = useState(0);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
 
-  // The gym's boxers, read once when the panel opens; an answer after it closes counts for nothing.
+  /*
+   * The gym's boxers, read when the panel opens and on "Read the list
+   * again"; an answer after it closes counts for nothing. Bounded in time on
+   * gym wifi, and never "reload": a recording held after a failed upload
+   * lives in page memory.
+   */
   useEffect(() => {
     let closed = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), BOXER_LIST_READ_MS);
     void (async () => {
       try {
-        const response = await fetch(`${apiBase()}/api/pilot/teach-shadow/boxer-groups`, { credentials: 'include' });
+        const response = await fetch(`${apiBase()}/api/pilot/teach-shadow/boxer-groups`, {
+          credentials: 'include',
+          signal: controller.signal,
+        });
         const payload = (await response.json().catch(() => ({}))) as { boxers?: BoxerOption[] };
         if (!response.ok) throw new Error('refused');
-        if (!closed) setBoxers(Array.isArray(payload.boxers) ? payload.boxers : []);
+        if (!closed) setBoxers(Array.isArray(payload.boxers) ? payload.boxers.map((boxer) => ({ ...boxer, last_filmed_at: boxer.last_filmed_at ?? null })) : []);
       } catch {
         if (closed) return;
         setBoxers([]);
-        setMessage('The list of boxers could not be read. Reload the page to try again.');
+        setListUnread(true);
+      } finally {
+        clearTimeout(timer);
       }
     })();
     return () => {
       closed = true;
+      clearTimeout(timer);
+      controller.abort();
     };
-  }, []);
+  }, [listTry]);
 
   async function save(change: MarksChange) {
     setSaving(true);
@@ -127,7 +171,7 @@ export default function TakeMarksPanel({
       });
       const payload = (await response.json().catch(() => ({}))) as { marks?: TakeMarksWire; error?: string };
       if (response.status === 409) {
-        setMessage(payload.error || 'These marks were changed on another screen. They have been re-read.');
+        setMessage(STALE_MESSAGE);
         onStale();
         return;
       }
@@ -178,10 +222,14 @@ export default function TakeMarksPanel({
     } else {
       next.fighter2 = boxerGroupId;
     }
+    // New people are not confirmed until the coach says so for them.
+    if (!samePeople(next, current())) next.adultsOnly = false;
     return next;
   }
 
-  const locked = disabled || saving || boxers === null;
+  // The confirmation and "Same as last take" need no list; picking a boxer does.
+  const locked = disabled || saving;
+  const pickLocked = locked || boxers === null;
   const fighter1Id = marks.fighter1?.boxerGroupId ?? NOT_MARKED;
   const fighter2Id = marks.fighter2?.boxerGroupId ?? NOT_MARKED;
   const confirmed = marks.adultsOnlyConfirmedAt !== null;
@@ -189,8 +237,9 @@ export default function TakeMarksPanel({
   // A boxer on the take that the list does not have yet still shows by its letter.
   const withMarked = (id: string, label: string | undefined) =>
     id && label && !known.some((boxer) => boxer.boxer_group_id === id)
-      ? [...known, { boxer_group_id: id, label, last_filmed_at: null }]
+      ? [...known, { boxer_group_id: id, label, last_filmed_at: undefined }]
       : known;
+  const fighter2Empty = marks.fighter1 && SOLO_CONTEXTS.has(trainingContext) ? 'No one else' : 'Not marked';
   const offerSameAsLast = lastTakeMarks !== null && lastTakeMarks.fighter1 !== null && !sameMarks(lastTakeMarks, marks);
 
   return (
@@ -206,7 +255,7 @@ export default function TakeMarksPanel({
         <select
           className="input"
           value={fighter1Id}
-          disabled={locked}
+          disabled={pickLocked}
           onChange={(event) => void save(changeWith('fighter1', event.target.value || null))}
         >
           <option value={NOT_MARKED}>Not marked</option>
@@ -215,7 +264,7 @@ export default function TakeMarksPanel({
           ))}
         </select>
       </label>
-      <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={locked} onClick={() => void newBoxer('fighter1')}>
+      <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={pickLocked} onClick={() => void newBoxer('fighter1')}>
         <span aria-hidden="true">＋ </span>New boxer as Fighter 1
       </button>
 
@@ -224,10 +273,10 @@ export default function TakeMarksPanel({
         <select
           className="input"
           value={fighter2Id}
-          disabled={locked || !marks.fighter1}
+          disabled={pickLocked || !marks.fighter1}
           onChange={(event) => void save(changeWith('fighter2', event.target.value || null))}
         >
-          <option value={NOT_MARKED}>{marks.fighter1 ? 'No one else' : 'Not marked'}</option>
+          <option value={NOT_MARKED}>{fighter2Empty}</option>
           {withMarked(fighter2Id, marks.fighter2?.label)
             .filter((boxer) => boxer.boxer_group_id !== fighter1Id)
             .map((boxer) => (
@@ -236,7 +285,7 @@ export default function TakeMarksPanel({
         </select>
       </label>
       {marks.fighter1 ? (
-        <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={locked} onClick={() => void newBoxer('fighter2')}>
+        <button type="button" className="btn btn--ghost mt-[var(--s2)]" disabled={pickLocked} onClick={() => void newBoxer('fighter2')}>
           <span aria-hidden="true">＋ </span>New boxer as Fighter 2
         </button>
       ) : (
@@ -250,8 +299,10 @@ export default function TakeMarksPanel({
             type="button"
             className={confirmed ? 'btn' : 'btn btn--ghost'}
             aria-pressed={confirmed}
-            disabled={locked || confirmed}
-            onClick={() => void save({ ...current(), adultsOnly: true })}
+            disabled={locked}
+            onClick={() => {
+              if (!confirmed) void save({ ...current(), adultsOnly: true });
+            }}
           >
             <span aria-hidden="true">{confirmed ? '● ' : '○ '}</span>Yes
           </button>
@@ -259,8 +310,10 @@ export default function TakeMarksPanel({
             type="button"
             className={confirmed ? 'btn btn--ghost' : 'btn'}
             aria-pressed={!confirmed}
-            disabled={locked || !confirmed}
-            onClick={() => void save({ ...current(), adultsOnly: false })}
+            disabled={locked}
+            onClick={() => {
+              if (confirmed) void save({ ...current(), adultsOnly: false });
+            }}
           >
             <span aria-hidden="true">{confirmed ? '○ ' : '● '}</span>Not confirmed
           </button>
@@ -282,6 +335,24 @@ export default function TakeMarksPanel({
         >
           <span aria-hidden="true">↺ </span>Same as last take
         </button>
+      ) : null}
+
+      {listUnread ? (
+        <div className="mt-[var(--s3)]">
+          <p className="t-body">The list of boxers could not be read.</p>
+          <button
+            type="button"
+            className="btn btn--ghost mt-[var(--s2)]"
+            disabled={locked}
+            onClick={() => {
+              setListUnread(false);
+              setBoxers(null);
+              setListTry((n) => n + 1);
+            }}
+          >
+            <span aria-hidden="true">↻ </span>Read the list again
+          </button>
+        </div>
       ) : null}
 
       <p role="status" className="t-body mt-[var(--s3)]" data-testid="take-marks-status">

@@ -8,7 +8,7 @@ import { FRAME_SIZE_READ_MS, readVideoFrameSize } from './videoFrameSize';
  * The logic around the read: what counts as a size, and that the object URL
  * is always given back. jsdom decodes no video, so the element's answer is
  * stood in for here; the read itself runs in Chromium in
- * e2e/captureFrameSize.spec.ts.
+ * e2e/coach-capture-frame-size.spec.ts.
  */
 
 const realCreateElement = document.createElement.bind(document);
@@ -72,12 +72,27 @@ test.each([
   expect(revoked).toEqual(['blob:frame-size-test']);
 });
 
-test('a file the browser cannot open is null', async () => {
+test('a file the browser cannot open is null at once, not after the time limit', async () => {
+  jest.useFakeTimers();
   standIn(1280, 720);
   const reading = readVideoFrameSize(file());
+  let answer: unknown = 'not yet';
+  void reading.then((size) => {
+    answer = size;
+  });
   video?.onerror?.(new Event('error'));
-  await expect(reading).resolves.toBeNull();
+  await Promise.resolve();
+  expect(answer).toBeNull();
   expect(revoked).toEqual(['blob:frame-size-test']);
+});
+
+test('the time limit gives a phone seconds, not an instant, to read the header', async () => {
+  jest.useFakeTimers();
+  standIn(1280, 720);
+  const reading = readVideoFrameSize(file());
+  jest.advanceTimersByTime(3000);
+  video?.onloadedmetadata?.(new Event('loadedmetadata'));
+  await expect(reading).resolves.toEqual({ widthPx: 1280, heightPx: 720 });
 });
 
 test('no answer within the time limit is null, and a late answer changes nothing', async () => {

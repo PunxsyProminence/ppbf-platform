@@ -241,6 +241,18 @@ jobs:
           assert.equal(classifyPaths(['apps/web/e2e/athlete-journey.spec.ts']).athleteE2e, true);
           assert.equal(classifyPaths(['apps/web/e2e/guardian-journey.spec.ts']).guardianE2e, true);
           assert.equal(classifyPaths(['apps/web/e2e/support/signIn.ts']).coachE2e, true);
+          // The frame-size read and the screen it runs on attend the spec that
+          // shows it working (coach-capture-frame-size.spec.ts; PUNCH-1, PR 2a).
+          for (const file of [
+            'apps/web/app/teach-shadow/capture/page.tsx',
+            'apps/web/app/teach-shadow/capture/TakeMarksPanel.tsx',
+            'apps/web/src/lib/videoFrameSize.ts',
+            'apps/web/components/useCameraRecorder.ts',
+            'apps/web/src/server/pilot/teachShadow/cameraFacts.ts',
+          ]) {
+            assert.equal(classifyPaths([file]).coachE2e, true, file);
+            assert.equal(classifyPaths([file]).unknownCode, false, file);
+          }
 
           // THE ACTIVATION JOURNEY. Same rule as every predicate above: the
           // suite must fire for its own spec and for each surface it walks, or

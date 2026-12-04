@@ -135,25 +135,32 @@ const HEIGHT_WORDS: Record<CameraHeight, string> = {
  * server answered not_saved for; the payload cannot say that for another
  * phone's file, which then reads "Angle not picked".
  */
-function fileFactLines(file: TakeFile, angleNotSaved: boolean): string[] {
+interface FactLine {
+  glyph: '✓' | '○';
+  words: string;
+}
+
+function fileFactLines(file: TakeFile, angleNotSaved: boolean): FactLine[] {
+  const set = (words: string): FactLine => ({ glyph: '✓', words });
+  const unset = (words: string): FactLine => ({ glyph: '○', words });
   const angle = isCameraAngle(file.cameraAngle)
-    ? `✓ ${ANGLE_WORDS[file.cameraAngle]}`
+    ? set(ANGLE_WORDS[file.cameraAngle])
     : file.cameraView
-      ? `✓ ${file.cameraView}`
+      ? set(file.cameraView)
       : angleNotSaved
-        ? '○ Angle not saved'
-        : '○ Angle not picked';
+        ? unset('Angle not saved')
+        : unset('Angle not picked');
   const height = isCameraHeight(file.cameraHeight)
-    ? `✓ Height: ${HEIGHT_WORDS[file.cameraHeight]}`
-    : '○ Height: Not recorded';
+    ? set(`Height: ${HEIGHT_WORDS[file.cameraHeight]}`)
+    : unset('Height: Not recorded');
   const frame =
     typeof file.frameWidthPx === 'number' && typeof file.frameHeightPx === 'number'
-      ? `✓ Frame: ${file.frameWidthPx} × ${file.frameHeightPx}`
-      : '○ Frame: Not recorded';
+      ? set(`Frame: ${file.frameWidthPx} × ${file.frameHeightPx}`)
+      : unset('Frame: Not recorded');
   const cue =
     typeof file.syncCueMs === 'number'
-      ? `✓ Sync cue: ${(file.syncCueMs / 1000).toFixed(2)} s`
-      : '○ Sync cue: Not marked';
+      ? set(`Sync cue: ${(file.syncCueMs / 1000).toFixed(2)} s`)
+      : unset('Sync cue: Not marked');
   return [angle, height, frame, cue];
 }
 
@@ -208,7 +215,14 @@ export default function TeachShadowCapturePage() {
   /* The marks this page last saw on the take before this one, for "Same as
      last take" (Q2 A). Page memory only: nothing is copied by itself. */
   const [lastTakeMarks, setLastTakeMarks] = useState<TakeMarksWire | null>(null);
-  const seenTakeRef = useRef<{ takeId: string; marks: TakeMarksWire | null } | null>(null);
+  const seenTakeRef = useRef<{ sessionId: string; takeId: string; marks: TakeMarksWire | null } | null>(null);
+  /* Counts this page's saved marks. A re-read that began before the latest
+     save may carry the marks from before it, so it keeps the saved ones. */
+  const marksSavesRef = useRef(0);
+  /* The session this page has seen marks on. A later re-read that comes back
+     without them (a failed marks read) leaves the angle and height pickers up,
+     so a picked angle is still sent rather than silently dropped. */
+  const [marksSeenFor, setMarksSeenFor] = useState<string | null>(null);
   /* This phone's uploads whose angle the server answered not_saved. */
   const [angleNotSaved, setAngleNotSaved] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
@@ -238,6 +252,7 @@ export default function TeachShadowCapturePage() {
   /* Never throws. A re-read that fails after an upload used to surface as
      the UPLOAD failing ("could not be added"), for a file the server had. */
   const refresh = useCallback(async (recordingSessionId: string) => {
+    const savesAtStart = marksSavesRef.current;
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/video/capture-session?recording_session_id=${encodeURIComponent(recordingSessionId)}`,
@@ -245,7 +260,16 @@ export default function TeachShadowCapturePage() {
       );
       const payload = (await response.json().catch(() => ({}))) as { session?: SessionState; error?: string };
       if (!response.ok) throw new Error(payload.error || 'Unable to read the recording session.');
-      if (payload.session) setSession(payload.session);
+      const next = payload.session;
+      if (next) {
+        setSession((current) => {
+          const sameTake =
+            current?.current_take && next.current_take?.capture_take_id === current.current_take.capture_take_id;
+          return marksSavesRef.current !== savesAtStart && sameTake && current.current_take?.marks
+            ? { ...next, current_take: { ...next.current_take!, marks: current.current_take.marks } }
+            : next;
+        });
+      }
       setAnglesUnreadable(false);
     } catch {
       setAnglesUnreadable(true);
@@ -385,14 +409,16 @@ export default function TeachShadowCapturePage() {
 
   /* The take's marks as this page last saw them, kept when the take changes
      so "Same as last take" can offer them on the next one. */
+  const sessionId = session?.recording_session_id ?? null;
   const takeId = session?.current_take?.capture_take_id ?? null;
   const takeMarks = session?.current_take?.marks ?? null;
   useEffect(() => {
-    if (takeId === null) return;
+    if (takeId === null || sessionId === null) return;
     const seen = seenTakeRef.current;
-    if (seen && seen.takeId !== takeId) setLastTakeMarks(seen.marks);
-    seenTakeRef.current = { takeId, marks: takeMarks };
-  }, [takeId, takeMarks]);
+    // Another session's take is not "the last take": nothing is offered across sessions.
+    if (seen && seen.takeId !== takeId) setLastTakeMarks(seen.sessionId === sessionId ? seen.marks : null);
+    seenTakeRef.current = { sessionId, takeId, marks: takeMarks };
+  }, [sessionId, takeId, takeMarks]);
 
   function noteAngleNotSaved(payload: UploadAnswer) {
     const videoSessionId = payload.video_session_id;
@@ -404,7 +430,7 @@ export default function TeachShadowCapturePage() {
     return {
       captureTakeId,
       cameraView: cameraView.trim(),
-      marksOn: session?.marks_available === true && Boolean(session?.current_take?.marks),
+      marksOn,
       cameraAngle,
       cameraHeight,
     };
@@ -466,7 +492,9 @@ export default function TeachShadowCapturePage() {
   }
 
   const take = session?.current_take ?? null;
-  const marksOn = session?.marks_available === true && Boolean(take?.marks);
+  const marksNow = session?.marks_available === true && Boolean(take?.marks);
+  if (marksNow && sessionId !== null && marksSeenFor !== sessionId) setMarksSeenFor(sessionId);
+  const marksOn = marksNow || (sessionId !== null && marksSeenFor === sessionId);
   const megabytes = (recordedBytes / (1024 * 1024)).toFixed(1);
   const limitMb = Math.round(CAPTURE_MAX_BLOB_BYTES / (1024 * 1024));
 
@@ -653,16 +681,18 @@ export default function TeachShadowCapturePage() {
                 <TakeMarksPanel
                   key={take.capture_take_id}
                   captureTakeId={take.capture_take_id}
+                  trainingContext={session.training_context}
                   marks={take.marks}
                   lastTakeMarks={lastTakeMarks}
                   disabled={busy || phase === 'recording'}
-                  onSaved={(marks) =>
+                  onSaved={(marks) => {
+                    marksSavesRef.current += 1;
                     setSession((current) =>
                       current?.current_take?.capture_take_id === take.capture_take_id
                         ? { ...current, current_take: { ...current.current_take, marks } }
                         : current,
-                    )
-                  }
+                    );
+                  }}
                   onStale={() => void refresh(session.recording_session_id)}
                 />
               ) : null}
@@ -812,12 +842,17 @@ export default function TeachShadowCapturePage() {
                   </p>
                 ) : null}
                 {take && take.files.length > 0 ? (
-                  <ul className="mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
+                  <ul className="mt-[var(--s3)] flex flex-col gap-[var(--s2)]" data-surface={marksOn ? 'kiosk' : undefined}>
                     {take.files.map((takeFile) =>
                       marksOn ? (
                         <li key={takeFile.videoSessionId} className="t-body" data-testid="take-file">
-                          {fileFactLines(takeFile, angleNotSaved.has(takeFile.videoSessionId)).join(' · ')}
-                          {' · '}
+                          {fileFactLines(takeFile, angleNotSaved.has(takeFile.videoSessionId)).map((line) => (
+                            <span key={line.words}>
+                              <span aria-hidden="true">{line.glyph} </span>
+                              {line.words}
+                              {' · '}
+                            </span>
+                          ))}
                           {angleStatusLabel(takeFile.status)}
                         </li>
                       ) : (

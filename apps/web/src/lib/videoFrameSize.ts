@@ -7,7 +7,7 @@ import { isFrameSide } from '@/src/server/pilot/teachShadow/cameraFacts';
  *
  * The browser decodes the file's header into a video element and reports the
  * size it will show: videoWidth and videoHeight. That is the read
- * e2e/captureFrameSize.spec.ts runs in Chromium, through the capture screen,
+ * e2e/coach-capture-frame-size.spec.ts runs in Chromium, through the capture screen,
  * on a real recording and on a chosen file. Nothing here guesses: a file the
  * browser cannot open, a size of 0, or no answer within the time limit is
  * null, and the upload then sends no size ("Not recorded"), never 0.
