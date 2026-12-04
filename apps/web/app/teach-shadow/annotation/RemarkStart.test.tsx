@@ -29,9 +29,14 @@ describe('RemarkStart (PUNCH-1, item 3)', () => {
     expect(onRemark).toHaveBeenCalledTimes(1);
   });
 
-  test('says nothing about the screen, the lighting or the device, and nothing about anyone else', () => {
+  test('says only that, and nothing about the screen, the lighting, the device or anyone else', () => {
     render(<RemarkStart passNumber={1} busy={false} onRemark={() => {}} />);
 
+    // The whole block, child by child: a line added anywhere in it fails here.
+    expect(Array.from(screen.getByTestId('remark-start').children).map((child) => child.textContent)).toStrictEqual([
+      'To read this clip again yourself, re-mark it blind. Pass 2 opens empty, and from then on this screen shows you that pass, not pass 1: a repeat reading counts only if it is made without the first. Pass 1 stays submitted as it is.',
+      'Re-mark this clip blind',
+    ]);
     expect(screen.getByTestId('remark-start').textContent).not.toMatch(/screen size|lighting|device|other annotator|coach/i);
   });
 });
