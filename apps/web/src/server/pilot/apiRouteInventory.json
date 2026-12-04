@@ -17329,5 +17329,38 @@
         "organization_admin"
       ]
     }
+  },
+  {
+    "id": "app/api/pilot/earned/me/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/earned/me",
+    "gate": "requirePrincipal + requireRole(ADULT_CARD_ROLES); self-only by accountId, no id parameter",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin",
+      "staff",
+      "volunteer",
+      "board",
+      "parent"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane FLOORCARD FC-3a. The signed-in adult's own earned card (plan Q4 A: the person only): a coach's seals for completed runs they delivered, drills they floor-tested, their own completed development goals; current non-state-statutory certifications (Q5 A; never document_ref, verified_by_account_id or verification_note) for coach, gym admin, staff and volunteer; for a parent, the family goals met for their linked children under 18 through listFamilyGoalsForGuardian (athleteData true for that part only); the board's card is empty. Every read is keyed to principal.accountId (adultEarnedItems.ts).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...ADULT_CARD_ROLES]>"
+      ]
+    }
   }
 ]
