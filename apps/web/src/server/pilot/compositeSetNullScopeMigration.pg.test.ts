@@ -32,7 +32,7 @@
 //    in a submitted set is still refused by the freeze.
 // 4. The keys still keep rows inside one gym (and one annotator's set).
 // 5. A re-run changes nothing and takes no lock on a pilot table; re-running
-//    the four migrations that created the keys does not undo them.
+//    the three migrations that created the keys does not undo them.
 // 6. The runner refuses a database where a key is unscoped, a look-alike, or
 //    where a NOT NULL column was loosened or a pointer tightened.
 // 7. Which tables the first apply holds ACCESS EXCLUSIVE until COMMIT, and that

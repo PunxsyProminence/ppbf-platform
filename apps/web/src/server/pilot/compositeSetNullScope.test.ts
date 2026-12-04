@@ -163,6 +163,15 @@ describe('composite ON DELETE SET NULL keys carry a column list', () => {
     expect(rows[0]).toContain(`\`${name}\``);
   });
 
+  test.each(Object.entries(KNOWN_OPEN))('%s: no other migration re-adds it, so it cannot be scoped without its marker', (name, { created }) => {
+    // Scoping a video key alone would make teaching footage Film Study media.
+    // The lane that builds the marker moves the key to RESCOPED, here.
+    const adds = migrationSources()
+      .filter(([, sql]) => new RegExp(`add\\s+constraint\\s+${name}\\b`, 'i').test(withoutComments(sql)))
+      .map(([file]) => file);
+    expect(adds).toEqual([created]);
+  });
+
   test.each(Object.entries(RESCOPED))('%s: its fixing file exists and re-adds it as SET NULL (its pointer)', (name, { fixed, pointer }) => {
     const fixing = path.join(INFRA_DIR, fixed);
     expect(fs.existsSync(fixing)).toBe(true);
