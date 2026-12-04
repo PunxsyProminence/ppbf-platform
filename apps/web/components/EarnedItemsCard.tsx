@@ -1,5 +1,6 @@
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateShort } from '@/src/lib/gymTime';
+import type { AdultCardPart, AdultEarnedItems } from '@/src/server/pilot/adultEarnedItems';
 import { milestoneByKey, recognitionPhrase } from '@/src/shared/achievementPaths';
 
 /**
@@ -30,6 +31,15 @@ import { milestoneByKey, recognitionPhrase } from '@/src/shared/achievementPaths
 /** The page's name and path segment, held here once. Jason named it "Locker" (App Overwatch on PR 2415, 2026-12-04). */
 export const EARNED_PAGE_NAME = 'Locker';
 export const EARNED_PAGE_SLUG = 'locker';
+
+/**
+ * An adult's own page (FC-3b), and its path segment. Jason named it "What You
+ * Have Earned" (App Overwatch on PR 2428, 2026-12-04). A name and path of its
+ * own: a coach and a parent also have a door called EARNED_PAGE_NAME, at
+ * EARNED_PAGE_SLUG, for an athlete's page (FC-1c).
+ */
+export const ADULT_EARNED_PAGE_NAME = 'What You Have Earned';
+export const ADULT_EARNED_PAGE_SLUG = 'earned';
 
 export type EarnedAudience = 'athlete' | 'family';
 
@@ -237,6 +247,118 @@ export default function EarnedItemsCard({
               <li key={seal.sessions} className={ITEM}>
                 {sealWords(seal.sessions, audience)}
                 <span className={DETAIL}>{formatCalendarDay(seal.earned_on)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/*
+ * AN ADULT'S OWN CARD (lane FLOORCARD, FC-3b; plan section 4). It draws what
+ * GET /api/pilot/earned/me sends (adultEarnedItems.ts) and nothing else: only
+ * the parts the reply names for the reader's role, each item with what earned
+ * it. As above, a part with nothing in it is left out, and there is no total,
+ * count or hours figure. A coach's own development goal is never shown as if
+ * it were a certification (plan section 4): it is headed and marked as their
+ * own goal, item by item, in a plain box rather than the brass one, and kept
+ * away from the certifications when another part sits between them. The
+ * headings and item words are PROPOSED wording.
+ */
+
+/** The reply, as the server types it (a type import: nothing of the server module reaches the page). */
+export type AdultEarnedPayload = AdultEarnedItems;
+export type AdultEarnedPart = AdultCardPart;
+
+/** A coach's own goal: a plain box, not the brass one the certifications use. */
+const OWN_GOAL_ITEM =
+  'rounded-[var(--r-md)] border-2 border-dashed border-[color:var(--bone-300)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-100)]';
+
+export function AdultEarnedCard({ earned }: { readonly earned: AdultEarnedPayload }) {
+  const carries = (part: AdultEarnedPart, items: ReadonlyArray<unknown>) => earned.parts.includes(part) && items.length > 0;
+  const certifications = carries('certifications', earned.certifications);
+  const sessions = carries('sessions_coached', earned.sessions_coached);
+  const drills = carries('drills_floor_tested', earned.drills_floor_tested);
+  const goals = carries('development_goals_completed', earned.development_goals_completed);
+  const familyGoals = carries('family_goals_met', earned.family_goals_met);
+
+  if (!certifications && !sessions && !drills && !goals && !familyGoals) {
+    return (
+      <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+        {/* PROPOSED wording. The board's card says only this until FC-6. */}
+        Nothing here yet.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-[var(--s5)]">
+      {familyGoals && (
+        <section className={SECTION} aria-labelledby="earned-family-goals">
+          <h2 id="earned-family-goals" className={HEADING}>Family goals met</h2>
+          <ul className="space-y-[var(--s2)]" role="list">
+            {earned.family_goals_met.map((goal) => (
+              <li key={goal.goal_id} className={ITEM}>
+                {goal.title}
+                <span className={DETAIL}>{joined(goal.child_name, instantDay(goal.completed_at))}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {certifications && (
+        <section className={SECTION} aria-labelledby="earned-certifications">
+          <h2 id="earned-certifications" className={HEADING}>Certifications held</h2>
+          <ul className="space-y-[var(--s2)]" role="list">
+            {earned.certifications.map((held) => (
+              <li key={held.clearance_type_id} className={ITEM}>
+                {held.name}
+                <span className={DETAIL}>{joined(held.issuing_authority, `Issued ${formatCalendarDay(held.issued_on)}`)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {sessions && (
+        <section className={SECTION} aria-labelledby="earned-sessions-coached">
+          <h2 id="earned-sessions-coached" className={HEADING}>Sessions coached</h2>
+          <ul className="space-y-[var(--s2)]" role="list">
+            {earned.sessions_coached.map((seal) => (
+              <li key={seal.sessions} className={ITEM}>
+                {`${seal.sessions} sessions coached`}
+                <span className={DETAIL}>{formatCalendarDay(seal.earned_on)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {drills && (
+        <section className={SECTION} aria-labelledby="earned-drills">
+          <h2 id="earned-drills" className={HEADING}>Drills floor-tested</h2>
+          <ul className="space-y-[var(--s2)]" role="list">
+            {earned.drills_floor_tested.map((drill) => (
+              <li key={drill.drill_id} className={ITEM}>
+                {drill.name}
+                <span className={DETAIL}>{joined(`Version ${drill.version}`, instantDay(drill.tested_at))}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {goals && (
+        <section className={SECTION} aria-labelledby="earned-development-goals">
+          <h2 id="earned-development-goals" className={HEADING}>Your own development goals, completed</h2>
+          <ul className="space-y-[var(--s2)]" role="list">
+            {earned.development_goals_completed.map((goal) => (
+              <li key={goal.goal_id} className={OWN_GOAL_ITEM}>
+                {goal.title}
+                <span className={DETAIL}>Your own goal, not a certification</span>
               </li>
             ))}
           </ul>
