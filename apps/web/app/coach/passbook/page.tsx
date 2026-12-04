@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import AthleteRecordLinks from '@/components/AthleteRecordLinks';
+import BehaviourReportsList from '@/components/BehaviourReportsList';
 import { GoalDetail, SessionDetail } from '@/components/RecordDetails';
 import { PASSBOOK_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
@@ -363,6 +364,10 @@ export default function CoachPassbookPage() {
                 ))}
               </ul>
             </Page>
+
+            {/* What coaches reported this athlete did, read only and staff only
+                (lane REC, REC-2; OD-2026-10-17-022 ruling 2). One read per book. */}
+            <BehaviourReportsList key={book.athlete.athlete_id} athleteId={book.athlete.athlete_id} />
           </>
         )}
       </div>
