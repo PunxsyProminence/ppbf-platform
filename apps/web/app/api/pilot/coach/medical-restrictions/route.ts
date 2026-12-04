@@ -58,11 +58,19 @@ export const runtime = 'nodejs';
 // and "not real" are the same 404, so ids cannot be probed.
 //
 // STRICT BODY: every key must be one this route knows for that action.
+//
+// ONE ENTRY, ONE RESTRICTION (P3, OD-2026-11-19-009 "Failed saves"; lane
+// SAVEFAIL-P3). `record` may carry `request_key`, the panel's one key for one
+// entry: text of 1 to 200 characters, used as sent. A send of a key that already
+// recorded this same restriction is answered with it, `replayed: true`, at the
+// status of the first answer, and nothing is written; a key that recorded a
+// different one is a 409 (medicalRestrictions.ts recordMedicalRestriction).
+// release, lbc_informed and void are set-once guarded updates and take no key.
 
 const NO_STORE = { 'cache-control': 'private, no-store' };
 
 const ACTION_FIELDS: Record<string, ReadonlySet<string>> = {
-  record: new Set(['action', 'athlete_id', 'source', 'loss_of_consciousness', 'start_date', 'minimum_end_date', 'linked_incident_id', 'note']),
+  record: new Set(['action', 'athlete_id', 'source', 'loss_of_consciousness', 'start_date', 'minimum_end_date', 'linked_incident_id', 'note', 'request_key']),
   release: new Set(['action', 'restriction_id', 'release_signed_on']),
   lbc_informed: new Set(['action', 'restriction_id', 'lbc_informed_on']),
   void: new Set(['action', 'restriction_id', 'reason']),
@@ -88,6 +96,18 @@ function optionalText(value: unknown, field: string, max: number): string {
   const text = value.trim();
   if (text.length > max) throw new ValidationError(`Unsupported ${field}: longer than ${max} characters`);
   return text;
+}
+
+const REQUEST_KEY_MAX = 200;
+const NUL = String.fromCharCode(0);
+
+/** The request's key: absent or null is none; otherwise text, not blank, at most 200 characters, no NUL, used as sent. */
+function readRequestKey(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string' || raw.trim() === '' || raw.length > REQUEST_KEY_MAX || raw.includes(NUL)) {
+    throw new ValidationError(`Unsupported request_key: must be text of 1 to ${REQUEST_KEY_MAX} characters`);
+  }
+  return raw;
 }
 
 /** A recorded date may not be in the future: a release or a call to the LBC has happened, or it has not. */
@@ -178,8 +198,9 @@ export async function POST(request: NextRequest) {
       }
       const linkedIncidentId = optionalText(input.linked_incident_id, 'linked_incident_id', INCIDENT_ID_MAX) || null;
       const note = optionalText(input.note, 'note', NOTE_MAX);
+      const requestKey = readRequestKey(input.request_key);
       await assertActorCanAccessAthlete(principal, athleteId);
-      const row = await recordMedicalRestriction({
+      const { replayed, ...row } = await recordMedicalRestriction({
         organizationId: principal.organizationId,
         athleteId,
         source,
@@ -190,8 +211,12 @@ export async function POST(request: NextRequest) {
         note,
         actorAccountId: principal.accountId,
         actorRole,
+        requestKey,
       });
-      return NextResponse.json({ ok: true, restriction: withState(row, today) }, { status: 201, headers: NO_STORE });
+      return NextResponse.json(
+        { ok: true, restriction: withState(row, today), ...(replayed ? { replayed: true } : {}) },
+        { status: 201, headers: NO_STORE },
+      );
     }
 
     if (action === 'void') {
