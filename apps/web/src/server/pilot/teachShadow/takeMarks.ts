@@ -7,6 +7,24 @@ import type { PilotPrincipal } from '../auth';
 import { query, withTransaction } from '../db';
 import { ConflictError, NotFoundError, ValidationError } from '../errors';
 
+import { isCameraAngle, isCameraHeight, isSyncCueMs, type CameraAngle, type CameraHeight } from './cameraFacts';
+
+// The fixed lists and their checks live in cameraFacts.ts, which names no
+// table, so the upload route can check a file's facts without importing this
+// module (takeMarksIsolation.test.ts allows only the routes that read or
+// write marks to import it).
+export {
+  CAMERA_ANGLES,
+  CAMERA_HEIGHTS,
+  MAX_FRAME_PX,
+  isCameraAngle,
+  isCameraHeight,
+  isFrameSide,
+  isSyncCueMs,
+  type CameraAngle,
+  type CameraHeight,
+} from './cameraFacts';
+
 /*
  * The take marks (lane PUNCH-1, PR 1b; plan PR #2390, GO'd by App Overwatch,
  * comment 7397016946): who is in frame on a take, whether a coach confirmed
@@ -37,41 +55,10 @@ import { ConflictError, NotFoundError, ValidationError } from '../errors';
  * and the two never mix (OD-2026-09-28-006 ruling 1).
  */
 
-export const CAMERA_ANGLES = ['front', 'front_45', 'side', 'rear_45', 'rear', 'overhead'] as const;
-export type CameraAngle = (typeof CAMERA_ANGLES)[number];
-
-/** Read against the boxer's body, so no tape measure is needed (PR 1a's list). */
-export const CAMERA_HEIGHTS = ['floor', 'waist', 'chest', 'head', 'above_head'] as const;
-export type CameraHeight = (typeof CAMERA_HEIGHTS)[number];
-
-/** The bound the database holds on each side of a frame (video_sessions_frame_size_check). */
-export const MAX_FRAME_PX = 16384;
-
-/** The largest value PostgreSQL's integer holds: the sync cue's own bound. */
-const MAX_INTEGER = 2_147_483_647;
-
 /** Bounded retries when two coaches add a boxer at the same moment and take the same number. */
 const CREATE_ATTEMPTS = 20;
 
 export type NotApplied = 'not_applied';
-
-export function isCameraAngle(value: unknown): value is CameraAngle {
-  return typeof value === 'string' && (CAMERA_ANGLES as readonly string[]).includes(value);
-}
-
-export function isCameraHeight(value: unknown): value is CameraHeight {
-  return typeof value === 'string' && (CAMERA_HEIGHTS as readonly string[]).includes(value);
-}
-
-/** One side of a frame: a whole number of pixels from 1 to 16384. */
-export function isFrameSide(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_FRAME_PX;
-}
-
-/** Where the sync cue is: whole milliseconds from the start of the file, above 0 (0 never means "not marked"). */
-export function isSyncCueMs(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_INTEGER;
-}
 
 /**
  * "Boxer A" ... "Boxer Z", "Boxer AA" ...: the group number as letters, so it

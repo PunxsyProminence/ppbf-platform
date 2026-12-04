@@ -121,11 +121,12 @@ describe('before the database is updated, every read answers not_applied', () =>
     await expect(readFileFacts('org-1', ['vid-1'])).resolves.toBe('not_applied');
   });
 
-  test('any other database error is thrown, not hidden', async () => {
-    mockQuery.mockRejectedValue(Object.assign(new Error('connection lost'), { code: '08006' }));
-    await expect(listBoxerGroups('org-1')).rejects.toThrow('connection lost');
-    await expect(readTakeMarks('org-1', ['take-1'])).rejects.toThrow('connection lost');
-    await expect(readFileFacts('org-1', ['vid-1'])).rejects.toThrow('connection lost');
+  // 42501 (permission denied), 42601 (syntax) and 42883 (no such function) share 42703's class: only the two "missing" codes mean not applied.
+  test.each(['08006', '42501', '42601', '42883'])('any other database error (%s) is thrown, not hidden', async (code) => {
+    mockQuery.mockRejectedValue(Object.assign(new Error('database refused'), { code }));
+    await expect(listBoxerGroups('org-1')).rejects.toThrow('database refused');
+    await expect(readTakeMarks('org-1', ['take-1'])).rejects.toThrow('database refused');
+    await expect(readFileFacts('org-1', ['vid-1'])).rejects.toThrow('database refused');
   });
 
   test('a write in that window answers not_applied, and the error is not swallowed otherwise', async () => {
