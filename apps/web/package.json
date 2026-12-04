@@ -381,6 +381,7 @@
     "test:migrations:app-notes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/appNotes.pg.test.ts --testTimeout=300000",
     "test:migrations:app-notes-routes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/appNotesRoutes.pg.test.ts --testTimeout=300000",
     "test:migrations:app-notes-assignments": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/appNotesAssignments.pg.test.ts --testTimeout=300000",
+    "test:migrations:app-notes-session-run": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/appNotesSessionRun.pg.test.ts --testTimeout=240000",
     "test:migrations:room-names": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/roomNames.pg.test.ts --testTimeout=300000",
     "test:migrations:stopped-coming-policy": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/stoppedComingPolicy.pg.test.ts --testTimeout=300000",
     "test:migrations:stopped-coming": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/stoppedComing.pg.test.ts --testTimeout=300000",
