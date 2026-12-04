@@ -66,7 +66,7 @@ type Result = {
   [key: string]: unknown;
 };
 type PlanRow = { id: string; org: string; [flag: string]: unknown };
-type Plan = { fingerprint: string; rows: Record<string, PlanRow[]>; counts: Record<string, TableCounts> };
+type Plan = { fingerprint: string; rows: Record<string, PlanRow[]>; counts: Record<string, TableCounts>; storedPaths: TableCounts };
 type RedactFn = (client: Client, options: Record<string, unknown>, deps?: Record<string, unknown>) => Promise<Result>;
 type RunFn = (env: Record<string, string>, argv: string[], deps?: Record<string, unknown>) => Promise<Result>;
 type PlanFn = (client: Client) => Promise<Plan>;
@@ -148,18 +148,33 @@ async function insertCase(target: Client, row: { org: string; sourceIntakeId: st
   return id;
 }
 
-async function insertShadowIntake(target: Client, row: { org: string; intakeId: string; fileName: string }): Promise<void> {
+async function insertShadowIntake(target: Client, row: { org: string; intakeId: string; fileName: string; filePath?: string }): Promise<void> {
   await target.query(
     `insert into pilot.shadow_intake (organization_id, intake_id, file_name, file_path, classification, routed_queue, review_status, uploaded_by_account_id)
      values ($1, $2, $3, $4, 'Unclassified', 'Admin SHADOW Queue', 'pending_human_review', $5)`,
-    [row.org, row.intakeId, row.fileName, `quarantine/${row.org}/${row.intakeId}/source.pdf`, row.org === ORG_A ? ACCOUNT_A : ACCOUNT_B],
+    [row.org, row.intakeId, row.fileName, row.filePath ?? `quarantine/${row.org}/${row.intakeId}/source.pdf`, row.org === ORG_A ? ACCOUNT_A : ACCOUNT_B],
   );
 }
 
-/** One upload as app/api/pilot/shadow/upload/route.ts writes it today, in all five places. */
-async function insertUpload(target: Client, org: string, n: string): Promise<void> {
+/** A pilot.documents row, as promoting a case copies an intake document's blob_path into it (src/server/pilot/intake.ts). */
+async function insertDocument(target: Client, row: { org: string; storagePath: string }): Promise<void> {
+  await target.query(
+    `insert into pilot.documents (organization_id, document_id, owner_entity_type, owner_entity_id, storage_path, classification, created_by_account_id)
+     values ($1, $2, 'athlete', $3, $4, 'Unclassified', $5)`,
+    [row.org, randomUUID(), randomUUID(), row.storagePath, row.org === ORG_A ? ACCOUNT_A : ACCOUNT_B],
+  );
+}
+
+/**
+ * One upload as app/api/pilot/shadow/upload/route.ts writes it today, in all
+ * five places. `julyPath` stores it as the route did from 2026-07-13 to 07-24:
+ * at `<intake id>/<file name>`, not under quarantine/ (git show 77a5ac7e).
+ */
+async function insertUpload(target: Client, org: string, n: string, { julyPath = false } = {}): Promise<void> {
   const intakeId = randomUUID();
   const name = fileName(n);
+  const storedAt = julyPath ? `${intakeId}/${name}` : `quarantine/${org}/${intakeId}/source.pdf`;
+  ids[`path_${n}`] = storedAt;
   ids[`auth_${n}`] = await insertAuthority(target, {
     org,
     metadata: { file_name: name, document_type: 'medical_form', quarantine_status: 'pending_security_review' },
@@ -174,11 +189,11 @@ async function insertUpload(target: Client, org: string, n: string): Promise<voi
   await target.query(
     `insert into pilot.intake_documents (organization_id, intake_document_id, intake_case_id, shadow_intake_id, document_type, file_name, blob_path, classification, review_status, metadata)
      values ($1, $2, $3, $4, 'medical_form', $5, $6, 'Unclassified', 'pending_review', $7::jsonb)`,
-    [org, ids[`doc_${n}`], ids[`case_${n}`], intakeId, name, `quarantine/${org}/${intakeId}/source.pdf`,
+    [org, ids[`doc_${n}`], ids[`case_${n}`], intakeId, name, storedAt,
       JSON.stringify({ hint: `${SENTINEL} hint`, quarantine_status: 'pending_security_review' })],
   );
   ids[`intake_${n}`] = intakeId;
-  await insertShadowIntake(target, { org, intakeId, fileName: name });
+  await insertShadowIntake(target, { org, intakeId, fileName: name, filePath: storedAt });
   ids[`event_${n}`] = await insertEvent(target, {
     org,
     payload: {
@@ -211,7 +226,15 @@ async function buildTemplate(target: Client): Promise<void> {
   );
   await insertUpload(target, ORG_A, 'a1');
   await insertUpload(target, ORG_A, 'a2');
-  await insertUpload(target, ORG_B, 'b1');
+  await insertUpload(target, ORG_B, 'b1', { julyPath: true });
+
+  // pilot.documents: b1's case promoted (counted), a1's case promoted (under
+  // quarantine/, not counted), a document no intake made, and b1's path in
+  // another organization (neither counted).
+  await insertDocument(target, { org: ORG_B, storagePath: ids.path_b1 });
+  await insertDocument(target, { org: ORG_A, storagePath: ids.path_a1 });
+  await insertDocument(target, { org: ORG_A, storagePath: `athletes/${randomUUID()}/${SENTINEL}-photo.jpg` });
+  await insertDocument(target, { org: ORG_A, storagePath: ids.path_b1 });
 
   // shadow_events
   ids.eventOlderShape = await insertEvent(target, { org: ORG_A, payload: { file_name: fileName('a3'), document_type: 'waiver_consent' } });
@@ -252,6 +275,9 @@ const EXPECTED_COUNTS = {
   intake_cases: { to_redact: 4, already_redacted: 1, summary_other_form: 1 },
   shadow_intake: { to_redact: 3, already_redacted: 1 },
 };
+
+// Counted and left as they are (Q4 A): only upload b1 was stored outside quarantine/.
+const EXPECTED_STORED_PATHS = { shadow_intake: 1, intake_documents: 1, documents: 1 };
 
 async function freshDatabase(): Promise<{ client: Client; name: string }> {
   databaseCounter += 1;
@@ -457,6 +483,52 @@ describe('which rows are copies', () => {
   });
 });
 
+describe('stored-file paths outside quarantine/ (Q4 A: counted, left as they are)', () => {
+  test('the report counts them per table, plans none of them, and changes none', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const before = await snapshot(client);
+      const result = await redact(client, {}, { log: () => {} });
+      expect(result.stored_paths_outside_quarantine).toEqual(EXPECTED_STORED_PATHS);
+      // b1's rows are planned for their file_name copies only; the paths are not a planned change.
+      expect(result.tables).toEqual(EXPECTED_COUNTS);
+      expect(await snapshot(client)).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('each count follows its own column, and a document counts only for its own organization', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const julyPath = `${ids.intake_a2}/${fileName('a2')}`;
+      await client.query('update pilot.shadow_intake set file_path = $2 where intake_id = $1', [ids.intake_a2, julyPath]);
+      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 1, documents: 1 });
+      await client.query('update pilot.intake_documents set blob_path = $2 where intake_document_id = $1', [ids.doc_a2, julyPath]);
+      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 2, documents: 1 });
+      await insertDocument(client, { org: ORG_B, storagePath: julyPath });
+      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 2, documents: 1 });
+      await insertDocument(client, { org: ORG_A, storagePath: julyPath });
+      expect((await readPlan(client)).storedPaths).toEqual({ shadow_intake: 2, intake_documents: 2, documents: 2 });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the fingerprint is the plan only: a path count changing leaves it as it was', async () => {
+    const { client } = await freshDatabase();
+    try {
+      const before = await readPlan(client);
+      await insertDocument(client, { org: ORG_B, storagePath: ids.path_b1 });
+      const after = await readPlan(client);
+      expect(after.storedPaths.documents).toBe(EXPECTED_STORED_PATHS.documents + 1);
+      expect(after.fingerprint).toBe(before.fingerprint);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
 describe('what the report prints', () => {
   test('only counts per table and the fingerprint: no text, no id, no organization, no email', async () => {
     const { client } = await freshDatabase();
@@ -471,11 +543,11 @@ describe('what the report prints', () => {
       for (const org of [ORG_A, ORG_B, ACCOUNT_A, ACCOUNT_B]) expect(text).not.toContain(org);
       for (const [name, id] of Object.entries(ids)) expect([name, text.includes(id)]).toEqual([name, false]);
       // What the caller gets back is what was printed: counts and the fingerprint.
-      expect(Object.keys(result).sort()).toEqual(['plan_fingerprint', 'status', 'tables']);
+      expect(Object.keys(result).sort()).toEqual(['plan_fingerprint', 'status', 'stored_paths_outside_quarantine', 'tables']);
       for (const line of out.lines) {
         const parsed = JSON.parse(line) as Record<string, unknown>;
         expect(Object.keys(parsed).sort()).toEqual(expect.arrayContaining(['event']));
-        expect(Object.keys(parsed).filter((key) => !['event', 'mode', 'plan_fingerprint', 'tables', 'note'].includes(key))).toEqual([]);
+        expect(Object.keys(parsed).filter((key) => !['event', 'mode', 'plan_fingerprint', 'tables', 'stored_paths_outside_quarantine', 'note'].includes(key))).toEqual([]);
       }
     } finally {
       await client.end();
@@ -661,7 +733,7 @@ describe('run(): the command line and the target check', () => {
       const before = await snapshot(client);
       const out = recorder();
       const result = await runTool(envFor(name), [], { log: out.log });
-      expect(result).toMatchObject({ status: 'report', tables: EXPECTED_COUNTS });
+      expect(result).toMatchObject({ status: 'report', tables: EXPECTED_COUNTS, stored_paths_outside_quarantine: EXPECTED_STORED_PATHS });
       expect(out.text()).not.toContain(SENTINEL);
       expect(await snapshot(client)).toEqual(before);
     } finally {
@@ -716,8 +788,10 @@ describe('run(): the command line and the target check', () => {
         expect(result.status).toBe(0);
         expect(result.stderr).toBe('');
         const printed = JSON.parse(result.stdout) as Record<string, unknown>;
-        expect(Object.keys(printed).sort()).toEqual(['event', 'mode', 'note', 'plan_fingerprint', 'tables']);
-        expect(printed).toMatchObject({ event: 'intake.file_name_copies_redaction.report', mode: 'report', tables: EXPECTED_COUNTS });
+        expect(Object.keys(printed).sort()).toEqual(['event', 'mode', 'note', 'plan_fingerprint', 'stored_paths_outside_quarantine', 'tables']);
+        expect(printed).toMatchObject({
+          event: 'intake.file_name_copies_redaction.report', mode: 'report', tables: EXPECTED_COUNTS, stored_paths_outside_quarantine: EXPECTED_STORED_PATHS,
+        });
         expect(printed.plan_fingerprint).toMatch(/^sha256:[0-9a-f]{64}$/);
         const text = result.stdout;
         for (const value of [SENTINEL, MARKER, '@', ORG_A, ORG_B, ACCOUNT_A, ACCOUNT_B, name]) expect(text).not.toContain(value);

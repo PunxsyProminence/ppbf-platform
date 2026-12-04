@@ -32,9 +32,20 @@
  * A jsonb must be an object (`?` on an array tests its elements), and one
  * already holding redacted_at is done.
  *
+ * WHAT IT COUNTS AND LEAVES (Q4 A)
+ *
+ * From 2026-07-13 to 2026-07-24 the route stored each upload at
+ * `<intake id>/<file name>` (git show 77a5ac7e), not under quarantine/. That
+ * path is the stored file's key (the document link signs its URL from
+ * blob_path), so the tool never changes it. It counts, by structure:
+ * shadow_intake.file_path and intake_documents.blob_path not under
+ * quarantine/, and pilot.documents rows whose storage_path is one of those
+ * blob_paths in the same organization (promoting a case copies it,
+ * src/server/pilot/intake.ts). Renaming the stored files is separate work.
+ *
  * WHAT IT PRINTS
  *
- * Counts per table and the plan fingerprint, nothing else: no id, no
+ * Counts per table (with the path counts above) and the plan fingerprint, nothing else: no id, no
  * organization, no date, no text. The repository and its workflow logs are
  * public. The SQL that plans returns ids and booleans, never a text value, and
  * the ids go only into the fingerprint. The fingerprint is sha256 over the
@@ -131,6 +142,16 @@ const TABLES = {
 };
 export const TABLE_NAMES = Object.keys(TABLES);
 
+/** Counted only, never planned or changed, and not part of the fingerprint (Q4 A). */
+export const QUARANTINE_PREFIX = 'quarantine/';
+const STORED_PATHS = `
+  select (select count(*)::int from pilot.shadow_intake where not starts_with(file_path, $1::text)) as shadow_intake,
+         (select count(*)::int from pilot.intake_documents where not starts_with(blob_path, $1::text)) as intake_documents,
+         (select count(*)::int from pilot.documents d
+           where exists (select 1 from pilot.intake_documents i
+                          where i.organization_id = d.organization_id and i.blob_path = d.storage_path
+                            and not starts_with(i.blob_path, $1::text))) as documents`;
+
 function defaultLog(event, payload) {
   const line = JSON.stringify({ event: `${EVENT_PREFIX}.${event}`, ...payload }, null, event === 'report' ? 2 : 0);
   if (event === 'refused' || event === 'failed') console.error(line);
@@ -182,7 +203,8 @@ export async function readCopiesPlan(client) {
   const fingerprint = fingerprintFor(Object.fromEntries(
     TABLE_NAMES.map((table) => [table, rows[table].map((row) => [row.id, row.org, ...TABLES[table].flags.map((flag) => row[flag])])]),
   ));
-  return { fingerprint, rows, counts };
+  const storedPaths = (await client.query(STORED_PATHS, [QUARANTINE_PREFIX])).rows[0];
+  return { fingerprint, rows, counts, storedPaths };
 }
 
 /** Pure input checks, before any statement. null when usable, otherwise `{ reason }`. */
@@ -229,9 +251,10 @@ export async function redactIntakeFileNameCopies(client, options = {}, { log = d
       mode: 'report',
       plan_fingerprint: plan.fingerprint,
       tables: plan.counts,
+      stored_paths_outside_quarantine: plan.storedPaths,
       note: total === 0 ? 'nothing to redact' : 'report only: nothing was written',
     });
-    return { status: 'report', plan_fingerprint: plan.fingerprint, tables: plan.counts };
+    return { status: 'report', plan_fingerprint: plan.fingerprint, tables: plan.counts, stored_paths_outside_quarantine: plan.storedPaths };
   } catch (error) {
     if (open) await client.query('rollback').catch(() => {});
     throw error;
