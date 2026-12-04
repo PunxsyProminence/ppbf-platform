@@ -2,24 +2,28 @@
 // column list nulls EVERY column of the key, organization_id included, which
 // is NOT NULL, so the delete it exists to allow fails with 23502. It applies
 // cleanly and fails only at delete time. Eight keys reached main in that shape
-// (pilot_waivers_parent_fk, fixed by #871, and the seven lane CAPDEL fixes),
-// and a ninth was caught only by a real-database test before merge
-// (pilot_slice_postgres_coach_development_migration.sql:126-135).
+// (pilot_waivers_parent_fk, fixed by #871, the five lane CAPDEL fixes, and two
+// left open on purpose), and a ninth was caught only by a real-database test
+// before merge (pilot_slice_postgres_coach_development_migration.sql:126-135).
 //
 // This reads every migration source in infra/azure and fails on any such key
-// that is not in RESCOPED, the list of keys a later migration re-scopes. Each
-// entry is pinned to the file that created the key, so the same name broken
+// that is not in RESCOPED, the list of keys a later migration re-scopes, or in
+// KNOWN_OPEN, the keys left open on purpose until a named follow-up. Each
+// RESCOPED entry is pinned to the file that created the key, so the same name broken
 // again in another file is caught; and it names its fixing file and pointer
 // column, and the test fails if that file is missing or does not re-add that
 // key as SET NULL (<that pointer>), so the list cannot hide a key that nothing
-// fixes (App Overwatch's condition on PR #2438, comment 7420963897, Q2). A
-// column list that names organization_id is flagged too: it is the same 23502.
+// fixes (App Overwatch's condition on PR #2438, comment 7420963897, Q2). Each
+// KNOWN_OPEN entry is pinned the same way to its creating file and names the
+// docs/current/ACTIVE_WORK.md row that owns it; the test fails if that row no
+// longer names the key (comment 7421660737). A column list that names
+// organization_id is flagged too: it is the same 23502.
 // The fix for a new key is the column-list form,
 // `on delete set null (<pointer column>)`, PostgreSQL 15 or later.
 //
 // Source text only: a key built by dynamic SQL (execute format(...)) is not
-// seen. compositeSetNullScopeMigration.pg.test.ts proves the seven deletes on
-// a real database.
+// seen. compositeSetNullScopeMigration.pg.test.ts proves the five deletes, and
+// that the two open ones still fail, on a real database.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,12 +43,6 @@ const RESCOPED: Record<string, { created: string; fixed: string; pointer: string
     fixed: 'pilot_slice_postgres_waiver_parent_fk_migration.sql',
     pointer: 'parent_id',
   },
-  video_sessions_recording_session_fk: {
-    created: 'pilot_slice_postgres_capture_sessions_migration.sql', fixed: CAPDEL, pointer: 'recording_session_id',
-  },
-  video_sessions_capture_take_fk: {
-    created: 'pilot_slice_postgres_capture_sessions_migration.sql', fixed: CAPDEL, pointer: 'capture_take_id',
-  },
   pilot_intervention_executions_decision_fk: {
     created: 'pilot_slice_postgres_intervention_executions_migration.sql', fixed: CAPDEL, pointer: 'decision_id',
   },
@@ -59,6 +57,23 @@ const RESCOPED: Record<string, { created: string; fixed: string; pointer: string
   },
   pilot_calibration_events_defends_fk: {
     created: 'pilot_slice_postgres_calibration_annotations_migration.sql', fixed: CAPDEL, pointer: 'defends_against_event_id',
+  },
+};
+
+/**
+ * Keys left whole-key on purpose: constraint name -> the file that created
+ * it, and the ACTIVE_WORK row (by its opening words) that owns the fix. Plan
+ * rows 1-2: clearing only the pointer would make a deleted take's teaching
+ * footage Film Study media (OD-2026-09-28-006 ruling 1), so the delete keeps
+ * failing until a marker that survives it exists.
+ */
+const ACTIVE_WORK = path.resolve(__dirname, '../../../../../docs/current/ACTIVE_WORK.md');
+const KNOWN_OPEN: Record<string, { created: string; row: string }> = {
+  video_sessions_recording_session_fk: {
+    created: 'pilot_slice_postgres_capture_sessions_migration.sql', row: '| CAPDEL rows 1-2:',
+  },
+  video_sessions_capture_take_fk: {
+    created: 'pilot_slice_postgres_capture_sessions_migration.sql', row: '| CAPDEL rows 1-2:',
   },
 };
 
@@ -111,9 +126,11 @@ function findWholeKeySetNull(sql: string, file = '<sql>'): WholeKey[] {
   return found;
 }
 
-/** The keys RESCOPED does not cover: unnamed, unlisted, or found outside the file that created them. */
+/** The keys neither list covers: unnamed, unlisted, or found outside the file that created them. */
 function notRescoped(keys: WholeKey[]): WholeKey[] {
-  return keys.filter((k) => k.name === null || RESCOPED[k.name]?.created !== k.file);
+  return keys.filter(
+    (k) => k.name === null || (RESCOPED[k.name]?.created !== k.file && KNOWN_OPEN[k.name]?.created !== k.file),
+  );
 }
 
 function migrationSources(): Array<[string, string]> {
@@ -127,7 +144,7 @@ function migrationSources(): Array<[string, string]> {
 describe('composite ON DELETE SET NULL keys carry a column list', () => {
   const whole = migrationSources().flatMap(([file, sql]) => findWholeKeySetNull(sql, file));
 
-  test('every whole-key composite SET NULL in infra/azure is re-scoped by a later migration', () => {
+  test('every whole-key composite SET NULL in infra/azure is re-scoped by a later migration or known open', () => {
     const unfixed = notRescoped(whole);
     // A failure here is a new key in the shape that fails at delete time. Write
     // `on delete set null (<pointer column>)` instead.
@@ -136,7 +153,14 @@ describe('composite ON DELETE SET NULL keys carry a column list', () => {
 
   test('the list holds only keys that are still found where it says, so a stale entry cannot linger', () => {
     expect(whole.map((k) => `${k.file} ${k.name}`).sort())
-      .toEqual(Object.entries(RESCOPED).map(([name, { created }]) => `${created} ${name}`).sort());
+      .toEqual([...Object.entries(RESCOPED), ...Object.entries(KNOWN_OPEN)].map(([name, { created }]) => `${created} ${name}`).sort());
+  });
+
+  test.each(Object.entries(KNOWN_OPEN))('%s: known open, and its ACTIVE_WORK row still names it', (name, { row }) => {
+    expect(name in RESCOPED).toBe(false);
+    const rows = fs.readFileSync(ACTIVE_WORK, 'utf8').split('\n').filter((line) => line.startsWith(row));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toContain(`\`${name}\``);
   });
 
   test.each(Object.entries(RESCOPED))('%s: its fixing file exists and re-adds it as SET NULL (its pointer)', (name, { fixed, pointer }) => {

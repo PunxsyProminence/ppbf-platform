@@ -1,5 +1,6 @@
 // Guards the transaction of the composite-set-null-scope migration runner (lane CAPDEL; plan
-// docs/current/CAPDEL_PLAN.md, App Overwatch's GO on PR #2438, comment 7420963897): set local
+// docs/current/CAPDEL_PLAN.md rows 3-7, App Overwatch's GO on PR #2438, comments 7420963897 and
+// 7421660737): set local
 // lock_timeout = '10s' is the first statement after BEGIN and set local statement_timeout = '30s' the
 // second (both before any DDL), COMMIT comes only after
 // readiness passes, and a lock timeout or a failed readiness rolls back and surfaces. The form of
@@ -14,8 +15,6 @@ import { pathToFileURL } from 'node:url';
 const RUNNER = pathToFileURL(path.resolve(__dirname, 'pilot-apply-composite-set-null-scope-migration.mjs')).href;
 
 const KEYS = [
-  'video_recording_session',
-  'video_capture_take',
   'execution_decision',
   'execution_session_run',
   'recognition_standard',
@@ -41,10 +40,10 @@ function runStub(failOnMigrationSql: boolean, readiness: Readiness): { statement
         return { rows: [${JSON.stringify(READY)}] };
       }
       if (isReadiness && ${JSON.stringify(readiness)} === 'not_ready') {
-        return { rows: [{ ...${JSON.stringify(READY)}, video_capture_take_scoped: false }] };
+        return { rows: [{ ...${JSON.stringify(READY)}, execution_session_run_scoped: false }] };
       }
       if (isReadiness && ${JSON.stringify(readiness)} === 'partial') {
-        return { rows: [{ video_recording_session_scoped: true, video_recording_session_columns: true }] };
+        return { rows: [{ execution_decision_scoped: true, execution_decision_columns: true }] };
       }
       return { rows: [] };
     } };
@@ -58,7 +57,7 @@ function runStub(failOnMigrationSql: boolean, readiness: Readiness): { statement
 }
 
 describe('pilot-apply-composite-set-null-scope-migration transaction', () => {
-  test('names the seven keys of the plan, in its order', () => {
+  test('names the five keys of plan rows 3-7, in its order', () => {
     expect(runStub(false, 'ready').keys).toEqual(KEYS);
   });
 
@@ -80,7 +79,7 @@ describe('pilot-apply-composite-set-null-scope-migration transaction', () => {
 
   test('a failed readiness names what failed, rolls back and never commits', () => {
     const r = runStub(false, 'not_ready');
-    expect(r.message).toBe('COMPOSITE_SET_NULL_SCOPE_NOT_READY: video_capture_take_scoped');
+    expect(r.message).toBe('COMPOSITE_SET_NULL_SCOPE_NOT_READY: execution_session_run_scoped');
     expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local statement_timeout = '30s'", 'MIGRATION_SQL', 'READINESS', 'ROLLBACK']);
   });
 

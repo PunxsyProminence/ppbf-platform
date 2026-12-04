@@ -7,9 +7,11 @@ import { Client } from 'pg';
 import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mjs';
 
 // Applies the composite-set-null-scope migration (lane CAPDEL; plan
-// docs/current/CAPDEL_PLAN.md, GO on PR #2438) inside one transaction: seven
-// composite foreign keys get ON DELETE SET NULL (<pointer>) in place of the
-// whole-key form that nulled organization_id. The operator names the host and
+// docs/current/CAPDEL_PLAN.md rows 3-7, GO on PR #2438, narrowed by comment
+// 7421660737) inside one transaction: five composite foreign keys get ON
+// DELETE SET NULL (<pointer>) in place of the whole-key form that nulled
+// organization_id. Plan rows 1-2 (the two video keys) are left out on purpose;
+// the migration's header says why. The operator names the host and
 // database they believe they are pointing at (PPBF_EXPECTED_POSTGRES_HOSTNAME /
 // _DATABASE); a mismatch refuses before connecting. Shaped as
 // pilot-apply-earned-choices-migration.mjs (#2419); logs server_version_num
@@ -22,23 +24,11 @@ function sslConfig() {
 }
 
 /**
- * The seven keys, each as it must stand once this migration has run:
+ * The five keys, each as it must stand once this migration has run:
  * [table, constraint, key columns, target table, target columns, the one
  * column SET NULL may null, the key columns that must stay NOT NULL].
  */
 export const SCOPED_KEYS = {
-  video_recording_session: [
-    'pilot.video_sessions', 'video_sessions_recording_session_fk',
-    ['organization_id', 'recording_session_id'],
-    'pilot.recording_sessions', ['organization_id', 'recording_session_id'],
-    'recording_session_id', ['organization_id'],
-  ],
-  video_capture_take: [
-    'pilot.video_sessions', 'video_sessions_capture_take_fk',
-    ['organization_id', 'capture_take_id'],
-    'pilot.capture_takes', ['organization_id', 'capture_take_id'],
-    'capture_take_id', ['organization_id'],
-  ],
   execution_decision: [
     'pilot.intervention_executions', 'pilot_intervention_executions_decision_fk',
     ['organization_id', 'decision_id'],
@@ -126,10 +116,10 @@ ${Object.entries(SCOPED_KEYS).map(([key, [table, name, columns, target, targetCo
 export async function applyMigrationTransaction(client, sql) {
   await client.query('BEGIN');
   try {
-    // The first apply drops and re-adds seven keys. Dropping a foreign key
+    // The first apply drops and re-adds five keys. Dropping a foreign key
     // takes ACCESS EXCLUSIVE on the table that holds it AND on the table it
     // points at, held to COMMIT, so the first apply blocks even plain reads of
-    // nine tables until it is done (compositeSetNullScopeMigration.pg.test.ts
+    // six tables until it is done (compositeSetNullScopeMigration.pg.test.ts
     // lists them from pg_locks), and each re-added key is checked against
     // every row. Two bounds, both local to this transaction:
     //  - lock_timeout: rather than queue behind a long transaction already

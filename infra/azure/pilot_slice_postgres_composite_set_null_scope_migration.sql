@@ -1,6 +1,7 @@
--- Seven composite foreign keys: scope each ON DELETE SET NULL to the pointer
--- column (lane CAPDEL; plan docs/current/CAPDEL_PLAN.md, GO'd by App Overwatch
--- on PR #2438, comment 7420963897, Q1 A: all seven keys in one migration).
+-- Five composite foreign keys: scope each ON DELETE SET NULL to the pointer
+-- column (lane CAPDEL; plan docs/current/CAPDEL_PLAN.md, section 3 rows 3-7;
+-- GO'd by App Overwatch on PR #2438, comment 7420963897, then narrowed to rows
+-- 3-7 by comment 7421660737; see "NOT HERE" below).
 --
 -- THE DEFECT. Each key below is COMPOSITE -- (organization_id, <pointer>), or
 -- (organization_id, annotation_set_id, <pointer>) -- and was declared ON DELETE
@@ -14,10 +15,6 @@
 -- for pilot.waivers by pilot_slice_postgres_waiver_parent_fk_migration.sql
 -- (#871), and caught before merge in the coach-development migration.
 --
---   1-2. pilot.video_sessions -> recording_sessions, capture_takes. A take or a
---        filming session that a video links cannot be deleted, although the
---        capture-sessions header says such a delete "must never be blocked".
---        A take can name a boxer, so this is on the minors path.
 --   3-4. pilot.intervention_executions -> shadow_decisions, session_script_runs.
 --        A decision goes when its athlete or its deciding account is deleted, a
 --        run when its session script is.
@@ -26,6 +23,16 @@
 --        -> the event they point at, inside one annotator's set. Deleting an
 --        event another event counters or defends failed, although the events
 --        route says the link "is cleared".
+--
+-- NOT HERE: plan rows 1-2, pilot.video_sessions -> recording_sessions and
+-- capture_takes, have the same defect and are left as they are on purpose. A
+-- null capture_take_id is what marks a video as Film Study media
+-- (apps/web/src/server/pilot/videoDestination.ts), so clearing only the
+-- pointer would turn a deleted take's teaching footage into Film Study media,
+-- against OD-2026-09-28-006 ruling 1 (the two never mix). Until a marker that
+-- survives the delete exists, that delete keeps failing, which is the safe
+-- way to fail; nothing deletes a take or a filming session today. The
+-- follow-up is a row in docs/current/ACTIVE_WORK.md.
 --
 -- THE FIX IS WHAT EACH KEY ALREADY MEANT: ON DELETE SET NULL (<pointer>). The
 -- pointer goes and the row keeps its gym, its athlete and its set. The key
@@ -50,7 +57,8 @@
 -- table lock. A key found in any other shape is left alone, and the runner's
 -- readiness then refuses the database by that key's name.
 --
--- The four creating migrations are not edited: each adds its key only when the
+-- The three creating migrations (intervention-executions, behavior-standards,
+-- calibration-annotations) are not edited: each adds its key only when the
 -- name is absent, so a re-run of any of them leaves the scoped key as it is.
 --
 -- No begin;/commit; here on purpose: the runner
@@ -71,11 +79,10 @@ declare
   missing text;
 begin
   -- Every table these keys join must already exist: this follows the
-  -- capture-sessions, intervention-executions, behavior-standards and
-  -- calibration-annotations migrations.
+  -- intervention-executions, behavior-standards and calibration-annotations
+  -- migrations.
   select string_agg(t, ', ') into missing
     from unnest(array[
-      'pilot.video_sessions', 'pilot.recording_sessions', 'pilot.capture_takes',
       'pilot.intervention_executions', 'pilot.shadow_decisions', 'pilot.session_script_runs',
       'pilot.recognitions', 'pilot.behavior_standards',
       'pilot.calibration_annotation_events'
@@ -83,34 +90,6 @@ begin
    where to_regclass(t) is null;
   if missing is not null then
     raise exception 'COMPOSITE_SET_NULL_SCOPE_MISSING_TABLE: %. Nothing was changed.', missing;
-  end if;
-
-  -- 1. video -> recording session.
-  if exists (select 1 from pg_constraint where conname = 'video_sessions_recording_session_fk' and conrelid = to_regclass('pilot.video_sessions')
-               and contype = 'f' and confdeltype = 'n' and confdelsetcols is null) then
-    alter table pilot.video_sessions drop constraint video_sessions_recording_session_fk;
-  end if;
-  if not exists (select 1 from pg_constraint where conname = 'video_sessions_recording_session_fk' and conrelid = to_regclass('pilot.video_sessions')) then
-    alter table pilot.video_sessions add constraint video_sessions_recording_session_fk
-      foreign key (organization_id, recording_session_id)
-      references pilot.recording_sessions(organization_id, recording_session_id)
-      on delete set null (recording_session_id);
-    comment on constraint video_sessions_recording_session_fk on pilot.video_sessions is
-      'ON DELETE SET NULL (recording_session_id) only: the video keeps its gym and loses the grouping. The whole-key form nulled organization_id (NOT NULL), so the session delete failed (lane CAPDEL).';
-  end if;
-
-  -- 2. video -> capture take.
-  if exists (select 1 from pg_constraint where conname = 'video_sessions_capture_take_fk' and conrelid = to_regclass('pilot.video_sessions')
-               and contype = 'f' and confdeltype = 'n' and confdelsetcols is null) then
-    alter table pilot.video_sessions drop constraint video_sessions_capture_take_fk;
-  end if;
-  if not exists (select 1 from pg_constraint where conname = 'video_sessions_capture_take_fk' and conrelid = to_regclass('pilot.video_sessions')) then
-    alter table pilot.video_sessions add constraint video_sessions_capture_take_fk
-      foreign key (organization_id, capture_take_id)
-      references pilot.capture_takes(organization_id, capture_take_id)
-      on delete set null (capture_take_id);
-    comment on constraint video_sessions_capture_take_fk on pilot.video_sessions is
-      'ON DELETE SET NULL (capture_take_id) only: the video keeps its gym and loses the take. The whole-key form nulled organization_id (NOT NULL), so the take delete failed (lane CAPDEL).';
   end if;
 
   -- 3. intervention execution -> decision.

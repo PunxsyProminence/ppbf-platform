@@ -1,13 +1,16 @@
 // Real PostgreSQL-backed suite for
 // infra/azure/pilot_slice_postgres_composite_set_null_scope_migration.sql
-// (lane CAPDEL; plan docs/current/CAPDEL_PLAN.md, App Overwatch's GO on PR
-// #2438, comment 7420963897: Q1 A, all seven keys; condition 1, the
-// calibration deletions are the gate for keys 6-7).
+// (lane CAPDEL; plan docs/current/CAPDEL_PLAN.md rows 3-7, App Overwatch's GO
+// on PR #2438, comment 7420963897, condition 1: the calibration deletions are
+// the gate for keys 6-7; narrowed by comment 7421660737: rows 1-2, the two
+// video keys, stay open).
 //
-// Seven composite foreign keys were declared ON DELETE SET NULL with no column
+// Five composite foreign keys were declared ON DELETE SET NULL with no column
 // list, so a delete of the row they point at tried to null organization_id
 // (NOT NULL) as well and failed with 23502. The migration re-adds each as ON
-// DELETE SET NULL (<pointer column>).
+// DELETE SET NULL (<pointer column>). The two video keys have the same defect
+// and are left as they are, because a null capture_take_id is what makes a
+// video Film Study media (OD-2026-09-28-006 ruling 1).
 //
 // THE MIGRATION IS TESTED ON THE SCHEMA IT WILL MEET: BEFORE is the base
 // schema plus every migration ahead of this one in the apply workflow's own
@@ -17,9 +20,10 @@
 // other pg suite takes, to show the `all` list carries the migration.
 //
 // What needs a real database to prove:
-// 1. On BEFORE each of the seven deletes is refused with 23502 on
+// 1. On BEFORE each of the five deletes is refused with 23502 on
 //    organization_id; on AFTER it succeeds, and the row that pointed at it
-//    survives with only its pointer NULL.
+//    survives with only its pointer NULL. The two video deletes still fail on
+//    AFTER, and the video still names its take.
 // 2. An athlete delete (the statement the retention purge issues) with an
 //    intervention execution linked to that athlete's decision: observed on
 //    BEFORE, and it succeeds on AFTER.
@@ -70,9 +74,8 @@ const RUNNER_PATH = path.join(SCRIPTS_DIR, 'pilot-apply-composite-set-null-scope
 const INFRA_DIR = path.resolve(__dirname, '../../../../../infra/azure');
 const MIGRATION_FILE = 'pilot_slice_postgres_composite_set_null_scope_migration.sql';
 
-/** The migrations that created the seven keys, and their runners. */
+/** The migrations that created the five keys, and their runners. */
 const CREATING = [
-  ['pilot_slice_postgres_capture_sessions_migration.sql', 'pilot-apply-capture-sessions-migration.mjs'],
   ['pilot_slice_postgres_intervention_executions_migration.sql', 'pilot-apply-intervention-executions-migration.mjs'],
   ['pilot_slice_postgres_behavior_standards_migration.sql', 'pilot-apply-behavior-standards-migration.mjs'],
   ['pilot_slice_postgres_calibration_annotations_migration.sql', 'pilot-apply-calibration-annotations-migration.mjs'],
@@ -96,7 +99,6 @@ const TAKE_2 = 'take-capdel-2';
 const VIDEO_TAKE = 'vid-capdel-take';
 const VIDEO_SESSION = 'vid-capdel-session';
 const STUDY_VIDEO = 'vid-capdel-study';
-const OTHER_TAKE = 'take-capdel-other';
 const PROTOCOL = 'proto-capdel';
 const EXEC_DECISION = 'exec-capdel-decision';
 const EXEC_RUN = 'exec-capdel-run';
@@ -108,15 +110,19 @@ const V01 = 'boxing-ontology-0.1';
 const CLIP_START_MS = 60_000;
 const CLIP_END_MS = 72_000;
 
-/** The seven keys: [table, constraint, the one column SET NULL may null]. */
+/** The five keys: [table, constraint, the one column SET NULL may null]. */
 const KEYS = [
-  ['pilot.video_sessions', 'video_sessions_recording_session_fk', 'recording_session_id'],
-  ['pilot.video_sessions', 'video_sessions_capture_take_fk', 'capture_take_id'],
   ['pilot.intervention_executions', 'pilot_intervention_executions_decision_fk', 'decision_id'],
   ['pilot.intervention_executions', 'pilot_intervention_executions_session_run_fk', 'session_run_id'],
   ['pilot.recognitions', 'pilot_recognitions_standard_fk', 'standard_id'],
   ['pilot.calibration_annotation_events', 'pilot_calibration_events_counter_fk', 'counter_against_event_id'],
   ['pilot.calibration_annotation_events', 'pilot_calibration_events_defends_fk', 'defends_against_event_id'],
+] as const;
+
+/** Plan rows 1-2, left whole-key on purpose (the ACTIVE_WORK row "CAPDEL rows 1-2"). */
+const OPEN_KEYS = [
+  ['pilot.video_sessions', 'video_sessions_recording_session_fk'],
+  ['pilot.video_sessions', 'video_sessions_capture_take_fk'],
 ] as const;
 
 type Apply = (client: Client, sql: string) => Promise<void>;
@@ -361,10 +367,11 @@ async function seed(client: Client): Promise<void> {
   await client.query(athlete, [ORG, OTHER_ATHLETE, COACH]);
   await client.query(athlete, [OTHER_ORG, ATHLETE, OTHER_COACH]);
 
-  // Keys 1-2: one take linked by a video; a second session whose take and video link it.
+  // The two open video keys (plan rows 1-2): one take linked by a video; a
+  // second session whose take and video link it. STUDY_VIDEO, also on a take,
+  // is the footage keys 6-7's calibration clips are cut from.
   await addSessionAndTake(client, ORG, SESSION, TAKE, 'CAPDEL1');
   await addSessionAndTake(client, ORG, SESSION_2, TAKE_2, 'CAPDEL2');
-  await addSessionAndTake(client, OTHER_ORG, 'rs-capdel-other', OTHER_TAKE, 'CAPDEL3');
   await addVideo(client, ORG, VIDEO_TAKE, SESSION, TAKE);
   await addVideo(client, ORG, VIDEO_SESSION, SESSION_2, TAKE_2);
   await addVideo(client, ORG, STUDY_VIDEO, SESSION, TAKE);
@@ -413,10 +420,10 @@ async function rowOf(client: Client, table: string, keyColumn: string, key: stri
   return result.rows[0] ?? null;
 }
 
-/** The seven keys as the catalog holds them: oid and full definition. */
+/** The five keys and the two open ones as the catalog holds them: oid and full definition. */
 async function keyShapes(client: Client) {
   const shapes: Record<string, { oid: number; def: string }> = {};
-  for (const [table, name] of KEYS) {
+  for (const [table, name] of [...KEYS, ...OPEN_KEYS]) {
     const result = await client.query<{ oid: number; def: string }>(
       `select oid::int as oid, pg_get_constraintdef(oid) as def from pg_constraint
         where conname = $1 and conrelid = to_regclass($2)`,
@@ -527,7 +534,7 @@ afterAll(async () => {
 });
 
 describe('where the migration sits', () => {
-  test('after every migration that creates the seven keys, and applyFullSchema carries it', async () => {
+  test('after every migration that creates the five keys, and applyFullSchema carries it', async () => {
     const position = (file: string) => migrationFilesInOrder.indexOf(file);
     expect(position(MIGRATION_FILE)).toBeGreaterThan(-1);
     for (const [file] of CREATING) {
@@ -539,10 +546,10 @@ describe('where the migration sits', () => {
     });
   });
 
-  test('BEFORE holds the seven keys in the whole-key shape; AFTER, each scoped to its pointer alone', async () => {
+  test('BEFORE holds the five keys in the whole-key shape; AFTER, each scoped to its pointer alone, the two open ones untouched', async () => {
     const shapeOf = async (client: Client) => {
       const out: Record<string, string[] | null> = {};
-      for (const [table, name] of KEYS) {
+      for (const [table, name] of [...KEYS, ...OPEN_KEYS]) {
         const result = await client.query<{ cols: string[] | null }>(
           `select (select array_agg(a.attname::text order by a.attnum) from pg_attribute a
                     where a.attrelid = c.conrelid and a.attnum = any(c.confdelsetcols)) as cols
@@ -555,43 +562,38 @@ describe('where the migration sits', () => {
       }
       return out;
     };
+    const open = Object.fromEntries(OPEN_KEYS.map(([, name]) => [name, null]));
     await withClone(BEFORE, async (before) => {
-      expect(Object.values(await shapeOf(before))).toEqual(KEYS.map(() => null));
+      expect(await shapeOf(before)).toEqual({ ...Object.fromEntries(KEYS.map(([, name]) => [name, null])), ...open });
     });
     await withClone(AFTER, async (after) => {
-      expect(await shapeOf(after)).toEqual(Object.fromEntries(KEYS.map(([, name, pointer]) => [name, [pointer]])));
+      expect(await shapeOf(after)).toEqual({ ...Object.fromEntries(KEYS.map(([, name, pointer]) => [name, [pointer]])), ...open });
     });
   });
 });
 
-describe('the seven deletes: refused before, allowed after with only the pointer cleared', () => {
+describe('the five deletes: refused before, allowed after with only the pointer cleared', () => {
   const notNull = { code: '23502', column: 'organization_id' };
 
-  test('1. a recording session whose take and video link it', async () => {
-    const remove = (c: Client) => c.query('delete from pilot.recording_sessions where recording_session_id = $1', [SESSION_2]);
-    await withClone(BEFORE, async (before) => {
-      await expect(remove(before)).rejects.toMatchObject(notNull);
-    });
-    await withClone(AFTER, async (after) => {
-      const was = await rowOf(after, 'pilot.video_sessions', 'video_session_id', VIDEO_SESSION);
-      await remove(after);
-      const now = await rowOf(after, 'pilot.video_sessions', 'video_session_id', VIDEO_SESSION);
-      expect(now).toEqual({ ...was, recording_session_id: null, capture_take_id: null });
-      expect(await rowOf(after, 'pilot.capture_takes', 'capture_take_id', TAKE_2)).toBeNull();
-    });
-  });
-
-  test('2. a take a video links', async () => {
-    const remove = (c: Client) => c.query('delete from pilot.capture_takes where capture_take_id = $1', [TAKE]);
-    await withClone(BEFORE, async (before) => {
-      await expect(remove(before)).rejects.toMatchObject(notNull);
-    });
-    await withClone(AFTER, async (after) => {
-      const was = await rowOf(after, 'pilot.video_sessions', 'video_session_id', VIDEO_TAKE);
-      await remove(after);
-      // The video keeps its gym and its session; only the take goes.
-      expect(await rowOf(after, 'pilot.video_sessions', 'video_session_id', VIDEO_TAKE)).toEqual({ ...was, capture_take_id: null });
-    });
+  test('rows 1-2, left open: a take or a filming session a video links is still refused, and the video still names its take', async () => {
+    // Clearing only the pointer would make this teaching footage Film Study
+    // media (a null capture_take_id; OD-2026-09-28-006 ruling 1), so the
+    // delete keeps failing until the ACTIVE_WORK row "CAPDEL rows 1-2" is built.
+    for (const template of [BEFORE, AFTER] as const) {
+      await withClone(template, async (client) => {
+        const videos = async () => [
+          await rowOf(client, 'pilot.video_sessions', 'video_session_id', VIDEO_TAKE),
+          await rowOf(client, 'pilot.video_sessions', 'video_session_id', VIDEO_SESSION),
+        ];
+        const was = await videos();
+        expect(was.map((v) => v.capture_take_id)).toEqual([TAKE, TAKE_2]);
+        await expect(client.query('delete from pilot.capture_takes where capture_take_id = $1', [TAKE]))
+          .rejects.toMatchObject(notNull);
+        await expect(client.query('delete from pilot.recording_sessions where recording_session_id = $1', [SESSION_2]))
+          .rejects.toMatchObject(notNull);
+        expect(await videos()).toEqual(was);
+      });
+    }
   });
 
   test('3. a decision an execution links', async () => {
@@ -755,13 +757,8 @@ describe('condition 1: the calibration freeze and the cascades are unchanged', (
 describe('the keys still keep rows inside one gym and one set', () => {
   const foreignKey = (constraint: string) => ({ code: '23503', constraint });
 
-  test('a video naming another gym\'s take, an execution naming another gym\'s decision, a defence naming another annotator\'s punch', async () => {
+  test('an execution naming another gym\'s decision or run, a recognition naming another gym\'s standard, a defence or counter naming another annotator\'s punch', async () => {
     await withClone(AFTER, async (after) => {
-      await expect(addVideo(after, ORG, 'vid-capdel-cross', null, OTHER_TAKE))
-        .rejects.toMatchObject(foreignKey('video_sessions_capture_take_fk'));
-      await expect(addVideo(after, ORG, 'vid-capdel-cross-2', 'rs-capdel-other', null))
-        .rejects.toMatchObject(foreignKey('video_sessions_recording_session_fk'));
-
       const otherDecision = await addDecision(after, OTHER_ORG, ATHLETE, OTHER_COACH);
       await expect(addExecution(after, 'exec-capdel-cross', { decision: otherDecision }))
         .rejects.toMatchObject(foreignKey('pilot_intervention_executions_decision_fk'));
@@ -817,7 +814,7 @@ describe('re-running', () => {
     });
   });
 
-  test('the four migrations that created the keys, through their own runners, leave every key scoped', async () => {
+  test('the three migrations that created the keys, through their own runners, leave every key scoped', async () => {
     await withClone(AFTER, async (client) => {
       const shapes = await keyShapes(client);
       for (const [file, runner] of CREATING) {
@@ -848,13 +845,10 @@ describe('the first apply', () => {
         expect(held.rows.map((r) => r.relname)).toEqual([
           'behavior_standards',
           'calibration_annotation_events',
-          'capture_takes',
           'intervention_executions',
           'recognitions',
-          'recording_sessions',
           'session_script_runs',
           'shadow_decisions',
-          'video_sessions',
         ]);
       } finally {
         await client.query('ROLLBACK');
@@ -889,9 +883,8 @@ describe('the runner refuses', () => {
   test('a database the migration has not reached, naming every unscoped key', async () => {
     await withClone(BEFORE, async (before) => {
       await expect(readinessOnly(before)).rejects.toThrow(
-        'COMPOSITE_SET_NULL_SCOPE_NOT_READY: video_recording_session_scoped, video_capture_take_scoped, '
-        + 'execution_decision_scoped, execution_session_run_scoped, recognition_standard_scoped, '
-        + 'calibration_counter_scoped, calibration_defends_scoped',
+        'COMPOSITE_SET_NULL_SCOPE_NOT_READY: execution_decision_scoped, execution_session_run_scoped, '
+        + 'recognition_standard_scoped, calibration_counter_scoped, calibration_defends_scoped',
       );
     });
   });
@@ -906,7 +899,7 @@ describe('the runner refuses', () => {
       );
       await expect(applyMigrationTransaction(client, migrationSql))
         .rejects.toThrow('COMPOSITE_SET_NULL_SCOPE_NOT_READY: recognition_standard_scoped');
-      // Rolled back: the other six are still in the whole-key shape.
+      // Rolled back: the other four are still in the whole-key shape.
       const scoped = await client.query<{ n: number }>(
         `select count(*)::int as n from pg_constraint where confdelsetcols is not null
             and conname = any($1::text[])`,
@@ -918,9 +911,12 @@ describe('the runner refuses', () => {
 
   test('organization_id made nullable, the wrong fix for 23502', async () => {
     await withClone(AFTER, async (client) => {
-      await client.query('alter table pilot.video_sessions alter column organization_id drop not null');
-      await expect(readinessOnly(client))
-        .rejects.toThrow('COMPOSITE_SET_NULL_SCOPE_NOT_READY: video_recording_session_columns, video_capture_take_columns');
+      // organization_id is in each of the five tables' primary key, so it can
+      // only lose NOT NULL once that key is gone; recognitions' key is the one
+      // nothing points at.
+      await client.query('alter table pilot.recognitions drop constraint pilot_recognitions_pkey');
+      await client.query('alter table pilot.recognitions alter column organization_id drop not null');
+      await expect(readinessOnly(client)).rejects.toThrow('COMPOSITE_SET_NULL_SCOPE_NOT_READY: recognition_standard_columns');
     });
   });
 
