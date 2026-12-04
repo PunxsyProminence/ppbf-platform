@@ -6,6 +6,7 @@ import type { PilotRole } from './contracts';
 import { query, withTransaction } from './db';
 import { SERVABLE_GYM_WIDE_LIBRARY_DOCUMENT_SQL, SERVABLE_LIBRARY_SOURCE_SQL } from './libraryServability';
 import { PASSAGE_DISPLAY_RIGHTS, replayCitedPassage } from './shadowEvidence';
+import { describeFactSupport, type FactSupport } from './shadowPersonalizationGate';
 import {
   alsoCitedTiers,
   gradeableEvidence,
@@ -1271,6 +1272,61 @@ export async function submitMemoryCorrection(input: {
     );
     return { correctionId, status: 'applied' as const, factRemoved: (removed.rowCount ?? 0) > 0 };
   });
+}
+
+/** One remembered fact as its owner reads it (MEM-1). No weight: it is a sort key, never shown. */
+export interface OwnRememberedFact {
+  key: string;
+  /** Null when the stored value is not text: unknown, never shown as a value. */
+  value: string | null;
+  support: FactSupport;
+  /** Null on facts written before 2026-08-23, which carry no first sighting. */
+  firstObservedAt: string | null;
+  updatedAt: string | null;
+}
+
+/**
+ * What SHADOW remembers about the caller, so they can forget or replace it.
+ *
+ * Gated exactly like submitMemoryCorrection beside it (OVERWATCH GO on #2393,
+ * Q2 A): the caller's own account in the caller's own organization, board
+ * refused, and no parameter that could name anybody else. A Forget button
+ * needs the fact's key, and before this nothing showed a person their keys.
+ *
+ * The stored `confidence` is a hand-picked sort key that is never rendered
+ * (shadowUserProfile.ts); it does not leave the server. Support is the
+ * observation count in words, the same words the prompt uses.
+ */
+export async function listOwnRememberedFacts(actor: ActorIdentity): Promise<OwnRememberedFact[]> {
+  requireTenantOwner(actor);
+  if (actor.role === 'board') {
+    throw new Error('Forbidden: board role cannot access account-level SHADOW memory');
+  }
+  const rows = await query<{ remembered_facts: unknown }>(
+    `select remembered_facts
+       from pilot.shadow_user_profiles
+      where account_id = $1
+        and organization_id = $2`,
+    [actor.accountId, actor.organizationId],
+  );
+  const stored = rows[0]?.remembered_facts;
+  if (!Array.isArray(stored)) return [];
+
+  const facts: OwnRememberedFact[] = [];
+  for (const entry of stored) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const fact = entry as Record<string, unknown>;
+    // The key is what a correction names; without one there is nothing to forget.
+    if (typeof fact.key !== 'string' || !fact.key.trim()) continue;
+    facts.push({
+      key: fact.key,
+      value: typeof fact.value === 'string' ? fact.value : null,
+      support: describeFactSupport(typeof fact.observationCount === 'number' ? fact.observationCount : undefined),
+      firstObservedAt: typeof fact.firstObservedAt === 'string' ? fact.firstObservedAt : null,
+      updatedAt: typeof fact.updatedAt === 'string' ? fact.updatedAt : null,
+    });
+  }
+  return facts;
 }
 
 export async function queueHumanReview(input: {

@@ -279,6 +279,11 @@ export const BUILDING: readonly Door[] = [
     hint: 'Grant or revoke temporary access when a coach is covering another coach’s athlete.' },
   { href: '/admin/portrait-review', label: 'Portrait Review', room: 'office', roles: ['admin'],
     keywords: 'photo portrait review pending release block safeguarding' },
+  // The coach's own door (lane PRIV; OD-2026-12-03-015, "A: Build the coach
+  // screen (Recommended)"). The organization admin keeps the door above.
+  { href: '/coach/portrait-review', label: 'Portrait Review', room: 'office', roles: ['coach'],
+    keywords: 'photo portrait review pending release block safeguarding athlete',
+    hint: 'Look at the photos your athletes upload, then release or block them.' },
   { href: '/admin/credentials', label: 'Staff Credentials', room: 'office', roles: ['admin'],
     keywords: 'safesport certification background check cpr first aid credential verify queue expired expiring',
     hint: 'Verify submitted certification documents and confirm issue/expiry dates.' },

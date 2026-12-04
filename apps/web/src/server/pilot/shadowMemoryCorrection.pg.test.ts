@@ -52,7 +52,7 @@ jest.mock('./db', () => ({
   }),
 }));
 
-import { submitMemoryCorrection } from './shadowConversations';
+import { listOwnRememberedFacts, submitMemoryCorrection } from './shadowConversations';
 import { upsertRememberedFact } from './shadowUserProfile';
 
 jest.setTimeout(180_000);
@@ -247,6 +247,38 @@ describe('SHADOW memory corrections are applied, against real Postgres', () => {
       expect(await corrections(client)).toEqual([
         { account_id: ACCOUNT, fact_key: 'stance', corrected_value: 'southpaw', action: 'replace', status: 'applied' },
       ]);
+    });
+  });
+
+  // MEM-1 (#2393): the read behind the screen's list. Against real Postgres
+  // because the scope is the where clause; the mocked tests only read the SQL.
+  test('the read returns the requester\'s own facts, without the stored weight, and follows a forget', async () => {
+    await withDatabase('ppbf_test_memory_read', async (client) => {
+      const setFacts = `update pilot.shadow_user_profiles set remembered_facts = $3::jsonb
+                         where account_id = $1 and organization_id = $2`;
+      await client.query(setFacts, [OTHER_ACCOUNT, ORG, JSON.stringify([fact('other_person_fact', 'x')])]);
+      await client.query(setFacts, [ACCOUNT, OTHER_ORG, JSON.stringify([fact('other_gym_fact', 'y')])]);
+
+      const own = { support: 'single observation', firstObservedAt: null, updatedAt: '2026-10-01T00:00:00.000Z' };
+      expect(await listOwnRememberedFacts(actor)).toEqual([
+        { key: 'stance', value: 'orthodox', ...own },
+        { key: 'prefers_concise_answers', value: 'true', ...own },
+      ]);
+
+      await submitMemoryCorrection({ actor, factKey: 'stance', action: 'forget' });
+      expect((await listOwnRememberedFacts(actor)).map((item) => item.key)).toEqual(['prefers_concise_answers']);
+    });
+  });
+
+  // The scope proof, independent of the order Postgres returns rows in (the
+  // reader takes the first): each caller below has no profile of their own,
+  // while another account in the same gym and the same account in another
+  // gym do. A dropped account or organization condition returns their facts
+  // instead of [].
+  test('the read never falls through to another person in the gym, or the same account in another gym', async () => {
+    await withDatabase('ppbf_test_memory_read_scope', async () => {
+      expect(await listOwnRememberedFacts({ ...actor, accountId: 'acct-memory-no-profile' })).toEqual([]);
+      expect(await listOwnRememberedFacts({ ...actor, organizationId: 'org-memory-no-profile' })).toEqual([]);
     });
   });
 

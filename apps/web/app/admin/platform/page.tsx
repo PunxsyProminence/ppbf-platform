@@ -58,7 +58,14 @@ const DEMOTE_ROLES = [
   { value: 'volunteer', label: 'Volunteer' },
 ];
 
-type ArmedAction = 'invite' | 'athlete' | 'promote' | 'transfer' | 'disable' | 'restore' | 'grant' | 'revoke';
+// The roles the memberships route accepts (MANAGEABLE_ROLES in
+// app/api/pilot/platform/organizations/memberships/route.ts) less its legacy
+// 'admin' alias (lane OFF, OVERWATCH GO Q3 A on #2395).
+const MEMBERSHIP_ROLES = [...INVITABLE_ROLES, { value: 'parent', label: 'Parent' }];
+
+type ArmedAction =
+  | 'invite' | 'athlete' | 'promote' | 'transfer' | 'disable' | 'restore' | 'grant' | 'revoke'
+  | 'memberOn' | 'memberOff' | 'unbind';
 
 const ORG_STATUSES = ['active', 'inactive', 'suspended', 'pending'] as const;
 type OrgStatus = (typeof ORG_STATUSES)[number];
@@ -250,6 +257,17 @@ export default function PlatformConsole() {
   // (not gym-scoped) privilege flag -- POST /api/pilot/platform/users/master-shadow-access.
   const [shadowAccountId, setShadowAccountId] = useState('');
 
+  // One account's role and membership in the selected gym --
+  // POST /api/pilot/platform/organizations/memberships (lane OFF, OFF-2).
+  const [membershipAccountId, setMembershipAccountId] = useState('');
+  // Starts on Coach, not the gym's top role: a press that skips the drop-down
+  // does not hand out the admin role.
+  const [membershipRole, setMembershipRole] = useState('coach');
+
+  // Any account's Microsoft link, in any gym --
+  // POST /api/pilot/platform/users/microsoft-unbind (lane OFF, OFF-2).
+  const [unbindAccountId, setUnbindAccountId] = useState('');
+
   // The account write whose button was pressed once (F-084). The first press
   // only arms it, and the button then says what the second press does and to
   // which gym -- the Cancel Class pattern (app/schedule/page.tsx). The gym is
@@ -257,6 +275,13 @@ export default function PlatformConsole() {
   // what the write would send when it was armed: change the gym or any field
   // and the button is no longer armed, so the next press only arms it again.
   const [armed, setArmed] = useState<{ action: ArmedAction; target: string } | null>(null);
+
+  // A Gym Membership or Reset Microsoft Sign-In field drops its own section's
+  // armed write as soon as it changes, so going away and back never re-arms it
+  // without a press. A write armed in another section is left as it was.
+  function disarmIf(...actions: ArmedAction[]) {
+    setArmed((current) => (current && actions.includes(current.action) ? null : current));
+  }
 
   useEffect(() => {
     if (!hasPlatformAccess) {
@@ -494,11 +519,69 @@ export default function PlatformConsole() {
     }
   }
 
+  // upsertOrganizationMembership sets the account's own role, gym and on/off
+  // to the same and revokes every session (src/server/pilot/auth.ts); every
+  // sign-in refuses an account that is off.
+  async function changeMembership(activeFlag: boolean) {
+    const accountId = membershipAccountId.trim();
+    const roleLabel = MEMBERSHIP_ROLES.find((role) => role.value === membershipRole)?.label ?? membershipRole;
+    const gym = selectedGymName;
+    setIsBusy(true);
+    try {
+      await postJson('/api/pilot/platform/organizations/memberships', {
+        organization_id: selectedOrgId,
+        account_id: accountId,
+        role: membershipRole,
+        active_flag: activeFlag,
+      });
+      showFeedback(
+        'success',
+        activeFlag
+          ? `${accountId} is ${roleLabel} in ${gym}, membership on. They were signed out on every device.`
+          : `${accountId} is ${roleLabel} in ${gym}, membership off. They were signed out on every device and`
+            + ' cannot sign in until it is switched back on.',
+      );
+    } catch (error) {
+      showFeedback('error', error instanceof Error ? error.message : 'Failed to change that membership');
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  // The route answers `cleared`: true when a link was cleared (and every
+  // session revoked), false when none was linked and nothing was written
+  // (src/server/pilot/microsoftIdentityUnbind.ts).
+  async function resetMicrosoftSignIn() {
+    const accountId = unbindAccountId.trim();
+    setIsBusy(true);
+    try {
+      const result = await postJson('/api/pilot/platform/users/microsoft-unbind', { account_id: accountId });
+      showFeedback(
+        'success',
+        result.cleared === true
+          ? `${accountId}’s Microsoft sign-in is reset. They are signed out on every device, and nothing is`
+            + ' linked until they next sign in with Microsoft.'
+          : result.cleared === false
+            ? `${accountId} had no Microsoft account linked, so nothing changed.`
+            : `The reset for ${accountId} was accepted, but the answer did not say whether a Microsoft account`
+              + ' was linked.',
+      );
+    } catch (error) {
+      showFeedback('error', error instanceof Error ? error.message : 'Failed to reset that Microsoft sign-in');
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
   // What stops a write before it is armed, so an armed button never names a
-  // blank account. Master SHADOW access is the one write with no gym.
+  // blank account. Master SHADOW access and the Microsoft reset are the
+  // writes with no gym.
   function problemWith(action: ArmedAction): string | null {
     if (action === 'grant' || action === 'revoke') {
       return shadowAccountId.trim() ? null : 'Enter the account ID';
+    }
+    if (action === 'unbind') {
+      return unbindAccountId.trim() ? null : 'Enter the account ID';
     }
     if (!selectedOrgId) {
       return 'Choose a gym first';
@@ -516,6 +599,9 @@ export default function PlatformConsole() {
         return transferFromAccountId.trim() && transferToAccountId.trim()
           ? null
           : 'Enter both the current admin and the incoming admin';
+      case 'memberOn':
+      case 'memberOff':
+        return membershipAccountId.trim() ? null : 'Enter the account ID';
       default:
         return statusAccountId.trim() ? null : 'Enter the account ID';
     }
@@ -544,6 +630,18 @@ export default function PlatformConsole() {
         return `Press again: grant ${shadowAccountId.trim()} SHADOW access in every gym`;
       case 'revoke':
         return `Press again: revoke ${shadowAccountId.trim()}’s SHADOW access in every gym`;
+      case 'memberOn':
+      case 'memberOff': {
+        const roleLabel = MEMBERSHIP_ROLES.find((role) => role.value === membershipRole)?.label ?? membershipRole;
+        const set = `Press again: set ${membershipAccountId.trim()} as ${roleLabel} in ${gym}`;
+        return action === 'memberOn'
+          ? `${set}, membership on, and sign them out on every device`
+          : `${set}, membership off, and sign them out on every device; they cannot sign in until it is`
+            + ' switched back on';
+      }
+      case 'unbind':
+        return `Press again: if ${unbindAccountId.trim()} has a Microsoft account linked, unlink it and sign`
+          + ' them out on every device';
     }
   }
 
@@ -564,6 +662,11 @@ export default function PlatformConsole() {
       case 'grant':
       case 'revoke':
         return JSON.stringify([shadowAccountId.trim()]);
+      case 'memberOn':
+      case 'memberOff':
+        return JSON.stringify([selectedOrgId, membershipAccountId.trim(), membershipRole]);
+      case 'unbind':
+        return JSON.stringify([unbindAccountId.trim()]);
     }
   }
 
@@ -1122,6 +1225,65 @@ export default function PlatformConsole() {
         </section>
 
         <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+          <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Gym Membership</h2>
+          <p className="t-body mt-[var(--s3)]">
+            Sets one account&apos;s role in the selected gym and switches its membership on or off. The account&apos;s
+            own role and gym become these, it is switched on or off with them, and they are signed out on every
+            device. A membership it holds in another gym is left as it is.
+          </p>
+          <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+            <label className="field">
+              <span className="t-label">Account ID</span>
+              <input
+                type="text"
+                value={membershipAccountId}
+                onChange={(event) => {
+                  disarmIf('memberOn', 'memberOff');
+                  setMembershipAccountId(event.target.value);
+                }}
+                placeholder="account-id"
+                className="input font-mono"
+              />
+            </label>
+            <label className="field">
+              <span className="t-label">Role</span>
+              <select
+                value={membershipRole}
+                onChange={(event) => {
+                  disarmIf('memberOn', 'memberOff');
+                  setMembershipRole(event.target.value);
+                }}
+                className="select"
+              >
+                {MEMBERSHIP_ROLES.map((role) => (
+                  <option key={role.value} value={role.value}>
+                    {role.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid gap-[var(--s3)] sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={isBusy || !selectedOrgId}
+                onClick={(event) => pressToWrite(event, 'memberOn', () => changeMembership(true))}
+                className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {buttonLabel('memberOn', 'Set Role, Membership On')}
+              </button>
+              <button
+                type="button"
+                disabled={isBusy || !selectedOrgId}
+                onClick={(event) => pressToWrite(event, 'memberOff', () => changeMembership(false))}
+                className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {buttonLabel('memberOff', 'Set Role, Membership Off')}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
           <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Master SHADOW Access</h2>
           <p className="t-body mt-[var(--s3)]">
             Grants or revokes a standing, platform-wide privilege flag — not scoped to the gym selected
@@ -1157,6 +1319,38 @@ export default function PlatformConsole() {
                 {buttonLabel('revoke', 'Revoke Access')}
               </button>
             </div>
+          </div>
+        </section>
+
+        <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+          <h2 className="t-command" style={{ fontSize: 'var(--t-lg)' }}>Reset Microsoft Sign-In</h2>
+          <p className="t-body mt-[var(--s3)]">
+            Any other account, in any gym, not only the gym selected above. If a Microsoft account is linked to the
+            login, this unlinks it and signs them out on every device. Nothing is linked until they next sign in
+            with Microsoft.
+          </p>
+          <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+            <label className="field">
+              <span className="t-label">Account ID</span>
+              <input
+                type="text"
+                value={unbindAccountId}
+                onChange={(event) => {
+                  disarmIf('unbind');
+                  setUnbindAccountId(event.target.value);
+                }}
+                placeholder="account-id"
+                className="input font-mono"
+              />
+            </label>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={(event) => pressToWrite(event, 'unbind', resetMicrosoftSignIn)}
+              className="btn btn--ghost w-full disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {buttonLabel('unbind', 'Reset Microsoft Sign-In')}
+            </button>
           </div>
         </section>
       </div>

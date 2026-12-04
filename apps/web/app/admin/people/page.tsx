@@ -15,7 +15,7 @@ import { isMinor } from '@/src/lib/minorAge';
 // because sign-in copy drifted from the server's rule. This page carried that
 // drift: it told admins every invited adult needs the Microsoft tenant, while
 // the server signs coaches, staff, volunteers and parents in by emailed link.
-import { requiredCredentialFor } from '@/src/server/pilot/credentialPolicy';
+import { OFFLINE_LOCAL_PIN_ROLES, requiredCredentialFor } from '@/src/server/pilot/credentialPolicy';
 import type { PilotRole } from '@/src/server/pilot/contracts';
 import BackHome from '@/components/BackHome';
 import { staffDisplayNameFor } from '@/src/shared/coachDisplayName';
@@ -103,17 +103,70 @@ function isSwitchedOffAthlete(member: Member): boolean {
 }
 
 /**
+ * A login made on the old PIN path for someone who is not an athlete (the
+ * stranded-guardian finding, #115). Nothing signs it in: the Microsoft sign-in
+ * matches provider 'microsoft' only, and a session on a non-athlete
+ * ppbf_local account is revoked the moment it is read (auth.ts).
+ */
+function isOldPinLogin(member: Member): boolean {
+  return member.auth_provider === 'ppbf_local' && member.role !== 'athlete';
+}
+
+/**
+ * Repair Sign-In: the rows POST /api/pilot/admin/accounts/repair-auth-provider
+ * repairs, as far as the roster shows them (its SQL also needs the login
+ * switched on and a sign-in address, and refuses the platform owner,
+ * auth.ts repairStrandedGuardianAuthProvider). A repaired platform owner login
+ * would still be refused by the Microsoft sign-in unless it is the primary
+ * owner's, so the row never offers it.
+ */
+function canRepairSignIn(member: Member): boolean {
+  return isOldPinLogin(member)
+    && member.role !== 'platform_owner'
+    && !isSwitchedOffRow(member)
+    && Boolean(member.login_email?.trim());
+}
+
+/**
+ * Reset Microsoft Sign-In (CL-A19, OD-2026-10-06-016): only a Microsoft-provider
+ * login can hold a Microsoft link, and the route acts on an active member of
+ * this gym, never the platform owner and never the caller (whose own row is
+ * left out where the page draws it).
+ */
+function canResetMicrosoft(member: Member): boolean {
+  return member.auth_provider === 'microsoft' && member.role !== 'platform_owner' && !isSwitchedOffRow(member);
+}
+
+/** How a repaired login signs in, from the credential policy, as the Sign-in column says it. */
+function repairedSignInWords(role: string, email: string): string {
+  let credential: ReturnType<typeof requiredCredentialFor> | null = null;
+  try {
+    credential = requiredCredentialFor({ role: role as PilotRole });
+  } catch {
+    credential = null;
+  }
+  if (credential === 'magic_link') return `with an emailed link sent to ${email}`;
+  if (credential === 'microsoft') return `with Microsoft, as ${email}`;
+  return `as ${email}`;
+}
+
+/**
  * The armed controls a row still shows after a re-read. An armed control is
  * kept only while its row still offers it: one armed before the row changed
  * (switched off, reset to a new code, redeemed elsewhere) must not come back
  * armed, one tap from acting, when the row offers it again.
  */
-function rowStillOffers(member: Member | undefined, control: 'code' | 'signOut' | 'deactivate'): boolean {
+function rowStillOffers(
+  member: Member | undefined,
+  control: 'code' | 'signOut' | 'deactivate' | 'reset' | 'repair',
+): boolean {
   if (!member) return false;
   if (control === 'code') {
     return member.auth_provider === 'ppbf_local' && member.role === 'athlete' && !isSwitchedOffAthlete(member);
   }
   if (control === 'signOut') return !isSwitchedOffAthlete(member);
+  if (control === 'reset') return canResetMicrosoft(member);
+  if (control === 'repair') return canRepairSignIn(member);
   return canSwitchSignIn(member) && !isSwitchedOffRow(member);
 }
 
@@ -335,12 +388,24 @@ function roleLabel(role: string): string {
 function signInStatus(
   member: Member,
   guardianLinkCount: number | null,
+  viewerOnMicrosoft: boolean,
 ): { label: string; tone: 'ok' | 'pending' | 'blocked' } {
   if (member.role === 'athlete' && member.auth_provider === 'ppbf_local' && !member.has_pin) {
     return { label: 'Awaiting activation', tone: 'pending' };
   }
   if (!member.active_flag || !member.membership_active) {
     return { label: 'Deactivated', tone: 'blocked' };
+  }
+
+  // Before the role's door below: that door is not open to this login. Not
+  // said of an organization admin or coach seen from a PIN session: an admin
+  // is on one only in the offline local runtime, where those two roles do
+  // sign in by PIN (credentialPolicy OFFLINE_LOCAL_PIN_ROLES).
+  if (
+    isOldPinLogin(member)
+    && (viewerOnMicrosoft || !(OFFLINE_LOCAL_PIN_ROLES as readonly string[]).includes(member.role))
+  ) {
+    return { label: 'Cannot sign in: old PIN login', tone: 'blocked' };
   }
 
   if (member.role === 'parent') {
@@ -414,7 +479,14 @@ function WrongRoleNotice() {
   );
 }
 
-function PeopleConsoleContent({ microsoftSession }: { readonly microsoftSession: boolean }) {
+function PeopleConsoleContent({
+  microsoftSession,
+  ownAccountId,
+}: {
+  readonly microsoftSession: boolean;
+  /** The signed-in admin's account: Reset Microsoft Sign-In is never offered on it (the route refuses it). */
+  readonly ownAccountId: string | null;
+}) {
   // Read once from the address. Nothing behind RoleSessionGate renders on the
   // server, so this first render is already the browser's.
   const [tab, setTab] = useState<Tab>(tabFromAddress);
@@ -478,6 +550,12 @@ function PeopleConsoleContent({ microsoftSession }: { readonly microsoftSession:
      beside the armed Sign Out and Deactivate, so it is armed per row the same
      way and names what it does before it does it. */
   const [codeArmedId, setCodeArmedId] = useState<string | null>(null);
+  /* SIGN-IN RECOVERY (lane OFF, OFF-1). Reset Microsoft Sign-In unlinks a
+     login's Microsoft account and signs the person out everywhere (CL-A19,
+     OD-2026-10-06-016); Repair Sign-In moves an old-PIN login onto the door
+     its role signs in by (#115). Each armed per row, like Deactivate. */
+  const [resetArmedId, setResetArmedId] = useState<string | null>(null);
+  const [repairArmedId, setRepairArmedId] = useState<string | null>(null);
   /* THE NAME THE GYM TYPES for a coach or staff member (parent-portal Q1
      part B; the screens that name coaches read it from the next pull request
      on, so this page claims nothing about what families see). One row edits at a time;
@@ -589,6 +667,8 @@ function PeopleConsoleContent({ microsoftSession }: { readonly microsoftSession:
       setCodeArmedId((id) => (rowStillOffers(byId(id), 'code') ? id : null));
       setRevokeArmedId((id) => (rowStillOffers(byId(id), 'signOut') ? id : null));
       setDeactivateArmedId((id) => (rowStillOffers(byId(id), 'deactivate') ? id : null));
+      setResetArmedId((id) => (rowStillOffers(byId(id), 'reset') ? id : null));
+      setRepairArmedId((id) => (rowStillOffers(byId(id), 'repair') ? id : null));
       // A role filter nobody holds any more is dropped for good: left in place,
       // it would switch itself back on when someone with that role is added later.
       setRosterRole((role) => (role === 'all' || nextMembers.some((m) => roleLabel(m.role) === role) ? role : 'all'));
@@ -763,6 +843,8 @@ function PeopleConsoleContent({ microsoftSession }: { readonly microsoftSession:
     accountId === revokeArmedId
     || accountId === codeArmedId
     || accountId === deactivateArmedId
+    || accountId === resetArmedId
+    || accountId === repairArmedId
     || accountId === nameEditId
     || accountId === pendingUnlink?.accountId
     || accountId === pendingMove?.accountId;
@@ -1363,6 +1445,82 @@ function PeopleConsoleContent({ microsoftSession }: { readonly microsoftSession:
   }
 
   /**
+   * Reset Microsoft Sign-In: POST /api/pilot/admin/accounts/microsoft-unbind.
+   * `cleared` false means no Microsoft account was linked, and the server
+   * wrote nothing; anything but a boolean is said to be unknown, not guessed.
+   */
+  async function handleResetMicrosoft(accountId: string) {
+    setBusy(true);
+    setNotice('');
+    setError('');
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/admin/accounts/microsoft-unbind`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ account_id: accountId }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; cleared?: unknown };
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.error || 'Could not reset that Microsoft sign-in');
+      }
+      setResetArmedId(null);
+      const who = personLabel(accountId);
+      setNotice(
+        payload.cleared === true
+          ? `${who}'s Microsoft sign-in is reset. They are signed out on every device, and nothing is linked until they next sign in with Microsoft.`
+          : payload.cleared === false
+            ? `${who} had no Microsoft account linked, so nothing changed.`
+            : `The reset for ${who} was accepted, but the answer did not say whether a Microsoft account was linked.`,
+      );
+      await load();
+    } catch (resetError) {
+      setError(resetError instanceof Error ? resetError.message : 'Could not reset that Microsoft sign-in');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Repair Sign-In: POST /api/pilot/admin/accounts/repair-auth-provider. The
+   * roster is re-read, so the row shows what the server now holds.
+   */
+  async function handleRepairSignIn(accountId: string) {
+    setBusy(true);
+    setNotice('');
+    setError('');
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/admin/accounts/repair-auth-provider`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ account_id: accountId }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        role?: string;
+        login_email?: string;
+      };
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.error || 'Could not repair that sign-in');
+      }
+      setRepairArmedId(null);
+      const who = personLabel(accountId);
+      setNotice(
+        payload.role && payload.login_email
+          ? `${who} can now sign in, ${repairedSignInWords(payload.role, payload.login_email)}.`
+          : `${who} can now sign in.`,
+      );
+      await load();
+    } catch (repairError) {
+      setError(repairError instanceof Error ? repairError.message : 'Could not repair that sign-in');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
    * Set or clear the name the gym types for a coach or staff member. Blank
    * clears it. The roster is re-read, so the row shows what the server holds.
    */
@@ -1622,9 +1780,13 @@ function PeopleConsoleContent({ microsoftSession }: { readonly microsoftSession:
                   ▲ {strandedGuardians.length} guardian{strandedGuardians.length === 1 ? '' : 's'} linked to no athlete
                 </p>
                 <p className="t-body mt-[var(--s2)]">
-                  {strandedGuardians.length === 1 ? 'This account signs in' : 'These accounts sign in'} successfully and
-                  then {strandedGuardians.length === 1 ? 'shows' : 'show'} no children at all. Add the same email
-                  address again on “Add Coach, Staff Or Guardian”, choose Parent / Guardian, and name their athlete.
+                  Signed in, {strandedGuardians.length === 1 ? 'this account shows' : 'these accounts show'} no
+                  children at all. Add the same email address again on “Add Coach, Staff Or Guardian”, choose
+                  Parent / Guardian, and name their athlete.
+                  {/* staffProvisioning refuses an address held by a ppbf_local login.
+                      Said only where the row draws Repair Sign-In. */}
+                  {microsoftSession && strandedGuardians.some(canRepairSignIn)
+                    && ' A login marked “Cannot sign in: old PIN login” needs Repair Sign-In on its row first.'}
                 </p>
                 <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
                   {strandedGuardians.map((guardian) => (
@@ -1779,7 +1941,7 @@ function PeopleConsoleContent({ microsoftSession }: { readonly microsoftSession:
                     const isGuardian = member.role === 'parent';
                     const memberLinks = guardianLinksByAccount.get(member.account_id) || [];
                     const linkCount = !isGuardian ? null : guardianLinksAvailable ? memberLinks.length : null;
-                    const status = signInStatus(member, linkCount);
+                    const status = signInStatus(member, linkCount, microsoftSession);
                     const isDeactivatable = canSwitchSignIn(member);
                     const isSwitchedOff = isSwitchedOffRow(member);
 
@@ -2002,14 +2164,23 @@ function PeopleConsoleContent({ microsoftSession }: { readonly microsoftSession:
 
                           {isGuardian && guardianLinksAvailable && memberLinks.length === 0 && (
                             /* The state itself is on the Sign-in badge
-                               ("Linked to no athlete — would see nothing"), so
-                               this line is the repair instruction and takes the
-                               register's own ink. --restricted-ink is a light
-                               ink for a dark ground and would have vanished on
-                               the sheet. */
+                               ("Linked to no athlete — would see nothing", or
+                               "Cannot sign in: old PIN login"), so this line is
+                               the repair instruction and takes the register's
+                               own ink. --restricted-ink is a light ink for a
+                               dark ground and would have vanished on the sheet.
+                               An invite refuses an address held by a ppbf_local
+                               login (staffProvisioning), so that one is
+                               repaired first. */
                             <p className="max-w-[34ch]">
-                              This guardian resolves no children, so they sign in to an empty page. Invite the same
-                              email address again on “Add Coach, Staff Or Guardian” and name the athlete to repair it.
+                              {isOldPinLogin(member)
+                                ? microsoftSession && canRepairSignIn(member)
+                                  ? 'This guardian resolves no children. Use Repair Sign-In first, then invite the same'
+                                    + ' email address again on “Add Coach, Staff Or Guardian” and name the athlete.'
+                                  : 'This guardian resolves no children.'
+                                : 'This guardian resolves no children, so they sign in to an empty page. Invite the same'
+                                  + ' email address again on “Add Coach, Staff Or Guardian” and name the athlete to'
+                                  + ' repair it.'}
                             </p>
                           )}
                         </td>
@@ -2164,6 +2335,89 @@ function PeopleConsoleContent({ microsoftSession }: { readonly microsoftSession:
                                   className="btn btn--ghost disabled:opacity-50"
                                 >
                                   Deactivate
+                                </button>
+                              )
+                            )}
+
+                            {/* Not on the admin's own row: the route refuses
+                                it, and an admin who can sign in is linked. */}
+                            {microsoftSession && canResetMicrosoft(member) && ownAccountId !== null
+                              && member.account_id !== ownAccountId && (
+                              resetArmedId === member.account_id ? (
+                                <>
+                                  <p className="max-w-[34ch]">
+                                    If a Microsoft account is linked to {personLabel(member.account_id)}&apos;s login,
+                                    this unlinks it and signs them out on every device. Nothing is linked until they
+                                    next sign in with Microsoft.
+                                  </p>
+                                  <div className="flex flex-wrap gap-[var(--s2)]">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleResetMicrosoft(member.account_id)}
+                                      className="btn btn--danger disabled:opacity-50"
+                                    >
+                                      Confirm Reset
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => setResetArmedId(null)}
+                                      className="btn btn--ghost disabled:opacity-50"
+                                    >
+                                      Keep
+                                    </button>
+                                  </div>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  aria-label={`Reset Microsoft sign-in for ${personLabel(member.account_id)}`}
+                                  onClick={() => setResetArmedId(member.account_id)}
+                                  className="btn btn--ghost disabled:opacity-50"
+                                >
+                                  Reset Microsoft Sign-In
+                                </button>
+                              )
+                            )}
+
+                            {microsoftSession && canRepairSignIn(member) && (
+                              repairArmedId === member.account_id ? (
+                                <>
+                                  <p className="max-w-[34ch]">
+                                    Moves {personLabel(member.account_id)}&apos;s login off the old PIN record, which
+                                    signs in athletes only. After this they sign in{' '}
+                                    {repairedSignInWords(member.role, (member.login_email ?? '').trim())}.
+                                  </p>
+                                  <div className="flex flex-wrap gap-[var(--s2)]">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void handleRepairSignIn(member.account_id)}
+                                      className="btn--lever disabled:opacity-50"
+                                    >
+                                      Confirm Repair
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => setRepairArmedId(null)}
+                                      className="btn btn--ghost disabled:opacity-50"
+                                    >
+                                      Keep
+                                    </button>
+                                  </div>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  aria-label={`Repair sign-in for ${personLabel(member.account_id)}`}
+                                  onClick={() => setRepairArmedId(member.account_id)}
+                                  className="btn--lever disabled:opacity-50"
+                                >
+                                  Repair Sign-In
                                 </button>
                               )
                             )}
@@ -2803,7 +3057,12 @@ function PeopleConsoleRoleSwitch() {
 
   // Name edits go through a Microsoft-only write (PATCH /api/pilot/admin/staff);
   // a local PIN session can read this list but not save a name.
-  return <PeopleConsoleContent microsoftSession={session.authProvider === 'microsoft'} />;
+  return (
+    <PeopleConsoleContent
+      microsoftSession={session.authProvider === 'microsoft'}
+      ownAccountId={session.accountId ?? null}
+    />
+  );
 }
 
 export default function PeopleConsolePage() {
