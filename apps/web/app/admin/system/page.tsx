@@ -50,6 +50,9 @@ interface InventoryRow {
   athleteData: boolean;
   writes: boolean;
   notes: string;
+  // Read from the inventory for the routes no screen calls (MISSING_WORK_MEASUREMENT B3, SYS-1).
+  whatItDoes?: string;
+  calledBy?: string;
 }
 
 const ROUTES = routeInventory as InventoryRow[];
@@ -259,6 +262,8 @@ function PlatformSystemView() {
             <thead>
               <tr>
                 <th scope="col">Route</th>
+                <th scope="col">What it does</th>
+                <th scope="col">Who calls it</th>
                 <th scope="col">Gate</th>
                 <th scope="col">Roles admitted</th>
                 <th scope="col">Writes</th>
@@ -271,6 +276,8 @@ function PlatformSystemView() {
               {ROUTES.map((route) => (
                 <tr key={route.id}>
                   <td>{route.method} {route.path}</td>
+                  <td>{route.whatItDoes ?? 'Not recorded'}</td>
+                  <td>{route.calledBy ?? 'Not recorded'}</td>
                   <td>{route.gate}</td>
                   <td>{route.rolesAdmitted.length > 0 ? route.rolesAdmitted.join(', ') : 'None listed'}</td>
                   <td>{yesNo(route.writes)}</td>
