@@ -255,16 +255,21 @@ describe('Gym Membership', () => {
     expect(postsTo(posts, MEMBERSHIPS)).toHaveLength(0);
   });
 
-  test('changing the role away and back does not re-arm it: the next press only arms', async () => {
+  test.each([
+    {
+      field: 'role',
+      away: () => fireEvent.change(membership().getByLabelText('Role'), { target: { value: 'organization_admin' } }),
+      back: () => fireEvent.change(membership().getByLabelText('Role'), { target: { value: 'coach' } }),
+    },
+    { field: 'account', away: () => fillMembership('acct-8'), back: () => fillMembership('acct-7') },
+  ])('changing the $field away and back does not re-arm it: the next press only arms', async ({ away, back }) => {
     const { posts } = mountDesk();
     await chooseGym();
     fillMembership('acct-7', 'coach');
     fireEvent.click(membership().getByRole('button', { name: 'Set Role, Membership On' }));
 
-    fireEvent.change(membership().getByLabelText('Role'), { target: { value: 'organization_admin' } });
-    fireEvent.change(membership().getByLabelText('Role'), { target: { value: 'coach' } });
-    fillMembership('acct-8');
-    fillMembership('acct-7');
+    away();
+    back();
 
     expect(membership().getByRole('button', { name: 'Set Role, Membership On' })).toBeInTheDocument();
     fireEvent.click(membership().getByRole('button', { name: 'Set Role, Membership On' }));
