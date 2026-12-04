@@ -3320,7 +3320,7 @@
     "id": "app/api/pilot/auth/logout/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/auth/logout",
-    "gate": "requirePrincipalForSignOut (no role check; admits a session that still owes a PIN change so it can sign out)",
+    "gate": "requirePrincipalForSignOut, then requireLabellingPrincipal when that finds nobody (no role check; admits a session that still owes a PIN change, and a labelling session, so it can sign out)",
     "rolesAdmitted": [
       "any-authenticated"
     ],
@@ -3333,7 +3333,8 @@
     "notes": "logout/route.ts revokes only the cookie's own token (logoutWithToken) and writes a logout audit row. Touches only the caller's session. The gate is the sign-out reader (http.ts requirePrincipalForSignOut): same authentication as requirePrincipal without the mustChangePin stop, so a user forced to change PIN can log out of a shared tablet; signOutGate.convention.test.ts pins its callers to the two logout routes.",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipalForSignOut"
+        "requirePrincipalForSignOut",
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [],
       "roleLiterals": []

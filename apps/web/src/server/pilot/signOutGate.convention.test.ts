@@ -77,7 +77,9 @@ const EXEMPT_READER_HANDLERS: Record<string, string[]> = {
   // 'labelling_pin', PUNCH-1 item 4). resolvePrincipal refuses one, so every
   // other gate does; these handlers are the whole list of what a labelling
   // session reaches. PR 4a-2 adds the labelling page's own 18 handlers here.
+  // auth/logout takes one too (ruling 4a-1-Q A): it only takes access away.
   requireLabellingPrincipal: [
+    'app/api/pilot/auth/logout/route.ts#POST',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts#GET',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts#PUT',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts#DELETE',
@@ -127,6 +129,7 @@ const EXEMPT_READER_FILES: Record<string, string[]> = {
   ],
   requireLabellingPrincipal: [
     'src/server/pilot/http.ts',
+    'app/api/pilot/auth/logout/route.ts',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts',
     'src/server/pilot/routeGateWalk.ts',
     'src/server/pilot/apiRouteInventory.json',

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { POST } from './route';
-import { logoutWithToken, resolvePrincipal } from '@/src/server/pilot/auth';
+import { logoutWithToken, resolveLabellingPrincipal, resolvePrincipal } from '@/src/server/pilot/auth';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { PILOT_SESSION_COOKIE } from '@/src/server/pilot/env';
@@ -18,7 +18,7 @@ import {
 // unauthenticated does -- rather than a stub standing in for the gate.
 jest.mock('@/src/server/pilot/auth', () => {
   const actual = jest.requireActual('@/src/server/pilot/auth');
-  return { ...actual, resolvePrincipal: jest.fn(), logoutWithToken: jest.fn() };
+  return { ...actual, resolvePrincipal: jest.fn(), resolveLabellingPrincipal: jest.fn(), logoutWithToken: jest.fn() };
 });
 
 jest.mock('@/src/server/pilot/audit', () => ({
@@ -26,8 +26,13 @@ jest.mock('@/src/server/pilot/audit', () => ({
 }));
 
 const mockResolvePrincipal = resolvePrincipal as jest.Mock;
+const mockResolveLabelling = resolveLabellingPrincipal as jest.Mock;
 const mockLogoutWithToken = logoutWithToken as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
+
+beforeEach(() => {
+  mockResolveLabelling.mockResolvedValue(null);
+});
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -116,6 +121,28 @@ describe('POST /api/pilot/auth/logout', () => {
 
     expect(response.status).toBe(200);
     expect(mockLogoutWithToken).toHaveBeenCalledWith('tablet-token');
+  });
+
+  test('a labelling session signs out too, only when the full reader finds nobody (ruling 4a-1-Q A)', async () => {
+    mockResolvePrincipal.mockResolvedValue(null);
+    mockResolveLabelling.mockResolvedValueOnce({
+      ...bootstrapPinPrincipal({ accountId: 'acct-coach-1', role: 'coach', authProvider: 'microsoft', mustChangePin: false }),
+      signInMethod: 'labelling_pin',
+      labellingModeId: 'mode-1',
+      expiresAt: new Date('2026-12-05T12:00:00.000Z'),
+    });
+
+    const response = await POST(makeRequest());
+
+    expect(response.status).toBe(200);
+    expect(mockLogoutWithToken).toHaveBeenCalledWith('tablet-token');
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'logout', actor_account_id: 'acct-coach-1' }));
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)?.maxAge).toBe(0);
+
+    jest.clearAllMocks();
+    mockResolvePrincipal.mockResolvedValueOnce(bootstrapPinPrincipal());
+    await POST(makeRequest());
+    expect(mockResolveLabelling).not.toHaveBeenCalled();
   });
 
   test('401 when the cookie resolves to nobody (revoked, expired, deleted or unknown token)', async () => {

@@ -91,6 +91,9 @@ import { requirePageRole } from './pageGuard';
 import { clearRateLimit } from './rateLimit';
 import { createOpaqueToken, hashToken } from './security';
 
+/** The key a labelling row is stored under (ruling 4a-m-Q2 A), stated here independently. */
+const labellingKey = (token: string) => `labelling:${hashToken(token)}`;
+
 const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
 ) => Promise<Record<string, unknown>>;
@@ -111,6 +114,8 @@ const COACH_B = 'coach-lm-b';
 const ADMIN_C = 'admin-lm-c';
 const PIN_A = '2580';
 const PIN_B = '3691';
+const LOCAL_COACH = 'coach-lm-local';
+const PIN_LOCAL = '4702';
 const MODE_URL = 'http://localhost/api/pilot/teach-shadow/labelling-mode';
 
 let PG_PORT: number;
@@ -166,8 +171,8 @@ async function row(token: string) {
     `select account_id, organization_id, sign_in_method, labelling_mode_id, revoked_at, created_at, expires_at,
             expires_at - created_at = interval '60 minutes' as exactly_an_hour,
             extract(epoch from expires_at - now())::float as seconds_left
-       from pilot.session_tokens where token_hash = $1`,
-    [hashToken(token)],
+       from pilot.session_tokens where token_hash in ($1, $2)`,
+    [hashToken(token), labellingKey(token)],
   );
   return rows[0] ?? null;
 }
@@ -356,21 +361,29 @@ describe('the default deny: a labelling session reaches nothing outside its list
     expect((await labellerPinGet(request('GET', fullToken, url))).status).toBe(200);
   });
 
-  // OBSERVED, not chosen here: 4a-1 does not change either sign-out route
-  // (review of 4a-m, F3 is with App Overwatch). Today both answer 401 to a
-  // labelling cookie, revoke nothing and clear nothing; DELETE labelling-mode
-  // is what ends the mode. If the sign-outs join the list, this test changes.
-  test('today the two sign-out routes refuse it with 401, leave its row live and leave its cookie set', async () => {
+  test('the row is stored under its labelling: key, which the plain-hash lookup of every older build never finds', async () => {
     const { token } = await startMode(COACH_A);
-    for (const [post, url] of [
-      [logoutPost, 'http://localhost/api/pilot/auth/logout'],
-      [logoutAllPost, 'http://localhost/api/pilot/auth/logout-all'],
-    ] as const) {
-      const response = await post(request('POST', token, url));
-      expect(response.status).toBe(401);
-      expect(response.cookies.get(PILOT_SESSION_COOKIE)).toBeUndefined();
-    }
+    const byPlainKey = await client.query('select 1 from pilot.session_tokens where token_hash = $1', [hashToken(token)]);
+    expect(byPlainKey.rowCount).toBe(0);
+    const byLabellingKey = await client.query('select sign_in_method from pilot.session_tokens where token_hash = $1', [labellingKey(token)]);
+    expect(byLabellingKey.rows).toEqual([{ sign_in_method: 'labelling_pin' }]);
+  });
+
+  // Ruling 4a-1-Q A: /auth/logout takes a labelling session, as it only takes
+  // access away; /auth/logout-all does not.
+  test('/auth/logout revokes the labelling row and clears the cookie; logout-all still refuses it with 401', async () => {
+    const { token } = await startMode(COACH_A);
+    const phone = await fullSession(COACH_A);
+    const refused = await logoutAllPost(request('POST', token, 'http://localhost/api/pilot/auth/logout-all'));
+    expect(refused.status).toBe(401);
+    expect(refused.cookies.get(PILOT_SESSION_COOKIE)).toBeUndefined();
     expect((await row(token)).revoked_at).toBeNull();
+
+    const response = await logoutPost(request('POST', token, 'http://localhost/api/pilot/auth/logout'));
+    expect(response.status).toBe(200);
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)).toMatchObject({ value: '', maxAge: 0, httpOnly: true, path: '/' });
+    expect((await row(token)).revoked_at).not.toBeNull();
+    expect((await row(phone)).revoked_at).toBeNull();
   });
 });
 
@@ -484,7 +497,7 @@ describe('switch, and the clock', () => {
               b.expires_at = a.expires_at as same_end, b.revoked_at
          from pilot.session_tokens a, pilot.session_tokens b
         where a.token_hash = $1 and b.token_hash = $2`,
-      [hashToken(token), hashToken(next.value)],
+      [labellingKey(token), labellingKey(next.value)],
     );
     expect(rows[0]).toEqual({ account_id: COACH_B, labelling_mode_id: modeId, first_revoked: true, same_end: true, revoked_at: null });
     const left = (await row(next.value)).seconds_left;
@@ -633,6 +646,32 @@ describe('the existing ways to end every session end a labelling session too', (
     expect(response.status).toBe(200);
     expect(await resolveLabellingPrincipal(request('GET', tablet.token))).toBeNull();
     expect((await modeStateRoute(request('GET', tablet.token))).status).toBe(401);
+  });
+
+  // Labeller eligibility does not read auth_provider, so a ppbf_local coach can
+  // be picked; outside the offline exception resolvePrincipal's privileged
+  // local-PIN branch then refuses the row and revokes it, by its labelling key.
+  test('the privileged local-PIN check, for a labeller on a ppbf_local account', async () => {
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag) values ($1, 'coach', $2, 'ppbf_local', true)`,
+      [LOCAL_COACH, ORG],
+    );
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+      [LOCAL_COACH, ORG],
+    );
+    await setOwnLabellerCredential({ organizationId: ORG, accountId: LOCAL_COACH, displayName: 'Coach L', pin: PIN_LOCAL });
+    try {
+      const { token } = await startMode(COACH_A);
+      const response = await switchRoute(request('PUT', token, MODE_URL, { account_id: LOCAL_COACH, pin: PIN_LOCAL }));
+      expect(response.status).toBe(200);
+      const next = response.cookies.get(PILOT_SESSION_COOKIE)!.value;
+      expect((await row(next)).revoked_at).toBeNull();
+      expect(await resolveLabellingPrincipal(request('GET', next))).toBeNull();
+      expect((await row(next)).revoked_at).not.toBeNull();
+    } finally {
+      await client.query('delete from pilot.labeller_credentials where account_id = $1', [LOCAL_COACH]);
+    }
   });
 
   test('an organization admin\'s revoke of the labeller', async () => {

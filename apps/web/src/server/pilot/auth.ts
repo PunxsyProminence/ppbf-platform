@@ -581,9 +581,10 @@ export async function loginWithMicrosoftEmail(
   };
 }
 
-// The token_hash a labelling row is stored and found under: the one place to
-// change if labelling rows get a key of their own (4a-m review A, M2).
-const labellingTokenHash = hashToken;
+// The token_hash a labelling row is stored and found under (4a-m-Q2 A): an
+// equality lookup on the plain hash, as every build before 4a-1 does, never
+// finds one. pilot_session_tokens_labelling_token_key_check holds it.
+const labellingTokenHash = (token: string): string => `labelling:${hashToken(token)}`;
 
 /**
  * THE DEFAULT DENY for a labelling session (PUNCH-1 item 4): every gate reads
@@ -716,9 +717,10 @@ async function readSession(
       || !pinLoginPermitted({ role: row.home_role }, pinPolicyContext)
     )
   ) {
+    // A labeller may be a ppbf_local account, so this can be a labelling row.
     await query(
       'update pilot.session_tokens set revoked_at = now() where token_hash = $1 and revoked_at is null',
-      [tokenHash],
+      [row.sign_in_method === 'labelling_pin' ? labellingTokenHash(token) : tokenHash],
     );
     return null;
   }
@@ -885,10 +887,12 @@ export async function endLabellingMode(principal: LabellingPrincipal): Promise<b
   });
 }
 
+/** Revokes the cookie's own row, under either key: a full session's or a labelling one's. */
 export async function logoutWithToken(token: string): Promise<void> {
-  const tokenHash = hashToken(token);
-
-  await query('update pilot.session_tokens set revoked_at = now() where token_hash = $1 and revoked_at is null', [tokenHash]);
+  await query(
+    'update pilot.session_tokens set revoked_at = now() where token_hash in ($1, $2) and revoked_at is null',
+    [hashToken(token), labellingTokenHash(token)],
+  );
 }
 
 // Used by organization-admin-triggered revocation. Authorizes the target

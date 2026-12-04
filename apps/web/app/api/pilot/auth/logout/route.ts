@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { logoutWithToken } from '@/src/server/pilot/auth';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { PILOT_SESSION_COOKIE } from '@/src/server/pilot/env';
-import { jsonError, requirePrincipalForSignOut } from '@/src/server/pilot/http';
+import { jsonError, requireLabellingPrincipal, requirePrincipalForSignOut } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
 
@@ -14,10 +14,17 @@ export const runtime = 'nodejs';
  * a PIN change must be able to sign out of a shared gym tablet. This route
  * serves no data -- it only revokes the caller's token and clears the cookie
  * -- so the bootstrap-PIN stop protects nothing here (http.ts).
+ *
+ * For the same reason a labelling session (PUNCH-1 item 4, ruling 4a-1-Q A)
+ * signs out here too, through requireLabellingPrincipal, tried only when the
+ * full reader finds nobody. logout-all does not take one.
  */
 export async function POST(request: NextRequest) {
   try {
-    const principal = await requirePrincipalForSignOut(request);
+    const principal = await requirePrincipalForSignOut(request).catch((error: unknown) => {
+      if (error instanceof Error && error.message === 'Unauthorized') return requireLabellingPrincipal(request);
+      throw error;
+    });
     const token = request.cookies.get(PILOT_SESSION_COOKIE)?.value;
 
     if (token) {

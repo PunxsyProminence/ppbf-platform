@@ -20,6 +20,7 @@ import {
   endLabellingMode,
   LABELLING_MODE_MINUTES,
   LABELLING_MODE_SECONDS,
+  logoutWithToken,
   resolveLabellingPrincipal,
   resolvePrincipal,
   startLabellingMode,
@@ -30,6 +31,9 @@ import { query, queryOne, withTransaction } from './db';
 import { PILOT_SESSION_COOKIE } from './env';
 import { requireLabellingPrincipal } from './http';
 import { hashToken } from './security';
+
+/** The key a labelling row is stored under (ruling 4a-m-Q2 A), stated here independently. */
+const labellingKey = (token: string) => `labelling:${hashToken(token)}`;
 
 const mockQueryOne = queryOne as jest.Mock;
 const mockQuery = query as jest.Mock;
@@ -98,12 +102,11 @@ describe('the default deny: resolvePrincipal refuses a labelling session in its 
       expect(fullSql).toContain(filter);
       expect(labellingSql).toContain(filter);
     }
-    // The labelling lookup also matches the key a labelling row is stored
-    // under (labellingTokenHash), today the same hash.
+    // Only the labelling lookup also tries the key a labelling row is stored under.
     expect(fullSql).toContain('where st.token_hash = $1\n');
     expect(labellingSql).toContain('where st.token_hash in ($1, $2)\n');
     expect(fullParams).toEqual([hashToken('tablet-token')]);
-    expect(labellingParams).toEqual([hashToken('tablet-token'), hashToken('tablet-token')]);
+    expect(labellingParams).toEqual([hashToken('tablet-token'), labellingKey('tablet-token')]);
   });
 });
 
@@ -150,12 +153,22 @@ describe('resolveLabellingPrincipal', () => {
     warn.mockRestore();
   });
 
-  test('revokes a privileged local session exactly as resolvePrincipal does', async () => {
-    mockQueryOne.mockResolvedValueOnce(row({ ...LABELLING_ROW, auth_provider: 'ppbf_local' }));
+  test.each([
+    ['a labelling row, under its labelling key', LABELLING_ROW, labellingKey('tablet-token')],
+    ['a full session, under its plain key', {}, hashToken('tablet-token')],
+  ])('revokes a privileged local session: %s', async (_label, overrides, key) => {
+    mockQueryOne.mockResolvedValueOnce(row({ ...overrides, auth_provider: 'ppbf_local' }));
     expect(await resolveLabellingPrincipal(requestWithToken())).toBeNull();
     const [sql, params] = mockQuery.mock.calls[0];
     expect(sql).toContain('update pilot.session_tokens set revoked_at = now()');
-    expect(params).toEqual([hashToken('tablet-token')]);
+    expect(params).toEqual([key]);
+  });
+
+  test('logoutWithToken revokes the cookie\'s row under either key', async () => {
+    await logoutWithToken('tablet-token');
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(sql).toContain('where token_hash in ($1, $2) and revoked_at is null');
+    expect(params).toEqual([hashToken('tablet-token'), labellingKey('tablet-token')]);
   });
 });
 
@@ -220,7 +233,7 @@ describe('the three writes each run in one transaction, and never outside it', (
     expect(mint).toContain('expires_at');
     expect(mint).toContain("'labelling_pin'");
     expect(mint).toContain('gen_random_uuid()');
-    expect(mintParams).toEqual([hashToken(minted.token), 'coach-a', 'org-1', 60]);
+    expect(mintParams).toEqual([labellingKey(minted.token), 'coach-a', 'org-1', 60]);
     expect(minted).toEqual({ token: expect.stringMatching(/^[0-9a-f]{64}$/), labellingModeId: MODE_ID, expiresAt: ENDS });
   });
 
@@ -247,7 +260,7 @@ describe('the three writes each run in one transaction, and never outside it', (
     expect(swap).toContain('expires_at > clock_timestamp()');
     expect(swap).toContain('returning organization_id, labelling_mode_id, expires_at');
     expect(swap).toContain("select $4, $5, e.organization_id, e.expires_at, 'labelling_pin', e.labelling_mode_id");
-    expect(swapParams).toEqual([hashToken('tablet-token'), 'org-1', MODE_ID, hashToken(minted.token), 'admin-b']);
+    expect(swapParams).toEqual([labellingKey('tablet-token'), 'org-1', MODE_ID, labellingKey(minted.token), 'admin-b']);
     expect(member).toContain('pilot.organization_memberships');
     expect(member).toContain("role in ('coach', 'organization_admin', 'admin')");
     expect(memberParams).toEqual(['admin-b', 'org-1']);
@@ -298,6 +311,6 @@ describe('the three writes each run in one transaction, and never outside it', (
     const [[sql, params]] = statements();
     expect(sql).toContain('set revoked_at = now()');
     expect(sql).toContain('labelling_mode_id = $2');
-    expect(params).toEqual([hashToken('tablet-token'), MODE_ID]);
+    expect(params).toEqual([labellingKey('tablet-token'), MODE_ID]);
   });
 });
