@@ -326,9 +326,12 @@ export async function recordMedicalRestriction(input: RecordMedicalRestrictionIn
     }
     // A database the medical-restriction-issuer migration (FU-1) has not reached
     // refuses 'usab_unsanctioned_event' on the source check. Nothing was written
-    // (the transaction rolled back, audit row included), so this request is
-    // refused, a 400 in the route's words, never a 500. Only that check: any
-    // other refusal goes on as before.
+    // (the transaction rolled back, audit row included), so a record that gets
+    // this far is refused as a 400 in the route's words, not a 500. Only that
+    // check: any other refusal goes on as before. (A keyed record on a database
+    // without the request_key column, which the apply order adds after FU-1,
+    // stops earlier, at restrictionOfRequestKey's read; that is SAVEFAIL-P3's
+    // path, unchanged here.)
     if (code === '23514' && constraint === SOURCE_CHECK) {
       throw new ValidationError('Unsupported source: this source cannot be recorded yet');
     }

@@ -730,6 +730,9 @@ describe('the staff route against real rows', () => {
       expect((await created.json()).restriction.source).toBe('usab_unsanctioned_event');
       const read = await get(`?athlete_id=${ATHLETE_ID}`);
       expect((await read.json()).restrictions.map((r: { source: string }) => r.source)).toEqual(['usab_unsanctioned_event']);
+      // P22's gate reads it like any other source: in force inside its dates, not before them.
+      expect(await findBlockingMedicalRestriction(ORG_ID, ATHLETE_ID, '2026-10-10')).not.toBeNull();
+      expect(await findBlockingMedicalRestriction(ORG_ID, ATHLETE_ID, '2026-09-30')).toBeNull();
     } finally {
       await client.end();
     }
@@ -764,8 +767,18 @@ describe('the staff route against real rows', () => {
       expect(JSON.stringify(await other.json())).not.toContain('Unsupported source');
       expect(await counts()).toEqual({ rows: 0, audits: 0 });
 
-      // The sources that database takes still save.
-      expect((await post(RECORD_BODY)).status).toBe(201);
+      // The panel's path, with its request key: the same 400, nothing written,
+      // and the key is not used up (the panel keeps it for the entry's next Save).
+      const KEY = 'fu4-pre-issuer-key';
+      const keyed = await post({ ...RECORD_BODY, source: 'usab_unsanctioned_event', request_key: KEY });
+      expect(keyed.status).toBe(400);
+      expect(await keyed.json()).toEqual({ error: 'Unsupported source: this source cannot be recorded yet' });
+      expect(await counts()).toEqual({ rows: 0, audits: 0 });
+
+      // The sources that database takes still save, the same key included.
+      const saved = await post({ ...RECORD_BODY, request_key: KEY });
+      expect(saved.status).toBe(201);
+      expect((await saved.json()).replayed).toBeUndefined();
       expect(await counts()).toEqual({ rows: 1, audits: 1 });
     } finally {
       await client.end();
