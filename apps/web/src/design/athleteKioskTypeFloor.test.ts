@@ -32,6 +32,9 @@ const FILES = [
   'app/athlete/sign-in/page.tsx',
   'app/athlete/video-analysis/page.tsx',
   'app/activate/page.tsx',
+  // Lane FLOORCARD, FC-1b: the athlete's earned page and its card.
+  'components/EarnedItemsCard.tsx',
+  'app/athlete/earned/page.tsx',
 ];
 
 /** Text below --t-md, in the spellings these files use or could use. */

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
-import EarnedItemsCard, { EARNED_PAGE_NAME, type EarnedItemsPayload } from '@/components/EarnedItemsCard';
+import EarnedItemsCard, { EARNED_PAGE_NAME, EARNED_PAGE_SLUG, type EarnedItemsPayload } from '@/components/EarnedItemsCard';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 
@@ -86,7 +86,7 @@ export default function AthleteEarnedPage() {
   return (
     <RoleStandaloneView
       roleLabel={EARNED_PAGE_NAME}
-      routeLabel="/athlete/earned"
+      routeLabel={`/athlete/${EARNED_PAGE_SLUG}`}
       allowedRoles={['athlete']}
       showShellHeader={false}
     >
@@ -95,20 +95,27 @@ export default function AthleteEarnedPage() {
           <p className="t-eyebrow">Athlete · Personal</p>
           <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Earned</h1>
           <p className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
-            {/* PROPOSED wording; who can see it is App Overwatch's plan Q1 A. */}
-            What you have earned here. You, your coach and your guardian can see this page.
+            {/* PROPOSED wording. No line about who else can see it: which coaches and
+                guardians may (and until when) is the route's to decide, and a short line
+                would say it wrongly for somebody. */}
+            What you have earned here, and what earned it.
           </p>
         </header>
 
-        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]" aria-live="polite">
-          {state === 'loading' && (
-            <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">Reading what you have earned…</p>
-          )}
-          {state === 'failed' && (
-            <div className="space-y-[var(--s3)]">
+        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+          {/* Only the status lines are announced, not the whole card when it lands. PROPOSED wording. */}
+          <div aria-live="polite">
+            {state === 'loading' && (
+              <p className="text-[length:var(--t-md)] text-[color:var(--bone-300)]">Reading what you have earned…</p>
+            )}
+            {state === 'failed' && (
               <p className="text-[length:var(--t-md)] text-[color:var(--bone-100)]">
                 This page could not be read right now. Nothing you earned has gone anywhere.
               </p>
+            )}
+          </div>
+          {state === 'failed' && (
+            <div className="mt-[var(--s3)]">
               <button
                 type="button"
                 className="btn btn--kiosk min-h-[var(--tap)] text-[length:var(--t-md)]"

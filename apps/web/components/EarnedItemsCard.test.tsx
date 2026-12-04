@@ -68,7 +68,7 @@ describe('what each kind says', () => {
     // Recognition: the coach's sentence, their words, their name, the day.
     expect(screen.getByText('You left this place better than you found it.')).toBeTruthy();
     expect(screen.getByText('“Swept the ring”')).toBeTruthy();
-    expect(screen.getByText('Coach J. · Nov 22, 2026')).toBeTruthy();
+    expect(screen.getByText('— Coach J., Nov 22, 2026')).toBeTruthy();
     // 1% Club: how it started, in the 1% Club screen's words.
     expect(screen.getByText('Nominated by a coach · Nov 23, 2026')).toBeTruthy();
     // Goal reached: their own words and why it matters, which the server sent to the athlete.
@@ -93,7 +93,7 @@ describe('what each kind says', () => {
     expect(screen.getByText('Has stuck with it — thirteen sessions')).toBeTruthy();
     expect(screen.getByText('They marked it themselves · Nov 19, 2026')).toBeTruthy();
     expect(screen.queryByText('You marked it · Nov 19, 2026')).toBeNull();
-    expect(screen.getByRole('heading', { name: 'From their coaches' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'What the coaches have said' })).toBeTruthy();
     // "Why it matters" was not sent, so nothing stands in for it.
     expect(document.body.textContent).not.toContain('I quit last time');
   });
@@ -126,6 +126,21 @@ describe('what each kind says', () => {
     expect(screen.getByText('Surfaced by a milestone')).toBeTruthy();
   });
 
+  test('an instant late in the gym\'s evening is that gym day, not the next UTC day', () => {
+    // 02:00 UTC on the 23rd is the evening of the 22nd in the gym's zone.
+    const late = {
+      ...EMPTY,
+      recognitions: [{ ...FULL.recognitions[0], created_at: '2026-11-23T02:00:00.000Z' }],
+    };
+    render(<EarnedItemsCard earned={late} audience="athlete" />);
+    expect(screen.getByText('— Coach J., Nov 22, 2026')).toBeTruthy();
+  });
+
+  test('a recognition of a kind the catalogue does not know still shows, by its kind, as the panel does', () => {
+    render(<EarnedItemsCard earned={{ ...EMPTY, recognitions: [{ ...FULL.recognitions[0], kind: 'new_kind' }] }} audience="athlete" />);
+    expect(screen.getByText('new_kind', { exact: false })).toBeTruthy();
+  });
+
   test('a first-session seal reads as the catalogue\'s "Walked in"', () => {
     render(<EarnedItemsCard earned={{ ...EMPTY, session_seals: [{ sessions: 1, earned_on: '2026-09-02' }] }} audience="athlete" />);
     expect(screen.getByText('Walked in')).toBeTruthy();
@@ -156,8 +171,45 @@ describe('only what is earned', () => {
   test('nothing is counted, totalled, ranked or shown as still to earn', () => {
     render(<EarnedItemsCard earned={FULL} audience="athlete" />);
     const text = document.body.textContent ?? '';
-    expect(text).not.toMatch(/\b\d+\s+(of|things?|items?)\b/i);
     expect(text).not.toMatch(/total|rank|score|points|next|ahead|locked|unearned/i);
+    // Every number on the card is a date, a seal's own words or the club's name. Take those out
+    // and no digit is left, so no count of anything can hide in a sentence.
+    const withoutAllowed = text
+      .replace(/[A-Z][a-z]{2} \d{1,2}, \d{4}/g, '')
+      .replace(/1% Club/g, '')
+      .replace(/(5|13) sessions logged/g, '');
+    expect(withoutAllowed).not.toMatch(/\d/);
+  });
+
+  test.each([
+    ['session_seals', FULL.session_seals],
+    ['milestones', FULL.milestones],
+    ['recognitions', FULL.recognitions],
+    ['goals_reached', FULL.goals_reached],
+    ['one_percent_club', FULL.one_percent_club],
+  ] as const)('an athlete whose only items are %s is not told "nothing here yet"', (kind, items) => {
+    render(<EarnedItemsCard earned={{ ...EMPTY, [kind]: items }} audience="athlete" />);
+    expect(document.body.textContent).not.toContain('Nothing here yet');
+    expect(screen.getAllByRole('listitem').length).toBeGreaterThan(0);
+  });
+
+  test('a stored mark the catalogue does not know, or a session count, is not listed as a milestone', () => {
+    render(
+      <EarnedItemsCard
+        earned={{
+          ...EMPTY,
+          milestones: [
+            { milestone_key: 'no.such.milestone', awarded_by_role: 'coach', coach_display_name: 'Coach J.', note: '', awarded_at: '2026-11-21T18:00:00.000Z' },
+            // Sessions come from the session rows, not from a stored mark.
+            { milestone_key: 'consistency.233', awarded_by_role: 'self', coach_display_name: null, note: '', awarded_at: '2026-11-21T18:00:00.000Z' },
+          ],
+        }}
+        audience="athlete"
+      />,
+    );
+    expect(screen.getByText('Nothing here yet. What you earn in this gym shows up here.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('233');
+    expect(document.body.textContent).not.toContain('no.such.milestone');
   });
 
   test('an athlete with nothing yet gets one plain line, not a row of empty slots', () => {

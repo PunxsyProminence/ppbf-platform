@@ -88,6 +88,21 @@ function sealWords(sessions: number, audience: EarnedAudience): string {
   return audience === 'family' ? milestone.family : milestone.label;
 }
 
+/**
+ * The milestones this card lists: the catalogue's own, less the session-count
+ * ones. The Sessions list already carries those from the session rows, so a
+ * stored row for one (written by hand, since nothing in the app awards one)
+ * would only say the same thing twice, or claim sessions that never happened.
+ * A key the catalogue does not know is left out, as the panel leaves it out
+ * (earnedMilestoneKeys).
+ */
+function listedMilestones(milestones: EarnedItemsPayload['milestones']): EarnedItemsPayload['milestones'] {
+  return milestones.filter((milestone) => {
+    const known = milestoneByKey(milestone.milestone_key);
+    return known !== null && known.evidence !== 'session_count';
+  });
+}
+
 function milestoneWords(key: string, audience: EarnedAudience): string {
   const milestone = milestoneByKey(key);
   if (!milestone) return key;
@@ -110,9 +125,10 @@ export default function EarnedItemsCard({
   readonly audience: EarnedAudience;
 }) {
   const isFamily = audience === 'family';
+  const milestones = listedMilestones(earned.milestones);
   const nothingYet =
     earned.session_seals.length === 0
-    && earned.milestones.length === 0
+    && milestones.length === 0
     && earned.recognitions.length === 0
     && earned.goals_reached.length === 0
     && earned.one_percent_club.length === 0;
@@ -131,15 +147,20 @@ export default function EarnedItemsCard({
       {earned.recognitions.length > 0 && (
         <section className={SECTION} aria-labelledby="earned-recognitions">
           {/* What a coach said comes first: the one thing here a person said to them (AthleteAchievements). */}
-          <h2 id="earned-recognitions" className={HEADING}>{isFamily ? 'From their coaches' : 'From your coaches'}</h2>
+          {/* The panel's own heading and signature (AthleteAchievements.tsx). */}
+          <h2 id="earned-recognitions" className={HEADING}>
+            {isFamily ? 'What the coaches have said' : 'What your coaches have said'}
+          </h2>
           <ul className="space-y-[var(--s2)]" role="list">
             {earned.recognitions.map((recognition) => {
               const phrase = recognitionPhrase(recognition.kind);
               return (
                 <li key={recognition.recognition_id} className={ITEM}>
-                  {phrase ? (isFamily ? phrase.family : phrase.said) : null}
+                  {isFamily ? phrase?.family ?? recognition.kind : phrase?.said ?? recognition.kind}
                   {recognition.note ? <span className={DETAIL}>“{recognition.note}”</span> : null}
-                  <span className={DETAIL}>{joined(recognition.coach_display_name, instantDay(recognition.created_at))}</span>
+                  <span className={DETAIL}>
+                    — {recognition.coach_display_name}, {instantDay(recognition.created_at)}
+                  </span>
                 </li>
               );
             })}
@@ -188,11 +209,11 @@ export default function EarnedItemsCard({
         </section>
       )}
 
-      {earned.milestones.length > 0 && (
+      {milestones.length > 0 && (
         <section className={SECTION} aria-labelledby="earned-milestones">
           <h2 id="earned-milestones" className={HEADING}>Milestones</h2>
           <ul className="space-y-[var(--s2)]" role="list">
-            {earned.milestones.map((milestone) => (
+            {milestones.map((milestone) => (
               <li key={milestone.milestone_key} className={ITEM}>
                 {milestoneWords(milestone.milestone_key, audience)}
                 {milestone.note ? <span className={DETAIL}>“{milestone.note}”</span> : null}

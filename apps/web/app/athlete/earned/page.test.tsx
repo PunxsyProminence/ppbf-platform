@@ -46,10 +46,10 @@ function json(status: number, body: unknown) {
 
 let fetchMock: jest.Mock;
 
-function stub({ session = { authenticated: true, athlete_id: 'ath-own' }, earnedStatus = 200 } = {}) {
+function stub({ session = { authenticated: true, athlete_id: 'ath-own' }, earnedStatus = 200, earned = EARNED } = {}) {
   fetchMock = jest.fn(async (url: string) => {
     if (url.endsWith('/api/pilot/auth/session')) return json(200, session);
-    if (url.includes('/api/pilot/earned/athlete')) return json(earnedStatus, earnedStatus === 200 ? EARNED : { ok: false });
+    if (url.includes('/api/pilot/earned/athlete')) return json(earnedStatus, earnedStatus === 200 ? earned : { ok: false });
     throw new Error(`unexpected ${url}`);
   });
   global.fetch = fetchMock as unknown as typeof fetch;
@@ -88,6 +88,14 @@ describe('the athlete\'s earned page', () => {
     expect(screen.getByText('5 sessions logged')).toBeTruthy();
   });
 
+  test('the first completed session, as the server sends it, reads as "Walked in" (Q-W A)', async () => {
+    stub({ earned: { ...EARNED, session_seals: [{ sessions: 1, earned_on: '2026-09-02' }] } });
+    await renderPage();
+
+    expect(screen.getByText('Walked in')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('1 sessions logged');
+  });
+
   test('a session with no athlete behind it asks for no one\'s record', async () => {
     stub({ session: { authenticated: true, athlete_id: '' } });
     await renderPage();
@@ -114,6 +122,13 @@ describe('one name, held in one constant', () => {
     const door = BUILDING.find((each) => each.href === `/athlete/${EARNED_PAGE_SLUG}`);
     expect(door?.label).toBe(EARNED_PAGE_NAME);
     expect(door?.roles).toEqual(['athlete']);
+  });
+
+  test('the athlete\'s home card for the page uses the same name and directory', () => {
+    const workspace = fs.readFileSync(path.join(__dirname, '../../../components/AthleteWorkspace.tsx'), 'utf8');
+    expect(workspace).toContain(`>${EARNED_PAGE_NAME}</p>`);
+    expect(workspace).toContain(`href="/athlete/${EARNED_PAGE_SLUG}"`);
+    expect(workspace).toMatch(new RegExp(`>\\s*Open ${EARNED_PAGE_NAME}\\s*<`));
   });
 
   test('the name is not "Floor Card" (App Overwatch, plan GO)', () => {
