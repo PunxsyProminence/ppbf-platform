@@ -442,6 +442,8 @@ async function memberSparringNotes(input: {
   partnerId: string | null;
   day: string;
   source: { kind: ShowingContext['sourceKind']; id: string };
+  /** false: shown again for a save answered as a replay, not recorded again (lane SAVEFAIL-P3, Q2 A). */
+  record?: boolean;
 }): Promise<SparringNotesResult> {
   const { organizationId, athleteId, partnerId } = input;
   try {
@@ -459,10 +461,12 @@ async function memberSparringNotes(input: {
       physicals,
       partner: partnerId ? { athleteId: partnerId, membership: partnerMembership } : null,
     });
-    const notes = await recordShowings(
-      { organizationId, shownToAccountId: input.shownToAccountId, sourceKind: input.source.kind, sourceId: input.source.id },
-      evaluated.notes,
-    );
+    const notes = input.record === false
+      ? evaluated.notes.map((note) => ({ ...note, display: 'full' as const, event_id: null }))
+      : await recordShowings(
+        { organizationId, shownToAccountId: input.shownToAccountId, sourceKind: input.source.kind, sourceId: input.source.id },
+        evaluated.notes,
+      );
     return { notes, unchecked: evaluated.unchecked };
   } catch (error) {
     logFailure('app-notes-evaluation-failed', error);
@@ -484,7 +488,7 @@ export async function sparringExposureNotes(input: {
   exposure: Pick<SparringExposureRow, 'exposure_id' | 'athlete_id' | 'partner_athlete_id'>;
   /** The entry's day (sparringExposureDay: session_date, else the linked activity's), else the gym's today. */
   day: string;
-  /** false for a save answered as a replay. Not read yet (lane SAVEFAIL-P3, PR-c red commit). */
+  /** false for a save answered as a replay: the notes are shown again, not recorded again. */
   record?: boolean;
 }): Promise<SparringNotesResult> {
   const { exposure } = input;
@@ -495,6 +499,7 @@ export async function sparringExposureNotes(input: {
     partnerId: exposure.partner_athlete_id,
     day: input.day,
     source: { kind: 'sparring_exposure', id: exposure.exposure_id },
+    record: input.record,
   });
 }
 

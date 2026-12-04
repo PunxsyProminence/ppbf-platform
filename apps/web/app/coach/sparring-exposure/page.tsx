@@ -271,6 +271,8 @@ interface Entry {
   coach_note: string;
   stopped_early: boolean;
   stop_reason: string | null;
+  partner_athlete_id?: string | null;
+  stop_rule_id?: string | null;
 }
 interface Counts {
   total_segments: number;
@@ -293,6 +295,7 @@ interface CapCheck {
 interface Recent {
   entries: Entry[];
   entries_truncated: boolean;
+  since_day?: string;
   counts: Counts;
   stop_rules: StopRule[];
   cap_check?: CapCheck;
@@ -315,6 +318,54 @@ function isSaveCheck(value: unknown): value is CapCheck & { warnings: CapWarning
 
 /** Only these two mean the segment went OVER the cap; the rest mean it could not be fully checked. */
 const OVER_KINDS: ReadonlySet<string> = new Set(['stage_above_cap', 'hard_open_days_over_cap']);
+
+/** One segment in the shape the route stores it, every field its key compares: a Save's body or a listed row. */
+type Segment = Record<string, string | number | boolean | null>;
+const filled = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+const sentSegment = (body: Record<string, unknown>): Segment => ({
+  day: filled(body.session_date), sparring_type: filled(body.sparring_type), contact_stage: filled(body.contact_stage),
+  time_under_impact_sec: Number(body.time_under_impact_sec),
+  round_equivalent: typeof body.round_equivalent === 'number' ? body.round_equivalent : null,
+  partner_athlete_id: filled(body.partner_athlete_id),
+  headgear_worn: typeof body.headgear_worn === 'boolean' ? body.headgear_worn : null,
+  mouthpiece_worn: filled(body.mouthpiece_worn) ?? 'unknown', glove_oz: typeof body.glove_oz === 'number' ? body.glove_oz : null,
+  coach_observed_intensity: filled(body.coach_observed_intensity),
+  coach_observed_head_contact: filled(body.coach_observed_head_contact),
+  athlete_presentation: filled(body.athlete_presentation), coach_note: filled(body.coach_note) ?? '',
+  stopped_early: body.stopped_early === true, stop_rule_id: filled(body.stop_rule_id), stop_reason: filled(body.stop_reason),
+});
+const listedSegment = (e: Entry): Segment => ({
+  day: e.sparring_day, sparring_type: e.sparring_type, contact_stage: e.contact_stage ?? null,
+  time_under_impact_sec: e.time_under_impact_sec,
+  // numeric(4,2) is listed as text, "2.00".
+  round_equivalent: e.round_equivalent === null ? null : Number(e.round_equivalent),
+  partner_athlete_id: e.partner_athlete_id ?? null, headgear_worn: e.headgear_worn,
+  mouthpiece_worn: e.mouthpiece_worn ?? 'unknown', glove_oz: e.glove_oz,
+  coach_observed_intensity: e.coach_observed_intensity, coach_observed_head_contact: e.coach_observed_head_contact,
+  athlete_presentation: e.athlete_presentation, coach_note: e.coach_note ?? '',
+  stopped_early: e.stopped_early, stop_rule_id: e.stop_rule_id ?? null, stop_reason: e.stop_reason,
+});
+const sameSegment = (a: Segment, b: Segment) => Object.keys(a).every((field) => a[field] === b[field]);
+
+/** One segment entry's key (see ONE ENTRY, ONE SEGMENT), and what each Save of it sent. */
+interface KeptEntry {
+  athleteId: string;
+  key: string | null;
+  /** The list before the entry's first Save, and the first day that list covered. */
+  before: ReadonlySet<string> | null;
+  since: string | null;
+  sent: Segment[];
+}
+/** Listed segments the entry's first Save did not see, within the days that list covered; null if it saw none. */
+const addedSince = (kept: KeptEntry, entries: Entry[]) => (kept.before
+  ? entries.filter((e) => !kept.before?.has(e.exposure_id) && !(kept.since && e.sparring_day < kept.since))
+  : null);
+/** The first of them that a Save of the entry sent: that Save landed. */
+const landedOf = (kept: KeptEntry, entries: Entry[]) =>
+  addedSince(kept, entries)?.find((e) => kept.sent.some((s) => sameSegment(s, listedSegment(e))));
+
+/** An earlier Save of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355). */
+const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the sparring segment saved as an earlier Save sent it. The change made after that was not saved.';
 
 const minSec = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
@@ -339,6 +390,16 @@ const EMPTY_FORM = {
   partnerId: '',
 };
 
+// Keep the day, the stage and the gear for the next round; clear what was observed.
+const nextRound = (current: typeof EMPTY_FORM) => ({
+  ...EMPTY_FORM,
+  sessionDate: current.sessionDate,
+  contactStage: current.contactStage,
+  headgear: current.headgear,
+  mouthpiece: current.mouthpiece,
+  gloveOz: current.gloveOz,
+});
+
 export default function CoachSparringExposurePage() {
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
@@ -361,6 +422,16 @@ export default function CoachSparringExposurePage() {
   const [restrictionNote, setRestrictionNote] = useState<string | null>(null);
   /** The P14 notes the last save answered with (BB2-13), for the athlete it was saved for. They block nothing. */
   const [savedNotes, setSavedNotes] = useState<{ athleteId: string; answer: NotesAnswer } | null>(null);
+  /* ONE ENTRY, ONE SEGMENT (P3, OD-2026-11-19-009 "Failed saves"; lane
+     SAVEFAIL-P3). One random key for one segment entry, in page memory only:
+     made at the entry's first Save and sent on every Save of it, so a Save
+     pressed again after a lost answer is answered with the segment already
+     recorded, never recorded again as the next round. Dropped once the entry is
+     known saved (the form then clears for the next round), also when any later
+     read of the list shows it there, and when another athlete is picked. */
+  const recordKey = useRef<KeptEntry | null>(null);
+  /** What the form holds now, for a list read that lands after it changed. */
+  const formSegment = useRef<Segment | null>(null);
   // "Find an athlete" narrows the pick and both limits sections (#2010 Q8 = A; app scrub CS-05).
   const [findText, setFindText] = useState('');
   const [capsRoster, setCapsRoster] = useState<SectionRoster>('loading');
@@ -466,6 +537,22 @@ export default function CoachSparringExposurePage() {
         const data = await fetchRecent(athleteId, windowDays, controller.signal);
         setRecent(data);
         setRecentState('loaded');
+        // A lost answer the screen could not check: once any later read lists a
+        // new segment as a Save of the entry sent it, that is a confirmed save.
+        // The entry ends and the form clears for the next round, said as saved,
+        // or with the change in the form said not saved.
+        const kept = recordKey.current;
+        const landed = kept?.athleteId === athleteId ? landedOf(kept, data.entries) : undefined;
+        if (landed) {
+          recordKey.current = null;
+          const now = formSegment.current;
+          setMessage({
+            kind: 'ok',
+            text: now && sameSegment(listedSegment(landed), now)
+              ? recheckLine('the sparring segment', 'saved') : SAVED_NOT_CHANGE,
+          });
+          setForm(nextRound);
+        }
       } catch (error) {
         if ((error as { name?: string }).name === 'AbortError') return;
         setRecent(null);
@@ -477,15 +564,13 @@ export default function CoachSparringExposurePage() {
 
   const set = (patch: Partial<typeof EMPTY_FORM>) => setForm((current) => ({ ...current, ...patch }));
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (saving || !ready) return;
-    setMessage(null);
+  /** What a Save of the form sends now. */
+  function bodyOf(): Record<string, unknown> {
     const body: Record<string, unknown> = {
       athlete_id: athleteId,
       session_date: form.sessionDate,
       sparring_type: form.sparringType,
-      time_under_impact_sec: seconds,
+      time_under_impact_sec: Number(form.minutes || 0) * 60 + Number(form.seconds || 0),
       coach_observed_intensity: form.intensity,
       coach_observed_head_contact: form.headContact,
       athlete_presentation: form.presentation,
@@ -506,6 +591,33 @@ export default function CoachSparringExposurePage() {
       body.stop_reason = form.stopReason;
       if (form.stopRuleId) body.stop_rule_id = form.stopRuleId;
     }
+    return body;
+  }
+  useEffect(() => { formSegment.current = sentSegment(bodyOf()); });
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (saving || !ready) return;
+    setMessage(null);
+    const body = bodyOf();
+    if (recordKey.current?.athleteId !== athleteId) {
+      recordKey.current = {
+        athleteId,
+        key: typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : null,
+        before: recentState === 'loaded' && recent ? new Set(recent.entries.map((e) => e.exposure_id)) : null,
+        since: (recentState === 'loaded' && recent?.since_day) || null,
+        sent: [],
+      };
+    }
+    const kept = recordKey.current;
+    const entry = sentSegment(body);
+    // Changed since an earlier Save of this entry: then a REUSED answer means that
+    // earlier Save is what saved (the same send would have been answered as a
+    // replay), so this change did not. Every earlier Save counts, not only the
+    // first: a change made and then undone still leaves a changed one saved.
+    const changed = kept.sent.some((s) => !sameSegment(s, entry));
+    kept.sent.push(entry);
+    if (kept.key) body.request_key = kept.key;
 
     setSaving(true);
     setSavedCheck(null);
@@ -520,6 +632,18 @@ export default function CoachSparringExposurePage() {
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
+        // This entry's own key already recorded a segment: an earlier Save of it
+        // landed, with what the form held then, though its answer was lost. That
+        // is a confirmed save: said as saved, or with this Save's change said not
+        // saved, and the list read again shows the segment as it was recorded.
+        if (payload.code === 'SPARRING_EXPOSURE_REQUEST_KEY_REUSED') {
+          recordKey.current = null;
+          setMessage({ kind: 'ok', text: changed ? SAVED_NOT_CHANGE : recheckLine('the sparring segment', 'saved') });
+          setForm(nextRound);
+          setRecentState('loading');
+          setReloadTick((tick) => tick + 1);
+          return;
+        }
         setMessage({
           kind: 'error',
           text: payload.error ?? 'Not saved. Try again.',
@@ -527,6 +651,7 @@ export default function CoachSparringExposurePage() {
         });
         return;
       }
+      recordKey.current = null;
       setMessage({ kind: 'ok', text: 'Saved.' });
       const saved = (await response.json().catch(() => null)) as
         { cap_check?: unknown; medical_restriction_note?: { message?: unknown }; app_notes?: unknown } | null;
@@ -535,15 +660,7 @@ export default function CoachSparringExposurePage() {
       setRestrictionNote(typeof noteText === 'string' ? noteText : null);
       // null (the notes call failed) or a missing answer reads "could not be checked", never "no notes".
       setSavedNotes({ athleteId, answer: readNotesAnswer(saved?.app_notes) });
-      // Keep the day, the stage and the gear for the next round; clear what was observed.
-      setForm((current) => ({
-        ...EMPTY_FORM,
-        sessionDate: current.sessionDate,
-        contactStage: current.contactStage,
-        headgear: current.headgear,
-        mouthpiece: current.mouthpiece,
-        gloveOz: current.gloveOz,
-      }));
+      setForm(nextRound);
       // Re-read through the effect, not here: its cleanup aborts any read
       // still in flight, so an older response cannot replace the fresh one.
       setRecentState('loading');
@@ -551,10 +668,10 @@ export default function CoachSparringExposurePage() {
     } catch {
       /* No usable answer: whether the segment saved is not known. Read the
          recent list again before inviting a retry (SAVEFAIL-2 P2). A new
-         entry that matches what was sent is the proof it saved; the form is
-         kept in every case except that one. */
-      const beforeIds = recentState === 'loaded' && recent ? new Set(recent.entries.map((e) => e.exposure_id)) : null;
+         entry that matches what a Save of this entry sent is the proof it
+         saved; the form is kept in every case except that one. */
       let outcome: RecheckOutcome = 'unknown';
+      let landed: Entry | undefined;
       try {
         const data = await fetchRecent(athleteId, windowDays);
         setRecent(data);
@@ -566,28 +683,26 @@ export default function CoachSparringExposurePage() {
         const windowStart = gymToday
           ? new Date(Date.parse(`${gymToday}T00:00:00Z`) - (windowDays - 2) * 86_400_000).toISOString().slice(0, 10)
           : null;
-        const inWindow = windowStart !== null && String(body.session_date) >= windowStart;
-        const same = (e: Entry) => e.sparring_day === body.session_date
-          && e.time_under_impact_sec === body.time_under_impact_sec
-          && e.sparring_type === body.sparring_type;
-        if (data.entries.some((e) => same(e) && beforeIds !== null && !beforeIds.has(e.exposure_id))) outcome = 'saved';
-        else if (!data.entries_truncated && inWindow && (beforeIds !== null || !data.entries.some(same))) outcome = 'not_saved';
+        const inWindow = windowStart !== null && kept.sent.every((s) => String(s.day) >= windowStart);
+        const ours = (e: Entry) => kept.sent.some((s) => sameSegment(s, listedSegment(e)));
+        const added = addedSince(kept, data.entries);
+        landed = landedOf(kept, data.entries);
+        if (landed) outcome = 'saved';
+        // "Did not save" only when nothing new is on the list at all; with no
+        // list from before the entry's first Save, only when nothing like it is.
+        else if (!data.entries_truncated && inWindow && (added ? added.length === 0 : !data.entries.some(ours))) {
+          outcome = 'not_saved';
+        }
       } catch {
         outcome = 'unknown';
       }
       setMessage({
         kind: outcome === 'saved' ? 'ok' : 'error',
-        text: recheckLine('the sparring segment', outcome),
+        text: landed && !sameSegment(listedSegment(landed), entry) ? SAVED_NOT_CHANGE : recheckLine('the sparring segment', outcome),
       });
       if (outcome === 'saved') {
-        setForm((current) => ({
-          ...EMPTY_FORM,
-          sessionDate: current.sessionDate,
-          contactStage: current.contactStage,
-          headgear: current.headgear,
-          mouthpiece: current.mouthpiece,
-          gloveOz: current.gloveOz,
-        }));
+        recordKey.current = null;
+        setForm(nextRound);
       }
     } finally {
       setSaving(false);
@@ -683,6 +798,7 @@ export default function CoachSparringExposurePage() {
                 setRecent(null);
                 setRecentState(event.target.value ? 'loading' : 'idle');
                 setAthleteId(event.target.value);
+                recordKey.current = null;
                 setMessage(null);
                 setSavedCheck(null);
                 setSavedNotes(null);

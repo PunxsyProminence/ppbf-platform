@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { ContactStage } from './athleteContactCaps';
 import { query, queryOne } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
+import { ConflictError } from './errors';
 import { assertSparringExposureClearOfMedicalRestriction, sparringExposureIsGated } from './medicalRestrictions';
 
 // pilot.sparring_exposure and pilot.session_load are owned by
@@ -134,19 +135,90 @@ export interface RecordSparringExposureInput {
   deviceType?: string | null;
   deviceEventCount?: number | null;
   deviceNote?: string | null;
-  /** The request's key, when it sent one. Not read yet (lane SAVEFAIL-P3, PR-c red commit). */
+  /** The request's key, when it sent one. See ONE ENTRY, ONE SEGMENT. */
   requestKey?: string | null;
 }
 
-/** A recorded segment, and whether it answers an earlier send of its key (lane SAVEFAIL-P3). */
+/**
+ * ONE ENTRY, ONE SEGMENT (P3, OD-2026-11-19-009 "Failed saves"; lane
+ * SAVEFAIL-P3). The coach Sparring Exposure screen makes one random key for one
+ * segment entry and sends it on every press of that entry, so a press after a
+ * save whose answer was lost does not record the segment again as the next
+ * round. The key is optional: an entry sent without one is written exactly as
+ * before. With one, the key names at most one segment in the gym
+ * (pilot_sparring_exposure_one_per_request_key), and another send of it is
+ * answered with that segment, `replayed`, and nothing is written. It is looked
+ * up before the medical restriction gate, so a segment that already saved is
+ * answered as saved even if a restriction was recorded in between.
+ *
+ * The segment a key names counts as this send only when it is the same
+ * supervising coach's, about the same athlete, with every recorded field the
+ * same; anything else is refused (409, SPARRING_EXPOSURE_REQUEST_KEY_REUSED) and
+ * nothing is written, so a key sent with two different entries is never taken
+ * as one. The key is one entry's alone, so the screen takes that refusal as
+ * that entry's earlier press having landed. Like every read here, the lookup
+ * leaves out a deleted athlete's segments. This is the request key of
+ * athleteInjuries.ts and medicalRestrictions.ts.
+ */
 export type RecordedSparringExposure = SparringExposureRow & { replayed?: true };
+const REQUEST_KEY_INDEX = 'pilot_sparring_exposure_one_per_request_key';
+
+async function exposureOfRequestKey(
+  input: RecordSparringExposureInput,
+  requestKey: string,
+): Promise<RecordedSparringExposure | null> {
+  // Every field the insert writes is compared, NULL to NULL included; the
+  // segment number only when the entry named one.
+  const row = await queryOne<SparringExposureRow & { same_entry: boolean }>(
+    `select ${EXPOSURE_FIELDS},
+            (e.athlete_id = $3 and e.supervising_coach_account_id = $4
+             and e.activity_id is not distinct from $5 and e.session_date is not distinct from $6::date
+             and e.sparring_type = $7 and e.contact_stage is not distinct from $8
+             and e.time_under_impact_sec = $9 and e.round_equivalent is not distinct from $10::numeric
+             and e.partner_athlete_id is not distinct from $11 and e.headgear_worn is not distinct from $12::boolean
+             and e.glove_oz is not distinct from $13::integer and e.coach_observed_intensity = $14
+             and e.coach_observed_head_contact = $15 and e.athlete_presentation is not distinct from $16
+             and e.coach_note = $17 and e.stopped_early = $18::boolean
+             and e.stop_rule_id is not distinct from $19 and e.stop_reason is not distinct from $20
+             and e.device_type is not distinct from $21 and e.device_event_count is not distinct from $22::integer
+             and e.device_note is not distinct from $23 and e.mouthpiece_worn = $24
+             and ($25::integer is null or e.segment_number = $25::integer)) as same_entry
+       from pilot.sparring_exposure e
+      where e.organization_id = $1 and e.request_key = $2
+        and ${athleteNotDeletedSql('e')}`,
+    [
+      input.organizationId, requestKey, input.athleteId, input.supervisingCoachAccountId,
+      input.activityId ?? null, input.sessionDate ?? null, input.sparringType, input.contactStage ?? null,
+      input.timeUnderImpactSec, input.roundEquivalent ?? null, input.partnerAthleteId ?? null,
+      input.headgearWorn ?? null, input.gloveOz ?? null, input.coachObservedIntensity,
+      input.coachObservedHeadContact, input.athletePresentation ?? null, input.coachNote ?? '',
+      input.stoppedEarly ?? false, input.stopRuleId ?? null, input.stopReason ?? null,
+      input.deviceType ?? null, input.deviceEventCount ?? null, input.deviceNote ?? null,
+      input.mouthpieceWorn ?? 'unknown', input.segmentNumber ?? null,
+    ],
+  );
+  if (!row) return null;
+  const { same_entry: sameEntry, ...exposure } = row;
+  if (!sameEntry) {
+    throw new ConflictError(
+      'This request was already used to record a different sparring segment.',
+      'SPARRING_EXPOSURE_REQUEST_KEY_REUSED',
+    );
+  }
+  return { ...exposure, replayed: true };
+}
 
 /**
  * One segment (round, exchange, or coach-defined unit) of sparring
  * exposure. stopped_early without a stop_reason is rejected by
  * pilot_sparring_exposure_stop -- silence is not a record.
  */
-export async function recordSparringExposure(input: RecordSparringExposureInput): Promise<SparringExposureRow> {
+export async function recordSparringExposure(input: RecordSparringExposureInput): Promise<RecordedSparringExposure> {
+  const requestKey = input.requestKey ?? null;
+  if (requestKey !== null) {
+    const earlier = await exposureOfRequestKey(input, requestKey);
+    if (earlier) return earlier;
+  }
   // USA Boxing medical restriction (lane P22b; medicalRestrictions.ts says
   // what is refused, for the member and the partner). The route has already
   // checked role and standing. The day is read only when the gate could
@@ -164,12 +236,20 @@ export async function recordSparringExposure(input: RecordSparringExposureInput)
   const auto = input.segmentNumber === undefined;
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await insertSparringExposure(input);
+      return await insertSparringExposure({ ...input, requestKey });
     } catch (error) {
-      const retry = auto
-        && attempt < AUTO_SEGMENT_ATTEMPTS
-        && error instanceof Error
-        && error.message === 'SPARRING_EXPOSURE_SEGMENT_DUPLICATE';
+      // Two sends of one key at once: the one that lost the race, on the key's
+      // index or first on the segment number both read, is answered with the
+      // segment the other recorded.
+      const { code, constraint } = (error ?? {}) as { code?: unknown; constraint?: unknown };
+      const keyTaken = code === '23505' && constraint === REQUEST_KEY_INDEX;
+      const segmentTaken = error instanceof Error && error.message === 'SPARRING_EXPOSURE_SEGMENT_DUPLICATE';
+      if (requestKey !== null && (keyTaken || segmentTaken)) {
+        const landed = await exposureOfRequestKey(input, requestKey);
+        if (landed) return landed;
+        if (keyTaken) throw error;
+      }
+      const retry = auto && attempt < AUTO_SEGMENT_ATTEMPTS && segmentTaken;
       if (!retry) throw error;
     }
   }
@@ -213,6 +293,7 @@ const AUTO_SEGMENT_ATTEMPTS = 5;
 
 async function insertSparringExposure(input: RecordSparringExposureInput): Promise<SparringExposureRow> {
   const exposureId = randomUUID();
+  const requestKey = input.requestKey ?? null;
 
   try {
     // $5 null = the next segment number within the same key the unique
@@ -223,7 +304,7 @@ async function insertSparringExposure(input: RecordSparringExposureInput): Promi
           time_under_impact_sec, round_equivalent, partner_athlete_id, headgear_worn, glove_oz,
           coach_observed_intensity, coach_observed_head_contact, athlete_presentation, coach_note,
           supervising_coach_account_id, stopped_early, stop_rule_id, stop_reason, device_type,
-          device_event_count, device_note, session_date, contact_stage, mouthpiece_worn)
+          device_event_count, device_note, session_date, contact_stage, mouthpiece_worn${requestKey === null ? '' : ', request_key'})
        values ($1,$2,$3,$4,
                coalesce($5::integer, (
                  select coalesce(max(prior.segment_number), 0) + 1
@@ -232,7 +313,7 @@ async function insertSparringExposure(input: RecordSparringExposureInput): Promi
                    and prior.athlete_id = $4
                    and (($3::text is not null and prior.activity_id = $3)
                      or ($3::text is null and prior.activity_id is null and prior.session_date = $23::date)))),
-               $6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23::date,$24,$25)
+               $6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23::date,$24,$25${requestKey === null ? '' : ',$26'})
        returning ${EXPOSURE_FIELDS}`,
       [
         input.organizationId,
@@ -260,6 +341,7 @@ async function insertSparringExposure(input: RecordSparringExposureInput): Promi
         input.sessionDate ?? null,
         input.contactStage ?? null,
         input.mouthpieceWorn ?? 'unknown',
+        ...(requestKey === null ? [] : [requestKey]),
       ],
     );
     if (!row) {
