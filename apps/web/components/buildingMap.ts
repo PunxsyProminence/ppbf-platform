@@ -330,6 +330,14 @@ export const BUILDING: readonly Door[] = [
   { href: '/staff-credentials', label: 'Certified & Cleared', room: 'office', roles: ['athlete', 'coach', 'parent', 'admin', 'platform_owner', 'staff', 'volunteer', 'board'],
     keywords: 'safesport certification background check cpr first aid credential status staff trained certified',
     hint: 'The training and clearance status this gym’s coaches and staff hold — status only, never the documents.' },
+  /* Lane FLOORCARD, FC-3b: an adult's own earned page (plan section 4, "a door in the Office
+     corridor"). Label and path are ADULT_EARNED_PAGE_NAME and EARNED_PAGE_SLUG
+     (components/EarnedItemsCard.tsx); app/earned/page.test.tsx holds them equal, and these
+     roles equal to the page's gate. */
+  { href: '/earned', label: 'What You Have Earned', room: 'office',
+    roles: ['coach', 'parent', 'admin', 'staff', 'volunteer', 'board'],
+    keywords: 'earned my own sessions coached drills floor tested development goals certifications family goals met',
+    hint: 'What you have earned here yourself, each with what earned it.' },
   /* OPERATIONS_ROLES, not OPEN (owner decision, 2026-08-26). The hub stopped
      being a cross-role launcher: it is administration, and only an admin or
      the platform owner may open it. OPEN here advertised it to every role and
