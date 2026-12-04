@@ -472,6 +472,9 @@ function diffMatchedPair(
   return { disagreements, boundaryDeltas };
 }
 
+/** Which kind of pair a comparison is (see compareAnnotationSets). */
+export type ComparisonPairing = 'two_annotators' | 'same_annotator_repeat';
+
 /**
  * Compares two submitted annotation sets over the same clip.
  *
@@ -484,13 +487,23 @@ function diffMatchedPair(
  * reading in progress), different clips, different annotators required, or
  * two different ontology versions. Two vocabularies are two measurements and
  * pooling them would manufacture disagreements out of a renamed label.
+ *
+ * `pairing: 'same_annotator_repeat'` (lane PUNCH-1, item 5) is the one other
+ * kind of pair: one annotator's first pass against a later pass of their own
+ * on the same clip, the blind re-mark. It then REQUIRES one annotator and two
+ * different passes, and refuses two annotators, so the two kinds can never
+ * be swapped by a wrong argument. Only the body-point agreement read model
+ * passes it (bodyPointAgreement.ts; a guard in bodyPointAgreement.test.ts
+ * holds that line); adjudication and the QA report keep the refusal.
  */
+
 export function compareAnnotationSets(
   setA: AnnotationSetRow,
   eventsA: readonly AnnotationEventRow[],
   setB: AnnotationSetRow,
   eventsB: readonly AnnotationEventRow[],
   policy: EventMatchingPolicy = PILOT_MATCHING_POLICY_IN_USE,
+  pairing: ComparisonPairing = 'two_annotators',
 ): AnnotationSetComparison {
   if (setA.organization_id !== setB.organization_id) {
     throw new ComparisonNotEligibleError(
@@ -510,7 +523,20 @@ export function compareAnnotationSets(
       'Missing annotation_set_id: a set cannot be compared with itself',
     );
   }
-  if (setA.annotator_account_id === setB.annotator_account_id) {
+  if (pairing === 'same_annotator_repeat') {
+    if (setA.annotator_account_id !== setB.annotator_account_id) {
+      throw new ComparisonNotEligibleError(
+        'DIFFERENT_ANNOTATORS',
+        'Missing annotator_account_id: a repeat reading is one annotator\'s, and these are two',
+      );
+    }
+    if (setA.pass_number === setB.pass_number) {
+      throw new ComparisonNotEligibleError(
+        'SAME_PASS',
+        'Missing pass_number: a repeat reading is a later pass, and these are the same pass',
+      );
+    }
+  } else if (setA.annotator_account_id === setB.annotator_account_id) {
     throw new ComparisonNotEligibleError(
       'SAME_ANNOTATOR',
       'Missing annotator_account_id: two readings by one annotator are not independent',
