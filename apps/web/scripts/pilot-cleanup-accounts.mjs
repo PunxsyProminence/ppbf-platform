@@ -59,10 +59,15 @@
  *       administer it.
  *
  *   TEST PARENTS (D16-WIDEN)  A switched-off test parent is retired only by
- *                          RETIRE_TEST_PARENTS_SQL, after its pilot.parents
- *                          rows are locked, and only when every athlete its
- *                          cascade reaches is a test record. Those athletes
- *                          are in the fingerprint and, by id, in the report.
+ *                          RETIRE_TEST_PARENTS_SQL, after its account, its
+ *                          pilot.parents rows and the reached athletes and
+ *                          their logins are locked, and only when every
+ *                          athlete its cascade reaches is a test record.
+ *                          Those athletes and the logins the trigger closes
+ *                          with them are in the fingerprint and, by id, in
+ *                          the report; anything else withdrawn or closed
+ *                          rolls the run back. Retiring one always needs the
+ *                          confirm phrase and the reviewed fingerprint.
  */
 
 import fs from 'node:fs';
@@ -73,12 +78,18 @@ import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mj
 import {
   ACCOUNTS_READ_SQL,
   ATHLETE_LOGIN_LOCK_SQL,
+  CASCADE_ATHLETES_LOCK_SQL,
+  CASCADE_CLOSED_LOGINS_SQL,
+  CASCADE_LOGINS_LOCK_SQL,
   CASCADE_WITHDRAWN_SQL,
   PARENT_CASCADE_READ_SQL,
+  PARENT_ELSEWHERE_READ_SQL,
   PARENT_ROWS_LOCK_SQL,
   RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL,
   RETIRE_ACCOUNTS_SQL,
   RETIRE_TEST_PARENTS_SQL,
+  TEST_ID_ORGANIZATION_ID,
+  TEST_PARENT_ACCOUNTS_LOCK_SQL,
   checkApplyGate,
   countRetiredReasons,
   maskEmailForRole,
@@ -169,7 +180,11 @@ function describe(decision) {
     // it is. Ids only; this goes to the private report or a terminal, never
     // to the workflow log.
     ...(Array.isArray(decision.cascade_athlete_ids)
-      ? { cascade_athlete_ids: decision.cascade_athlete_ids, cascade_failed_checks: decision.cascade_failed_checks }
+      ? {
+        cascade_athlete_ids: decision.cascade_athlete_ids,
+        cascade_athlete_login_ids: decision.cascade_athlete_login_ids,
+        cascade_failed_checks: decision.cascade_failed_checks,
+      }
       : {}),
   };
 }
@@ -196,11 +211,18 @@ async function main() {
     const cascade = testParents.length > 0
       ? await client.query(PARENT_CASCADE_READ_SQL, [testParents])
       : { rows: [] };
+    const elsewhere = testParents.length > 0
+      ? await client.query(PARENT_ELSEWHERE_READ_SQL, [testParents])
+      : { rows: [] };
 
     const plan = planAccountCleanup(accounts.rows, {
       alsoRetire,
       allowOrphanOrganizationIds,
-      parentCascade: { checkedAccountIds: testParents, rows: cascade.rows },
+      parentCascade: {
+        checkedAccountIds: testParents,
+        rows: cascade.rows,
+        elsewhereAccountIds: elsewhere.rows.map((row) => row.account_id),
+      },
     });
 
     // The whole table, with a reason against each row. This is the artifact the
@@ -215,6 +237,7 @@ async function main() {
         total: accounts.rows.length,
         reason_counts: reasonCountsByDisposition(plan.decisions),
         cascade_athletes_reachable: plan.cascadeAthleteIds.length,
+        cascade_athlete_logins_closed_with_them: plan.cascadeAthleteLoginIds.length,
         accounts: plan.decisions.map(describe),
       }, null, 2), { mode: 0o600 });
       console.log(JSON.stringify({
@@ -224,12 +247,14 @@ async function main() {
         plan_fingerprint: fingerprint,
         reason_counts: reasonCountsByDisposition(plan.decisions),
         cascade_athletes_reachable: plan.cascadeAthleteIds.length,
+        cascade_athlete_logins_closed_with_them: plan.cascadeAthleteLoginIds.length,
         note: 'the list of accounts is in the private report only',
       }));
     } else console.log(JSON.stringify({
       event: 'account.cleanup.plan',
       apply,
       total: accounts.rows.length,
+      plan_fingerprint: fingerprint,
       counts: {
         keep: plan.keep.length,
         hold: plan.hold.length,
@@ -238,6 +263,7 @@ async function main() {
         gate_fixture_skipped: plan.gateFixtures.length,
         live_athlete_login_skipped: plan.liveAthleteLogins.length,
         cascade_athletes_reachable: plan.cascadeAthleteIds.length,
+        cascade_athlete_logins_closed_with_them: plan.cascadeAthleteLoginIds.length,
       },
       accounts: plan.decisions.map(describe),
     }, null, 2));
@@ -325,7 +351,9 @@ async function main() {
       return;
     }
 
-    if (redacted && apply) {
+    // Retiring a test parent runs the cascade over minors' records, so it
+    // always needs the reviewed fingerprint, in either path.
+    if (apply && (redacted || plan.retire.some((decision) => decision.role === 'parent'))) {
       const refusal = checkApplyGate({
         confirm: process.env.PPBF_ACCOUNT_CLEANUP_CONFIRM,
         expectedFingerprint: process.env.PPBF_ACCOUNT_CLEANUP_EXPECT_FINGERPRINT,
@@ -368,8 +396,14 @@ async function main() {
     const otherRetire = plan.retire.filter((decision) => decision.role !== 'parent');
     const parentIds = parentRetire.map((decision) => decision.account_id);
 
-    // No new guardian link to these parents until this transaction ends.
-    if (parentIds.length > 0) await client.query(PARENT_ROWS_LOCK_SQL, [parentIds]);
+    // Nothing RETIRE_TEST_PARENTS_SQL checks can change before the trigger
+    // acts on it (the order and the reason are with the SQL).
+    if (parentIds.length > 0) {
+      await client.query(TEST_PARENT_ACCOUNTS_LOCK_SQL, [parentIds]);
+      await client.query(PARENT_ROWS_LOCK_SQL, [parentIds]);
+      await client.query(CASCADE_ATHLETES_LOCK_SQL, [plan.cascadeAthleteIds]);
+      await client.query(CASCADE_LOGINS_LOCK_SQL, [plan.cascadeAthleteIds]);
+    }
 
     // The statement and the reason for each of its guards are in
     // lib/account-cleanup-plan.mjs, where a real-database test runs it.
@@ -382,17 +416,28 @@ async function main() {
 
     // Fires pilot.cascade_parent_deletion for each parent it retires; the
     // statement re-checks every athlete that can reach against the plan.
-    let parentRows = [];
-    let withdrawnAthleteIds = [];
-    if (parentIds.length > 0) {
-      parentRows = (await client.query(RETIRE_TEST_PARENTS_SQL, [parentIds, plan.cascadeAthleteIds])).rows;
-      withdrawnAthleteIds = (await client.query(CASCADE_WITHDRAWN_SQL, [plan.cascadeAthleteIds])).rows
-        .map((row) => row.athlete_id);
-    }
+    const parentRows = parentIds.length > 0
+      ? (await client.query(RETIRE_TEST_PARENTS_SQL, [parentIds, plan.cascadeAthleteIds])).rows
+      : [];
 
     // Only the rows the statements above actually retired go on to lose their
     // memberships and sessions, so a row their guards refused is left whole.
     const retiredIds = [...retired.rows, ...parentRows].map((row) => row.account_id);
+
+    // What the trigger did, read back. Anything outside what was reviewed
+    // undoes the whole run.
+    const withdrawn = (await client.query(CASCADE_WITHDRAWN_SQL)).rows;
+    const closedLoginIds = (await client.query(CASCADE_CLOSED_LOGINS_SQL, [retiredIds])).rows
+      .map((row) => row.account_id);
+    if (withdrawn.some((row) => row.organization_id !== TEST_ID_ORGANIZATION_ID
+        || !plan.cascadeAthleteIds.includes(row.athlete_id))
+      || closedLoginIds.some((id) => !plan.cascadeAthleteLoginIds.includes(id))) {
+      await client.query('rollback');
+      console.error(JSON.stringify({ event: 'account.cleanup.refused', reason: 'CASCADE_OUTSIDE_THE_REVIEWED_SET' }));
+      process.exitCode = 1;
+      return;
+    }
+    const withdrawnAthleteIds = withdrawn.map((row) => row.athlete_id);
 
     // Memberships are a separate table with its own active_flag; leaving them
     // active would keep a retired account listed as staff of its organization.
@@ -402,7 +447,7 @@ async function main() {
               updated_at = now()
         where account_id = any($1::text[])
           and active_flag = true`,
-      [retiredIds],
+      [[...retiredIds, ...closedLoginIds]],
     );
 
     const revoked = await client.query(
@@ -432,6 +477,7 @@ async function main() {
           confirmed_identities: alsoRetire,
           orphan_organizations_allowed: allowOrphanOrganizationIds,
           cascade_athlete_ids_withdrawn: withdrawnAthleteIds,
+          cascade_athlete_login_ids_closed: closedLoginIds,
         }),
       ],
     );
@@ -444,6 +490,7 @@ async function main() {
       sessions_revoked: revoked.rows.length,
       held: plan.hold.length,
       cascade_athletes_withdrawn: withdrawnAthleteIds.length,
+      cascade_athlete_logins_closed: closedLoginIds.length,
     }));
   } catch (error) {
     await client.query('rollback').catch(() => {});

@@ -323,14 +323,23 @@ export function testParentCandidateIds(rows) {
  * guardian_links through pilot.parents), without its "last guardian" filter,
  * so this is a superset of what the trigger can withdraw. For each athlete:
  * the accounts of every guardian record holding it, whether one has no
- * account, and whether one of its own logins (same organization and
- * athlete_id, not deleted) is switched on or carries an email. Ids and flags
- * only: no name, phone or email is read.
+ * account, whether one of its own logins (same organization and athlete_id,
+ * not deleted) is switched on or carries an email, and the logins the trigger
+ * would close with it (role athlete). Ids and flags only: no name, phone or
+ * email is read.
  */
 export const PARENT_CASCADE_READ_SQL = `select distinct
               a.account_id as parent_account_id,
               t.organization_id as athlete_organization_id,
               t.athlete_id,
+              coalesce((
+                select array_agg(l.account_id order by l.account_id)
+                  from pilot.accounts l
+                 where l.organization_id = t.organization_id
+                   and l.athlete_id = t.athlete_id
+                   and l.role = 'athlete'
+                   and l.deleted_at is null
+              ), '{}'::text[]) as athlete_login_account_ids,
               coalesce((
                 select array_agg(distinct op.account_id order by op.account_id)
                   from pilot.guardian_links ol
@@ -381,6 +390,19 @@ export const PARENT_CASCADE_READ_SQL = `select distinct
         where a.account_id = any($1::text[])
         order by 1, 3`;
 
+/**
+ * Candidates ($1) that also hold a guardian record in another organization.
+ * The cascade never reaches it, but the retention purge later deletes every
+ * pilot.parents row of the account, links and all
+ * (pilot-cleanup-deleted-data.mjs), so such a parent is held.
+ */
+export const PARENT_ELSEWHERE_READ_SQL = `select distinct p.account_id
+         from pilot.parents p
+         join pilot.accounts a on a.account_id = p.account_id
+        where p.account_id = any($1::text[])
+          and p.organization_id <> a.organization_id
+        order by 1`;
+
 /** isSwitchedOffTestLogin for a parent, restated in SQL over `alias`, plus not deleted and not a gate fixture. */
 function testParentSql(alias) {
   return `${alias}.role = 'parent'
@@ -394,16 +416,43 @@ function testParentSql(alias) {
 }
 
 /**
- * Locks the pilot.parents rows of the test parents about to be retired ($1 =
- * account ids), in key order, before RETIRE_TEST_PARENTS_SQL. A new
- * guardian_links row must take a key-share lock on its parents row (the
- * foreign key), so while this is held no athlete can become reachable from
- * one of these parents between the statement's check and the trigger.
+ * The locks taken, in this order, before RETIRE_TEST_PARENTS_SQL, so nothing
+ * it checked can change before the trigger acts on it. A foreign key insert
+ * or update takes a key-share lock on the row it points at, which FOR UPDATE
+ * blocks:
+ *  1. the parent accounts ($1): no pilot.parents row can be inserted or
+ *     re-pointed at one;
+ *  2. their pilot.parents rows ($1): no new guardian_links row to one;
+ *  3. the reviewed athletes ($1 = cascadeAthleteIds), in the trigger's order;
+ *  4. those athletes' logins ($1 = cascadeAthleteIds): none can be switched
+ *     on or given an email. A login created meanwhile is caught after the
+ *     statement (CASCADE_CLOSED_LOGINS_SQL).
  */
+export const TEST_PARENT_ACCOUNTS_LOCK_SQL = `select 1 as locked
+         from pilot.accounts a
+        where a.account_id = any($1::text[])
+        order by a.account_id
+          for update`;
+
 export const PARENT_ROWS_LOCK_SQL = `select 1 as locked
          from pilot.parents p
         where p.account_id = any($1::text[])
         order by p.organization_id, p.parent_id
+          for update`;
+
+export const CASCADE_ATHLETES_LOCK_SQL = `select 1 as locked
+         from pilot.athletes t
+        where t.organization_id = '${TEST_ID_ORGANIZATION_ID}'
+          and t.athlete_id = any($1::text[])
+        order by t.athlete_id
+          for update`;
+
+export const CASCADE_LOGINS_LOCK_SQL = `select 1 as locked
+         from pilot.accounts l
+        where l.organization_id = '${TEST_ID_ORGANIZATION_ID}'
+          and l.athlete_id = any($1::text[])
+          and l.deleted_at is null
+        order by l.account_id
           for update`;
 
 /**
@@ -411,11 +460,13 @@ export const PARENT_ROWS_LOCK_SQL = `select 1 as locked
  * athlete ids the plan read as reachable from them). RETIRE_ACCOUNTS_SQL keeps
  * refusing every parent. This restates the planner's whole rule, because
  * setting deleted_at fires pilot.cascade_parent_deletion across minors'
- * records: a test parent (testParentSql), and no live athlete reachable from
- * it that is outside $2, held by a guardian record with no account or by an
- * account that is not a test parent retired in this same statement, or has a
- * login of its own that is switched on or carries an email. `coalesce(..,
- * false)` so a null in either array refuses rather than passes.
+ * records: a test parent (testParentSql), no guardian record in another
+ * organization, and no live athlete reachable from it that is outside $2,
+ * held by a guardian record with no account or by an account that is not a
+ * test parent named in $1, or has a login of its own that is switched on,
+ * carries an email or is a gate fixture. If a parent named in $1 is refused
+ * here, a child it shares stays: the trigger spares a child another live
+ * guardian holds. `coalesce(.., false)` so a null in either array refuses.
  */
 export const RETIRE_TEST_PARENTS_SQL = `update pilot.accounts acct
           set deleted_at = now(),
@@ -423,6 +474,12 @@ export const RETIRE_TEST_PARENTS_SQL = `update pilot.accounts acct
               updated_at = now()
         where acct.account_id = any($1::text[])
           and ${testParentSql('acct')}
+          and not exists (
+            select 1
+              from pilot.parents xp
+             where xp.account_id = acct.account_id
+               and xp.organization_id <> acct.organization_id
+          )
           and not exists (
             select 1
               from pilot.parents p
@@ -456,23 +513,33 @@ export const RETIRE_TEST_PARENTS_SQL = `update pilot.accounts acct
                       and l.athlete_id = t.athlete_id
                       and l.deleted_at is null
                       and (l.active_flag is distinct from false
-                           or coalesce(btrim(l.login_email), '') <> '')
+                           or coalesce(btrim(l.login_email), '') <> ''
+                           or l.account_id ilike 'gate\\_%')
                  )
                )
           )
         returning acct.account_id`;
 
 /**
- * Of the athletes the plan read as reachable ($1), those the cascade withdrew
- * in this transaction: the trigger stamps an athlete with the parent's own
- * deleted_at, which is now().
+ * Every athlete withdrawn in this transaction, in any organization: the
+ * trigger stamps one with the parent's own deleted_at, which is now(). The
+ * runner rolls back if one is outside the reviewed set.
  */
-export const CASCADE_WITHDRAWN_SQL = `select athlete_id
+export const CASCADE_WITHDRAWN_SQL = `select organization_id, athlete_id
          from pilot.athletes
-        where organization_id = '${TEST_ID_ORGANIZATION_ID}'
-          and athlete_id = any($1::text[])
-          and deleted_at = now()
-        order by athlete_id`;
+        where deleted_at = now()
+        order by organization_id, athlete_id`;
+
+/**
+ * Every account deleted in this transaction other than those the retire
+ * statements returned ($1): the athlete logins the trigger closed. The runner
+ * rolls back if one is not a login the plan listed.
+ */
+export const CASCADE_CLOSED_LOGINS_SQL = `select account_id
+         from pilot.accounts
+        where deleted_at = now()
+          and not (account_id = any($1::text[]))
+        order by account_id`;
 
 /**
  * The checks of App Overwatch's Q1 A one reached athlete fails; none means it
@@ -491,6 +558,12 @@ function failedTestRecordChecks(link, retiring) {
   if (link.athlete_login_switched_on !== false || link.athlete_login_has_email !== false) {
     failed.push('ATHLETE_LOGIN_IN_USE');
   }
+  // The trigger would close a staging-gate fixture login, which the gate
+  // provisioner then refuses to run over.
+  if (!Array.isArray(link.athlete_login_account_ids)
+    || link.athlete_login_account_ids.some((id) => typeof id !== 'string' || isGateFixture({ account_id: id }))) {
+    failed.push('ATHLETE_LOGIN_IS_GATE_FIXTURE');
+  }
   return failed;
 }
 
@@ -501,15 +574,22 @@ function failedTestRecordChecks(link, retiring) {
  * A child shared by two test parents must be held only by parents that are
  * themselves retiring, so the set is narrowed until it stops changing: a
  * parent held for one child no longer counts as a test guardian of another.
- * RETIRE_TEST_PARENTS_SQL asks the same of $1.
+ * RETIRE_TEST_PARENTS_SQL asks only that each holder be named in $1, which is
+ * this set.
  */
 function cascadeVerdicts(candidateIds, parentCascade) {
   const verdicts = new Map();
   if (parentCascade === null || typeof parentCascade !== 'object') return verdicts;
   const checked = new Set(Array.isArray(parentCascade.checkedAccountIds) ? parentCascade.checkedAccountIds : []);
   const links = Array.isArray(parentCascade.rows) ? parentCascade.rows : [];
+  // Absent means not read: every candidate is then held.
+  const elsewhere = Array.isArray(parentCascade.elsewhereAccountIds) ? new Set(parentCascade.elsewhereAccountIds) : null;
   for (const id of candidateIds) {
-    if (checked.has(id)) verdicts.set(id, { athleteIds: new Set(), failed: new Set(), links: [] });
+    if (!checked.has(id)) continue;
+    const verdict = { athleteIds: new Set(), loginIds: new Set(), failed: new Set(), links: [] };
+    if (elsewhere === null) verdict.failed.add('GUARDIAN_RECORDS_ELSEWHERE_NOT_READ');
+    else if (elsewhere.has(id)) verdict.failed.add('GUARDIAN_RECORD_IN_ANOTHER_ORGANIZATION');
+    verdicts.set(id, verdict);
   }
   for (const link of links) {
     const verdict = link && typeof link === 'object' ? verdicts.get(link.parent_account_id) : undefined;
@@ -519,6 +599,9 @@ function cascadeVerdicts(candidateIds, parentCascade) {
       continue;
     }
     verdict.athleteIds.add(link.athlete_id);
+    for (const id of Array.isArray(link.athlete_login_account_ids) ? link.athlete_login_account_ids : []) {
+      if (typeof id === 'string') verdict.loginIds.add(id);
+    }
     verdict.links.push(link);
   }
 
@@ -601,9 +684,10 @@ function findLastAdmins(rows) {
  * @param options.allowOrphanOrganizationIds Organizations the owner accepts
  *   leaving without an administrator. Required on top of `alsoRetire` to
  *   retire a last admin.
- * @param options.parentCascade D16-WIDEN: `{ checkedAccountIds, rows }`, the
- *   ids testParentCandidateIds gave and what PARENT_CASCADE_READ_SQL returned
- *   for them. Without it every test parent is held as unknown.
+ * @param options.parentCascade D16-WIDEN: `{ checkedAccountIds, rows,
+ *   elsewhereAccountIds }`, the ids testParentCandidateIds gave and what
+ *   PARENT_CASCADE_READ_SQL and PARENT_ELSEWHERE_READ_SQL returned for them.
+ *   Without it every test parent is held as unknown.
  * @returns Per-account decisions plus the refusals the runner must honour.
  */
 export function planAccountCleanup(rows, options = {}) {
@@ -679,7 +763,8 @@ export function planAccountCleanup(rows, options = {}) {
     //    reaches only test records -- every athlete in ppbf-default-org (whose
     //    athletes and parents Jason called placeholders, OD-2026-09-28-011
     //    item 8), held only by test parents that retire with it, with no login
-    //    of its own switched on or carrying an email. Any other case holds and
+    //    of its own switched on, carrying an email or a gate fixture -- and no
+    //    guardian record of the parent's in another gym. Any other case holds and
     //    the cascade never runs. Only RETIRE_TEST_PARENTS_SQL can retire one,
     //    and it asks all of this again when it writes. A name lifts nothing.
     if (row.role === 'parent') {
@@ -688,6 +773,7 @@ export function planAccountCleanup(rows, options = {}) {
       if (verdict === undefined) return decide('hold', 'TEST_PARENT_CASCADE_UNKNOWN');
       const cascade = {
         cascade_athlete_ids: [...verdict.athleteIds].sort(),
+        cascade_athlete_login_ids: [...verdict.loginIds].sort(),
         cascade_failed_checks: [...verdict.failed].sort(),
       };
       if (verdict.failed.size > 0) return decide('hold', 'TEST_PARENT_REACHES_NON_TEST_ATHLETE', cascade);
@@ -765,10 +851,16 @@ export function planAccountCleanup(rows, options = {}) {
   const cascadeAthleteIds = [...new Set(decisions
     .filter((decision) => decision.disposition === 'retire' && Array.isArray(decision.cascade_athlete_ids))
     .flatMap((decision) => decision.cascade_athlete_ids))].sort();
+  // Their logins the trigger closes with them (each also listed as skipped
+  // under rule 1b, because no retire statement touches it).
+  const cascadeAthleteLoginIds = [...new Set(decisions
+    .filter((decision) => decision.disposition === 'retire' && Array.isArray(decision.cascade_athlete_login_ids))
+    .flatMap((decision) => decision.cascade_athlete_login_ids))].sort();
 
   return {
     decisions,
     cascadeAthleteIds,
+    cascadeAthleteLoginIds,
     keep: decisions.filter((decision) => decision.disposition === 'keep'),
     hold: decisions.filter((decision) => decision.disposition === 'hold'),
     retire: decisions.filter((decision) => decision.disposition === 'retire'),
@@ -855,9 +947,13 @@ export function planFingerprint(retire) {
       decision.role ?? '',
       decision.organization_id ?? '',
     ].join('\t'))
-    .concat(retire.flatMap((decision) => (Array.isArray(decision.cascade_athlete_ids)
-      ? decision.cascade_athlete_ids.map((athleteId) => ['cascade', decision.account_id, athleteId].join('\t'))
-      : [])))
+    // JSON, so no id can forge another line; none for a plan with no parent.
+    .concat(retire.flatMap((decision) => [
+      ...(Array.isArray(decision.cascade_athlete_ids) ? decision.cascade_athlete_ids : [])
+        .map((athleteId) => JSON.stringify(['cascade', decision.account_id, athleteId])),
+      ...(Array.isArray(decision.cascade_athlete_login_ids) ? decision.cascade_athlete_login_ids : [])
+        .map((loginId) => JSON.stringify(['cascade-login', decision.account_id, loginId])),
+    ]))
     .sort();
   return `sha256:${createHash('sha256').update(lines.join('\n')).digest('hex')}`;
 }

@@ -99,6 +99,7 @@ let RETIRE_ACCOUNTS_SQL: string;
 let RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL: string;
 let planAccountCleanup: (rows: unknown[], options?: Record<string, unknown>) => Plan;
 let PARENT_CASCADE_READ_SQL: string;
+let PARENT_ELSEWHERE_READ_SQL: string;
 let PARENT_ROWS_LOCK_SQL: string;
 let RETIRE_TEST_PARENTS_SQL: string;
 let TEST_PARENT_ID_SQL_PATTERN: string;
@@ -248,6 +249,7 @@ beforeAll(async () => {
   RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL = planModule.RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL as string;
   planAccountCleanup = planModule.planAccountCleanup as typeof planAccountCleanup;
   PARENT_CASCADE_READ_SQL = planModule.PARENT_CASCADE_READ_SQL as string;
+  PARENT_ELSEWHERE_READ_SQL = planModule.PARENT_ELSEWHERE_READ_SQL as string;
   PARENT_ROWS_LOCK_SQL = planModule.PARENT_ROWS_LOCK_SQL as string;
   RETIRE_TEST_PARENTS_SQL = planModule.RETIRE_TEST_PARENTS_SQL as string;
   TEST_PARENT_ID_SQL_PATTERN = planModule.TEST_PARENT_ID_SQL_PATTERN as string;
@@ -482,6 +484,7 @@ interface CascadeRow {
   has_accountless_guardian: boolean;
   athlete_login_switched_on: boolean;
   athlete_login_has_email: boolean;
+  athlete_login_account_ids: string[];
 }
 
 async function seedTestOrgAccount(input: {
@@ -509,11 +512,20 @@ async function readCascade(accountIds: string[]): Promise<CascadeRow[]> {
   return (await client.query<CascadeRow>(PARENT_CASCADE_READ_SQL, [accountIds])).rows;
 }
 
+async function readElsewhere(accountIds: string[]): Promise<string[]> {
+  return (await client.query<{ account_id: string }>(PARENT_ELSEWHERE_READ_SQL, [accountIds])).rows
+    .map((row) => row.account_id);
+}
+
 async function planFromDatabase(): Promise<Plan> {
   const rows = await readRows();
   const candidates = testParentCandidateIds(rows);
   return planAccountCleanup(rows, {
-    parentCascade: { checkedAccountIds: candidates, rows: await readCascade(candidates) },
+    parentCascade: {
+      checkedAccountIds: candidates,
+      rows: await readCascade(candidates),
+      elsewhereAccountIds: await readElsewhere(candidates),
+    },
   });
 }
 
@@ -638,16 +650,85 @@ describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () =
     const shape = rows.map((row) => [
       row.parent_account_id, row.athlete_organization_id, row.athlete_id, row.guardian_account_ids,
       row.has_accountless_guardian, row.athlete_login_switched_on, row.athlete_login_has_email,
+      row.athlete_login_account_ids,
     ]);
     expect(shape).toEqual([
-      ['guardian_shadow', TEST_ORG, 'PDO-ATH-1', ['guardian_shadow'], false, false, false],
-      ['guardian_shadow', TEST_ORG, 'PDO-ATH-2', ['guardian_shadow', 'shadow_guardian_101'], false, false, false],
-      ['shadow_guardian_101', TEST_ORG, 'PDO-ATH-2', ['guardian_shadow', 'shadow_guardian_101'], false, false, false],
-      ['shadow_guardian_102', TEST_ORG, 'PDO-ATH-3', ['pdo-real-parent', 'shadow_guardian_102'], false, false, false],
-      ['shadow_guardian_103', TEST_ORG, 'PDO-ATH-4', ['shadow_guardian_103'], false, true, false],
-      ['shadow_guardian_104', TEST_ORG, 'PDO-ATH-5', ['shadow_guardian_104'], true, false, false],
-      ['shadow_guardian_106x', TEST_ORG, 'PDO-ATH-6', ['shadow_guardian_106x'], false, false, false],
+      ['guardian_shadow', TEST_ORG, 'PDO-ATH-1', ['guardian_shadow'], false, false, false, ['pdo-ath-1-login']],
+      ['guardian_shadow', TEST_ORG, 'PDO-ATH-2', ['guardian_shadow', 'shadow_guardian_101'], false, false, false, []],
+      ['shadow_guardian_101', TEST_ORG, 'PDO-ATH-2', ['guardian_shadow', 'shadow_guardian_101'], false, false, false, []],
+      ['shadow_guardian_102', TEST_ORG, 'PDO-ATH-3', ['pdo-real-parent', 'shadow_guardian_102'], false, false, false, []],
+      ['shadow_guardian_103', TEST_ORG, 'PDO-ATH-4', ['shadow_guardian_103'], false, true, false, ['pdo-ath-4-login']],
+      ['shadow_guardian_104', TEST_ORG, 'PDO-ATH-5', ['shadow_guardian_104'], true, false, false, []],
+      ['shadow_guardian_106x', TEST_ORG, 'PDO-ATH-6', ['shadow_guardian_106x'], false, false, false, []],
     ]);
+  });
+
+  test('a reached athlete\'s login given an email, or a gate login, shows in the read and refuses the statement', async () => {
+    const cases: Array<[string, string, (row: CascadeRow | undefined) => boolean]> = [
+      [
+        `update pilot.accounts set login_email = 'set-since-the-read' where account_id = 'pdo-ath-1-login'`,
+        'PDO-ATH-1',
+        (row) => row?.athlete_login_has_email === true,
+      ],
+      [
+        // One login per athlete: PDO-ATH-2 has none yet.
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider, athlete_id, active_flag)
+         values ('gate_pdo_athlete', 'athlete', '${TEST_ORG}', 'ppbf_local', 'PDO-ATH-2', false)`,
+        'PDO-ATH-2',
+        (row) => row?.athlete_login_account_ids.includes('gate_pdo_athlete') === true,
+      ],
+    ];
+    for (const [change, athleteId, shows] of cases) {
+      await client.query('begin');
+      try {
+        await client.query(change);
+        const reached = (await readCascade(['guardian_shadow'])).find((row) => row.athlete_id === athleteId);
+        expect(shows(reached)).toBe(true);
+        const plan = await planFromDatabase();
+        expect(plan.decisions.find((decision) => decision.account_id === 'guardian_shadow')).toMatchObject({
+          disposition: 'hold', reason: 'TEST_PARENT_REACHES_NON_TEST_ATHLETE',
+        });
+        const retired = (await client.query(RETIRE_TEST_PARENTS_SQL, [CLOSED_TEST_PARENTS, TEST_CHILDREN])).rows;
+        expect(retired.map((row) => row.account_id)).not.toContain('guardian_shadow');
+      } finally {
+        await client.query('rollback');
+      }
+    }
+    expect(await liveAthleteIds(TEST_ORG)).toEqual([...TEST_CHILDREN, ...KEPT_CHILDREN].sort());
+  });
+
+  test('a test parent with a guardian record in another gym is read, held and refused', async () => {
+    await client.query('begin');
+    try {
+      await client.query(
+        `insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, 'PAR-GS-ELSEWHERE', 'shadow_guardian_105', 'Guardian')`,
+        [ORG],
+      );
+      expect(await readElsewhere([...CLOSED_TEST_PARENTS, ...HELD_TEST_PARENTS])).toEqual(['shadow_guardian_105']);
+      const plan = await planFromDatabase();
+      expect(plan.decisions.find((decision) => decision.account_id === 'shadow_guardian_105')).toMatchObject({
+        disposition: 'hold', cascade_failed_checks: ['GUARDIAN_RECORD_IN_ANOTHER_ORGANIZATION'],
+      });
+      expect((await client.query(RETIRE_TEST_PARENTS_SQL, [['shadow_guardian_105'], []])).rows).toEqual([]);
+    } finally {
+      await client.query('rollback');
+    }
+  });
+
+  test('the test-parent statement refuses a non-parent with a parent test id, and leaves a deleted parent as it was', async () => {
+    await client.query('begin');
+    try {
+      await seedTestOrgAccount({ accountId: 'shadow_guardian_199', role: 'organization_admin' });
+      await client.query(`update pilot.accounts set deleted_at = '2026-01-01T00:00:00Z' where account_id = 'shadow_guardian_105'`);
+      const retired = (await client.query(RETIRE_TEST_PARENTS_SQL, [['shadow_guardian_199', 'shadow_guardian_105'], []])).rows;
+      expect(retired).toEqual([]);
+      const deletedAt = (await client.query<{ d: string }>(
+        `select deleted_at::text as d from pilot.accounts where account_id = 'shadow_guardian_105'`,
+      )).rows[0].d;
+      expect(deletedAt).toMatch(/^2026-01-01 00:00:00/);
+    } finally {
+      await client.query('rollback');
+    }
   });
 
   test('read -> plan over real rows: the closed test parents and the staff test id retire; the rest hold', async () => {
@@ -801,7 +882,56 @@ describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () =
     expect(link.rows).toEqual([]);
   });
 
-  test('the real runner: log-safe report, then apply on its fingerprint behind the parent-row lock; nothing real is touched', async () => {
+  test('the real runner in CLI mode will not retire a test parent without the reviewed fingerprint', async () => {
+    const apply = runRunner({ PPBF_ACCOUNT_CLEANUP_APPLY: 'true' });
+    expect(apply.code).toBe(1);
+    expect(apply.stderr).toContain('"account.cleanup.refused"');
+    expect(apply.stdout).toMatch(/"plan_fingerprint": "sha256:[0-9a-f]{64}"/);
+    expect(await liveAthleteIds(TEST_ORG)).toEqual([...TEST_CHILDREN, ...KEPT_CHILDREN].sort());
+    const deleted = (await client.query(`select 1 from pilot.accounts where organization_id = $1 and deleted_at is not null`, [TEST_ORG])).rows;
+    expect(deleted).toEqual([]);
+  });
+
+  test('the real runner rolls back when the cascade withdraws or closes anything outside the reviewed set', async () => {
+    const reportPath = path.join(os.tmpdir(), `ppbf-d16-widen-outside-${Date.now()}.json`);
+    // Stands in for a race the locks are there to stop: when a parent is
+    // retired, one more record goes than the plan listed.
+    const extras = [
+      `update pilot.athletes set deleted_at = new.deleted_at where organization_id = new.organization_id and athlete_id = 'PDO-ATH-6'`,
+      `update pilot.accounts set deleted_at = new.deleted_at where account_id = 'pdo-ath-4-login'`,
+    ];
+    try {
+      const report = runRunner({ PPBF_ACCOUNT_CLEANUP_APPLY: 'false', PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH: reportPath });
+      const { plan_fingerprint: fingerprint } = JSON.parse(await fs.readFile(reportPath, 'utf8')) as { plan_fingerprint: string };
+      for (const extra of extras) {
+        await client.query(`create or replace function pilot.zz_test_one_more() returns trigger language plpgsql as $f$
+          begin ${extra}; return new; end $f$`);
+        await client.query(`create trigger zz_test_one_more after update of deleted_at on pilot.accounts
+          for each row when (new.role = 'parent' and new.deleted_at is not null) execute function pilot.zz_test_one_more()`);
+        try {
+          const apply = runRunner({
+            PPBF_ACCOUNT_CLEANUP_APPLY: 'true',
+            PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH: reportPath,
+            PPBF_ACCOUNT_CLEANUP_CONFIRM: 'RETIRE TEST LOGINS',
+            PPBF_ACCOUNT_CLEANUP_EXPECT_FINGERPRINT: fingerprint,
+          });
+          expect({ code: apply.code, stderr: apply.stderr.trim() }).toEqual({
+            code: 1, stderr: JSON.stringify({ event: 'account.cleanup.refused', reason: 'CASCADE_OUTSIDE_THE_REVIEWED_SET' }),
+          });
+        } finally {
+          await client.query('drop trigger zz_test_one_more on pilot.accounts');
+        }
+        expect(await liveAthleteIds(TEST_ORG)).toEqual([...TEST_CHILDREN, ...KEPT_CHILDREN].sort());
+        expect((await client.query(`select 1 from pilot.accounts where organization_id = $1 and deleted_at is not null`, [TEST_ORG])).rows).toEqual([]);
+      }
+      expect(report.code).toBe(0);
+    } finally {
+      await client.query('drop function if exists pilot.zz_test_one_more()');
+      await fs.rm(reportPath, { force: true });
+    }
+  });
+
+  test('the real runner: log-safe report, then apply on its fingerprint behind its four locks; nothing real is touched', async () => {
     const reportPath = path.join(os.tmpdir(), `ppbf-d16-widen-report-${Date.now()}.json`);
     try {
       const report = runRunner({ PPBF_ACCOUNT_CLEANUP_APPLY: 'false', PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH: reportPath });
@@ -813,25 +943,37 @@ describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () =
         accounts: Array<{ account_id: string; reason: string; cascade_athlete_ids?: string[] }>;
       };
       const reported = Object.fromEntries(privateReport.accounts.map((entry) => [entry.account_id, entry]));
-      expect(reported['guardian_shadow']).toMatchObject({ reason: 'TEST_ID_SWITCHED_OFF', cascade_athlete_ids: TEST_CHILDREN });
+      expect(reported['guardian_shadow']).toMatchObject({
+        reason: 'TEST_ID_SWITCHED_OFF', cascade_athlete_ids: TEST_CHILDREN, cascade_athlete_login_ids: ['pdo-ath-1-login'],
+      });
       expect(reported['shadow_guardian_102']).toMatchObject({ reason: 'TEST_PARENT_REACHES_NON_TEST_ATHLETE' });
       expect(privateReport.cascade_athletes_reachable).toBe(2);
 
-      // The apply takes the parent-row lock before it retires a parent: a guardian
-      // link to a test parent that another session is still writing holds it up.
-      // (Rolled back here; RETIRE_TEST_PARENTS_SQL would refuse it once committed.)
-      const other = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
-      await other.connect();
+      // The apply takes its four locks, in order, before it retires a parent.
+      // Each session below is still writing something one lock must wait for;
+      // each is rolled back once the apply is seen waiting on it, and the apply
+      // moves on to the next. (Committed, each would make the statement refuse.)
+      const blockers: Array<[string, unknown[], RegExp]> = [
+        [`insert into pilot.parents (organization_id, parent_id, account_id, full_name)
+          values ($1, 'PAR-GS-RACE', 'guardian_shadow', 'Guardian')`, [TEST_ORG], /from pilot\.accounts a[\s\S]*for update/i],
+        [`insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete)
+          values ($1, 'PAR-GS', 'PDO-ATH-3', 'guardian')`, [TEST_ORG], /from pilot\.parents p[\s\S]*for update/i],
+        [`select 1 from pilot.athletes where organization_id = $1 and athlete_id = 'PDO-ATH-1' for share`, [TEST_ORG],
+          /from pilot\.athletes t[\s\S]*for update/i],
+        [`select 1 from pilot.accounts where account_id = 'pdo-ath-1-login' for share`, [], /from pilot\.accounts l[\s\S]*for update/i],
+      ];
+      const sessions: Array<{ other: Client; pid: number; pattern: RegExp }> = [];
       let running: Promise<RunnerResult> | null = null;
       let apply: RunnerResult;
       try {
-        await other.query('begin');
-        const otherPid = (await other.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
-        await other.query(
-          `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete)
-           values ($1, 'PAR-GS', 'PDO-ATH-3', 'guardian')`,
-          [TEST_ORG],
-        );
+        for (const [statement, params, pattern] of blockers) {
+          const other = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+          await other.connect();
+          await other.query('begin');
+          const pid = (await other.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+          await other.query(statement, params);
+          sessions.push({ other, pid, pattern });
+        }
         let finished = false;
         running = startRunner({
           PPBF_ACCOUNT_CLEANUP_APPLY: 'true',
@@ -841,23 +983,30 @@ describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () =
         });
         running.finally(() => { finished = true; }).catch(() => {});
 
-        let waitedOnParentLock = false;
-        const deadline = Date.now() + 60_000;
-        while (!waitedOnParentLock && !finished && Date.now() < deadline) {
-          const blocked = (await client.query<{ query: string }>(
-            'select query from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
-            [otherPid],
-          )).rows;
-          waitedOnParentLock = blocked.some((row) => /from pilot\.parents p[\s\S]*for update/i.test(row.query));
-          if (!waitedOnParentLock) await new Promise((resolve) => setTimeout(resolve, 50));
+        const waitedOn: boolean[] = [];
+        for (const { other, pid, pattern } of sessions) {
+          let waited = false;
+          // Under the runner's own 10s lock_timeout.
+          const deadline = Date.now() + 8_000;
+          while (!waited && !finished && Date.now() < deadline) {
+            const blocked = (await client.query<{ query: string }>(
+              'select query from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+              [pid],
+            )).rows;
+            waited = blocked.some((row) => pattern.test(row.query));
+            if (!waited) await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+          waitedOn.push(waited);
+          await other.query('rollback');
         }
-        await other.query('rollback');
         apply = await running;
-        expect(waitedOnParentLock).toBe(true);
+        expect(waitedOn).toEqual([true, true, true, true]);
       } finally {
-        await other.query('rollback').catch(() => {});
+        for (const { other } of sessions) {
+          await other.query('rollback').catch(() => {});
+          await other.end();
+        }
         await running?.catch(() => {});
-        await other.end();
       }
       expect({ code: apply.code, stderr: apply.stderr }).toEqual({ code: 0, stderr: '' });
 
@@ -874,6 +1023,7 @@ describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () =
       expect(plan.cascade_athletes_reachable).toBe(2);
       const completed = JSON.parse(apply.stdout.split('\n').find((line) => line.includes('"account.cleanup.completed"')) ?? '{}');
       expect(completed.cascade_athletes_withdrawn).toBe(2);
+      expect(completed.cascade_athlete_logins_closed).toBe(1);
 
       // Applied: the closed test parents and the staff test id are retired, the
       // two test children withdrawn; every real or held record is whole.
@@ -884,10 +1034,13 @@ describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () =
       )).rows.map((row) => row.account_id);
       expect(deleted).toEqual([...CLOSED_TEST_PARENTS, 'pdo-ath-1-login', 'phase4_admin_145459'].sort());
 
-      const audit = (await client.query<{ details: { cascade_athlete_ids_withdrawn: string[]; retired_account_ids: string[] } }>(
+      const audit = (await client.query<{ details: {
+        cascade_athlete_ids_withdrawn: string[]; cascade_athlete_login_ids_closed: string[]; retired_account_ids: string[];
+      } }>(
         `select details from pilot.audit_events where entity_type = 'account_cleanup' order by created_at desc limit 1`,
       )).rows[0].details;
       expect(audit.cascade_athlete_ids_withdrawn).toEqual(TEST_CHILDREN);
+      expect(audit.cascade_athlete_login_ids_closed).toEqual(['pdo-ath-1-login']);
       expect(audit.retired_account_ids).toEqual(expect.arrayContaining([...CLOSED_TEST_PARENTS, 'phase4_admin_145459']));
     } finally {
       await fs.rm(reportPath, { force: true });

@@ -46,8 +46,10 @@ run-name: cleanup-test-logins ${{ inputs.target }} ${{ inputs.mode }} ${{ inputs
 # #2399): switched-off test logins in ppbf-default-org with no login email and
 # an id on the tool's explicit test-id list retire as TEST_ID_SWITCHED_OFF. A
 # test parent among them retires only when every athlete its cascade reaches is
-# a test record, and is otherwise held; those athlete ids are in the private
-# report and the fingerprint. The summary prints their count only.
+# a test record, and is otherwise held; those athlete ids, and the athlete
+# logins the parent-deletion trigger closes with them (the one way a live
+# athlete login is closed here), are in the private report and the
+# fingerprint. The summary prints their counts only.
 #
 # WHERE IT RUNS: as cleanup-audit-test-records.yml does it (the `launch` job
 # at the end). The Azure runner admits a job only once

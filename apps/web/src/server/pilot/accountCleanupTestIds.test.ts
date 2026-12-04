@@ -130,6 +130,7 @@ function link(parent: string, athleteId: string, overrides: Row = {}): Row {
     has_accountless_guardian: false,
     athlete_login_switched_on: false,
     athlete_login_has_email: false,
+    athlete_login_account_ids: [],
     ...overrides,
   };
 }
@@ -172,6 +173,7 @@ interface Scenario {
   checked?: string[];
   noCascade?: boolean;
   alsoRetire?: string[];
+  elsewhere?: string[] | null;
 }
 
 const P = 'shadow_guardian_9001';
@@ -255,6 +257,19 @@ const SCENARIOS: Record<string, Scenario> = {
   parentNoCascadeOption: parentScenario([], [], { noCascade: true }),
   parentNamedBad: parentScenario([link(P, 'PH-ATH-9', { athlete_login_has_email: true })], [], { alsoRetire: [P] }),
   parentReachesNone: parentScenario([]),
+
+  // Reviewer findings on #2399: what the trigger closes, gate logins, other gyms.
+  parentWithLogin: parentScenario([link(P, 'PH-ATH-9', { athlete_login_account_ids: ['ph-ath-9-login'] })]),
+  parentWithoutLogin: parentScenario([link(P, 'PH-ATH-9')]),
+  parentReachesGateLogin: parentScenario([link(P, 'PH-ATH-9', { athlete_login_account_ids: ['gate_probe_athlete'] })]),
+  parentReachesGateLoginCase: parentScenario([link(P, 'PH-ATH-9', { athlete_login_account_ids: ['GATE_probe_athlete'] })]),
+  parentLoginIdsUnknown: parentScenario([link(P, 'PH-ATH-9', { athlete_login_account_ids: null })]),
+  parentElsewhere: parentScenario([link(P, 'PH-ATH-9')], [], { elsewhere: [P] }),
+  parentElsewhereReachesNone: parentScenario([], [], { elsewhere: [P] }),
+  parentElsewhereNotRead: parentScenario([link(P, 'PH-ATH-9')], [], { elsewhere: null }),
+  // One athlete id built to read as two cascade lines, against those two.
+  fpForgedOne: parentScenario([link(P, `x\ncascade\t${P}\ty`)]),
+  fpForgedTwo: parentScenario([link(P, 'x'), link(P, 'y')]),
 };
 
 for (const [id, role] of NEAR_MISS_STAFF) {
@@ -269,6 +284,7 @@ interface Decision {
   disposition: string;
   reason: string;
   cascade_athlete_ids?: string[];
+  cascade_athlete_login_ids?: string[];
   cascade_failed_checks?: string[];
 }
 
@@ -277,6 +293,7 @@ interface Result {
   retireIds: string[];
   blocked: Array<{ account_id: string; reason: string }>;
   cascadeAthleteIds: string[] | undefined;
+  cascadeAthleteLoginIds: string[] | undefined;
   fp: string;
   fpReordered: string;
   legacyFp: string;
@@ -287,6 +304,7 @@ let out: {
   results: Record<string, Result>;
   patterns: Record<string, string[]> | null;
   candidates: string[] | null;
+  listsMatchingAPattern: number | null;
 };
 
 beforeAll(() => {
@@ -307,16 +325,21 @@ beforeAll(() => {
     const results = {};
     for (const [name, s] of Object.entries(scenarios)) {
       const options = { alsoRetire: s.alsoRetire ?? [] };
-      if (!s.noCascade) options.parentCascade = { checkedAccountIds: s.checked ?? [], rows: s.links ?? [] };
+      if (!s.noCascade) {
+        options.parentCascade = { checkedAccountIds: s.checked ?? [], rows: s.links ?? [] };
+        if (s.elsewhere !== null) options.parentCascade.elsewhereAccountIds = s.elsewhere ?? [];
+      }
       const plan = m.planAccountCleanup(fill(s.rows), options);
       results[name] = {
         byId: Object.fromEntries(plan.decisions.map((d) => [d.account_id, {
           account_id: d.account_id, disposition: d.disposition, reason: d.reason,
-          cascade_athlete_ids: d.cascade_athlete_ids, cascade_failed_checks: d.cascade_failed_checks,
+          cascade_athlete_ids: d.cascade_athlete_ids, cascade_athlete_login_ids: d.cascade_athlete_login_ids,
+          cascade_failed_checks: d.cascade_failed_checks,
         }])),
         retireIds: plan.retire.map((d) => d.account_id).sort(),
         blocked: plan.blockedNames,
         cascadeAthleteIds: plan.cascadeAthleteIds,
+        cascadeAthleteLoginIds: plan.cascadeAthleteLoginIds,
         fp: m.planFingerprint(plan.retire),
         fpReordered: m.planFingerprint([...plan.retire].reverse()),
         legacyFp: legacy(plan.retire),
@@ -328,7 +351,12 @@ beforeAll(() => {
       : null;
     const candidates = typeof m.testParentCandidateIds === 'function'
       ? m.testParentCandidateIds(fill(scenarios.base.rows)) : null;
-    process.stdout.write(JSON.stringify({ results, patterns, candidates }));
+    // A count only: the lists hold addresses, and this goes to a test log.
+    const listsMatchingAPattern = m.TEST_ID_PATTERNS
+      ? [...m.KEEP_LOGIN_EMAILS, ...m.HOLD_IDENTITIES]
+        .filter((entry) => Object.values(m.TEST_ID_PATTERNS).flat().some((p) => p.test(entry))).length
+      : null;
+    process.stdout.write(JSON.stringify({ results, patterns, candidates, listsMatchingAPattern }));
   `;
   out = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script], {
     encoding: 'utf8',
@@ -439,6 +467,12 @@ describe('a test parent retires only when every athlete its cascade reaches is a
     ['parentLoginEmail', 'ATHLETE_LOGIN_IN_USE'],
     ['parentAthleteOtherOrg', 'ATHLETE_NOT_IN_TEST_ORGANIZATION'],
     ['parentOneGoodOneBad', 'ATHLETE_LOGIN_IN_USE'],
+    ['parentReachesGateLogin', 'ATHLETE_LOGIN_IS_GATE_FIXTURE'],
+    ['parentReachesGateLoginCase', 'ATHLETE_LOGIN_IS_GATE_FIXTURE'],
+    ['parentLoginIdsUnknown', 'ATHLETE_LOGIN_IS_GATE_FIXTURE'],
+    ['parentElsewhere', 'GUARDIAN_RECORD_IN_ANOTHER_ORGANIZATION'],
+    ['parentElsewhereReachesNone', 'GUARDIAN_RECORD_IN_ANOTHER_ORGANIZATION'],
+    ['parentElsewhereNotRead', 'GUARDIAN_RECORDS_ELSEWHERE_NOT_READ'],
   ])('%s: held, never cascaded (%s)', (scenario, check) => {
     const held = decision(scenario, P);
     expect(held).toMatchObject({ disposition: 'hold', reason: 'TEST_PARENT_REACHES_NON_TEST_ATHLETE' });
@@ -453,6 +487,15 @@ describe('a test parent retires only when every athlete its cascade reaches is a
     expect(coGuardian).toMatchObject({ disposition: 'hold', reason: 'TEST_PARENT_REACHES_NON_TEST_ATHLETE' });
     expect(coGuardian.cascade_failed_checks).toEqual(['HELD_BY_A_NON_TEST_GUARDIAN']);
     expect(out.results.parentCoGuardianHeld.cascadeAthleteIds).toEqual([]);
+  });
+
+  test('the logins the trigger closes with a reached athlete are listed, so the owner sees them', () => {
+    expect(decision('parentWithLogin', P)).toMatchObject({
+      disposition: 'retire', cascade_athlete_ids: ['PH-ATH-9'], cascade_athlete_login_ids: ['ph-ath-9-login'],
+    });
+    expect(out.results.parentWithLogin.cascadeAthleteLoginIds).toEqual(['ph-ath-9-login']);
+    expect(out.results.parentWithoutLogin.cascadeAthleteLoginIds).toEqual([]);
+    expect(out.results.parentReachesGateLogin.cascadeAthleteLoginIds).toEqual([]);
   });
 
   test('a candidate the cascade read did not cover is held as unknown', () => {
@@ -507,6 +550,14 @@ describe('the patterns', () => {
   });
 });
 
+describe('the hold and keep lists', () => {
+  // Why rule 9a's place after rule 8 cannot change an outcome today: no entry
+  // on either list is a test id, and an address fails the no-email condition.
+  test('no entry on either list matches a test-id pattern', () => {
+    expect(out.listsMatchingAPattern).toBe(0);
+  });
+});
+
 describe('fingerprint', () => {
   test('changes when the test ids join the retire set', () => {
     expect(out.results.base.fp).not.toBe(out.results.withoutTestIds.fp);
@@ -519,6 +570,16 @@ describe('fingerprint', () => {
     expect(out.results.oneMoreAthlete.fp).not.toBe(out.results.base.fp);
     expect(out.results.oneFewerAthlete.retireIds).toEqual(out.results.base.retireIds);
     expect(out.results.oneFewerAthlete.fp).not.toBe(out.results.base.fp);
+  });
+
+  test('changes when a login the trigger closes is added', () => {
+    expect(out.results.parentWithLogin.retireIds).toEqual(out.results.parentWithoutLogin.retireIds);
+    expect(out.results.parentWithLogin.fp).not.toBe(out.results.parentWithoutLogin.fp);
+  });
+
+  test('no athlete id can forge another cascade line', () => {
+    expect(out.results.fpForgedOne.cascadeAthleteIds).not.toEqual(out.results.fpForgedTwo.cascadeAthleteIds);
+    expect(out.results.fpForgedOne.fp).not.toBe(out.results.fpForgedTwo.fp);
   });
 
   test('stays order-independent', () => {
