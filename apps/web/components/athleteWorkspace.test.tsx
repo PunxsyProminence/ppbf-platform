@@ -3459,6 +3459,162 @@ describe('a session check-in goes where the day actually is', () => {
   });
 });
 
+/* ONE START, ONE SESSION (P3, OD-2026-11-19-009 "Failed saves"; lane SAVEFAIL-P3).
+   The session id is the start's key: the sessions route answers a POST of an id
+   it already holds by writing that row again, never a second session. So a press
+   after a start whose outcome is not known sends the same start again (the same
+   id and gym day), after reading the athlete's sessions: a start they list has
+   landed and is not sent again, because the route would write it over that
+   session, closed or not. A start known to have landed, or a new gym day, makes
+   the next one new. The old screen made a fresh id on every press: the cases
+   that press again after an unknown outcome fail on it; the others pin when a
+   kept start ends. */
+describe('one Start training, one session (P3, lane SAVEFAIL-P3)', () => {
+  /** The sessions POSTed so far, in order. */
+  const starts = () => postedTo('/api/pilot/sessions').map((call) => call.body);
+
+  /** Two presses inside one millisecond would share an id by accident; this keeps every Date.now() distinct. */
+  function distinctClock(): jest.SpyInstance {
+    const realNow = Date.now.bind(Date);
+    let tick = 0;
+    return jest.spyOn(Date, 'now').mockImplementation(() => realNow() + (tick += 1));
+  }
+
+  test('a press after a lost answer the screen could not check sends the same start; once it saved, the next start is a new session', async () => {
+    const clock = distinctClock();
+    try {
+      sessionCreateDrops = true;
+      sessionListFailsAfterDrop = true;
+      await renderWorkspace();
+
+      fireEvent.click(await startTrainingButton());
+      expect(await screen.findByText(/It is not known whether training started, and the screen could not check\./)).toBeTruthy();
+
+      // The sessions still cannot be read: the same start is sent.
+      sessionCreateDrops = false;
+      fireEvent.click(await startTrainingButton());
+      await waitFor(() => expect(openSurface()).toBe('Floor'));
+      expect(starts()).toHaveLength(2);
+      expect(starts()[1].session_id).toBe(starts()[0].session_id);
+      expect(starts()[1].date).toBe(starts()[0].date);
+
+      // Saved and ended: the next Start training is a new session.
+      sessionListFailsAfterDrop = false;
+      openTab('Dashboard');
+      await openEndTraining();
+      fireEvent.click(screen.getByRole('button', { name: 'End training' }));
+      await waitFor(() => expect(postedTo('/api/pilot/sessions/update')).toHaveLength(1));
+      fireEvent.click(await startTrainingButton());
+      await waitFor(() => expect(starts()).toHaveLength(3));
+      expect(starts()[2].session_id).not.toBe(starts()[0].session_id);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test('after the re-read found no start, and after a refusal, the next press still sends the same session id', async () => {
+    const clock = distinctClock();
+    try {
+      sessionCreateDrops = true;
+      await renderWorkspace();
+
+      fireEvent.click(await startTrainingButton());
+      expect(await screen.findByText(/The connection dropped, and the screen checked again: training did not start\./)).toBeTruthy();
+
+      // The first send may still be on its way: the next press is the same start.
+      sessionCreateDrops = false;
+      sessionCreateFails = true;
+      fireEvent.click(await startTrainingButton());
+      expect(await screen.findByText(/Nothing was saved, so there is no training to end/)).toBeTruthy();
+
+      // A refusal is an answer, but a server error can follow a write that landed.
+      sessionCreateFails = false;
+      fireEvent.click(await startTrainingButton());
+      await waitFor(() => expect(openSurface()).toBe('Floor'));
+      expect(starts()).toHaveLength(3);
+      expect(starts().map((body) => body.session_id)).toEqual(Array(3).fill(starts()[0].session_id));
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test('the re-read finding the start saved ends it: once that session is ended, the next start is a new session', async () => {
+    const clock = distinctClock();
+    try {
+      sessionCreateDrops = true;
+      sessionCreateLandsThenDrops = true;
+      await renderWorkspace();
+
+      fireEvent.click(await startTrainingButton());
+      expect(await screen.findByText(/The connection dropped, and the screen checked again: your training start saved\./)).toBeTruthy();
+
+      sessionCreateDrops = false;
+      sessionCreateLandsThenDrops = false;
+      persistSessionUpdates = true;
+      await openEndTraining();
+      fireEvent.click(screen.getByRole('button', { name: 'End training' }));
+      await waitFor(() => expect(postedTo('/api/pilot/sessions/update')).toHaveLength(1));
+      fireEvent.click(await startTrainingButton());
+      await waitFor(() => expect(starts()).toHaveLength(2));
+      expect(starts()[1].session_id).not.toBe(starts()[0].session_id);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test('a kept start that landed and was closed since is not sent again: the press is answered with it, and the next start is new', async () => {
+    const clock = distinctClock();
+    try {
+      sessionCreateDrops = true;
+      sessionCreateLandsThenDrops = true;
+      sessionListFailsAfterDrop = true;
+      await renderWorkspace();
+
+      fireEvent.click(await startTrainingButton());
+      expect(await screen.findByText(/It is not known whether training started, and the screen could not check\./)).toBeTruthy();
+      expect(starts()).toHaveLength(1);
+
+      // Meanwhile the session closed (the inactivity sweep, or End training elsewhere).
+      sessionCreateDrops = false;
+      sessionCreateLandsThenDrops = false;
+      sessionListFailsAfterDrop = false;
+      storedSessions = storedSessions.map((row) => ({ ...row, completed_flag: true, rpe: '6', notes: 'Shared from my phone.' }));
+      fireEvent.click(await startTrainingButton());
+      expect(await screen.findByText(/The connection dropped, and the screen checked again: your training start saved\./)).toBeTruthy();
+      expect(starts()).toHaveLength(1);
+
+      fireEvent.click(await startTrainingButton());
+      await waitFor(() => expect(starts()).toHaveLength(2));
+      expect(starts()[1].session_id).not.toBe(starts()[0].session_id);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test('a start kept over gym midnight is not sent on the new day: the next press is a new session', async () => {
+    jest.useFakeTimers({ now: new Date('2026-09-26T03:50:00Z'), advanceTimers: true });
+    try {
+      sessionCreateDrops = true;
+      sessionListFailsAfterDrop = true;
+      await renderWorkspace();
+
+      fireEvent.click(await startTrainingButton());
+      expect(await screen.findByText(/It is not known whether training started, and the screen could not check\./)).toBeTruthy();
+
+      // Gym midnight passes before the next press.
+      sessionCreateDrops = false;
+      sessionListFailsAfterDrop = false;
+      jest.setSystemTime(new Date('2026-09-26T04:30:00Z'));
+      fireEvent.click(await startTrainingButton());
+      await waitFor(() => expect(starts()).toHaveLength(2));
+      expect(starts()[1].session_id).not.toBe(starts()[0].session_id);
+      expect(starts()[1].date).not.toBe(starts()[0].date);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
 // Three surfaces carried nothing behind them: Bio Check-In persisted no field
 // (nothing calls /api/pilot/athlete/check-in), Tracks had every value reading
 // "Nobody has written this down yet", and Assessments said NOT BUILT YET over
