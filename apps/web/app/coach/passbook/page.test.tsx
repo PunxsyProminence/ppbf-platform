@@ -529,6 +529,8 @@ describe('opening one record (lane REC, REC-1)', () => {
   });
 
   test('a session answer still on its way when another athlete is chosen never renders', async () => {
+    // Ben's book has rows with the same ids, so his session row is on screen when Ana's answer lands.
+    passbookResponses['ath-2'] = { status: 200, body: { passbook: book('ath-2', 'Ben Boxer') } };
     let release!: () => void;
     await open();
     holdDetail = new Promise<void>((resolve) => { release = resolve; });
@@ -538,6 +540,25 @@ describe('opening one record (lane REC, REC-1)', () => {
     });
     await act(async () => { release(); });
     expect(screen.getByRole('heading', { name: 'Ben Boxer' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open session of October 1, 2026' }).getAttribute('aria-expanded')).toBe('false');
     expect(document.body.textContent).not.toContain('45 minutes');
+    expect(posted('/api/pilot/sessions/get')).toHaveLength(1);
+  });
+
+  test('another athlete whose rows carry the same ids opens neither the session nor the goal', async () => {
+    passbookResponses['ath-2'] = { status: 200, body: { passbook: book('ath-2', 'Ben Boxer') } };
+    await open();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open session of October 1, 2026' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Open goal Make weight' })); });
+    expect(document.body.textContent).toContain('ProgressNot reported yet');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+    });
+    expect(screen.getByRole('heading', { name: 'Ben Boxer' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open session of October 1, 2026' }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Open goal Make weight' }).getAttribute('aria-expanded')).toBe('false');
+    expect(document.body.textContent).not.toContain('ProgressNot reported yet');
+    expect(posted('/api/pilot/sessions/get')).toHaveLength(1);
+    expect(posted('/api/pilot/goals/get')).toHaveLength(1);
   });
 });

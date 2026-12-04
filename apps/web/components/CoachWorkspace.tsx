@@ -72,6 +72,7 @@ import {
 import { isSystemCheckInNote } from '@/src/shared/sessionNoteSemantics';
 import { PAIN_ESCALATION_LABEL, isPainReportEscalation, painScoreLabel } from '@/src/shared/painScoreLabel';
 import { isEnjoymentLevel } from '@/src/shared/enjoyment';
+import { REVIEW_DECISION_LABEL } from '@/src/shared/reviewDecisionWords';
 
 import { CoachAthleteHistory } from './CoachAthleteRecords';
 import AthleteAttendancePanel from './AthleteAttendancePanel';
@@ -500,14 +501,6 @@ function shadowObservationLabel(raw: string): string {
   const spoken = raw.replace(/[._]+/g, ' ').trim().toLowerCase();
   return spoken ? spoken.charAt(0).toUpperCase() + spoken.slice(1) : raw;
 }
-
-/* What a saved review's decision says, in the words the picker offers. The
-   stored value is the code; a coach who picked "Needs follow-up" reads that. */
-const REVIEW_DECISION_LABEL: Record<string, string> = {
-  approved: 'Approved',
-  follow_up: 'Needs follow-up',
-  hold: 'Not decided yet',
-};
 
 function shadowObservationStateLabel(state: string): string {
   if (state === 'unknown') return 'not reviewed';
