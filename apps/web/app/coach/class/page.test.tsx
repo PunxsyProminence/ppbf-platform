@@ -98,6 +98,8 @@ function serve(handlers: {
   patch?: (body: Record<string, unknown>) => Response;
   tvs?: () => Response;
   pain?: () => Response | Promise<Response>;
+  /** GET /runs/[runId]/athletes: who is marked here (the End session levels read it, lane SP14). */
+  athletes?: () => Response;
 } = {}) {
   const posts: Array<Record<string, unknown>> = [];
   const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -121,7 +123,7 @@ function serve(handlers: {
     if (url === '/api/pilot/session-scripts/runs') return handlers.live ? handlers.live() : jsonResponse({ run: null });
     if (url.includes('/api/pilot/gym-tvs')) return handlers.tvs ? handlers.tvs() : jsonResponse({ tvs: [] });
     if (url.endsWith('/timer')) return jsonResponse({ timer: null });
-    if (url.endsWith('/athletes')) return jsonResponse({ present: [], gym: [] });
+    if (url.endsWith('/athletes')) return handlers.athletes ? handlers.athletes() : jsonResponse({ present: [], gym: [] });
     if (url.includes('/api/pilot/coach/pain-reports')) return handlers.pain ? handlers.pain() : jsonResponse(PAIN_EMPTY);
     return jsonResponse({ items: [] });
   });
@@ -413,6 +415,115 @@ test('a settled session leaves the console, says so, and offers Start again', as
   expect(await screen.findByRole('button', { name: 'Start' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Plain session' })).toBeNull();
   expect(screen.queryByLabelText('Gym TVs (marker)')).toBeNull();
+});
+
+// SP-14 (lane SP14, plan PR #2410 section 6): what the finish answered for the contact levels sent
+// with it shows under the settled line, with the members' names; an answer without them, today's line only.
+describe('the contact levels a settled session answered (lane SP14)', () => {
+  const MARKED = {
+    present: [
+      { athlete_id: 'ath-1', full_name: 'Ada Reyes', marked_at: '2026-11-19T22:05:00.000Z' },
+      { athlete_id: 'ath-2', full_name: 'Ben Ortiz', marked_at: '2026-11-19T22:06:00.000Z' },
+      { athlete_id: 'ath-3', full_name: 'Cy Marsh', marked_at: '2026-11-19T22:07:00.000Z' },
+    ],
+    gym: [],
+  };
+  const P22_WORDS = 'A USA Boxing medical restriction is on file for this member. No sparring until 2026-12-01. Training below sparring still saves.';
+  const NOTE = {
+    key: 'no_current_physical', athlete_id: 'ath-2', text: 'No current physical on file: test text.',
+    sources: ['EXT-USAMB-PHYS'], lines: [], display: 'full', event_id: '22222222-2222-4222-8222-222222222222',
+  };
+  const settledRun = (body: Record<string, unknown>) => plainRun({ run_state: body.run_state, ended_at: '2026-11-19T23:00:00.000Z' });
+
+  async function finishWithLevels() {
+    await act(async () => { fireEvent.click(await screen.findByText('End session...')); });
+    fireEvent.change(screen.getByLabelText('Contact level: Ada Reyes'), { target: { value: 'open_sparring' } });
+    fireEvent.change(screen.getByLabelText('Contact level: Ben Ortiz'), { target: { value: 'controlled_sparring' } });
+    fireEvent.change(screen.getByLabelText('Contact level: Cy Marsh'), { target: { value: 'conditioned' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record as completed' })); });
+  }
+
+  test('after a settle, P22\'s words, the members no longer marked here and the notes show under the line, named', async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    serve({
+      live: () => jsonResponse({ run: plainRun() }),
+      athletes: () => jsonResponse(MARKED),
+      patch: (body) => {
+        sent.push(body);
+        return jsonResponse({
+          run: settledRun(body),
+          contact_levels: {
+            state: 'saved',
+            saved: [{ athlete_id: 'ath-2', contact_level: 'controlled_sparring' }],
+            not_saved: [
+              { athlete_id: 'ath-1', reason: 'MEDICAL_RESTRICTION', message: `Not saved: ${P22_WORDS}` },
+              { athlete_id: 'ath-3', reason: 'not_marked_present' },
+            ],
+          },
+          medical_restriction_notes: [],
+          app_notes: { notes: [NOTE], unchecked: [] },
+        });
+      },
+    });
+    await open();
+    await finishWithLevels();
+
+    expect(sent).toEqual([{
+      action: 'finish', run_state: 'completed', athletes_present: 3,
+      athlete_contact_levels: [
+        { athlete_id: 'ath-1', contact_level: 'open_sparring' },
+        { athlete_id: 'ath-2', contact_level: 'controlled_sparring' },
+        { athlete_id: 'ath-3', contact_level: 'conditioned' },
+      ],
+    }]);
+    const line = await screen.findByText(/recorded as completed/i);
+    const outcome = screen.getByTestId('contact-levels-outcome');
+    // Under the settled line, not above it.
+    expect(line.compareDocumentPosition(outcome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(outcome).getByTestId('contact-levels-p22')).toHaveTextContent(`Ada Reyes: Not saved: ${P22_WORDS}`);
+    expect(within(outcome).getByTestId('contact-levels-not-marked')).toHaveTextContent(
+      'Cy Marsh was no longer marked here when the session ended, so no contact level was saved for them.',
+    );
+    expect(within(outcome).getByTestId('app-note-no_current_physical')).toHaveTextContent('About Ben Ortiz.');
+    expect(within(outcome).getByRole('button', { name: 'Seen' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument();
+  });
+
+  test('an answer without the extras shows today\'s line only', async () => {
+    serve({
+      live: () => jsonResponse({ run: plainRun() }),
+      athletes: () => jsonResponse(MARKED),
+      patch: (body) => jsonResponse({ run: settledRun(body) }),
+    });
+    await open();
+    await act(async () => { fireEvent.click(await screen.findByText('End session...')); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record as completed' })); });
+
+    expect(await screen.findByText(/recorded as completed/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+  });
+
+  test('the next session\'s start takes the last session\'s lines away', async () => {
+    serve({
+      live: () => jsonResponse({ run: plainRun() }),
+      athletes: () => jsonResponse(MARKED),
+      start: () => jsonResponse({ run: plainRun({ run_id: 'ssrun_2' }) }),
+      patch: (body) => jsonResponse({
+        run: settledRun(body),
+        contact_levels: { state: 'saved', saved: [], not_saved: [{ athlete_id: 'ath-3', reason: 'not_marked_present' }] },
+        medical_restriction_notes: [],
+      }),
+    });
+    await open();
+    await finishWithLevels();
+    expect(await screen.findByTestId('contact-levels-outcome')).toBeInTheDocument();
+
+    const start = screen.getByRole('button', { name: 'Start' });
+    await waitFor(() => expect(start).not.toBeDisabled());
+    await act(async () => { fireEvent.click(start); });
+    expect(await screen.findByRole('heading', { name: 'Plain session' })).toBeInTheDocument();
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+  });
 });
 
 test('when Gym TVs acts, the console reads the TVs again (Q10 = A: no timer)', async () => {

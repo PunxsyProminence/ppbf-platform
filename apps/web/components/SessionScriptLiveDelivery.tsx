@@ -15,6 +15,15 @@ import { BlockKindIcon, blockKindWord } from '@/components/blockKindIcons';
 import SessionRunPresence from '@/components/SessionRunPresence';
 import SessionRunClass, { goneWords, unknownOffPage, unknownOutcomeWords } from '@/components/SessionRunClass';
 import SessionNoShows from '@/components/SessionNoShows';
+import SessionContactLevels, {
+  NO_CHOICES,
+  contactLevelsBody,
+  sentSparringMember,
+  settledLevelsOf,
+  type ContactLevelChoices,
+  type MarkedHere,
+  type SettledContactLevels,
+} from '@/components/SessionContactLevels';
 import {
   keepSave,
   prepareSaveQueue,
@@ -238,8 +247,11 @@ export function runActionLabel(body: Record<string, unknown>, blocks: readonly B
 }
 
 /** The settled run handed back: only what the page reads from it, which both the PATCH answer
- *  and the finished-sessions read carry. */
-export type SettledRunSummary = Pick<SessionScriptRunRow, 'run_id' | 'script_id' | 'run_state'>;
+ *  and the finished-sessions read carry. `levels`: what a finish sent with contact levels answered
+ *  (lane SP14), with the names of the members marked here when it was sent; absent otherwise. */
+export type SettledRunSummary = Pick<SessionScriptRunRow, 'run_id' | 'script_id' | 'run_state'> & {
+  readonly levels?: SettledContactLevels;
+};
 
 interface SessionScriptLiveDeliveryProps {
   readonly initialRun: LiveSessionScriptRun;
@@ -484,6 +496,17 @@ export default function SessionScriptLiveDelivery({
     settledHere.current = true;
     onSettled(settled);
   }, [onSettled]);
+  // SP-14 (lane SP14): the names of the members marked here when the finish was sent, so the page
+  // can name them in what the finish answered. One finish is in hand at a time.
+  const finishNames = useRef<Readonly<Record<string, string>>>({});
+  // The finish's answer, with what it answered for the levels sent with it (none: the run as before).
+  const settledFromAnswer = useCallback(
+    (payload: Record<string, unknown>, settled: SettledRunSummary): SettledRunSummary => {
+      const levels = settledLevelsOf(payload, finishNames.current);
+      return levels ? { ...settled, levels } : settled;
+    },
+    [],
+  );
   // The page keeps its live-floor saves (W4 item 7): it learns who is signed in when it opens.
   useEffect(() => {
     prepareSaveQueue();
@@ -923,8 +946,13 @@ export default function SessionScriptLiveDelivery({
       // This run is no longer live: a finish that landed is among the gym's finished sessions.
       const settled = await readSettledRun();
       if (settled === 'unreadable') setActionError(RUN_UNCHECKED);
-      else if (settled) settledByThisConsole(settled);
-      else setActionError(RUN_END_UNKNOWN);
+      else if (settled) {
+        // Its answer was lost: what it answered for any levels sent with it is not known, never none.
+        const sentLevels = 'contact_level_reached' in body || 'athlete_contact_levels' in body;
+        settledByThisConsole(sentLevels
+          ? { ...settled, levels: { answer: null, names: finishNames.current, sentSparring: sentSparringMember(body) } }
+          : settled);
+      } else setActionError(RUN_END_UNKNOWN);
     },
     [applyServerRun, detail, readLiveRun, readSettledRun, run.run_id, settledByThisConsole, showOtherLiveRun],
   );
@@ -972,15 +1000,15 @@ export default function SessionScriptLiveDelivery({
         onSaved: (response) => {
           releaseAsked();
           void (async () => {
-            const payload = response
-              ? ((await response.json().catch(() => ({}))) as { run?: LiveSessionScriptRun | SessionScriptRunRow | null; replayed?: unknown })
+            const payload: Record<string, unknown> & { run?: LiveSessionScriptRun | SessionScriptRunRow | null; replayed?: unknown } = response
+              ? ((await response.json().catch(() => ({}))) as Record<string, unknown>)
               : {};
             if (!payload.run) {
               // An earlier send landed, and the run has ended since (not here): the console resyncs.
               if (payload.replayed === true) void resyncAfterNotLive();
               return;
             }
-            if (body.action === 'finish') settledByThisConsole(payload.run);
+            if (body.action === 'finish') settledByThisConsole(settledFromAnswer(payload, payload.run));
             else applyServerRun(payload.run as LiveSessionScriptRun);
           })();
         },
@@ -1011,7 +1039,7 @@ export default function SessionScriptLiveDelivery({
         },
       };
     },
-    [applyServerRun, detail, resyncAfterNotLive, run.run_id, settledByThisConsole],
+    [applyServerRun, detail, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
   );
 
   const mutateRun = useCallback(
@@ -1053,7 +1081,7 @@ export default function SessionScriptLiveDelivery({
           return;
         }
 
-        const payload = (await response.json().catch(() => ({}))) as {
+        const payload = (await response.json().catch(() => ({}))) as Record<string, unknown> & {
           run?: LiveSessionScriptRun | SessionScriptRunRow;
           error?: string;
         };
@@ -1072,7 +1100,7 @@ export default function SessionScriptLiveDelivery({
           return;
         }
         if (body.action === 'finish') {
-          settledByThisConsole(payload.run);
+          settledByThisConsole(settledFromAnswer(payload, payload.run));
           return;
         }
         applyServerRun(payload.run as LiveSessionScriptRun);
@@ -1081,7 +1109,7 @@ export default function SessionScriptLiveDelivery({
         setActionBusy(null);
       }
     },
-    [actionBusy, applyServerRun, keptRunAction, recoverRunAction, resyncAfterNotLive, run.run_id, settledByThisConsole],
+    [actionBusy, applyServerRun, keptRunAction, recoverRunAction, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
   );
 
   // ---- Finish / abandon -------------------------------------------------
@@ -1120,6 +1148,10 @@ export default function SessionScriptLiveDelivery({
   const [whatWorked, setWhatWorked] = useState('');
   const [whatDidNot, setWhatDidNot] = useState('');
   const [settleFieldError, setSettleFieldError] = useState('');
+  // SP-14 (lane SP14): the contact levels chosen in the panel (kept while it closes and opens again),
+  // and who is marked here as the panel last read it ('unknown' while it reads, fails, or is closed).
+  const [levelChoices, setLevelChoices] = useState<ContactLevelChoices>(NO_CHOICES);
+  const [markedHere, setMarkedHere] = useState<MarkedHere>('unknown');
 
   function finishBody(runState: 'completed' | 'abandoned'): Record<string, unknown> | null {
     const body: Record<string, unknown> = { action: 'finish', run_state: runState };
@@ -1142,6 +1174,8 @@ export default function SessionScriptLiveDelivery({
     if (deviationNote.trim() !== '') body.deviation_note = deviationNote.trim();
     if (whatWorked.trim() !== '') body.what_worked = whatWorked.trim();
     if (whatDidNot.trim() !== '') body.what_did_not = whatDidNot.trim();
+    // Each level field only when something is set: with everything at "Not set" this is today's body.
+    Object.assign(body, contactLevelsBody(levelChoices, markedHere));
     return body;
   }
 
@@ -1149,6 +1183,9 @@ export default function SessionScriptLiveDelivery({
     setSettleFieldError('');
     const body = finishBody(runState);
     if (!body) return;
+    finishNames.current = markedHere === 'unknown'
+      ? {}
+      : Object.fromEntries(markedHere.map((athlete) => [athlete.athlete_id, athlete.full_name]));
     await mutateRun(body, `finish-${runState}`);
   }
 
@@ -1610,6 +1647,13 @@ export default function SessionScriptLiveDelivery({
                 )}
               </div>
             </div>
+            <SessionContactLevels
+              runId={run.run_id}
+              presentCount={athletesPresentMarks}
+              choices={levelChoices}
+              onChoices={setLevelChoices}
+              onMarked={setMarkedHere}
+            />
             <label className="inline-flex min-h-[var(--tap)] items-center gap-[var(--s2)]">
               <input
                 type="checkbox"

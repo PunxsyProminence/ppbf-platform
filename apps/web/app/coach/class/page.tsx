@@ -9,6 +9,7 @@ import { COACH_TILES_REFRESH_MS } from '@/components/CoachLiveTiles';
 import PainReportsPanel from '@/components/PainReportsPanel';
 import SaveQueueNotice from '@/components/SaveQueueNotice';
 import SessionScriptLiveDelivery, { RUN_GONE } from '@/components/SessionScriptLiveDelivery';
+import { SessionContactLevelsOutcome, type SettledContactLevels } from '@/components/SessionContactLevels';
 import SessionClassPicker, { type ClassChoiceInfo } from '@/components/SessionClassPicker';
 import { fetchOwnLiveRun, startClassSession, startRefusalWords } from '@/src/client/startClassSession';
 import { classPlanStart, defaultClassChoice, type ClassChoice, type TieableClassView } from '@/src/shared/sessionClassChoice';
@@ -69,6 +70,9 @@ function ClassScreen() {
   const shownRun = reportedRun ?? liveRun;
   const [liveRunCheck, setLiveRunCheck] = useState<'loading' | 'checked' | 'unavailable'>('loading');
   const [notice, setNotice] = useState('');
+  // What the settled session's contact levels answered (lane SP14), shown under its line until the
+  // next session; null when the finish sent no levels.
+  const [settledLevels, setSettledLevels] = useState<SettledContactLevels | null>(null);
   // The words said after a start about what started (below), and the class they were said for:
   // they go if the session is tied to another class or untied, as they would then read as untrue
   // (reviewer Q on #2259).
@@ -173,6 +177,7 @@ function ClassScreen() {
     }
     setLiveRun(null);
     resetClassChoice();
+    setSettledLevels(null);
     setNotice(RUN_GONE);
   }, [resetClassChoice, setLiveRun]);
 
@@ -201,6 +206,7 @@ function ClassScreen() {
     setStarting(true);
     setStartError('');
     setNotice('');
+    setSettledLevels(null);
     try {
       const outcome = await startClassSession({ scriptId: null, classId: classChoice, classPlan: classChoice !== null });
       if ((outcome.kind === 'started' || outcome.kind === 'already_live') && outcome.run) {
@@ -266,6 +272,10 @@ function ClassScreen() {
           )}
         </div>
 
+        {/* Under the "This session was recorded ..." line: P22's words, the members no longer marked
+            here and the P14 notes the finish answered (lane SP14). Information only. */}
+        {!liveRun && settledLevels && <SessionContactLevelsOutcome settled={settledLevels} />}
+
         {/* The live-floor saves this page keeps (W4 item 7): on the page, not in the console, so
             their words stay when a session ends while one still waits. */}
         <SaveQueueNotice />
@@ -286,6 +296,7 @@ function ClassScreen() {
                     onSettled={(settled) => {
                       setLiveRun(null);
                       resetClassChoice();
+                      setSettledLevels(settled.levels ?? null);
                       setNotice(
                         `This session was recorded as ${settled.run_state === 'abandoned' ? 'abandoned' : 'completed'}. `
                         + 'It is settled and can no longer be changed from this screen.',
@@ -294,6 +305,7 @@ function ClassScreen() {
                     onRunGone={(message) => {
                       setLiveRun(null);
                       resetClassChoice();
+                      setSettledLevels(null);
                       setNotice(message);
                     }}
                   />
