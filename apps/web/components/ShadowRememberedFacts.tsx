@@ -135,7 +135,9 @@ export default function ShadowRememberedFacts() {
         What SHADOW learned about you from your feedback
       </h2>
 
-      <div role="status">
+      {/* aria-live, not role="status": the page already has a status line of
+          its own, and a second one would make "the status" ambiguous. */}
+      <div aria-live="polite" data-testid="shadow-memory-notice">
         {notice ? <p className="t-body mt-[var(--s3)]">{notice}</p> : null}
       </div>
 

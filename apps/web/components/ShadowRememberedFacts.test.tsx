@@ -70,6 +70,13 @@ async function renderSection(): Promise<void> {
   });
 }
 
+/** The section's own announcement: always on screen, read out when it changes. */
+function notice(): HTMLElement {
+  const region = screen.getByTestId('shadow-memory-notice');
+  expect(region).toHaveAttribute('aria-live', 'polite');
+  return region;
+}
+
 function rowOf(words: string): HTMLElement {
   const row = screen.getByText(words).closest('li');
   if (!row) throw new Error(`no row for ${words}`);
@@ -134,7 +141,7 @@ test('Forget sends that fact\'s key, removes the row and shows the server\'s ans
   );
   expect(screen.queryByText(TOPIC_WORDS)).not.toBeInTheDocument();
   expect(screen.getByText(FOLLOW_UP_WORDS)).toBeInTheDocument();
-  expect(screen.getByRole('status')).toHaveTextContent(/^SHADOW no longer remembers this\.$/);
+  expect(notice().textContent).toBe('SHADOW no longer remembers this.');
   expect(screen.getByRole('heading', { name: HEADING })).toHaveFocus();
 });
 
@@ -148,8 +155,7 @@ test('a Forget the server found nothing for shows the server\'s answer and drops
     fireEvent.click(screen.getByRole('button', { name: `Forget: ${TOPIC_WORDS}` }));
   });
 
-  expect(screen.getByRole('status')).toHaveTextContent(answer);
-  expect(screen.getByRole('status').textContent).toBe(answer);
+  expect(notice().textContent).toBe(answer);
   expect(screen.queryByText(TOPIC_WORDS)).not.toBeInTheDocument();
 });
 
@@ -204,7 +210,7 @@ test('a Forget whose answer never came says the screen is not sure and reads the
     fireEvent.click(screen.getByRole('button', { name: `Forget: ${TOPIC_WORDS}` }));
   });
 
-  expect(screen.getByRole('status').textContent).toBe(NOT_SURE);
+  expect(notice().textContent).toBe(NOT_SURE);
   expect(mockFetch).toHaveBeenCalledTimes(2);
   expect(screen.queryByText(TOPIC_WORDS)).not.toBeInTheDocument();
   expect(screen.getByText(FOLLOW_UP_WORDS)).toBeInTheDocument();
@@ -222,7 +228,7 @@ test('a server failure on Forget is not sure either: it reads the list again, it
     fireEvent.click(screen.getByRole('button', { name: `Forget: ${TOPIC_WORDS}` }));
   });
 
-  expect(screen.getByRole('status').textContent).toBe(NOT_SURE);
+  expect(notice().textContent).toBe(NOT_SURE);
   expect(mockFetch).toHaveBeenCalledTimes(2);
   expect(screen.getByText(TOPIC_WORDS)).toBeInTheDocument();
   expect(screen.queryByText('That did not go through. Nothing was changed. Try again.')).not.toBeInTheDocument();
@@ -256,7 +262,7 @@ test('Replace sends the trimmed value, refuses an empty one, and shows the serve
     correctedValue: 'only before fights',
   });
   expect(screen.queryByText(TOPIC_WORDS)).not.toBeInTheDocument();
-  expect(screen.getByRole('status').textContent).toBe(answer);
+  expect(notice().textContent).toBe(answer);
 });
 
 test('another row\'s answer leaves an open replace box and its words alone, and holds its Save', async () => {
