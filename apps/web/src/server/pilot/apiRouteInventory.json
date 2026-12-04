@@ -334,6 +334,36 @@
     }
   },
   {
+    "id": "app/api/pilot/earned/athlete/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/earned/athlete",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "athlete",
+      "coach",
+      "parent"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "requireRole earned/athlete/route.ts:39 (athlete, coach, parent only: FLOORCARD plan Q1 A); assertActorCanAccessAthlete :46; one athlete's earned items (session seals, milestones, recognitions, goals reached, confirmed 1% Club). The first athlete and guardian read of a confirmed 1% Club membership (named fields only, onePercentClub.ts listConfirmedMembershipsForAthlete).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete,coach,parent"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/admin/accounts/microsoft-unbind/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/admin/accounts/microsoft-unbind",
