@@ -606,9 +606,9 @@ export const BUILDING: readonly Door[] = [
     keywords: 'mental skills self-talk cue imagery visualisation visualization rehearsal mindset focus',
     hint: 'Your self-talk cue and short imagery sessions.' },
   // Lane FLOORCARD, FC-1b. Label and path are EARNED_PAGE_NAME and _SLUG (components/EarnedItemsCard.tsx); a test holds them equal.
-  { href: '/athlete/earned', label: 'Earned', room: 'floor',
+  { href: '/athlete/locker', label: 'Locker', room: 'floor',
     roles: ['athlete'],
-    keywords: 'earned seals milestones recognitions goals reached 1% club one percent what I earned',
+    keywords: 'locker earned seals milestones recognitions goals reached 1% club one percent what I earned',
     hint: 'What you have earned here, each with what earned it. Nothing ranked.' },
   { href: '/coach/behavior-standards', label: 'Standards', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'behavior standards conduct recognition expectations concern safeguarding discipline',

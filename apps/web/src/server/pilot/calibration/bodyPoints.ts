@@ -4,7 +4,20 @@ import type { PoolClient } from 'pg';
 
 import { query, queryOne, withTransaction } from '../db';
 import { PilotError } from '../errors';
-import { AnnotationSetSubmittedError } from './annotations';
+import { listAdjudicationsForClip } from './adjudication';
+import {
+  AnnotationSetSubmittedError,
+  listAnnotationEvents,
+  listAnnotationSetsForClip,
+  type AnnotationSetRow,
+} from './annotations';
+import { isFirstPass } from './blinding';
+import {
+  buildBodyPointAgreement,
+  type AgreementPair,
+  type AgreementReading,
+  type BodyPointAgreement,
+} from './bodyPointAgreement';
 import {
   BODY_POINT_ONTOLOGY_VERSIONS,
   BODY_POINT_STATES,
@@ -24,6 +37,8 @@ import {
   type MomentSlot,
   type StanceType,
 } from './ontology';
+import { getCalibrationProject, listCalibrationClips } from './projects';
+import { choosePair } from './qaReportLoader';
 
 // A coach's hand-marked body points on one annotation set (TEACH-BIOMECH-01-d).
 //
@@ -53,11 +68,13 @@ import {
 // observation ("the coach looked and could not tell") and must not be
 // manufactured from a bug.
 //
-// WHOSE SET. Every function here is scoped to (organization_id,
+// WHOSE SET. Every function here but one is scoped to (organization_id,
 // annotation_set_id), and a moment, point or event that is not in that set is
 // reported as absent, never found under another set. That the set is the
 // CALLER'S is the route's job (annotatorGate.loadOwnAnnotationSet), as it is
-// for events: the module does not know who is asking.
+// for events: the module does not know who is asking. The one exception is
+// loadBodyPointAgreement, which reads a whole study's finished readings and
+// lets only aggregates out; its own docblock says which sets and why.
 //
 // NO SCORE, NO JUDGEMENT, NO MACHINE. Nothing here says a point is well placed,
 // a guard is good, or a stance is right; nothing proposes a point.
@@ -772,7 +789,9 @@ export interface BodyDataForSet {
  * itself: this returns whatever set it is given. A route must resolve the set
  * through annotatorGate.loadOwnAnnotationSet first, so an annotator never
  * reads another's unsubmitted marks (OD-2026-08-29-002/-003). The same holds
- * for listMissingBodyData, which is a set's progress.
+ * for listMissingBodyData, which is a set's progress. The one caller that does
+ * not is loadBodyPointAgreement below, which reads only readings on a clip
+ * where nothing is in progress and returns aggregates, never the rows.
  *
  * One transaction, so a mark landing between the three reads cannot show a
  * moment with half its points.
@@ -902,4 +921,109 @@ export async function listMissingBodyData(
     [organizationId, setId, expected],
   );
   return rows.map((row) => row.item);
+}
+
+/* ------------------------------------------------------------------ *
+ * AGREEMENT ACROSS A STUDY (lane PUNCH-1, item 5)
+ * ------------------------------------------------------------------ */
+
+export interface BodyPointAgreementResult {
+  projectName: string;
+  ontologyVersion: string;
+  /** Null when the study's vocabulary has no body points: nothing was marked
+   *  to compare, which is not the same as nothing agreeing. */
+  agreement: BodyPointAgreement | null;
+}
+
+/**
+ * How well body-point marks agree across one study, or null when the
+ * organization has no such study. Recomputed on every call; nothing is stored.
+ *
+ * WHICH CLIPS ARE READ AT ALL. Only a clip on which every reading, by every
+ * annotator and at every pass, is submitted. One reading still in progress
+ * leaves the whole clip out, for both kinds of pair. This is stricter than the
+ * QA report, which looks at first passes only, and it is the blinding rules
+ * read as resolveAdjudicationEligibility reads them (blinding.ts): nothing in
+ * progress means EVERY pass.
+ *   * Rule 2: an annotator still marking may read nothing of another's work,
+ *     so a coach's re-mark is not shown while another coach is marking the
+ *     same clip blind.
+ *   * Rule 1: once a later pass opens, the earlier ones are hidden from their
+ *     author, so pass 1 is not compared with pass 2 while pass 3 is open, and
+ *     a two-coach pair is not shown while one of its authors is re-marking.
+ *
+ * WHICH READINGS ARE PAIRED on such a clip. bodyPointAgreement.ts measures;
+ * this decides.
+ *   * Two coaches: the QA report's own pair for the clip (qaReportLoader.ts,
+ *     choosePair over first passes), so the two read-outs never compare
+ *     different readings of one clip. A clip it leaves out is left out here.
+ *   * Same coach, re-marked: each annotator's pass 1 against their latest
+ *     pass (the blind re-mark, item 3).
+ * A pair with a reading under another vocabulary than the study's is left
+ * out, as the QA report leaves it out: two vocabularies are two measurements.
+ *
+ * WHAT LEAVES. listBodyDataForSet and listAnnotationEvents are not blinded;
+ * here they are called only for a reading in a pair already chosen on a clip
+ * with nothing in progress, and only aggregates leave: the result holds no
+ * set, event, account or clip id (bodyPointAgreement.ts), and the route lists
+ * the fields it sends. The caller decides who may ask.
+ */
+export async function loadBodyPointAgreement(
+  organizationId: string,
+  calibrationProjectId: string,
+): Promise<BodyPointAgreementResult | null> {
+  const project = await getCalibrationProject(organizationId, calibrationProjectId);
+  if (!project) return null;
+  const ontologyVersion = project.ontology_version;
+  if (!isInVocabulary(BODY_POINT_ONTOLOGY_VERSIONS, ontologyVersion)) {
+    return { projectName: project.name, ontologyVersion, agreement: null };
+  }
+
+  // A first pass can sit in both kinds of pair; it is read once.
+  const readings = new Map<string, Promise<AgreementReading>>();
+  const read = (set: AnnotationSetRow): Promise<AgreementReading> => {
+    const known = readings.get(set.annotation_set_id);
+    if (known) return known;
+    const reading = Promise.all([
+      listAnnotationEvents(organizationId, set.annotation_set_id),
+      listBodyDataForSet(organizationId, set.annotation_set_id),
+    ]).then(([events, body]) => ({ set, events, moments: body.moments }));
+    readings.set(set.annotation_set_id, reading);
+    return reading;
+  };
+  const submitted = (set: AnnotationSetRow) => set.status === 'submitted';
+  const inStudyVocabulary = (set: AnnotationSetRow) => set.ontology_version === ontologyVersion;
+
+  const pairs: AgreementPair[] = [];
+  for (const clip of await listCalibrationClips(organizationId, calibrationProjectId)) {
+    const sets = await listAnnotationSetsForClip(organizationId, clip.calibration_clip_id);
+    // Any reading in progress, at any pass: the clip is not read (docblock).
+    if (!sets.every(submitted)) continue;
+    const firstPasses = sets.filter(isFirstPass);
+
+    if (firstPasses.length >= 2) {
+      const choice = choosePair(
+        firstPasses,
+        await listAdjudicationsForClip(organizationId, clip.calibration_clip_id),
+      );
+      if (choice.outcome === 'pair' && inStudyVocabulary(choice.a) && inStudyVocabulary(choice.b)) {
+        pairs.push({ kind: 'two_coaches', a: await read(choice.a), b: await read(choice.b) });
+      }
+    }
+
+    for (const first of firstPasses) {
+      const [latest] = sets
+        .filter((set) => set.annotator_account_id === first.annotator_account_id && set.pass_number > 1)
+        .sort((x, y) => y.pass_number - x.pass_number);
+      if (latest && inStudyVocabulary(first) && inStudyVocabulary(latest)) {
+        pairs.push({ kind: 'same_coach_remarked', a: await read(first), b: await read(latest) });
+      }
+    }
+  }
+
+  return {
+    projectName: project.name,
+    ontologyVersion,
+    agreement: buildBodyPointAgreement({ organizationId, ontologyVersion, pairs }),
+  };
 }

@@ -106,8 +106,8 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
   ],
   locker: [
     '/athlete/progression-intelligence', '/athlete/development-blocks', '/athlete/mental-skills', '/athlete/video-analysis',
-    // Lane FLOORCARD, FC-1b: the athlete's earned page.
-    '/athlete/earned',
+    // Lane FLOORCARD, FC-1b: the athlete's earned page, "Locker".
+    '/athlete/locker',
   ],
   'coach-office': [
     '/coach/decision-loop', '/coach/recognition', '/coach/cards', '/coach/intelligence', '/coach/attempt-log',

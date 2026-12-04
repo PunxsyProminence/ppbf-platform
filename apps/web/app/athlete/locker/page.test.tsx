@@ -9,7 +9,8 @@
  *   2. a failed read never reads as "nothing earned yet", and can be retried;
  *   3. the page's name is one constant: the h1, the door label and the
  *      directory are held equal to it;
- *   4. the door is the athlete's only.
+ *   4. the door is the athlete's only;
+ *   5. the name is the one Jason gave: "Locker".
  */
 
 import fs from 'node:fs';
@@ -133,5 +134,11 @@ describe('one name, held in one constant', () => {
 
   test('the name is not "Floor Card" (App Overwatch, plan GO)', () => {
     expect(EARNED_PAGE_NAME.toLowerCase()).not.toContain('floor card');
+  });
+
+  test('the name is Jason\'s: "Locker", at /athlete/locker (App Overwatch on PR 2415, 2026-12-04)', () => {
+    // The plan holds the name and its path segment in one constant, "set with the name" (section 2).
+    expect(EARNED_PAGE_NAME).toBe('Locker');
+    expect(EARNED_PAGE_SLUG).toBe('locker');
   });
 });
