@@ -102,6 +102,21 @@ const CASES: Record<string, string> = {
   newline_trailing: 'g.assertDeclaredWriteTarget(C.STAGING + "\\n", C.DECLARED_STAGING)',
   path_double_slash: 'g.assertDeclaredWriteTarget(C.STAGING_DOUBLE_SLASH, C.DECLARED_STAGING)',
   tab_leading: 'g.assertDeclaredWriteTarget("\\t" + C.STAGING + C.QUERY_WITH_SPACE, C.DECLARED_STAGING)',
+
+  // pg keeps a control character that the guard's URL parse drops, once a space
+  // makes it re-encode the string (Q8 A on #2443, comment 7426413421).
+  pg_leading_control_host: 'new pg.Client({connectionString: "\\x01" + C.STAGING + C.QUERY_WITH_SPACE}).host',
+  pg_trailing_control_database: 'new pg.Client({connectionString: C.STAGING_SPACE_PASSWORD + "\\x01"}).database',
+  pg_tab_in_database: 'new pg.Client({connectionString: C.STAGING_TAB_DATABASE + C.QUERY_WITH_SPACE}).database',
+  pg_newline_in_host: 'new pg.Client({connectionString: C.STAGING_NEWLINE_HOST + C.QUERY_WITH_SPACE}).host',
+  control_leading_x01: 'g.assertDeclaredWriteTarget("\\x01" + C.STAGING + C.QUERY_WITH_SPACE, C.DECLARED_STAGING)',
+  control_leading_x1f: 'g.assertDeclaredWriteTarget("\\x1f" + C.STAGING + C.QUERY_WITH_SPACE, C.DECLARED_STAGING)',
+  control_trailing: 'g.assertDeclaredWriteTarget(C.STAGING_SPACE_PASSWORD + "\\x01", C.DECLARED_STAGING)',
+  control_tab_in_database:
+    'g.assertDeclaredWriteTarget(C.STAGING_TAB_DATABASE + C.QUERY_WITH_SPACE, C.DECLARED_STAGING)',
+  control_newline_in_host:
+    'g.assertDeclaredWriteTarget(C.STAGING_NEWLINE_HOST + C.QUERY_WITH_SPACE, C.DECLARED_STAGING)',
+  space_in_password: 'g.assertDeclaredWriteTarget(C.STAGING_SPACE_PASSWORD, C.DECLARED_STAGING)',
   env_space_leading:
     'g.assertDeclaredWriteTargetFromEnv(" " + C.STAGING, {PPBF_EXPECTED_POSTGRES_HOSTNAME: C.STAGING_HOST, PPBF_EXPECTED_POSTGRES_DATABASE: "postgres"})',
   env_query_host:
@@ -118,13 +133,16 @@ const CASES: Record<string, string> = {
   ].map((query) => C.STAGING + query),
     " " + C.STAGING, C.STAGING + " ", C.STAGING + "\\n", C.STAGING_DOUBLE_SLASH,
     "\\t" + C.STAGING + C.QUERY_WITH_SPACE,
+    "\\x01" + C.STAGING + C.QUERY_WITH_SPACE, "\\x1f" + C.STAGING + C.QUERY_WITH_SPACE,
+    C.STAGING_SPACE_PASSWORD + "\\x01", C.STAGING_TAB_DATABASE + C.QUERY_WITH_SPACE,
+    C.STAGING_NEWLINE_HOST + C.QUERY_WITH_SPACE, C.STAGING_SPACE_PASSWORD,
   ].filter((connectionString) => {
     try { g.assertDeclaredWriteTarget(connectionString, C.DECLARED_STAGING); } catch { return false; }
     const client = new pg.Client({connectionString});
     return client.host.toLowerCase() !== C.STAGING_HOST || client.port !== 5432 || client.database !== "postgres";
   })`,
-  // The two strings in that list that are meant to pass.
-  meant_to_pass_accepted: `[C.STAGING, C.STAGING + "?sslmode=verify-full"].map((connectionString) =>
+  // The three strings in that list that are meant to pass.
+  meant_to_pass_accepted: `[C.STAGING, C.STAGING + "?sslmode=verify-full", C.STAGING_SPACE_PASSWORD].map((connectionString) =>
     g.assertDeclaredWriteTarget(connectionString, C.DECLARED_STAGING).hostname)`,
 };
 
@@ -139,6 +157,9 @@ beforeAll(() => {
     DECLARED_STAGING: { hostname: STAGING_HOST, database: 'postgres' },
     STAGING_DOUBLE_SLASH: STAGING.replace(':5432/', ':5432//'),
     QUERY_WITH_SPACE: '?application_name=a b',
+    STAGING_SPACE_PASSWORD: STAGING.replace('u:p@', 'u:p q@'),
+    STAGING_TAB_DATABASE: STAGING.replace(':5432/postgres', ':5432/post\tgres'),
+    STAGING_NEWLINE_HOST: STAGING.replace('ppbf-pg-staging', 'ppbf-pg-stag\ning'),
   });
   const body = Object.entries(CASES)
     .map(
@@ -314,8 +335,21 @@ describe('a connection string that names its target in the query (Q5 A)', () => 
     expectThrew('env_space_leading', 'POSTGRES_TARGET_MISMATCH');
   });
 
+  test('refuses a control character anywhere in the string; a space inside stays accepted (Q8 A)', () => {
+    expectResolved('pg_leading_control_host', 'base');
+    expectResolved('pg_trailing_control_database', 'postgres\u0001');
+    expectResolved('pg_tab_in_database', 'post\tgres');
+    expectResolved('pg_newline_in_host', 'ppbf-pg-stag\ning.postgres.database.azure.com');
+    expectThrew('control_leading_x01', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('control_leading_x1f', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('control_trailing', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('control_tab_in_database', 'POSTGRES_TARGET_MISMATCH');
+    expectThrew('control_newline_in_host', 'POSTGRES_TARGET_MISMATCH');
+    expectResolved('space_in_password', { hostname: STAGING_HOST, database: 'postgres' });
+  });
+
   test('THE POINT: of the strings listed, each one it accepts makes pg connect to the declared host and database, on the URL\'s port', () => {
     expectResolved('accepted_but_pg_goes_elsewhere', []);
-    expectResolved('meant_to_pass_accepted', [STAGING_HOST, STAGING_HOST]);
+    expectResolved('meant_to_pass_accepted', [STAGING_HOST, STAGING_HOST, STAGING_HOST]);
   });
 });

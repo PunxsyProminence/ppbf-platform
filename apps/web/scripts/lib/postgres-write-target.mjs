@@ -87,7 +87,8 @@ const TARGET_QUERY_PARAMETERS = new Set(['host', 'hostaddr', 'port']);
  *                                     / MISSING_PPBF_EXPECTED_POSTGRES_DATABASE
  *   * the expected values present but disagreeing -> POSTGRES_TARGET_MISMATCH
  *   * a `host`, `hostaddr` or `port` query parameter -> POSTGRES_TARGET_MISMATCH
- *   * whitespace around the string, or a path that starts with `//`
+ *   * whitespace around the string, a control character (U+0000 to U+001F)
+ *     anywhere in it, or a path that starts with `//`
  *                                  -> POSTGRES_TARGET_MISMATCH
  *
  * The missing case is an error rather than a skip on purpose. A guard that
@@ -115,10 +116,17 @@ export function assertDeclaredWriteTarget(connectionString, expected = {}) {
   // string with a leading space as relative to `postgres://base`, keeps a
   // trailing one in the database name, and strips only one `/` from the path.
   // Whitespace around the string is refused whatever its kind, a trailing
-  // newline included, though pg reads that one as the guard does. Q7 A on
-  // #2443 (comment 7425831177).
+  // newline included, though pg reads that one as the guard does. `new URL()`
+  // also drops a control character at either end and a tab or newline
+  // anywhere, and pg keeps them once a space makes it re-encode the string, so
+  // a control character is refused wherever it is. Q7 A and Q8 A on #2443
+  // (comments 7425831177 and 7426413421).
   const url = new URL(connectionString);
-  if (connectionString !== connectionString.trim() || url.pathname.startsWith('//')) {
+  if (
+    connectionString !== connectionString.trim()
+    || Array.from(connectionString).some((character) => character.charCodeAt(0) <= 0x1f)
+    || url.pathname.startsWith('//')
+  ) {
     throw new Error('POSTGRES_TARGET_MISMATCH');
   }
 
