@@ -7,6 +7,7 @@ import { readRoleSession, clearRoleSession } from '@/components/roleSession';
 import RefusalStamp from '@/components/RefusalStamp';
 import ShadowDisclosure from '@/components/ShadowDisclosure';
 import ShadowFeedback from '@/components/ShadowFeedback';
+import ShadowRememberedFacts from '@/components/ShadowRememberedFacts';
 import ShadowStructuredProse from '@/components/shadowStructuredProse';
 import {
   EVIDENCE_TIER_MEANINGS,
@@ -2191,6 +2192,12 @@ function ShadowChatPageContent() {
             </div>
           </form>
         </section>
+
+        {/* MEM-1: what SHADOW remembers about this person, with Forget and
+            Replace. Below the chat so the composer stays where it was. This
+            return is reached only by a role that may chat; board gets the
+            refusal above and never sends the read. */}
+        <ShadowRememberedFacts />
 
       </div>
     </main>
