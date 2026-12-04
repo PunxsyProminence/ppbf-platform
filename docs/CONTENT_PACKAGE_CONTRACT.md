@@ -519,9 +519,9 @@ One row = one template. Identity: template_id.
 | superseded_at |  | blank | Decided by the tool: set when a newer version is written. |
 | name | yes | text | The template name. |
 | session_type | yes | text | e.g. technical, footwork, sparring. |
-| difficulty | yes | `beginner`, `intermediate`, `advanced`, `elite` | Who it is pitched at. |
+| difficulty |  | `beginner`, `intermediate`, `advanced`, `elite` | Who it is pitched at. Blank means not set. |
 | age_band |  | text | e.g. any, youth, adult, youth_and_adult. Blank means any. |
-| duration_minutes | yes | whole number 1 or more, 180 or less | Session length, 1 to 180 minutes. |
+| duration_minutes |  | whole number 1 or more, 180 or less | Session length, 1 to 180 minutes. Blank means not set. |
 | intent | yes | text | What the session is for. |
 | coach_notes |  | text | Coach notes. |
 | requires_coach_authorization |  | true or false | A coach must authorize it. Blank means false. |

@@ -97,7 +97,7 @@ describe('the workout intake prompt asks for what the upload accepts', () => {
       // A rule about a column the prompt does not offer (the nested-step link names an item_id) stays out of it.
       for (const rule of (spec.groupRules ?? []).filter((r) => r.inPrompt === false)) expect(prompt).not.toContain(rule.description);
     }
-    expect(prompt).toContain('duration_minutes (required): a whole number, 1 to 180.');
+    expect(prompt).toContain('duration_minutes (optional): a whole number, 1 to 180.');
     expect(prompt).toContain('duration_minutes (optional): a whole number, 1 to 90.');
     expect(prompt).toContain('rep_count (optional): a whole number, 1 or more.');
   });
@@ -119,6 +119,21 @@ describe('the workout intake prompt asks for what the upload accepts', () => {
 
   test('a new workout written to the prompt, drills in words, has nothing blocking', () => {
     expect(blockingFor([WORKOUT], STEPS)).toEqual([]);
+  });
+
+  // Jason, 2026-12-04 (lane NOTSET): a template's length and difficulty may be "not set". The
+  // prompt no longer asks the assistant to fill them, and a workout that gives neither loads.
+  test('length and difficulty are optional, blank means not set; session_type and intent stay required', () => {
+    const lines = prompt.split('\n');
+    expect(lines).toContain('- difficulty (optional): one of: beginner, intermediate, advanced, elite. Who it is pitched at. Blank means not set.');
+    expect(lines).toContain('- duration_minutes (optional): a whole number, 1 to 180. Session length, 1 to 180 minutes. Blank means not set.');
+    expect(lines).toContain('- session_type (required): text. e.g. technical, footwork, sparring.');
+    expect(lines).toContain('- intent (required): text. What the session is for.');
+
+    expect(blockingFor([{ ...WORKOUT, difficulty: '', duration_minutes: '' }], STEPS)).toEqual([]);
+    const missing = (found: { code: string; column?: string }[]) => found.map((finding) => `${finding.code}:${finding.column ?? ''}`);
+    expect(missing(blockingFor([{ ...WORKOUT, session_type: '' }], STEPS))).toContain('missing_required:session_type');
+    expect(missing(blockingFor([{ ...WORKOUT, intent: '' }], STEPS))).toContain('missing_required:intent');
   });
 
   test('and the validator is really reading it: a value the prompt does not allow blocks', () => {

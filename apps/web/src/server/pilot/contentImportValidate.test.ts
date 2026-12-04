@@ -412,6 +412,40 @@ describe('organization, placeholders, media and tool-decided columns', () => {
 });
 
 describe('file shape', () => {
+  // Jason, 2026-12-04 (lane NOTSET): a workout template's difficulty and length may be "not set".
+  it('a template may leave difficulty and duration_minutes blank, or the file may leave the columns out; a written value is still checked', () => {
+    const TEMPLATES = 'seed_workout_templates.csv';
+    const template = (overrides: Record<string, string> = {}) => ({
+      organization_id: '{{PPBF_ORG_ID}}',
+      template_id: 'new:pad-rounds',
+      name: 'Pad rounds',
+      session_type: 'technical',
+      difficulty: 'beginner',
+      duration_minutes: '45',
+      intent: 'Rounds on the pads.',
+      created_by_account_id: '{{SEED_ACCOUNT_ID}}',
+      ...overrides,
+    });
+    const item = { template_id: 'new:pad-rounds', ordinal: '1', block: 'technical', free_text_drill: 'Pads, three rounds' };
+    const templatePackage = (rows: Record<string, string>[], header?: string[]): PackageFileInput[] => [
+      { path: `workout-templates/${TEMPLATES}`, text: csvFor(TEMPLATES, rows, header) },
+      input('seed_workout_template_items.csv', [item], 'workout-templates'),
+    ];
+    const headerWithout = (...names: string[]) => spec(TEMPLATES).columns.map((c) => c.name).filter((name) => !names.includes(name));
+
+    expect(codes(run(templatePackage([template()])))).toEqual([]);
+    expect(codes(run(templatePackage([template({ difficulty: '', duration_minutes: '' })])))).toEqual([]);
+    expect(codes(run(templatePackage([template()], headerWithout('difficulty', 'duration_minutes'))))).toEqual([]);
+
+    expect(codes(run(templatePackage([template({ difficulty: 'easy' })])))).toEqual(['unknown_value']);
+    expect(codes(run(templatePackage([template({ duration_minutes: '0' })])))).toEqual(['out_of_range']);
+    expect(codes(run(templatePackage([template({ duration_minutes: '181' })])))).toEqual(['out_of_range']);
+
+    // session_type and intent stay required.
+    expect(codes(run(templatePackage([template({ session_type: '' })])))).toEqual(['missing_required']);
+    expect(codes(run(templatePackage([template()], headerWithout('intent'))))).toEqual(['missing_column', 'missing_required']);
+  });
+
   it('a missing required value, a missing required column and an unknown column are each blocking', () => {
     expect(codes(run(goodDrillPackage({ purpose: '' })))).toEqual(['missing_required']);
 
