@@ -2589,7 +2589,7 @@ describe('shipped features are not described to the athlete as unbuilt', () => {
    the collapsed "More in your workspace" at the foot of every tab, moved with
    the same words and links, and My Development Plan and Mental Skills, titled
    with their page titles. The disclosure is gone. Lane FLOORCARD (FC-1b) adds
-   the sixth, Earned, the athlete's earned page (plan section 2). */
+   the sixth, Locker, the athlete's earned page (plan section 2). */
 describe('the Progress tabs open with the six Progress pages', () => {
   const PAGES: Array<[string, string, string]> = [
     ['My Film', 'Open My Film', '/athlete/video-analysis'],
@@ -2597,7 +2597,7 @@ describe('the Progress tabs open with the six Progress pages', () => {
     ['Sparring Log', 'Open Sparring Log', '/athlete/dashboard/sparring'],
     ['My Development Plan', 'Open My Development Plan', '/athlete/development-blocks'],
     ['Mental Skills', 'Open Mental Skills', '/athlete/mental-skills'],
-    ['Earned', 'Open Earned', '/athlete/earned'],
+    ['Locker', 'Open Locker', '/athlete/locker'],
   ];
 
   function progressRow(): HTMLElement | null {

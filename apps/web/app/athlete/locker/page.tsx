@@ -19,8 +19,9 @@ import { apiBase } from '@/lib/apiBase';
  * A failed read never reads as "nothing earned yet": it says it could not be
  * read and offers a retry.
  *
- * The name is EARNED_PAGE_NAME and the directory EARNED_PAGE_SLUG
- * (components/EarnedItemsCard.tsx). The <h1> stays a literal because the door
+ * The name is EARNED_PAGE_NAME ("Locker", Jason's) and the directory
+ * EARNED_PAGE_SLUG (components/EarnedItemsCard.tsx). The Room Map's room
+ * "The Locker" is a different thing and keeps its name. The <h1> stays a literal because the door
  * label test reads it (components/doorLabelsMatchTitles.test.ts); page.test.tsx
  * holds the h1, the door label, the constant and the directory equal.
  */
@@ -93,7 +94,7 @@ export default function AthleteEarnedPage() {
       <div className="space-y-[var(--s5)]">
         <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
           <p className="t-eyebrow">Athlete · Personal</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Earned</h1>
+          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Locker</h1>
           <p className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
             {/* PROPOSED wording. No line about who else can see it: which coaches and
                 guardians may (and until when) is the route's to decide, and a short line
