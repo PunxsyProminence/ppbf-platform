@@ -517,21 +517,37 @@ async function planFromDatabase(): Promise<Plan> {
   });
 }
 
-function runRunner(env: Record<string, string>): { code: number | null; stdout: string; stderr: string } {
-  // Only what the runner needs: never the parent's environment.
-  const result = spawnSync(process.execPath, [RUNNER_PATH], {
-    encoding: 'utf8',
-    env: {
-      NODE_ENV: 'test',
-      PATH: process.env.PATH ?? '',
-      SystemRoot: process.env.SystemRoot ?? '',
-      AZURE_POSTGRES_CONNECTION_STRING: connectionStringFor(TEST_DB_NAME),
-      PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost',
-      PPBF_EXPECTED_POSTGRES_DATABASE: TEST_DB_NAME,
-      ...env,
-    },
-  });
+type RunnerResult = { code: number | null; stdout: string; stderr: string };
+
+// Only what the runner needs: never the parent's environment.
+function runnerEnv(env: Record<string, string>): NodeJS.ProcessEnv {
+  return {
+    NODE_ENV: 'test',
+    PATH: process.env.PATH ?? '',
+    SystemRoot: process.env.SystemRoot ?? '',
+    AZURE_POSTGRES_CONNECTION_STRING: connectionStringFor(TEST_DB_NAME),
+    PPBF_EXPECTED_POSTGRES_HOSTNAME: 'localhost',
+    PPBF_EXPECTED_POSTGRES_DATABASE: TEST_DB_NAME,
+    ...env,
+  };
+}
+
+function runRunner(env: Record<string, string>): RunnerResult {
+  const result = spawnSync(process.execPath, [RUNNER_PATH], { encoding: 'utf8', env: runnerEnv(env) });
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** The runner, without blocking this process, so a test can watch it wait. */
+function startRunner(env: Record<string, string>): Promise<RunnerResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [RUNNER_PATH], { env: runnerEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
 }
 
 describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () => {
@@ -785,7 +801,7 @@ describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () =
     expect(link.rows).toEqual([]);
   });
 
-  test('the real runner: log-safe report, then apply on its fingerprint; nothing real is touched', async () => {
+  test('the real runner: log-safe report, then apply on its fingerprint behind the parent-row lock; nothing real is touched', async () => {
     const reportPath = path.join(os.tmpdir(), `ppbf-d16-widen-report-${Date.now()}.json`);
     try {
       const report = runRunner({ PPBF_ACCOUNT_CLEANUP_APPLY: 'false', PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH: reportPath });
@@ -801,12 +817,48 @@ describe('D16-WIDEN: switched-off test logins and the test-parent cascade', () =
       expect(reported['shadow_guardian_102']).toMatchObject({ reason: 'TEST_PARENT_REACHES_NON_TEST_ATHLETE' });
       expect(privateReport.cascade_athletes_reachable).toBe(2);
 
-      const apply = runRunner({
-        PPBF_ACCOUNT_CLEANUP_APPLY: 'true',
-        PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH: reportPath,
-        PPBF_ACCOUNT_CLEANUP_CONFIRM: 'RETIRE TEST LOGINS',
-        PPBF_ACCOUNT_CLEANUP_EXPECT_FINGERPRINT: privateReport.plan_fingerprint,
-      });
+      // The apply takes the parent-row lock before it retires a parent: a guardian
+      // link to a test parent that another session is still writing holds it up.
+      // (Rolled back here; RETIRE_TEST_PARENTS_SQL would refuse it once committed.)
+      const other = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+      await other.connect();
+      let running: Promise<RunnerResult> | null = null;
+      let apply: RunnerResult;
+      try {
+        await other.query('begin');
+        const otherPid = (await other.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0].pid;
+        await other.query(
+          `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete)
+           values ($1, 'PAR-GS', 'PDO-ATH-3', 'guardian')`,
+          [TEST_ORG],
+        );
+        let finished = false;
+        running = startRunner({
+          PPBF_ACCOUNT_CLEANUP_APPLY: 'true',
+          PPBF_ACCOUNT_CLEANUP_PRIVATE_REPORT_PATH: reportPath,
+          PPBF_ACCOUNT_CLEANUP_CONFIRM: 'RETIRE TEST LOGINS',
+          PPBF_ACCOUNT_CLEANUP_EXPECT_FINGERPRINT: privateReport.plan_fingerprint,
+        });
+        running.finally(() => { finished = true; }).catch(() => {});
+
+        let waitedOnParentLock = false;
+        const deadline = Date.now() + 60_000;
+        while (!waitedOnParentLock && !finished && Date.now() < deadline) {
+          const blocked = (await client.query<{ query: string }>(
+            'select query from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+            [otherPid],
+          )).rows;
+          waitedOnParentLock = blocked.some((row) => /from pilot\.parents p[\s\S]*for update/i.test(row.query));
+          if (!waitedOnParentLock) await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        await other.query('rollback');
+        apply = await running;
+        expect(waitedOnParentLock).toBe(true);
+      } finally {
+        await other.query('rollback').catch(() => {});
+        await running?.catch(() => {});
+        await other.end();
+      }
       expect({ code: apply.code, stderr: apply.stderr }).toEqual({ code: 0, stderr: '' });
 
       // Nothing on either public stream names an account, an athlete or an address.
