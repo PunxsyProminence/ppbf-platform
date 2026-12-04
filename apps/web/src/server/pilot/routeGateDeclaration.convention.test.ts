@@ -574,6 +574,15 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
       + 'while the status that a person handled it is.',
   ],
   [
+    'app/api/pilot/shadow/memory/route.ts#GET',
+    'ACTOR-SCOPED, gated exactly like the POST beside it (OVERWATCH GO on '
+      + '#2393, Q2 A). listOwnRememberedFacts takes the principal as `actor`, '
+      + 'reads pilot.shadow_user_profiles where account_id and organization_id '
+      + 'are both the caller\'s own, and refuses the board role before any '
+      + 'query (shadowConversations.ts). The handler reads nothing from the '
+      + 'request, so no parameter can name another account.',
+  ],
+  [
     'app/api/pilot/shadow/memory/route.ts#POST',
     'ACTOR-SCOPED. submitMemoryCorrection takes the principal as `actor` and '
       + 'refuses the board role outright -- board is restricted to '
