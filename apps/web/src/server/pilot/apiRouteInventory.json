@@ -652,7 +652,9 @@
       "sessionGates": [],
       "authorizationGates": [],
       "roleLiterals": []
-    }
+    },
+    "whatItDoes": "Creates the organization and the platform owner account the Microsoft sign-in accepts, when the bootstrap key is correct.",
+    "calledBy": "No caller in the repository. It is called with the bootstrap key header from outside the app; no page calls it."
   },
   {
     "id": "app/api/pilot/admin/bootstrap/route.ts#POST",
@@ -671,7 +673,9 @@
       "sessionGates": [],
       "authorizationGates": [],
       "roleLiterals": []
-    }
+    },
+    "whatItDoes": "Always refuses. Only the per-IP attempt counter is written.",
+    "calledBy": "Called by the pilot-gate and pilot-multiorg-gate scripts (scripts/pilot-gate.mjs:65, scripts/pilot-multiorg-gate.mjs:104). No page calls it."
   },
   {
     "id": "app/api/pilot/admin/capabilities/route.ts#GET",
@@ -3379,7 +3383,9 @@
       "sessionGates": [],
       "authorizationGates": [],
       "roleLiterals": []
-    }
+    },
+    "whatItDoes": "Finishes Microsoft sign-in: checks the state and nonce, verifies the ID token, starts the session.",
+    "calledBy": "The browser, redirected by Microsoft after the sign-in started at auth/microsoft/start. Not a fetch from a page."
   },
   {
     "id": "app/api/pilot/auth/microsoft/start/route.ts#GET",
@@ -3495,7 +3501,9 @@
       "roleLiterals": [
         "admin,organization_admin"
       ]
-    }
+    },
+    "whatItDoes": "Forwards the request to shadow/chat. Refuses the board role.",
+    "calledBy": "No caller in the app code. Kept for older callers that point at this address (route header)."
   },
   {
     "id": "app/api/pilot/board/compliance-rules/route.ts#GET",
@@ -5842,7 +5850,9 @@
       "roleLiterals": [
         "admin,coach,organization_admin"
       ]
-    }
+    },
+    "whatItDoes": "Forwards the request to shadow/chat.",
+    "calledBy": "No caller in the app code. Compatibility adapter (route header)."
   },
   {
     "id": "app/api/pilot/coach/credentials/route.ts#GET",
@@ -9751,7 +9761,9 @@
       "roleLiterals": [
         "admin,organization_admin,parent"
       ]
-    }
+    },
+    "whatItDoes": "Forwards the request to shadow/chat.",
+    "calledBy": "No caller in the app code. Compatibility adapter (route header)."
   },
   {
     "id": "app/api/pilot/intake/cases/get/route.ts#POST",
@@ -11138,7 +11150,9 @@
       "roleLiterals": [
         "admin,organization_admin"
       ]
-    }
+    },
+    "whatItDoes": "Finishes connecting a gym's Stripe account: checks the signed state, exchanges the code, stores the connected account.",
+    "calledBy": "The admin's browser, redirected by Stripe after payments/connect/start. Not a fetch from a page."
   },
   {
     "id": "app/api/pilot/payments/connect/start/route.ts#GET",
@@ -13700,7 +13714,9 @@
       "roleLiterals": [
         "organization_admin,platform_owner"
       ]
-    }
+    },
+    "whatItDoes": "Times frame extraction and one vision call on a synthetic clip. Writes nothing; answers only where its environment flag is set.",
+    "calledBy": "scripts/pilot-shadow-intake-gate.mjs:1141 only."
   },
   {
     "id": "app/api/pilot/shadow/film-study/proposals/route.ts#GET",
@@ -13914,7 +13930,9 @@
       "roleLiterals": [
         "admin,athlete,coach,organization_admin,parent"
       ]
-    }
+    },
+    "whatItDoes": "Lists the active formula results for one athlete.",
+    "calledBy": "No page calls it. /coach/athlete-intelligence shows formula results through coach/athlete-intelligence instead."
   },
   {
     "id": "app/api/pilot/shadow/formulas/results/route.ts#POST",
@@ -13944,7 +13962,9 @@
       "roleLiterals": [
         "admin,coach,organization_admin"
       ]
-    }
+    },
+    "whatItDoes": "Runs a stored formula for one athlete and saves the result.",
+    "calledBy": "No page calls it. Results are also written by the auto-calculation after a sparring form is submitted (formulas/autoCalculation.ts)."
   },
   {
     "id": "app/api/pilot/shadow/jobs/[jobId]/route.ts#GET",
@@ -14005,7 +14025,9 @@
       "roleLiterals": [
         "platform_owner"
       ]
-    }
+    },
+    "whatItDoes": "Claims and runs at most one queued SHADOW job.",
+    "calledBy": "An operator or an outside scheduler, with the bootstrap key or a platform owner session. The in-app worker does the routine drain (route header)."
   },
   {
     "id": "app/api/pilot/shadow/jobs/route.ts#GET",
@@ -14917,7 +14939,9 @@
         "requireResearchBridgeAccess"
       ],
       "roleLiterals": []
-    }
+    },
+    "whatItDoes": "Returns the research-needs and approved-evidence export to the research bridge.",
+    "calledBy": "The research bridge service (apps/research-bridge/src/ppbfClient.ts:21), with its own access token. Not a page."
   },
   {
     "id": "app/api/pilot/shadow/research-bridge/session-export/route.ts#GET",
