@@ -142,7 +142,7 @@ describe('GET /api/pilot/shadow/memory', () => {
   });
 
   test('board is refused with a 403', async () => {
-    mockRequirePrincipal.mockResolvedValueOnce({ ...athlete, role: 'board', athleteId: undefined });
+    mockRequirePrincipal.mockResolvedValueOnce({ ...athlete, role: 'board', athleteId: null });
     mockList.mockRejectedValueOnce(new Error('Forbidden: board role cannot access account-level SHADOW memory'));
 
     const response = await GET(getRequest());
