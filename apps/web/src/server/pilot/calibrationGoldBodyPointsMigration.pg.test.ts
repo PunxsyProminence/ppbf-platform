@@ -885,6 +885,34 @@ describe('no guard blocks a deletion', () => {
     }
   });
 
+  // Hold-out works by take, so a held-out boxer is normally named by one. The
+  // take's own key holds the boxer, as it does without this migration; once no
+  // take names it, the boxer goes and its held-out row with it, and so does
+  // everything with the gym.
+  test('a held-out boxer a take names: the take\'s key holds it, not this guard, and with the gym everything goes', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      await commitReadingAndHeldOut(client);
+      const nameOnTake = (group: string | null) => client.query(
+        `update pilot.capture_takes set fighter_1_boxer_group_id = $1
+          where capture_take_id = (select capture_take_id from pilot.video_sessions where video_session_id = $2)`,
+        [group, VIDEOS.adult],
+      );
+      expect((await nameOnTake(GROUP)).rowCount).toBe(1);
+      const removeBoxer = `delete from pilot.teach_boxer_groups where boxer_group_id = '${GROUP}'`;
+      expect(await errorOf(client.query(removeBoxer))).toMatchObject({ code: '23001', constraint: 'capture_takes_fighter_1_boxer_group_fk' });
+      await client.query('BEGIN');
+      await nameOnTake(null);
+      expect((await client.query(removeBoxer)).rowCount).toBe(1);
+      expect(await counts(client)).toEqual({ readings: 1, heldout: 0 });
+      await client.query('ROLLBACK');
+      expect((await client.query(`delete from pilot.organizations where organization_id = '${ORG}'`)).rowCount).toBe(1);
+      expect(await counts(client)).toEqual({ readings: 0, heldout: 0 });
+    } finally {
+      await client.end();
+    }
+  });
+
   test('deleting the event removes the reading', async () => {
     const client = await cloneOf(AFTER);
     try {

@@ -159,12 +159,31 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
 
   // Whose body points a gold record took (calibration-gold-body-points, PR 7a):
   // for now only its migration's runner names the table. The PR that writes
-  // or reads it adds its file here by name.
+  // or reads it adds its file here by name. This line has its own, wider walk,
+  // as takeMarksIsolation.test.ts does: all of apps/ (an export or a bridge
+  // outside apps/web) and packages/, JSON too, matched in any letter case.
   const GOLD_READINGS = 'calibration_gold_body_readings';
   const MAY_NAME_GOLD_READINGS = new Set(['apps/web/scripts/pilot-apply-calibration-gold-body-points-migration.mjs']);
 
-  test('no runtime file but its migration runner names the gold readings table', () => {
-    const naming = files.filter((file) => fs.readFileSync(file, 'utf8').includes(GOLD_READINGS)).map(relative);
+  function walkWide(dir: string, out: string[]): void {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === '.next' || entry.name === '.git') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkWide(full, out);
+      else if (/\.(ts|tsx|mts|cts|mjs|cjs|js|jsx|json)$/.test(entry.name) && !/\.test\.[cm]?[jt]sx?$/.test(entry.name)) out.push(full);
+    }
+  }
+  const wideFiles: string[] = [];
+  walkWide(path.join(repoRoot, 'apps'), wideFiles);
+  walkWide(path.join(repoRoot, 'packages'), wideFiles);
+
+  test('no runtime file in apps/ or packages/ but its migration runner names the gold readings table, in any case', () => {
+    const walked = wideFiles.map(relative);
+    expect(walked).toContain('apps/web/src/server/pilot/apiRouteInventory.json');
+    expect(walked.some((file) => file.startsWith('apps/research-bridge/'))).toBe(true);
+    const naming = wideFiles
+      .filter((file) => fs.readFileSync(file, 'utf8').toLowerCase().includes(GOLD_READINGS))
+      .map(relative);
     expect(naming).toEqual([...MAY_NAME_GOLD_READINGS]);
   });
 
