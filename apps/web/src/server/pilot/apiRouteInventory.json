@@ -14583,6 +14583,7 @@
     "path": "/api/pilot/shadow/memory",
     "gate": "requirePrincipal only (no role gate); self-scoped by principal.accountId and organizationId",
     "rolesAdmitted": [
+      "platform_owner",
       "organization_admin",
       "admin",
       "coach",
@@ -14595,9 +14596,9 @@
     "writes": false,
     "coachReachRule": "n/a",
     "missingGate": false,
-    "looksWrong": "",
-    "confidence": "high",
-    "notes": "MEM-1 (OVERWATCH GO on #2393, Q2 A: gated exactly like the POST). memory/route.ts GET requirePrincipal; shadowConversations.ts listOwnRememberedFacts reads only the caller's own remembered_facts (account_id and organization_id from the principal) and refuses board before any query; the stored weight (confidence) is not returned. rolesAdmitted as the POST (all but board).",
+    "looksWrong": "No role gate by design, same as the POST: any signed-in member with an organization, platform_owner included, reads its OWN SHADOW memory; board refused inside listOwnRememberedFacts.",
+    "confidence": "medium",
+    "notes": "MEM-1 (OVERWATCH GO on #2393, Q2 A: gated exactly like the POST). memory/route.ts GET requirePrincipal; shadowConversations.ts listOwnRememberedFacts reads only the caller's own remembered_facts (account_id and organization_id from the principal; unique per pair, pilot_slice_postgres.sql) and refuses board before any query; the stored weight (confidence) is not returned. rolesAdmitted: every membership role but board (organization_memberships.role check).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

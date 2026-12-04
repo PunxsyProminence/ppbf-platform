@@ -141,7 +141,10 @@ describe('GET /api/pilot/shadow/memory', () => {
     expect(mockList).not.toHaveBeenCalled();
   });
 
-  test('board is refused with a 403', async () => {
+  // The board refusal itself is proven on the server function
+  // (shadowConversations.test.ts, "refuses board before reading anything");
+  // this pins only that its refusal reaches the caller as a 403.
+  test('the reader\'s board refusal is answered 403', async () => {
     mockRequirePrincipal.mockResolvedValueOnce({ ...athlete, role: 'board', athleteId: null });
     mockList.mockRejectedValueOnce(new Error('Forbidden: board role cannot access account-level SHADOW memory'));
 
