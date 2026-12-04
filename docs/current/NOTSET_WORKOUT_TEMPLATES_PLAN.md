@@ -1,6 +1,6 @@
 # NOTSET plan: workout templates may leave length and difficulty "not set"
 
-Lane NOTSET, step 1 (plan only; nothing is built until App Overwatch posts GO).
+Lane NOTSET, step 1 (plan only). **GO: App Overwatch on PR #2437, 2026-12-04 (comment 7420826188), for PR-1, PR-2 and PR-3 as in section 8; Q1 A, Q2 A; two adversarial reviewers on PR-1, one each on PR-2 and PR-3.**
 Every fact below was read on main `c99ea1bf25db9c1f66f7b518bd76a886ffd79d46` (2026-12-04) unless it says otherwise.
 Labels: OBSERVED (read in code, file:line), INFERRED, UNVERIFIED, QUESTION.
 
@@ -143,9 +143,9 @@ Sizes are estimates from the edits described (INFERRED), changed lines outside t
 | 0 (this) | `docs/current/NOTSET_WORKOUT_TEMPLATES_PLAN.md` | this file | NONE |
 | 1 migration | the SQL file, runner, `apps/web/package.json`, `.github/workflows/apply-migrations.yml`; tests: the new pg test, the new runner test, `migrationDispatchCoverage.test.ts` | about 180 | `workout-template-not-set` |
 | 2 import | `contentImport/specs/templates.ts`, `docs/CONTENT_PACKAGE_CONTRACT.md` (generated); tests: `contentImportValidate.test.ts`, `contentImportTemplatesScripts.pg.test.ts`, `contentImport/aiPrompt.test.ts` | about 10 | NONE (depends on PR-1's migration being applied) |
-| 3 route, form, screens | `workoutTemplateEdit.ts`, `TemplateEditForm.tsx`, `app/coach/workout-templates/page.tsx`, `src/lib/drillPresentation.ts`, `sessionScriptAuthoring.ts` (only if QUESTION 1 is A); tests: `TemplateEditForm.test.tsx`, `page.test.tsx`, `workoutTemplateEdit.pg.test.ts`, `sessionScriptAuthoring.pg.test.ts`, `workoutTemplates.pg.test.ts` | about 45 | NONE (depends on PR-1's migration being applied) |
+| 3 route, form, screens | `workoutTemplateEdit.ts`, `TemplateEditForm.tsx`, `app/coach/workout-templates/page.tsx`, `src/lib/drillPresentation.ts`, `sessionScriptAuthoring.ts` (QUESTION 1 answered A); tests: `TemplateEditForm.test.tsx`, `page.test.tsx`, `workoutTemplateEdit.pg.test.ts`, `sessionScriptAuthoring.pg.test.ts`, `workoutTemplates.pg.test.ts` | about 45 | NONE (depends on PR-1's migration being applied) |
 
-Two adversarial reviewer subagents review PR-1 (a migration) before READY, given the brief and the diff; one reviewer for PR-2 and PR-3 unless App Overwatch wants two.
+Two adversarial reviewer subagents review PR-1 (a migration) before READY, given the brief and the diff; one reviewer each for PR-2 and PR-3 (App Overwatch, GO comment).
 
 **Collision check** (2026-12-04, `gh api` file lists of all 30 open PRs): none of the files above is in an open PR except the registration files `apps/web/package.json` (#2432, #2430, #2427, #2426, #2422, #2416, #2414, #2412 and the dependabot PRs) and `.github/workflows/apply-migrations.yml` (#2432, #2427, #2426, #2422, #2412). Those follow the registration exception: add the lines, merge origin/main in before READY, keep both sides. `apps/web/src/design/kioskTapFloor.test.tsx` is in #2417 and this plan does not touch it. Re-checked before each build PR is pushed.
 
@@ -155,6 +155,8 @@ Not in this plan: a create-template route; a "not set" filter or search word; an
 
 **QUESTION FOR App Overwatch: Q1. A plan made from a template whose length is not set: what length does the plan state?**
 
+**Answered, App Overwatch on this PR, 2026-12-04 (comment 7420826188): "Q1: A."** Not set stays not set: a template with no length makes a plan with no stated length (`total_minutes` null); a template with a length keeps today's rule. PR-3 builds A.
+
 Official: `createSessionScriptFromTemplate` stores `statedLength(template.duration_minutes, lastEnd)` as the plan's `total_minutes` (`sessionScriptAuthoring.ts:319`); `statedLength` is `max(stated ?? 0, lastEnd)` kept only within 10-300 (`:124-127`), where `lastEnd` is where the plan's blocks end, each step's stated minutes or 5 (`DEFAULT_STEP_MINUTES`, `:75`) when it states none.
 - **A (recommended): not set stays not set.** A template with no length makes a plan with no stated length (`total_minutes` null, which the column allows, `pilot_slice_postgres_session_scripts_migration.sql:38`, and the session scripts page shows by leaving the length off, `page.tsx:637`). The blocks keep their times. A template WITH a length keeps today's rule (never shorter than the blocks). About 2 lines.
 - **B: keep today's code.** The plan states where its blocks end as its length; with untimed steps that number is built from 5-minute defaults nobody wrote.
@@ -163,6 +165,8 @@ Plain: if a coach makes a class plan from a template that has no length, should 
 Checked, not answered in: OWNER_DECISIONS.md (OD-2026-11-17-001, "statedLength", "stated length", "not set"), docs/research/, W4_SIZING.md, this lane's brief, this PR's comments (none yet).
 
 **QUESTION FOR App Overwatch: Q2. The Backbone exporters: change them, or leave them?**
+
+**Answered, App Overwatch on this PR, 2026-12-04 (comment 7420826188): "Q2: A."** The three exporters stay unchanged; new blanks come in through the import PR-2 opens.
 
 Official: `scripts/backbone-export-amateur-pro.mjs:377-379` throws when `difficulty` or `duration_minutes` (or `session_type`, `intent`) is blank with no draft ("report it, do not load it blank", citing OD-2026-11-17-001); its `DRAFTS` table (`:119-129`) is the source of drafted values already loaded. The youth-recreational and FT1 exporters pass a blank through (`:361-362`; `:354-355`).
 - **A (recommended): leave all three unchanged.** They read the frozen Backbone; the drafts they apply are the values already loaded, which stay; the refusal fires only on a blank the frozen input does not have, so changing it changes no file and no row today. A future content source that leaves these blank goes through the import, which PR-2 opens.
