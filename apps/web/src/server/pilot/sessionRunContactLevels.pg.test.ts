@@ -968,7 +968,7 @@ describe('locks', () => {
       await holder.query('COMMIT');
 
       const answer = await finishing;
-      expect(answer.run.run_state).toBe('completed');
+      expect(answer.run?.run_state).toBe('completed');
       expect((answer.extra as ContactLevelsAnswer | undefined)?.contact_levels).toEqual({
         state: 'saved',
         saved: members([gym.ben, 'none']),
