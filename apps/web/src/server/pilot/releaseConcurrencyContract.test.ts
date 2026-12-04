@@ -176,6 +176,9 @@ const OUTSIDE_THE_LOCK = [
   'apply-library-rights.yml',
   // A sixteenth (lane EMB-1): the chunk embedding backfill, with a group of its own.
   'backfill-chunk-embeddings.yml',
+  // A seventeenth (lane REDACT-2): the intake file name copies redaction, with a
+  // group of its own; report only until its apply PR.
+  'redact-intake-file-name-copies.yml',
   // Three more that take a target. Not classified here as writers or readers.
   'backup.yml',
   'check-database.yml',

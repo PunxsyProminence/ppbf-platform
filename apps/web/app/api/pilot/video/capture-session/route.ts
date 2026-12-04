@@ -15,7 +15,17 @@ import {
   type RecordingSession,
   type CaptureTake,
 } from '@/src/server/pilot/captureSessions';
+import { ConflictError, ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import {
+  readFileFacts,
+  readTakeMarks,
+  setFileMarks,
+  setTakeMarks,
+  type FileMarkChanges,
+  type ShownTakeMarks,
+  type TakeMarks,
+} from '@/src/server/pilot/teachShadow/takeMarks';
 
 export const runtime = 'nodejs';
 
@@ -40,25 +50,110 @@ export const runtime = 'nodejs';
  * upload; a wider one would let someone create sessions they cannot film.
  */
 
-const ACTIONS = new Set(['create', 'join', 'advance_take', 'close']);
+const ACTIONS = new Set(['create', 'join', 'advance_take', 'close', 'set_take_marks', 'set_file_marks']);
+
+/*
+ * THE TAKE MARKS (lane PUNCH-1, PR 1c; plan #2390): who is in frame, the
+ * adults-only confirmation, and how each file was filmed. They GATE NOTHING
+ * ("Filming for teaching the ml should never be restricted", OD-2026-09-28-006):
+ * no action here refuses to create, join, advance or close over a missing mark.
+ *
+ * BEFORE THE MIGRATION IS APPLIED (capture-take-marks), the payload says
+ * marks_available: false and carries no marks, and the screen shows itself as
+ * it is today. listTakeFiles is left exactly as it was: the payload for create
+ * and advance is built after the commit, and a failure there makes a coach
+ * retry into a second session. So a marks read that fails for ANY reason
+ * (not only a missing column) is logged by its code and the payload goes out
+ * as if the marks were not there: the marks gate nothing, and must never turn
+ * a committed create, join or advance into a 500 (1c review A).
+ */
+const MARKS_NOT_AVAILABLE = 'Take marks are not available until the database is updated';
+
+async function readOrSkip<T>(read: () => Promise<T | 'not_applied'>): Promise<T | 'not_applied'> {
+  try {
+    return await read();
+  } catch (error) {
+    const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+    console.warn('capture-session marks read failed', { code: typeof code === 'string' ? code : null });
+    return 'not_applied';
+  }
+}
 
 async function sessionPayload(session: RecordingSession, take: CaptureTake | null) {
+  let currentTake = null;
+  // No take, nothing to mark: the screen shows no marks panel.
+  let marksAvailable = false;
+  if (take) {
+    const [files, marks] = await Promise.all([
+      listTakeFiles(session.organizationId, take.captureTakeId),
+      readOrSkip(() => readTakeMarks(session.organizationId, [take.captureTakeId])),
+    ]);
+    const facts =
+      marks === 'not_applied'
+        ? 'not_applied'
+        : await readOrSkip(() => readFileFacts(session.organizationId, files.map((file) => file.videoSessionId)));
+    marksAvailable = marks !== 'not_applied' && facts !== 'not_applied';
+    currentTake = {
+      capture_take_id: take.captureTakeId,
+      take_number: take.takeNumber,
+      state: take.state,
+      files:
+        marks === 'not_applied' || facts === 'not_applied'
+          ? files
+          : files.map((file) => {
+              const fileFacts = facts.get(file.videoSessionId);
+              return {
+                ...file,
+                cameraAngle: fileFacts?.cameraAngle ?? null,
+                cameraHeight: fileFacts?.cameraHeight ?? null,
+                frameWidthPx: fileFacts?.frameWidthPx ?? null,
+                frameHeightPx: fileFacts?.frameHeightPx ?? null,
+                syncCueMs: fileFacts?.syncCueMs ?? null,
+              };
+            }),
+      ...(marks === 'not_applied' || facts === 'not_applied'
+        ? {}
+        : { marks: takeMarksWire(marks.get(take.captureTakeId) ?? null) }),
+    };
+  }
   return {
     recording_session_id: session.recordingSessionId,
     join_code: session.joinCode,
     training_context: session.trainingContext,
     state: session.state,
     created_at: session.createdAt,
-    current_take: take
-      ? {
-          capture_take_id: take.captureTakeId,
-          take_number: take.takeNumber,
-          state: take.state,
-          files: await listTakeFiles(session.organizationId, take.captureTakeId),
-        }
-      : null,
+    marks_available: marksAvailable,
+    current_take: currentTake,
   };
 }
+
+function takeMarksWire(marks: TakeMarks | null) {
+  if (marks === null) return { fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null };
+  return { fighter1: marks.fighter1, fighter2: marks.fighter2, adultsOnlyConfirmedAt: marks.adultsOnlyConfirmedAt };
+}
+
+/*
+ * A marks write names its fields; any other is refused rather than dropped,
+ * so a client cannot believe it saved something it did not, and there is
+ * nowhere to send a name (Q7 A). The same holds inside `shown` (1c review A).
+ * The refusal names at most three of the fields, each cut to 40 characters,
+ * so it never echoes back an unbounded body.
+ */
+function refuseOtherFields(fields: Record<string, unknown> | null, allowed: string[], prefix = ''): void {
+  const other = Object.keys(fields ?? {})
+    .filter((field) => (prefix !== '' || field !== 'action') && !allowed.includes(field))
+    .sort();
+  if (other.length === 0) return;
+  const named = other.slice(0, 3).map((field) => `${prefix}${field.slice(0, 40)}`);
+  const more = other.length > 3 ? ` and ${other.length - 3} more` : '';
+  throw new ValidationError(`Unsupported field: ${named.join(', ')}${more}`);
+}
+
+const FILE_MARK_FIELDS: Array<[string, keyof FileMarkChanges]> = [
+  ['camera_angle', 'cameraAngle'],
+  ['camera_height', 'cameraHeight'],
+  ['sync_cue_ms', 'syncCueMs'],
+];
 
 export async function POST(request: NextRequest) {
   try {
@@ -66,12 +161,95 @@ export async function POST(request: NextRequest) {
     requireRole(principal, ['organization_admin', 'coach']);
 
     const body = (await request.json().catch(() => null)) as
-      | { action?: unknown; join_code?: unknown; training_context?: unknown; recording_session_id?: unknown; athlete_id?: unknown }
+      | {
+          action?: unknown;
+          join_code?: unknown;
+          training_context?: unknown;
+          recording_session_id?: unknown;
+          athlete_id?: unknown;
+          capture_take_id?: unknown;
+          fighter_1?: unknown;
+          fighter_2?: unknown;
+          adults_only?: unknown;
+          video_session_id?: unknown;
+          [field: string]: unknown;
+        }
       | null;
 
     const action = typeof body?.action === 'string' ? body.action : '';
     if (!ACTIONS.has(action)) {
-      throw new Error('Unsupported action: expected "create", "join", "advance_take" or "close"');
+      throw new Error(
+        'Unsupported action: expected "create", "join", "advance_take", "close", "set_take_marks" or "set_file_marks"',
+      );
+    }
+
+    /*
+     * Who is in frame on a take, and whether a coach confirmed everyone
+     * visible is an adult. All three are written together, so a confirmation
+     * always goes with the people it was made about (takeMarks.ts). A take in
+     * a closed session can be marked afterwards. Another gym's take or boxer
+     * is the same 404 as one that does not exist. Nothing is copied from the
+     * take before (Q2 A): the screen's "Same as last take" sends the marks.
+     *
+     * `shown` is what the screen showed before the change. If the take no
+     * longer matches it (another coach changed it since), the save is a 409
+     * and nothing is written, so a stale "adults only" tick cannot confirm a
+     * take again (takeMarks.ts setTakeMarks).
+     */
+    if (action === 'set_take_marks') {
+      refuseOtherFields(body, ['capture_take_id', 'fighter_1', 'fighter_2', 'adults_only', 'shown']);
+      const captureTakeId = typeof body?.capture_take_id === 'string' ? body.capture_take_id.trim() : '';
+      if (!captureTakeId) throw new Error('Missing capture_take_id');
+      const shown = body?.shown;
+      const shownFields = shown !== null && typeof shown === 'object' && !Array.isArray(shown) ? (shown as Record<string, unknown>) : null;
+      refuseOtherFields(shownFields, ['fighter_1', 'fighter_2', 'adults_only_confirmed'], 'shown.');
+      const marks = await setTakeMarks({
+        principal,
+        captureTakeId,
+        fighter1BoxerGroupId: body?.fighter_1 as string | null,
+        fighter2BoxerGroupId: body?.fighter_2 as string | null,
+        adultsOnly: body?.adults_only as boolean,
+        // Anything but an object reaches the module as missing, which refuses it (400).
+        shown: (shownFields === null
+          ? undefined
+          : {
+              fighter1BoxerGroupId: shownFields.fighter_1,
+              fighter2BoxerGroupId: shownFields.fighter_2,
+              adultsOnlyConfirmed: shownFields.adults_only_confirmed,
+            }) as ShownTakeMarks,
+      });
+      if (marks === 'not_applied') throw new ConflictError(MARKS_NOT_AVAILABLE);
+      return NextResponse.json({ ok: true, capture_take_id: captureTakeId, marks: takeMarksWire(marks) });
+    }
+
+    /*
+     * How one capture file was filmed: its angle and height from the fixed
+     * lists, and where the sync cue is. Only the fields sent change; null
+     * clears one. A Film Study upload or another gym's file is a 404.
+     */
+    if (action === 'set_file_marks') {
+      refuseOtherFields(body, ['video_session_id', ...FILE_MARK_FIELDS.map(([field]) => field)]);
+      const videoSessionId = typeof body?.video_session_id === 'string' ? body.video_session_id.trim() : '';
+      if (!videoSessionId) throw new Error('Missing video_session_id');
+      const changes: FileMarkChanges = {};
+      for (const [field, key] of FILE_MARK_FIELDS) {
+        if (body && Object.prototype.hasOwnProperty.call(body, field)) {
+          (changes as Record<string, unknown>)[key] = body[field];
+        }
+      }
+      const facts = await setFileMarks({ principal, videoSessionId, changes });
+      if (facts === 'not_applied') throw new ConflictError(MARKS_NOT_AVAILABLE);
+      return NextResponse.json({
+        ok: true,
+        file: {
+          videoSessionId: facts.videoSessionId,
+          cameraAngle: facts.cameraAngle,
+          cameraHeight: facts.cameraHeight,
+          frameWidthPx: facts.frameWidthPx,
+          frameHeightPx: facts.frameHeightPx,
+          syncCueMs: facts.syncCueMs,
+        },
+      });
     }
 
     if (action === 'create') {

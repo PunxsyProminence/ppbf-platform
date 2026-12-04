@@ -3469,6 +3469,16 @@ export default function AthleteWorkspace() {
                   Open Mental Skills
                 </Link>
               </article>
+              {/* Title and line: app/athlete/locker/page.tsx's own h1 and intro (lane
+                  FLOORCARD, FC-1b; plan section 2, "door from the Athlete Workspace").
+                  app/athlete/locker/page.test.tsx holds the title to EARNED_PAGE_NAME. */}
+              <article className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+                <p className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">Locker</p>
+                <p className="t-muted mt-[var(--s2)]">What you have earned here, and what earned it.</p>
+                <Link href="/athlete/locker" className="btn btn--ghost mt-[var(--s3)] min-h-[var(--tap)]">
+                  Open Locker
+                </Link>
+              </article>
             </div>
           )}
 
