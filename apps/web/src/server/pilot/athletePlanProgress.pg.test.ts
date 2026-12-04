@@ -314,6 +314,25 @@ async function database(name: string): Promise<Client> {
 }
 
 
+const START_1 = '00000000-0000-4000-8000-0000000000a1';
+const START_2 = '00000000-0000-4000-8000-0000000000a2';
+
+/**
+ * A block of a start for the third athlete, `hour` hours into 2026, with the start id given (null as
+ * every block written before the column existed). Every block of one start shares its written time,
+ * as one start transaction gives them.
+ */
+async function insertStartBlock(client: Client, blockId: string, source: string, startId: string | null, hour: number) {
+  await client.query(
+    `insert into pilot.athlete_development_blocks
+       (organization_id, block_id, athlete_id, title, training_emphasis, starts_on, ends_on, status,
+        created_by_account_id, source_track_block_id, start_id, created_at)
+     values ($1, $2, 'ath-mk-3', 'Week', $3, '2026-01-12', '2026-01-18', 'active', $4, $5, $6::uuid,
+             timestamptz '2026-01-01T00:00:00Z' + make_interval(hours => $7))`,
+    [ORG_ID, blockId, EMPHASIS, COACH_ID, source, startId, hour],
+  );
+}
+
 async function mark(client: Client, blockId: string, sessionId: string, state: 'done' | 'skipped', day: string) {
   await client.query(
     `insert into pilot.athlete_track_session_progress
@@ -550,6 +569,65 @@ describe('where an athlete is in the plans they were started on', () => {
       expect(progress!.plans.map((plan) => plan.blocks[0].block_id)).toEqual(['v1-first', 'v2-second', 'v1-third']);
       // The answer's keys are unchanged: no time or count is added to it.
       expect(Object.keys(progress!.plans[0]).sort()).toEqual(['blocks', 'last_marked_on', 'next', 'start_number', 'track_id', 'track_lineage_id', 'track_name']);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('TRK-1 follow-up: deleting an earlier block does not renumber a later start that has a start id, nor move its marks', async () => {
+    const client = await database('pp_start_id');
+    try {
+      // Two starts of plan A as the start path now writes them: one id and one written time per start.
+      for (const [blockId, source, startId, hour] of [
+        ['s1-b1', PLAN_A_BLOCK_1, START_1, 1], ['s1-b2', PLAN_A_BLOCK_2, START_1, 1],
+        ['s2-b1', PLAN_A_BLOCK_1, START_2, 2], ['s2-b2', PLAN_A_BLOCK_2, START_2, 2],
+      ] as const) {
+        await insertStartBlock(client, blockId, source, startId, hour);
+      }
+      await mark(client, 's2-b1', S_1A, 'done', '2026-01-13');
+      await client.query(`delete from pilot.athlete_development_blocks where block_id = 's1-b1'`);
+
+      const progress = (await getAthletePlanProgress(COACH, 'ath-mk-3', PLAN_A))!;
+      // Counted per plan block instead, start 1 would read s2-b1 and s1-b2, and start 2 only s2-b2.
+      expect(progress.plans.map((p) => [p.start_number, p.blocks.map((b) => b.block_id)])).toEqual([
+        [1, ['s1-b2']],
+        [2, ['s2-b1', 's2-b2']],
+      ]);
+      expect(progress.plans[1].blocks[0].sessions[0].state).toBe('done');
+      expect(progress.plans[1].next).toMatchObject({ block_id: 's2-b1', block_session_id: S_1B });
+      expect(progress.plans[0].next).toMatchObject({ block_id: 's1-b2', block_session_id: S_2A });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('TRK-1 follow-up: blocks with no start id number as today, beside a later start that has one', async () => {
+    const client = await database('pp_start_id_mixed');
+    try {
+      // Two starts written before the start id existed, then one written after it.
+      for (const [blockId, source, startId, hour] of [
+        ['old1-b1', PLAN_A_BLOCK_1, null, 1], ['old1-b2', PLAN_A_BLOCK_2, null, 1],
+        ['old2-b1', PLAN_A_BLOCK_1, null, 2], ['old2-b2', PLAN_A_BLOCK_2, null, 2],
+        ['new-b1', PLAN_A_BLOCK_1, START_1, 3], ['new-b2', PLAN_A_BLOCK_2, START_1, 3],
+      ] as const) {
+        await insertStartBlock(client, blockId, source, startId, hour);
+      }
+      const read = async () => (await getAthletePlanProgress(COACH, 'ath-mk-3', PLAN_A))!.plans
+        .map((p) => [p.start_number, p.blocks.map((b) => b.block_id)]);
+      expect(await read()).toEqual([
+        [1, ['old1-b1', 'old1-b2']],
+        [2, ['old2-b1', 'old2-b2']],
+        [3, ['new-b1', 'new-b2']],
+      ]);
+
+      // With no start id, a block is still the k-th one its plan block holds, as today: once old1-b1 is
+      // gone, old2-b1 is counted first and reads beside old1-b2. The start with an id keeps its blocks and number.
+      await client.query(`delete from pilot.athlete_development_blocks where block_id = 'old1-b1'`);
+      expect(await read()).toEqual([
+        [1, ['old2-b1', 'old1-b2']],
+        [2, ['old2-b2']],
+        [3, ['new-b1', 'new-b2']],
+      ]);
     } finally {
       await client.end();
     }
