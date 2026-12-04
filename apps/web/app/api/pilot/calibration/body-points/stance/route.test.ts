@@ -278,6 +278,19 @@ describe('a labelling session, through the real gate', () => {
     expect(mockGetSet).not.toHaveBeenCalled();
   });
 
+  // requirePrincipal refused a full session that owes a PIN change; the
+  // labelling gate must too, before the handler runs (review of 4a-2, B1).
+  test.each(calls)('%s refuses a full session that still owes a PIN change before the handler runs', async (method, handler, body) => {
+    mockResolveLabelling.mockResolvedValueOnce({ ...FULL, mustChangePin: true });
+
+    const response = await handler(request(method, body));
+
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toMatch(/PIN change required/);
+    expect(mockGetSet).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
   test.each(calls)('%s with no session is the gate\'s 401', async (method, handler, body) => {
     mockResolveLabelling.mockResolvedValueOnce(null);
 

@@ -37,6 +37,12 @@
 // the exempt readers (http.ts is an allowed file, so the scan alone would not
 // notice that swap).
 //
+// The review of 4a-2 found three more ways past those pins, each closed below:
+// a second wrapper written inside http.ts or auth.ts (both are allowed files,
+// and the walker reads only routes), a session gate renamed by an import alias
+// in a file the scan allows, and a condition added to the labelling gate's
+// PIN stop.
+//
 // The pins are equalities, not floors. Adding a legitimate caller means
 // editing this file, which is the point: a reviewer sees the exemption widen.
 
@@ -46,11 +52,16 @@ import path from 'node:path';
 import {
   API_ROOT,
   HTTP_METHODS,
+  SESSION_GATES,
   WEB_ROOT,
   blankLiterals,
   calledNames,
   collectFunctionBodies,
+  collectRouteFiles,
+  reachableNames,
+  relative,
   walkApiRoutes,
+  type Span,
 } from './routeGateWalk';
 
 /**
@@ -347,6 +358,110 @@ describe('the session readers that skip the bootstrap-PIN stop are called only w
       .sort();
     expect(callers).toEqual(['resolveLabellingPrincipal', 'resolvePrincipal']);
     expect(source.slice(...bodies.get('resolvePrincipal')!)).toContain('readSession(request, false)');
+  });
+
+  // The two tests above read DIRECT calls. A second wrapper inside http.ts or
+  // auth.ts, say requirePrincipal re-pointed at requireLabellingPrincipal, or a
+  // new helper returning it, would open every route on it with each pin above
+  // still green: both files may name the gate, and the walker reads only
+  // routes (review of 4a-2, A1 and B4). So follow calls through each file's
+  // own functions, as the walker follows a handler's helpers, and count the
+  // bare names, which also catches a function passed by value.
+  function definitionFile(file: string): { raw: string; source: string; bodies: Map<string, Span> } {
+    const raw = fs.readFileSync(path.join(WEB_ROOT, file), 'utf8');
+    const source = blankLiterals(raw);
+    return { raw, source, bodies: collectFunctionBodies(source) };
+  }
+
+  function reachersOf(file: string, target: string): string[] {
+    const { source, bodies } = definitionFile(file);
+    return [...bodies.entries()]
+      .filter(([name, span]) => name !== target && reachableNames(source, bodies, span).reached.has(target))
+      .map(([name]) => name)
+      .sort();
+  }
+
+  function mentionsOf(file: string, name: string): number {
+    return [...definitionFile(file).source.matchAll(new RegExp(`\\b${name}\\b`, 'g'))].length;
+  }
+
+  test('inside http.ts only requireLabellingPrincipal reaches the labelling resolver, and nothing there uses that gate', () => {
+    const file = 'src/server/pilot/http.ts';
+    expect(reachersOf(file, 'resolveLabellingPrincipal')).toEqual(['requireLabellingPrincipal']);
+    expect(reachersOf(file, 'requireLabellingPrincipal')).toEqual([]);
+    // The resolver: its import and the gate's one call. The gate: its definition.
+    expect(mentionsOf(file, 'resolveLabellingPrincipal')).toBe(2);
+    expect(mentionsOf(file, 'requireLabellingPrincipal')).toBe(1);
+  });
+
+  test('inside auth.ts nothing reaches resolveLabellingPrincipal, and only it reads a session with labelling admitted', () => {
+    const file = 'src/server/pilot/auth.ts';
+    const { source, bodies } = definitionFile(file);
+    expect(reachersOf(file, 'resolveLabellingPrincipal')).toEqual([]);
+    expect(mentionsOf(file, 'resolveLabellingPrincipal')).toBe(1);
+
+    // Each function whose reachable code calls readSession with anything but
+    // `request, false`.
+    const admitting = [...bodies.entries()]
+      .filter(([, span]) => reachableNames(source, bodies, span).spans.some(([start, end]) =>
+        [...source.slice(start, end).matchAll(/\breadSession\s*\(([^)]*)\)/g)]
+          .some((call) => call[1].replace(/\s+/g, ' ').trim() !== 'request, false')))
+      .map(([name]) => name);
+    expect(admitting).toEqual(['resolveLabellingPrincipal']);
+    expect(source.slice(...bodies.get('resolveLabellingPrincipal')!)).toContain('readSession(request, true)');
+    // Its definition and the two resolvers' calls: never passed by value.
+    expect(mentionsOf(file, 'readSession')).toBe(3);
+  });
+
+  // After 4a-2 this stop is all that keeps a full session that owes a PIN
+  // change off the labelling page's 18 handlers, which requirePrincipal used
+  // to refuse (review of 4a-2, B1). A condition added to it, or a return above
+  // it, would leave the substring check above green, so the gate's body is
+  // pinned whole, whitespace aside. The route tests prove the same stop by
+  // behaviour.
+  test('requireLabellingPrincipal is the resolver, the 401, an unconditional PIN stop and the return, nothing else', () => {
+    const { raw, bodies } = definitionFile('src/server/pilot/http.ts');
+    const body = raw.slice(...bodies.get('requireLabellingPrincipal')!).replace(/\s+/g, ' ');
+    expect(body).toBe(
+      '{ const principal = await resolveLabellingPrincipal(request); '
+      + "if (!principal) { throw new Error('Unauthorized'); } "
+      + 'if (principal.mustChangePin === true) { '
+      + "throw new Error('Forbidden: PIN change required before using this account'); } "
+      + 'return principal; }',
+    );
+  });
+
+  // The walker reads the name at the call site, and the file scan allows the
+  // labelling gate's name in projects/route.ts and clips/route.ts, whose POST
+  // must stay full-session only. `import { requireLabellingPrincipal as
+  // requirePrincipal }` there would hand POST the labelling session with every
+  // pin above green (review of 4a-2, B3). So no route file renames a session
+  // gate or reader, in either direction, by import, re-export or destructuring.
+  test('no route file renames a session gate or reader', () => {
+    const names = new Set([
+      ...SESSION_GATES,
+      ...Object.keys(EXEMPT_READER_HANDLERS),
+      ...Object.keys(EXEMPT_READER_FILES),
+    ]);
+    const importOrExport = /\b(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}/g;
+    const destructured = new RegExp(`[{,]\\s*(?:${[...names].join('|')})\\s*:\\s*[A-Za-z_$]`, 'g');
+    const routeFiles = collectRouteFiles(path.join(WEB_ROOT, 'app'));
+    expect(routeFiles.length).toBeGreaterThan(200);
+
+    const renames: string[] = [];
+    for (const full of routeFiles) {
+      const source = blankLiterals(fs.readFileSync(full, 'utf8'));
+      for (const match of source.matchAll(importOrExport)) {
+        for (const piece of match[1].split(',')) {
+          const sides = piece.trim().replace(/^type\s+/, '').split(/\s+as\s+/);
+          if (sides.length === 2 && (names.has(sides[0]) || names.has(sides[1]))) {
+            renames.push(`${relative(full)}: ${piece.trim()}`);
+          }
+        }
+      }
+      for (const match of source.matchAll(destructured)) renames.push(`${relative(full)}: ${match[0]}`);
+    }
+    expect(renames).toEqual([]);
   });
 
   // http.ts is an allowed file, so the scan would not notice one of the gates
