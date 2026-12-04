@@ -629,6 +629,17 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
       + 'a different route, and it is not open.',
   ],
   [
+    'app/api/pilot/teach-shadow/labelling-mode/route.ts#DELETE',
+    'SELF-SCOPED, the way logout is. It ends labelling mode on this device: '
+      + 'it revokes the one labelling session in the caller\'s own cookie '
+      + '(endLabellingMode, by the cookie\'s token hash and the resolved '
+      + 'principal\'s mode id) and clears the cookie. The request names no '
+      + 'account. It refuses a full session with 403, so it never signs '
+      + 'anybody out of the full app. No role gate, so a labeller whose role '
+      + 'has since changed can still end the session (design comment '
+      + '7411059591, PUNCH-1 item 4).',
+  ],
+  [
     'app/api/pilot/wall-of-names/route.ts#GET',
     'OPEN BY DESIGN to every role that can sign in, and safe because of the '
       + 'payload rather than the audience: the wallDisplay.ts name gate '

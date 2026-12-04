@@ -15844,6 +15844,110 @@
     }
   },
   {
+    "id": "app/api/pilot/teach-shadow/labelling-mode/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/teach-shadow/labelling-mode",
+    "gate": "requirePrincipal + requireAnnotator (full session only)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Starts labelling mode (PUNCH-1 item 4): startLabellingMode revokes the caller's own full token and mints a labelling_pin session for the same person ending 60 minutes later, in one transaction. Cookie maxAge 3600; audit login {action: labelling_mode_start}. A labelling session is refused by requirePrincipal, so it cannot start or renew a mode.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireAnnotator"
+      ],
+      "roleLiterals": []
+    }
+  },
+  {
+    "id": "app/api/pilot/teach-shadow/labelling-mode/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/teach-shadow/labelling-mode",
+    "gate": "requireLabellingPrincipal + requireAnnotator",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Which mode this device is in. Labelling session: its labeller's picker name, ends_at and listLabellerPicker's account_id/display_name pairs for its own organization (never a hash). Full session: {mode: full}, no picker.",
+    "mechanical": {
+      "sessionGates": [
+        "requireLabellingPrincipal"
+      ],
+      "authorizationGates": [
+        "requireAnnotator"
+      ],
+      "roleLiterals": []
+    }
+  },
+  {
+    "id": "app/api/pilot/teach-shadow/labelling-mode/route.ts#PUT",
+    "method": "PUT",
+    "path": "/api/pilot/teach-shadow/labelling-mode",
+    "gate": "requireLabellingPrincipal + requireAnnotator; 403 for a full session",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Switch labeller: verifyLabellerPin on body account_id/pin with the extra limiter key labeller_pin_station:<mode id from the session row>. On a match switchLabeller revokes the live row and mints the picked person's from it in SQL (same mode, organization and end time); audit login {action: labeller_switch}, new labeller as actor. A miss writes only the limiter bucket.",
+    "mechanical": {
+      "sessionGates": [
+        "requireLabellingPrincipal"
+      ],
+      "authorizationGates": [
+        "requireAnnotator"
+      ],
+      "roleLiterals": []
+    }
+  },
+  {
+    "id": "app/api/pilot/teach-shadow/labelling-mode/route.ts#DELETE",
+    "method": "DELETE",
+    "path": "/api/pilot/teach-shadow/labelling-mode",
+    "gate": "requireLabellingPrincipal (no role check; 403 for a full session)",
+    "rolesAdmitted": [
+      "any-authenticated"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Ends labelling mode: endLabellingMode revokes the labelling session in the caller's own cookie, the cookie is cleared, audit logout {action: labelling_mode_end}. Self-scoped like logout; the request names no account, and a full session is refused rather than signed out.",
+    "mechanical": {
+      "sessionGates": [
+        "requireLabellingPrincipal"
+      ],
+      "authorizationGates": [],
+      "roleLiterals": []
+    }
+  },
+  {
     "id": "app/api/pilot/teach-shadow/released/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/teach-shadow/released",

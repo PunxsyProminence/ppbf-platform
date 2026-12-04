@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
-import type { PilotPrincipal } from './auth';
+import type { LabellingPrincipal, PilotPrincipal } from './auth';
 import type { PilotRole } from './contracts';
-import { resolvePrincipal } from './auth';
+import { resolveLabellingPrincipal, resolvePrincipal } from './auth';
 import { PilotError } from './errors';
 import { roleEquals } from './roleAlias';
 import { ShadowRuntimeUnavailableError } from './shadowRuntimeError';
@@ -57,6 +57,20 @@ export async function requirePrincipalAllowingPinChange(request: NextRequest): P
 // exactly as requirePrincipal refuses them: resolvePrincipal is the same.
 export async function requirePrincipalForSignOut(request: NextRequest): Promise<PilotPrincipal> {
   return requirePrincipalAllowingPinChange(request);
+}
+
+// The one gate that also admits a labelling session (PUNCH-1 item 4); its
+// callers are pinned by signOutGate.convention.test.ts. A full session passes
+// as requirePrincipal passes it; labellingModeId tells the two apart.
+export async function requireLabellingPrincipal(request: NextRequest): Promise<LabellingPrincipal> {
+  const principal = await resolveLabellingPrincipal(request);
+  if (!principal) {
+    throw new Error('Unauthorized');
+  }
+  if (principal.mustChangePin === true) {
+    throw new Error('Forbidden: PIN change required before using this account');
+  }
+  return principal;
 }
 
 // Microsoft-authenticated SESSION requirement for privileged operations.

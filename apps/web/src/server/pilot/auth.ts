@@ -105,8 +105,18 @@ export interface PilotPrincipal {
   signInMethod?: SignInMethod | null;
 }
 
-/** pilot.session_tokens.sign_in_method, as its check constraint allows. */
-export type SignInMethod = 'microsoft' | 'magic_link' | 'password' | 'pin';
+/**
+ * pilot.session_tokens.sign_in_method, as its check constraint allows.
+ * 'labelling_pin' (PUNCH-1 item 4): only resolveLabellingPrincipal admits it.
+ */
+export type SignInMethod = 'microsoft' | 'magic_link' | 'password' | 'pin' | 'labelling_pin';
+
+/** From resolveLabellingPrincipal; both fields are null for a full session. */
+export interface LabellingPrincipal extends PilotPrincipal {
+  labellingModeId: string | null;
+  /** When the mode ends: the row's expires_at, the same on every row of the mode. */
+  expiresAt: Date | null;
+}
 
 /**
  * Whether a session signed in under the account's home role may act with
@@ -571,7 +581,34 @@ export async function loginWithMicrosoftEmail(
   };
 }
 
+// The token_hash a labelling row is stored and found under: the one place to
+// change if labelling rows get a key of their own (4a-m review A, M2).
+const labellingTokenHash = hashToken;
+
+/**
+ * THE DEFAULT DENY for a labelling session (PUNCH-1 item 4): every gate reads
+ * the session through here, and its query refuses a 'labelling_pin' row.
+ * `is distinct from` still admits a null method, and the query reads no
+ * column the 4a-m migration added, so it runs before that migration too.
+ */
 export async function resolvePrincipal(request: NextRequest): Promise<PilotPrincipal | null> {
+  return (await readSession(request, false))?.principal ?? null;
+}
+
+/**
+ * resolvePrincipal's lookup and checks, with a labelling session admitted
+ * too; a full session resolves as there, mode and end null. Only http.ts's
+ * labelling gate may call it (signOutGate.convention.test.ts).
+ */
+export async function resolveLabellingPrincipal(request: NextRequest): Promise<LabellingPrincipal | null> {
+  const read = await readSession(request, true);
+  return read && { ...read.principal, labellingModeId: read.labellingModeId, expiresAt: read.expiresAt };
+}
+
+async function readSession(
+  request: NextRequest,
+  admitLabelling: boolean,
+): Promise<{ principal: PilotPrincipal; labellingModeId: string | null; expiresAt: Date | null } | null> {
   const token = request.cookies.get(PILOT_SESSION_COOKIE)?.value;
   if (!token) {
     return null;
@@ -597,8 +634,13 @@ export async function resolvePrincipal(request: NextRequest): Promise<PilotPrinc
     /** Whether this account holds a seat on the SESSION organization's board. */
     holds_board_seat: boolean;
     sign_in_method: SignInMethod | null;
+    labelling_mode_id: string | null;
+    session_expires_at: Date | null;
   }>(
     `select
+       ${admitLabelling
+    ? 'st.labelling_mode_id, st.expires_at as session_expires_at'
+    : 'null as labelling_mode_id, null as session_expires_at'},
        a.account_id,
        -- THE ROLE COMES FROM THE MEMBERSHIP, the row joined below for the
        -- session's own organization. pilot.accounts.role is the account's
@@ -636,17 +678,23 @@ export async function resolvePrincipal(request: NextRequest): Promise<PilotPrinc
        on om.account_id = a.account_id
       and om.organization_id = coalesce(st.organization_id, a.organization_id)
       and om.active_flag = true
-     where st.token_hash = $1
+     where st.token_hash ${admitLabelling ? 'in ($1, $2)' : '= $1'}
        and st.revoked_at is null
        and st.expires_at > now()
        -- A session held by an account marked deleted resolves to nobody,
        -- whichever path minted it (deletedAccountSignIn.ts). Not revoked
        -- here: an inactive account's session is not revoked here either.
-       and not ${accountDeletedSql('a')}`,
-    [tokenHash],
+       and not ${accountDeletedSql('a')}
+       ${admitLabelling ? '' : "and st.sign_in_method is distinct from 'labelling_pin'"}`,
+    admitLabelling ? [tokenHash, labellingTokenHash(token)] : [tokenHash],
   );
 
   if (!row?.active_flag) {
+    return null;
+  }
+  // The pairing the 4a-m migration's check holds, failed closed if it ever breaks.
+  const labellingModeId = row.labelling_mode_id ?? null;
+  if ((row.sign_in_method === 'labelling_pin') !== (labellingModeId !== null)) {
     return null;
   }
 
@@ -714,7 +762,7 @@ export async function resolvePrincipal(request: NextRequest): Promise<PilotPrinc
     });
   }
 
-  return {
+  const principal: PilotPrincipal = {
     accountId: row.account_id,
     role: row.role,
     organizationId,
@@ -731,6 +779,110 @@ export async function resolvePrincipal(request: NextRequest): Promise<PilotPrinc
     pinAuthPermitted: row.auth_provider === 'ppbf_local',
     signInMethod: row.sign_in_method ?? null,
   };
+  return { principal, labellingModeId, expiresAt: labellingModeId ? row.session_expires_at : null };
+}
+
+/** H7 (OD-2026-10-03-001): a labelling mode lasts 60 minutes from its start, and a switch keeps its end. */
+export const LABELLING_MODE_MINUTES = 60;
+export const LABELLING_MODE_SECONDS = LABELLING_MODE_MINUTES * 60;
+
+export interface LabellingSessionMint {
+  token: string;
+  labellingModeId: string;
+  expiresAt: Date;
+}
+
+function labellingModeOf(principal: LabellingPrincipal): string {
+  if (!principal.labellingModeId) {
+    throw new Error('Forbidden: this is not a labelling session');
+  }
+  return principal.labellingModeId;
+}
+
+/**
+ * Starts labelling mode, in one transaction: revokes the caller's full
+ * session, then mints a labelling one with a new mode id. Both times come from
+ * the database clock, as the 4a-m hour check needs: created_at defaults to
+ * now(), and expires_at is now() + 60 minutes in the same statement.
+ */
+export async function startLabellingMode(principal: PilotPrincipal): Promise<LabellingSessionMint> {
+  const token = createOpaqueToken();
+  return withTransaction(async (client) => {
+    const revoked = await client.query(
+      `update pilot.session_tokens set revoked_at = now()
+        where token_hash = $1 and account_id = $2 and organization_id = $3
+          and revoked_at is null and expires_at > clock_timestamp()
+          and sign_in_method is distinct from 'labelling_pin'`,
+      [hashToken(principal.sessionToken), principal.accountId, principal.organizationId],
+    );
+    if (revoked.rowCount !== 1) {
+      throw new Error('Unauthorized');
+    }
+    const minted = await client.query<{ labelling_mode_id: string; expires_at: Date }>(
+      `insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method, labelling_mode_id)
+       values ($1, $2, $3, now() + ($4::int * interval '1 minute'), 'labelling_pin', gen_random_uuid())
+       returning labelling_mode_id, expires_at`,
+      [labellingTokenHash(token), principal.accountId, principal.organizationId, LABELLING_MODE_MINUTES],
+    );
+    return { token, labellingModeId: minted.rows[0].labelling_mode_id, expiresAt: minted.rows[0].expires_at };
+  });
+}
+
+/**
+ * Hands the tablet to `nextAccountId`, whose labelling PIN the caller has
+ * verified. One statement revokes the current row while it is live and mints
+ * the next from it: organization, mode id and end time are copied in SQL, so
+ * a switch never resets or extends the mode's clock (H7).
+ */
+export async function switchLabeller(
+  current: LabellingPrincipal,
+  nextAccountId: string,
+): Promise<LabellingSessionMint & { role: PilotRole }> {
+  const modeId = labellingModeOf(current);
+  const token = createOpaqueToken();
+  return withTransaction(async (client) => {
+    const minted = await client.query<{ labelling_mode_id: string; expires_at: Date }>(
+      `with ended as (
+         update pilot.session_tokens set revoked_at = now()
+          where token_hash = $1 and organization_id = $2 and labelling_mode_id = $3
+            and revoked_at is null and expires_at > clock_timestamp()
+         returning organization_id, labelling_mode_id, expires_at
+       )
+       insert into pilot.session_tokens (token_hash, account_id, organization_id, expires_at, sign_in_method, labelling_mode_id)
+       select $4, $5, e.organization_id, e.expires_at, 'labelling_pin', e.labelling_mode_id from ended e
+       returning labelling_mode_id, expires_at`,
+      [labellingTokenHash(current.sessionToken), current.organizationId, modeId, labellingTokenHash(token), nextAccountId],
+    );
+    if (minted.rowCount !== 1) {
+      throw new Error('Unauthorized: this labelling mode has ended');
+    }
+    // The picked labeller's role here, for the audit, read in the same
+    // transaction: no live labelling membership, no switch.
+    const member = await client.query<{ role: PilotRole }>(
+      `select role from pilot.organization_memberships
+        where account_id = $1 and organization_id = $2 and active_flag = true
+          and role in ('coach', 'organization_admin', 'admin')`,
+      [nextAccountId, current.organizationId],
+    );
+    if (member.rows.length !== 1) {
+      throw new Error('Forbidden: that person cannot label here');
+    }
+    const { labelling_mode_id: labellingModeId, expires_at: expiresAt } = minted.rows[0];
+    return { token, labellingModeId, expiresAt, role: member.rows[0].role };
+  });
+}
+
+/** Ends this labelling mode: revokes its live row, in one transaction. */
+export async function endLabellingMode(principal: LabellingPrincipal): Promise<boolean> {
+  const modeId = labellingModeOf(principal);
+  return withTransaction(async (client) => {
+    const ended = await client.query(
+      `update pilot.session_tokens set revoked_at = now()
+        where token_hash = $1 and labelling_mode_id = $2 and revoked_at is null`,
+      [labellingTokenHash(principal.sessionToken), modeId],
+    );
+    return ended.rowCount === 1;
+  });
 }
 
 export async function logoutWithToken(token: string): Promise<void> {
