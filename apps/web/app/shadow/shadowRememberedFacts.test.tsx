@@ -3,8 +3,8 @@
  */
 
 /**
- * MEM-1 on the SHADOW page: the "What SHADOW remembers about you" section is
- * shown to a role that may chat, and a role the page refuses (board) is shown
+ * MEM-1 on the SHADOW page: the "What SHADOW learned about you from your
+ * feedback" section is shown to a role that may chat, and a role the page refuses (board) is shown
  * the refusal alone -- the memory read is never even sent for it, because the
  * server would only refuse it too (shadowConversations.ts, board refused).
  */
@@ -99,12 +99,14 @@ async function renderPage(): Promise<void> {
   });
 }
 
-test.each(['coach', 'athlete', 'parent'])('a %s sees what SHADOW remembers about them', async (role) => {
+const HEADING = 'What SHADOW learned about you from your feedback';
+
+test.each(['coach', 'athlete', 'parent'])('a %s sees what SHADOW learned from their feedback', async (role) => {
   sessionRole = role;
   await renderPage();
 
-  expect(await screen.findByRole('heading', { name: 'What SHADOW remembers about you' })).toBeInTheDocument();
-  expect(screen.getByText('You ask follow-up questions.')).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: HEADING })).toBeInTheDocument();
+  expect(screen.getByText('You asked follow-up questions.')).toBeInTheDocument();
   expect(mockFetchFacts).toHaveBeenCalledTimes(1);
 });
 
@@ -112,6 +114,8 @@ test('board gets the page\'s refusal and no memory section; nothing is read', as
   sessionRole = 'board';
   await renderPage();
 
-  expect(screen.queryByRole('heading', { name: 'What SHADOW remembers about you' })).not.toBeInTheDocument();
+  // The refusal is on screen first, so the absence below is not just an early look.
+  expect(await screen.findByText(/You are still signed in/)).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: HEADING })).not.toBeInTheDocument();
   expect(mockFetchFacts).not.toHaveBeenCalled();
 });

@@ -72,7 +72,8 @@ export async function fetchOwnRememberedFacts(
   const response = await fetchImpl(memoryUrl(apiBaseUrl), { method: 'GET', credentials: 'include', signal });
   const payload = await readJson(response);
   if (!response.ok || payload === null || payload.success !== true || !Array.isArray(payload.facts)) {
-    throw new ShadowMemoryRequestError(response.ok ? 502 : response.status, READ_FAILED);
+    const serverError = typeof payload?.error === 'string' ? payload.error : undefined;
+    throw new ShadowMemoryRequestError(response.ok ? 502 : response.status, READ_FAILED, serverError);
   }
   return payload.facts.map(toFact).filter((fact): fact is RememberedFactView => fact !== null);
 }
@@ -108,25 +109,37 @@ function sentence(text: string): string {
 const TOPIC_PREFIX = 'engaged_topic_';
 
 /**
- * A stored fact in words. The learning loop writes three kinds of key
- * (shadowLearningLoop.ts factsFromSignal); each says what the person did,
- * never what they have. Any other key is said as its own words. PROPOSED
- * wording; Jason and Overwatch may change it (OD-2026-10-02-004).
+ * A stored fact in words. The learning loop writes three kinds of key, and
+ * only from positive feedback -- a thumbs-up, "I followed it", or a follow-up
+ * question (shadowLearningLoop.ts handlePositiveOutcome, factsFromSignal).
+ * Each line says what the person's feedback was, never what they have: the
+ * topic is a label the chat filed the question under (shadowClassifier.ts),
+ * so it is quoted as a label, not read as a fact about the person. Any other
+ * key is said as its own words. PROPOSED wording; Jason and Overwatch may
+ * change it (OD-2026-10-02-004).
  */
 export function rememberedFactWords(fact: Pick<RememberedFactView, 'key' | 'value'>): string {
   if (fact.key.startsWith(TOPIC_PREFIX) && fact.key.length > TOPIC_PREFIX.length) {
-    return `You engaged with answers about ${spoken(fact.key.slice(TOPIC_PREFIX.length))}.`;
+    return `Your feedback on answers filed under \u201c${spoken(fact.key.slice(TOPIC_PREFIX.length))}\u201d was positive.`;
   }
-  if (fact.key === 'prefers_deep_analysis') return 'You liked a deeper Heavy Bag answer.';
-  if (fact.key === 'asks_follow_up_questions') return 'You ask follow-up questions.';
+  // Written only on a thumbs-up to a Heavy Bag answer.
+  if (fact.key === 'prefers_deep_analysis') return 'You gave Heavy Bag answers a thumbs-up.';
+  // Written only on a follow-up question.
+  if (fact.key === 'asks_follow_up_questions') return 'You asked follow-up questions.';
   const name = spoken(fact.key);
   const value = fact.value?.trim();
   return value && value !== 'true' ? sentence(`${name}: ${value}`) : sentence(name);
 }
 
-/** How often it was seen, from the support word (shadowPersonalizationGate.ts). PROPOSED. */
+/**
+ * How many times the feedback was counted, from the support word
+ * (shadowPersonalizationGate.ts describeFactSupport: 5 or more is
+ * 'consistent', 2 to 4 'repeated'). The weakest word is "at least once", not
+ * "once": a fact stored before counting began carries no count and is read as
+ * the weakest band, so once is all that is known. PROPOSED.
+ */
 export function rememberedFactSupportWords(support: RememberedFactSupport): string {
-  if (support === 'consistent') return 'Seen many times';
-  if (support === 'repeated') return 'Seen a few times';
-  return 'Seen once';
+  if (support === 'consistent') return 'Counted 5 or more times';
+  if (support === 'repeated') return 'Counted 2 to 4 times';
+  return 'Counted at least once';
 }

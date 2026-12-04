@@ -1,5 +1,5 @@
 /**
- * MEM-1: the client side of "what SHADOW remembers about you".
+ * MEM-1: the client side of "what SHADOW learned about you from your feedback".
  *
  * Pinned here: the read and the correction go to the one memory route and
  * carry no account of anybody's (the server reads the session); a failed read
@@ -47,7 +47,16 @@ describe('fetchOwnRememberedFacts', () => {
     );
   });
 
-  test('a refused read is an error, not an empty list', async () => {
+  test('a refused read is an error, not an empty list, and carries the server\'s words and status', async () => {
+    const fetchImpl = jest.fn(async () => jsonResponse(401, { error: 'Unauthorized' }));
+
+    const failure = await fetchOwnRememberedFacts('', undefined, fetchImpl).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(ShadowMemoryRequestError);
+    expect(failure).toEqual(expect.objectContaining({ status: 401, serverError: 'Unauthorized' }));
+  });
+
+  test('a failed read is an error, not an empty list', async () => {
     const fetchImpl = jest.fn(async () => jsonResponse(500, { error: 'Internal server error' }));
 
     await expect(fetchOwnRememberedFacts('', undefined, fetchImpl)).rejects.toBeInstanceOf(ShadowMemoryRequestError);
@@ -112,16 +121,16 @@ describe('correctRememberedFact', () => {
 });
 
 describe('rememberedFactWords', () => {
-  test('a topic fact says what the person did, in words', () => {
+  test('a topic fact says what the feedback was, with the topic quoted as a label', () => {
     expect(rememberedFactWords({ ...fact, key: 'engaged_topic_head_trauma' }))
-      .toBe('You engaged with answers about head trauma.');
+      .toBe('Your feedback on answers filed under \u201chead trauma\u201d was positive.');
   });
 
   test('the two other keys the learning loop writes', () => {
     expect(rememberedFactWords({ ...fact, key: 'prefers_deep_analysis' }))
-      .toBe('You liked a deeper Heavy Bag answer.');
+      .toBe('You gave Heavy Bag answers a thumbs-up.');
     expect(rememberedFactWords({ ...fact, key: 'asks_follow_up_questions' }))
-      .toBe('You ask follow-up questions.');
+      .toBe('You asked follow-up questions.');
   });
 
   test('any other key is said as its own words, with its value when it has one', () => {
@@ -133,9 +142,9 @@ describe('rememberedFactWords', () => {
       .toBe('Likes drills.');
   });
 
-  test('support is said as how often it was seen', () => {
-    expect(rememberedFactSupportWords('single observation')).toBe('Seen once');
-    expect(rememberedFactSupportWords('repeated')).toBe('Seen a few times');
-    expect(rememberedFactSupportWords('consistent')).toBe('Seen many times');
+  test('support is said as how many times the feedback was counted, never more than is known', () => {
+    expect(rememberedFactSupportWords('single observation')).toBe('Counted at least once');
+    expect(rememberedFactSupportWords('repeated')).toBe('Counted 2 to 4 times');
+    expect(rememberedFactSupportWords('consistent')).toBe('Counted 5 or more times');
   });
 });
