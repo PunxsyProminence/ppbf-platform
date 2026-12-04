@@ -17,8 +17,8 @@
 -- WHAT IS NOT HERE, ON PURPOSE. No points, score, rank, level or count
 -- column (OD-2026-09-29-003 item 7). No copy of an award: the items stay in
 -- the records that hold them (pilot.sessions, pilot.athlete_milestones,
--- pilot.athlete_recognitions, pilot.goals, pilot.one_percent_nominations), and
--- a choice is shown only while the item it names is live. An undone milestone's
+-- pilot.recognitions, pilot.goals, pilot.one_percent_nominations), and a
+-- choice is shown only while the item it names is live. An undone milestone's
 -- choice is ignored at read time, not deleted, so a later real mark of the same
 -- milestone shows with the choice the athlete made. No foreign key from a
 -- choice to the item it names, for the same reason: the choice must survive
@@ -32,8 +32,9 @@
 -- Every row cascades with pilot.athletes, so the retention purge
 -- (scripts/pilot-cleanup-deleted-data.mjs) deletes it with the athlete.
 --
--- Idempotent: create if not exists, catalog-guarded constraints. A re-run
--- reads the catalog and takes no lock beyond what a select takes.
+-- Idempotent: create if not exists, catalog-guarded constraints and comments.
+-- A re-run changes nothing and takes no table lock (every release re-runs the
+-- `all` list); earnedChoicesMigration.pg.test.ts reads pg_locks to show it.
 -- No begin;/commit; here on purpose: the runner
 -- (apps/web/scripts/pilot-apply-earned-choices-migration.mjs) opens the
 -- transaction itself.
@@ -87,19 +88,39 @@ begin
 end
 $$;
 
-comment on table pilot.athlete_earned_choices is
-  'The athlete''s own display choices on their earned page: the locker finish and one pinned own-words goal. No row = the starting finish and no pin. Written by the athlete only. No points, score, rank or count.';
-comment on column pilot.athlete_earned_choices.finish is
-  'The locker finish the athlete picked: plank, canvas, hide or brass. Which ones they may pick is computed at read time from live awards; this is only the choice.';
-comment on column pilot.athlete_earned_choices.pinned_goal_id is
-  'One of the athlete''s own own-words goals (pilot.goals). No foreign key: if the goal goes, the pin shows nothing.';
+-- The comments, only when they differ: COMMENT ON locks the table (SHARE
+-- UPDATE EXCLUSIVE), so an unguarded one would make every re-run wait on
+-- maintenance there. The shape of the start-id migration's guarded comment.
+do $$
+declare
+  t constant regclass := to_regclass('pilot.athlete_earned_choices');
+  wanted_table constant text :=
+    'The athlete''s own display choices on their earned page: the locker finish and one pinned own-words goal. No row = the starting finish and no pin. Written by the athlete only. No points, score, rank or count.';
+  wanted_finish constant text :=
+    'The locker finish the athlete picked: plank, canvas, hide or brass. Which ones they may pick is computed at read time from live awards; this is only the choice.';
+  wanted_pin constant text :=
+    'One of the athlete''s own own-words goals (pilot.goals). No foreign key: if the goal goes, the pin shows nothing.';
+begin
+  if obj_description(t, 'pg_class') is distinct from wanted_table then
+    execute format('comment on table pilot.athlete_earned_choices is %L', wanted_table);
+  end if;
+  if col_description(t, (select attnum from pg_attribute where attrelid = t and attname = 'finish' and not attisdropped))
+     is distinct from wanted_finish then
+    execute format('comment on column pilot.athlete_earned_choices.finish is %L', wanted_finish);
+  end if;
+  if col_description(t, (select attnum from pg_attribute where attrelid = t and attname = 'pinned_goal_id' and not attisdropped))
+     is distinct from wanted_pin then
+    execute format('comment on column pilot.athlete_earned_choices.pinned_goal_id is %L', wanted_pin);
+  end if;
+end
+$$;
 
 -- ---------------------------------------------------------------------------
 -- 2. OUT ON DISPLAY, OR IN THE BAG, PER ITEM. Keyed by the kind of item and
 -- the item's own key in the record that holds it:
 --   session_seal      the seal's session count ('5', '13', ...)
 --   milestone         pilot.athlete_milestones.milestone_key
---   recognition       pilot.athlete_recognitions.recognition_id
+--   recognition       pilot.recognitions.recognition_id
 --   goal              pilot.goals.goal_id
 --   one_percent_club  pilot.one_percent_nominations.nomination_id
 -- No row for an item means the page's default for it (FC-2b decides it).
@@ -144,5 +165,14 @@ begin
 end
 $$;
 
-comment on table pilot.athlete_earned_item_display is
-  'Per earned item, whether the athlete has it out on display (true) or in the bag (false). Keyed by kind and the item''s own key; no foreign key to the item, so a choice outlives an undo and is shown only while the item is live. Written by the athlete only.';
+-- Its comment, only when it differs (as above).
+do $$
+declare
+  wanted constant text :=
+    'Per earned item, whether the athlete has it out on display (true) or in the bag (false). Keyed by kind and the item''s own key; no foreign key to the item. A choice never outlives its award: it is shown only while the item is live, and kept, not shown, while it is undone. Written by the athlete only.';
+begin
+  if obj_description(to_regclass('pilot.athlete_earned_item_display'), 'pg_class') is distinct from wanted then
+    execute format('comment on table pilot.athlete_earned_item_display is %L', wanted);
+  end if;
+end
+$$;

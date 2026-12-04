@@ -212,7 +212,7 @@ describe('earned choices migration', () => {
     }
   });
 
-  test('an athlete with no row has the defaults: the starting finish and no pin', async () => {
+  test('a row given only the athlete takes the defaults: the starting finish and no pin', async () => {
     const client = await freshDatabase('earnedch_default');
     try {
       await client.query(
@@ -231,22 +231,106 @@ describe('earned choices migration', () => {
     const client = await freshDatabase('earnedch_unreached', { preMigration: true });
     try {
       await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
-        'EARNED_CHOICES_NOT_READY: choices_ready, finish_check_ready, item_display_ready, item_kind_check_ready',
+        'EARNED_CHOICES_NOT_READY: choices_ready, item_display_ready, choices_pkey_ready, finish_check_ready, '
+        + 'pinned_goal_check_ready, item_display_pkey_ready, item_kind_check_ready, item_key_check_ready, '
+        + 'choices_columns_ready, item_display_columns_ready',
       );
     } finally {
       await client.end();
     }
   });
 
-  test('the readiness check refuses a same-named table whose rows would outlive a purged athlete', async () => {
-    const client = await freshDatabase('earnedch_nocascade');
+  test.each([
+    ['athlete_earned_choices', 'choices_ready'],
+    ['athlete_earned_item_display', 'item_display_ready'],
+  ])('the readiness check refuses a same-named %s whose rows would outlive a purged athlete', async (table, ready) => {
+    const client = await freshDatabase(`earnedch_nocascade_${ready}`);
     try {
       await client.query(`
-        alter table pilot.athlete_earned_choices drop constraint pilot_athlete_earned_choices_athlete_fk;
-        alter table pilot.athlete_earned_choices add constraint pilot_athlete_earned_choices_athlete_fk
+        alter table pilot.${table} drop constraint pilot_${table}_athlete_fk;
+        alter table pilot.${table} add constraint pilot_${table}_athlete_fk
           foreign key (organization_id, athlete_id) references pilot.athletes (organization_id, athlete_id);
       `);
-      await expect(applyMigrationTransaction(client, migrationSql)).rejects.toThrow('EARNED_CHOICES_NOT_READY: choices_ready');
+      await expect(applyMigrationTransaction(client, migrationSql)).rejects.toThrow(`EARNED_CHOICES_NOT_READY: ${ready}`);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the readiness check refuses a cascading foreign key to a table other than pilot.athletes', async () => {
+    const client = await freshDatabase('earnedch_lookalike_target');
+    try {
+      await client.query(`
+        create table pilot.athletes_lookalike (
+          organization_id text not null, athlete_id text not null, primary key (organization_id, athlete_id)
+        );
+        alter table pilot.athlete_earned_choices drop constraint pilot_athlete_earned_choices_athlete_fk;
+        alter table pilot.athlete_earned_choices add constraint pilot_athlete_earned_choices_athlete_fk
+          foreign key (organization_id, athlete_id) references pilot.athletes_lookalike (organization_id, athlete_id) on delete cascade;
+        alter table pilot.athlete_earned_item_display drop constraint pilot_athlete_earned_item_display_athlete_fk;
+        alter table pilot.athlete_earned_item_display add constraint pilot_athlete_earned_item_display_athlete_fk
+          foreign key (organization_id, athlete_id) references pilot.athletes_lookalike (organization_id, athlete_id) on delete cascade;
+      `);
+      await expect(applyMigrationTransaction(client, migrationSql)).rejects.toThrow(
+        'EARNED_CHOICES_NOT_READY: choices_ready, item_display_ready',
+      );
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the readiness check reads each CHECK in full: a same-named looser one is refused', async () => {
+    const client = await freshDatabase('earnedch_loose_checks');
+    try {
+      for (const [table, name] of [
+        ['athlete_earned_choices', 'pilot_athlete_earned_choices_finish_check'],
+        ['athlete_earned_choices', 'pilot_athlete_earned_choices_pinned_goal_check'],
+        ['athlete_earned_item_display', 'pilot_athlete_earned_item_display_kind_check'],
+        ['athlete_earned_item_display', 'pilot_athlete_earned_item_display_key_check'],
+      ]) {
+        await client.query(`alter table pilot.${table} drop constraint ${name}`);
+        await client.query(`alter table pilot.${table} add constraint ${name} check (organization_id <> '')`);
+      }
+      await expect(applyMigrationTransaction(client, migrationSql)).rejects.toThrow(
+        'EARNED_CHOICES_NOT_READY: finish_check_ready, pinned_goal_check_ready, item_kind_check_ready, item_key_check_ready',
+      );
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    [
+      'dropped',
+      `alter table pilot.athlete_earned_choices drop constraint pilot_athlete_earned_choices_pkey;
+       alter table pilot.athlete_earned_item_display drop constraint pilot_athlete_earned_item_display_pkey;`,
+      'choices_pkey_ready, item_display_pkey_ready',
+    ],
+    [
+      'narrowed to leave out the kind, so a milestone and a goal with one key would collide',
+      `alter table pilot.athlete_earned_item_display drop constraint pilot_athlete_earned_item_display_pkey;
+       alter table pilot.athlete_earned_item_display add constraint pilot_athlete_earned_item_display_pkey
+         primary key (organization_id, athlete_id, item_key);`,
+      'item_display_pkey_ready',
+    ],
+  ])('the readiness check refuses a primary key that was %s', async (_label, sql, missing) => {
+    const client = await freshDatabase('earnedch_pkey');
+    try {
+      await client.query(sql);
+      await expect(applyMigrationTransaction(client, migrationSql)).rejects.toThrow(`EARNED_CHOICES_NOT_READY: ${missing}`);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the readiness check refuses a table with a column the migration does not add', async () => {
+    const client = await freshDatabase('earnedch_extra_column');
+    try {
+      await client.query('alter table pilot.athlete_earned_choices add column points integer');
+      await client.query('alter table pilot.athlete_earned_item_display add column score integer');
+      await expect(applyMigrationTransaction(client, migrationSql)).rejects.toThrow(
+        'EARNED_CHOICES_NOT_READY: choices_columns_ready, item_display_columns_ready',
+      );
     } finally {
       await client.end();
     }
@@ -280,6 +364,32 @@ describe('earned choices migration', () => {
       await expect(client.query(sql, [ORG, ATHLETE])).rejects.toMatchObject({ code: '23514', constraint });
       expect(await choiceRows(client)).toEqual([]);
       expect(await displayRows(client)).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a pinned goal id and an item key may be 200 characters, and no longer', async () => {
+    const client = await freshDatabase('earnedch_caps');
+    try {
+      await client.query(
+        'insert into pilot.athlete_earned_choices (organization_id, athlete_id, pinned_goal_id) values ($1, $2, $3)',
+        [ORG, ATHLETE, 'g'.repeat(200)],
+      );
+      await client.query(
+        `insert into pilot.athlete_earned_item_display (organization_id, athlete_id, item_kind, item_key, on_display)
+         values ($1, $2, 'goal', $3, true)`,
+        [ORG, ATHLETE, 'k'.repeat(200)],
+      );
+      await expect(client.query(
+        'insert into pilot.athlete_earned_choices (organization_id, athlete_id, pinned_goal_id) values ($1, $2, $3)',
+        [ORG, OTHER_ATHLETE, 'g'.repeat(201)],
+      )).rejects.toMatchObject({ code: '23514', constraint: 'pilot_athlete_earned_choices_pinned_goal_check' });
+      await expect(client.query(
+        `insert into pilot.athlete_earned_item_display (organization_id, athlete_id, item_kind, item_key, on_display)
+         values ($1, $2, 'goal', $3, true)`,
+        [ORG, ATHLETE, 'k'.repeat(201)],
+      )).rejects.toMatchObject({ code: '23514', constraint: 'pilot_athlete_earned_item_display_key_check' });
     } finally {
       await client.end();
     }
@@ -368,7 +478,7 @@ describe('earned choices migration', () => {
       const waited = Date.now() - started;
       // Bounded by the runner's set local lock_timeout = '10s', not by the holder.
       expect(waited).toBeGreaterThanOrEqual(9_000);
-      expect(waited).toBeLessThan(30_000);
+      expect(waited).toBeLessThan(15_000);
 
       await holder.query('rollback');
       const after = await client.query(
@@ -379,6 +489,32 @@ describe('earned choices migration', () => {
       expect((await client.query('show lock_timeout')).rows[0].lock_timeout).toBe('0');
     } finally {
       await holder.end().catch(() => {});
+      await client.end();
+    }
+  });
+  test('a re-run takes no table lock, and the lock timeout does not outlive a committed apply', async () => {
+    const client = await freshDatabase('earnedch_rerun_locks');
+    try {
+      // Every release re-runs the `all` list, so a re-run must not queue behind
+      // anything: it holds no lock on any pilot table once the file has run.
+      await client.query('BEGIN');
+      try {
+        await client.query(migrationSql);
+        const held = await client.query(
+          `select c.relname, l.mode from pg_locks l join pg_class c on c.oid = l.relation
+            where l.pid = pg_backend_pid() and c.relnamespace = 'pilot'::regnamespace
+            order by 1, 2`,
+        );
+        expect(held.rows).toEqual([]);
+      } finally {
+        await client.query('ROLLBACK');
+      }
+
+      // A committed apply through the runner: its lock timeout was set local
+      // to that transaction, so the session is back at no timeout.
+      await applyMigrationTransaction(client, migrationSql);
+      expect((await client.query('show lock_timeout')).rows[0].lock_timeout).toBe('0');
+    } finally {
       await client.end();
     }
   });

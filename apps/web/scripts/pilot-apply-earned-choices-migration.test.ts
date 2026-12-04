@@ -13,9 +13,20 @@ import { pathToFileURL } from 'node:url';
 
 const RUNNER = pathToFileURL(path.resolve(__dirname, 'pilot-apply-earned-choices-migration.mjs')).href;
 
-type Readiness = 'none' | 'ready' | 'not_ready';
+type Readiness = 'none' | 'ready' | 'not_ready' | 'partial';
 
-const READY = { choices_ready: true, finish_check_ready: true, item_display_ready: true, item_kind_check_ready: true };
+const READY = {
+  choices_ready: true,
+  item_display_ready: true,
+  choices_pkey_ready: true,
+  finish_check_ready: true,
+  pinned_goal_check_ready: true,
+  item_display_pkey_ready: true,
+  item_kind_check_ready: true,
+  item_key_check_ready: true,
+  choices_columns_ready: true,
+  item_display_columns_ready: true,
+};
 
 function runStub(failOnMigrationSql: boolean, readiness: Readiness): { statements: string[]; message: string; code?: string } {
   const code = `
@@ -32,6 +43,9 @@ function runStub(failOnMigrationSql: boolean, readiness: Readiness): { statement
       }
       if (isReadiness && ${JSON.stringify(readiness)} === 'not_ready') {
         return { rows: [{ ...${JSON.stringify(READY)}, finish_check_ready: false }] };
+      }
+      if (isReadiness && ${JSON.stringify(readiness)} === 'partial') {
+        return { rows: [{ choices_ready: true, item_display_ready: true }] };
       }
       return { rows: [] };
     } };
@@ -65,6 +79,15 @@ describe('pilot-apply-earned-choices-migration transaction', () => {
     const r = runStub(false, 'not_ready');
     expect(r.message).toBe('EARNED_CHOICES_NOT_READY: finish_check_ready');
     expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'READINESS', 'ROLLBACK']);
+  });
+
+  test('a part the readiness read did not return counts as missing', () => {
+    const r = runStub(false, 'partial');
+    expect(r.message).toBe(
+      'EARNED_CHOICES_NOT_READY: choices_pkey_ready, finish_check_ready, pinned_goal_check_ready, item_display_pkey_ready, '
+      + 'item_kind_check_ready, item_key_check_ready, choices_columns_ready, item_display_columns_ready',
+    );
+    expect(r.statements).not.toContain('COMMIT');
   });
 
   test('a lock timeout rolls back, never commits, and surfaces the error', () => {
