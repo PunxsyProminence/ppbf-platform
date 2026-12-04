@@ -21,6 +21,8 @@ const READY_ROW = {
   take_indexes_ready: true,
   camera_angle_ready: true,
   frame_size_ready: true,
+  camera_height_ready: true,
+  sync_cue_ready: true,
 };
 
 type Readiness = 'none' | 'ready' | 'not_ready';
@@ -31,7 +33,7 @@ function runStub(failOnMigrationSql: boolean, readiness: Readiness): { statement
     const statements = [];
     const ready = ${JSON.stringify(READY_ROW)};
     const client = { async query(t) {
-      const isReadiness = t.includes('frame_size_ready');
+      const isReadiness = t.includes('sync_cue_ready');
       statements.push(isReadiness ? 'READINESS' : t);
       if (${failOnMigrationSql} && t === 'MIGRATION_SQL') {
         throw Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' });

@@ -8,8 +8,8 @@ import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mj
 
 // Applies the capture-take-marks migration (lane PUNCH-1, PR 1a: a gym's
 // boxers as numbered groups that name nobody, who is in frame on a take, the
-// adults-only confirmation, each file's camera angle from a fixed list, and
-// each file's frame size)
+// adults-only confirmation, and each file's camera angle and height from fixed
+// lists, frame size and sync cue)
 // inside one transaction. The operator names the host and database they
 // believe they are pointing at (PPBF_EXPECTED_POSTGRES_HOSTNAME / _DATABASE);
 // a mismatch refuses before connecting. Shaped as
@@ -31,6 +31,13 @@ export const CAMERA_ANGLE_CHECK_DEFINITION =
 /** The frame-size check as PostgreSQL prints it: both sizes or neither, each 1 to 16384. */
 export const FRAME_SIZE_CHECK_DEFINITION =
   'CHECK ((((frame_width_px IS NULL) AND (frame_height_px IS NULL)) OR ((frame_width_px IS NOT NULL) AND (frame_height_px IS NOT NULL) AND (frame_width_px >= 1) AND (frame_width_px <= 16384) AND (frame_height_px >= 1) AND (frame_height_px <= 16384))))';
+
+/** The camera-height check as PostgreSQL prints it: the five heights, or none. */
+export const CAMERA_HEIGHT_CHECK_DEFINITION =
+  "CHECK (((camera_height IS NULL) OR (camera_height = ANY (ARRAY['floor'::text, 'waist'::text, 'chest'::text, 'head'::text, 'above_head'::text]))))";
+
+/** The sync-cue check as PostgreSQL prints it: none, or a time above 0. */
+export const SYNC_CUE_CHECK_DEFINITION = 'CHECK (((sync_cue_ms IS NULL) OR (sync_cue_ms > 0)))';
 
 const FIGHTER_2_NEEDS_FIGHTER_1_DEFINITION =
   'CHECK (((fighter_2_boxer_group_id IS NULL) OR (fighter_1_boxer_group_id IS NOT NULL)))';
@@ -144,7 +151,15 @@ const READINESS_QUERY = `
         ['frame_height_px', 'integer', false, null],
       ])}
       and ${constraintIs(FILES, 'video_sessions_frame_size_check', 'c', FRAME_SIZE_CHECK_DEFINITION)}
-      as frame_size_ready
+      as frame_size_ready,
+    ${FILES} is not null
+      and ${columnsAre(FILES, [['camera_height', 'text', false, null]])}
+      and ${constraintIs(FILES, 'video_sessions_camera_height_check', 'c', CAMERA_HEIGHT_CHECK_DEFINITION)}
+      as camera_height_ready,
+    ${FILES} is not null
+      and ${columnsAre(FILES, [['sync_cue_ms', 'integer', false, null]])}
+      and ${constraintIs(FILES, 'video_sessions_sync_cue_check', 'c', SYNC_CUE_CHECK_DEFINITION)}
+      as sync_cue_ready
 `;
 
 export async function applyMigrationTransaction(client, sql) {

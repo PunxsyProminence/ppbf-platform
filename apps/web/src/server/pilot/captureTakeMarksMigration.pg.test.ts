@@ -4,8 +4,9 @@
 // the take marks. A gym's boxers as numbered groups that name nobody, who is
 // in frame on a take (Fighter 1, Fighter 2), when a coach confirmed that
 // everyone visible in a take is an adult, each file's camera angle from a
-// fixed list of six, and each file's frame size (App Overwatch comment
-// 7398079840, R1's technical half; no frame rate).
+// fixed list of six, each file's frame size (App Overwatch comment
+// 7398079840, R1's technical half; no frame rate), and each file's camera
+// height and sync cue (comment 7398294454, Jason's "A: Add both now").
 //
 // THE MIGRATION IS TESTED ON THE SCHEMA IT WILL MEET: `before` is the base
 // schema plus every migration ahead of this one in the apply workflow's own
@@ -21,8 +22,9 @@
 // 1. Existing takes keep working: every existing row is unchanged, its new
 //    columns read NULL, and the real capture module (captureSessions.ts) runs
 //    the same before and after.
-// 2. The angle admits exactly the six angles, or none; the frame size is both
-//    or neither, and never 0.
+// 2. The angle admits exactly the six angles, or none; the height exactly the
+//    five heights, or none; the frame size is both or neither, and never 0;
+//    the sync cue is a time above 0, or none.
 // 3. Fighter 2 needs Fighter 1, and the two are different boxers.
 // 4. A take cannot name another gym's boxer, or a boxer that does not exist.
 // 5. The boxer table names nobody: its exact column list, and no foreign key
@@ -85,7 +87,8 @@ const VIDEO_LOOSE = 'vid-takemarks-loose';
 
 const ANGLES = ['front', 'front_45', 'side', 'rear_45', 'rear', 'overhead'];
 const NEW_TAKE_COLUMNS = ['fighter_1_boxer_group_id', 'fighter_2_boxer_group_id', 'adults_only_confirmed_at'];
-const NEW_FILE_COLUMNS = ['camera_angle', 'frame_width_px', 'frame_height_px'];
+const NEW_FILE_COLUMNS = ['camera_angle', 'frame_width_px', 'frame_height_px', 'camera_height', 'sync_cue_ms'];
+const HEIGHTS = ['floor', 'waist', 'chest', 'head', 'above_head'];
 const RESTRICTED_PARTICIPANT_TABLES = [
   'pilot.capture_participants',
   'pilot.recording_session_participants',
@@ -100,6 +103,9 @@ const CHECKS = {
   video_sessions_camera_angle_check:
     "CHECK (((camera_angle IS NULL) OR (camera_angle = ANY (ARRAY['front'::text, 'front_45'::text, 'side'::text, 'rear_45'::text, 'rear'::text, 'overhead'::text]))))",
   teach_boxer_groups_number_positive: 'CHECK ((group_number > 0))',
+  video_sessions_camera_height_check:
+    "CHECK (((camera_height IS NULL) OR (camera_height = ANY (ARRAY['floor'::text, 'waist'::text, 'chest'::text, 'head'::text, 'above_head'::text]))))",
+  video_sessions_sync_cue_check: 'CHECK (((sync_cue_ms IS NULL) OR (sync_cue_ms > 0)))',
   video_sessions_frame_size_check:
     'CHECK ((((frame_width_px IS NULL) AND (frame_height_px IS NULL)) OR ((frame_width_px IS NOT NULL) AND (frame_height_px IS NOT NULL) AND (frame_width_px >= 1) AND (frame_width_px <= 16384) AND (frame_height_px >= 1) AND (frame_height_px <= 16384))))',
 } as const;
@@ -288,7 +294,13 @@ async function ownPieces(client: Client) {
     'idx_capture_takes_fighter_1_group',
     'idx_capture_takes_fighter_2_group',
   ];
-  const fileNames = [...NEW_FILE_COLUMNS, 'video_sessions_camera_angle_check', 'video_sessions_frame_size_check'];
+  const fileNames = [
+    ...NEW_FILE_COLUMNS,
+    'video_sessions_camera_angle_check',
+    'video_sessions_frame_size_check',
+    'video_sessions_camera_height_check',
+    'video_sessions_sync_cue_check',
+  ];
   // Columns by name: a column put back by a re-run is added at the end, and position is not a rule.
   const byName = (a: { attname: string }, b: { attname: string }) => (a.attname < b.attname ? -1 : 1);
   return {
@@ -464,7 +476,7 @@ describe('where the migration sits', () => {
     }
   });
 
-  test('the pre-deploy schema check (pilot-verify-schema.mjs) expects the new table and the six named rules', async () => {
+  test('the pre-deploy schema check (pilot-verify-schema.mjs) expects the new table and the eight named rules', async () => {
     process.env.PPBF_SCHEMA_VERIFY_SKIP_MAIN = 'true';
     const verify = await nativeDynamicImport(pathToFileURL(VERIFY_SCHEMA_PATH).href);
     const expectedObjectsFrom = verify.expectedObjectsFrom as (files: string[]) => Record<string, Set<string>>;
@@ -477,6 +489,8 @@ describe('where the migration sits', () => {
       'capture_takes_fighters_distinct',
       'video_sessions_camera_angle_check',
       'video_sessions_frame_size_check',
+      'video_sessions_camera_height_check',
+      'video_sessions_sync_cue_check',
     ]) {
       expect(walked.constraints.has(name)).toBe(true);
     }
@@ -576,10 +590,13 @@ describe('existing takes keep working', () => {
           { fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only_confirmed_at: null },
         ]);
         const { rows: files } = await client.query(
-          `select camera_angle, frame_width_px, frame_height_px from pilot.video_sessions where capture_take_id = $1`,
+          `select camera_angle, frame_width_px, frame_height_px, camera_height, sync_cue_ms
+             from pilot.video_sessions where capture_take_id = $1`,
           [listed.take.captureTakeId],
         );
-        expect(files).toEqual([{ camera_angle: null, frame_width_px: null, frame_height_px: null }]);
+        expect(files).toEqual([
+          { camera_angle: null, frame_width_px: null, frame_height_px: null, camera_height: null, sync_cue_ms: null },
+        ]);
       }
     } finally {
       await client.end();
@@ -645,6 +662,41 @@ describe('the frame size', () => {
             and not attisdropped and attname ~ '(frame_?rate|fps)'`,
       );
       expect(rows).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('the camera height and the sync cue', () => {
+  test('the height admits exactly the five heights, or none', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      const setHeight = (height: string | null) =>
+        client.query(`update pilot.video_sessions set camera_height = $2 where video_session_id = $1`, [VIDEO_OLD, height]);
+      for (const height of [...HEIGHTS, null]) await expect(setHeight(height)).resolves.toMatchObject({ rowCount: 1 });
+      for (const bad of ['knee', 'Head', 'head ', 'overhead', 'eye', '150cm', '']) {
+        await expect(setHeight(bad)).rejects.toMatchObject({ code: '23514', constraint: 'video_sessions_camera_height_check' });
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the sync cue is a time in milliseconds above 0, or none: 0 never stands in for not marked', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      const setCue = (ms: number | null) =>
+        client.query(`update pilot.video_sessions set sync_cue_ms = $2 where video_session_id = $1`, [VIDEO_OLD, ms]);
+      for (const ms of [1, 33, 1500, 600_000, null]) await expect(setCue(ms)).resolves.toMatchObject({ rowCount: 1 });
+      for (const bad of [0, -1, -1500]) {
+        await expect(setCue(bad)).rejects.toMatchObject({ code: '23514', constraint: 'video_sessions_sync_cue_check' });
+      }
+      const { rows } = await client.query(
+        `select format_type(atttypid, atttypmod) as type, attnotnull from pg_attribute
+          where attrelid = 'pilot.video_sessions'::regclass and attname = 'sync_cue_ms'`,
+      );
+      expect(rows).toEqual([{ type: 'integer', attnotnull: false }]);
     } finally {
       await client.end();
     }
@@ -861,6 +913,10 @@ describe('re-running the migration', () => {
     ['the angle check', 'alter table pilot.video_sessions drop constraint video_sessions_camera_angle_check'],
     ['a frame-size column', 'alter table pilot.video_sessions drop column frame_height_px'],
     ['the frame-size check', 'alter table pilot.video_sessions drop constraint video_sessions_frame_size_check'],
+    ['the height column', 'alter table pilot.video_sessions drop column camera_height'],
+    ['the height check', 'alter table pilot.video_sessions drop constraint video_sessions_camera_height_check'],
+    ['the sync-cue column', 'alter table pilot.video_sessions drop column sync_cue_ms'],
+    ['the sync-cue check', 'alter table pilot.video_sessions drop constraint video_sessions_sync_cue_check'],
   ];
 
   test.each(removals)('puts back %s that went missing', async (_label, remove) => {
@@ -882,7 +938,7 @@ describe('the runner refuses a database that does not hold every piece', () => {
     const client = await cloneOf(BEFORE);
     try {
       await expect(readinessOnly(client)).rejects.toThrow(
-        /^CAPTURE_TAKE_MARKS_NOT_READY: boxer_groups_columns_ready, boxer_groups_keys_ready, take_columns_ready, take_checks_ready, take_foreign_keys_ready, take_indexes_ready, camera_angle_ready, frame_size_ready$/,
+        /^CAPTURE_TAKE_MARKS_NOT_READY: boxer_groups_columns_ready, boxer_groups_keys_ready, take_columns_ready, take_checks_ready, take_foreign_keys_ready, take_indexes_ready, camera_angle_ready, frame_size_ready, camera_height_ready, sync_cue_ready$/,
       );
     } finally {
       await client.end();
@@ -995,6 +1051,21 @@ describe('the runner refuses a database that does not hold every piece', () => {
              or (frame_width_px >= 1 and frame_width_px <= 16384 and frame_height_px >= 1 and frame_height_px <= 16384))`,
       'frame_size_ready',
     ],
+    [
+      'the height check widened',
+      `alter table pilot.video_sessions drop constraint video_sessions_camera_height_check;
+       alter table pilot.video_sessions add constraint video_sessions_camera_height_check
+         check (camera_height is null or camera_height in ('floor', 'waist', 'chest', 'head', 'above_head', 'knee'))`,
+      'camera_height_ready',
+    ],
+    ['the height column retyped', 'alter table pilot.video_sessions alter column camera_height type varchar(20)', 'camera_height_ready'],
+    [
+      'the sync-cue check allowing 0',
+      `alter table pilot.video_sessions drop constraint video_sessions_sync_cue_check;
+       alter table pilot.video_sessions add constraint video_sessions_sync_cue_check check (sync_cue_ms is null or sync_cue_ms >= 0)`,
+      'sync_cue_ready',
+    ],
+    ['the sync-cue column retyped', 'alter table pilot.video_sessions alter column sync_cue_ms type numeric', 'sync_cue_ready'],
     [
       'the angle check renamed',
       'alter table pilot.video_sessions rename constraint video_sessions_camera_angle_check to video_sessions_camera_angle_check_v2',

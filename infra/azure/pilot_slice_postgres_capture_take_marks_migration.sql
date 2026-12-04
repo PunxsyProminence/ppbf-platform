@@ -1,6 +1,7 @@
 -- The take marks (lane PUNCH-1, PR 1a; plan PR #2390, GO'd there by App
 -- Overwatch, comment 7397016946, with Q1 A: six angles; the frame size added
--- on App Overwatch's comment 7398079840, R1's technical half).
+-- on App Overwatch's comment 7398079840, R1's technical half; the camera
+-- height and the sync cue on comment 7398294454, Jason's "A: Add both now").
 --
 -- WHY. Training uses adults only (OD-2026-10-03-019 ruling 1: "Training uses
 -- adult athletes only for now."), and a held-out test set has to keep every
@@ -11,7 +12,7 @@
 -- (`video_sessions.camera_view`), so it cannot be counted; OD-2026-10-02-016
 -- T7 A has coaches "pick the camera angle from a fixed list".
 --
--- WHAT. It is ADDITIVE. One new table and six nullable columns, with their
+-- WHAT. It is ADDITIVE. One new table and eight nullable columns, with their
 -- checks, foreign keys and indexes:
 --
 -- 1. pilot.teach_boxer_groups -- one row per boxer, per gym, NAMING NOBODY.
@@ -57,6 +58,22 @@
 --    RATE COLUMN: the video element exposes no frame rate, only counts of the
 --    frames it has played, and a rate is not estimated from those.
 --
+-- 6. pilot.video_sessions.camera_height -- how high this phone was, picked by
+--    the coach from a short fixed list read against the boxer's body, so no
+--    tape measure is needed: 'floor' (on the floor or below the knee),
+--    'waist', 'chest', 'head' (about eye level), 'above_head' (raised above
+--    the head and filming across, not down; looking straight down is the
+--    'overhead' angle). NULL is "not recorded". Per file, like the angle.
+--
+-- 7. pilot.video_sessions.sync_cue_ms -- where the sync cue is in this file:
+--    a grouped multi-phone take starts with one cue every camera sees and
+--    hears (a glove slap on a pad), and the coach marks it in each angle. A
+--    time in whole milliseconds from the start of the file, because the
+--    browser gives a position as a time, and there is no frame rate to turn a
+--    time into a frame number (point 5). NULL is "not marked". It is above 0:
+--    a cue on the very first frame cannot be told from a recording that
+--    started after the cue, and 0 must never stand in for "not marked".
+--
 -- THESE MARKS GATE NOTHING. "Filming for teaching the ml should never be
 -- restricted." (OD-2026-09-28-006 ruling 2.) Recording, attaching, cutting,
 -- labelling and agreement read none of these columns and work the same
@@ -66,7 +83,8 @@
 -- EXISTING ROWS. Nothing is backfilled, for the reason the capture-sessions
 -- migration gives: "there is no honest value to backfill". Every existing take
 -- reads as not confirmed and not grouped, and every existing file as angle not
--- picked and frame size not recorded, with its typed camera_view as written. No existing query changes:
+-- picked, frame size and height not recorded and sync cue not marked, with
+-- its typed camera_view as written. No existing query changes:
 -- every column is nullable with no default, so an insert that does not name
 -- them (createRecordingSession, advanceTake, the upload route) works the same.
 --
@@ -147,6 +165,20 @@ begin
     alter table pilot.video_sessions add column frame_height_px integer null;
   end if;
 
+  if not exists (
+    select 1 from pg_attribute
+     where attrelid = 'pilot.video_sessions'::regclass and attname = 'camera_height' and not attisdropped
+  ) then
+    alter table pilot.video_sessions add column camera_height text null;
+  end if;
+
+  if not exists (
+    select 1 from pg_attribute
+     where attrelid = 'pilot.video_sessions'::regclass and attname = 'sync_cue_ms' and not attisdropped
+  ) then
+    alter table pilot.video_sessions add column sync_cue_ms integer null;
+  end if;
+
   -- Checks.
   if not exists (
     select 1 from pg_constraint
@@ -192,6 +224,24 @@ begin
           and frame_height_px >= 1 and frame_height_px <= 16384
         )
       );
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'pilot.video_sessions'::regclass and conname = 'video_sessions_camera_height_check'
+  ) then
+    alter table pilot.video_sessions
+      add constraint video_sessions_camera_height_check
+      check (camera_height is null or camera_height in ('floor', 'waist', 'chest', 'head', 'above_head'));
+  end if;
+
+  if not exists (
+    select 1 from pg_constraint
+     where conrelid = 'pilot.video_sessions'::regclass and conname = 'video_sessions_sync_cue_check'
+  ) then
+    alter table pilot.video_sessions
+      add constraint video_sessions_sync_cue_check
+      check (sync_cue_ms is null or sync_cue_ms > 0);
   end if;
 
   -- Foreign keys, each carrying the gym.
