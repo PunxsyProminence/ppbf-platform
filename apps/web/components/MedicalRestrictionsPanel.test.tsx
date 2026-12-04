@@ -663,21 +663,38 @@ describe('the Source words name the issuer (FU-4)', () => {
       ['other', 'Other'],
     ]);
     expect(selected('Source').value).toBe('');
-    expect(document.body.textContent).not.toMatch(/Sanction Manual|Rule Book|p\.\s?8/);
+  });
+
+  /** No citation, no medical-stop mark, no new alert, and the kiosk size on every control. */
+  function expectNothingAdded() {
+    expect(document.body.textContent).not.toMatch(/sanction manual|rule ?book|page \d|p\.\s?\d/i);
+    expect(document.body.innerHTML).not.toMatch(/--locked|✕/);
+    expect(screen.queryByRole('alert')).toBeNull();
+    const controls = document.querySelectorAll('input, select, textarea');
+    expect(controls.length).toBeGreaterThan(0);
+    for (const control of controls) expect(control.className).toContain('input--kiosk');
+  }
+
+  test.each(['', 'usab_unsanctioned_event'])('with Source at "%s", the form gains no source line, warning or mark, and keeps the kiosk size', async (source) => {
+    await openRecordForm();
+    fireEvent.change(screen.getByLabelText('Source'), { target: { value: source } });
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-11-10' } });
+    expectNothingAdded();
   });
 
   test('choosing the USA Boxing suspension sends its key, and no end date is filled in for it', async () => {
     await openRecordForm();
     fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'usab_unsanctioned_event' } });
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-11-10' } });
+    // Nothing is worked out from the 30 days, before or after the start date is typed.
     expect((screen.getByLabelText('Minimum end date') as HTMLInputElement).value).toBe('');
     fireEvent.change(screen.getByLabelText('Loss of consciousness'), { target: { value: 'none' } });
-    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-11-10' } });
-    fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-12-10' } });
+    fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-11-24' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save restriction' }));
     await waitFor(() => expect(calls.some((c) => c.init?.method === 'POST')).toBe(true));
     const sent = calls.find((c) => c.init?.method === 'POST');
     expect(JSON.parse(String(sent?.init?.body))).toMatchObject({
-      action: 'record', source: 'usab_unsanctioned_event', start_date: '2026-11-10', minimum_end_date: '2026-12-10',
+      action: 'record', source: 'usab_unsanctioned_event', start_date: '2026-11-10', minimum_end_date: '2026-11-24',
     });
   });
 
