@@ -307,6 +307,8 @@ export async function setTakeMarks(input: {
     typeof shown !== 'object' ||
     !isBoxerId(shown.fighter1BoxerGroupId) ||
     !isBoxerId(shown.fighter2BoxerGroupId) ||
+    // A screen only shows boxer ids the server sent; any other shape is not one (a NUL byte would be a 500).
+    [shown.fighter1BoxerGroupId, shown.fighter2BoxerGroupId].some((id) => id !== null && !BOXER_ID_SHAPE.test(id)) ||
     typeof shown.adultsOnlyConfirmed !== 'boolean'
   ) {
     throw new ValidationError('Saving take marks needs the marks the screen showed');
