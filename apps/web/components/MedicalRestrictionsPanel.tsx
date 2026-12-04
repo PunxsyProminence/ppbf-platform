@@ -167,6 +167,14 @@ export default function MedicalRestrictionsPanel({
   // The athlete the panel is showing NOW. A read that comes back after the
   // coach picked someone else must not paint that other child's list.
   const shownFor = useRef('');
+  /* ONE ENTRY, ONE RESTRICTION (P3, OD-2026-11-19-009 "Failed saves"). The key of
+     the restriction entry in the record form: made on its first Save, sent on every
+     Save of it, so a press after a save whose answer was lost is answered with the
+     restriction the first one recorded instead of recording it twice
+     (medicalRestrictions.ts). Page memory only, never stored on the device.
+     Dropped once the record is confirmed saved, and whenever a new entry starts:
+     another athlete, or the form closed. */
+  const recordKey = useRef<{ athleteId: string; key: string | null } | null>(null);
 
   const read = useCallback(async (forAthlete: string): Promise<StaffRestriction[] | null> => {
     shownFor.current = forAthlete;
@@ -202,6 +210,7 @@ export default function MedicalRestrictionsPanel({
   useEffect(() => {
     if (chosenAthlete === undefined) return;
     /* eslint-disable react-hooks/set-state-in-effect */
+    recordKey.current = null;
     setRefusal(null);
     setRecordOpen(false);
     setRecord(EMPTY_RECORD);
@@ -219,6 +228,7 @@ export default function MedicalRestrictionsPanel({
 
   const chooseAthlete = (next: string) => {
     setPickedAthlete(next);
+    recordKey.current = null;
     setRefusal(null);
     setRecordOpen(false);
     setRecord(EMPTY_RECORD);
@@ -246,7 +256,16 @@ export default function MedicalRestrictionsPanel({
         body: JSON.stringify(body),
       });
       if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; code?: unknown };
+        // This entry's own key has already recorded a restriction: the key is this
+        // entry's alone, so an earlier Save of it landed though its answer was lost,
+        // with what the form held then. That is a confirmed save, as
+        // SessionStaffNotesPanel takes its own key's refusal: said as saved, and the
+        // list read below shows the restriction as it was recorded.
+        if (body.action === 'record' && payload.code === 'MEDICAL_RESTRICTION_REQUEST_KEY_REUSED') {
+          if (shownFor.current === forAthlete) setRefusal(recheckLine('the restriction record', 'saved'));
+          return true;
+        }
         if (shownFor.current === forAthlete) setRefusal(refusalWords({ error: payload.error, status: response.status }));
         return false;
       }
@@ -281,6 +300,13 @@ export default function MedicalRestrictionsPanel({
       setRefusal('Enter the start date and the minimum end date.');
       return;
     }
+    if (recordKey.current?.athleteId !== athleteId) {
+      recordKey.current = {
+        athleteId,
+        key: typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : null,
+      };
+    }
+    const key = recordKey.current.key;
     const saved = await post({
       action: 'record',
       athlete_id: athleteId,
@@ -290,6 +316,7 @@ export default function MedicalRestrictionsPanel({
       minimum_end_date: record.minimum_end_date,
       ...(record.linked_incident_id.trim() ? { linked_incident_id: record.linked_incident_id.trim() } : {}),
       ...(record.note.trim() ? { note: record.note.trim() } : {}),
+      ...(key ? { request_key: key } : {}),
     }, (after, before) => {
       const known = new Set(before.map((r) => r.restriction_id));
       const added = after.filter((r) => !known.has(r.restriction_id));
@@ -299,6 +326,7 @@ export default function MedicalRestrictionsPanel({
       return added.length === 0 ? 'not_saved' : 'unknown';
     });
     if (saved) {
+      recordKey.current = null;
       setRecordOpen(false);
       setRecord(EMPTY_RECORD);
     }
@@ -527,7 +555,7 @@ export default function MedicalRestrictionsPanel({
                 <button type="button" className="btn" disabled={busy} aria-busy={busy} onClick={() => void submitRecord()}>
                   {busy ? 'Saving…' : 'Save restriction'}
                 </button>
-                <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setRecordOpen(false); setRecord(EMPTY_RECORD); setRefusal(null); }}>
+                <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { recordKey.current = null; setRecordOpen(false); setRecord(EMPTY_RECORD); setRefusal(null); }}>
                   Cancel
                 </button>
               </div>
