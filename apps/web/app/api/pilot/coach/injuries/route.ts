@@ -73,6 +73,27 @@ function injuryFields(body: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+// A REQUEST KEY (optional; P3, OD-2026-11-19-009 "Failed saves"). The Athlete
+// Safety page makes one random id for one Record injury entry and sends the
+// same one again on every press of it. A key that already names an injury of
+// this athlete, recorder and fields is a repeat: nothing is written and the
+// first injury is answered with replayed: true (athleteInjuries.ts recordInjury).
+// The limits are the column's own check (not blank, at most 200 characters), so
+// nothing accepted here is refused by the database; a NUL, which PostgreSQL
+// cannot store in text, is refused here too. The key is used as sent, never
+// trimmed. A record sent without a key is written exactly as before. Only
+// 'record' reads it: an edit or an entered-in-error mark cannot make a second row.
+const REQUEST_KEY_MAX = 200;
+const NUL = String.fromCharCode(0);
+
+function readRequestKey(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string' || raw.trim() === '' || raw.length > REQUEST_KEY_MAX || raw.includes(NUL)) {
+    throw new ValidationError(`request_key must be text of 1 to ${REQUEST_KEY_MAX} characters`);
+  }
+  return raw;
+}
+
 // The chokepoint gate: a coach's reach is the whole gym, as an admin's is
 // (2026-10-12, issue #1480); a deleted or another gym's athlete is refused.
 async function assertStanding(principal: PilotPrincipal, athleteId: string): Promise<void> {
@@ -139,14 +160,16 @@ export async function POST(request: NextRequest) {
       const athleteId = str(body, 'athlete_id');
       if (!athleteId) throw new ValidationError('athlete_id is required.');
       await assertStanding(principal, athleteId);
-      const injury = await recordInjury({
+      const requestKey = readRequestKey(body.request_key);
+      const { replayed, ...injury } = await recordInjury({
         ...injuryFields(body),
         organizationId: principal.organizationId,
         athleteId,
         recordedByAccountId: principal.accountId,
         recordedByRole: principal.role,
+        requestKey,
       });
-      return NextResponse.json({ ok: true, injury }, NO_STORE);
+      return NextResponse.json({ ok: true, injury, ...(replayed ? { replayed: true } : {}) }, NO_STORE);
     }
 
     if (action === 'update' || action === 'mark_entered_in_error') {

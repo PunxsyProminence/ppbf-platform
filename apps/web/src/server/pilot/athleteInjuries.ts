@@ -281,33 +281,116 @@ export interface RecordInjuryInput extends Record<string, unknown> {
   athleteId: string;
   recordedByAccountId: string;
   recordedByRole: string;
+  /** The request's key, when it sent one. See ONE ENTRY, ONE INJURY. */
+  requestKey?: string | null;
 }
 
-export async function recordInjury(input: RecordInjuryInput): Promise<AthleteInjuryRow> {
-  const fields = validateFields(input);
-  return withTransaction(async (client) => {
-    await assertLiveAthlete(client, input.organizationId, input.athleteId);
-    await assertLinksBelongToAthlete(client, input.organizationId, input.athleteId, fields);
-    const injuryId = randomUUID();
-    await client.query(
-      `insert into pilot.athlete_injuries (
-         organization_id, injury_id, athlete_id, injury_date, body_area, injury_type, context,
-         reported_by, staff_note, expected_return_date, returned_on, linked_rtt_plan_id,
-         linked_hold_id, linked_clearance_status_id, linked_pain_report_id,
-         recorded_by_account_id, recorded_by_role, updated_by_account_id
-       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $16)`,
-      [
-        input.organizationId, injuryId, input.athleteId, fields.injuryDate, fields.bodyArea,
-        fields.injuryType, fields.context, fields.reportedBy, fields.staffNote,
-        fields.expectedReturnDate, fields.returnedOn, fields.linkedRttPlanId, fields.linkedHoldId,
-        fields.linkedClearanceStatusId, fields.linkedPainReportId,
-        input.recordedByAccountId, input.recordedByRole,
-      ],
+/**
+ * ONE ENTRY, ONE INJURY (P3, OD-2026-11-19-009 "Failed saves"; lane SAVEFAIL-P3).
+ * The Athlete Safety page makes one random key for one Record injury entry and
+ * sends it on every press of that entry, so a press after a save whose answer
+ * was lost does not record the injury twice. The key is optional: a record sent
+ * without one is written exactly as before. With one, the key names at most one
+ * injury in the gym (pilot_athlete_injuries_one_per_request_key), and another
+ * send of it is answered with that injury as it stands now, `replayed`, and
+ * nothing is written.
+ *
+ * The injury a key names counts as this send only when it is the same
+ * recorder's, about the same athlete, with every recorded field the same;
+ * anything else is refused (409, ATHLETE_INJURY_REQUEST_KEY_REUSED) and nothing
+ * is written, so a key sent with two different entries is never taken as one.
+ * An injury edited since (on another device) is refused the same way: nothing
+ * is recorded twice. The key is one entry's alone, so the page takes this
+ * refusal as that entry's earlier press having landed. Like every read here,
+ * the lookup leaves out a deleted athlete's injuries. This is the request key
+ * of sessionStaffNotes.ts and interventionExecutions.ts.
+ */
+export type RecordedInjury = AthleteInjuryRow & { replayed?: true };
+const REQUEST_KEY_INDEX = 'pilot_athlete_injuries_one_per_request_key';
+
+async function injuryOfRequestKey(
+  input: RecordInjuryInput,
+  fields: InjuryFields,
+  requestKey: string,
+): Promise<RecordedInjury | null> {
+  // Every recorded field is compared, NULL to NULL included; the two uuid links
+  // as uuids, their column type.
+  const rows = await query<AthleteInjuryRow & { same_entry: boolean }>(
+    `select ${COLUMNS},
+            (i.athlete_id = $3 and i.recorded_by_account_id = $4
+             and i.injury_date = $5::date and i.body_area = $6 and i.injury_type = $7
+             and i.context = $8 and i.reported_by = $9 and i.staff_note = $10
+             and i.expected_return_date is not distinct from $11::date
+             and i.returned_on is not distinct from $12::date
+             and i.linked_rtt_plan_id is not distinct from $13
+             and i.linked_hold_id is not distinct from $14
+             and i.linked_clearance_status_id is not distinct from $15::uuid
+             and i.linked_pain_report_id is not distinct from $16::uuid) as same_entry
+       from ${FROM}
+      where i.organization_id = $1 and i.request_key = $2 and ${athleteNotDeletedSql('i')}`,
+    [
+      input.organizationId, requestKey, input.athleteId, input.recordedByAccountId,
+      fields.injuryDate, fields.bodyArea, fields.injuryType, fields.context, fields.reportedBy,
+      fields.staffNote, fields.expectedReturnDate, fields.returnedOn, fields.linkedRttPlanId,
+      fields.linkedHoldId, fields.linkedClearanceStatusId, fields.linkedPainReportId,
+    ],
+  );
+  const first = rows[0];
+  if (!first) return null;
+  const { same_entry: sameEntry, ...injury } = first;
+  if (!sameEntry) {
+    throw new ConflictError(
+      'This request was already used to record a different injury.',
+      'ATHLETE_INJURY_REQUEST_KEY_REUSED',
     );
-    const row = await selectInjury(client, input.organizationId, injuryId);
-    if (!row) throw new Error('Recorded injury could not be read back.');
-    return row;
-  });
+  }
+  return { ...injury, replayed: true };
+}
+
+export async function recordInjury(input: RecordInjuryInput): Promise<RecordedInjury> {
+  const fields = validateFields(input);
+  const requestKey = input.requestKey ?? null;
+  if (requestKey !== null) {
+    const earlier = await injuryOfRequestKey(input, fields, requestKey);
+    if (earlier) return earlier;
+  }
+  try {
+    return await withTransaction(async (client) => {
+      await assertLiveAthlete(client, input.organizationId, input.athleteId);
+      await assertLinksBelongToAthlete(client, input.organizationId, input.athleteId, fields);
+      const injuryId = randomUUID();
+      // request_key is named only when the request sent one, so a record without
+      // a key is the statement it always was.
+      await client.query(
+        `insert into pilot.athlete_injuries (
+           organization_id, injury_id, athlete_id, injury_date, body_area, injury_type, context,
+           reported_by, staff_note, expected_return_date, returned_on, linked_rtt_plan_id,
+           linked_hold_id, linked_clearance_status_id, linked_pain_report_id,
+           recorded_by_account_id, recorded_by_role, updated_by_account_id${requestKey === null ? '' : ', request_key'}
+         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $16${requestKey === null ? '' : ', $18'})`,
+        [
+          input.organizationId, injuryId, input.athleteId, fields.injuryDate, fields.bodyArea,
+          fields.injuryType, fields.context, fields.reportedBy, fields.staffNote,
+          fields.expectedReturnDate, fields.returnedOn, fields.linkedRttPlanId, fields.linkedHoldId,
+          fields.linkedClearanceStatusId, fields.linkedPainReportId,
+          input.recordedByAccountId, input.recordedByRole,
+          ...(requestKey === null ? [] : [requestKey]),
+        ],
+      );
+      const row = await selectInjury(client, input.organizationId, injuryId);
+      if (!row) throw new Error('Recorded injury could not be read back.');
+      return row;
+    });
+  } catch (error) {
+    // The same entry's other send committed first (it was still in flight when
+    // this one looked): this one wrote nothing and is answered as its repeat.
+    const { code, constraint } = error as { code?: unknown; constraint?: unknown };
+    if (requestKey !== null && code === '23505' && constraint === REQUEST_KEY_INDEX) {
+      const landed = await injuryOfRequestKey(input, fields, requestKey);
+      if (landed) return landed;
+    }
+    throw error;
+  }
 }
 
 /**

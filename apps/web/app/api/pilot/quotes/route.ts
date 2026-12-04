@@ -23,9 +23,10 @@ import {
 
 export const runtime = 'nodejs';
 
-// The quotes library. Staff read; the organization admin writes (an open owner
-// question is whether coaches may also add quotes -- until it is answered the
-// write door is the organization admin only). Every call is scoped to the
+// The quotes library. Staff read. Coaches and the organization admin add quotes
+// (Jason, 2026-12-03, "A: Coaches too (Recommended)"); only the organization admin
+// edits or switches off a quote, and that is any quote: edit is not per-author, so
+// a coach's door is POST alone. Every call is scoped to the
 // signed-in principal's organization; an organization id in the request is
 // never read.
 //
@@ -36,7 +37,8 @@ export const runtime = 'nodejs';
 // athletes and parents. The full list (inactive rows, sources) stays staff-only.
 
 const QUOTE_READ_ROLES = ['coach', 'organization_admin', 'admin'] as const;
-const QUOTE_WRITE_ROLES = ['organization_admin', 'admin'] as const;
+const QUOTE_WRITE_ROLES = ['coach', 'organization_admin', 'admin'] as const;
+const QUOTE_EDIT_ROLES = ['organization_admin', 'admin'] as const;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -138,7 +140,7 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
-    requireRole(principal, [...QUOTE_WRITE_ROLES]);
+    requireRole(principal, [...QUOTE_EDIT_ROLES]);
 
     const body = await readBody(request);
     const quoteId = typeof body.quote_id === 'string' ? body.quote_id.trim() : '';
