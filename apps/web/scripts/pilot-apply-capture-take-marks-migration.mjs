@@ -53,7 +53,7 @@ const DEFAULT_COLLATION = "(select oid from pg_collation where collname = 'defau
 
 // THE BOXER TABLE'S WHOLE SHAPE, not only its expected pieces: on a real database this check is
 // the only one that runs, and a table that already existed with a name column or a key to
-// pilot.athletes would otherwise pass (create table if not exists leaves it as it is). Its exact
+// the members table would otherwise pass (create table if not exists leaves it as it is). Its exact
 // live columns, its exact constraints, and exactly the two take keys pointing at it. A later
 // migration that adds to this table changes this list by name, which is the point.
 const BOXER_GROUP_COLUMNS = ['boxer_group_id', 'created_at', 'group_number', 'organization_id'];
