@@ -202,7 +202,11 @@ describe('the workout_template_details migration', () => {
     const def = (conname: string) => constraintsAfter.rows.find((row) => row.conname === conname)?.def;
     expect(def('pilot_wti_details_check')).toBe("CHECK ((jsonb_typeof(details) = 'object'::text))");
     expect(def('pilot_workout_templates_details_check')).toBe("CHECK ((jsonb_typeof(details) = 'object'::text))");
-    expect(def('workout_templates_duration_minutes_check')).toBe('CHECK (((duration_minutes >= 1) AND (duration_minutes <= 180)))');
+    // 1 to 180 as this migration set it; workout-template-not-set, later in `all` order, adds
+    // "IS NULL OR" in front (a template length may be not set, Jason 2026-12-04).
+    expect(def('workout_templates_duration_minutes_check')).toBe(
+      'CHECK (((duration_minutes IS NULL) OR ((duration_minutes >= 1) AND (duration_minutes <= 180))))',
+    );
     expect(def('pilot_wti_one_source')).toBe("CHECK (((drill_id IS NOT NULL) OR (free_text_drill IS NOT NULL) OR (details <> '{}'::jsonb)))");
     // Unchanged (OD-2026-11-17-002): contact above light_technical carries no minutes.
     expect(def('pilot_wti_no_contact_volume')).toMatch(/contact_level.*duration_minutes IS NULL.*rep_count IS NULL/);
