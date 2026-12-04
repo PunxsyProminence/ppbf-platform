@@ -15,6 +15,7 @@ import { CLIP_SAMPLING_REASONS } from '@/src/server/pilot/calibration/ontology';
 import ClusterNav from '@/components/ClusterNav';
 import { cameraViewWords } from '@/src/server/pilot/teachShadow/cameraFacts';
 import TakeMarksPanel, { type TakeMarksWire } from '../capture/TakeMarksPanel';
+import { postSyncCue } from '../capture/syncCue';
 
 /*
  * CUT A STUDY CLIP.
@@ -227,15 +228,7 @@ export default function CutStudyClipPage() {
       setCueSave((now) => (now && now.videoSessionId === savingFor ? { videoSessionId: savingFor, busy: false, message } : now));
     setCueSave({ videoSessionId: savingFor, busy: true, message: '' });
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/video/capture-session`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'set_file_marks', video_session_id: savingFor, sync_cue_ms: syncCueMs }),
-      });
-      const payload = (await response.json().catch(() => ({}))) as { file?: { syncCueMs: number | null }; error?: string };
-      if (!response.ok || !payload.file) throw new Error(payload.error || 'The sync cue could not be saved.');
-      const saved = payload.file.syncCueMs;
+      const saved = await postSyncCue(savingFor, syncCueMs);
       setFootage((items) =>
         items.map((item) =>
           item.video_session_id === savingFor && item.file_facts
