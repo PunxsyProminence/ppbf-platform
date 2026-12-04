@@ -7,6 +7,16 @@ import { apiBase } from '@/lib/apiBase';
 import { CAPTURE_MAX_BLOB_BYTES } from '@/lib/capturePolicy';
 import { formatGymDateTime } from '@/lib/gymTime';
 import ClusterNav from '@/components/ClusterNav';
+import { readVideoFrameSize } from '@/src/lib/videoFrameSize';
+import {
+  CAMERA_ANGLES,
+  CAMERA_HEIGHTS,
+  isCameraAngle,
+  isCameraHeight,
+  type CameraAngle,
+  type CameraHeight,
+} from '@/src/server/pilot/teachShadow/cameraFacts';
+import TakeMarksPanel, { type TakeMarksWire } from './TakeMarksPanel';
 
 /*
  * TEACH SHADOW: the capture surface.
@@ -52,6 +62,12 @@ interface TakeFile {
   cameraView: string | null;
   uploadedByAccountId: string;
   status: string;
+  // How the file was filmed: present only when the payload has marks (PR 1c).
+  cameraAngle?: string | null;
+  cameraHeight?: string | null;
+  frameWidthPx?: number | null;
+  frameHeightPx?: number | null;
+  syncCueMs?: number | null;
 }
 
 interface CurrentTake {
@@ -59,6 +75,7 @@ interface CurrentTake {
   take_number: number;
   state: string;
   files: TakeFile[];
+  marks?: TakeMarksWire;
 }
 
 interface SessionState {
@@ -67,6 +84,7 @@ interface SessionState {
   training_context: string;
   state: string;
   created_at?: string;
+  marks_available?: boolean;
   current_take: CurrentTake | null;
 }
 
@@ -82,6 +100,61 @@ interface SessionState {
 interface TakeContext {
   captureTakeId: string;
   cameraView: string;
+  /* With marks (lane PUNCH-1, PR 2a): the angle and height from the fixed
+     lists replace the typed view, settled at RECORD for the same reason. */
+  marksOn: boolean;
+  cameraAngle: CameraAngle | '';
+  cameraHeight: CameraHeight | '';
+}
+
+/*
+ * THE FIXED LISTS, IN WORDS (cameraFacts.ts; Q1 A, and PR 1a's heights). The
+ * angle is where the camera is as seen from Fighter 1. Not known is left
+ * unpicked, never a list value.
+ */
+const ANGLE_WORDS: Record<CameraAngle, string> = {
+  front: 'Front',
+  front_45: 'Front 45°',
+  side: 'Side',
+  rear_45: 'Rear 45°',
+  rear: 'Rear',
+  overhead: 'Overhead',
+};
+const HEIGHT_WORDS: Record<CameraHeight, string> = {
+  floor: 'Floor',
+  waist: 'Waist',
+  chest: 'Chest',
+  head: 'Head',
+  above_head: 'Above head',
+};
+
+/*
+ * One line per fact for a file on this take, each a word and a glyph (✓ set,
+ * ○ not set), never colour alone and never a blank or a 0. An older file
+ * keeps its typed view. "Angle not saved" is this phone's own upload that the
+ * server answered not_saved for; the payload cannot say that for another
+ * phone's file, which then reads "Angle not picked".
+ */
+function fileFactLines(file: TakeFile, angleNotSaved: boolean): string[] {
+  const angle = isCameraAngle(file.cameraAngle)
+    ? `✓ ${ANGLE_WORDS[file.cameraAngle]}`
+    : file.cameraView
+      ? `✓ ${file.cameraView}`
+      : angleNotSaved
+        ? '○ Angle not saved'
+        : '○ Angle not picked';
+  const height = isCameraHeight(file.cameraHeight)
+    ? `✓ Height: ${HEIGHT_WORDS[file.cameraHeight]}`
+    : '○ Height: Not recorded';
+  const frame =
+    typeof file.frameWidthPx === 'number' && typeof file.frameHeightPx === 'number'
+      ? `✓ Frame: ${file.frameWidthPx} × ${file.frameHeightPx}`
+      : '○ Frame: Not recorded';
+  const cue =
+    typeof file.syncCueMs === 'number'
+      ? `✓ Sync cue: ${(file.syncCueMs / 1000).toFixed(2)} s`
+      : '○ Sync cue: Not marked';
+  return [angle, height, frame, cue];
 }
 
 /*
@@ -98,11 +171,46 @@ function angleStatusLabel(status: string): string {
 // How long the reload lookup may take before the page stops waiting for it.
 const RESUME_LOOKUP_MS = 6000;
 
+interface UploadAnswer {
+  error?: string;
+  video_session_id?: string;
+  file_marks?: { camera_angle?: string };
+}
+
+/*
+ * HOW THE FILE WAS FILMED, ADDED TO ITS UPLOAD. Without marks this is today's
+ * typed view and nothing else. With marks: the picked angle and height, and
+ * the frame size read from the file itself (videoFrameSize.ts); a size that
+ * cannot be read is left out, never sent as 0. None of these can stop the
+ * upload: the server saves the file without any fact it cannot keep (PR 1c).
+ */
+async function appendHowFilmed(form: FormData, file: Blob, context: TakeContext): Promise<void> {
+  if (!context.marksOn) {
+    if (context.cameraView) form.append('camera_view', context.cameraView);
+    return;
+  }
+  if (context.cameraAngle) form.append('camera_angle', context.cameraAngle);
+  if (context.cameraHeight) form.append('camera_height', context.cameraHeight);
+  const size = await readVideoFrameSize(file);
+  if (size) {
+    form.append('frame_width_px', String(size.widthPx));
+    form.append('frame_height_px', String(size.heightPx));
+  }
+}
+
 export default function TeachShadowCapturePage() {
   const [session, setSession] = useState<SessionState | null>(null);
   const [trainingContext, setTrainingContext] = useState('shadowboxing');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [cameraView, setCameraView] = useState('');
+  const [cameraAngle, setCameraAngle] = useState<CameraAngle | ''>('');
+  const [cameraHeight, setCameraHeight] = useState<CameraHeight | ''>('');
+  /* The marks this page last saw on the take before this one, for "Same as
+     last take" (Q2 A). Page memory only: nothing is copied by itself. */
+  const [lastTakeMarks, setLastTakeMarks] = useState<TakeMarksWire | null>(null);
+  const seenTakeRef = useRef<{ takeId: string; marks: TakeMarksWire | null } | null>(null);
+  /* This phone's uploads whose angle the server answered not_saved. */
+  const [angleNotSaved, setAngleNotSaved] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   /*
    * A CHOSEN FILE CAN BE 45 MB ON GYM WIFI. Without this the only sign
@@ -159,7 +267,7 @@ export default function TeachShadowCapturePage() {
       form.append('file', file);
       form.append('capture_take_id', context.captureTakeId);
       form.append('capture_source', 'in_app_recording');
-      if (context.cameraView) form.append('camera_view', context.cameraView);
+      await appendHowFilmed(form, file, context);
       form.append('recorded_at', recordedAt);
 
       const response = await fetch(`${apiBase()}/api/pilot/video/upload`, {
@@ -167,8 +275,9 @@ export default function TeachShadowCapturePage() {
         credentials: 'include',
         body: form,
       });
-      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      const payload = (await response.json().catch(() => ({}))) as UploadAnswer;
       if (!response.ok) throw new Error(payload.error || 'The recording could not be uploaded.');
+      noteAngleNotSaved(payload);
 
       if (session) await refresh(session.recording_session_id);
     },
@@ -274,6 +383,33 @@ export default function TeachShadowCapturePage() {
     return () => clearInterval(id);
   }, [session, refresh]);
 
+  /* The take's marks as this page last saw them, kept when the take changes
+     so "Same as last take" can offer them on the next one. */
+  const takeId = session?.current_take?.capture_take_id ?? null;
+  const takeMarks = session?.current_take?.marks ?? null;
+  useEffect(() => {
+    if (takeId === null) return;
+    const seen = seenTakeRef.current;
+    if (seen && seen.takeId !== takeId) setLastTakeMarks(seen.marks);
+    seenTakeRef.current = { takeId, marks: takeMarks };
+  }, [takeId, takeMarks]);
+
+  function noteAngleNotSaved(payload: UploadAnswer) {
+    const videoSessionId = payload.video_session_id;
+    if (typeof videoSessionId !== 'string' || payload.file_marks?.camera_angle !== 'not_saved') return;
+    setAngleNotSaved((current) => new Set(current).add(videoSessionId));
+  }
+
+  function contextFor(captureTakeId: string): TakeContext {
+    return {
+      captureTakeId,
+      cameraView: cameraView.trim(),
+      marksOn: session?.marks_available === true && Boolean(session?.current_take?.marks),
+      cameraAngle,
+      cameraHeight,
+    };
+  }
+
   async function guarded(work: () => Promise<void>) {
     setBusy(true);
     setErrorMessage('');
@@ -292,10 +428,7 @@ export default function TeachShadowCapturePage() {
       setErrorMessage('Start or join a recording session first.');
       return;
     }
-    void recorder.start({
-      captureTakeId: currentTake.capture_take_id,
-      cameraView: cameraView.trim(),
-    });
+    void recorder.start(contextFor(currentTake.capture_take_id));
   }
 
   /*
@@ -313,15 +446,16 @@ export default function TeachShadowCapturePage() {
       form.append('file', chosen);
       form.append('capture_take_id', captureTakeId);
       form.append('capture_source', 'file_upload');
-      if (cameraView.trim()) form.append('camera_view', cameraView.trim());
+      await appendHowFilmed(form, chosen, contextFor(captureTakeId));
 
       const response = await fetch(`${apiBase()}/api/pilot/video/upload`, {
         method: 'POST',
         credentials: 'include',
         body: form,
       });
-      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      const payload = (await response.json().catch(() => ({}))) as UploadAnswer;
       if (!response.ok) throw new Error(payload.error || 'That file could not be added to this take.');
+      noteAngleNotSaved(payload);
       if (session) await refresh(session.recording_session_id);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'That file could not be added to this take.');
@@ -332,6 +466,7 @@ export default function TeachShadowCapturePage() {
   }
 
   const take = session?.current_take ?? null;
+  const marksOn = session?.marks_available === true && Boolean(take?.marks);
   const megabytes = (recordedBytes / (1024 * 1024)).toFixed(1);
   const limitMb = Math.round(CAPTURE_MAX_BLOB_BYTES / (1024 * 1024));
 
@@ -399,7 +534,9 @@ export default function TeachShadowCapturePage() {
             <div className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s4)]">
               <p role="status" className="t-body" data-testid="held-recording">
                 A recording did not upload. It is being kept on this page ({(held.file.size / (1024 * 1024)).toFixed(1)} MB
-                {held.context.cameraView ? `, ${held.context.cameraView}` : ''}) and nothing has been thrown away. It is
+                {held.context.marksOn
+                  ? held.context.cameraAngle ? `, ${ANGLE_WORDS[held.context.cameraAngle]}` : ''
+                  : held.context.cameraView ? `, ${held.context.cameraView}` : ''}) and nothing has been thrown away. It is
                 not saved to your phone yet: use Save to this phone, and do not close or reload this page until you have.
               </p>
               {!take || take.capture_take_id !== held.context.captureTakeId ? (
@@ -512,19 +649,72 @@ export default function TeachShadowCapturePage() {
                 </p>
               </div>
 
+              {marksOn && take?.marks ? (
+                <TakeMarksPanel
+                  key={take.capture_take_id}
+                  captureTakeId={take.capture_take_id}
+                  marks={take.marks}
+                  lastTakeMarks={lastTakeMarks}
+                  disabled={busy || phase === 'recording'}
+                  onSaved={(marks) =>
+                    setSession((current) =>
+                      current?.current_take?.capture_take_id === take.capture_take_id
+                        ? { ...current, current_take: { ...current.current_take, marks } }
+                        : current,
+                    )
+                  }
+                  onStale={() => void refresh(session.recording_session_id)}
+                />
+              ) : null}
+
               <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-                <label className="t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
-                  This camera&rsquo;s view (optional)
-                  {/* Free text and allowed to stay empty. Only a human in the
-                      gym can say "side on, southpaw side"; the browser knows
-                      which lens it used and nothing about where it was aimed. */}
-                  <input
-                    className="input"
-                    value={cameraView}
-                    onChange={(e) => setCameraView(e.target.value)}
-                    placeholder="front, side, behind"
-                  />
-                </label>
+                {marksOn ? (
+                  /* THE FIXED LISTS REPLACE THE TYPED VIEW (T7 A, plan #2390
+                     item 2): the free-text "This camera's view" box is not
+                     shown while marks are available. Both stay optional, and
+                     the choice is settled when RECORD is pressed. */
+                  <div data-surface="kiosk" className="flex flex-col gap-[var(--s3)]">
+                    <label className="t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
+                      This phone&rsquo;s angle, as seen from Fighter 1
+                      <select
+                        className="input"
+                        value={cameraAngle}
+                        onChange={(e) => setCameraAngle(isCameraAngle(e.target.value) ? e.target.value : '')}
+                      >
+                        <option value="">Angle not picked</option>
+                        {CAMERA_ANGLES.map((angle) => (
+                          <option key={angle} value={angle}>{ANGLE_WORDS[angle]}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="t-eyebrow flex flex-col gap-[var(--s2)]">
+                      This phone&rsquo;s height
+                      <select
+                        className="input"
+                        value={cameraHeight}
+                        onChange={(e) => setCameraHeight(isCameraHeight(e.target.value) ? e.target.value : '')}
+                      >
+                        <option value="">Height not recorded</option>
+                        {CAMERA_HEIGHTS.map((height) => (
+                          <option key={height} value={height}>{HEIGHT_WORDS[height]}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                ) : (
+                  <label className="t-eyebrow mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
+                    This camera&rsquo;s view (optional)
+                    {/* Free text and allowed to stay empty. Only a human in the
+                        gym can say "side on, southpaw side"; the browser knows
+                        which lens it used and nothing about where it was aimed. */}
+                    <input
+                      className="input"
+                      value={cameraView}
+                      onChange={(e) => setCameraView(e.target.value)}
+                      placeholder="front, side, behind"
+                    />
+                  </label>
+                )}
 
                 <video
                   ref={videoRef}
@@ -623,11 +813,19 @@ export default function TeachShadowCapturePage() {
                 ) : null}
                 {take && take.files.length > 0 ? (
                   <ul className="mt-[var(--s3)] flex flex-col gap-[var(--s2)]">
-                    {take.files.map((takeFile) => (
-                      <li key={takeFile.videoSessionId} className="t-body">
-                        {takeFile.cameraView ?? 'View not described'} · {angleStatusLabel(takeFile.status)}
-                      </li>
-                    ))}
+                    {take.files.map((takeFile) =>
+                      marksOn ? (
+                        <li key={takeFile.videoSessionId} className="t-body" data-testid="take-file">
+                          {fileFactLines(takeFile, angleNotSaved.has(takeFile.videoSessionId)).join(' · ')}
+                          {' · '}
+                          {angleStatusLabel(takeFile.status)}
+                        </li>
+                      ) : (
+                        <li key={takeFile.videoSessionId} className="t-body">
+                          {takeFile.cameraView ?? 'View not described'} · {angleStatusLabel(takeFile.status)}
+                        </li>
+                      ),
+                    )}
                   </ul>
                 ) : anglesUnreadable ? null : (
                   <p className="t-body mt-[var(--s2)]">

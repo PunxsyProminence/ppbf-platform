@@ -3,10 +3,15 @@
  */
 
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import TeachShadowCapturePage from './page';
+import { readVideoFrameSize } from '@/src/lib/videoFrameSize';
+
+// jsdom decodes no video; the read itself runs in Chromium (e2e/coach-capture-frame-size.spec.ts).
+jest.mock('@/src/lib/videoFrameSize', () => ({ readVideoFrameSize: jest.fn(async () => null) }));
+const mockReadFrameSize = jest.mocked(readVideoFrameSize);
 
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
@@ -77,7 +82,7 @@ const sessionPosts: Array<Record<string, unknown>> = [];
 // coach has nothing open, so the page offers to start one.
 let resumableSession: typeof SESSION | null = null;
 // How the next uploads answer, front first; empty means success.
-let uploadAnswers: Array<{ ok: boolean; status: number; error?: string }> = [];
+let uploadAnswers: Array<{ ok: boolean; status: number; error?: string; body?: Record<string, unknown> }> = [];
 
 function mockFetch() {
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -102,7 +107,11 @@ function mockFetch() {
       if (answer && !answer.ok) {
         return { ok: false, status: answer.status, json: async () => ({ error: answer.error }) } as Response;
       }
-      return { ok: true, status: 202, json: async () => ({ ok: true }) } as Response;
+      return { ok: true, status: 202, json: async () => answer?.body ?? { ok: true } } as Response;
+    }
+    // Read only by the take-marks panel, which shows only when the payload has marks.
+    if (url.includes('/api/pilot/teach-shadow/boxer-groups')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, available: true, boxers: [] }) } as Response;
     }
     // Any other URL is a failure, not a default -- see the note in the Film
     // Study suite. A catch-all would let a fetch added later go unexercised.
@@ -679,5 +688,146 @@ describe('what a coach reads for their own angle (TEACH-10)', () => {
 
     expect(await screen.findByText(`side · ${label}`)).toBeInTheDocument();
     expect(document.body.textContent ?? '').not.toMatch(/quarantined/i);
+  });
+});
+
+/*
+ * WITH TAKE MARKS (lane PUNCH-1, PR 2a; plan #2390 item 2). Only when the
+ * payload says marks_available. Without it the page is exactly today's, which
+ * every test above holds.
+ */
+describe('with take marks available', () => {
+  const MARKED = { fighter1: { boxerGroupId: 'g-a', label: 'Boxer A' }, fighter2: null, adultsOnlyConfirmedAt: null };
+  const session = SESSION as unknown as Record<string, unknown> & { current_take: Record<string, unknown> };
+
+  beforeEach(() => {
+    session.marks_available = true;
+    SESSION.current_take = { capture_take_id: 'take-1', take_number: 1, state: 'open', files: [] };
+    session.current_take.marks = { fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null };
+    mockReadFrameSize.mockReset();
+    mockReadFrameSize.mockResolvedValue(null);
+  });
+  afterEach(() => {
+    delete session.marks_available;
+    SESSION.current_take = { capture_take_id: 'take-1', take_number: 1, state: 'open', files: [] };
+  });
+
+  async function recordOnce() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record Example for Shadow' }));
+    });
+    await act(async () => {
+      recorderInstances[recorderInstances.length - 1]!.ondataavailable?.({ data: new Blob(['x']) });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    });
+  }
+
+  test('the marks panel shows, and the angle and height lists replace the typed view', async () => {
+    await openSession();
+    expect(screen.getByTestId('take-marks')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/This camera.s view/)).toBeNull();
+    const angle = screen.getByLabelText(/This phone.s angle/) as HTMLSelectElement;
+    const height = screen.getByLabelText(/This phone.s height/) as HTMLSelectElement;
+    expect(within(angle).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Angle not picked', 'Front', 'Front 45°', 'Side', 'Rear 45°', 'Rear', 'Overhead',
+    ]);
+    expect(within(height).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Height not recorded', 'Floor', 'Waist', 'Chest', 'Head', 'Above head',
+    ]);
+  });
+
+  test('a recording carries the picked angle and height and the frame size read from the file, and no typed view', async () => {
+    mockReadFrameSize.mockResolvedValue({ widthPx: 1280, heightPx: 720 });
+    await openSession();
+    fireEvent.change(screen.getByLabelText(/This phone.s angle/), { target: { value: 'side' } });
+    fireEvent.change(screen.getByLabelText(/This phone.s height/), { target: { value: 'chest' } });
+    await recordOnce();
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    const form = uploads[0]!;
+    expect(form.get('camera_angle')).toBe('side');
+    expect(form.get('camera_height')).toBe('chest');
+    expect(form.get('frame_width_px')).toBe('1280');
+    expect(form.get('frame_height_px')).toBe('720');
+    expect(form.get('camera_view')).toBeNull();
+    expect(form.get('capture_take_id')).toBe('take-1');
+    expect(mockReadFrameSize).toHaveBeenCalledWith(expect.any(Blob));
+  });
+
+  test('nothing picked and a size that cannot be read: none of them is sent, never a 0, and the file still uploads', async () => {
+    await openSession();
+    await recordOnce();
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    const form = uploads[0]!;
+    for (const field of ['camera_angle', 'camera_height', 'frame_width_px', 'frame_height_px', 'camera_view']) {
+      expect(form.get(field)).toBeNull();
+    }
+  });
+
+  test('a chosen file carries the same facts', async () => {
+    mockReadFrameSize.mockResolvedValue({ widthPx: 720, heightPx: 1280 });
+    await openSession();
+    fireEvent.change(screen.getByLabelText(/This phone.s angle/), { target: { value: 'rear_45' } });
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File(['x'], 'angle.mp4', { type: 'video/mp4' })] } });
+    });
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(uploads[0]!.get('capture_source')).toBe('file_upload');
+    expect(uploads[0]!.get('camera_angle')).toBe('rear_45');
+    expect(uploads[0]!.get('frame_width_px')).toBe('720');
+    expect(uploads[0]!.get('frame_height_px')).toBe('1280');
+  });
+
+  test('each file on the take reads its facts as a word and a glyph: never blank, never 0', async () => {
+    session.current_take.files = [
+      {
+        videoSessionId: 'vid-1', cameraView: null, uploadedByAccountId: 'acct', status: 'ready',
+        cameraAngle: 'side', cameraHeight: 'chest', frameWidthPx: 1280, frameHeightPx: 720, syncCueMs: 1500,
+      },
+      {
+        videoSessionId: 'vid-2', cameraView: null, uploadedByAccountId: 'acct', status: 'quarantined',
+        cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null,
+      },
+      {
+        videoSessionId: 'vid-3', cameraView: 'by the ropes', uploadedByAccountId: 'acct', status: 'ready',
+        cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null,
+      },
+    ];
+    await openSession();
+    const lines = screen.getAllByTestId('take-file').map((line) => line.textContent);
+    expect(lines).toEqual([
+      '✓ Side · ✓ Height: Chest · ✓ Frame: 1280 × 720 · ✓ Sync cue: 1.50 s · Ready',
+      '○ Angle not picked · ○ Height: Not recorded · ○ Frame: Not recorded · ○ Sync cue: Not marked · Uploaded, being checked',
+      '✓ by the ropes · ○ Height: Not recorded · ○ Frame: Not recorded · ○ Sync cue: Not marked · Ready',
+    ]);
+  });
+
+  test('a file whose angle the server did not save reads "Angle not saved" on the phone that sent it', async () => {
+    uploadAnswers = [{ ok: true, status: 202, body: { video_session_id: 'vid-9', file_marks: { camera_angle: 'not_saved' } } }];
+    await openSession();
+    fireEvent.change(screen.getByLabelText(/This phone.s angle/), { target: { value: 'front' } });
+    session.current_take.files = [
+      {
+        videoSessionId: 'vid-9', cameraView: null, uploadedByAccountId: 'acct', status: 'quarantined',
+        cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null,
+      },
+    ];
+    await recordOnce();
+    await waitFor(() => expect(screen.getAllByTestId('take-file')[0]).toHaveTextContent('○ Angle not saved'));
+  });
+
+  test('after Next take, "Same as last take" offers the marks this page saw on the take before', async () => {
+    session.current_take.marks = MARKED;
+    await openSession();
+    expect(screen.queryByRole('button', { name: /Same as last take/ })).toBeNull();
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    session.current_take.marks = { fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null };
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next take' }));
+    });
+    await screen.findByRole('button', { name: /Same as last take/ });
+    expect(sessionPosts.filter((post) => post.action === 'set_take_marks')).toEqual([]);
   });
 });
