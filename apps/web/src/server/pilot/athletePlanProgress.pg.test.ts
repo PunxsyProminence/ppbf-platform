@@ -567,6 +567,8 @@ describe('where an athlete is in the plans they were started on', () => {
       }
       const progress = await getAthletePlanProgress(COACH, 'ath-mk-3', V2);
       expect(progress!.plans.map((plan) => plan.blocks[0].block_id)).toEqual(['v1-first', 'v2-second', 'v1-third']);
+      // Each version numbers its own starts, as before the start id (TRK-1 follow-ups keep it).
+      expect(progress!.plans.map((plan) => [plan.track_id, plan.start_number])).toEqual([[PLAN_B, 1], [V2, 1], [PLAN_B, 2]]);
       // The answer's keys are unchanged: no time or count is added to it.
       expect(Object.keys(progress!.plans[0]).sort()).toEqual(['blocks', 'last_marked_on', 'next', 'start_number', 'track_id', 'track_lineage_id', 'track_name']);
     } finally {
@@ -596,6 +598,26 @@ describe('where an athlete is in the plans they were started on', () => {
       expect(progress.plans[1].blocks[0].sessions[0].state).toBe('done');
       expect(progress.plans[1].next).toMatchObject({ block_id: 's2-b1', block_session_id: S_1B });
       expect(progress.plans[0].next).toMatchObject({ block_id: 's1-b2', block_session_id: S_2A });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('TRK-1 follow-up: starts are numbered in the order they were written, whatever their ids', async () => {
+    const client = await database('pp_start_id_order');
+    try {
+      // The first start happens to get the larger id: the number still follows when each was written.
+      for (const [blockId, source, startId, hour] of [
+        ['first-b1', PLAN_A_BLOCK_1, START_2, 1], ['first-b2', PLAN_A_BLOCK_2, START_2, 1],
+        ['second-b1', PLAN_A_BLOCK_1, START_1, 2], ['second-b2', PLAN_A_BLOCK_2, START_1, 2],
+      ] as const) {
+        await insertStartBlock(client, blockId, source, startId, hour);
+      }
+      const progress = (await getAthletePlanProgress(COACH, 'ath-mk-3', PLAN_A))!;
+      expect(progress.plans.map((p) => [p.start_number, p.blocks.map((b) => b.block_id)])).toEqual([
+        [1, ['first-b1', 'first-b2']],
+        [2, ['second-b1', 'second-b2']],
+      ]);
     } finally {
       await client.end();
     }
