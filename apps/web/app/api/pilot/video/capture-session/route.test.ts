@@ -11,7 +11,7 @@ import {
   getSessionById,
   listTakeFiles,
 } from '@/src/server/pilot/captureSessions';
-import { NotFoundError, ValidationError } from '@/src/server/pilot/errors';
+import { ConflictError, NotFoundError, ValidationError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { readFileFacts, readTakeMarks, setFileMarks, setTakeMarks } from '@/src/server/pilot/teachShadow/takeMarks';
 
@@ -443,6 +443,8 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
     createdAt: '2026-09-23T10:01:00Z',
   };
   const BOXER_A = { boxerGroupId: 'g-a', label: 'Boxer A' };
+  // What the coach's screen showed before the change, as the screen sends it.
+  const SHOWN = { fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only_confirmed: false };
   const MARKS = { captureTakeId: 'take-1', fighter1: BOXER_A, fighter2: null, adultsOnlyConfirmedAt: '2026-09-23T10:02:00.000Z' };
   const FACTS = {
     videoSessionId: 'vid-1',
@@ -511,7 +513,14 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
     mockRequirePrincipal.mockResolvedValueOnce(coach);
     mockSetMarks.mockResolvedValueOnce(MARKS);
     const response = await POST(
-      jsonRequest({ action: 'set_take_marks', capture_take_id: 'take-1', fighter_1_boxer_group_id: 'g-a', fighter_2_boxer_group_id: null, adults_only: true }),
+      jsonRequest({
+        action: 'set_take_marks',
+        capture_take_id: 'take-1',
+        fighter_1_boxer_group_id: 'g-a',
+        fighter_2_boxer_group_id: null,
+        adults_only: true,
+        shown: SHOWN,
+      }),
     );
     expect(response.status).toBe(200);
     expect(mockSetMarks).toHaveBeenCalledWith({
@@ -520,6 +529,7 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
       fighter1BoxerGroupId: 'g-a',
       fighter2BoxerGroupId: null,
       adultsOnly: true,
+      shown: { fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnlyConfirmed: false },
     });
     expect(await response.json()).toEqual({
       ok: true,
@@ -528,6 +538,30 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
     });
     // A take is marked by its own id, in a closed session as well: no session lookup gates it.
     expect(mockGetSession).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['no screen state', undefined],
+    ['a list', []],
+    ['a string', 'A and B'],
+  ])('set_take_marks with %s for what the screen showed passes it on as missing, for the module to refuse', async (_label, shown) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    mockSetMarks.mockRejectedValueOnce(new ValidationError('Saving take marks needs the marks the screen showed'));
+    const response = await POST(
+      jsonRequest({ action: 'set_take_marks', capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false, shown }),
+    );
+    expect(response.status).toBe(400);
+    expect(mockSetMarks.mock.calls[0][0].shown).toBeUndefined();
+  });
+
+  test('set_take_marks over marks changed on another screen is a 409 the coach can read', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    mockSetMarks.mockRejectedValueOnce(new ConflictError('These marks were changed on another screen. Reload them and try again.'));
+    const response = await POST(
+      jsonRequest({ action: 'set_take_marks', capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: true, shown: SHOWN }),
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'These marks were changed on another screen. Reload them and try again.' });
   });
 
   test('set_file_marks changes only the fields sent; null clears one', async () => {

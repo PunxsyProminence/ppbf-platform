@@ -23,6 +23,7 @@ import {
   setFileMarks,
   setTakeMarks,
   type FileMarkChanges,
+  type ShownTakeMarks,
   type TakeMarks,
 } from '@/src/server/pilot/teachShadow/takeMarks';
 
@@ -165,17 +166,32 @@ export async function POST(request: NextRequest) {
      * a closed session can be marked afterwards. Another gym's take or boxer
      * is the same 404 as one that does not exist. Nothing is copied from the
      * take before (Q2 A): the screen's "Same as last take" sends the marks.
+     *
+     * `shown` is what the screen showed before the change. If the take no
+     * longer matches it (another coach changed it since), the save is a 409
+     * and nothing is written, so a stale "adults only" tick cannot confirm a
+     * take again (takeMarks.ts setTakeMarks).
      */
     if (action === 'set_take_marks') {
-      refuseOtherFields(body, ['capture_take_id', 'fighter_1_boxer_group_id', 'fighter_2_boxer_group_id', 'adults_only']);
+      refuseOtherFields(body, ['capture_take_id', 'fighter_1_boxer_group_id', 'fighter_2_boxer_group_id', 'adults_only', 'shown']);
       const captureTakeId = typeof body?.capture_take_id === 'string' ? body.capture_take_id.trim() : '';
       if (!captureTakeId) throw new Error('Missing capture_take_id');
+      const shown = body?.shown;
+      const shownFields = shown !== null && typeof shown === 'object' && !Array.isArray(shown) ? (shown as Record<string, unknown>) : null;
       const marks = await setTakeMarks({
         principal,
         captureTakeId,
         fighter1BoxerGroupId: body?.fighter_1_boxer_group_id as string | null,
         fighter2BoxerGroupId: body?.fighter_2_boxer_group_id as string | null,
         adultsOnly: body?.adults_only as boolean,
+        // Anything but an object reaches the module as missing, which refuses it (400).
+        shown: (shownFields === null
+          ? undefined
+          : {
+              fighter1BoxerGroupId: shownFields.fighter_1_boxer_group_id,
+              fighter2BoxerGroupId: shownFields.fighter_2_boxer_group_id,
+              adultsOnlyConfirmed: shownFields.adults_only_confirmed,
+            }) as ShownTakeMarks,
       });
       if (marks === 'not_applied') throw new ConflictError(MARKS_NOT_AVAILABLE);
       return NextResponse.json({ ok: true, capture_take_id: captureTakeId, marks: takeMarksWire(marks) });
