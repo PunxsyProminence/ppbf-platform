@@ -719,6 +719,72 @@ describe('the staff route against real rows', () => {
     }
   });
 
+  // Lane BB2-FU, PR FU-4 (plan PR #2379): the source for USA Boxing's 30-day
+  // medical suspension after an unsanctioned event.
+  test('the USA Boxing suspension is recorded with its source and read back as sent', async () => {
+    const client = await freshDatabase('medres_route_usab');
+    try {
+      mockPrincipal.mockResolvedValue(COACH);
+      const created = await post({ ...RECORD_BODY, source: 'usab_unsanctioned_event' });
+      expect(created.status).toBe(201);
+      expect((await created.json()).restriction.source).toBe('usab_unsanctioned_event');
+      const read = await get(`?athlete_id=${ATHLETE_ID}`);
+      expect((await read.json()).restrictions.map((r: { source: string }) => r.source)).toEqual(['usab_unsanctioned_event']);
+      // P22's gate reads it like any other source: in force inside its dates, not before them.
+      expect(await findBlockingMedicalRestriction(ORG_ID, ATHLETE_ID, '2026-10-10')).not.toBeNull();
+      expect(await findBlockingMedicalRestriction(ORG_ID, ATHLETE_ID, '2026-09-30')).toBeNull();
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a database the issuer migration has not reached: the new source is a 400 with nothing written; any other check refusal is not called a bad source', async () => {
+    const client = await freshDatabase('medres_route_preissuer');
+    try {
+      // The source check as P22 made it, before medical-restriction-issuer (FU-1).
+      await client.query('alter table pilot.medical_restrictions drop constraint pilot_medical_restrictions_source_check');
+      await client.query(
+        `alter table pilot.medical_restrictions add constraint pilot_medical_restrictions_source_check
+           check (source in ('ringside_affidavit', 'training_knockout_or_concussion', 'other'))`,
+      );
+      const counts = async () => (await client.query(
+        `select (select count(*)::int from pilot.medical_restrictions) as rows,
+                (select count(*)::int from pilot.audit_events where entity_type = 'medical_restriction') as audits`,
+      )).rows[0];
+      mockPrincipal.mockResolvedValue(COACH);
+
+      const refused = await post({ ...RECORD_BODY, source: 'usab_unsanctioned_event' });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({ error: 'Unsupported source: this source cannot be recorded yet' });
+      expect(await counts()).toEqual({ rows: 0, audits: 0 });
+
+      // Another check on the table refusing the insert is not the source's refusal.
+      await client.query(
+        `alter table pilot.medical_restrictions add constraint test_medres_note_check check (note <> 'refused by a test check')`,
+      );
+      const other = await post({ ...RECORD_BODY, note: 'refused by a test check' });
+      expect(other.status).toBe(500);
+      expect(JSON.stringify(await other.json())).not.toContain('Unsupported source');
+      expect(await counts()).toEqual({ rows: 0, audits: 0 });
+
+      // The panel's path, with its request key: the same 400, nothing written,
+      // and the key is not used up (the panel keeps it for the entry's next Save).
+      const KEY = 'fu4-pre-issuer-key';
+      const keyed = await post({ ...RECORD_BODY, source: 'usab_unsanctioned_event', request_key: KEY });
+      expect(keyed.status).toBe(400);
+      expect(await keyed.json()).toEqual({ error: 'Unsupported source: this source cannot be recorded yet' });
+      expect(await counts()).toEqual({ rows: 0, audits: 0 });
+
+      // The sources that database takes still save, the same key included.
+      const saved = await post({ ...RECORD_BODY, request_key: KEY });
+      expect(saved.status).toBe(201);
+      expect((await saved.json()).replayed).toBeUndefined();
+      expect(await counts()).toEqual({ rows: 1, audits: 1 });
+    } finally {
+      await client.end();
+    }
+  });
+
   test('a coach cannot void; an admin can, with a reason, and the row stays', async () => {
     const client = await freshDatabase('medres_route_void');
     try {

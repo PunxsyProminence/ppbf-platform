@@ -357,6 +357,17 @@ const isCoachE2ePath = (file) => {
          schedule shipped with no browser suite attending it. */
       'apps/web/app/api/pilot/scheduler/',
       'apps/web/src/lib/gymTime.ts',
+      /* THE CAPTURE SCREEN AND ITS FRAME-SIZE READ (lane PUNCH-1, PR 2a).
+         coach-capture-frame-size.spec.ts is the test App Overwatch's ruling
+         on frame size rests on (comment 7398079840 on #2390: read from the
+         file, "only where a test shows the read working"). The screen, its
+         marks panel, the read, the recorder it reads from and the fixed lists
+         it sends classified `unknown_code`, so a change that broke the read
+         would not have run the spec that shows it working. */
+      'apps/web/app/teach-shadow/capture/',
+      'apps/web/src/lib/videoFrameSize.ts',
+      'apps/web/components/useCameraRecorder.ts',
+      'apps/web/src/server/pilot/teachShadow/cameraFacts.ts',
     ]) ||
     component.includes('Coach')
   );

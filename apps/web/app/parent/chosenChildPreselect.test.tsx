@@ -16,6 +16,7 @@ import type { ComponentType, ReactNode } from 'react';
 
 import { readChosenChild, rememberChosenChild } from '@/src/lib/chosenChild';
 import ParentDevelopmentBlocksPage from './development-blocks/page';
+import ParentEarnedPage from './locker/page';
 import ParentMentalSkillsPage from './mental-skills/page';
 import ParentProgressionVisibilityPage from './progression-visibility/page';
 import ParentVideoPage from './video/page';
@@ -77,6 +78,8 @@ const PAGES: Array<{ name: string; Page: ComponentType; read: string }> = [
   { name: '/parent/video', Page: ParentVideoPage, read: '/video/list' },
   { name: '/parent/development-blocks', Page: ParentDevelopmentBlocksPage, read: '/athlete/development-blocks' },
   { name: '/parent/mental-skills', Page: ParentMentalSkillsPage, read: '/athlete/mental-skills' },
+  // Lane FLOORCARD, FC-1c.
+  { name: '/parent/locker', Page: ParentEarnedPage, read: '/earned/athlete' },
 ];
 
 describe.each(PAGES)('$name', ({ Page, read }) => {

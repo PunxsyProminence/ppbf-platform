@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 
 import EarnedItemsCard, { EARNED_PAGE_NAME, EARNED_PAGE_SLUG, type EarnedItemsPayload } from '@/components/EarnedItemsCard';
+import { readEarnedFor } from '@/components/earnedRead';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 
@@ -37,22 +38,8 @@ async function readOwnEarned(signal?: AbortSignal): Promise<EarnedItemsPayload> 
   const session = (await sessionResponse.json()) as { authenticated?: boolean; athlete_id?: string };
   if (!sessionResponse.ok || !session.authenticated || !session.athlete_id) throw new Error('session');
 
-  const response = await fetch(
-    `${apiBase()}/api/pilot/earned/athlete?athlete_id=${encodeURIComponent(session.athlete_id)}`,
-    { method: 'GET', credentials: 'include', signal },
-  );
-  if (!response.ok) throw new Error('earned');
-  const payload = (await response.json()) as Partial<EarnedItemsPayload>;
-  if (
-    !Array.isArray(payload.session_seals)
-    || !Array.isArray(payload.milestones)
-    || !Array.isArray(payload.recognitions)
-    || !Array.isArray(payload.goals_reached)
-    || !Array.isArray(payload.one_percent_club)
-  ) {
-    throw new Error('shape');
-  }
-  return payload as EarnedItemsPayload;
+  // The one read and shape check the guardian's and coach's pages use too.
+  return readEarnedFor(session.athlete_id, signal);
 }
 
 export default function AthleteEarnedPage() {

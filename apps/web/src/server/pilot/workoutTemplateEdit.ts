@@ -159,8 +159,13 @@ export function parseWorkoutTemplateEdit(body: Row): WorkoutTemplateEditRequest 
   for (const key of TEMPLATE_TEXT_FIELDS) {
     if (body[key] !== undefined) request.fields[key] = text(body[key], key, key === 'intent' ? MAX_LONG_TEXT : MAX_SHORT_TEXT, true);
   }
-  if (body.difficulty !== undefined) request.fields.difficulty = inVocabulary(text(body.difficulty, 'difficulty', MAX_SHORT_TEXT, true), 'difficulty', 'difficulty');
-  if (body.duration_minutes !== undefined) request.fields.duration_minutes = wholeNumber(body.duration_minutes, 'duration_minutes', 1, 180, false);
+  // Difficulty and length may be "not set" (Jason, 2026-12-04; lane NOTSET): null, or blank
+  // difficulty, is stored as null, as the importer stores a blank cell. A value is still checked.
+  if (body.difficulty !== undefined) {
+    const difficulty = optionalText(body.difficulty, 'difficulty', MAX_SHORT_TEXT);
+    request.fields.difficulty = difficulty === null ? null : inVocabulary(difficulty, 'difficulty', 'difficulty');
+  }
+  if (body.duration_minutes !== undefined) request.fields.duration_minutes = wholeNumber(body.duration_minutes, 'duration_minutes', 1, 180, true);
   if (body.coach_notes !== undefined) request.fields.coach_notes = optionalText(body.coach_notes, 'coach_notes', MAX_LONG_TEXT);
   if (body.requires_coach_authorization !== undefined) {
     if (typeof body.requires_coach_authorization !== 'boolean') {
