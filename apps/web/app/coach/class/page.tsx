@@ -15,6 +15,7 @@ import { fetchOwnLiveRun, startClassSession, startRefusalWords } from '@/src/cli
 import { classPlanStart, defaultClassChoice, type ClassChoice, type TieableClassView } from '@/src/shared/sessionClassChoice';
 import type { LiveSessionScriptRun } from '@/src/server/pilot/sessionScriptRuns';
 import { painTileRead, usePainReports, type PainReportsRead } from '@/components/usePainReports';
+import { saveQueueGeneration, subscribeSaveQueue } from '@/src/lib/saveQueue';
 
 // THE CLASS SCREEN (lane U2-6a; app scrub AS-6; Overwatch GO 6a, Q4 = A, Q5 = A, Q6 = A, Q8 = A).
 //
@@ -71,15 +72,20 @@ function ClassScreen() {
   const [liveRunCheck, setLiveRunCheck] = useState<'loading' | 'checked' | 'unavailable'>('loading');
   const [notice, setNotice] = useState('');
   // What the settled session's contact levels answered (lane SP14), shown under its line until the
-  // next session; null when the finish sent no levels.
+  // next session; null when the finish sent no levels. The lines are about the session that line
+  // names, whenever its answer lands.
   const [settledLevels, setSettledLevels] = useState<SettledContactLevels | null>(null);
-  // The run this screen shows now, for a settle that arrives late: a kept finish for an earlier run
-  // that lands while a newer one is live never puts that earlier run's lines on this one's screen
-  // (reviewer on SP14-3).
-  const shownRunId = useRef<string | null>(null);
+  // They name members and carry P22's words: any drop of the save queue (a sign-out, another
+  // account, a 401) takes them off the screen at once, as the queue's own words go (a shared floor
+  // tablet; SessionRunPresence does the same).
   useEffect(() => {
-    shownRunId.current = shownRun?.run_id ?? null;
-  }, [shownRun]);
+    let seen = saveQueueGeneration();
+    return subscribeSaveQueue(() => {
+      if (saveQueueGeneration() === seen) return;
+      seen = saveQueueGeneration();
+      setSettledLevels(null);
+    });
+  }, []);
   // The words said after a start about what started (below), and the class they were said for:
   // they go if the session is tied to another class or untied, as they would then read as untrue
   // (reviewer Q on #2259).
@@ -303,8 +309,7 @@ function ClassScreen() {
                     onSettled={(settled) => {
                       setLiveRun(null);
                       resetClassChoice();
-                      const showing = shownRunId.current;
-                      setSettledLevels(showing === null || showing === settled.run_id ? settled.levels ?? null : null);
+                      setSettledLevels(settled.levels ?? null);
                       setNotice(
                         `This session was recorded as ${settled.run_state === 'abandoned' ? 'abandoned' : 'completed'}. `
                         + 'It is settled and can no longer be changed from this screen.',

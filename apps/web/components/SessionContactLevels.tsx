@@ -96,10 +96,6 @@ function LevelSelect({ label, value, onChange }: { label: string; value: Contact
 
 /**
  * The fields in the End session panel. The choices are the console's (they stay while the panel
- * closes and opens again); who is marked here is read here and handed up with onMarked.
- */
-/**
- * The fields in the End session panel. The choices are the console's (they stay while the panel
  * closes and opens again), and so is who is marked here: the class screen's own list
  * (SessionRunPresence), handed down as it shows it.
  */
@@ -166,6 +162,16 @@ export interface SettledContactLevels {
   readonly names: Readonly<Record<string, string>>;
   /** With `answer` null: whether a member went at a sparring level, so the finish may have had notes. */
   readonly sentSparring?: boolean;
+  /** With an answer: the members whose levels the finish sent; one the answer does not name is not known. */
+  readonly sent?: readonly string[];
+}
+
+/** The members a finish body sent a level for. */
+function sentMembers(body: Record<string, unknown>): string[] {
+  const members = body.athlete_contact_levels;
+  return Array.isArray(members)
+    ? members.map((member) => (member as { athlete_id?: unknown }).athlete_id).filter((id): id is string => typeof id === 'string')
+    : [];
 }
 
 /** Whether a finish body sent any level: only then does its answer say anything about levels. */
@@ -191,6 +197,7 @@ export function settledLevelsOf(
       ...('app_notes' in payload ? { app_notes: payload.app_notes } : {}),
     },
     names,
+    sent: sentMembers(body),
   };
 }
 
@@ -199,12 +206,15 @@ const isRow = (value: unknown): value is Record<string, unknown> => !!value && t
 const hasId = (row: Record<string, unknown>): row is Record<string, unknown> & { athlete_id: string } => typeof row.athlete_id === 'string';
 
 /** The levels' answer, read; null when its shape is not the route's, so it is shown as not checked. */
-function readLevels(value: unknown): { state: 'saved' | 'not_saved'; notSaved: unknown[] } | null {
+function readLevels(value: unknown): { state: 'saved' | 'not_saved'; saved: unknown[]; notSaved: unknown[] } | null {
   if (!isRow(value)) return null;
   if (value.state !== 'saved' && value.state !== 'not_saved') return null;
   if (!Array.isArray(value.saved) || !Array.isArray(value.not_saved)) return null;
-  return { state: value.state, notSaved: value.not_saved };
+  return { state: value.state, saved: value.saved, notSaved: value.not_saved };
 }
+
+/** Each member once, in the order first given (an answer that names one twice draws them once). */
+const once = (ids: readonly string[]): string[] => [...new Set(ids)];
 
 const CARD = 'mat-paper rounded-[var(--r-md)] p-[var(--s3)]';
 const UNCHECKED_WORDS = 'Whether the contact levels sent with this finish were saved could not be checked.';
@@ -219,7 +229,7 @@ const UNCHECKED_WORDS = 'Whether the contact levels sent with this finish were s
  * would take the card's ink and leave bone on paper (reviewer measured 1.05:1).
  */
 export function SessionContactLevelsOutcome({ settled }: { readonly settled: SettledContactLevels }) {
-  const nameOf = (athleteId: string) => settled.names[athleteId] ?? null;
+  const nameOf = (athleteId: string) => (Object.prototype.hasOwnProperty.call(settled.names, athleteId) ? settled.names[athleteId] : null);
   const named = (athleteId: string) => nameOf(athleteId) ?? 'An athlete';
   const levels = settled.answer === null ? null : readLevels(settled.answer.contact_levels);
   const notes: unknown = settled.answer?.medical_restriction_notes;
@@ -233,11 +243,22 @@ export function SessionContactLevelsOutcome({ settled }: { readonly settled: Set
     );
   }
   const nothingSaved = levels.state === 'not_saved';
+  const saved = levels.saved.filter(isRow).filter(hasId);
   const notSaved = levels.notSaved.filter(isRow).filter(hasId);
   const noteRows = notes.filter(isRow).filter(hasId).filter((row) => typeof row.message === 'string');
-  // Anything it cannot draw: a row without a member, a reason it does not know, P22's note without words.
-  const unreadable = levels.notSaved.length - notSaved.length + notes.length - noteRows.length
-    + notSaved.filter((row) => typeof row.reason !== 'string' || !KNOWN_REASONS.has(row.reason)).length;
+  // A member the finish sent that the answer names neither saved nor not saved (on a saved answer;
+  // "not saved" covers every member): what happened to their level is not known.
+  const answered = new Set([...saved, ...notSaved].map((row) => row.athlete_id));
+  const unanswered = nothingSaved ? 0 : once(settled.sent ?? []).filter((id) => !answered.has(id)).length;
+  // Anything it cannot draw: a row without a member, a reason it does not know, P22's note without
+  // words, a member sent and not answered.
+  const unreadable = levels.saved.length - saved.length + levels.notSaved.length - notSaved.length + notes.length - noteRows.length
+    + notSaved.filter((row) => typeof row.reason !== 'string' || !KNOWN_REASONS.has(row.reason)).length
+    + unanswered;
+  // The route sends app_notes whenever a member saved at a sparring level (absent: nobody did). An
+  // answer that saved one and carries none has not said whether there were notes.
+  const notesUnsaid = !('app_notes' in settled.answer)
+    && saved.some((row) => SPARRING.has(String(row.contact_level)));
   const held = notSaved
     .filter((row) => row.reason === 'MEDICAL_RESTRICTION' && typeof row.message === 'string')
     .map((row) => ({ athlete_id: row.athlete_id, text: row.message as string }));
@@ -245,14 +266,15 @@ export function SessionContactLevelsOutcome({ settled }: { readonly settled: Set
   // P22 held this member back, and the answer has no words for it (a resend after the restriction
   // left the record): still named as not saved. Refusals the "not saved" line already covers are not
   // repeated per member.
-  const notSavedPlain = notSaved
+  const notSavedPlain = once(notSaved
     .filter((row) => (row.reason === 'MEDICAL_RESTRICTION' && typeof row.message !== 'string')
       || ((row.reason === 'not_permitted' || row.reason === 'not_available') && !nothingSaved))
-    .map((row) => row.athlete_id);
-  const notMarked = notSaved.filter((row) => row.reason === 'not_marked_present').map((row) => row.athlete_id);
+    .map((row) => row.athlete_id));
+  const notMarked = once(notSaved.filter((row) => row.reason === 'not_marked_present').map((row) => row.athlete_id));
   const hasNotes = 'app_notes' in settled.answer;
-  const p22 = [...held, ...noted];
-  if (!p22.length && !notSavedPlain.length && !notMarked.length && !nothingSaved && !unreadable && !hasNotes) return null;
+  const p22 = [...held, ...noted].filter((line, index, lines) =>
+    lines.findIndex((other) => other.athlete_id === line.athlete_id && other.text === line.text) === index);
+  if (!p22.length && !notSavedPlain.length && !notMarked.length && !nothingSaved && !unreadable && !hasNotes && !notesUnsaid) return null;
   return (
     <div data-surface="kiosk" className="mt-[var(--s4)] space-y-[var(--s3)]" data-testid="contact-levels-outcome">
       {nothingSaved && (
@@ -291,6 +313,7 @@ export function SessionContactLevelsOutcome({ settled }: { readonly settled: Set
         </ul>
       )}
       {hasNotes && <AppNotesList answer={readNotesAnswer(settled.answer.app_notes)} whoOf={nameOf} />}
+      {notesUnsaid && <AppNotesList answer="not_checked" />}
     </div>
   );
 }

@@ -509,6 +509,44 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
     expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
   });
 
+  test('levels sent whose answer names none: the card says whether they were saved could not be checked', async () => {
+    serve({
+      live: () => jsonResponse({ run: plainRun() }),
+      athletes: () => jsonResponse(MARKED),
+      patch: (body) => jsonResponse({ run: settledRun(body) }),
+    });
+    await open();
+    await finishWithLevels();
+
+    const line = await screen.findByText(/recorded as completed/i);
+    const outcome = screen.getByTestId('contact-levels-outcome');
+    expect(line.compareDocumentPosition(outcome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(outcome).getByTestId('contact-levels-unchecked')).toHaveTextContent(
+      'Whether the contact levels sent with this finish were saved could not be checked.',
+    );
+  });
+
+  test('a drop of the kept saves (a sign-out or another account) takes the members\' lines away', async () => {
+    serve({
+      live: () => jsonResponse({ run: plainRun() }),
+      athletes: () => jsonResponse(MARKED),
+      patch: (body) => jsonResponse({
+        run: settledRun(body),
+        contact_levels: { state: 'saved', saved: [], not_saved: [{ athlete_id: 'ath-3', reason: 'not_marked_present' }] },
+        medical_restriction_notes: [],
+      }),
+    });
+    await open();
+    await finishWithLevels();
+    expect(await screen.findByTestId('contact-levels-outcome')).toBeInTheDocument();
+
+    // resetSaveQueueForTests runs the queue's own drop (dropAll), the one every sign-out, account
+    // change and 401 takes; the generation moves and each subscriber is told.
+    act(() => { resetSaveQueueForTests(); });
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+    expect(screen.queryByText('Cy Marsh', { exact: false })).toBeNull();
+  });
+
   test('a start that is refused still takes the last session\'s lines away, with the line they sat under', async () => {
     serve({
       live: () => jsonResponse({ run: plainRun() }),
@@ -555,8 +593,10 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
   });
 
   // Reviewer finding (SP14-3, before it opened): a kept finish whose answer lands after a newer session
-  // started never puts the earlier session's lines on the newer one's screen.
-  test('a kept finish that lands while a newer session is on the screen shows none of its lines there', async () => {
+  // started. Its lines show only under its own "recorded as completed" line, never beside the newer
+  // session. What the page does with the newer session when an older settle lands (onSettled, from before
+  // SP14) is put to App Overwatch as a question on the SP14-3 PR; this test does not rule on it.
+  test('a kept finish that lands while a newer session is on the screen shows its lines under its own settled line only', async () => {
     jest.useFakeTimers();
     resetSaveQueueForTests();
     createPersistentRoleSession('coach');
@@ -596,10 +636,19 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
     await act(async () => { await jest.advanceTimersByTimeAsync(100); });
     await act(async () => { fireEvent.click(start); await jest.advanceTimersByTimeAsync(0); });
     expect(tvPanel.props?.liveRun).toEqual(expect.objectContaining({ run_id: 'ssrun_2' }));
+    // Before the kept finish's answer lands, the newer session carries none of its lines.
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
     // The kept finish is sent again and its answer lands now.
     await act(async () => { await jest.advanceTimersByTimeAsync(16_000); });
     expect(sends).toBe(2);
-    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+    const line = screen.getByText(/recorded as completed/i);
+    const outcome = screen.getByTestId('contact-levels-outcome');
+    expect(line.compareDocumentPosition(outcome) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(outcome).getByTestId('contact-levels-not-marked')).toHaveTextContent(
+      'Cy Marsh was no longer marked here when the session ended, so no contact level was saved for them.',
+    );
+    // Never beside a live session's console.
+    expect(screen.queryByText('End session...')).toBeNull();
     act(() => { resetSaveQueueForTests(); });
     jest.useRealTimers();
   });

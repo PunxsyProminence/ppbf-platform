@@ -283,8 +283,10 @@ describe('what a settled finish answered for its levels', () => {
   it('settledLevelsOf: the levels and P22\'s notes as they came, and the notes only when the answer has them', () => {
     const levels = { state: 'saved', saved: [], not_saved: [] };
     expect(settledLevelsOf({ run: {}, contact_levels: levels, medical_restriction_notes: [] }, SPARRING_BODY, NAMES)).toEqual({
-      answer: { contact_levels: levels, medical_restriction_notes: [] }, names: NAMES,
+      answer: { contact_levels: levels, medical_restriction_notes: [] }, names: NAMES, sent: ['ath-3'],
     });
+    // Only the session's level sent: no member was sent, so none can be missing from the answer.
+    expect(settledLevelsOf({ run: {}, contact_levels: levels, medical_restriction_notes: [] }, { ...PLAIN, contact_level_reached: 'none' }, NAMES)?.sent).toEqual([]);
     expect(settledLevelsOf({ run: {}, contact_levels: levels, medical_restriction_notes: [] }, SPARRING_BODY, NAMES)?.answer).not.toHaveProperty('app_notes');
     const withNotes = settledLevelsOf({ run: {}, contact_levels: levels, medical_restriction_notes: [], app_notes: null }, SPARRING_BODY, NAMES);
     expect(withNotes?.answer).toHaveProperty('app_notes', null);
@@ -495,5 +497,85 @@ describe('what a settled finish answered for its levels', () => {
       names: NAMES,
     });
     expect(screen.getByTestId('contact-levels-member-not-saved')).toHaveTextContent('No contact level was saved for Ada Reyes.');
+  });
+
+  // Reviewer findings on the rework (SP14-3, before it opened).
+  it('a member the finish sent that a saved answer does not name is not known: the levels could not be checked', () => {
+    outcome({
+      answer: { contact_levels: { state: 'saved', saved: [{ athlete_id: 'ath-1', contact_level: 'conditioned' }], not_saved: [] }, medical_restriction_notes: [] },
+      names: NAMES,
+      sent: ['ath-1', 'ath-2'],
+    });
+    expect(screen.getByTestId('contact-levels-unchecked')).toHaveTextContent('Whether the contact levels sent with this finish were saved could not be checked.');
+  });
+
+  it('every member sent and named in the answer, saved or not: nothing is unknown', () => {
+    const { container } = outcome({
+      answer: {
+        contact_levels: { state: 'saved', saved: [{ athlete_id: 'ath-1', contact_level: 'conditioned' }], not_saved: [{ athlete_id: 'ath-2', reason: 'not_marked_present' }] },
+        medical_restriction_notes: [],
+      },
+      names: NAMES,
+      sent: ['ath-1', 'ath-2'],
+    });
+    expect(screen.queryByTestId('contact-levels-unchecked')).toBeNull();
+    expect(container).toHaveTextContent('Ben Ortiz was no longer marked here');
+  });
+
+  it('a "not saved" answer covers every member sent: none of them is unknown', () => {
+    outcome({
+      answer: { contact_levels: { state: 'not_saved', saved: [], not_saved: [] }, medical_restriction_notes: [] },
+      names: NAMES,
+      sent: ['ath-1'],
+    });
+    expect(screen.getByTestId('contact-levels-not-saved')).toBeInTheDocument();
+    expect(screen.queryByTestId('contact-levels-unchecked')).toBeNull();
+  });
+
+  it('a saved row it cannot read is not known either', () => {
+    outcome({ answer: { contact_levels: { state: 'saved', saved: ['x'], not_saved: [] }, medical_restriction_notes: [] }, names: NAMES });
+    expect(screen.getByTestId('contact-levels-unchecked')).toBeInTheDocument();
+  });
+
+  it('a member saved at a sparring level with no notes in the answer: the notes are said to be not checked, never none', () => {
+    // The route sends app_notes whenever a member saved at a sparring level; absent, it has not said.
+    outcome({
+      answer: { contact_levels: { state: 'saved', saved: [{ athlete_id: 'ath-3', contact_level: 'open_sparring' }], not_saved: [] }, medical_restriction_notes: [] },
+      names: NAMES,
+      sent: ['ath-3'],
+    });
+    expect(screen.getByTestId('app-notes-not-checked')).toBeInTheDocument();
+  });
+
+  it('a member id that is not one of the names in hand is "An athlete", even one named like an object\'s own key', () => {
+    outcome({
+      answer: { contact_levels: { state: 'saved', saved: [], not_saved: [{ athlete_id: 'constructor', reason: 'not_marked_present' }] }, medical_restriction_notes: [] },
+      names: NAMES,
+    });
+    expect(screen.getByTestId('contact-levels-not-marked')).toHaveTextContent('An athlete was no longer marked here');
+  });
+
+  it('an answer that names a member twice draws them once', () => {
+    outcome({
+      answer: {
+        contact_levels: {
+          state: 'saved',
+          saved: [],
+          not_saved: [
+            { athlete_id: 'ath-1', reason: 'not_marked_present' },
+            { athlete_id: 'ath-1', reason: 'not_marked_present' },
+            { athlete_id: 'ath-2', reason: 'MEDICAL_RESTRICTION' },
+            { athlete_id: 'ath-2', reason: 'MEDICAL_RESTRICTION' },
+            { athlete_id: 'ath-3', reason: 'MEDICAL_RESTRICTION', message: `Not saved: ${P22_WORDS}` },
+            { athlete_id: 'ath-3', reason: 'MEDICAL_RESTRICTION', message: `Not saved: ${P22_WORDS}` },
+          ],
+        },
+        medical_restriction_notes: [],
+      },
+      names: NAMES,
+    });
+    expect(screen.getAllByTestId('contact-levels-not-marked')).toHaveLength(1);
+    expect(screen.getAllByTestId('contact-levels-member-not-saved')).toHaveLength(1);
+    expect(screen.getAllByTestId('contact-levels-p22')).toHaveLength(1);
   });
 });

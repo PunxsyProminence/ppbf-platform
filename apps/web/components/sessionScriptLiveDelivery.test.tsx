@@ -4,7 +4,7 @@
 
 import type { ReactElement } from 'react';
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import SessionScriptLiveDelivery, { RUN_GONE } from './SessionScriptLiveDelivery';
 import SaveQueueNotice, { FAILED_WORDS, UNKNOWN_WORDS, WAITING_WORDS } from './SaveQueueNotice';
@@ -3508,7 +3508,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(onSettled).toHaveBeenCalledTimes(1);
     expect(onSettled.mock.calls[0][0]).toEqual(expect.objectContaining({
       run_state: 'completed',
-      levels: { answer: { contact_levels: answer, medical_restriction_notes: [] }, names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' } },
+      levels: { answer: { contact_levels: answer, medical_restriction_notes: [] }, names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' }, sent: ['ath-2'] },
     }));
   });
 
@@ -3648,6 +3648,7 @@ describe('the contact levels at End session (lane SP14)', () => {
       levels: {
         answer: { contact_levels: levels, medical_restriction_notes: [], app_notes: notes },
         names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' },
+        sent: ['ath-1', 'ath-2'],
       },
     });
   });
@@ -3671,7 +3672,7 @@ describe('the contact levels at End session (lane SP14)', () => {
   });
 
   it('a lost answer after only the session\'s level: not checked, with no notes to have missed', async () => {
-    const { onSettled } = await renderLive(liveRun(), {
+    const { fetchMock, onSettled } = await renderLive(liveRun(), {
       presence: () => jsonResponse(MARKED),
       patch: dropped,
       runsGet: () => jsonResponse({ run: null }),
@@ -3682,6 +3683,8 @@ describe('the contact levels at End session (lane SP14)', () => {
     level('Contact level: Ada Reyes', '');
     level('Contact level: Ben Ortiz', '');
     await finish();
+    // Both rows set back to "Not set": only the session's level went.
+    expect(finishes(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 2, contact_level_reached: 'conditioned' }]);
     expect(onSettled.mock.calls[0][0]).toEqual(expect.objectContaining({
       levels: { answer: null, names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' }, sentSparring: false },
     }));
@@ -3770,19 +3773,31 @@ describe('the contact levels at End session (lane SP14)', () => {
       runsGet: () => jsonResponse({ run: liveRun({ run_id: 'ssrun_2' }) }),
       patch: () => jsonResponse({ run: { ...settledRow, run_id: 'ssrun_2' } }),
     });
+    // ssrun_2's own list: Cy alone is marked there.
+    const answered = global.fetch as jest.Mock;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).includes('/runs/ssrun_2/athletes') && (init?.method ?? 'GET') === 'GET'
+        ? Promise.resolve(jsonResponse({ present: [{ ...CY, marked_at: 'x' }], gym: [ADA, BEN, CY] }))
+        : answered(input, init)
+    )) as unknown as typeof fetch;
     await openPanel();
     level('Contact level reached', 'conditioned');
     level('Contact level: Ben Ortiz', 'open_sparring');
     // Refused as no longer live: the console asks what is live and takes over ssrun_2 in place.
     await tapHere('Here Ada Reyes');
-    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/runs/ssrun_2/athletes'))).toBe(true));
+    expect(await screen.findByLabelText('Contact level: Cy Marsh')).toBeInTheDocument();
     expect((screen.getByLabelText('Contact level reached') as HTMLSelectElement).value).toBe('');
-    expect((screen.getByLabelText('Contact level: Ben Ortiz') as HTMLSelectElement).value).toBe('');
+    expect(screen.queryByLabelText('Contact level: Ada Reyes')).toBeNull();
+    expect(screen.queryByLabelText('Contact level: Ben Ortiz')).toBeNull();
+    level('Contact level: Cy Marsh', 'light_technical');
     await finish();
     const sent = fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/session-scripts/runs/ssrun_') && !String(url).endsWith('/athletes') && (init as RequestInit | undefined)?.method === 'PATCH');
     expect(sent).toHaveLength(1);
     expect(String(sent[0][0])).toMatch(/\/ssrun_2$/);
-    expect(finishes(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 2 }]);
+    expect(finishes(fetchMock)).toEqual([{
+      action: 'finish', run_state: 'completed', athletes_present: 1,
+      athlete_contact_levels: [{ athlete_id: 'ath-3', contact_level: 'light_technical' }],
+    }]);
   });
 
   it('a run taken over whose list has not come back yet is "reading": no member\'s level can go', async () => {
@@ -3815,6 +3830,25 @@ describe('the contact levels at End session (lane SP14)', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0].contact_level_reached).toBe('open_sparring');
     expect(sent[0]).not.toHaveProperty('athlete_contact_levels');
+  });
+
+  it('a row set, then the list could not be read again: that row does not go, the session\'s level does', async () => {
+    let reads = 0;
+    const { fetchMock } = await renderLive(liveRun(), {
+      presence: () => { reads += 1; return reads === 1 ? jsonResponse(MARKED) : jsonResponse({}, false, 500); },
+      // A tap whose answer proves nothing: the list is read again, and that read fails.
+      presenceTap: () => jsonResponse({ error: 'boom' }, false, 500),
+      patch: () => jsonResponse({ run: settledRow }),
+    });
+    await openPanel();
+    level('Contact level reached', 'conditioned');
+    level('Contact level: Ben Ortiz', 'open_sparring');
+    await tapHere('Mark here Cy Marsh');
+    expect(screen.getByTestId('contact-levels-unread')).toBeInTheDocument();
+    await finish();
+    expect(finishes(fetchMock)).toHaveLength(1);
+    expect(finishes(fetchMock)[0].contact_level_reached).toBe('conditioned');
+    expect(finishes(fetchMock)[0]).not.toHaveProperty('athlete_contact_levels');
   });
 
   it('a finish tapped before the list is read sends the session\'s level only', async () => {
