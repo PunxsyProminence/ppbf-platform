@@ -15,7 +15,7 @@ import { isMinor } from '@/src/lib/minorAge';
 // because sign-in copy drifted from the server's rule. This page carried that
 // drift: it told admins every invited adult needs the Microsoft tenant, while
 // the server signs coaches, staff, volunteers and parents in by emailed link.
-import { requiredCredentialFor } from '@/src/server/pilot/credentialPolicy';
+import { OFFLINE_LOCAL_PIN_ROLES, requiredCredentialFor } from '@/src/server/pilot/credentialPolicy';
 import type { PilotRole } from '@/src/server/pilot/contracts';
 import BackHome from '@/components/BackHome';
 import { staffDisplayNameFor } from '@/src/shared/coachDisplayName';
@@ -115,10 +115,16 @@ function isOldPinLogin(member: Member): boolean {
 /**
  * Repair Sign-In: the rows POST /api/pilot/admin/accounts/repair-auth-provider
  * repairs, as far as the roster shows them (its SQL also needs the login
- * switched on and a sign-in address, auth.ts repairStrandedGuardianAuthProvider).
+ * switched on and a sign-in address, and refuses the platform owner,
+ * auth.ts repairStrandedGuardianAuthProvider). A repaired platform owner login
+ * would still be refused by the Microsoft sign-in unless it is the primary
+ * owner's, so the row never offers it.
  */
 function canRepairSignIn(member: Member): boolean {
-  return isOldPinLogin(member) && !isSwitchedOffRow(member) && Boolean(member.login_email?.trim());
+  return isOldPinLogin(member)
+    && member.role !== 'platform_owner'
+    && !isSwitchedOffRow(member)
+    && Boolean(member.login_email?.trim());
 }
 
 /**
@@ -382,6 +388,7 @@ function roleLabel(role: string): string {
 function signInStatus(
   member: Member,
   guardianLinkCount: number | null,
+  viewerOnMicrosoft: boolean,
 ): { label: string; tone: 'ok' | 'pending' | 'blocked' } {
   if (member.role === 'athlete' && member.auth_provider === 'ppbf_local' && !member.has_pin) {
     return { label: 'Awaiting activation', tone: 'pending' };
@@ -390,8 +397,14 @@ function signInStatus(
     return { label: 'Deactivated', tone: 'blocked' };
   }
 
-  // Before the role's door below: that door is not open to this login.
-  if (isOldPinLogin(member)) {
+  // Before the role's door below: that door is not open to this login. Not
+  // said of an organization admin or coach seen from a PIN session: an admin
+  // is on one only in the offline local runtime, where those two roles do
+  // sign in by PIN (credentialPolicy OFFLINE_LOCAL_PIN_ROLES).
+  if (
+    isOldPinLogin(member)
+    && (viewerOnMicrosoft || !(OFFLINE_LOCAL_PIN_ROLES as readonly string[]).includes(member.role))
+  ) {
     return { label: 'Cannot sign in: old PIN login', tone: 'blocked' };
   }
 
@@ -1496,8 +1509,8 @@ function PeopleConsoleContent({
       const who = personLabel(accountId);
       setNotice(
         payload.role && payload.login_email
-          ? `${who} can sign in again, ${repairedSignInWords(payload.role, payload.login_email)}.`
-          : `${who} can sign in again.`,
+          ? `${who} can now sign in, ${repairedSignInWords(payload.role, payload.login_email)}.`
+          : `${who} can now sign in.`,
       );
       await load();
     } catch (repairError) {
@@ -1767,9 +1780,12 @@ function PeopleConsoleContent({
                   ▲ {strandedGuardians.length} guardian{strandedGuardians.length === 1 ? '' : 's'} linked to no athlete
                 </p>
                 <p className="t-body mt-[var(--s2)]">
-                  {strandedGuardians.length === 1 ? 'This account signs in' : 'These accounts sign in'} successfully and
-                  then {strandedGuardians.length === 1 ? 'shows' : 'show'} no children at all. Add the same email
-                  address again on “Add Coach, Staff Or Guardian”, choose Parent / Guardian, and name their athlete.
+                  Signed in, {strandedGuardians.length === 1 ? 'this account shows' : 'these accounts show'} no
+                  children at all. Add the same email address again on “Add Coach, Staff Or Guardian”, choose
+                  Parent / Guardian, and name their athlete.
+                  {/* staffProvisioning refuses an address held by a ppbf_local login. */}
+                  {strandedGuardians.some(isOldPinLogin)
+                    && ' A login marked “Cannot sign in: old PIN login” needs Repair Sign-In on its row first.'}
                 </p>
                 <ul className="mt-[var(--s2)] space-y-[var(--s1)]">
                   {strandedGuardians.map((guardian) => (
@@ -1924,7 +1940,7 @@ function PeopleConsoleContent({
                     const isGuardian = member.role === 'parent';
                     const memberLinks = guardianLinksByAccount.get(member.account_id) || [];
                     const linkCount = !isGuardian ? null : guardianLinksAvailable ? memberLinks.length : null;
-                    const status = signInStatus(member, linkCount);
+                    const status = signInStatus(member, linkCount, microsoftSession);
                     const isDeactivatable = canSwitchSignIn(member);
                     const isSwitchedOff = isSwitchedOffRow(member);
 
@@ -2147,14 +2163,21 @@ function PeopleConsoleContent({
 
                           {isGuardian && guardianLinksAvailable && memberLinks.length === 0 && (
                             /* The state itself is on the Sign-in badge
-                               ("Linked to no athlete — would see nothing"), so
-                               this line is the repair instruction and takes the
-                               register's own ink. --restricted-ink is a light
-                               ink for a dark ground and would have vanished on
-                               the sheet. */
+                               ("Linked to no athlete — would see nothing", or
+                               "Cannot sign in: old PIN login"), so this line is
+                               the repair instruction and takes the register's
+                               own ink. --restricted-ink is a light ink for a
+                               dark ground and would have vanished on the sheet.
+                               An invite refuses an address held by a ppbf_local
+                               login (staffProvisioning), so that one is
+                               repaired first. */
                             <p className="max-w-[34ch]">
-                              This guardian resolves no children, so they sign in to an empty page. Invite the same
-                              email address again on “Add Coach, Staff Or Guardian” and name the athlete to repair it.
+                              {isOldPinLogin(member)
+                                ? 'This guardian resolves no children. Use Repair Sign-In first, then invite the same'
+                                  + ' email address again on “Add Coach, Staff Or Guardian” and name the athlete.'
+                                : 'This guardian resolves no children, so they sign in to an empty page. Invite the same'
+                                  + ' email address again on “Add Coach, Staff Or Guardian” and name the athlete to'
+                                  + ' repair it.'}
                             </p>
                           )}
                         </td>
@@ -2315,7 +2338,8 @@ function PeopleConsoleContent({
 
                             {/* Not on the admin's own row: the route refuses
                                 it, and an admin who can sign in is linked. */}
-                            {canResetMicrosoft(member) && ownAccountId !== null && member.account_id !== ownAccountId && (
+                            {microsoftSession && canResetMicrosoft(member) && ownAccountId !== null
+                              && member.account_id !== ownAccountId && (
                               resetArmedId === member.account_id ? (
                                 <>
                                   <p className="max-w-[34ch]">
@@ -2355,7 +2379,7 @@ function PeopleConsoleContent({
                               )
                             )}
 
-                            {canRepairSignIn(member) && (
+                            {microsoftSession && canRepairSignIn(member) && (
                               repairArmedId === member.account_id ? (
                                 <>
                                   <p className="max-w-[34ch]">
