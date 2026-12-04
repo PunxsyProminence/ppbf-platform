@@ -374,6 +374,10 @@ export const BUILDING: readonly Door[] = [
   { href: '/parent/mental-skills', label: 'Mental Skills', room: 'office', roles: ['parent'],
     keywords: 'mental skills self-talk cue imagery visualisation visualization child log',
     hint: 'Your child’s self-talk cue and imagery sessions, in their words. Read-only.' },
+  /* Lane FLOORCARD, FC-1c: the guardian's earned page (plan section 2). */
+  { href: '/parent/earned', label: 'Earned', room: 'office', roles: ['parent'],
+    keywords: 'earned seals milestones recognitions goals reached 1% club one percent child what they earned',
+    hint: 'What your child has earned here, each with what earned it. Read-only.' },
   { href: '/', label: 'Public Page', room: 'office', roles: OPEN,
     keywords: 'enrollment join intake public onboarding' },
   { href: '/help', label: 'Help', room: 'office', roles: SIGNED_IN_GATE, keywords: 'support docs how-to faq' },
@@ -584,6 +588,11 @@ export const BUILDING: readonly Door[] = [
   { href: '/coach/mental-skills', label: 'Mental Skills', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'mental skills self-talk cue imagery visualisation visualization athlete log',
     hint: 'An athlete’s self-talk cue and imagery sessions, in their words. Read-only.' },
+  /* Lane FLOORCARD, FC-1c: the coach's earned page. Coach only: App Overwatch
+     Q1 A puts no gym-admin line on it, and the page admits the coach alone. */
+  { href: '/coach/earned', label: 'Earned', room: 'floor', roles: ['coach'],
+    keywords: 'earned seals milestones recognitions goals reached 1% club one percent athlete what they earned',
+    hint: 'What one athlete has earned here, each with what earned it. Read-only.' },
   { href: '/coach/development', label: 'Your Coaching Growth', room: 'floor',
     roles: ['coach', 'admin', 'staff', 'volunteer'],
     keywords: 'coach development goal own growth course clinic workshop training record education topic mentorship professional learning',
