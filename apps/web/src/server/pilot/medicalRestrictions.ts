@@ -197,51 +197,124 @@ export interface RecordMedicalRestrictionInput {
   note: string;
   actorAccountId: string;
   actorRole: MedicalRestrictionWriterRole;
+  /** The request's key, when it sent one. See ONE ENTRY, ONE RESTRICTION. */
+  requestKey?: string | null;
+}
+
+/**
+ * ONE ENTRY, ONE RESTRICTION (P3, OD-2026-11-19-009 "Failed saves"; lane
+ * SAVEFAIL-P3). The Medical restrictions panel makes one random key for one
+ * restriction entry and sends it on every press of that entry, so a press after
+ * a save whose answer was lost does not record the restriction, and its audit
+ * row, twice. The key is optional: a record sent without one is written exactly
+ * as before. With one, the key names at most one restriction in the gym
+ * (pilot_medical_restrictions_one_per_request_key), and another send of it is
+ * answered with that restriction as it stands now (a release, LBC date or void
+ * recorded since included), `replayed`, and nothing is written: no row and no
+ * audit row.
+ *
+ * The restriction a key names counts as this send only when it is the same
+ * recorder's, about the same athlete, with every recorded field the same;
+ * anything else is refused (409, MEDICAL_RESTRICTION_REQUEST_KEY_REUSED) and
+ * nothing is written, so a key sent with two different entries is never taken
+ * as one. The key is one entry's alone, so the panel takes that refusal as that
+ * entry's earlier press having landed. This is the request key of
+ * athleteInjuries.ts, sessionStaffNotes.ts and interventionExecutions.ts.
+ */
+export type RecordedMedicalRestriction = MedicalRestrictionRow & { replayed?: true };
+const REQUEST_KEY_INDEX = 'pilot_medical_restrictions_one_per_request_key';
+
+async function restrictionOfRequestKey(
+  input: RecordMedicalRestrictionInput,
+  requestKey: string,
+): Promise<RecordedMedicalRestriction | null> {
+  // Every recorded field is compared; the incident link NULL to NULL included.
+  const rows = await query<MedicalRestrictionRow & { same_entry: boolean }>(
+    `select ${COLUMNS},
+            (athlete_id = $3 and recorded_by_account_id = $4 and source = $5
+             and loss_of_consciousness = $6 and start_date = $7::date
+             and minimum_end_date = $8::date
+             and linked_incident_id is not distinct from $9 and note = $10) as same_entry
+       from pilot.medical_restrictions
+      where organization_id = $1 and request_key = $2`,
+    [
+      input.organizationId, requestKey, input.athleteId, input.actorAccountId, input.source,
+      input.lossOfConsciousness, input.startDate, input.minimumEndDate, input.linkedIncidentId, input.note,
+    ],
+  );
+  const first = rows[0];
+  if (!first) return null;
+  const { same_entry: sameEntry, ...restriction } = first;
+  if (!sameEntry) {
+    throw new ConflictError(
+      'This request was already used to record a different restriction.',
+      'MEDICAL_RESTRICTION_REQUEST_KEY_REUSED',
+    );
+  }
+  return { ...restriction, replayed: true };
 }
 
 /** Records a restriction and its audit row in one transaction. */
-export async function recordMedicalRestriction(input: RecordMedicalRestrictionInput): Promise<MedicalRestrictionRow> {
+export async function recordMedicalRestriction(input: RecordMedicalRestrictionInput): Promise<RecordedMedicalRestriction> {
   if (input.minimumEndDate < input.startDate) {
     throw new ValidationError('Unsupported minimum_end_date: must be on or after start_date');
   }
-  return withTransaction(async (client) => {
-    const restrictionId = randomUUID();
-    const fields = ['source', 'loss_of_consciousness', 'start_date', 'minimum_end_date'];
-    if (input.linkedIncidentId) fields.push('linked_incident_id');
-    if (input.note) fields.push('note');
-    const inserted = await client.query<MedicalRestrictionRow>(
-      `insert into pilot.medical_restrictions (
-         organization_id, restriction_id, athlete_id, source, loss_of_consciousness,
-         start_date, minimum_end_date, linked_incident_id, note,
-         recorded_by_account_id, recorded_by_role
-       ) values ($1, $2::uuid, $3, $4, $5, $6::date, $7::date, $8, $9, $10, $11)
-       returning ${COLUMNS}`,
-      [
-        input.organizationId,
+  const requestKey = input.requestKey ?? null;
+  if (requestKey !== null) {
+    const earlier = await restrictionOfRequestKey(input, requestKey);
+    if (earlier) return earlier;
+  }
+  try {
+    return await withTransaction(async (client) => {
+      const restrictionId = randomUUID();
+      const fields = ['source', 'loss_of_consciousness', 'start_date', 'minimum_end_date'];
+      if (input.linkedIncidentId) fields.push('linked_incident_id');
+      if (input.note) fields.push('note');
+      const inserted = await client.query<MedicalRestrictionRow>(
+        `insert into pilot.medical_restrictions (
+           organization_id, restriction_id, athlete_id, source, loss_of_consciousness,
+           start_date, minimum_end_date, linked_incident_id, note,
+           recorded_by_account_id, recorded_by_role${requestKey === null ? '' : ', request_key'}
+         ) values ($1, $2::uuid, $3, $4, $5, $6::date, $7::date, $8, $9, $10, $11${requestKey === null ? '' : ', $12'})
+         returning ${COLUMNS}`,
+        [
+          input.organizationId,
+          restrictionId,
+          input.athleteId,
+          input.source,
+          input.lossOfConsciousness,
+          input.startDate,
+          input.minimumEndDate,
+          input.linkedIncidentId,
+          input.note,
+          input.actorAccountId,
+          input.actorRole,
+          ...(requestKey === null ? [] : [requestKey]),
+        ],
+      );
+      await audit(client, {
+        organizationId: input.organizationId,
+        actorAccountId: input.actorAccountId,
+        actorRole: input.actorRole,
         restrictionId,
-        input.athleteId,
-        input.source,
-        input.lossOfConsciousness,
-        input.startDate,
-        input.minimumEndDate,
-        input.linkedIncidentId,
-        input.note,
-        input.actorAccountId,
-        input.actorRole,
-      ],
-    );
-    await audit(client, {
-      organizationId: input.organizationId,
-      actorAccountId: input.actorAccountId,
-      actorRole: input.actorRole,
-      restrictionId,
-      athleteId: input.athleteId,
-      eventType: 'create',
-      action: 'record',
-      fields,
+        athleteId: input.athleteId,
+        eventType: 'create',
+        action: 'record',
+        fields,
+      });
+      return inserted.rows[0];
     });
-    return inserted.rows[0];
-  });
+  } catch (error) {
+    // Two sends of one key at once: the one that lost the race on the key's index
+    // is answered with the restriction the other recorded (its transaction, audit
+    // row included, rolled back).
+    const { code, constraint } = error as { code?: unknown; constraint?: unknown };
+    if (requestKey !== null && code === '23505' && constraint === REQUEST_KEY_INDEX) {
+      const landed = await restrictionOfRequestKey(input, requestKey);
+      if (landed) return landed;
+    }
+    throw error;
+  }
 }
 
 /**
