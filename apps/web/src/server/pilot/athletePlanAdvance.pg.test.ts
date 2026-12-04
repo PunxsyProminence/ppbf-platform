@@ -212,6 +212,29 @@ async function insertBlock(
   );
 }
 
+/**
+ * A block of a start the way TRK-1's follow-up writes one: every block of one start carries the
+ * same start id and the same written time (one transaction), `hour` hours into 2026.
+ */
+async function insertStartBlock(
+  client: Client,
+  blockId: string,
+  options: { source: string; status: string; startId: string; hour: number; startsOn?: string; endsOn?: string },
+) {
+  await client.query(
+    `insert into pilot.athlete_development_blocks
+       (organization_id, block_id, athlete_id, title, training_emphasis, starts_on, ends_on, status,
+        created_by_account_id, source_track_block_id, start_id, created_at)
+     values ($1, $2, $3, 'Week', $4, $5::date, $6::date, $7, $8, $9, $10::uuid,
+             timestamptz '2026-01-01T00:00:00Z' + make_interval(hours => $11))`,
+    [ORG_ID, blockId, ATHLETE_ID, EMPHASIS, options.startsOn ?? day(0), options.endsOn ?? day(6), options.status,
+      COACH_ID, options.source, options.startId, options.hour],
+  );
+}
+
+const START_1 = '00000000-0000-4000-8000-0000000000a1';
+const START_2 = '00000000-0000-4000-8000-0000000000a2';
+
 /** One plan of four blocks and an empty gym; each test writes the development blocks it needs. */
 async function database(name: string): Promise<Client> {
   const admin = new Client({ connectionString: connectionStringFor('postgres') });
@@ -485,6 +508,25 @@ describe('Complete this block and open the next', () => {
     }
   });
 
+  test('TRK-1 follow-up: deleting an earlier start\'s first block does not pull a later start\'s blocks into it', async () => {
+    const client = await database('pp_adv_start_id');
+    try {
+      await insertStartBlock(client, 's1-b1', { source: TB[0], status: 'completed', startId: START_1, hour: 1 });
+      await insertStartBlock(client, 's1-b2', { source: TB[1], status: 'active', startId: START_1, hour: 1 });
+      await insertStartBlock(client, 's2-b1', { source: TB[0], status: 'active', startId: START_2, hour: 2 });
+      await insertStartBlock(client, 's2-b2', { source: TB[1], status: 'draft', startId: START_2, hour: 2 });
+      // Counted per plan block, s2-b1 would now be the first block one and read as start 1 beside s1-b2.
+      await client.query(`delete from pilot.athlete_development_blocks where block_id = 's1-b1'`);
+      const result = await completeBlockAndOpenNext(COACH, 's2-b1');
+      expect(result?.opened?.block_id).toBe('s2-b2');
+      expect(await statuses(client, 's1-b2', 's2-b1', 's2-b2')).toEqual({
+        's1-b2': 'active', 's2-b1': 'completed', 's2-b2': 'active',
+      });
+    } finally {
+      await client.end();
+    }
+  });
+
   test('refusals change nothing: a cancelled block, a block not from a plan, an athlete, a lapsed coach', async () => {
     const client = await database('pp_adv_refuse');
     try {
@@ -703,6 +745,25 @@ describe('Re-date the rest from today', () => {
         's1-b2': [day(7), day(13)],
         's2-b1': [day(-10), day(-4)],
         'a2-b1': [day(-10), day(-4)],
+      });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('TRK-1 follow-up: after an earlier start loses a block, a re-date moves only the later start\'s blocks', async () => {
+    const client = await database('pp_redate_start_id');
+    try {
+      await insertStartBlock(client, 's1-b1', { source: TB[0], status: 'completed', startId: START_1, hour: 1, startsOn: day(-20), endsOn: day(-14) });
+      await insertStartBlock(client, 's1-b2', { source: TB[1], status: 'active', startId: START_1, hour: 1, startsOn: day(-13), endsOn: day(-7) });
+      await insertStartBlock(client, 's2-b1', { source: TB[0], status: 'active', startId: START_2, hour: 2, startsOn: day(-10), endsOn: day(-4) });
+      await insertStartBlock(client, 's2-b2', { source: TB[1], status: 'draft', startId: START_2, hour: 2, startsOn: day(-3), endsOn: day(3) });
+      await client.query(`delete from pilot.athlete_development_blocks where block_id = 's1-b1'`);
+      await redateRestFromToday(COACH, 's2-b1');
+      expect(await windows(client, 's1-b2', 's2-b1', 's2-b2')).toEqual({
+        's1-b2': [day(-13), day(-7)],
+        's2-b1': [day(0), day(6)],
+        's2-b2': [day(7), day(13)],
       });
     } finally {
       await client.end();
