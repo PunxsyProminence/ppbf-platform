@@ -246,7 +246,162 @@ test('records a new restriction with the fields entered', async () => {
   const sent = calls.find((c) => c.init?.method === 'POST');
   expect(JSON.parse(String(sent?.init?.body))).toEqual({
     action: 'record', athlete_id: 'ath-1', source: 'ringside_affidavit', loss_of_consciousness: 'unknown',
-    start_date: '2026-11-10', minimum_end_date: '2026-12-10',
+    start_date: '2026-11-10', minimum_end_date: '2026-12-10', request_key: expect.any(String),
+  });
+});
+
+describe('one restriction entry, one key (P3, lane SAVEFAIL-P3)', () => {
+  const NEW_ROW = { ...ROW, restriction_id: 'f1d5c1aa-0000-4000-8000-0000000000bb', source: 'ringside_affidavit', start_date: '2026-11-10', minimum_end_date: '2026-12-10' };
+  const SAVED = { status: 201, body: { ok: true, restriction: NEW_ROW } };
+  const REUSED = { status: 409, body: { error: 'This request was already used to record a different restriction.', code: 'MEDICAL_RESTRICTION_REQUEST_KEY_REUSED' } };
+
+  /** Every record POST the panel sends, the dropped ones too; `answer` decides each one's reply. */
+  function serve(
+    answer: (n: number) => 'drop' | { status: number; body: unknown },
+    listAfter: (n: number) => unknown[] = () => [],
+    readFails: (n: number) => boolean = () => false,
+  ) {
+    const sent: Array<Record<string, unknown>> = [];
+    calls = [];
+    global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      if (init?.method === 'POST') {
+        sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        const reply = answer(sent.length);
+        if (reply === 'drop') throw new TypeError('Failed to fetch');
+        return { ok: reply.status < 300, status: reply.status, json: async () => reply.body } as Response;
+      }
+      if (readFails(sent.length)) throw new TypeError('Failed to fetch');
+      return { ok: true, status: 200, json: async () => ({ ok: true, restrictions: listAfter(sent.length) }) } as Response;
+    }) as unknown as typeof fetch;
+    return sent;
+  }
+
+  function fillAndSave(startDate = '2026-11-10') {
+    if (!screen.queryByLabelText('Start date')) fireEvent.click(screen.getByRole('button', { name: 'Record a restriction' }));
+    fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'ringside_affidavit' } });
+    fireEvent.change(screen.getByLabelText('Loss of consciousness'), { target: { value: 'unknown' } });
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: startDate } });
+    fireEvent.change(screen.getByLabelText('Minimum end date'), { target: { value: '2026-12-10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save restriction' }));
+  }
+
+  async function start() {
+    createPersistentRoleSession('coach');
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    await openFor('No medical restriction on file for this athlete.');
+  }
+
+  test('a Save after a lost answer sends the same key, also with a field changed; the next entry gets a new key', async () => {
+    const sent = serve((n) => (n === 1 ? 'drop' : SAVED));
+    await start();
+    fillAndSave();
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    // Saved again after changing a field: still the same entry, so the same key.
+    fillAndSave('2026-11-11');
+    await waitFor(() => expect(screen.queryByLabelText('Start date')).toBeNull());
+    // Confirmed saved: the form closed, and the next record is a new entry.
+    fillAndSave('2026-11-12');
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(typeof sent[0].request_key).toBe('string');
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+    expect(sent[1].start_date).toBe('2026-11-11');
+    expect(typeof sent[2].request_key).toBe('string');
+    expect(sent[2].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('a lost answer that the re-read shows saved ends the entry: the next record gets a new key', async () => {
+    const sent = serve((n) => (n === 1 ? 'drop' : SAVED), (n) => (n >= 1 ? [NEW_ROW] : []));
+    createPersistentRoleSession('coach');
+    render(<MedicalRestrictionsPanel athletes={ATHLETES} />);
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+    await screen.findByRole('button', { name: 'Record a restriction' });
+    fillAndSave();
+    expect(await screen.findByText(/the restriction record saved\./)).toBeTruthy();
+    fillAndSave('2026-11-12');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('a lost answer the screen could not check keeps the entry: the next Save sends the same key', async () => {
+    const sent = serve((n) => (n === 1 ? 'drop' : SAVED), () => [], (n) => n === 1);
+    await start();
+    fillAndSave();
+    expect(await screen.findByText(/It is not known whether the restriction record saved, and the screen could not check\./)).toBeTruthy();
+    fillAndSave();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(typeof sent[0].request_key).toBe('string');
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+  });
+
+  test('another athlete picked in the panel ends the entry: back on the first athlete, the next record gets a new key', async () => {
+    const sent = serve((n) => (n === 1 ? 'drop' : SAVED));
+    createPersistentRoleSession('coach');
+    render(<MedicalRestrictionsPanel athletes={[...ATHLETES, { athlete_id: 'ath-2', full_name: 'Second Member' }]} />);
+    const picker = screen.getByLabelText('Athlete');
+    fireEvent.change(picker, { target: { value: 'ath-1' } });
+    await screen.findByRole('button', { name: 'Record a restriction' });
+    fillAndSave();
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    fireEvent.change(picker, { target: { value: 'ath-2' } });
+    await waitFor(() => expect(calls.at(-1)?.url).toContain('athlete_id=ath-2'));
+    fireEvent.change(picker, { target: { value: 'ath-1' } });
+    await waitFor(() => expect(calls.at(-1)?.url).toContain('athlete_id=ath-1'));
+    await screen.findByRole('button', { name: 'Record a restriction' });
+    fillAndSave();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].athlete_id).toBe('ath-1');
+    expect(sent[1].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('Cancel ends the entry: the next record gets a new key', async () => {
+    const sent = serve((n) => (n === 1 ? 'drop' : SAVED));
+    await start();
+    fillAndSave();
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fillAndSave();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('another athlete ends the entry: back on the first athlete, the next record gets a new key', async () => {
+    const sent = serve((n) => (n === 1 ? 'drop' : SAVED));
+    createPersistentRoleSession('coach');
+    const { rerender } = render(<MedicalRestrictionsPanel athleteId="ath-1" />);
+    await screen.findByText('No medical restriction on file for this athlete.');
+    fillAndSave();
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    rerender(<MedicalRestrictionsPanel athleteId="ath-2" />);
+    await waitFor(() => expect(calls.at(-1)?.url).toContain('athlete_id=ath-2'));
+    rerender(<MedicalRestrictionsPanel athleteId="ath-1" />);
+    await waitFor(() => expect(calls.at(-1)?.url).toContain('athlete_id=ath-1'));
+    await screen.findByText('No medical restriction on file for this athlete.');
+    fillAndSave();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].athlete_id).toBe('ath-1');
+    expect(sent[1].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test("the server says this entry's own key already recorded a restriction: the earlier Save landed, so it is said as saved, the entry ends and the list is read again", async () => {
+    const sent = serve((n) => (n === 1 ? 'drop' : n === 2 ? REUSED : SAVED));
+    await start();
+    fillAndSave();
+    expect(await screen.findByText(/the restriction record did not save\. Try again\./)).toBeTruthy();
+    const readsOf = () => calls.filter((c) => c.init?.method === 'GET').length;
+    const readsBefore = readsOf();
+    // The first Save had landed; the coach changed a field and saved again.
+    fillAndSave('2026-11-11');
+    expect(await screen.findByText(/the restriction record saved\./)).toBeTruthy();
+    expect(screen.queryByText('This request was already used to record a different restriction.')).toBeNull();
+    await waitFor(() => expect(readsOf()).toBe(readsBefore + 1));
+    // The entry ended: the form closed, so that entry is never sent again under a new key.
+    expect(screen.queryByLabelText('Start date')).toBeNull();
+    fillAndSave('2026-11-12');
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+    expect(sent[2].request_key).not.toBe(sent[0].request_key);
+    expect(sent[2].start_date).toBe('2026-11-12');
   });
 });
 

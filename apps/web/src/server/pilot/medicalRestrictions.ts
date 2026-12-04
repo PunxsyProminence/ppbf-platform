@@ -197,7 +197,11 @@ export interface RecordMedicalRestrictionInput {
   note: string;
   actorAccountId: string;
   actorRole: MedicalRestrictionWriterRole;
+  /** The request's key, when it sent one. Not read yet: the fix follows (lane SAVEFAIL-P3). */
+  requestKey?: string | null;
 }
+
+export type RecordedMedicalRestriction = MedicalRestrictionRow & { replayed?: true };
 
 /** Records a restriction and its audit row in one transaction. */
 export async function recordMedicalRestriction(input: RecordMedicalRestrictionInput): Promise<MedicalRestrictionRow> {
