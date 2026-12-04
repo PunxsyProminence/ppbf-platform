@@ -11815,7 +11815,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Release or block a pending portrait (route.ts:22-92); deletes the blob on block. Coach reach via assertViewerMayReachSubject (route.ts:40), then org admin or coach_of_subject or self (route.ts:46-48). A release by anyone but self requires this reviewer's portrait_review_image_viewed row for the current photo_uploaded_at (lane W7, FT-7); self is exempt per OD-2026-10-06-005 (CL-A20); block is ungated. Audited.",
+    "notes": "Release or block a pending portrait; deletes the blob on block. Screen caller: /coach/portrait-review (lane PRIV; Jason 2026-12-03, coach screen built); the admin console uses admin/portrait-review instead. Coach reach via assertViewerMayReachSubject (route.ts:40), then org admin or coach_of_subject or self (route.ts:46-48). A release by anyone but self requires this reviewer's portrait_review_image_viewed row for the current photo_uploaded_at (lane W7, FT-7); self is exempt per OD-2026-10-06-005 (CL-A20); block is ungated. Audited.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -11891,7 +11891,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Roster of athlete id, account id, full name, ring name, corner, photo availability for the athletes the caller reaches (athleteIdsForCoach: coach of record UNION active coverage, lane P1), or the whole gym when scope=organization and caller is org admin. dob is selected but only feeds the portrait decision; is_mine and coach_of_subject stay coach-of-record. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
+    "notes": "Roster of athlete id, account id, full name, ring name, corner, photo availability for the athletes the caller reaches (athleteIdsForCoach: coach of record UNION active coverage, lane P1), or the whole gym when scope=organization and caller is org admin. dob is selected but only feeds the portrait decision; is_mine and coach_of_subject stay coach-of-record. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes. Lane PRIV: for a coach caller only, a row whose portrait is pending_review (with a blob and a photo_uploaded_at) carries portrait_pending_since (photo_uploaded_at, exact text), which /coach/portrait-review lists; the face itself is still decided by decidePortrait.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

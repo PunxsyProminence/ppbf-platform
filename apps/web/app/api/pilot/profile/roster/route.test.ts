@@ -342,3 +342,72 @@ describe('the role gate is untouched', () => {
     expect(mockQuery).not.toHaveBeenCalled();
   });
 });
+
+// THE COACH'S PORTRAIT REVIEW LIST (lane PRIV; Jason 2026-12-03 "A: Build the
+// coach screen (Recommended)", OD-2026-10-09-002, OD-2026-10-12-016 status
+// note Q5). A coach is told which athletes have a portrait waiting, and which
+// photograph it is (its photo_uploaded_at, exact), so /coach/portrait-review
+// can list them. Nobody else is told, and a portrait in any other state says
+// nothing.
+describe('portrait_pending_since: which portraits wait for a coach to look and decide', () => {
+  const UPLOADED_AT = '2026-12-03 15:04:05.123456+00';
+
+  function profileWith(state: string, extra: Record<string, unknown> = {}) {
+    return (_organizationId: string, accountIds: string[]) =>
+      Promise.resolve(new Map(accountIds.map((id) => [id, {
+        ...releasedPortraitProfile(id),
+        photoReviewState: state,
+        photoUploadedAt: UPLOADED_AT,
+        ...extra,
+      }])));
+  }
+
+  test('a coach is told a pending portrait is waiting, and which photograph it is', async () => {
+    mockGetAccountProfiles.mockImplementation(profileWith('pending_review'));
+    mockRequirePrincipal.mockResolvedValue(principal({ accountId: 'acct-coach-unassigned' }));
+
+    const [child] = await rosterItems('?scope=organization');
+
+    expect(child.portrait_pending_since).toBe(UPLOADED_AT);
+    // Waiting is not released: the face itself is still not served here.
+    expect(child.photo_available).toBe(false);
+  });
+
+  test.each(['released', 'blocked'])('a %s portrait is not listed as waiting', async (state) => {
+    mockGetAccountProfiles.mockImplementation(profileWith(state));
+
+    const [child] = await rosterItems('?scope=organization');
+
+    expect(child).not.toHaveProperty('portrait_pending_since');
+  });
+
+  test('no photograph on file, or a pending row with no upload time, is not listed as waiting', async () => {
+    for (const extra of [{ photoBlobPath: null }, { photoUploadedAt: null }]) {
+      mockGetAccountProfiles.mockImplementation(profileWith('pending_review', extra));
+
+      const [child] = await rosterItems('?scope=organization');
+
+      expect(child).not.toHaveProperty('portrait_pending_since');
+    }
+  });
+
+  test('an organization admin is not told: the admin decides from /admin/portrait-review', async () => {
+    mockGetAccountProfiles.mockImplementation(profileWith('pending_review'));
+    for (const role of ['organization_admin', 'admin'] as const) {
+      mockRequirePrincipal.mockResolvedValue(principal({ role, accountId: 'admin-1' }));
+
+      const [child] = await rosterItems('?scope=organization');
+
+      expect(child).not.toHaveProperty('portrait_pending_since');
+    }
+  });
+
+  test('a withdrawn athlete with a pending portrait is not listed', async () => {
+    mockGetAccountProfiles.mockImplementation(profileWith('pending_review'));
+
+    const items = await rosterItems('?scope=organization');
+
+    expect(items.map((item) => item.athlete_id)).toEqual(['ATH-ACTIVE']);
+    expect(JSON.stringify(items)).not.toContain('acct-withdrawn');
+  });
+});

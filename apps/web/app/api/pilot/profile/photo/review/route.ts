@@ -39,30 +39,27 @@ export const runtime = 'nodejs';
  * container is a photograph somebody with the storage key can still see, and
  * the whole point of blocking it was that it should not exist here.
  *
- * WHO ACTUALLY REACHES THIS, AND WHY THE COACH BRANCH HAS NO SCREEN.
+ * WHO REACHES THIS, AND THROUGH WHICH SCREEN.
  *
  * The gate below admits organization admins, an athlete's coaches (since issue
- * #1480 C2 every coach of the athlete's gym), and the account itself. Only the first of those has a surface: /admin/portrait-review
- * lists who is waiting and decides on them, and it calls the SIBLING route
- * (api/pilot/admin/portrait-review), not this one. T-004 built that console and
- * "narrows the actor to organization admin only, per the ticket", while
- * deliberately leaving this route's broader gate alone.
+ * #1480 C2 every coach of the athlete's gym), and the account itself.
  *
- * Owner decision, 2026-08-29: portrait review STAYS ADMIN-ONLY. The
- * coach_of_subject and self branches keep no screen, on purpose. This is
- * recorded here because a reachability sweep flagged this route as a
- * safeguarding control with no door, which read the situation backwards --
- * nothing is stuck, and the missing surface is a decision rather than a gap.
- * docs/PLATFORM_AUDIT_2026-08-28_ROUTE_REACHABILITY.md carries the same note
- * so the next sweep does not re-raise it.
+ *   - Coaches decide here from /coach/portrait-review (lane PRIV). Jason,
+ *     2026-12-03: "A: Build the coach screen (Recommended)", which replaces the
+ *     owner decision of 2026-08-29 that portrait review stays admin-only, for
+ *     the screen. The screen lists from profile/roster, shows the photograph
+ *     through admin/portrait-review/photo/[accountId] (which records the look),
+ *     and sends its decision here.
+ *   - Organization admins decide from /admin/portrait-review, which calls the
+ *     SIBLING route (api/pilot/admin/portrait-review), not this one. T-004
+ *     built that console and narrowed its own actor to organization admin.
+ *   - A staff member's own portrait (self) still has no screen; the route
+ *     keeps admitting it (OD-2026-10-06-005, CL-A20).
  *
- * THE GATE IS NOT NARROWED TO MATCH, and that is also deliberate. A coach who
- * knows an athlete's account_id can still call this route directly; requireRole
- * admits coach and resolveRelationship answers coach_of_subject for their own
- * athlete. Closing that is a behaviour change to a safeguarding route that
- * T-004 explicitly declined to make, so it is not made here either. If the
- * decision is that a coach may not review at all, narrowing this gate is its
- * own change with its own tests -- not a side effect of not building a screen.
+ * The screen changed nothing below: the role line, the relationship check,
+ * the look required before a non-self release and the write bound to the
+ * photograph are the rules the coach screen runs on (OD-2026-10-09-002;
+ * OD-2026-10-12-016 status note Q5).
  */
 export async function POST(request: NextRequest) {
   try {
