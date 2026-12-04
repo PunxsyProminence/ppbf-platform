@@ -87,15 +87,24 @@ test('athletes, parents, board and the platform owner cannot read', async () => 
   expect(mockList).not.toHaveBeenCalled();
 });
 
-test('only the organization admin writes: coaches and everyone else are refused on POST and PATCH', async () => {
-  for (const role of ['coach', 'athlete', 'parent', 'board', 'platform_owner'] as const) {
+test('coaches add quotes; everyone else is refused on POST', async () => {
+  mockPrincipal.mockResolvedValue(principal({ role: 'coach' }));
+  expect((await POST(bodyRequest('POST', NEW_QUOTE))).status).toBe(200);
+  expect(mockCreate).toHaveBeenCalledTimes(1);
+  mockCreate.mockClear();
+  for (const role of ['athlete', 'parent', 'board', 'platform_owner'] as const) {
     mockPrincipal.mockResolvedValue(principal({ role }));
     expect((await POST(bodyRequest('POST', NEW_QUOTE))).status).toBe(403);
-    expect((await PATCH(bodyRequest('PATCH', { quote_id: QUOTE_ID, active: false }))).status).toBe(403);
   }
   expect(mockCreate).not.toHaveBeenCalled();
+});
+
+test('only the organization admin edits: a coach and everyone else are refused on PATCH', async () => {
+  for (const role of ['coach', 'athlete', 'parent', 'board', 'platform_owner'] as const) {
+    mockPrincipal.mockResolvedValue(principal({ role }));
+    expect((await PATCH(bodyRequest('PATCH', { quote_id: QUOTE_ID, active: false }))).status).toBe(403);
+  }
   expect(mockUpdate).not.toHaveBeenCalled();
-  expect(mockAudit).not.toHaveBeenCalled();
 });
 
 test('an unauthenticated caller gets 401', async () => {
