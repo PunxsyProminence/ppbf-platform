@@ -120,9 +120,12 @@ function cleanText(value: string, code: string): string {
 // (sessionScripts.ts coveredMinutes). One rule holds it on create and on edit:
 // it stays as stated, except that it is never shorter than the blocks, so a
 // plan whose last block ends at minute 50 does not read "45 min". The table
-// checks it 10..300; outside that it is not stated.
+// checks it 10..300; outside that it is not stated. A length not stated stays
+// not stated, on create and on edit: the blocks' end is not the author's figure
+// (lane NOTSET; Q1 A on #2437, Q4 A on #2441).
 function statedLength(stated: number | null, lastEnd: number): number | null {
-  const length = Math.max(stated ?? 0, lastEnd);
+  if (stated === null) return null;
+  const length = Math.max(stated, lastEnd);
   return length >= 10 && length <= 300 ? length : null;
 }
 
@@ -316,6 +319,7 @@ export async function createSessionScriptFromTemplate(
         params.organizationId,
         scriptId,
         name,
+        // A template whose length is not set makes a plan with no stated length (statedLength).
         statedLength(template.duration_minutes, lastEnd),
         // In the blocks' running order, which the label's "without, then with contact" reads.
         contactStructure(blocks),

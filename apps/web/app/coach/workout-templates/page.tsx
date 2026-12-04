@@ -7,7 +7,7 @@ import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/Ap
 import RoleSessionGate from '@/components/RoleSessionGate';
 import WorkAxis from '@/components/WorkAxis';
 import { apiBase } from '@/lib/apiBase';
-import { orNotWritten } from '@/src/lib/drillPresentation';
+import { NOT_SET, orNotWritten } from '@/src/lib/drillPresentation';
 import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED } from '@/src/lib/sessionScriptWords';
 import MakeSessionScript from './MakeSessionScript';
 import TemplateEditForm, { type TemplateEditOutcome } from './TemplateEditForm';
@@ -712,15 +712,15 @@ function itemPrescription(item: TemplateItem): string {
 }
 
 /**
- * A template row's facts line from what it has; it never reads "null min". Defensive only: the
- * database keeps session_type, difficulty, duration_minutes and intent NOT NULL (OD-2026-11-17-001),
- * so a blank session type is the one empty value a stored template can show.
+ * A template row's facts line from what it has; it never reads "null min". A length may be not set
+ * (Jason, 2026-12-04; lane NOTSET), and the line says so. session_type and intent stay NOT NULL
+ * (OD-2026-11-17-001), so a blank session type is the one part a stored template can leave empty.
  */
 function templateFacts(template: Template): string {
   return [
     template.session_type.replace(/_/g, ' '),
     template.age_band.replace(/_/g, ' ').toLowerCase(),
-    template.duration_minutes === null ? '' : `${template.duration_minutes} min`,
+    template.duration_minutes === null ? `length ${NOT_SET}` : `${template.duration_minutes} min`,
   ].filter((part) => part.trim() !== '').join(' -- ');
 }
 
@@ -791,9 +791,9 @@ function TemplateFacts({ detail, press }: { detail: TemplateDetail; press?: Look
   const { template, fieldDrafts } = detail;
   const facts: Array<[TemplateMarkedField, string, string]> = [
     ['session_type', 'Session type', template.session_type.replace(/_/g, ' ')],
-    ['difficulty', 'Difficulty', orNotWritten(template.difficulty)],
+    ['difficulty', 'Difficulty', template.difficulty ?? NOT_SET],
     ['age_band', 'Age group', orNotWritten(template.age_band.replace(/_/g, ' '))],
-    ['duration_minutes', 'Minutes', template.duration_minutes === null ? orNotWritten(null) : String(template.duration_minutes)],
+    ['duration_minutes', 'Minutes', template.duration_minutes === null ? NOT_SET : String(template.duration_minutes)],
     ['intent', 'Intent', orNotWritten(template.intent)],
     ['requires_coach_authorization', 'Coach authorization', template.requires_coach_authorization ? 'Required' : 'Not required'],
   ];
@@ -1362,7 +1362,7 @@ function CoachWorkoutTemplates() {
                 <article key={template.template_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
                   <div className="flex items-baseline justify-between gap-[var(--s3)]">
                     <h3 className="t-command text-[length:var(--t-md)]">{template.name}</h3>
-                    {template.difficulty && <span className="plaque" style={{ fontSize: 'var(--t-md)' }}>{template.difficulty}</span>}
+                    <span className="plaque" style={{ fontSize: 'var(--t-md)' }}>{template.difficulty ?? `difficulty ${NOT_SET}`}</span>
                   </div>
                   <p className="t-label mt-[var(--s2)]">{templateFacts(template)}</p>
                   <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">{orNotWritten(template.intent)}</p>
