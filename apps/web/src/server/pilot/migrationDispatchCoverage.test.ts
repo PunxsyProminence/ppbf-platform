@@ -309,6 +309,9 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // workout-template-details adds a details column to pilot.workout_templates
     // and pilot.workout_template_items, which workout-templates-v2 creates.
     expect(at('workout-template-details')).toBeGreaterThan(at('workout-templates-v2'));
+    // workout-template-not-set rewrites the 1-180 length check workout-template-details
+    // sets, and refuses to run without the details column it adds.
+    expect(at('workout-template-not-set')).toBeGreaterThan(at('workout-template-details'));
     // film-study-coach-reported widens shadow_film_study_proposals -- adding
     // origin, the reporter, the correction column and the 'corrected' verdict
     // -- against the table film-study-proposals creates.

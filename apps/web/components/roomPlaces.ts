@@ -102,7 +102,11 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
     '/coach/video-analysis', '/coach/video-analysis/capture', '/coach/video-publications', '/coach/visualization',
     '/coach/video-publications/library',
   ],
-  locker: ['/athlete/progression-intelligence', '/athlete/development-blocks', '/athlete/mental-skills', '/athlete/video-analysis'],
+  locker: [
+    '/athlete/progression-intelligence', '/athlete/development-blocks', '/athlete/mental-skills', '/athlete/video-analysis',
+    // Lane FLOORCARD, FC-1b: the athlete's earned page, "Locker".
+    '/athlete/locker',
+  ],
   'coach-office': [
     '/coach/decision-loop', '/coach/recognition', '/coach/cards', '/coach/intelligence', '/coach/attempt-log',
     '/coach/athlete-intelligence', '/coach/progression-intelligence', '/coach/performance-analytics',
