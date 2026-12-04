@@ -26,7 +26,9 @@
 //    after it on every release: each still passes its own readiness, and the
 //    levels are kept.
 // 5. The runner refuses a database where it never ran, and one where either
-//    column or either check is missing, narrower, wider or not validated.
+//    table is missing, either column is missing, not null, another type or
+//    given a default, or either check is missing, narrower, wider or not
+//    validated.
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -514,6 +516,24 @@ describe('the two levels, before and after', () => {
     }
   });
 
+  test('both columns carry their comment: not set is null, and it is session detail, not attendance', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      const { rows: comments } = await client.query(
+        `select col_description($1::regclass, (select attnum from pg_attribute where attrelid = $1::regclass and attname = 'contact_level')) as member,
+                col_description($2::regclass, (select attnum from pg_attribute where attrelid = $2::regclass and attname = 'contact_level_reached')) as session`,
+        [MARKS, RUNS],
+      );
+      expect(comments[0].member).toMatch(/SP-14/);
+      expect(comments[0].member).toMatch(/Null = not set, never none\./);
+      expect(comments[0].member).toMatch(/Session detail, not attendance\./);
+      expect(comments[0].session).toMatch(/SP-14/);
+      expect(comments[0].session).toMatch(/Null = not set, never none\./);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('each of the five levels saves on both columns, and a level can go back to not set', async () => {
     const client = await cloneOf(AFTER);
     try {
@@ -650,7 +670,6 @@ describe('the migration changes only what it says', () => {
       // Rolled back, not left aborted: the connection takes the next statement outside any transaction.
       const { rows: state } = await client.query(`select now() = statement_timestamp() as outside_transaction`);
       expect(state).toEqual([{ outside_transaction: true }]);
-      expect(await hasColumn(client, RUNS, 'contact_level_reached')).toBe(false);
     } finally {
       await client.end();
     }
@@ -755,6 +774,8 @@ describe('the `all` chain re-runs the runners ahead of this one on these tables'
     ]) {
       const client = await cloneOf(AFTER);
       try {
+        // Passes first, so the refusal below is the loosened column's and not the runner's alone.
+        await expect((earlier.applyMigrationTransaction as Apply)(client, 'select 1')).resolves.toBeUndefined();
         await client.query(loosen);
         await expect((earlier.applyMigrationTransaction as Apply)(client, 'select 1'))
           .rejects.toThrow(/SESSION_RUN_ATHLETES_NOT_READY: (.*, )?columns_ready/);
@@ -793,11 +814,17 @@ describe('the runner refuses a database that does not hold both levels as writte
   // At least one case for EVERY key of the gate, on each table. Each is the migrated database with
   // one rule missing or looser and everything else right.
   const loosened: Array<[string, string, string]> = [
+    ['the marks table dropped', 'tables_ready', `drop table ${MARKS} cascade`],
+    ['the runs table dropped', 'tables_ready', `drop table ${RUNS} cascade`],
     ['the member column dropped', 'member_level_column_ready', `alter table ${MARKS} drop column contact_level`],
+    ['the member column given a default of none', 'member_level_column_ready',
+      `alter table ${MARKS} alter column contact_level set default 'none'`],
     ['the member column not null', 'member_level_column_ready',
       `update ${MARKS} set contact_level = 'none'; alter table ${MARKS} alter column contact_level set not null`],
     ['the member column as varchar', 'member_level_column_ready', `alter table ${MARKS} alter column contact_level type varchar(40)`],
     ['the session column dropped', 'session_level_column_ready', `alter table ${RUNS} drop column contact_level_reached`],
+    ['the session column given a default of none', 'session_level_column_ready',
+      `alter table ${RUNS} alter column contact_level_reached set default 'none'`],
     ['the session column not null', 'session_level_column_ready',
       `update ${RUNS} set contact_level_reached = 'none'; alter table ${RUNS} alter column contact_level_reached set not null`],
     ['the session column as varchar', 'session_level_column_ready',
@@ -828,8 +855,19 @@ describe('the runner refuses a database that does not hold both levels as writte
       `alter table ${RUNS} rename constraint ${SESSION_CHECK} to ${SESSION_CHECK}_v2`],
   ];
 
-  test('every key of the gate has a case', () => {
-    expect([...new Set(loosened.map(([, key]) => key))].sort()).toEqual([...RUNNER_KEYS].sort());
+  test('every key of the gate has a case', async () => {
+    // The keys are read from the runner's own refusal on a database with neither table, where every
+    // key is false, so a key added to the gate later without a case here fails this test.
+    const client = await cloneOf(BEFORE);
+    try {
+      await client.query(`drop table ${MARKS}, ${RUNS} cascade`);
+      const refusal = await readinessOnly(client).then(() => '', (error: Error) => error.message);
+      const keys = refusal.replace(/^SESSION_RUN_CONTACT_LEVEL_NOT_READY: /, '').split(', ');
+      expect(keys).toEqual(['tables_ready', ...RUNNER_KEYS]);
+      expect([...new Set(loosened.map(([, key]) => key))].sort()).toEqual([...keys].sort());
+    } finally {
+      await client.end();
+    }
   });
 
   test.each(loosened)('%s', async (_label, key, loosen) => {

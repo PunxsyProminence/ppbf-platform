@@ -419,6 +419,17 @@ describe('app-note-events migration: a session\'s end (SP-14; lane SP14, PR SP14
         [shown],
       );
       expect(rows).toEqual([{ id: shown, source_kind: 'session_run', source_id: 'ssrun-sp14' }]);
+      // The negative control: this file as it was before SP14-1 (the same list without
+      // 'session_run') fails that re-run, because its re-add of the check refuses the row. The
+      // runner rolls back, so the row and the wide check are both still there afterwards.
+      const withoutSessionRun = migrationSql.replace("'workout_issue', 'session_run')", "'workout_issue')");
+      expect(withoutSessionRun).not.toBe(migrationSql);
+      await expect(applyMigrationTransaction(client, withoutSessionRun)).rejects.toThrow(
+        /pilot_app_note_events_source_kind_check.*is violated by some row/,
+      );
+      const { rows: kept } = await client.query(`select source_kind from pilot.app_note_events where event_id = $1::uuid`, [shown]);
+      expect(kept).toEqual([{ source_kind: 'session_run' }]);
+      expect(await admittedValues(client, 'pilot_app_note_events_source_kind_check')).toContain('session_run');
       for (const sourceKind of ['session', 'session_runs', 'Session_Run', 'run', ' session_run', 'session_run ']) {
         await expect(insertEvent(client, { source_kind: sourceKind })).rejects.toThrow(/pilot_app_note_events_source_kind_check/);
       }

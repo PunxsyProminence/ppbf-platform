@@ -32,11 +32,15 @@ export const SESSION_LEVEL_CHECK_DEFINITION = `CHECK ((contact_level_reached = A
 
 const quoted = (text) => `'${text.replace(/'/g, "''")}'`;
 
-/** A nullable text column, present and not dropped. */
+/**
+ * A nullable text column with no default, present and not dropped. A default would stamp every new
+ * row with a level nobody chose, and 'none' would read as "no contact" (as the session-run-class
+ * runner refuses a default for its columns).
+ */
 const textColumn = (table, name) => `exists (
       select 1 from pg_attribute
        where attrelid = ${table} and attname = '${name}' and not attisdropped
-         and atttypid = 'text'::regtype and not attnotnull
+         and atttypid = 'text'::regtype and not attnotnull and not atthasdef
     )`;
 
 /** A validated check whose printed definition is exactly the expected one. */
@@ -48,9 +52,9 @@ const exactCheck = (table, name, definition) => `exists (
     )`;
 
 // Readiness asserts the result, not the attempt: both columns and both checks
-// are read back from the catalog, and a database where either column is missing
-// or not null, or either check is missing, narrower, wider or not validated, is
-// refused.
+// are read back from the catalog, and a database where either column is missing,
+// not null, another type or given a default, or either check is missing,
+// narrower, wider or not validated, is refused.
 const READINESS_QUERY = `
   select
     ${MARKS} is not null and ${RUNS} is not null as tables_ready,
