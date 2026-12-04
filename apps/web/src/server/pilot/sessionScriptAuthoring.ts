@@ -316,7 +316,9 @@ export async function createSessionScriptFromTemplate(
         params.organizationId,
         scriptId,
         name,
-        statedLength(template.duration_minutes, lastEnd),
+        // A template whose length is not set makes a plan with no stated length (lane NOTSET, Q1 A on
+        // #2437): the blocks' end is not the author's figure. A stated length keeps the rule above.
+        template.duration_minutes === null ? null : statedLength(template.duration_minutes, lastEnd),
         // In the blocks' running order, which the label's "without, then with contact" reads.
         contactStructure(blocks),
         `Workout template: ${template.name} v${template.version}`,

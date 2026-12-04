@@ -154,6 +154,63 @@ it('leaves the item list out when no item changed', async () => {
   expect(sentBody(fetchMock)).toEqual({ template_id: 'wt-1', duration_minutes: 45 });
 });
 
+// A template's difficulty and length may be "not set" (Jason, 2026-12-04; lane NOTSET).
+describe('difficulty and length "not set" (lane NOTSET)', () => {
+  it('the route\'s parser takes null, or a blank difficulty, as not set, and still refuses a value out of bounds', () => {
+    const parsed = (extra: Record<string, unknown>) => parseWorkoutTemplateEdit({ template_id: 'wt-1', ...extra }).fields;
+    expect(parsed({ difficulty: null })).toEqual({ difficulty: null });
+    expect(parsed({ difficulty: '' })).toEqual({ difficulty: null });
+    expect(parsed({ difficulty: '  ' })).toEqual({ difficulty: null });
+    expect(parsed({ duration_minutes: null })).toEqual({ duration_minutes: null });
+    expect(parsed({ difficulty: 'elite', duration_minutes: 180 })).toEqual({ difficulty: 'elite', duration_minutes: 180 });
+    for (const minutes of [0, 181, 'ten', '', 12.5]) {
+      expect(() => parsed({ duration_minutes: minutes })).toThrow(/^Unsupported duration_minutes: a whole number from 1 to 180$/);
+    }
+    expect(() => parsed({ difficulty: 'expert' })).toThrow(/^Unsupported difficulty: one of beginner, intermediate, advanced, elite$/);
+    expect(() => parsed({ difficulty: 3 })).toThrow(/^Unsupported difficulty: must be text$/);
+  });
+
+  it('choosing "not set" sends difficulty null, and clearing Minutes sends duration_minutes null', async () => {
+    const { fetchMock } = renderForm();
+    expect(screen.getByRole('option', { name: 'not set' })).toHaveValue('');
+    change('Difficulty', '');
+    fireEvent.change(templateMinutes(), { target: { value: '' } });
+    save();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const body = sentBody(fetchMock);
+    expect(body).toEqual({ template_id: 'wt-1', difficulty: null, duration_minutes: null });
+    expect(parseWorkoutTemplateEdit(body).fields).toEqual({ difficulty: null, duration_minutes: null });
+  });
+
+  it('a not-set template opens on "not set" and an empty Minutes; untouched, it sends nothing; setting one sends it', async () => {
+    const notSet = { ...template, difficulty: null, duration_minutes: null } as WorkoutTemplateRow;
+    const fetchMock = jest.fn(async () => jsonResponse({ ok: true, changed: true, template_id: 'wt-1-v2', version: 2 }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const onSaved = jest.fn();
+    render(<TemplateEditForm template={notSet} items={items} itemNames={names} onSaved={onSaved} onCancel={jest.fn()} onSaving={jest.fn()} onFailed={jest.fn()} busy={false} />);
+    const difficulty = screen.getByLabelText('Difficulty') as HTMLSelectElement;
+    expect(difficulty).toHaveValue('');
+    expect(difficulty.selectedOptions[0]).toHaveTextContent(/^not set$/);
+    expect(templateMinutes()).toHaveValue('');
+    save();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(onSaved).toHaveBeenCalledWith({ changed: false });
+
+    change('Difficulty', 'advanced');
+    save();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(sentBody(fetchMock)).toEqual({ template_id: 'wt-1', difficulty: 'advanced' });
+  });
+
+  it('says under Minutes, at the floor\'s text size, that an empty box is not set', () => {
+    renderForm();
+    const hint = screen.getByText('Leave empty for not set.');
+    expect(templateMinutes()).toHaveAttribute('aria-describedby', hint.id);
+    // --t-md is 19.1px, the kiosk text floor (design-system/foundation/ppbf-foundation.css:46).
+    expect(hint).toHaveClass('text-[length:var(--t-md)]');
+  });
+});
+
 it('sends cleared coach notes and a cleared scale as none', async () => {
   const { fetchMock } = renderForm();
   change('Coach notes', '');
