@@ -29,6 +29,7 @@ import {
   keepSave,
   prepareSaveQueue,
   readSaveQueue,
+  saveQueueGeneration,
   subscribeSaveQueue,
   type KeptSave,
 } from '@/src/lib/saveQueue';
@@ -501,17 +502,23 @@ export default function SessionScriptLiveDelivery({
       onPage.current = false;
     };
   }, []);
+  // SP-14 (lane SP14): the names of the members marked here when the finish was sent, so the page
+  // can name them in what the finish answered, and the save queue's drop count then. One finish is
+  // in hand at a time.
+  const finishNames = useRef<Readonly<Record<string, string>>>({});
+  const finishGeneration = useRef(0);
   const settledByThisConsole = useCallback((settled: SettledRunSummary) => {
     // Only this console's own run settling quiets it: a kept finish for the run it had before a
     // takeover in place lands as an earlier session's, and the console goes on with its run (the
     // page keeps it; OVERWATCH 7419556953 on #2432, reviewer A).
     const current = settled.run_id === runIdNow.current;
     if (current) settledHere.current = true;
-    onSettled(settled, current);
+    // A drop of the kept saves since the finish was sent (a sign-out, another account, a 401): the
+    // members' names and P22's words never reach the screen, even when its answer is read after the
+    // drop (lane SP14; reviewer on e3a0183d). The run's settle is handed over all the same.
+    const { levels, ...withoutLevels } = settled;
+    onSettled(levels && saveQueueGeneration() !== finishGeneration.current ? withoutLevels : settled, current);
   }, [onSettled]);
-  // SP-14 (lane SP14): the names of the members marked here when the finish was sent, so the page
-  // can name them in what the finish answered. One finish is in hand at a time.
-  const finishNames = useRef<Readonly<Record<string, string>>>({});
   // The finish's answer, with what it answered for the levels its body sent (none sent: the run as before).
   const settledFromAnswer = useCallback(
     (payload: Record<string, unknown>, settled: SettledRunSummary, body: Record<string, unknown>): SettledRunSummary => {
@@ -1214,6 +1221,7 @@ export default function SessionScriptLiveDelivery({
     finishNames.current = typeof markedHere === 'string'
       ? {}
       : Object.fromEntries(markedHere.map((athlete) => [athlete.athlete_id, athlete.full_name]));
+    finishGeneration.current = saveQueueGeneration();
     await mutateRun(body, `finish-${runState}`);
   }
 

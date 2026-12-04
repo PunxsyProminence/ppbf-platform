@@ -99,12 +99,17 @@ function ClassScreen() {
   }, []);
   const setLiveRun = useCallback((run: LiveSessionScriptRun | null) => {
     const last = lastSettled.current;
-    if (run && last && last.runId !== run.run_id) {
+    // Any run shown ends what the line is about here: the same run shown again (a late answer that
+    // still has it live) is no longer settled on this screen, and a re-check that then finds none
+    // says so as before (reviewer on e3a0183d).
+    if (run && last) {
       lastSettled.current = null;
-      const { earlier } = last;
-      if (earlier) setEarlierSettled((list) => [...list.filter((entry) => entry.runId !== earlier.runId), earlier]);
-      setSettledLevels(null);
-      setNotice((current) => (current === last.said ? '' : current));
+      if (last.runId !== run.run_id) {
+        const { earlier } = last;
+        if (earlier) setEarlierSettled((list) => [...list.filter((entry) => entry.runId !== earlier.runId), earlier]);
+        setSettledLevels(null);
+        setNotice((current) => (current === last.said ? '' : current));
+      }
     }
     if (run) screenRunId.current = run.run_id;
     setLiveRunState(run);
@@ -118,8 +123,9 @@ function ClassScreen() {
     return subscribeSaveQueue(() => {
       if (saveQueueGeneration() === seen) return;
       seen = saveQueueGeneration();
-      // The "This session was recorded ..." line names no member and stays, as before; its lines
-      // never come back as an earlier session's.
+      // The "This session was recorded ..." line names no member and stays while no session is shown;
+      // its lines never come back. If another session is then shown, it goes with no lines, as a drop
+      // takes an earlier session's line and lines away.
       const last = lastSettled.current;
       if (last) lastSettled.current = { ...last, earlier: null };
       setSettledLevels(null);

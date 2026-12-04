@@ -3695,6 +3695,50 @@ describe('the contact levels at End session (lane SP14)', () => {
     });
   });
 
+  // Reviewer on e3a0183d: a sign-out (or another account, or a 401) while the finish is on its way
+  // drops the kept saves and the page's lines at once; the answer that lands after it is the run's
+  // settle only, with no member's name and no P22 words.
+  it('a drop while the finish is on its way: the answer is handed over without the members\' names or notes', async () => {
+    const answer: { land?: (response: Response) => void } = {};
+    const { onSettled } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      patch: () => new Promise<Response>((resolve) => { answer.land = resolve; }),
+    });
+    await openPanel();
+    level('Contact level: Ada Reyes', 'open_sparring');
+    await finish();
+    expect(answer.land).toBeDefined();
+    act(() => { resetSaveQueueForTests(); });
+    await act(async () => {
+      answer.land!(jsonResponse({
+        run: settledRow,
+        contact_levels: { state: 'saved', saved: [], not_saved: [{ athlete_id: 'ath-1', reason: 'MEDICAL_RESTRICTION', message: 'Not saved: words.' }] },
+        medical_restriction_notes: [],
+      }));
+    });
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled.mock.calls[0][0]).toStrictEqual(settledRow);
+    expect(onSettled.mock.calls[0][1]).toBe(true);
+  });
+
+  it('a drop while a lost finish answer is being found: the run is handed over as settled, with no members\' names', async () => {
+    const finished: { land?: (response: Response) => void } = {};
+    const { onSettled } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      patch: dropped,
+      runsGet: () => jsonResponse({ run: null }),
+      finishedGet: () => new Promise<Response>((resolve) => { finished.land = resolve; }),
+    });
+    await openPanel();
+    level('Contact level: Ada Reyes', 'open_sparring');
+    await finish();
+    expect(finished.land).toBeDefined();
+    act(() => { resetSaveQueueForTests(); });
+    await act(async () => { finished.land!(jsonResponse({ runs: [settledSummary] })); });
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled.mock.calls[0][0]).toStrictEqual(settledSummary);
+  });
+
   it('a finish with levels whose answer was lost is handed over as settled, its levels as not checked, never none', async () => {
     const { onSettled } = await renderLive(liveRun(), {
       presence: () => jsonResponse(MARKED),
