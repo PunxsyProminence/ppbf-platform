@@ -9,6 +9,7 @@ import {
   DEVELOPMENT_BLOCK_WRITE_ROLES,
   hasBlockWriteMembership,
 } from './athleteDevelopmentBlocks';
+import { STARTED_PLAN_BLOCKS } from './athletePlanProgress';
 import { query, withTransaction } from './db';
 import { ForbiddenError, ValidationError } from './errors';
 
@@ -21,9 +22,11 @@ import { ForbiddenError, ValidationError } from './errors';
 // family sees (OD-2026-10-08-006 A-Q20), so it is a click.
 //
 // THE PLAN'S BLOCKS. A started plan is the set of development blocks one start
-// wrote, found as in athletePlanProgress.ts: the blocks that share a plan and a
-// start number (the k-th block the athlete holds for a plan block, oldest first),
-// in plan order. Either click names any block of the plan.
+// wrote, found by the same SQL as athletePlanProgress.ts (STARTED_PLAN_BLOCKS):
+// the blocks that share a plan and a start, by the stored start id where the
+// block has one and by the computed start (the k-th block the athlete holds for
+// a plan block, oldest first) where it has none, in plan order. Either click
+// names any block of the plan.
 //
 // COMPLETE AND OPEN THE NEXT applies the existing status path's checks (the
 // membership floor and the athlete reach setDevelopmentBlockStatus applies)
@@ -114,13 +117,10 @@ async function planRows(
   run: Run,
 ): Promise<{ named: PlanBlockRow; blocks: PlanBlockRow[] }> {
   const rows = await run<PlanBlockRow>(
-    `select d.block_id, d.athlete_id, d.status, d.starts_on::text as starts_on, d.ends_on::text as ends_on,
-            b.block_order, b.track_id,
-            row_number() over (partition by d.source_track_block_id order by d.created_at, d.block_id)::text as start_number
-       from pilot.athlete_development_blocks d
-       join pilot.track_blocks b
-         on b.organization_id = d.organization_id and b.track_block_id = d.source_track_block_id
-      where d.organization_id = $1 and d.athlete_id = $2 and d.source_track_block_id is not null`,
+    `with ${STARTED_PLAN_BLOCKS}
+     select block_id, athlete_id, status, starts_on::text as starts_on, ends_on::text as ends_on,
+            block_order, track_id, start_number::text as start_number
+       from started_plan_blocks`,
     [organizationId, athleteId],
   );
   const named = rows.find((row) => row.block_id === blockId);
