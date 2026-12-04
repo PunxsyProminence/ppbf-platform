@@ -57,6 +57,12 @@
  *       Additionally required to retire the last administrator of an
  *       organization, which leaves that organization with nobody who can
  *       administer it.
+ *
+ *   TEST PARENTS (D16-WIDEN)  A switched-off test parent is retired only by
+ *                          RETIRE_TEST_PARENTS_SQL, after its pilot.parents
+ *                          rows are locked, and only when every athlete its
+ *                          cascade reaches is a test record. Those athletes
+ *                          are in the fingerprint and, by id, in the report.
  */
 
 import fs from 'node:fs';
@@ -67,14 +73,19 @@ import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mj
 import {
   ACCOUNTS_READ_SQL,
   ATHLETE_LOGIN_LOCK_SQL,
+  CASCADE_WITHDRAWN_SQL,
+  PARENT_CASCADE_READ_SQL,
+  PARENT_ROWS_LOCK_SQL,
   RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL,
   RETIRE_ACCOUNTS_SQL,
+  RETIRE_TEST_PARENTS_SQL,
   checkApplyGate,
   countRetiredReasons,
   maskEmailForRole,
   planAccountCleanup,
   planFingerprint,
   reasonCountsByDisposition,
+  testParentCandidateIds,
 } from './lib/account-cleanup-plan.mjs';
 
 const connectionString = process.env.AZURE_POSTGRES_CONNECTION_STRING;
@@ -154,6 +165,12 @@ function describe(decision) {
     active: decision.active_flag === true,
     disposition: decision.disposition,
     reason: decision.reason,
+    // A test parent: the athletes its cascade can reach, and why it is held if
+    // it is. Ids only; this goes to the private report or a terminal, never
+    // to the workflow log.
+    ...(Array.isArray(decision.cascade_athlete_ids)
+      ? { cascade_athlete_ids: decision.cascade_athlete_ids, cascade_failed_checks: decision.cascade_failed_checks }
+      : {}),
   };
 }
 
@@ -173,7 +190,18 @@ async function main() {
 
     const accounts = await client.query(ACCOUNTS_READ_SQL);
 
-    const plan = planAccountCleanup(accounts.rows, { alsoRetire, allowOrphanOrganizationIds });
+    // What each switched-off test parent's cascade could reach (D16-WIDEN).
+    // A candidate this read does not cover is held, not retired.
+    const testParents = testParentCandidateIds(accounts.rows);
+    const cascade = testParents.length > 0
+      ? await client.query(PARENT_CASCADE_READ_SQL, [testParents])
+      : { rows: [] };
+
+    const plan = planAccountCleanup(accounts.rows, {
+      alsoRetire,
+      allowOrphanOrganizationIds,
+      parentCascade: { checkedAccountIds: testParents, rows: cascade.rows },
+    });
 
     // The whole table, with a reason against each row. This is the artifact the
     // owner confirms against, so it prints in full on every run -- including
@@ -186,6 +214,7 @@ async function main() {
         plan_fingerprint: fingerprint,
         total: accounts.rows.length,
         reason_counts: reasonCountsByDisposition(plan.decisions),
+        cascade_athletes_reachable: plan.cascadeAthleteIds.length,
         accounts: plan.decisions.map(describe),
       }, null, 2), { mode: 0o600 });
       console.log(JSON.stringify({
@@ -194,6 +223,7 @@ async function main() {
         total: accounts.rows.length,
         plan_fingerprint: fingerprint,
         reason_counts: reasonCountsByDisposition(plan.decisions),
+        cascade_athletes_reachable: plan.cascadeAthleteIds.length,
         note: 'the list of accounts is in the private report only',
       }));
     } else console.log(JSON.stringify({
@@ -207,6 +237,7 @@ async function main() {
         already_soft_deleted: plan.alreadySoftDeleted.length,
         gate_fixture_skipped: plan.gateFixtures.length,
         live_athlete_login_skipped: plan.liveAthleteLogins.length,
+        cascade_athletes_reachable: plan.cascadeAthleteIds.length,
       },
       accounts: plan.decisions.map(describe),
     }, null, 2));
@@ -331,18 +362,37 @@ async function main() {
     // sees what it wrote (lib/account-cleanup-plan.mjs says why).
     await client.query(ATHLETE_LOGIN_LOCK_SQL, [ids]);
 
+    // Test parents go through their own statement; every other row through
+    // the statement that refuses all parents.
+    const parentRetire = plan.retire.filter((decision) => decision.role === 'parent');
+    const otherRetire = plan.retire.filter((decision) => decision.role !== 'parent');
+    const parentIds = parentRetire.map((decision) => decision.account_id);
+
+    // No new guardian link to these parents until this transaction ends.
+    if (parentIds.length > 0) await client.query(PARENT_ROWS_LOCK_SQL, [parentIds]);
+
     // The statement and the reason for each of its guards are in
     // lib/account-cleanup-plan.mjs, where a real-database test runs it.
     // The workflow path retires only inactive rows (it names nobody), so its
     // statement also refuses a login that turned active after the read.
     const retired = await client.query(
       redacted ? RETIRE_ACCOUNTS_INACTIVE_ONLY_SQL : RETIRE_ACCOUNTS_SQL,
-      [ids, plan.retire.map((decision) => decision.athlete_id ?? null)],
+      [otherRetire.map((decision) => decision.account_id), otherRetire.map((decision) => decision.athlete_id ?? null)],
     );
 
-    // Only the rows the statement above actually retired go on to lose their
-    // memberships and sessions, so a row its guards refused is left whole.
-    const retiredIds = retired.rows.map((row) => row.account_id);
+    // Fires pilot.cascade_parent_deletion for each parent it retires; the
+    // statement re-checks every athlete that can reach against the plan.
+    let parentRows = [];
+    let withdrawnAthleteIds = [];
+    if (parentIds.length > 0) {
+      parentRows = (await client.query(RETIRE_TEST_PARENTS_SQL, [parentIds, plan.cascadeAthleteIds])).rows;
+      withdrawnAthleteIds = (await client.query(CASCADE_WITHDRAWN_SQL, [plan.cascadeAthleteIds])).rows
+        .map((row) => row.athlete_id);
+    }
+
+    // Only the rows the statements above actually retired go on to lose their
+    // memberships and sessions, so a row their guards refused is left whole.
+    const retiredIds = [...retired.rows, ...parentRows].map((row) => row.account_id);
 
     // Memberships are a separate table with its own active_flag; leaving them
     // active would keep a retired account listed as staff of its organization.
@@ -381,6 +431,7 @@ async function main() {
           reasons: countRetiredReasons(plan.retire, retiredIds),
           confirmed_identities: alsoRetire,
           orphan_organizations_allowed: allowOrphanOrganizationIds,
+          cascade_athlete_ids_withdrawn: withdrawnAthleteIds,
         }),
       ],
     );
@@ -389,9 +440,10 @@ async function main() {
 
     console.log(JSON.stringify({
       event: 'account.cleanup.completed',
-      retired: retired.rows.length,
+      retired: retiredIds.length,
       sessions_revoked: revoked.rows.length,
       held: plan.hold.length,
+      cascade_athletes_withdrawn: withdrawnAthleteIds.length,
     }));
   } catch (error) {
     await client.query('rollback').catch(() => {});

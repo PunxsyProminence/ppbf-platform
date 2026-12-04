@@ -222,6 +222,321 @@ function isSoftDeleted(row) {
   return row.deleted_at !== null && row.deleted_at !== undefined;
 }
 
+// ---------------------------------------------------------------------------
+// D16-WIDEN: the switched-off test logins the 2026-12-03 production report
+// held (Jason, D16: "Remove all test logins", OD-2026-10-08-009; 2026-12-03,
+// after report run 47228606322: "A, widen then apply"; App Overwatch's GO on
+// #2399, Q1 A). They sit in ppbf-default-org, which isLiveGym counts as live,
+// so rule 10 held them; parents were held by rule 4.
+// ---------------------------------------------------------------------------
+
+/** The organization those test logins sit in (the lane brief). */
+export const TEST_ID_ORGANIZATION_ID = 'ppbf-default-org';
+
+/**
+ * Account ids of those test logins, by the role each was seen with. Every
+ * pattern is anchored at both ends, case-sensitive, and varies only in ASCII
+ * digits, with the digit counts of the ids in the report (shadow_guardian_:
+ * the brief gave no count). Nothing here is a catch-all and nothing is matched
+ * against an email. accountCleanupTestIds.test.ts pins the near misses.
+ */
+export const TEST_ID_PATTERNS = Object.freeze({
+  organization_admin: Object.freeze([
+    /^loginfix_admin_[0-9]{6}$/,
+    /^org_admin_shadow$/,
+    /^phase4_admin_[0-9]{6}$/,
+    /^postdeploy_admin_[0-9]{6}$/,
+  ]),
+  platform_owner: Object.freeze([
+    /^admin_001$/,
+    /^browser_admin_[0-9]{14}$/,
+    /^phase4_owner_[0-9]{6}$/,
+    /^platform_owner_001$/,
+    /^platform_owner_[0-9]{10}$/,
+    /^po_phase3_[0-9]{14}$/,
+    /^po_phase3gate_[0-9]{14}$/,
+    /^po_phase3role_[0-9]{14}$/,
+    /^postdeploy_owner_[0-9]{6}$/,
+    /^stress_admin_([0-9]{10}|[0-9]{13})$/,
+  ]),
+  parent: Object.freeze([
+    /^guardian_shadow$/,
+    /^shadow_guardian_[0-9]+$/,
+  ]),
+});
+
+/**
+ * TEST_ID_PATTERNS.parent as one PostgreSQL regular expression, for the retire
+ * statement. Newline is an ordinary character in a PostgreSQL ARE unless asked
+ * otherwise, so `$` is the end of the string, as in JavaScript; the .pg suite
+ * checks the two agree.
+ */
+export const TEST_PARENT_ID_SQL_PATTERN = '^(guardian_shadow|shadow_guardian_[0-9]+)$';
+
+function hasLoginEmail(row) {
+  return normalize(row.login_email) !== '';
+}
+
+/** The account id matches a test-id pattern of the account's own role. */
+export function matchesTestIdPattern(row) {
+  if (typeof row.account_id !== 'string' || typeof row.role !== 'string') return false;
+  if (!Object.hasOwn(TEST_ID_PATTERNS, row.role)) return false;
+  return TEST_ID_PATTERNS[row.role].some((pattern) => pattern.test(row.account_id));
+}
+
+/**
+ * A test login nobody can use: switched off, no login email, no athlete link,
+ * in the test organization, its id a test id of its role. Each condition only
+ * narrows. It cannot match the staging gate's admin fixture, which the
+ * provisioner keeps switched on with a login email.
+ */
+export function isSwitchedOffTestLogin(row) {
+  return row.active_flag === false
+    && !hasLoginEmail(row)
+    && !hasAthleteLink(row)
+    && row.organization_id === TEST_ID_ORGANIZATION_ID
+    && matchesTestIdPattern(row);
+}
+
+/**
+ * Parents that reach rule 4 as switched-off test logins: the account ids
+ * PARENT_CASCADE_READ_SQL is run for. Every condition of rules 1 to 3 that
+ * could stop the row first is restated, stricter where it differs (a boolean
+ * `false` athlete record state), and the hold list is left out.
+ */
+export function testParentCandidateIds(rows) {
+  return rows
+    .filter((row) => row.role === 'parent'
+      && isSwitchedOffTestLogin(row)
+      && !isSoftDeleted(row)
+      && !isGateFixture(row)
+      && row.athlete_record_live === false
+      && row.is_platform_owner !== true
+      && !matchesIdentity(row, KEEP_LOGIN_EMAILS)
+      && !matchesIdentity(row, HOLD_IDENTITIES))
+    .map((row) => row.account_id);
+}
+
+/**
+ * For each candidate parent account ($1), every live athlete its cascade can
+ * reach: pilot.cascade_parent_deletion's own join (same organization,
+ * guardian_links through pilot.parents), without its "last guardian" filter,
+ * so this is a superset of what the trigger can withdraw. For each athlete:
+ * the accounts of every guardian record holding it, whether one has no
+ * account, and whether one of its own logins (same organization and
+ * athlete_id, not deleted) is switched on or carries an email. Ids and flags
+ * only: no name, phone or email is read.
+ */
+export const PARENT_CASCADE_READ_SQL = `select distinct
+              a.account_id as parent_account_id,
+              t.organization_id as athlete_organization_id,
+              t.athlete_id,
+              coalesce((
+                select array_agg(distinct op.account_id order by op.account_id)
+                  from pilot.guardian_links ol
+                  join pilot.parents op
+                    on op.organization_id = ol.organization_id
+                   and op.parent_id = ol.parent_id
+                 where ol.organization_id = t.organization_id
+                   and ol.athlete_id = t.athlete_id
+                   and op.account_id is not null
+              ), '{}'::text[]) as guardian_account_ids,
+              exists (
+                select 1
+                  from pilot.guardian_links ol
+                  join pilot.parents op
+                    on op.organization_id = ol.organization_id
+                   and op.parent_id = ol.parent_id
+                 where ol.organization_id = t.organization_id
+                   and ol.athlete_id = t.athlete_id
+                   and op.account_id is null
+              ) as has_accountless_guardian,
+              exists (
+                select 1
+                  from pilot.accounts l
+                 where l.organization_id = t.organization_id
+                   and l.athlete_id = t.athlete_id
+                   and l.deleted_at is null
+                   and l.active_flag is distinct from false
+              ) as athlete_login_switched_on,
+              exists (
+                select 1
+                  from pilot.accounts l
+                 where l.organization_id = t.organization_id
+                   and l.athlete_id = t.athlete_id
+                   and l.deleted_at is null
+                   and coalesce(btrim(l.login_email), '') <> ''
+              ) as athlete_login_has_email
+         from pilot.accounts a
+         join pilot.parents p
+           on p.organization_id = a.organization_id
+          and p.account_id = a.account_id
+         join pilot.guardian_links gl
+           on gl.organization_id = p.organization_id
+          and gl.parent_id = p.parent_id
+         join pilot.athletes t
+           on t.organization_id = gl.organization_id
+          and t.athlete_id = gl.athlete_id
+          and t.deleted_at is null
+        where a.account_id = any($1::text[])
+        order by 1, 3`;
+
+/** isSwitchedOffTestLogin for a parent, restated in SQL over `alias`, plus not deleted and not a gate fixture. */
+function testParentSql(alias) {
+  return `${alias}.role = 'parent'
+            and ${alias}.organization_id = '${TEST_ID_ORGANIZATION_ID}'
+            and ${alias}.account_id ~ '${TEST_PARENT_ID_SQL_PATTERN}'
+            and ${alias}.active_flag = false
+            and ${alias}.deleted_at is null
+            and coalesce(btrim(${alias}.login_email), '') = ''
+            and ${alias}.athlete_id is null
+            and ${alias}.account_id not ilike 'gate\\_%'`;
+}
+
+/**
+ * Locks the pilot.parents rows of the test parents about to be retired ($1 =
+ * account ids), in key order, before RETIRE_TEST_PARENTS_SQL. A new
+ * guardian_links row must take a key-share lock on its parents row (the
+ * foreign key), so while this is held no athlete can become reachable from
+ * one of these parents between the statement's check and the trigger.
+ */
+export const PARENT_ROWS_LOCK_SQL = `select 1 as locked
+         from pilot.parents p
+        where p.account_id = any($1::text[])
+        order by p.organization_id, p.parent_id
+          for update`;
+
+/**
+ * The only statement that retires a parent ($1 = parent account ids; $2 = the
+ * athlete ids the plan read as reachable from them). RETIRE_ACCOUNTS_SQL keeps
+ * refusing every parent. This restates the planner's whole rule, because
+ * setting deleted_at fires pilot.cascade_parent_deletion across minors'
+ * records: a test parent (testParentSql), and no live athlete reachable from
+ * it that is outside $2, held by a guardian record with no account or by an
+ * account that is not a test parent retired in this same statement, or has a
+ * login of its own that is switched on or carries an email. `coalesce(..,
+ * false)` so a null in either array refuses rather than passes.
+ */
+export const RETIRE_TEST_PARENTS_SQL = `update pilot.accounts acct
+          set deleted_at = now(),
+              active_flag = false,
+              updated_at = now()
+        where acct.account_id = any($1::text[])
+          and ${testParentSql('acct')}
+          and not exists (
+            select 1
+              from pilot.parents p
+              join pilot.guardian_links gl
+                on gl.organization_id = p.organization_id
+               and gl.parent_id = p.parent_id
+              join pilot.athletes t
+                on t.organization_id = gl.organization_id
+               and t.athlete_id = gl.athlete_id
+               and t.deleted_at is null
+             where p.organization_id = acct.organization_id
+               and p.account_id = acct.account_id
+               and (
+                 not coalesce(t.athlete_id = any($2::text[]), false)
+                 or exists (
+                   select 1
+                     from pilot.guardian_links ol
+                     join pilot.parents op
+                       on op.organization_id = ol.organization_id
+                      and op.parent_id = ol.parent_id
+                     left join pilot.accounts oa
+                       on oa.account_id = op.account_id
+                    where ol.organization_id = t.organization_id
+                      and ol.athlete_id = t.athlete_id
+                      and not coalesce(oa.account_id = any($1::text[]) and ${testParentSql('oa')}, false)
+                 )
+                 or exists (
+                   select 1
+                     from pilot.accounts l
+                    where l.organization_id = t.organization_id
+                      and l.athlete_id = t.athlete_id
+                      and l.deleted_at is null
+                      and (l.active_flag is distinct from false
+                           or coalesce(btrim(l.login_email), '') <> '')
+                 )
+               )
+          )
+        returning acct.account_id`;
+
+/**
+ * Of the athletes the plan read as reachable ($1), those the cascade withdrew
+ * in this transaction: the trigger stamps an athlete with the parent's own
+ * deleted_at, which is now().
+ */
+export const CASCADE_WITHDRAWN_SQL = `select athlete_id
+         from pilot.athletes
+        where organization_id = '${TEST_ID_ORGANIZATION_ID}'
+          and athlete_id = any($1::text[])
+          and deleted_at = now()
+        order by athlete_id`;
+
+/**
+ * The checks of App Overwatch's Q1 A one reached athlete fails; none means it
+ * is a test record. `retiring` is the set of test parents still in the running.
+ */
+function failedTestRecordChecks(link, retiring) {
+  const failed = [];
+  if (link.athlete_organization_id !== TEST_ID_ORGANIZATION_ID) failed.push('ATHLETE_NOT_IN_TEST_ORGANIZATION');
+  const guardians = link.guardian_account_ids;
+  if (link.has_accountless_guardian !== false
+    || !Array.isArray(guardians)
+    || !guardians.includes(link.parent_account_id)
+    || !guardians.every((id) => typeof id === 'string' && retiring.has(id))) {
+    failed.push('HELD_BY_A_NON_TEST_GUARDIAN');
+  }
+  if (link.athlete_login_switched_on !== false || link.athlete_login_has_email !== false) {
+    failed.push('ATHLETE_LOGIN_IN_USE');
+  }
+  return failed;
+}
+
+/**
+ * Per candidate parent the cascade read covered: the athlete ids it reaches
+ * and the checks they fail. A candidate it did not cover gets no entry.
+ *
+ * A child shared by two test parents must be held only by parents that are
+ * themselves retiring, so the set is narrowed until it stops changing: a
+ * parent held for one child no longer counts as a test guardian of another.
+ * RETIRE_TEST_PARENTS_SQL asks the same of $1.
+ */
+function cascadeVerdicts(candidateIds, parentCascade) {
+  const verdicts = new Map();
+  if (parentCascade === null || typeof parentCascade !== 'object') return verdicts;
+  const checked = new Set(Array.isArray(parentCascade.checkedAccountIds) ? parentCascade.checkedAccountIds : []);
+  const links = Array.isArray(parentCascade.rows) ? parentCascade.rows : [];
+  for (const id of candidateIds) {
+    if (checked.has(id)) verdicts.set(id, { athleteIds: new Set(), failed: new Set(), links: [] });
+  }
+  for (const link of links) {
+    const verdict = link && typeof link === 'object' ? verdicts.get(link.parent_account_id) : undefined;
+    if (verdict === undefined) continue;
+    if (typeof link.athlete_id !== 'string' || link.athlete_id === '') {
+      verdict.failed.add('ATHLETE_ID_MISSING');
+      continue;
+    }
+    verdict.athleteIds.add(link.athlete_id);
+    verdict.links.push(link);
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const retiring = new Set([...verdicts].filter(([, verdict]) => verdict.failed.size === 0).map(([id]) => id));
+    for (const id of retiring) {
+      const verdict = verdicts.get(id);
+      for (const link of verdict.links) {
+        for (const check of failedTestRecordChecks(link, retiring)) verdict.failed.add(check);
+      }
+      if (verdict.failed.size > 0) changed = true;
+    }
+  }
+  return verdicts;
+}
+
 /**
  * Login emails shared by more than one row once case is folded.
  *
@@ -286,6 +601,9 @@ function findLastAdmins(rows) {
  * @param options.allowOrphanOrganizationIds Organizations the owner accepts
  *   leaving without an administrator. Required on top of `alsoRetire` to
  *   retire a last admin.
+ * @param options.parentCascade D16-WIDEN: `{ checkedAccountIds, rows }`, the
+ *   ids testParentCandidateIds gave and what PARENT_CASCADE_READ_SQL returned
+ *   for them. Without it every test parent is held as unknown.
  * @returns Per-account decisions plus the refusals the runner must honour.
  */
 export function planAccountCleanup(rows, options = {}) {
@@ -296,11 +614,14 @@ export function planAccountCleanup(rows, options = {}) {
 
   const collisions = findCaseCollisions(rows);
   const lastAdmins = findLastAdmins(rows);
+  const testParents = testParentCandidateIds(rows);
+  const testParentIds = new Set(testParents);
+  const verdicts = cascadeVerdicts(testParents, options.parentCascade);
 
   const decisions = rows.map((row) => {
     const named = matchesIdentity(row, alsoRetire);
     const collision = collisions.has(row.account_id);
-    const decide = (disposition, reason) => ({ ...row, disposition, reason, named, collision });
+    const decide = (disposition, reason, extra = {}) => ({ ...row, disposition, reason, named, collision, ...extra });
 
     // Order is load-bearing: every rule that can refuse a retirement is
     // evaluated before the rule that grants one.
@@ -352,7 +673,26 @@ export function planAccountCleanup(rows, options = {}) {
     //    through guardian_links -- minors' records, from a cleanup aimed at test
     //    residue. Not overridable here; pilot-cleanup-deleted-data.mjs is the
     //    path that may remove a parent.
-    if (row.role === 'parent') return decide('hold', 'PARENT_ROLE_CASCADES_TO_ATHLETES');
+    //
+    //    One exception (D16-WIDEN, App Overwatch's Q1 A on #2399): a
+    //    switched-off test parent (TEST_ID_PATTERNS.parent) whose cascade
+    //    reaches only test records -- every athlete in ppbf-default-org (whose
+    //    athletes and parents Jason called placeholders, OD-2026-09-28-011
+    //    item 8), held only by test parents that retire with it, with no login
+    //    of its own switched on or carrying an email. Any other case holds and
+    //    the cascade never runs. Only RETIRE_TEST_PARENTS_SQL can retire one,
+    //    and it asks all of this again when it writes. A name lifts nothing.
+    if (row.role === 'parent') {
+      if (!testParentIds.has(row.account_id)) return decide('hold', 'PARENT_ROLE_CASCADES_TO_ATHLETES');
+      const verdict = verdicts.get(row.account_id);
+      if (verdict === undefined) return decide('hold', 'TEST_PARENT_CASCADE_UNKNOWN');
+      const cascade = {
+        cascade_athlete_ids: [...verdict.athleteIds].sort(),
+        cascade_failed_checks: [...verdict.failed].sort(),
+      };
+      if (verdict.failed.size > 0) return decide('hold', 'TEST_PARENT_REACHES_NON_TEST_ATHLETE', cascade);
+      return decide('retire', 'TEST_ID_SWITCHED_OFF', cascade);
+    }
 
     // 5. Last administrator of an organization.
     if (lastAdmins.has(row.account_id)) {
@@ -379,6 +719,12 @@ export function planAccountCleanup(rows, options = {}) {
     // 9. Still active and not accounted for above. Active means someone may be
     //    using it, so it waits for a decision rather than assuming one.
     if (row.active_flag === true) return decide('hold', 'ACTIVE_NOT_ON_KEEP_LIST');
+
+    // 9a. A switched-off test login of a staff role (D16-WIDEN): no email, no
+    //     athlete link, in ppbf-default-org, its id a test id of its role
+    //     (TEST_ID_PATTERNS). Rule 10 would hold it, because that gym counts
+    //     as live. Parents never get here (rule 4).
+    if (isSwitchedOffTestLogin(row)) return decide('retire', 'TEST_ID_SWITCHED_OFF');
 
     // 10. Inactive, not a parent, not on any list, in a gym that is not live:
     //     the gate-run residue this cleanup exists for. In a live gym an
@@ -414,8 +760,15 @@ export function planAccountCleanup(rows, options = {}) {
     .filter((decision) => decision.named && decision.disposition === 'hold')
     .map((decision) => ({ account_id: decision.account_id, reason: decision.reason }));
 
+  // Every athlete a retiring test parent's cascade can reach, once each: the
+  // reviewed set ($2) for RETIRE_TEST_PARENTS_SQL.
+  const cascadeAthleteIds = [...new Set(decisions
+    .filter((decision) => decision.disposition === 'retire' && Array.isArray(decision.cascade_athlete_ids))
+    .flatMap((decision) => decision.cascade_athlete_ids))].sort();
+
   return {
     decisions,
+    cascadeAthleteIds,
     keep: decisions.filter((decision) => decision.disposition === 'keep'),
     hold: decisions.filter((decision) => decision.disposition === 'hold'),
     retire: decisions.filter((decision) => decision.disposition === 'retire'),
@@ -487,9 +840,11 @@ export const APPLY_CONFIRM_PHRASE = 'RETIRE TEST LOGINS';
 /**
  * Fingerprint of the set a run would retire: sha256 over the sorted account_id,
  * athlete_id, lowercased login email, role and organization_id of every
- * `retire` decision. Report mode prints it;
+ * `retire` decision, plus one line per athlete a retiring test parent's cascade
+ * can reach (D16-WIDEN). Report mode prints it;
  * apply mode refuses unless a fresh plan gives the same value, so apply can
- * only act on the list that was reviewed.
+ * only act on the list that was reviewed, children included. A plan that
+ * retires no parent hashes as it did before D16-WIDEN.
  */
 export function planFingerprint(retire) {
   const lines = retire
@@ -500,6 +855,9 @@ export function planFingerprint(retire) {
       decision.role ?? '',
       decision.organization_id ?? '',
     ].join('\t'))
+    .concat(retire.flatMap((decision) => (Array.isArray(decision.cascade_athlete_ids)
+      ? decision.cascade_athlete_ids.map((athleteId) => ['cascade', decision.account_id, athleteId].join('\t'))
+      : [])))
     .sort();
   return `sha256:${createHash('sha256').update(lines.join('\n')).digest('hex')}`;
 }
