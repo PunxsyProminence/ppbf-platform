@@ -2030,6 +2030,11 @@ export default function AthleteWorkspace() {
         .filter((session): session is StoredSession => session !== null)
         .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 
+      // A kept start these list has landed: the next press is a new one.
+      if (sessions.some((session) => session.sessionId === pendingStartRef.current?.sessionId)) {
+        pendingStartRef.current = null;
+      }
+
       /* AN UNCOMPLETED SESSION FROM A PREVIOUS GYM DAY IS NOT TODAY'S.
          Nothing closes a session the athlete never checked out of, so this
          used to pick up Tuesday's row on Wednesday and present it as "Session
@@ -2044,9 +2049,6 @@ export default function AthleteWorkspace() {
          tomorrow. Stale rows are left exactly as they are -- not closed, not
          rewritten -- they simply stop being mistaken for the session the
          athlete is standing in. */
-      if (sessions.some((session) => session.sessionId === pendingStartRef.current?.sessionId)) {
-        pendingStartRef.current = null;
-      }
       const gymToday = gymDayIso(new Date());
       const open = sessions.find((session) => (
         !session.completed && gymDayIso(session.createdAt) === gymToday
@@ -2430,16 +2432,23 @@ export default function AthleteWorkspace() {
       void loadStoredSessions();
       void loadTrainingCard();
     };
+    /* Listed: it landed, and this press is answered with that. The read
+       failed: nothing is sent, and My Corner says it could not tell, as when
+       the sessions cannot be read on load (its Try again reads them). */
+    const answeredByRead = async (): Promise<boolean> => {
+      const outcome = await readStart();
+      if (outcome === 'saved') startSaved();
+      if (outcome === 'unknown') setStoredSessionLoad('unavailable');
+      return outcome !== 'not_saved';
+    };
 
     try {
       /* A kept start is checked before it is sent again. It may have landed
          and been closed since (the inactivity sweep, or End training on
          another device), and the route would write the start over that
-         session: open again, its note and close record gone. Listed: it
-         landed, and this press is answered with that. Not listed, or the read
-         failed: the same start is sent. */
-      if (resend && (await readStart()) === 'saved') {
-        startSaved();
+         session: open again, its note and close record gone. Only a read
+         that does not list it lets the same start go again. */
+      if (resend && (await answeredByRead())) {
         return;
       }
 
@@ -2496,6 +2505,10 @@ export default function AthleteWorkspace() {
         // this it still showed yesterday's card until the next page load.
         void loadTrainingCard();
       } else {
+        // Refused as already there (409): the first send may have landed meanwhile.
+        if (resend && sessionResponse.status === 409 && (await answeredByRead())) {
+          return;
+        }
         const payload = (await sessionResponse.json().catch(() => ({ error: 'Training did not start.' }))) as { error?: string };
         setBackendSyncMessage(`${payload.error || 'Training did not start.'} `
           + "Nothing was saved, so there is no training to end. Tell a coach you are here.");
