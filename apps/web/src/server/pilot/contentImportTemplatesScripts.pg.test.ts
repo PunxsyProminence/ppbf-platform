@@ -725,7 +725,7 @@ describe('workout templates', () => {
 
   // Jason, 2026-12-04 (lane NOTSET): a template's difficulty and length may be "not set". Needs the
   // workout-template-not-set migration, which the full schema applies.
-  it('a blank difficulty or length loads as not set (NULL); the same file again is unchanged; setting or clearing one is a new version, and the old keeps its value', async () => {
+  it('a blank difficulty or length loads as not set (NULL); the same file again is unchanged; setting one, or clearing it by a blank cell or by leaving the columns out, is a new version, and every older version keeps its values', async () => {
     const admin = await createGymWithDisciplines('gym_not_set');
     const template = MINT.template('Open rounds');
     const items = [itemRow(template, 1, '', { item_id: MINT.templateItem(template, '1'), free_text_drill: 'Shadowbox two rounds' })];
@@ -770,9 +770,30 @@ describe('workout templates', () => {
       { version: 3, active: true, difficulty: null, duration_minutes: null },
     ]);
 
-    // One set, one not: each stored as sent. A written value is still checked.
+    // One set, one not: each stored as sent; every older version keeps its values.
     await applyCommitted('gym_not_set', admin, withRow({ difficulty: 'elite', duration_minutes: '' }));
-    expect((await facts()).at(-1)).toEqual({ version: 4, active: true, difficulty: 'elite', duration_minutes: null });
+    expect((await facts()).slice(2)).toEqual([
+      { version: 3, active: false, difficulty: null, duration_minutes: null },
+      { version: 4, active: true, difficulty: 'elite', duration_minutes: null },
+    ]);
+
+    // A blank cell in a column the file does carry clears a written value: v5 not set, v4 keeps 'elite'.
+    await applyCommitted('gym_not_set', admin, withRow({ difficulty: '', duration_minutes: '' }));
+    expect((await facts()).slice(3)).toEqual([
+      { version: 4, active: false, difficulty: 'elite', duration_minutes: null },
+      { version: 5, active: true, difficulty: null, duration_minutes: null },
+    ]);
+
+    // Items alone carry the stored not-set row forward as not set; the same items again are unchanged.
+    const itemsOnly = { [ITEMS_CSV]: csv(ITEMS_CSV, [{ ...items[0], coach_note: 'Hands up between rounds.' }]) };
+    await applyCommitted('gym_not_set', admin, itemsOnly);
+    expect((await facts()).slice(4)).toEqual([
+      { version: 5, active: false, difficulty: null, duration_minutes: null },
+      { version: 6, active: true, difficulty: null, duration_minutes: null },
+    ]);
+    expect((await plan('gym_not_set', admin, itemsOnly)).counts['workout-templates']).toEqual({ new: 0, new_version: 0, unchanged: 1, absent: 0, reject: 0 });
+
+    // A written value is still checked.
     const refused = await plan('gym_not_set', admin, withRow({ difficulty: 'expert', duration_minutes: '181' }));
     expect(refused.blocking.map((finding) => [finding.code, finding.column]).sort()).toEqual([
       ['out_of_range', 'duration_minutes'],
