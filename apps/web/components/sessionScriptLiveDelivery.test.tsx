@@ -16,6 +16,22 @@ import { REQUIRES_FLOOR_VALIDATION_PROVENANCE } from '@/src/lib/drillFloorValida
 
 jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
 
+// SP-14 (lane SP14): the real levels panel, with what each draw of it was given kept, so a test can
+// see every render, including one an effect replaces before any tap could land in jsdom.
+const mockLevelsPanelDraws: Array<{ marked: unknown; onChoices: unknown }> = [];
+jest.mock('@/components/SessionContactLevels', () => {
+  const actual = jest.requireActual('@/components/SessionContactLevels');
+  const { createElement } = jest.requireActual('react');
+  return {
+    ...actual,
+    __esModule: true,
+    default: (props: { marked: unknown; onChoices: unknown }) => {
+      mockLevelsPanelDraws.push({ marked: props.marked, onChoices: props.onChoices });
+      return createElement(actual.default, props);
+    },
+  };
+});
+
 function jsonResponse(body: unknown, ok = true, status = ok ? 200 : 400) {
   const response = { ok, status, json: async () => body, clone: () => response };
   return response as unknown as Response;
@@ -3783,9 +3799,16 @@ describe('the contact levels at End session (lane SP14)', () => {
     )) as unknown as typeof fetch;
     await openPanel();
     level('Contact level: Ben Ortiz', 'open_sparring');
+    const lastRunsChoices = mockLevelsPanelDraws.at(-1)?.onChoices;
+    mockLevelsPanelDraws.length = 0;
     await tapHere('Here Ada Reyes');
     expect(await screen.findByText('Reading who is marked here...')).toBeInTheDocument();
     expect(screen.queryByLabelText('Contact level: Ben Ortiz')).toBeNull();
+    // Every draw for the run taken over (its own onChoices) was "reading": not one render, before its
+    // list could report, held the last run's members (a tap in that render would have sent them).
+    const taken = mockLevelsPanelDraws.filter((draw) => draw.onChoices !== lastRunsChoices);
+    expect(taken.length).toBeGreaterThan(0);
+    expect(taken.map((draw) => draw.marked)).toEqual(taken.map(() => 'reading'));
     level('Contact level reached', 'open_sparring');
     await finish();
     const sent = patchCalls(answered).filter((body) => body.action === 'finish');
