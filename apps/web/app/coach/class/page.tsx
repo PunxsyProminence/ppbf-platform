@@ -78,11 +78,6 @@ function ClassScreen() {
   // answer can land from a console that has gone (a kept finish sent again): for any other run it
   // is an earlier session's (SP-14; OVERWATCH 7419556953 on #2432; reviewer A).
   const screenRunId = useRef<string | null>(null);
-  const setLiveRun = useCallback((run: LiveSessionScriptRun | null) => {
-    if (run) screenRunId.current = run.run_id;
-    setLiveRunState(run);
-    setReportedRun(null);
-  }, []);
   const shownRun = reportedRun ?? liveRun;
   const [liveRunCheck, setLiveRunCheck] = useState<'loading' | 'checked' | 'unavailable'>('loading');
   const [notice, setNotice] = useState('');
@@ -93,6 +88,28 @@ function ClassScreen() {
   // An earlier session's finish that landed while a newer session is on the screen: its own line
   // and its levels' lines, above the newer session's console, which stays. Until the next start.
   const [earlierSettled, setEarlierSettled] = useState<readonly EarlierSettle[]>([]);
+  // The settle the "This session was recorded ..." line is about, as an earlier session's would
+  // read. If the screen then shows another session with no start between (Gym TVs' re-check found
+  // one), that line and its lines move above the console as an earlier session's, until the next
+  // start, so nothing above a live console reads as about it (reviewer on 5556e84).
+  const lastSettled = useRef<{ readonly runId: string; readonly said: string; readonly earlier: EarlierSettle | null } | null>(null);
+  const clearSettled = useCallback(() => {
+    lastSettled.current = null;
+    setSettledLevels(null);
+  }, []);
+  const setLiveRun = useCallback((run: LiveSessionScriptRun | null) => {
+    const last = lastSettled.current;
+    if (run && last && last.runId !== run.run_id) {
+      lastSettled.current = null;
+      const { earlier } = last;
+      if (earlier) setEarlierSettled((list) => [...list.filter((entry) => entry.runId !== earlier.runId), earlier]);
+      setSettledLevels(null);
+      setNotice((current) => (current === last.said ? '' : current));
+    }
+    if (run) screenRunId.current = run.run_id;
+    setLiveRunState(run);
+    setReportedRun(null);
+  }, []);
   // They name members and carry P22's words: any drop of the save queue (a sign-out, another
   // account, a 401) takes them off the screen at once, as the queue's own words go (a shared floor
   // tablet; SessionRunPresence does the same).
@@ -101,6 +118,10 @@ function ClassScreen() {
     return subscribeSaveQueue(() => {
       if (saveQueueGeneration() === seen) return;
       seen = saveQueueGeneration();
+      // The "This session was recorded ..." line names no member and stays, as before; its lines
+      // never come back as an earlier session's.
+      const last = lastSettled.current;
+      if (last) lastSettled.current = { ...last, earlier: null };
       setSettledLevels(null);
       setEarlierSettled([]);
     });
@@ -208,11 +229,14 @@ function ClassScreen() {
       setLiveRun(run);
       return;
     }
+    // None live, and the screen already says the session it showed was settled here (a re-check on
+    // its way when that settle landed): the line and its lines stay (lane SP14).
+    if (lastSettled.current) return;
     setLiveRun(null);
     resetClassChoice();
-    setSettledLevels(null);
+    clearSettled();
     setNotice(RUN_GONE);
-  }, [resetClassChoice, setLiveRun]);
+  }, [resetClassChoice, setLiveRun, clearSettled]);
 
   // One start per press: the busy state disables the button only after a render, so the in-flight
   // mark is a ref. The start is the shared one (src/client/startClassSession.ts).
@@ -239,7 +263,7 @@ function ClassScreen() {
     setStarting(true);
     setStartError('');
     setNotice('');
-    setSettledLevels(null);
+    clearSettled();
     setEarlierSettled([]);
     // From the press on, this screen is about the session being started: a finish for the last
     // one that lands meanwhile is an earlier session's (reviewer A). A start refused leaves it so.
@@ -275,7 +299,7 @@ function ClassScreen() {
       inFlight.current = false;
       setStarting(false);
     }
-  }, [classChoice, setLiveRun, resetClassChoice]);
+  }, [classChoice, setLiveRun, resetClassChoice, clearSettled]);
 
   return (
     <main className="room room--floor min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]">
@@ -343,16 +367,18 @@ function ClassScreen() {
                     // Every run the console adopts is the page's too, so Gym TVs below never works
                     // from an older copy of the switch or of which run is live.
                     onRunChange={onRunChange}
-                    onSettled={(settled) => {
+                    onSettled={(settled, current) => {
                       const recorded = `recorded as ${settled.run_state === 'abandoned' ? 'abandoned' : 'completed'}. `
                         + 'It is settled and can no longer be changed from this screen.';
                       // An earlier session's: the session on the screen stays. Wording PROPOSED
                       // (Jason's to change; OVERWATCH 7419556953). Each earlier session keeps its own
-                      // line and lines; the same run settling again replaces its own.
-                      if (settled.run_id !== screenRunId.current) {
-                        const earlier: EarlierSettle = {
-                          runId: settled.run_id, line: `An earlier session was ${recorded}`, levels: settled.levels ?? null,
-                        };
+                      // line and lines; the same run settling again replaces its own. A console that
+                      // has taken another run over in place says so with the settle (current: false),
+                      // before its onRunChange effect reaches this page (reviewer on 5556e84).
+                      const earlier: EarlierSettle = {
+                        runId: settled.run_id, line: `An earlier session was ${recorded}`, levels: settled.levels ?? null,
+                      };
+                      if (!current || settled.run_id !== screenRunId.current) {
                         setEarlierSettled((list) => [...list.filter((entry) => entry.runId !== settled.run_id), earlier]);
                         return;
                       }
@@ -360,11 +386,12 @@ function ClassScreen() {
                       resetClassChoice();
                       setSettledLevels(settled.levels ?? null);
                       setNotice(`This session was ${recorded}`);
+                      lastSettled.current = { runId: settled.run_id, said: `This session was ${recorded}`, earlier };
                     }}
                     onRunGone={(message) => {
                       setLiveRun(null);
                       resetClassChoice();
-                      setSettledLevels(null);
+                      clearSettled();
                       setNotice(message);
                     }}
                   />

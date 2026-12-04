@@ -4,7 +4,8 @@
 
 // The class screen (lane U2-6a; Overwatch GO 6a, Q4 = A, Q5 = A, Q6 = A, Q8 = A, Q10 = A).
 // The live console and Gym TVs have their own suites; here they run for real except Gym TVs,
-// which is a marker that records what the page hands it.
+// which is a marker that records what the page hands it. The console runs for real behind a
+// pass-through that records what the page hands it (lane SP14).
 
 import type { ReactNode } from 'react';
 import '@testing-library/jest-dom';
@@ -42,6 +43,25 @@ jest.mock('@/components/GymTvPanel', () => ({
     return <section aria-label="Gym TVs (marker)" />;
   },
 }));
+
+const consoleSeen: { props: Record<string, unknown> | null; settles: Array<[string, boolean]> } = { props: null, settles: [] };
+jest.mock('@/components/SessionScriptLiveDelivery', () => {
+  const actual = jest.requireActual('@/components/SessionScriptLiveDelivery');
+  const Real = actual.default;
+  return {
+    ...actual,
+    __esModule: true,
+    default: (props: Record<string, unknown>) => {
+      consoleSeen.props = props;
+      // A new function each render, as the page's own is: it notes each settle and hands it on.
+      const onSettled = (run: { run_id: string }, current: boolean) => {
+        consoleSeen.settles.push([run.run_id, current]);
+        (props.onSettled as (run: unknown, current: boolean) => void)(run, current);
+      };
+      return <Real {...props} onSettled={onSettled} />;
+    },
+  };
+});
 
 function jsonResponse(body: unknown, ok = true, status = ok ? 200 : 400) {
   return { ok, status, json: async () => body } as Response;
@@ -143,6 +163,8 @@ beforeEach(() => {
   search = new URLSearchParams();
   gate.roles = null;
   tvPanel.props = null;
+  consoleSeen.props = null;
+  consoleSeen.settles = [];
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -766,6 +788,17 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
   }
   const THIS_LINE = 'This session was recorded as completed. It is settled and can no longer be changed from this screen.';
   const EARLIER_LINE = 'An earlier session was recorded as completed. It is settled and can no longer be changed from this screen.';
+  /** Session 2's console is up, with session 1's line and Cy's line above it as an earlier session's. */
+  function expectSession2UnderSession1sLines() {
+    // The console's own control (its End panel can be open from session 1's finish).
+    expect(screen.getByRole('button', { name: 'Pause session' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Gym TVs (marker)')).toBeInTheDocument();
+    expect(tvPanel.props?.liveRun).toEqual(expect.objectContaining({ run_id: 'ssrun_2' }));
+    expect(screen.queryByText(/This session was recorded/)).toBeNull();
+    expect(screen.getAllByText(EARLIER_LINE)).toHaveLength(1);
+    expect(screen.getByTestId('earlier-settled')).toHaveTextContent(EARLIER_LINE);
+    expect(within(screen.getByTestId('contact-levels-outcome')).getByTestId('contact-levels-not-marked')).toHaveTextContent('Cy Marsh');
+  }
 
   test('a late settle that lands while Start is on its way is an earlier session\'s: session 2 comes up under its line', async () => {
     const state = lateServe(() => null, { startPending: true });
@@ -852,9 +885,10 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
   // Reviewer B on 5901646: the page marks which session the screen is about where that is set, not
   // after a render. Gym TVs finds session 2 live in session 1's place, and session 1's kept finish
   // answer lands some turns before or after that answer. Whichever lands first, session 2 is on the
-  // screen at the end, and one line says what was recorded: never session 1's settle taking session
-  // 2 off once it is known. The window where that could happen is a few turns wide and moves with
-  // React, so every spacing from 0 to 30 turns is tried.
+  // screen at the end: never session 1's settle taking session 2 off once it is known. The window
+  // where that could happen is a few turns wide and moves with React, so every spacing from 0 to 50
+  // turns is tried. At every spacing, nothing above session 2's console says "This session", and
+  // session 1's line and lines are there as an earlier session's (reviewer on 5556e84).
   test('session 2 found live in session 1\'s place, and session 1\'s finish lands just before or after: session 2 stays, whatever the spacing', async () => {
     const answer = () => {
       const body = jsonResponse({
@@ -865,7 +899,7 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
       });
       return Object.assign(body, { clone: () => body });
     };
-    for (let turns = 0; turns <= 30; turns += 1) {
+    for (let turns = 0; turns <= 50; turns += 1) {
       let hold = false;
       const held: { live?: (response: Response) => void; resend?: (response: Response) => void } = {};
       const state = lateServe((url, init) => {
@@ -891,9 +925,7 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
       });
       await act(async () => { await jest.advanceTimersByTimeAsync(0); });
       try {
-        expect(screen.getByText('End session...')).toBeInTheDocument();
-        expect(tvPanel.props?.liveRun).toEqual(expect.objectContaining({ run_id: 'ssrun_2' }));
-        expect(screen.queryAllByText(THIS_LINE).length + screen.queryAllByText(EARLIER_LINE).length).toBe(1);
+        expectSession2UnderSession1sLines();
       } catch (error) {
         throw new Error(`answers ${turns} turns apart: ${(error as Error).message}`);
       }
@@ -902,6 +934,187 @@ describe('the contact levels a settled session answered (lane SP14)', () => {
       jest.useRealTimers();
       tvPanel.props = null;
     }
+  }, 60_000);
+
+  // Reviewer on 5556e84: the same race, with the console taking session 2 over in place (its round
+  // clock finds session 1 no longer live) while session 1's kept finish answer is on its way. The
+  // console knows its run at once; the page hears it after a render. Every spacing from 0 to 50 turns.
+  // Where the finish lands while the console is still on session 1, that is this session's own
+  // settle and the console goes, as it always has; once the console is on session 2 (it hands the
+  // settle over as not its run), session 2 stays under session 1's lines. Both orders must occur.
+  test('the console takes session 2 over in place while session 1\'s finish lands just before or after: session 2 stays, whatever the spacing', async () => {
+    const answer = () => {
+      const body = jsonResponse({
+        run: settledRun({ run_state: 'completed' }),
+        replayed: true,
+        contact_levels: { state: 'saved', saved: [], not_saved: [{ athlete_id: 'ath-3', reason: 'not_marked_present' }] },
+        medical_restriction_notes: [],
+      });
+      return Object.assign(body, { clone: () => body });
+    };
+    const orders = new Set<boolean>();
+    for (let turns = 0; turns <= 50; turns += 1) {
+      let timerRefused = false;
+      const held: { live?: (response: Response) => void; resend?: (response: Response) => void } = {};
+      const box: { state?: { liveNow: unknown } } = {};
+      box.state = lateServe((url, init) => {
+        const method = init?.method ?? 'GET';
+        if (url.endsWith('/runs/ssrun_1/timer') && box.state?.liveNow === null && !timerRefused) {
+          timerRefused = true;
+          box.state.liveNow = plainRun({ run_id: 'ssrun_2' });
+          return jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409);
+        }
+        if (!timerRefused) return null;
+        if (url.endsWith('/timer')) return new Promise<Response>(() => {});
+        if (url === '/api/pilot/session-scripts/runs' && method === 'GET' && !held.live) return new Promise<Response>((resolve) => { held.live = resolve; });
+        if (url.includes('/runs/ssrun_1') && method === 'PATCH' && !held.resend) return new Promise<Response>((resolve) => { held.resend = resolve; });
+        return null;
+      });
+      consoleSeen.settles = [];
+      await finishSession1AnswerLost();
+      // The clock's read (10s) asks what is live; the queue's resend (15s) goes out; both answers wait.
+      await act(async () => { await jest.advanceTimersByTimeAsync(16_000); });
+      expect(held.live && held.resend).toBeTruthy();
+      await act(async () => {
+        held.resend!(answer());
+        for (let turn = 0; turn < turns; turn += 1) await Promise.resolve();
+        held.live!(jsonResponse({ run: plainRun({ run_id: 'ssrun_2' }) }));
+      });
+      await act(async () => { await jest.advanceTimersByTimeAsync(0); });
+      try {
+        expect(consoleSeen.settles).toEqual([['ssrun_1', expect.any(Boolean)]]);
+        const [[, current]] = consoleSeen.settles;
+        orders.add(current);
+        if (current) {
+          expect(screen.getByText(THIS_LINE)).toBeInTheDocument();
+          expect(screen.queryByRole('button', { name: 'Pause session' })).toBeNull();
+          expect(screen.queryByTestId('earlier-settled')).toBeNull();
+          expect(within(screen.getByTestId('contact-levels-outcome')).getByTestId('contact-levels-not-marked')).toHaveTextContent('Cy Marsh');
+        } else {
+          expectSession2UnderSession1sLines();
+        }
+      } catch (error) {
+        throw new Error(`answers ${turns} turns apart: ${(error as Error).message}`);
+      }
+      act(() => { resetSaveQueueForTests(); });
+      cleanup();
+      jest.useRealTimers();
+      tvPanel.props = null;
+    }
+    expect([...orders].sort()).toEqual([false, true]);
+  }, 60_000);
+
+  test('a settle the console hands over as not its current run is an earlier session\'s, before the page hears the console changed run', async () => {
+    serve({ live: () => jsonResponse({ run: plainRun() }), athletes: () => jsonResponse(MARKED) });
+    await open();
+    expect(await screen.findByText('End session...')).toBeInTheDocument();
+    const onSettled = consoleSeen.props?.onSettled as (run: Record<string, unknown>, current: boolean) => void;
+    // The screen is still about ssrun_1; the console says ssrun_1 is not the run it is on now.
+    await act(async () => { onSettled({ run_id: 'ssrun_1', script_id: null, run_state: 'completed' }, false); });
+    expect(screen.getByText('End session...')).toBeInTheDocument();
+    expect(tvPanel.props?.liveRun).toEqual(expect.objectContaining({ run_id: 'ssrun_1' }));
+    expect(screen.queryByText(/This session was recorded/)).toBeNull();
+    expect(screen.getByTestId('earlier-settled')).toHaveTextContent(EARLIER_LINE);
+  });
+
+  test('the same earlier session handed over again replaces its own line and lines; another keeps its own', async () => {
+    serve({ live: () => jsonResponse({ run: plainRun({ run_id: 'ssrun_9' }) }), athletes: () => jsonResponse(MARKED) });
+    await open();
+    expect(await screen.findByText('End session...')).toBeInTheDocument();
+    const onSettled = consoleSeen.props?.onSettled as (run: Record<string, unknown>, current: boolean) => void;
+    const levels = {
+      answer: { contact_levels: { state: 'saved', saved: [], not_saved: [{ athlete_id: 'ath-3', reason: 'not_marked_present' }] }, medical_restriction_notes: [] },
+      names: { 'ath-3': 'Cy Marsh' },
+      sent: ['ath-3'],
+    };
+    await act(async () => { onSettled({ run_id: 'ssrun_7', script_id: null, run_state: 'completed', levels }, true); });
+    await act(async () => { onSettled({ run_id: 'ssrun_8', script_id: null, run_state: 'completed' }, false); });
+    expect(screen.getAllByTestId('earlier-settled')).toHaveLength(2);
+    expect(within(screen.getByTestId('contact-levels-outcome')).getByTestId('contact-levels-not-marked')).toHaveTextContent('Cy Marsh');
+    // ssrun_7 again, now as abandoned with no levels: its own line is replaced and its lines go.
+    await act(async () => { onSettled({ run_id: 'ssrun_7', script_id: null, run_state: 'abandoned' }, false); });
+    const cards = screen.getAllByTestId('earlier-settled');
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toHaveTextContent(EARLIER_LINE);
+    expect(cards[1]).toHaveTextContent('An earlier session was recorded as abandoned. It is settled and can no longer be changed from this screen.');
+    expect(screen.getAllByText(EARLIER_LINE)).toHaveLength(1);
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+    expect(screen.getByText('End session...')).toBeInTheDocument();
+  });
+
+  /**
+   * Session 1's own settle lands while Gym TVs' re-check is on its way; that answer is held until
+   * the caller releases it with the run it names.
+   */
+  async function ownSettleThenRecheck(): Promise<(run: unknown) => Promise<void>> {
+    let hold = false;
+    const held: { live?: (response: Response) => void } = {};
+    const state = lateServe((url, init) => {
+      const method = init?.method ?? 'GET';
+      if (hold && url === '/api/pilot/session-scripts/runs' && method === 'GET' && !held.live) return new Promise<Response>((resolve) => { held.live = resolve; });
+      if (hold && url.endsWith('/timer')) return new Promise<Response>(() => {});
+      // Session 2's own finish.
+      if (url.includes('/runs/ssrun_2') && method === 'PATCH') {
+        const own = jsonResponse({ run: plainRun({ run_id: 'ssrun_2', run_state: 'completed', ended_at: '2026-11-19T23:30:00.000Z' }) });
+        return Object.assign(own, { clone: () => own });
+      }
+      return null;
+    });
+    await finishSession1AnswerLost();
+    hold = true;
+    await act(async () => { void (tvPanel.props?.onRunStale as () => Promise<void>)(); await jest.advanceTimersByTimeAsync(0); });
+    expect(held.live).toBeTruthy();
+    // The kept finish is sent again and lands: session 1 was the one on the screen.
+    await act(async () => { await jest.advanceTimersByTimeAsync(16_000); });
+    expect(state.sends).toBe(2);
+    expect(screen.getByText(THIS_LINE)).toBeInTheDocument();
+    expect(screen.queryByText('End session...')).toBeNull();
+    expect(within(screen.getByTestId('contact-levels-outcome')).getByTestId('contact-levels-not-marked')).toHaveTextContent('Cy Marsh');
+    return async (run) => {
+      await act(async () => { held.live!(jsonResponse({ run })); await jest.advanceTimersByTimeAsync(0); });
+    };
+  }
+
+  // Reviewer on 5556e84: "This session was recorded ..." must not sit above another session's
+  // console. When the re-check then finds session 2 (started elsewhere), with no start here, session
+  // 1's line and lines become an earlier session's above session 2's console, until the next start.
+  test('session 1\'s own settle, then the re-check finds session 2: session 1\'s line and lines move above session 2\'s console as an earlier session\'s', async () => {
+    const release = await ownSettleThenRecheck();
+    await release(plainRun({ run_id: 'ssrun_2' }));
+    expectSession2UnderSession1sLines();
+    expect(screen.queryByText(THIS_LINE)).toBeNull();
+    // Session 2 is finished here: its own line, with session 1's above it until the next start.
+    await act(async () => { fireEvent.click(screen.getByText('End session...')); await jest.advanceTimersByTimeAsync(0); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record as completed' })); await jest.advanceTimersByTimeAsync(100); });
+    expect(screen.getByText(THIS_LINE)).toBeInTheDocument();
+    expect(screen.getByTestId('earlier-settled')).toHaveTextContent(EARLIER_LINE);
+    const next = screen.getByRole('button', { name: 'Start' });
+    await act(async () => { await jest.advanceTimersByTimeAsync(100); });
+    await act(async () => { fireEvent.click(next); await jest.advanceTimersByTimeAsync(0); });
+    expect(screen.queryByTestId('earlier-settled')).toBeNull();
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+    expect(screen.queryByText(THIS_LINE)).toBeNull();
+  });
+
+  test('session 1\'s own settle, and the re-check finds it gone: its line and lines stay as this session\'s', async () => {
+    const release = await ownSettleThenRecheck();
+    await release(null);
+    expect(screen.getByRole('button', { name: 'Start' })).toBeInTheDocument();
+    expect(screen.queryByTestId('earlier-settled')).toBeNull();
+    expect(screen.getByText(THIS_LINE)).toBeInTheDocument();
+    expect(within(screen.getByTestId('contact-levels-outcome')).getByTestId('contact-levels-not-marked')).toHaveTextContent('Cy Marsh');
+    expect(screen.queryByText(/no longer live on the server/)).toBeNull();
+  });
+
+  test('a drop of the kept saves after session 1\'s own settle: when session 2 then shows, session 1\'s lines never come back, and no "This session" line sits above it', async () => {
+    const release = await ownSettleThenRecheck();
+    act(() => { resetSaveQueueForTests(); });
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+    await release(plainRun({ run_id: 'ssrun_2' }));
+    expect(screen.getByText('End session...')).toBeInTheDocument();
+    expect(screen.queryByTestId('earlier-settled')).toBeNull();
+    expect(screen.queryByTestId('contact-levels-outcome')).toBeNull();
+    expect(screen.queryByText(/This session was recorded/)).toBeNull();
   });
 
   test('two earlier sessions that land while a later one is live each keep their own line, in the order they landed', async () => {

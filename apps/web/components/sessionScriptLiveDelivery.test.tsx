@@ -678,7 +678,7 @@ describe('finishing a session', () => {
         what_did_not: 'Room too loud for teaching minute.',
       },
     ]);
-    expect(onSettled).toHaveBeenCalledWith(settledRow);
+    expect(onSettled).toHaveBeenCalledWith(settledRow, true);
   });
 
   it('the athletes present box starts from the athletes marked here, and the coach\'s own number is what is sent', async () => {
@@ -776,7 +776,7 @@ describe('finishing a session', () => {
     });
 
     expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'abandoned' }]);
-    expect(onSettled).toHaveBeenCalledWith(settledRow);
+    expect(onSettled).toHaveBeenCalledWith(settledRow, true);
   });
 
   it('empty optional fields are omitted, never sent as zeroes', async () => {
@@ -1184,7 +1184,7 @@ describe('a write whose answer proves nothing is checked against the server (aud
         finishedGet: () => jsonResponse({ runs: [settledSummary] }),
       });
       await finish();
-      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'ssrun_1', run_state: 'completed' }));
+      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'ssrun_1', run_state: 'completed' }), true);
       expect(onRunGone).not.toHaveBeenCalled();
     });
 
@@ -1195,7 +1195,7 @@ describe('a write whose answer proves nothing is checked against the server (aud
         finishedGet: () => jsonResponse({ runs: [{ ...settledSummary, run_state: 'abandoned' }] }),
       });
       await finish();
-      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'ssrun_1', run_state: 'abandoned' }));
+      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'ssrun_1', run_state: 'abandoned' }), true);
     });
 
     it('(d) a refusal is shown in words and needs no check', async () => {
@@ -2355,7 +2355,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
       await tap('Record as abandoned');
       await wait(RESEND_MS);
-      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_state: 'abandoned' }));
+      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_state: 'abandoned' }), true);
       expect(onRunGone).not.toHaveBeenCalled();
     });
   });
@@ -2389,8 +2389,50 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     await wait(RESEND_MS);
     expect(patchCalls(fetchMock).filter((body) => body.action === 'finish')).toHaveLength(2);
     expect(onSettled).toHaveBeenCalledTimes(1);
-    expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_state: 'completed' }));
+    expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_state: 'completed' }), true);
     expect(onRunGone).not.toHaveBeenCalled();
+  });
+
+  // Lane SP14 (reviewer on 5556e84): a kept finish for the run this console had before it took
+  // another over in place is handed over as not this console's run, at once; the page must not wait
+  // for onRunChange to know it. The console goes on with its run.
+  it('a kept finish that lands after the console took another run over in place is handed over as not its current run', async () => {
+    jest.useFakeTimers();
+    let sends = 0;
+    const { onSettled, onRunGone } = await renderKept(liveRun(), {
+      patch: (body) => {
+        sends += 1;
+        if (sends === 1) throw new TypeError('Failed to fetch');
+        return jsonResponse({ run: { ...liveRun(), run_state: body.run_state, ended_at: 'x' } });
+      },
+      runsGet: () => jsonResponse({ run: liveRun({ run_id: 'ssrun_2' }) }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    await tap('Record as completed');
+    expect(sends).toBe(1);
+    // The round clock's read finds ssrun_1 no longer live; the console asks what is and takes ssrun_2.
+    const answered = global.fetch as jest.Mock;
+    let refused = false;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!refused && String(input).endsWith('/runs/ssrun_1/timer')) {
+        refused = true;
+        return Promise.resolve(jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409));
+      }
+      return answered(input, init);
+    }) as unknown as typeof fetch;
+    await wait(10_500);
+    expect(refused).toBe(true);
+    // It asked what is live and now reads ssrun_2's own clock.
+    const since = (global.fetch as jest.Mock).mock.calls.map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? 'GET'} ${String(url)}`);
+    expect(since).toContain('GET /api/pilot/session-scripts/runs');
+    expect(since).toContain('GET /api/pilot/session-scripts/runs/ssrun_2/timer');
+    // ssrun_1's kept finish is sent again and lands: not the run this console is on.
+    await wait(RESEND_MS);
+    expect(sends).toBe(2);
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'ssrun_1', run_state: 'completed' }), false);
+    expect(onRunGone).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Pause session' })).toBeEnabled();
   });
 
   it('the intervention log is kept with its pair key and the account that made it, named without the athlete, resent with the same key, and logged once', async () => {

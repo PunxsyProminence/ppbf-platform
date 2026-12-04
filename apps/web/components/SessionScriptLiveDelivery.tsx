@@ -256,8 +256,12 @@ export type SettledRunSummary = Pick<SessionScriptRunRow, 'run_id' | 'script_id'
 
 interface SessionScriptLiveDeliveryProps {
   readonly initialRun: LiveSessionScriptRun;
-  /** The run settled (completed or abandoned) -- the server's settled row. */
-  readonly onSettled: (run: SettledRunSummary) => void;
+  /**
+   * The run settled (completed or abandoned) -- the server's settled row. `current` is false when
+   * that run is not the one this console is on now (a kept finish for the run it had before taking
+   * another over in place), said at once rather than after its onRunChange effect (lane SP14).
+   */
+  readonly onSettled: (run: SettledRunSummary, current: boolean) => void;
   /** The run is no longer live server-side and no live run replaced it. */
   readonly onRunGone: (message: string) => void;
   /**
@@ -501,8 +505,9 @@ export default function SessionScriptLiveDelivery({
     // Only this console's own run settling quiets it: a kept finish for the run it had before a
     // takeover in place lands as an earlier session's, and the console goes on with its run (the
     // page keeps it; OVERWATCH 7419556953 on #2432, reviewer A).
-    if (settled.run_id === runIdNow.current) settledHere.current = true;
-    onSettled(settled);
+    const current = settled.run_id === runIdNow.current;
+    if (current) settledHere.current = true;
+    onSettled(settled, current);
   }, [onSettled]);
   // SP-14 (lane SP14): the names of the members marked here when the finish was sent, so the page
   // can name them in what the finish answered. One finish is in hand at a time.
