@@ -33,11 +33,13 @@ export const EARNED_PAGE_NAME = 'Locker';
 export const EARNED_PAGE_SLUG = 'locker';
 
 /**
- * An adult's own page (FC-3b), at /EARNED_PAGE_SLUG. A name of its own, since a
- * coach and a parent already have a door called EARNED_PAGE_NAME, for an
- * athlete's page (FC-1c). Working name until Jason names it (asked on FC-3b).
+ * An adult's own page (FC-3b), and its path segment. Jason named it "What You
+ * Have Earned" (App Overwatch on PR 2428, 2026-12-04). A name and path of its
+ * own: a coach and a parent also have a door called EARNED_PAGE_NAME, at
+ * EARNED_PAGE_SLUG, for an athlete's page (FC-1c).
  */
 export const ADULT_EARNED_PAGE_NAME = 'What You Have Earned';
+export const ADULT_EARNED_PAGE_SLUG = 'earned';
 
 export type EarnedAudience = 'athlete' | 'family';
 

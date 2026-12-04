@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
-import { ADULT_EARNED_PAGE_NAME, AdultEarnedCard, EARNED_PAGE_SLUG, type AdultEarnedPayload } from '@/components/EarnedItemsCard';
+import { ADULT_EARNED_PAGE_NAME, ADULT_EARNED_PAGE_SLUG, AdultEarnedCard, type AdultEarnedPayload } from '@/components/EarnedItemsCard';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 
@@ -15,7 +15,7 @@ import { apiBase } from '@/lib/apiBase';
  * THEIR OWN CARD. The page names nobody: GET /api/pilot/earned/me takes no id
  * and reads only the signed-in account's records (App Overwatch, plan Q4 A:
  * the person only). A parent's child's page is a different page
- * (/parent/EARNED_PAGE_SLUG).
+ * (/parent/EARNED_PAGE_SLUG, the child's Locker).
  *
  * THE GATE. The plan's seven roles (section 5, line 6) as the client spells
  * them: organization_admin and admin are both 'admin' here
@@ -29,7 +29,7 @@ import { apiBase } from '@/lib/apiBase';
  * certifications on it are also listed on Certified & Cleared for every
  * signed-in member (plan section 4), so "only you see this" would mislead.
  *
- * The name is ADULT_EARNED_PAGE_NAME and the directory EARNED_PAGE_SLUG
+ * The name is ADULT_EARNED_PAGE_NAME and the directory ADULT_EARNED_PAGE_SLUG
  * (components/EarnedItemsCard.tsx). The <h1> stays a literal because the door
  * label test reads it (components/doorLabelsMatchTitles.test.ts); page.test.tsx
  * holds the h1, the door label, the constant and the directory equal.
@@ -96,7 +96,7 @@ export default function AdultEarnedPage() {
   return (
     <RoleStandaloneView
       roleLabel={ADULT_EARNED_PAGE_NAME}
-      routeLabel={`/${EARNED_PAGE_SLUG}`}
+      routeLabel={`/${ADULT_EARNED_PAGE_SLUG}`}
       allowedRoles={ADULT_CARD_PAGE_ROLES}
       showShellHeader={false}
     >

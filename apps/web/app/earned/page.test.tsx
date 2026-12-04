@@ -27,7 +27,7 @@ import type { ReactNode } from 'react';
 
 import AdultEarnedPage from './page';
 import { BUILDING } from '@/components/buildingMap';
-import { ADULT_EARNED_PAGE_NAME, EARNED_PAGE_NAME, EARNED_PAGE_SLUG } from '@/components/EarnedItemsCard';
+import { ADULT_EARNED_PAGE_NAME, ADULT_EARNED_PAGE_SLUG, EARNED_PAGE_NAME, EARNED_PAGE_SLUG } from '@/components/EarnedItemsCard';
 import { mapPilotRoleToClubRole } from '@/components/roleSession';
 import { ADULT_CARD_ROLES } from '@/src/server/pilot/adultEarnedItems';
 
@@ -136,12 +136,12 @@ describe('an adult\'s own earned page', () => {
 
 describe('one name, held in one constant', () => {
   const source = fs.readFileSync(path.join(__dirname, 'page.tsx'), 'utf8');
-  const door = BUILDING.find((each) => each.href === `/${EARNED_PAGE_SLUG}`);
+  const door = BUILDING.find((each) => each.href === `/${ADULT_EARNED_PAGE_SLUG}`);
 
   test('the h1, the door label and the directory all follow the constants', () => {
     const h1 = /<h1[^>]*>\s*([^<{]+?)\s*<\/h1>/.exec(source)?.[1];
     expect(h1).toBe(ADULT_EARNED_PAGE_NAME);
-    expect(path.basename(__dirname)).toBe(EARNED_PAGE_SLUG);
+    expect(path.basename(__dirname)).toBe(ADULT_EARNED_PAGE_SLUG);
     expect(door?.label).toBe(ADULT_EARNED_PAGE_NAME);
   });
 
@@ -157,5 +157,12 @@ describe('one name, held in one constant', () => {
 
   test('the name is not "Floor Card" (App Overwatch, plan GO)', () => {
     expect(ADULT_EARNED_PAGE_NAME.toLowerCase()).not.toContain('floor card');
+  });
+
+  test('the name is Jason\'s: "What You Have Earned", at /earned (App Overwatch on PR 2428, 2026-12-04)', () => {
+    expect(ADULT_EARNED_PAGE_NAME).toBe('What You Have Earned');
+    expect(ADULT_EARNED_PAGE_SLUG).toBe('earned');
+    // Its own path: the athlete's page took "locker" with its name.
+    expect(ADULT_EARNED_PAGE_SLUG).not.toBe(EARNED_PAGE_SLUG);
   });
 });
