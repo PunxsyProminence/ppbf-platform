@@ -59,6 +59,8 @@ New slug **`workout-template-not-set`**. Files, as the newest migration PR (#240
 
 ## 4. The import (PR-2)
 
+**Amended (App Overwatch, Q3 = C on #2441, 2026-12-04):** both columns keep `required: true`, so a file without either is refused (`missing_column`) as before; a blank cell in a column the file carries is accepted (the validator skips `missing_required` where a required column states `blankMeans`) and loads as NULL; `describe` marks the column `column`, and the AI prompt says `required column, may be blank`. Where this section or section 7 says otherwise, this line wins.
+
 `apps/web/src/server/pilot/contentImport/specs/templates.ts`:
 
 - `:82` `vocabulary('difficulty', ...)`: drop `required: true`; add `blankMeans: 'not set'`.

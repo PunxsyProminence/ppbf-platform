@@ -79,11 +79,12 @@ export const workoutTemplatesDataset: DatasetSpec = {
         systemColumn('superseded_at', '', 'set when a newer version is written'),
         text('name', 'The template name.', { required: true }),
         text('session_type', 'e.g. technical, footwork, sparring.', { required: true, label: true }),
-        // Difficulty and length may be "not set" (Jason, 2026-12-04; lane NOTSET): a blank loads as
-        // NULL once the workout-template-not-set migration has made both columns nullable.
-        vocabulary('difficulty', 'difficulty', 'Who it is pitched at.', { blankMeans: 'not set' }),
+        // Difficulty and length may be "not set" (Jason, 2026-12-04; lane NOTSET): a blank cell loads as
+        // NULL once the workout-template-not-set migration has made both columns nullable. The columns stay
+        // required: a file that leaves one out says nothing and is refused (App Overwatch, Q3 = C on #2441).
+        vocabulary('difficulty', 'difficulty', 'Who it is pitched at.', { required: true, blankMeans: 'not set' }),
         text('age_band', 'e.g. any, youth, adult, youth_and_adult.', { blankDefault: 'any', label: true }),
-        integer('duration_minutes', 'Session length, 1 to 180 minutes.', { blankMeans: 'not set', bound: 'template_duration_minutes' }),
+        integer('duration_minutes', 'Session length, 1 to 180 minutes.', { required: true, blankMeans: 'not set', bound: 'template_duration_minutes' }),
         text('intent', 'What the session is for.', { required: true }),
         text('coach_notes', 'Coach notes.'),
         bool('requires_coach_authorization', 'A coach must authorize it.', { blankDefault: 'false' }),

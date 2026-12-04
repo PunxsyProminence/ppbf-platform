@@ -725,7 +725,7 @@ describe('workout templates', () => {
 
   // Jason, 2026-12-04 (lane NOTSET): a template's difficulty and length may be "not set". Needs the
   // workout-template-not-set migration, which the full schema applies.
-  it('a blank difficulty or length loads as not set (NULL); the same file again is unchanged; setting one, or clearing it by a blank cell or by leaving the columns out, is a new version, and every older version keeps its values', async () => {
+  it('a blank difficulty or length loads as not set (NULL); the same file again is unchanged; setting one, or clearing it by a blank cell, is a new version, and every older version keeps its values; a file without the columns is refused', async () => {
     const admin = await createGymWithDisciplines('gym_not_set');
     const template = MINT.template('Open rounds');
     const items = [itemRow(template, 1, '', { item_id: MINT.templateItem(template, '1'), free_text_drill: 'Shadowbox two rounds' })];
@@ -755,15 +755,28 @@ describe('workout templates', () => {
       { version: 2, active: true, difficulty: 'advanced', duration_minutes: 60 },
     ]);
 
-    // A file without the two columns reads them as blank: a revision back to not set; v2 keeps its values.
+    // A file without the two columns says nothing about them: refused, naming each, and nothing is written
+    // (App Overwatch, Q3 = C on #2441). Only a blank cell means not set.
     const { header } = readCsv(committedText(TEMPLATES_CSV));
     const without = header.filter((name) => name !== 'difficulty' && name !== 'duration_minutes');
     const row = templateRow(template, { name: 'Open rounds' });
     const noColumns = { [TEMPLATES_CSV]: writeCsv(without, [without.map((name) => row[name] ?? '')]), [ITEMS_CSV]: csv(ITEMS_CSV, items) };
-    const third = await plan('gym_not_set', admin, noColumns);
+    const omitted = await plan('gym_not_set', admin, noColumns);
+    expect(omitted.blocking.map((finding) => [finding.code, finding.column]).sort()).toEqual([
+      ['missing_column', 'difficulty'],
+      ['missing_column', 'duration_minutes'],
+    ]);
+    await expect(applyCommitted('gym_not_set', admin, noColumns, omitted.planHash)).rejects.toThrow();
+    expect(await facts()).toEqual([
+      { version: 1, active: false, difficulty: null, duration_minutes: null },
+      { version: 2, active: true, difficulty: 'advanced', duration_minutes: 60 },
+    ]);
+
+    // Blank cells in columns the file carries: a revision back to not set; v2 keeps its values.
+    const third = await plan('gym_not_set', admin, withRow({ difficulty: '', duration_minutes: '' }));
     expect(third.blocking).toEqual([]);
     expect(unitOf(third, 'workout-templates', template)).toMatchObject({ outcome: 'new_version', fromVersion: 2, toVersion: 3 });
-    await applyCommitted('gym_not_set', admin, noColumns, third.planHash);
+    await applyCommitted('gym_not_set', admin, withRow({ difficulty: '', duration_minutes: '' }), third.planHash);
     expect(await facts()).toEqual([
       { version: 1, active: false, difficulty: null, duration_minutes: null },
       { version: 2, active: false, difficulty: 'advanced', duration_minutes: 60 },

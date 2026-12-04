@@ -412,8 +412,9 @@ describe('organization, placeholders, media and tool-decided columns', () => {
 });
 
 describe('file shape', () => {
-  // Jason, 2026-12-04 (lane NOTSET): a workout template's difficulty and length may be "not set".
-  it('a template may leave difficulty and duration_minutes blank, or the file may leave the columns out; a written value is still checked', () => {
+  // Jason, 2026-12-04 (lane NOTSET): a workout template's difficulty and length may be "not set". A blank
+  // cell says so; a file that leaves the column out says nothing and is refused (App Overwatch, Q3 = C on #2441).
+  it('a template may leave difficulty and duration_minutes blank, but the file must carry both columns; a written value is still checked', () => {
     const TEMPLATES = 'seed_workout_templates.csv';
     const template = (overrides: Record<string, string> = {}) => ({
       organization_id: '{{PPBF_ORG_ID}}',
@@ -435,7 +436,10 @@ describe('file shape', () => {
 
     expect(codes(run(templatePackage([template()])))).toEqual([]);
     expect(codes(run(templatePackage([template({ difficulty: '', duration_minutes: '' })])))).toEqual([]);
-    expect(codes(run(templatePackage([template()], headerWithout('difficulty', 'duration_minutes'))))).toEqual([]);
+    const named = (result: ValidationResult) => result.blocking.map((finding) => `${finding.code}:${finding.column ?? ''}`).sort();
+    expect(named(run(templatePackage([template()], headerWithout('difficulty'))))).toEqual(['missing_column:difficulty']);
+    expect(named(run(templatePackage([template()], headerWithout('duration_minutes'))))).toEqual(['missing_column:duration_minutes']);
+    expect(named(run(templatePackage([template()], headerWithout('difficulty', 'duration_minutes'))))).toEqual(['missing_column:difficulty', 'missing_column:duration_minutes']);
 
     expect(codes(run(templatePackage([template({ difficulty: 'easy' })])))).toEqual(['unknown_value']);
     expect(codes(run(templatePackage([template({ duration_minutes: '0' })])))).toEqual(['out_of_range']);
