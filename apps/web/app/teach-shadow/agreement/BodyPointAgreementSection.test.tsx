@@ -10,7 +10,8 @@
 // pass; below the clip minimum only counts show, in the page's own words;
 // figures that are not the route's shape are an error, not a crash; a new
 // study starts from nothing; the section sits on the kiosk surface; and a late
-// answer for another study is dropped.
+// answer for another study, or for an earlier request for the same study, is
+// dropped.
 
 import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -458,6 +459,88 @@ test('a late refusal for the study before is not shown under the one now chosen'
   await releaseFirst(answer(403, { error: 'Forbidden: role not allowed' }));
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.getByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+});
+
+/** Only the FIRST request for proj-1 waits to be released; a later one for proj-1, and every other study, answers at once. */
+function holdFirstRequestOnly(now: unknown) {
+  let release: (value: unknown) => void = () => {};
+  let held = false;
+  global.fetch = jest.fn((input: RequestInfo | URL) => {
+    if (!held && String(input).endsWith(URL_FOR('proj-1'))) {
+      held = true;
+      return new Promise((resolve) => { release = resolve; });
+    }
+    return Promise.resolve(answer(200, now));
+  }) as unknown as typeof fetch;
+  return (late: unknown) => act(async () => {
+    release(late);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+  });
+}
+
+test('A, then B, then A again: the first answer for A, arriving last, is not shown over the newer one', async () => {
+  const releaseFirst = holdFirstRequestOnly(payload({ two: { clipsCompared: 8 } }));
+  const view = render(<BodyPointAgreementSection studyId="proj-1" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-2" />);
+  expect(await screen.findByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+  view.rerender(<BodyPointAgreementSection studyId="proj-1" />);
+  expect(await screen.findByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+
+  await releaseFirst(answer(200, payload({ two: { clipsCompared: 1 } })));
+  expect(screen.getByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+});
+
+test('A, then B, then A again: a late refusal of the first request for A is not shown over the newer answer', async () => {
+  const releaseFirst = holdFirstRequestOnly(payload({ two: { clipsCompared: 8 } }));
+  const view = render(<BodyPointAgreementSection studyId="proj-1" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-2" />);
+  expect(await screen.findByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+  view.rerender(<BodyPointAgreementSection studyId="proj-1" />);
+  expect(await screen.findByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+
+  await releaseFirst(answer(403, { error: 'Forbidden: role not allowed' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+});
+
+/** Every request waits until the test answers it, by its place in the order the requests were made. */
+function holdEveryRequest() {
+  const waiting: Array<(value: unknown) => void> = [];
+  global.fetch = jest.fn(() => new Promise((resolve) => { waiting.push(resolve); })) as unknown as typeof fetch;
+  return (index: number, value: unknown) => act(async () => {
+    waiting[index](value);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+  });
+}
+
+test('A, then B, then A again, with no answer yet: answers for B and for the first A, arriving early, are not shown', async () => {
+  const answerRequest = holdEveryRequest();
+  const view = render(<BodyPointAgreementSection studyId="proj-1" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-2" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-1" />);
+
+  await answerRequest(1, answer(200, payload({ two: { clipsCompared: 3 } })));
+  expect(screen.queryByTestId(/^block-/)).not.toBeInTheDocument();
+  expect(screen.getByText('Reading body points…')).toBeInTheDocument();
+  await answerRequest(0, answer(200, payload({ two: { clipsCompared: 1 } })));
+  expect(screen.queryByTestId(/^block-/)).not.toBeInTheDocument();
+  expect(screen.getByText('Reading body points…')).toBeInTheDocument();
+
+  await answerRequest(2, answer(200, payload({ two: { clipsCompared: 8 } })));
+  expect(screen.getByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+});
+
+test('A, then B, then A again: the first A answering early, then the newest A refused, shows the refusal alone', async () => {
+  const answerRequest = holdEveryRequest();
+  const view = render(<BodyPointAgreementSection studyId="proj-1" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-2" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-1" />);
+
+  await answerRequest(0, answer(200, payload({ two: { clipsCompared: 1 } })));
+  expect(screen.queryByTestId(/^block-/)).not.toBeInTheDocument();
+  await answerRequest(2, answer(403, { error: 'Forbidden: role not allowed' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Forbidden: role not allowed');
+  expect(screen.queryByTestId(/^block-/)).not.toBeInTheDocument();
 });
 
 test('the section is on the kiosk surface, so its text and button meet the floor sizes', async () => {

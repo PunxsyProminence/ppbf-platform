@@ -1987,21 +1987,68 @@ describe('the age group on a template row', () => {
   });
 });
 
-// Defensive: the database keeps the four fields NOT NULL (OD-2026-11-17-001), but a
-// reader that met an empty one must still show a clean line and open.
+// A template's difficulty and length may be "not set" (Jason, 2026-12-04: "showing "not set" for length and
+// difficulty"; lane NOTSET). The page says so in those words, and never "null", "undefined", "0 min" or
+// "Not written yet" for either. session_type and intent stay NOT NULL (OD-2026-11-17-001); a reader that met
+// an empty one must still show a clean line and open.
 describe('a template row with fields left empty', () => {
-  it('shows no "null min", no empty plaque and no stray separators, and still opens', async () => {
-    mockFetch(() => jsonResponse({ templates: [{ ...BOXING_FUNDAMENTALS, difficulty: null, duration_minutes: null, session_type: '', intent: '' }] }));
+  const NOT_SET_TEMPLATE = { ...BOXING_FUNDAMENTALS, difficulty: null, duration_minutes: null };
+  const cardOf = async (name: string) => (await screen.findByText(name)).closest('article') as HTMLElement;
+
+  it('the card says "difficulty not set" and "length not set", and still opens', async () => {
+    mockFetch(() => jsonResponse({ templates: [NOT_SET_TEMPLATE] }));
 
     render(<CoachWorkoutTemplatesPage />);
 
-    const card = (await screen.findByText('Boxing Fundamentals 60')).closest('article')!;
+    const card = await cardOf('Boxing Fundamentals 60');
+    expect(within(card).getByText('difficulty not set')).toHaveClass('plaque');
+    expect(within(card).getByText('group class -- 11-14 -- length not set')).toBeInTheDocument();
+    expect(card.textContent).not.toMatch(/null|undefined|0 min|Not written yet/);
+    expect(within(card).getByRole('button', { name: 'Open template' })).toBeEnabled();
+  });
+
+  it('one set and one not: each says what it is', async () => {
+    mockFetch(() => jsonResponse({ templates: [
+      { ...BOXING_FUNDAMENTALS, difficulty: 'elite', duration_minutes: null },
+      { ...BOXING_FUNDAMENTALS, template_id: 'wt-2', lineage_id: 'lin-2', name: 'Open rounds', difficulty: null, duration_minutes: 45 },
+    ] }));
+
+    render(<CoachWorkoutTemplatesPage />);
+
+    const elite = await cardOf('Boxing Fundamentals 60');
+    expect(within(elite).getByText('elite')).toHaveClass('plaque');
+    expect(within(elite).getByText('group class -- 11-14 -- length not set')).toBeInTheDocument();
+    const open = await cardOf('Open rounds');
+    expect(within(open).getByText('difficulty not set')).toHaveClass('plaque');
+    expect(within(open).getByText('group class -- 11-14 -- 45 min')).toBeInTheDocument();
+  });
+
+  it('the opened template lists Difficulty and Minutes as "not set"; an empty intent still reads "Not written yet"', async () => {
+    mockFetch((url) => (url.includes('template_id')
+      ? jsonResponse({ template: { ...NOT_SET_TEMPLATE, intent: '' }, items: [item()] })
+      : jsonResponse({ templates: [NOT_SET_TEMPLATE] })));
+
+    render(<CoachWorkoutTemplatesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /open template/i }));
+    await screen.findByText('Rope intervals');
+
+    const fact = (label: string) => screen.getByText(label, { selector: 'dt' }).nextElementSibling as HTMLElement;
+    expect(fact('Difficulty')).toHaveTextContent(/^not set$/);
+    expect(fact('Minutes')).toHaveTextContent(/^not set$/);
+    expect(fact('Intent')).toHaveTextContent(/^Not written yet$/);
+  });
+
+  it('shows no stray separators when the session type is blank, and an empty intent says so', async () => {
+    mockFetch(() => jsonResponse({ templates: [{ ...NOT_SET_TEMPLATE, session_type: '', intent: '' }] }));
+
+    render(<CoachWorkoutTemplatesPage />);
+
+    const card = await cardOf('Boxing Fundamentals 60');
     expect(card.textContent).not.toMatch(/null|undefined/);
-    expect(card.querySelector('.plaque')).toBeNull();
-    expect(within(card as HTMLElement).getByText('11-14')).toBeInTheDocument();
+    expect(within(card).getByText('11-14 -- length not set')).toBeInTheDocument();
     // The blank intent says so rather than leaving the card looking complete.
-    expect(within(card as HTMLElement).getByText('Not written yet')).toBeInTheDocument();
-    expect(within(card as HTMLElement).getByRole('button', { name: 'Open template' })).toBeEnabled();
+    expect(within(card).getByText('Not written yet')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Open template' })).toBeEnabled();
   });
 
   it('keeps the full line when every field is there', async () => {

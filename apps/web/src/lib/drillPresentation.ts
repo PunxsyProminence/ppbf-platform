@@ -29,6 +29,13 @@ export function humanizeContactLevel(value: string | null | undefined): string {
  */
 export const NOT_WRITTEN_YET = 'Not written yet';
 
+/**
+ * What a reader sees where a workout template's difficulty or length is not set
+ * (Jason, 2026-12-04: "showing "not set" for length and difficulty"; lane NOTSET).
+ * Lower case, as he wrote it. Content is shown as written; this only names the gap.
+ */
+export const NOT_SET = 'not set';
+
 /** True when a text field holds nothing a reader could use. */
 export function isNotWritten(text: string | null | undefined): boolean {
   return (text ?? '').trim() === '';
