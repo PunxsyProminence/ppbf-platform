@@ -38,7 +38,8 @@ interface RouteContext {
  * The P14 notes on a finish that sent levels (SP14-2b; appNotes.ts sessionRunNotes), evaluated after
  * the finish committed, for the members it saved at a sparring level. They never fail the finish: no
  * field when nobody saved at a sparring level, `app_notes: null` when they could not be checked. A
- * resend (`replay`) writes no showing.
+ * resend (`replay`) writes no showing. sessionRunNotes never throws; the catch here keeps it so if it
+ * ever did, since the finish has already committed and a 500 would send the screen into resending.
  */
 async function notesOnFinish(
   organizationId: string,
@@ -47,15 +48,20 @@ async function notesOnFinish(
   levels: ContactLevelsAnswer,
   replay: boolean,
 ): Promise<{ app_notes?: Awaited<ReturnType<typeof sessionRunNotes>> }> {
-  const notes = await sessionRunNotes({
-    organizationId,
-    shownToAccountId: accountId,
-    runId: run.run_id,
-    startedAt: run.started_at,
-    saved: levels.contact_levels.saved,
-    replay,
-  });
-  return notes === undefined ? {} : { app_notes: notes };
+  try {
+    const notes = await sessionRunNotes({
+      organizationId,
+      shownToAccountId: accountId,
+      runId: run.run_id,
+      startedAt: run.started_at,
+      saved: levels.contact_levels.saved,
+      replay,
+    });
+    return notes === undefined ? {} : { app_notes: notes };
+  } catch (error) {
+    console.error({ event: 'app-notes-session-run-failed', name: error instanceof Error ? error.name : 'unknown' });
+    return { app_notes: null };
+  }
 }
 
 // Moving a live run: cursor, pause, resume, finish, the coach's "Show on TV" switch, and the class

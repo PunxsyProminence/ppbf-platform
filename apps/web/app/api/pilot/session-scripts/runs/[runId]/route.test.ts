@@ -845,11 +845,31 @@ describe('the P14 notes on a finish with levels', () => {
     expect(mockNotes.mock.calls.map(([input]) => input.replay)).toEqual([false, true]);
   });
 
-  it('a finish without levels never asks for notes, plain or keyed', async () => {
+  it('a finish without levels never asks for notes, plain or keyed, and answers as before', async () => {
     mockFinish.mockResolvedValue(settled as never);
     mockKeyed.mockResolvedValue({ run: settled, replayed: false } as never);
-    await patch({ action: 'finish' });
-    await patch({ action: 'finish', request_key: 'key-1' });
+    const plain = await patch({ action: 'finish' });
+    expect(plain.status).toBe(200);
+    await expect(plain.json()).resolves.toEqual({ run: settled });
+    const keyed = await patch({ action: 'finish', request_key: 'key-1' });
+    expect(keyed.status).toBe(200);
+    await expect(keyed.json()).resolves.toEqual({ run: settled });
     expect(mockNotes).not.toHaveBeenCalled();
+  });
+
+  it('if the notes ever threw, the settled finish still answers 200, with the notes as not checked', async () => {
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      mockNotes.mockRejectedValueOnce(new Error('boom'));
+      const plain = await patch(body);
+      expect(plain.status).toBe(200);
+      await expect(plain.json()).resolves.toEqual({ ...SPARRING, app_notes: null, run: settled });
+      mockNotes.mockRejectedValueOnce(new Error('boom'));
+      const keyed = await patch({ ...body, request_key: 'key-1' });
+      expect(keyed.status).toBe(200);
+      await expect(keyed.json()).resolves.toEqual({ ...SPARRING, app_notes: null, run: settled });
+    } finally {
+      quiet.mockRestore();
+    }
   });
 });

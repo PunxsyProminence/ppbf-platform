@@ -434,11 +434,12 @@ export async function recordShowings<T extends { key: AppNoteKey; athlete_id: st
 }
 
 /**
- * A resend's showings: the notes as shown the first time, writing nothing. Each
- * note takes the showing already recorded for this member, key and source (its
- * display and event id, so "seen" still taps the same row); a note with none
- * shows in full and unrecorded, as one that could not be recorded does. Never
- * throws: a failed read leaves every note unrecorded, in full.
+ * A resend's showings, writing nothing. Each note takes the showing already
+ * recorded for this member, key and source (its display and event id, so "seen"
+ * still taps the same row); a note with none shows in full and unrecorded, as
+ * one that could not be recorded does. A deleted member's showings are not read
+ * (deletion scope B). Never throws: a failed read leaves every note unrecorded,
+ * in full.
  */
 async function recordedShowings<T extends { key: AppNoteKey; athlete_id: string }>(
   context: ShowingContext,
@@ -452,6 +453,7 @@ async function recordedShowings<T extends { key: AppNoteKey; athlete_id: string 
          from pilot.app_note_events e
         where e.organization_id = $1 and e.source_kind = $2 and e.source_id = $3
           and e.athlete_id = any($4::text[])
+          and ${athleteNotDeletedSql('e')}
         order by e.shown_at, e.event_id`,
       [context.organizationId, context.sourceKind, context.sourceId, [...new Set(notes.map((note) => note.athlete_id))]],
     );
@@ -612,6 +614,29 @@ export async function notesForAssignedWork(input: {
   }
 }
 
+async function liveMembersShownHere(
+  organizationId: string,
+  runId: string,
+  athleteIds: readonly string[],
+): Promise<{ live: string[]; shownHere: Set<string> }> {
+  // Which of these members are not deleted (deletion scope B), and which already have a showing
+  // recorded under this run: none on a first finish, the ones the first answer showed on a resend.
+  const rows = await query<{ athlete_id: string; shown_here: boolean }>(
+    `select a.athlete_id,
+            exists (select 1 from pilot.app_note_events e
+                     where e.organization_id = a.organization_id and e.athlete_id = a.athlete_id
+                       and e.source_kind = 'session_run' and e.source_id = $3) as shown_here
+       from pilot.athletes a
+      where a.organization_id = $1 and a.athlete_id = any($2::text[]) and a.deleted_at is null`,
+    [organizationId, [...athleteIds], runId],
+  );
+  const found = new Set(rows.map((row) => row.athlete_id));
+  return {
+    live: athleteIds.filter((id) => found.has(id)),
+    shownHere: new Set(rows.filter((row) => row.shown_here).map((row) => row.athlete_id)),
+  };
+}
+
 /**
  * The notes on End session's finish (lane SP14, SP-14; plan PR #2410 section 5),
  * after the finish committed: for each member whose level saved at a sparring
@@ -623,10 +648,17 @@ export async function notesForAssignedWork(input: {
  * day P22 checked the levels on.
  *   - undefined: nobody saved at a sparring level. No notes (D-Q01), and the
  *     finish's answer carries none.
- *   - null: whether a member had a segment that day could not be read. The
- *     screen says the notes could not be checked; never "no notes".
- * A resend of a finish that landed (`replay`) evaluates them again and writes
- * nothing, reusing this run's recorded showings (recordedShowings).
+ *   - null: the members, or whether they had a segment that day, could not be
+ *     read. The screen says the notes could not be checked; never "no notes".
+ * A resend of a finish that landed (`replay`) writes nothing. It shows again
+ * the notes this run recorded (recordedShowings), each with its display and
+ * event id. A member this run already recorded a showing for keeps their notes
+ * even if a segment was saved for that day since, because they may never have
+ * seen the first answer (the usual reason for a resend). The notes are
+ * evaluated again on the same day: a recorded note whose facts no longer hold
+ * is left out, because its on-file lines can only be read as they are now, and
+ * a note with no recorded showing shows in full, unrecorded.
+ * A member deleted since the save has no notes (deletion scope B).
  * Never throws.
  */
 export async function sessionRunNotes(input: {
@@ -643,9 +675,10 @@ export async function sessionRunNotes(input: {
   if (!sparring.length) return undefined;
   try {
     const day = input.startedAt ? gymDayOf(input.startedAt) : gymToday();
-    const withSegment = await membersWithSparringOn(input.organizationId, sparring, day);
+    const { live, shownHere } = await liveMembersShownHere(input.organizationId, input.runId, sparring);
+    const withSegment = await membersWithSparringOn(input.organizationId, live.filter((id) => !shownHere.has(id)), day);
     const result: SparringNotesResult = { notes: [], unchecked: [] };
-    for (const athleteId of sparring) {
+    for (const athleteId of live) {
       if (withSegment.has(athleteId)) continue;
       const one = await memberSparringNotes({
         organizationId: input.organizationId,

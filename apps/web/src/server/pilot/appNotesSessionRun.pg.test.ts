@@ -82,6 +82,8 @@ jest.mock('./http', () => {
 });
 
 import { PATCH } from '../../../app/api/pilot/session-scripts/runs/[runId]/route';
+import { sessionRunNotes } from './appNotes';
+import { recordPhysical } from './athletePhysicals';
 import { requirePrincipal } from './http';
 import { gymDayOf } from './medicalRestrictions';
 import { setRunAthletePresent } from './sessionRunAthletes';
@@ -222,11 +224,22 @@ async function finish(gym: Gym, runId: string, body: Record<string, unknown>): P
 
 const levels = (...rows: Array<[string, string]>) => rows.map(([athlete_id, contact_level]) => ({ athlete_id, contact_level }));
 
-/** A sparring segment for this member on `day`: on its own session_date, or linked to an activity on that day. */
-async function segment(gym: Gym, athleteId: string, day: string, via: 'session_date' | 'activity' = 'session_date') {
+/**
+ * A sparring segment for this member on `day`: on its own session_date, or (`via: 'activity'`) linked
+ * to an activity on that day, with no session_date of its own unless `ownDate` gives one (which then
+ * wins, as countHardOrOpenSparringDays reads it). `stage` is its contact stage; null when not given.
+ */
+async function segment(
+  gym: Gym,
+  athleteId: string,
+  day: string,
+  options: { via?: 'session_date' | 'activity'; ownDate?: string; stage?: string } = {},
+) {
   gymCount += 1;
   const exposureId = `exp-${gymCount}`;
-  if (via === 'activity') {
+  let activityId: string | null = null;
+  if (options.via === 'activity') {
+    activityId = `act-${gymCount}`;
     const personId = `acct-${athleteId}-${gymCount}`;
     await client.query(`insert into pilot.accounts (account_id, role, organization_id) values ($1, 'athlete', $2)`, [personId, gym.organizationId]);
     await client.query(
@@ -234,27 +247,58 @@ async function segment(gym: Gym, athleteId: string, day: string, via: 'session_d
          (organization_id, activity_id, person_account_id, athlete_id, activity_domain, activity_type,
           occurred_on, duration_minutes, capture_method, recorded_by_role, recorded_by_account_id)
        values ($1, $2, $3, $4, 'boxing_training', 'sparring_session', $5::date, 60, 'door_terminal', 'coach', $6)`,
-      [gym.organizationId, `act-${gymCount}`, personId, athleteId, day, gym.coachId],
+      [gym.organizationId, activityId, personId, athleteId, day, gym.coachId],
     );
-    await client.query(
-      `insert into pilot.sparring_exposure
-         (organization_id, exposure_id, activity_id, athlete_id, segment_number, sparring_type,
-          time_under_impact_sec, coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id)
-       values ($1, $2, $3, $4, 1, 'play', 20, 'light', 'none', $5)`,
-      [gym.organizationId, exposureId, `act-${gymCount}`, athleteId, gym.coachId],
-    );
-    return;
   }
+  const sessionDate = options.via === 'activity' ? options.ownDate ?? null : day;
   await client.query(
     `insert into pilot.sparring_exposure
-       (organization_id, exposure_id, athlete_id, session_date, segment_number, sparring_type,
-        time_under_impact_sec, coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id)
-     values ($1, $2, $3, $4::date, 1, 'play', 20, 'light', 'none', $5)`,
-    [gym.organizationId, exposureId, athleteId, day, gym.coachId],
+       (organization_id, exposure_id, activity_id, athlete_id, session_date, segment_number, sparring_type,
+        time_under_impact_sec, coach_observed_intensity, coach_observed_head_contact, supervising_coach_account_id, contact_stage)
+     values ($1, $2, $3, $4, $5::date, 1, 'play', 20, 'light', 'none', $6, $7)`,
+    [gym.organizationId, exposureId, activityId, athleteId, sessionDate, gym.coachId, options.stage ?? null],
   );
 }
 
-/** Every showing recorded in this gym. */
+/** Another member in this gym, live, with the same fixture facts as the three newGym makes. */
+async function addAthlete(gym: Gym, athleteId: string) {
+  await client.query(
+    `insert into pilot.athletes
+       (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag,
+        coach_id, created_at, updated_at)
+     values ($1, $2, $2, '2012-01-01', '100', 'active', 'contact', true, $3, now(), now())`,
+    [gym.organizationId, athleteId, gym.coachId],
+  );
+  return athleteId;
+}
+
+/** A current USA Boxing athlete physical for this member, examined on `examDate`. */
+async function physicalOn(gym: Gym, athleteId: string, examDate: string) {
+  await recordPhysical({
+    organizationId: gym.organizationId, athleteId, formKind: 'usab_athlete', examDate, signerCredential: 'MD',
+    outcome: 'cleared_without_restriction', eyeExamOn: null, ekgResult: null, ekgOn: null, note: '',
+    actorAccountId: gym.coachId, actorRole: 'coach',
+  });
+}
+
+const deleteAthletes = (gym: Gym, athleteIds: string[]) => client.query(
+  `update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = any($2::text[])`,
+  [gym.organizationId, athleteIds],
+);
+
+/** The run's state and each member's stored level, read from the database, not the answer. */
+async function storedRun(gym: Gym, runId: string, db: Client = client) {
+  const { rows: runs } = await db.query<{ run_state: string }>(
+    `select run_state from pilot.session_script_runs where organization_id = $1 and run_id = $2`,
+    [gym.organizationId, runId],
+  );
+  const { rows: marks } = await db.query<{ athlete_id: string; contact_level: string | null }>(
+    `select athlete_id, contact_level from pilot.session_run_athletes where organization_id = $1 and run_id = $2 order by athlete_id`,
+    [gym.organizationId, runId],
+  );
+  return { run_state: runs[0]?.run_state, marks: Object.fromEntries(marks.map((m) => [m.athlete_id, m.contact_level])) };
+}
+
 async function showings(gym: Gym, db: Client = client) {
   const { rows } = await db.query<{
     event_id: string; note_key: string; athlete_id: string; source_kind: string; source_id: string; display: string; shown_to_account_id: string;
@@ -402,13 +446,18 @@ describe('who has notes at the finish', () => {
     },
   );
 
-  test('a member with a segment that day has none (its own day or its activity\'s); a segment on another day does not count', async () => {
+  test('a member with a segment that day, at any stage, has none (its own day or its activity\'s); another day or another gym does not count', async () => {
     const gym = await newGym('segment');
     const runId = await liveRunWith(gym, [gym.ada, gym.ben, gym.cy]);
     const day = await runDay(gym, runId);
-    await segment(gym, gym.ada, dayBefore(day));
-    await segment(gym, gym.ben, day);
-    await segment(gym, gym.cy, day, 'activity');
+    // ada: her segment's own date is the day before; the activity it is linked to is on the day. Its own date wins.
+    await segment(gym, gym.ada, day, { via: 'activity', ownDate: dayBefore(day) });
+    // The same member id in another gym (ids repeat across gyms) with a segment on the day.
+    const elsewhere = await newGym('segment-elsewhere');
+    await segment(elsewhere, elsewhere.ada, day);
+    // ben: a segment that day at a stage below sparring still counts; cy: one by its activity's day.
+    await segment(gym, gym.ben, day, { stage: 'light_technical' });
+    await segment(gym, gym.cy, day, { via: 'activity' });
 
     const answer = await finish(gym, runId, {
       athlete_contact_levels: levels([gym.ada, 'open_sparring'], [gym.ben, 'open_sparring'], [gym.cy, 'controlled_sparring']),
@@ -420,16 +469,19 @@ describe('who has notes at the finish', () => {
     expect((await showings(gym)).map((row) => row.athlete_id)).toEqual([gym.ada, gym.ada]);
   });
 
-  test('below sparring, at Not set, or with only the session at sparring: no notes, nothing recorded, and no notes field', async () => {
+  test('below sparring, at Not set (not sent), or with only the session at sparring: no notes, nothing recorded, and no notes field', async () => {
     const gym = await newGym('below');
-    const runId = await liveRunWith(gym, [gym.ada, gym.ben, gym.cy]);
+    const dee = await addAthlete(gym, 'athlete-dee');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben, gym.cy, dee]);
 
+    // dee is marked here and left at Not set: the screen sends no level for her.
     const answer = await finish(gym, runId, {
       contact_level_reached: 'open_sparring',
       athlete_contact_levels: levels([gym.ada, 'conditioned'], [gym.ben, 'light_technical'], [gym.cy, 'none']),
     });
 
     expect(answer.contact_levels.saved).toHaveLength(3);
+    expect((await storedRun(gym, runId)).marks[dee]).toBeNull();
     expect(answer).not.toHaveProperty('app_notes');
     expect(await showings(gym)).toEqual([]);
   });
@@ -465,15 +517,17 @@ describe('who has notes at the finish', () => {
 describe('the day', () => {
   test('a segment on the gym day the session started counts; one on the start\'s UTC date or delivered_on does not', async () => {
     const gym = await newGym('day');
-    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben, gym.cy]);
     const sessionDay = dayBefore(await runDay(gym, runId), 3);
     const nextDay = dayAfter(sessionDay);
-    // Started at 10pm in the gym on sessionDay, which in UTC is already nextDay; delivered_on says nextDay too.
+    // delivered_on two days on, so that no reading of it (as a date, or as a UTC midnight in the gym) is sessionDay or nextDay.
+    const deliveredDay = dayAfter(nextDay);
+    // Started at 10pm in the gym on sessionDay, which in UTC is already nextDay.
     await client.query(
       `update pilot.session_script_runs
           set started_at = ($3::date + time '22:00') at time zone 'America/New_York', delivered_on = $4::date
         where organization_id = $1 and run_id = $2`,
-      [gym.organizationId, runId, sessionDay, nextDay],
+      [gym.organizationId, runId, sessionDay, deliveredDay],
     );
     const { rows } = await client.query<{ utc_day: string }>(
       `select to_char(started_at at time zone 'UTC', 'YYYY-MM-DD') as utc_day from pilot.session_script_runs where organization_id = $1 and run_id = $2`,
@@ -482,10 +536,37 @@ describe('the day', () => {
     expect(rows[0].utc_day).toBe(nextDay);
     await segment(gym, gym.ada, sessionDay);
     await segment(gym, gym.ben, nextDay);
+    await segment(gym, gym.cy, deliveredDay);
+
+    const answer = await finish(gym, runId, {
+      athlete_contact_levels: levels([gym.ada, 'open_sparring'], [gym.ben, 'open_sparring'], [gym.cy, 'open_sparring']),
+    });
+
+    expect(shownIn(answer)).toEqual([gym.ben, gym.cy].flatMap((athlete_id) => SHOWN.map((key) => ({ key, athlete_id, display: 'full' }))));
+  });
+
+  test('the notes are judged on the session\'s day: a physical examined after it does not count, one before it does', async () => {
+    const gym = await newGym('day-facts');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
+    const today = await runDay(gym, runId);
+    const sessionDay = dayBefore(today, 3);
+    await client.query(
+      `update pilot.session_script_runs
+          set started_at = ($3::date + time '18:00') at time zone 'America/New_York', delivered_on = $3::date
+        where organization_id = $1 and run_id = $2`,
+      [gym.organizationId, runId, sessionDay],
+    );
+    // ada's physical is current today but was examined after the session; ben's was current on the session's day.
+    await physicalOn(gym, gym.ada, dayBefore(today, 1));
+    await physicalOn(gym, gym.ben, dayBefore(sessionDay, 30));
 
     const answer = await finish(gym, runId, { athlete_contact_levels: levels([gym.ada, 'open_sparring'], [gym.ben, 'open_sparring']) });
 
-    expect(shownIn(answer)).toEqual(SHOWN.map((key) => ({ key, athlete_id: gym.ben, display: 'full' })));
+    expect(shownIn(answer)).toEqual([
+      { key: 'no_current_physical', athlete_id: gym.ada, display: 'full' },
+      { key: 'not_covered_usab', athlete_id: gym.ada, display: 'full' },
+      { key: 'not_covered_usab', athlete_id: gym.ben, display: 'full' },
+    ]);
   });
 });
 
@@ -509,19 +590,48 @@ describe('full, then a badge', () => {
 });
 
 describe('a resend of a keyed finish', () => {
-  test('answers the same notes and the same showings, and records nothing', async () => {
+  test('answers the same notes and the same showings, each member\'s own, and records nothing', async () => {
     const gym = await newGym('resend');
-    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
-    const body = { athlete_contact_levels: levels([gym.ada, 'open_sparring'], [gym.ben, 'conditioned']), request_key: 'key-1' };
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben, gym.cy]);
+    const body = {
+      athlete_contact_levels: levels([gym.ada, 'open_sparring'], [gym.ben, 'controlled_sparring'], [gym.cy, 'conditioned']),
+      request_key: 'key-1',
+    };
 
     const first = await finish(gym, runId, body);
     const recorded = await showings(gym);
-    expect(recorded).toHaveLength(2);
+    expect(recorded).toHaveLength(4);
+    const ownRow = ({ key, athlete_id }: { key: string; athlete_id: string }) => (
+      { key, athlete_id, event_id: recorded.find((row) => row.athlete_id === athlete_id && row.note_key === key)?.event_id }
+    );
+    // Each note's showing is the row for that member and key.
+    expect(first.app_notes?.notes.map(({ key, athlete_id, event_id }) => ({ key, athlete_id, event_id }))).toEqual(first.app_notes?.notes.map(ownRow));
 
     const again = await finish(gym, runId, body);
 
     expect(again.replayed).toBe(true);
     expect(again.app_notes).toEqual(first.app_notes);
+    expect(await showings(gym)).toEqual(recorded);
+  });
+
+  test('a member shown notes keeps them on a resend after a segment is saved for that day; a member deleted since has none', async () => {
+    const gym = await newGym('resend-changed');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
+    const body = { athlete_contact_levels: levels([gym.ada, 'open_sparring'], [gym.ben, 'open_sparring']), request_key: 'key-1' };
+    const first = await finish(gym, runId, body);
+    const recorded = await showings(gym);
+    expect(recorded).toHaveLength(4);
+    // The coach logs ada's sparring for the day before the resend lands (the first answer was lost), and ben is deleted.
+    await segment(gym, gym.ada, await runDay(gym, runId));
+    await deleteAthletes(gym, [gym.ben]);
+
+    const again = await finish(gym, runId, body);
+
+    expect(again.replayed).toBe(true);
+    expect(again.app_notes).toEqual({
+      notes: first.app_notes?.notes.filter((note) => note.athlete_id === gym.ada),
+      unchecked: [{ ...NO_PARTNER, athlete_id: gym.ada }],
+    });
     expect(await showings(gym)).toEqual(recorded);
   });
 
@@ -571,6 +681,32 @@ describe('a resend of a keyed finish', () => {
   });
 });
 
+describe('a member deleted after the save', () => {
+  test('has no notes and no showing, even when the finish\'s answer still names them', async () => {
+    const gym = await newGym('deleted');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
+    const { rows } = await client.query<{ started_at: Date }>(
+      `select started_at from pilot.session_script_runs where organization_id = $1 and run_id = $2`,
+      [gym.organizationId, runId],
+    );
+    // As if ben were deleted between the finish's commit and its notes.
+    await deleteAthletes(gym, [gym.ben]);
+
+    const notes = await sessionRunNotes({
+      organizationId: gym.organizationId,
+      shownToAccountId: gym.coachId,
+      runId,
+      startedAt: rows[0].started_at,
+      saved: levels([gym.ada, 'open_sparring'], [gym.ben, 'open_sparring']),
+      replay: false,
+    });
+
+    expect(notes?.notes.map(({ key, athlete_id }) => ({ key, athlete_id }))).toEqual(SHOWN.map((key) => ({ key, athlete_id: gym.ada })));
+    expect(notes?.unchecked).toEqual([{ ...NO_PARTNER, athlete_id: gym.ada }]);
+    expect((await showings(gym)).map((row) => row.athlete_id)).toEqual([gym.ada, gym.ada]);
+  });
+});
+
 describe('the notes never block the finish', () => {
   test('when the segment read fails, the run settles and the levels save; the answer says the notes could not be checked', async () => {
     await onDatabase(NO_SEGMENTS_DATABASE_NAME, async (db) => {
@@ -581,8 +717,14 @@ describe('the notes never block the finish', () => {
 
       expect(answer.run.run_state).toBe('completed');
       expect(answer.contact_levels).toEqual({ state: 'saved', saved: levels([gym.ada, 'open_sparring']), not_saved: [] });
+      expect(await storedRun(gym, runId, db)).toEqual({ run_state: 'completed', marks: { [gym.ada]: 'open_sparring' } });
       expect(answer.app_notes).toBeNull();
       expect(await showings(gym, db)).toEqual([]);
+      // The notes call itself answers null rather than throwing; the route's catch is only a second line.
+      await expect(sessionRunNotes({
+        organizationId: gym.organizationId, shownToAccountId: gym.coachId, runId, startedAt: null,
+        saved: levels([gym.ada, 'open_sparring']), replay: false,
+      })).resolves.toBeNull();
     });
   });
 
@@ -594,6 +736,7 @@ describe('the notes never block the finish', () => {
       const answer = await finish(gym, runId, { athlete_contact_levels: levels([gym.ada, 'open_sparring']) });
 
       expect(answer.run.run_state).toBe('completed');
+      expect(await storedRun(gym, runId, db)).toEqual({ run_state: 'completed', marks: { [gym.ada]: 'open_sparring' } });
       expect(shownIn(answer)).toEqual([{ key: 'not_covered_usab', athlete_id: gym.ada, display: 'full' }]);
       expect(answer.app_notes?.unchecked).toEqual([
         { key: 'no_current_physical', athlete_id: gym.ada, reason: 'could_not_read', detail: 'Could not read this member\'s physicals.' },
