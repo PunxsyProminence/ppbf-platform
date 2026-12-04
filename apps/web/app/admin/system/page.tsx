@@ -16,6 +16,8 @@ import { buildPilotOpsReadinessReport } from '@/src/server/pilot/pilotOpsReadine
 import { readPaymentPlatformConfig } from '@/src/server/pilot/paymentConnect';
 import RoleLink from '@/components/RoleLink';
 
+import { AdvanceFindingForm, RaiseFindingForm } from './LocalFindingForms';
+
 export const dynamic = 'force-dynamic';
 
 // /admin/system (WO-N7-03, issue #1448; OD-2026-10-08-013 Q-E). Two audiences, each with only its
@@ -27,8 +29,12 @@ export const dynamic = 'force-dynamic';
 //     (admin/local-findings, admin/citation-checks, admin/retraction-checks), for
 //     principal.organizationId only. No route or job inventory is shown to a gym.
 //
-// A VIEW, NOT A CONTROL PLANE. Nothing on this page runs a job, calls a route or changes anything:
-// the platform view has no form and no button, and the gym view's only forms are GET filters. Each route row is the route inventory row (apiRouteInventory.json).
+// A VIEW, NOT A CONTROL PLANE, with one exception (SYS-2, OD-2026-10-06-025 Q7 "Build all"). Nothing on
+// this page runs a job or calls a route: the platform view has no form and no button, and the gym view's
+// filters are GET forms. The one exception is the gym view's local-findings section, which holds the raise
+// and advance forms (LocalFindingForms.tsx) over the existing admin/local-findings route. They decide
+// nothing: the route's own role check says who may raise and who may advance to a weight-bearing tier.
+// Each route row is the route inventory row (apiRouteInventory.json).
 // Its convention test re-checks the mechanical gate columns only; the writes, athlete-data and notes
 // columns are a reviewer's draft reading, and the page says so. Each workflow row is a file in
 // .github/workflows (this page's test fails when the list and the folder differ). The in-app worker
@@ -93,6 +99,7 @@ const SYSTEM_JOBS: readonly SystemJob[] = [
   { file: 'move-policy-shelf.yml', name: 'move-policy-shelf', purpose: "Moves one organization's policy shelf to another organization.", runsOn: ['manual'] },
   { file: 'package-integrity.yml', name: 'package-integrity', purpose: 'Checks the package manifest and lockfile.', runsOn: ['pull request', 'push', 'manual'] },
   { file: 'pre-release-migrations.yml', name: 'pre-release-migrations', purpose: 'Pre-release migration check, run before apply-migrations.', runsOn: ['manual', 'schedule'] },
+  { file: 'redact-intake-file-name-copies.yml', name: 'redact-intake-file-name-copies', purpose: 'Counts the intake file name copies outside the audit rows, report only (writes nothing).', runsOn: ['manual'] },
   { file: 'redact-intake-upload-audit.yml', name: 'redact-intake-upload-audit', purpose: 'Removes the intake file names from the upload audit rows written before 2026-10-03, dry run first.', runsOn: ['manual'] },
   { file: 'release-one-approval.yml', name: 'release-one-approval', purpose: 'Staging, migrations and production for one commit, under one approval.', runsOn: ['manual'] },
   { file: 'repair-research-baseline.yml', name: 'repair-research-baseline', purpose: 'Repairs the platform SHADOW research baseline.', runsOn: ['manual'] },
@@ -295,7 +302,7 @@ function PlatformSystemView() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The gym's view. Read-only: each filter is a plain GET form that only changes the address. Every
+// The gym's view. Each filter is a plain GET form that only changes the address. Every
 // value is printed as stored, with its own words (underscores read as spaces); nothing is turned
 // into a percentage, a confidence figure or a citation. A read that failed says so, and is never
 // shown as "none".
@@ -389,7 +396,7 @@ async function GymSystemView({ organizationId, params }: { organizationId: strin
           <p className="t-eyebrow">Admin Workspace</p>
           <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>System</h1>
           <p className="t-body mt-[var(--s3)] max-w-4xl">
-            This gym&apos;s local findings and the checks on its research sources, as recorded. Read-only.
+            This gym&apos;s local findings and the checks on its research sources, as recorded. You can raise a finding and move it up a tier here.
           </p>
           <div className="mt-[var(--s4)]">
             <RoleLink href="/admin" roles={['admin']} className="btn btn--ghost">Capabilities</RoleLink>
@@ -444,6 +451,12 @@ async function GymSystemView({ organizationId, params }: { organizationId: strin
               </tbody>
             </table>
           </ReadState>
+          <RaiseFindingForm />
+          {findings.ok ? (
+            <AdvanceFindingForm
+              findings={findings.rows.map((row) => ({ id: row.finding_id, title: row.title, tier: row.local_tier }))}
+            />
+          ) : null}
         </section>
 
         <section className="mat-paper mt-[var(--s5)] overflow-x-auto rounded-[var(--r-lg)] p-[var(--s5)]" aria-labelledby="system-citations">

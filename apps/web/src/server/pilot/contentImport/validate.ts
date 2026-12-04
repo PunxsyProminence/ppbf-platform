@@ -421,7 +421,10 @@ function checkCell(file: ParsedFile, row: ParsedRow, column: ColumnSpec, out: Fi
   }
 
   if (!value) {
-    if (column.required) out.push(finding(file, row, column.name, 'missing_required', `${column.name} is required`));
+    // A required column that states what a blank means (blankMeans) must be in the header, but a blank cell
+    // there is that meaning, not a missing value: a template's "not set" difficulty or length (lane NOTSET,
+    // App Overwatch Q3 = C on #2441). No other column is both required and has a blankMeans.
+    if (column.required && column.blankMeans === undefined) out.push(finding(file, row, column.name, 'missing_required', `${column.name} is required`));
     return;
   }
 
