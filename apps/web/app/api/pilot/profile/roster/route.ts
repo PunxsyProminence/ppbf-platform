@@ -60,12 +60,18 @@ export async function GET(request: NextRequest) {
     // indexes for exactly this predicate
     // (idx_athletes_active_org ... where deleted_at is null) because the
     // active-record path is meant to be every read.
+    //
+    // A login marked deleted is nobody here either (lane PRIV review): the
+    // join drops it, as getSubjectIdentity does for the portrait routes, so
+    // its row carries no account_id and nothing keyed by one -- no face, no
+    // portrait waiting for a review nobody could open.
     const rows = wholeOrganization
       ? await query<RosterRow>(
         `select a.athlete_id, acc.account_id, a.full_name, a.dob, a.coach_id
            from pilot.athletes a
            left join pilot.accounts acc
              on acc.organization_id = a.organization_id and acc.athlete_id = a.athlete_id
+            and acc.deleted_at is null
           where a.organization_id = $1
             and a.deleted_at is null
           order by a.full_name asc`,
@@ -82,6 +88,7 @@ export async function GET(request: NextRequest) {
            from pilot.athletes a
            left join pilot.accounts acc
              on acc.organization_id = a.organization_id and acc.athlete_id = a.athlete_id
+            and acc.deleted_at is null
           where a.organization_id = $1
             and a.athlete_id = any($2::text[])
             and a.deleted_at is null
@@ -119,6 +126,25 @@ export async function GET(request: NextRequest) {
 
       const portrait = decidePortrait(subject, relationship, now);
 
+      // A PORTRAIT WAITING FOR A COACH TO LOOK AND DECIDE (lane PRIV;
+      // OD-2026-12-03-015, "A: Build the coach screen (Recommended)", which replaces
+      // the 2026-08-29 admin-only decision for the screen; OD-2026-10-09-002;
+      // OD-2026-10-12-016 status note Q5). /coach/portrait-review lists these.
+      // Only a coach is told: an organization admin decides from
+      // /admin/portrait-review, whose own route lists the whole gym. The value
+      // is the photograph's identity (photo_uploaded_at, exact text), so the
+      // screen can tell a replaced photo from the one the coach looked at. A
+      // row with no upload time is left out: the decision route refuses it
+      // (profile/photo/review), so listing it would offer a decision that
+      // cannot be made. The face itself is still never served from here.
+      const portraitPendingSince = principal.role === 'coach'
+        && row.account_id
+        && profile?.photoBlobPath
+        && subject.photoReviewState === 'pending_review'
+        && profile.photoUploadedAt
+        ? profile.photoUploadedAt
+        : null;
+
       return {
         athlete_id: row.athlete_id,
         account_id: row.account_id,
@@ -128,6 +154,7 @@ export async function GET(request: NextRequest) {
         corner: normalizeCorner(profile?.corner),
         photo_available: portrait.show === 'photo' && Boolean(row.account_id),
         is_mine: row.coach_id === principal.accountId,
+        ...(portraitPendingSince ? { portrait_pending_since: portraitPendingSince } : {}),
       };
     });
 

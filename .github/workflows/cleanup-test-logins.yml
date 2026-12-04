@@ -10,7 +10,7 @@ run-name: cleanup-test-logins ${{ inputs.target }} ${{ inputs.mode }} ${{ inputs
 # OD-2026-10-08-009). Runs apps/web/scripts/pilot-cleanup-accounts.mjs, whose
 # policy is apps/web/scripts/lib/account-cleanup-plan.mjs (keep list, hold list,
 # gate fixtures, live athlete logins, parents and last admins are never retired
-# by it).
+# by it; the one parent exception is below).
 #
 # mode report (the default) is read-only (the script opens `begin read only`).
 # It writes the FULL list of logins, with each one's disposition and reason
@@ -41,6 +41,15 @@ run-name: cleanup-test-logins ${{ inputs.target }} ${{ inputs.mode }} ${{ inputs
 # live gym is held as INACTIVE_IN_LIVE_GYM (a gym admin's switch-off is
 # reversible and D16 keeps real people), so only rows in a gym that is not live
 # are retired as residue.
+#
+# D16-WIDEN (Jason 2026-12-03, "A, widen then apply"; App Overwatch's GO on
+# #2399): switched-off test logins in ppbf-default-org with no login email and
+# an id on the tool's explicit test-id list retire as TEST_ID_SWITCHED_OFF. A
+# test parent among them retires only when every athlete its cascade reaches is
+# a test record, and is otherwise held; those athlete ids, and the athlete
+# logins the parent-deletion trigger closes with them (the one way a live
+# athlete login is closed here), are in the private report and the
+# fingerprint. The summary prints their counts only.
 #
 # WHERE IT RUNS: as cleanup-audit-test-records.yml does it (the `launch` job
 # at the end). The Azure runner admits a job only once
