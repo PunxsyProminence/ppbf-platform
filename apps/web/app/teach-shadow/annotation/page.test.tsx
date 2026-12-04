@@ -49,6 +49,7 @@ const OPEN_SET = {
   ontology_version: 'boxing-ontology-0.1',
   status: 'in_progress',
   submitted_at: null,
+  pass_number: 1,
 };
 
 const PUNCH_EVENT = {
@@ -127,11 +128,29 @@ interface Options {
   submitSet?: unknown;
   /** A body-points write's answer; undefined falls back to the echo. */
   bodyWriteResponse?: (path: string, method: string, body: Record<string, unknown>) => { ok: boolean; body: unknown } | undefined;
+  /** The answer to a re-mark (`remark: true`); by default the new pass, `afterRemark.set`.
+   * `opened` says the server opened the next pass although it refused (an
+   * audit failure, another window). 'throw' and 'throw-after-opening' stand
+   * for a lost answer. It may return a promise. */
+  remarkResponse?: () => RemarkOutcome | Promise<RemarkOutcome>;
+  /** Called for each read of the workspace, numbered from 1; an answer here
+   * replaces the usual one, and 'throw' stands for a network failure. */
+  workspaceAnswer?: (readNumber: number) => { ok: boolean; body: unknown } | 'throw' | undefined;
+  /** The project the workspace reads carry; PROJECT by default. */
+  project?: unknown;
+  /** Awaited before the stream link answers, to hold the clip load there. */
+  streamGate?: () => Promise<void>;
+  /** What the workspace read answers once a re-mark has been opened. */
+  afterRemark?: { set: unknown; events: unknown[] };
 }
+
+type RemarkOutcome = { ok: boolean; body: unknown; opened?: boolean } | 'throw' | 'throw-after-opening';
 
 const calls: Array<{ url: string; method: string; body: unknown }> = [];
 
 function mockFetch(options: Options = {}) {
+  let remarked = false;
+  let workspaceReads = 0;
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -203,12 +222,29 @@ function mockFetch(options: Options = {}) {
       });
     }
     if (url.includes('/api/pilot/calibration/annotation-set')) {
+      if (method === 'POST' && typeof init?.body === 'string' && (JSON.parse(init.body) as { remark?: unknown }).remark === true) {
+        const outcome = await (options.remarkResponse?.() ?? { ok: true, body: { ok: true, created: true, set: options.afterRemark?.set } });
+        if (outcome === 'throw') throw new TypeError('Failed to fetch');
+        if (outcome === 'throw-after-opening') {
+          remarked = true;
+          throw new TypeError('Failed to fetch');
+        }
+        if (outcome.ok || outcome.opened) remarked = true;
+        return json(outcome.body, outcome.ok);
+      }
       if (method === 'POST') {
         return json({ ok: true, created: true, set: OPEN_SET });
       }
+      workspaceReads += 1;
+      const answer = options.workspaceAnswer?.(workspaceReads);
+      if (answer === 'throw') throw new TypeError('Failed to fetch');
+      if (answer) return json(answer.body, answer.ok);
+      if (remarked && options.afterRemark) {
+        return json({ ok: true, project: options.project ?? PROJECT, clip: CLIP, set: options.afterRemark.set, events: options.afterRemark.events });
+      }
       return json({
         ok: true,
-        project: PROJECT,
+        project: options.project ?? PROJECT,
         clip: CLIP,
         set: options.set === undefined ? OPEN_SET : options.set,
         events: options.events ?? [],
@@ -219,6 +255,7 @@ function mockFetch(options: Options = {}) {
       return json(outcome.body, outcome.ok);
     }
     if (url.includes('/api/pilot/teach-shadow/footage/')) {
+      await options.streamGate?.();
       // The teaching door's own response shape, not the Film Study route's:
       // it carries no `title`, and a mock that offered one would let a later
       // change read a field the live route never sends.
@@ -2023,5 +2060,282 @@ describe('a received punch (boxing-ontology-0.5; plan #2350, RP-4)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add punch' }));
     });
     expect(optionsOf('Counter against')).toEqual(['', 'evt-jab']);
+  });
+});
+
+describe('re-marking a clip blind (PUNCH-1, item 3)', () => {
+  const SUBMITTED = { ...OPEN_SET, status: 'submitted', submitted_at: '2026-08-01T00:00:00.000Z' };
+  const PASS_2 = { ...OPEN_SET, annotation_set_id: 'set-2', pass_number: 2 };
+  const remarkButton = () => screen.queryByRole('button', { name: 'Re-mark this clip blind' });
+  const remarkPosts = () => calls.filter(
+    (call) => call.url.endsWith('/calibration/annotation-set') && call.method === 'POST',
+  );
+
+  test('a submitted first pass offers it, and says pass 2 opens empty and pass 1 leaves this screen', async () => {
+    global.fetch = mockFetch({ set: SUBMITTED, events: [PUNCH_EVENT] });
+    await openClip();
+
+    expect(remarkButton()?.hasAttribute('disabled')).toBe(false);
+    expect(screen.getByTestId('remark-start').textContent).toContain(
+      'Pass 2 opens empty, and from then on this screen shows you that pass, not pass 1',
+    );
+    expect(screen.getByTestId('remark-start').textContent).toContain('Pass 1 stays submitted as it is.');
+    // A first pass is not labelled with its number: nothing changes for a coach who never re-marks.
+    expect(screen.getByText('Submitted · read-only')).toBeTruthy();
+    expect(screen.queryByText(/genuine re-annotation is a new set/)).toBeNull();
+  });
+
+  test.each([
+    ['an open set', OPEN_SET],
+    ['no set', null],
+    ['a status this build does not recognise', { ...SUBMITTED, status: 'adjudicated' }],
+    ['a submitted set whose pass number cannot be read', { ...SUBMITTED, pass_number: undefined }],
+    ['a submitted set whose pass number is text', { ...SUBMITTED, pass_number: '2' }],
+    ['a submitted set with pass number 0', { ...SUBMITTED, pass_number: 0 }],
+  ])('%s offers no re-mark', async (_label, set) => {
+    global.fetch = mockFetch({ set, events: [] });
+    await openClip();
+
+    expect(remarkButton()).toBeNull();
+  });
+
+  test('it asks for the next pass in so many words, then shows that pass, empty and open, with its number', async () => {
+    global.fetch = mockFetch({ set: SUBMITTED, events: [PUNCH_EVENT], afterRemark: { set: PASS_2, events: [] } });
+    await openClip();
+    expect(screen.getAllByTestId('annotation-event')).toHaveLength(1);
+    const readsBefore = calls.filter((call) => call.url.includes('/annotation-set?')).length;
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+
+    expect(remarkPosts().map((call) => call.body)).toStrictEqual([{ calibration_clip_id: 'clip-1', remark: true }]);
+    // Read before asking, and re-read after, not taken from the answer alone:
+    // the submitted pass's events are gone.
+    expect(calls.filter((call) => call.url.includes('/annotation-set?')).length).toBe(readsBefore + 2);
+    expect(screen.queryAllByTestId('annotation-event')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Add punch' })).toBeTruthy();
+    expect(screen.getByText(/Pass 2 ·/).textContent).toBe('Pass 2 · In progress');
+    expect(screen.getByText('Pass 2 is open and empty. Mark the clip as you see it now.')).toBeTruthy();
+    expect(remarkButton()).toBeNull();
+  });
+
+  test('a refusal that opened nothing says why, and the re-read shows the submitted pass again', async () => {
+    global.fetch = mockFetch({
+      set: SUBMITTED,
+      events: [PUNCH_EVENT],
+      remarkResponse: () => ({
+        ok: false,
+        body: { error: 'Forbidden: this clip was re-marked from another window while this request waited; reload it before re-marking again' },
+      }),
+    });
+    await openClip();
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+
+    expect(screen.getByText(/re-marked from another window/)).toBeTruthy();
+    expect(screen.getAllByTestId('annotation-event')).toHaveLength(1);
+    expect(screen.getByText('Submitted · read-only')).toBeTruthy();
+    expect(remarkButton()?.hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByText(/is open and empty/)).toBeNull();
+  });
+
+  test('a refusal that came after the server opened the next pass shows that pass, not the earlier one', async () => {
+    // The route's audit-failure 500 (and a 403 from another window) can come
+    // after the next pass exists; the server no longer serves the earlier one.
+    global.fetch = mockFetch({
+      set: SUBMITTED,
+      events: [PUNCH_EVENT],
+      remarkResponse: () => ({
+        ok: false,
+        opened: true,
+        body: { error: 'The re-mark pass was opened but could not be audited. Do not re-mark again.' },
+      }),
+      afterRemark: { set: PASS_2, events: [] },
+    });
+    await openClip();
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+
+    expect(screen.getByText(/could not be audited/)).toBeTruthy();
+    expect(screen.queryAllByTestId('annotation-event')).toHaveLength(0);
+    expect(screen.getByText(/Pass 2 ·/).textContent).toBe('Pass 2 · In progress');
+    expect(remarkButton()).toBeNull();
+    expect(screen.queryByText(/is open and empty/)).toBeNull();
+  });
+
+  test('a lost answer to the re-mark says so, and the re-read shows the pass the server holds', async () => {
+    global.fetch = mockFetch({
+      set: SUBMITTED,
+      events: [PUNCH_EVENT],
+      remarkResponse: () => 'throw-after-opening',
+      afterRemark: { set: PASS_2, events: [] },
+    });
+    await openClip();
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+
+    expect(screen.getByText('The re-mark got no answer.')).toBeTruthy();
+    expect(screen.queryAllByTestId('annotation-event')).toHaveLength(0);
+    expect(screen.getByText(/Pass 2 ·/).textContent).toBe('Pass 2 · In progress');
+  });
+
+  test.each([
+    ['refused', { ok: false, body: { error: 'Service unavailable: try again shortly' } } as const],
+    ['lost', 'throw' as const],
+  ])('a re-read %s after the re-mark leaves nothing of the earlier pass on screen', async (_label, reread) => {
+    let readsAfterOpen = -1;
+    global.fetch = mockFetch({
+      set: SUBMITTED,
+      events: [PUNCH_EVENT],
+      afterRemark: { set: PASS_2, events: [] },
+      workspaceAnswer: () => {
+        if (readsAfterOpen < 0) return undefined;
+        readsAfterOpen += 1;
+        return readsAfterOpen === 2 ? reread : undefined;
+      },
+    });
+    await openClip();
+    readsAfterOpen = 0;
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+
+    expect(screen.getByText(/Reload the page to see your latest pass\.$/)).toBeTruthy();
+    expect(screen.queryAllByTestId('annotation-event')).toHaveLength(0);
+    expect(screen.queryByText('Submitted · read-only')).toBeNull();
+    expect(remarkButton()).toBeNull();
+    expect(screen.queryByText(/is open and empty/)).toBeNull();
+  });
+
+  test('a screen left open after another screen re-marked the clip shows the latest pass and asks for nothing', async () => {
+    let readsAfterOpen = -1;
+    global.fetch = mockFetch({
+      set: SUBMITTED,
+      events: [PUNCH_EVENT],
+      workspaceAnswer: () => {
+        if (readsAfterOpen < 0) return undefined;
+        readsAfterOpen += 1;
+        return { ok: true, body: { ok: true, project: PROJECT, clip: CLIP, set: PASS_2, events: [] } };
+      },
+    });
+    await openClip();
+    readsAfterOpen = 0;
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+
+    expect(remarkPosts()).toHaveLength(0);
+    expect(screen.getByText('This clip changed on another screen. This screen now shows your latest pass, and nothing was re-marked.')).toBeTruthy();
+    expect(screen.queryAllByTestId('annotation-event')).toHaveLength(0);
+    expect(screen.getByText(/Pass 2 ·/).textContent).toBe('Pass 2 · In progress');
+  });
+
+  test('an already-open pass that holds marks is not called empty', async () => {
+    global.fetch = mockFetch({
+      set: SUBMITTED,
+      events: [PUNCH_EVENT],
+      remarkResponse: () => ({ ok: true, body: { ok: true, created: false, set: PASS_2 } }),
+      afterRemark: { set: PASS_2, events: [{ ...PUNCH_EVENT, annotation_set_id: 'set-2', event_id: 'evt-2' }] },
+    });
+    await openClip();
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+
+    expect(screen.getByText('Pass 2 was already open and holds what you marked in it. Carry on marking the clip as you see it now.')).toBeTruthy();
+    expect(screen.queryByText(/is open and empty/)).toBeNull();
+  });
+
+  test('while the request is out the button cannot be pressed again, and a second press clears the first refusal', async () => {
+    let release: (outcome: RemarkOutcome) => void = () => {};
+    let presses = 0;
+    global.fetch = mockFetch({
+      set: SUBMITTED,
+      events: [PUNCH_EVENT],
+      remarkResponse: () => {
+        presses += 1;
+        if (presses === 1) return { ok: false, body: { error: 'Forbidden: try again' } };
+        return new Promise<RemarkOutcome>((resolve) => { release = resolve; });
+      },
+      afterRemark: { set: PASS_2, events: [] },
+    });
+    await openClip();
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+    expect(screen.getByText('Forbidden: try again')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+    expect(screen.queryByText('Forbidden: try again')).toBeNull();
+    expect(remarkButton()?.hasAttribute('disabled')).toBe(true);
+
+    await act(async () => {
+      release({ ok: true, body: { ok: true, created: true, set: PASS_2 } });
+    });
+    expect(remarkPosts()).toHaveLength(2);
+    expect(screen.getByText(/Pass 2 ·/).textContent).toBe('Pass 2 · In progress');
+  });
+
+  test('a pass labelled under another vocabulary than its project\'s says it cannot be re-marked, and offers no button', async () => {
+    global.fetch = mockFetch({
+      set: { ...SUBMITTED, ontology_version: 'boxing-ontology-0.4' },
+      events: [],
+      bodyData: { ...BODY_DATA, moments: [], missing: [] },
+    });
+    await openClip();
+
+    expect(remarkButton()).toBeNull();
+    expect(screen.getByText(/This pass was labelled under boxing-ontology-0\.4 and the project is now stamped boxing-ontology-0\.1, so it cannot be re-marked\./)).toBeTruthy();
+  });
+
+  test('a re-mark pressed before the clip has finished loading is not overtaken by that load\'s body-point read', async () => {
+    const PROJECT_04 = { ...PROJECT, ontology_version: 'boxing-ontology-0.4' };
+    const SUBMITTED_04 = { ...SUBMITTED, ontology_version: 'boxing-ontology-0.4' };
+    const PASS_2_04 = { ...PASS_2, ontology_version: 'boxing-ontology-0.4' };
+    let openStream: () => void = () => {};
+    let held = true;
+    global.fetch = mockFetch({
+      project: PROJECT_04,
+      set: SUBMITTED_04,
+      events: [],
+      afterRemark: { set: PASS_2_04, events: [] },
+      bodyData: { ...BODY_DATA, moments: [], missing: [] },
+      streamGate: () => (held ? new Promise<void>((resolve) => { openStream = resolve; }) : Promise.resolve()),
+    });
+    await openClip();
+    held = false;
+
+    await act(async () => {
+      fireEvent.click(remarkButton()!);
+    });
+    await act(async () => {
+      openStream();
+    });
+
+    const bodyReads = calls.filter((call) => call.method === 'GET' && call.url.includes('/body-points?'));
+    expect(bodyReads.map((call) => new URL(call.url, 'http://local').searchParams.get('annotation_set_id'))).toStrictEqual(['set-2']);
+    expect(screen.getByText(/Pass 2 ·/).textContent).toBe('Pass 2 · In progress');
+  });
+
+  test('a submitted later pass shows its number and offers the pass after it', async () => {
+    global.fetch = mockFetch({ set: { ...SUBMITTED, annotation_set_id: 'set-2', pass_number: 2 }, events: [] });
+    await openClip();
+
+    expect(screen.getByText(/Pass 2 ·/).textContent).toBe('Pass 2 · Submitted · read-only');
+    expect(screen.getByTestId('remark-start').textContent).toContain('Pass 3 opens empty');
+    expect(screen.getByTestId('remark-start').textContent).toContain('not pass 2');
   });
 });
