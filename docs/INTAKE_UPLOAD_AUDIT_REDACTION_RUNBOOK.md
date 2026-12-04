@@ -62,8 +62,10 @@ those checks. The CI suite `redactIntakeUploadAudit.pg.test.ts` is the rehearsal
 
 ## The copies outside the audit rows — `redact-intake-file-name-copies`
 
-Every upload also writes the file name into five tables (`app/api/pilot/shadow/upload/route.ts`).
-App Overwatch's GO on #2398 (OD-2026-12-03-017 item 7) covers four of them. Q1 A: the copies; the
+An upload also writes the file name into up to five tables
+(`apps/web/app/api/pilot/shadow/upload/route.ts`; a refused upload writes only its authority check,
+and an upload into an existing case writes no case). App Overwatch's GO on #2398
+(OD-2026-12-03-017 item 7) covers four of them. Q1 A: the copies; the
 document's own name, `pilot.intake_documents.file_name`, stays, because reviewers open the document
 by it. Q2 A: every row that matches by structure, at any date, so the tool can be run again.
 
@@ -77,10 +79,10 @@ by it. Q2 A: every row that matches by structure, at any date, so the tool can b
 A jsonb that already holds `redacted_at` is counted as done.
 
 **Report only, for now.** The workflow has no mode input and the tool refuses an apply
-(`APPLY_NOT_AVAILABLE`). It prints, per table, `to_redact` and `already_redacted` (with
-`holding_file_name` and `holding_research_requirement` for `shadow_events`, and
-`summary_other_form` for `intake_cases`), then `stored_paths_outside_quarantine` and the
-`plan_fingerprint`. The scope is always every organization. It never prints an id, an organization,
+(`APPLY_NOT_AVAILABLE`). It prints the `plan_fingerprint`, then, per table, `to_redact` and
+`already_redacted` (with `holding_file_name` and `holding_research_requirement` for
+`shadow_events`, and `summary_other_form` for `intake_cases`), then
+`stored_paths_outside_quarantine`. The scope is always every organization. It never prints an id, an organization,
 a date or a value. Apply mode comes in a later PR, and it will act only on a reviewed fingerprint.
 
 **Stored paths (Q4 A, #2398 comment 7398684036).** From 2026-07-13 to 2026-07-24 the route stored each upload under a path

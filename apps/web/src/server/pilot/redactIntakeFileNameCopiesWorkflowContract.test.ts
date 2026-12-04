@@ -214,6 +214,69 @@ describe(`${FILE}: what a dispatch can ask for`, () => {
   });
 });
 
+describe(`${FILE}: the report job's shape (reviewer B's surviving mutants)`, () => {
+  const report = jobBlocks().get('report') ?? '';
+  const reportCode = report.split('\n').filter((line) => !line.trim().startsWith('#'));
+
+  test('the inputs are exactly these, with no default: the retyped target is never pre-filled', () => {
+    const on = text.slice(text.indexOf('\non:\n') + 1, text.indexOf('\npermissions:\n'));
+    expect(on).toBe([
+      'on:',
+      '  workflow_dispatch:',
+      '    inputs:',
+      '      target:',
+      '        description: Database environment',
+      '        required: true',
+      '        type: choice',
+      '        options:',
+      '          - staging',
+      '          - production',
+      '      confirm_target:',
+      '        description: Retype the target exactly',
+      '        required: true',
+      '        type: string',
+      '',
+    ].join('\n'));
+  });
+
+  test('the permissions are exactly id-token write and contents read', () => {
+    expect(text).toContain('\npermissions:\n  id-token: write\n  contents: read\n\nconcurrency:\n');
+    expect(code.filter((line) => /^\s+permissions:/.test(line))).toEqual([]);
+  });
+
+  test('the guard is the first step of report, and the steps run in this order', () => {
+    expect([...report.matchAll(/^ {6}- name: (.+)$/gm)].map((m) => m[1])).toEqual([
+      GUARD_STEP,
+      'Resolve Target Resource Group',
+      'Checkout Source Code',
+      'Set up Node',
+      'Install Locked Dependencies',
+      'Authenticate via Azure OIDC',
+      'Resolve Declared Database Target',
+      'Check The Database Is Reachable From This Runner',
+      TOOL_STEP,
+      RECORD_STEP,
+    ]);
+  });
+
+  test('no step or job of report is conditional except the record step, and nothing continues on error', () => {
+    expect(reportCode.filter((line) => /^\s+if:/.test(line))).toEqual(["        if: always() && steps.guard.outcome == 'success'"]);
+    expect(code.filter((line) => /continue-on-error/.test(line))).toEqual([]);
+  });
+
+  test('each target reads its own container app', () => {
+    expect(report).toContain("      CONTAINER_APP_NAME: ${{ inputs.target == 'production' && 'app-ppbf-production' || 'app-ppbf-staging' }}\n");
+  });
+
+  test('the connection string is masked before it is written to the job environment', () => {
+    const step = runScript('Resolve Declared Database Target');
+    const maskAt = step.indexOf('echo "::add-mask::$CONN"');
+    expect(maskAt).toBeGreaterThan(-1);
+    expect(step.indexOf('echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"')).toBeGreaterThan(maskAt);
+    expect(step.indexOf('test -n "$CONN"')).toBeLessThan(maskAt);
+  });
+});
+
 describe(`${FILE}: the guard step, run`, () => {
   const guard = (values: Record<string, string>) => bash(runScript(GUARD_STEP), { TARGET: 'production', CONFIRM_TARGET: 'production', ...values });
 
@@ -330,7 +393,7 @@ describe(`${FILE}: where the job runs (OD-2026-11-17-008)`, () => {
     expect(allowed).not.toContain('redact-intake-file-name-copies.yml:launch');
   });
 
-  test('launch is session-token-cleanup.yml\'s: last in the file, no environment, four steps gated on the route, GitHub\'s runner as the fallback, fail-closed', () => {
+  test('launch is cleanup-audit-test-records.yml\'s: last in the file, no environment, four steps gated on the route, GitHub\'s runner as the fallback, fail-closed', () => {
     const launch = /\n {2}launch:\n([\s\S]*)$/.exec(text)?.[1] ?? '';
     expect(launch).not.toBe('');
     expect(launch).not.toMatch(/\n {2}[a-z-]+:\n/);
@@ -344,6 +407,7 @@ describe(`${FILE}: where the job runs (OD-2026-11-17-008)`, () => {
     for (const step of gated) expect(step).toContain("if: steps.route.outputs.azure == 'true'");
     expect(launch).toContain(`runs-on: \${{ steps.azure.outputs.runs-on || '"ubuntu-latest"' }}`);
     expect(launch).toContain('uses: ./.github/actions/azure-runner-launch');
+    expect(launch).toContain('        uses: actions/checkout@v7\n        with:\n          persist-credentials: false\n');
     expect(launch).toContain('app-id: ${{ vars.PPBF_RUNNER_APP_ID }}');
     expect(launch).toContain('installation-id: ${{ vars.PPBF_RUNNER_INSTALLATION_ID }}');
     expect(launch).toMatch(/- name: Check A Runner Was Named\n {8}if: steps\.route\.outputs\.azure == 'true'\n {8}env:\n {10}RUNS_ON: \$\{\{ steps\.azure\.outputs\.runs-on \}\}\n {8}run: test -n "\$RUNS_ON"\n/);

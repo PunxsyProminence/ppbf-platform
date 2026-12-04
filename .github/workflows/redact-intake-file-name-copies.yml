@@ -188,7 +188,7 @@ jobs:
               printf '%s\n' "$REFUSED"
               echo '```'
             elif [ -n "$FINGERPRINT" ]; then
-              echo 'The counts per table are in the job log, in the report line.'
+              echo 'The counts per table are in the job log, in the report.'
             else
               echo 'No report was captured; read the job log.'
             fi
