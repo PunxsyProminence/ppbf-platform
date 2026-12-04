@@ -79,7 +79,7 @@ function toMs(value: string | null): number {
   return new Date(value).getTime();
 }
 
-type PairChoice =
+export type PairChoice =
   | { outcome: 'pair'; a: AnnotationSetRow; b: AnnotationSetRow }
   | { outcome: 'excluded'; reason: keyof QaExcludedClips };
 
@@ -95,8 +95,12 @@ type PairChoice =
  * tested: with three readings the adjudication surface makes a person name
  * the pair before anything can be recorded, so one row after the last
  * submission is a choice made among all of them.
+ *
+ * Exported for one other caller: the body-point agreement loader
+ * (bodyPoints.ts) takes its two-coach pair from here, so both read-outs
+ * compare the same two readings of a clip and neither pairs on its own.
  */
-function choosePair(
+export function choosePair(
   sets: readonly AnnotationSetRow[],
   adjudications: readonly AdjudicationRow[],
 ): PairChoice {

@@ -4,7 +4,20 @@ import type { PoolClient } from 'pg';
 
 import { query, queryOne, withTransaction } from '../db';
 import { PilotError } from '../errors';
-import { AnnotationSetSubmittedError } from './annotations';
+import { listAdjudicationsForClip } from './adjudication';
+import {
+  AnnotationSetSubmittedError,
+  listAnnotationEvents,
+  listAnnotationSetsForClip,
+  type AnnotationSetRow,
+} from './annotations';
+import { isFirstPass } from './blinding';
+import {
+  buildBodyPointAgreement,
+  type AgreementPair,
+  type AgreementReading,
+  type BodyPointAgreement,
+} from './bodyPointAgreement';
 import {
   BODY_POINT_ONTOLOGY_VERSIONS,
   BODY_POINT_STATES,
@@ -24,6 +37,8 @@ import {
   type MomentSlot,
   type StanceType,
 } from './ontology';
+import { getCalibrationProject, listCalibrationClips } from './projects';
+import { choosePair } from './qaReportLoader';
 
 // A coach's hand-marked body points on one annotation set (TEACH-BIOMECH-01-d).
 //
@@ -902,4 +917,94 @@ export async function listMissingBodyData(
     [organizationId, setId, expected],
   );
   return rows.map((row) => row.item);
+}
+
+/* ------------------------------------------------------------------ *
+ * AGREEMENT ACROSS A STUDY (lane PUNCH-1, item 5)
+ * ------------------------------------------------------------------ */
+
+export interface BodyPointAgreementResult {
+  projectName: string;
+  ontologyVersion: string;
+  /** Null when the study's vocabulary has no body points: nothing was marked
+   *  to compare, which is not the same as nothing agreeing. */
+  agreement: BodyPointAgreement | null;
+}
+
+/**
+ * How well body-point marks agree across one study, or null when the
+ * organization has no such study. Recomputed on every call; nothing is stored.
+ *
+ * WHICH READINGS ARE PAIRED. bodyPointAgreement.ts measures; this decides.
+ *   * Two coaches: the QA report's own pair for the clip (qaReportLoader.ts,
+ *     choosePair over first passes), so the two read-outs never compare
+ *     different readings of one clip. A clip it leaves out is left out here.
+ *   * Same coach, re-marked: each annotator's submitted pass 1 against their
+ *     latest submitted later pass (the blind re-mark, item 3). A later pass
+ *     still in progress is not read.
+ * A pair with a reading under another vocabulary than the study's is left
+ * out, as the QA report leaves it out: two vocabularies are two measurements.
+ *
+ * READ AS THE QA READ-OUT READS. listBodyDataForSet and listAnnotationEvents
+ * are not blinded; here they are called only for a submitted reading in a
+ * pair already chosen, never for one in progress, and only aggregates leave:
+ * the result holds no set, event, account or clip id (bodyPointAgreement.ts).
+ * The caller decides who may ask.
+ */
+export async function loadBodyPointAgreement(
+  organizationId: string,
+  calibrationProjectId: string,
+): Promise<BodyPointAgreementResult | null> {
+  const project = await getCalibrationProject(organizationId, calibrationProjectId);
+  if (!project) return null;
+  const ontologyVersion = project.ontology_version;
+  if (!isInVocabulary(BODY_POINT_ONTOLOGY_VERSIONS, ontologyVersion)) {
+    return { projectName: project.name, ontologyVersion, agreement: null };
+  }
+
+  // A first pass can sit in both kinds of pair; it is read once.
+  const readings = new Map<string, Promise<AgreementReading>>();
+  const read = (set: AnnotationSetRow): Promise<AgreementReading> => {
+    const known = readings.get(set.annotation_set_id);
+    if (known) return known;
+    const reading = Promise.all([
+      listAnnotationEvents(organizationId, set.annotation_set_id),
+      listBodyDataForSet(organizationId, set.annotation_set_id),
+    ]).then(([events, body]) => ({ set, events, moments: body.moments }));
+    readings.set(set.annotation_set_id, reading);
+    return reading;
+  };
+  const submitted = (set: AnnotationSetRow) => set.status === 'submitted';
+  const inStudyVocabulary = (set: AnnotationSetRow) => set.ontology_version === ontologyVersion;
+
+  const pairs: AgreementPair[] = [];
+  for (const clip of await listCalibrationClips(organizationId, calibrationProjectId)) {
+    const sets = await listAnnotationSetsForClip(organizationId, clip.calibration_clip_id);
+    const firstPasses = sets.filter(isFirstPass);
+
+    if (firstPasses.filter(submitted).length >= 2) {
+      const choice = choosePair(
+        firstPasses,
+        await listAdjudicationsForClip(organizationId, clip.calibration_clip_id),
+      );
+      if (choice.outcome === 'pair' && inStudyVocabulary(choice.a) && inStudyVocabulary(choice.b)) {
+        pairs.push({ kind: 'two_coaches', a: await read(choice.a), b: await read(choice.b) });
+      }
+    }
+
+    for (const first of firstPasses.filter(submitted)) {
+      const [latest] = sets
+        .filter((set) => set.annotator_account_id === first.annotator_account_id && set.pass_number > 1 && submitted(set))
+        .sort((x, y) => y.pass_number - x.pass_number);
+      if (latest && inStudyVocabulary(first) && inStudyVocabulary(latest)) {
+        pairs.push({ kind: 'same_coach_remarked', a: await read(first), b: await read(latest) });
+      }
+    }
+  }
+
+  return {
+    projectName: project.name,
+    ontologyVersion,
+    agreement: buildBodyPointAgreement({ organizationId, ontologyVersion, pairs }),
+  };
 }

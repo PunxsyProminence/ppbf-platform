@@ -50,6 +50,10 @@ const PREREQUISITE_SQL = [
   'pilot_slice_postgres_capture_sessions_migration.sql',
   'pilot_slice_postgres_calibration_projects_migration.sql',
   'pilot_slice_postgres_calibration_annotations_migration.sql',
+  // The agreement loader reads a clip's adjudications to choose the QA
+  // report's two-coach pair (lane PUNCH-1, item 5).
+  'pilot_slice_postgres_calibration_adjudication_migration.sql',
+  'pilot_slice_postgres_calibration_adjudication_revisions_migration.sql',
   'pilot_slice_postgres_calibration_remark_pass_migration.sql',
   'pilot_slice_postgres_calibration_body_points_migration.sql',
   'pilot_slice_postgres_calibration_body_point_rules_migration.sql',
@@ -851,5 +855,132 @@ describe('reading one set', () => {
     expect(await annotations.submitAnnotationSet(set.orgId, set.setId)).not.toBeNull();
     expect(await statusOf(set)).toBe('submitted');
     expect(await countFor('calibration_body_points', set)).toBe(23 * 6);
+  });
+});
+
+describe('agreement across a study (lane PUNCH-1, item 5)', () => {
+  // Real rows through the real reads: the loader pairs them, the read model
+  // measures them. Five clips, the minimum at which the error figures leave.
+  const FRAME = { sourceFrameWidthPx: 1280, sourceFrameHeightPx: 720 };
+  const COACH_A = `${ANNOTATOR}-${ORG_ID}`;
+  const COACH_B = `acct-module-coach-b-${ORG_ID}`;
+  // Every point is moved right by DX on the second coach's reading. The body is
+  // neck (y 0.2) to mid-hip (y 0.6) on 720 px, 288 px, so every point's error
+  // is 0.01 x 1280 / 288.
+  const DX = 0.01;
+  const SHIFTED_ERROR = (DX * 1280) / (0.4 * 720);
+
+  async function study(version: string): Promise<string> {
+    const projectId = crypto.randomUUID();
+    await projects.createCalibrationProject({
+      organizationId: ORG_ID,
+      calibrationProjectId: projectId,
+      name: `Body point agreement study ${projectId.slice(0, 8)}`,
+      ontologyVersion: version,
+      createdByAccountId: COACH_A,
+    });
+    return projectId;
+  }
+
+  async function clipIn(projectId: string): Promise<string> {
+    const clipId = crypto.randomUUID();
+    await projects.createCalibrationClip({
+      organizationId: ORG_ID,
+      calibrationClipId: clipId,
+      calibrationProjectId: projectId,
+      videoSessionId: VIDEOS[ORG_ID],
+      clipCode: `A-${clipId.slice(0, 8)}`,
+      startMs: CLIP_START_MS,
+      endMs: CLIP_END_MS,
+      primarySamplingReason: 'isolated_punch',
+      createdByAccountId: COACH_A,
+    });
+    return clipId;
+  }
+
+  /** One submitted reading of one punch, every moment on a 1280 x 720 frame,
+   *  every point placed and moved right by dx. Pass 1 opens; a later pass
+   *  opens after the one before it. */
+  async function reading(clipId: string, annotator: string, version: string, dx: number, pass = 1): Promise<SetRef> {
+    const setId = crypto.randomUUID();
+    const input = { organizationId: ORG_ID, annotationSetId: setId, calibrationClipId: clipId, annotatorAccountId: annotator, ontologyVersion: version };
+    if (pass === 1) await annotations.openAnnotationSet(input);
+    else expect(await annotations.openNextAnnotationPass({ ...input, afterPassNumber: pass - 1 })).not.toBeNull();
+    const set: SetRef = { orgId: ORG_ID, setId, clipId, version };
+    const eventId = await punch(set);
+    await bodyPoints.setEventStanceType({ organizationId: ORG_ID, annotationSetId: setId, eventId, stanceType: 'usa_boxing__classic' });
+    const list = ontology.BODY_POINTS_BY_VERSION[version as keyof typeof ontology.BODY_POINTS_BY_VERSION];
+    const y = (code: string) => (code === 'neck' ? 0.2 : code === 'mid_hip' ? 0.6 : 0.5);
+    for (const slot of ['start', 'middle', 'end'] as const) {
+      const moment = await open(set, eventId, slot, FRAME);
+      await bodyPoints.markBodyPoints({
+        organizationId: ORG_ID,
+        annotationSetId: setId,
+        bodyMomentId: moment.body_moment_id,
+        points: list.map((code) => placed(code, 0.5 + dx, y(code))),
+      });
+    }
+    expect(await annotations.submitAnnotationSet(ORG_ID, setId)).not.toBeNull();
+    return set;
+  }
+
+  beforeAll(async () => {
+    await db.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider)
+       values ($1, 'coach', $2, 'microsoft') on conflict do nothing`,
+      [COACH_B, ORG_ID],
+    );
+  });
+
+  test('two coaches and the same coach re-marked are read from the database and measured apart', async () => {
+    const projectId = await study(V04);
+    const sets: SetRef[] = [];
+    for (let clip = 0; clip < 5; clip += 1) {
+      const clipId = await clipIn(projectId);
+      sets.push(await reading(clipId, COACH_A, V04, 0));
+      sets.push(await reading(clipId, COACH_B, V04, DX));
+      sets.push(await reading(clipId, COACH_A, V04, 0, 2));
+    }
+    // A sixth clip read under another vocabulary than the study's: both of its
+    // pairs are left out, not measured and not refused.
+    const otherVocabulary = await clipIn(projectId);
+    sets.push(await reading(otherVocabulary, COACH_A, V02, 0));
+    sets.push(await reading(otherVocabulary, COACH_B, V02, DX));
+    sets.push(await reading(otherVocabulary, COACH_A, V02, 0, 2));
+
+    const result = await bodyPoints.loadBodyPointAgreement(ORG_ID, projectId);
+    expect(result?.ontologyVersion).toBe(V04);
+    const kinds = result!.agreement!.kinds;
+    for (const kind of ['two_coaches', 'same_coach_remarked'] as const) {
+      expect([kinds[kind].clipsCompared, kinds[kind].readingPairs, kinds[kind].matchedEvents]).toEqual([5, 5, 5]);
+      expect([kinds[kind].middleReadDifferently, kinds[kind].markedAtDifferentTimes, kinds[kind].momentsOnOneSideOnly]).toEqual([0, 0, 0]);
+    }
+    const cell = (kind: 'two_coaches' | 'same_coach_remarked', slot: string, code: string) =>
+      kinds[kind].cells.find((row) => row.momentSlot === slot && row.pointCode === code)!;
+    for (const [slot, code] of [['start', 'nose'], ['middle', 'left_glove'], ['end', 'solar_plexus']]) {
+      expect(cell('two_coaches', slot, code)).toMatchObject({ measured: 5, clipsMeasured: 5, notMeasured: 0, visibilityDisagreements: 0 });
+      expect(cell('two_coaches', slot, code).medianError).toBeCloseTo(SHIFTED_ERROR, 10);
+      expect(cell('same_coach_remarked', slot, code)).toMatchObject({ measured: 5, clipsMeasured: 5, medianError: 0, p90Error: 0 });
+    }
+
+    // Aggregates only: no set, clip, event or account id leaves.
+    const wire = JSON.stringify(result);
+    const events = await db.query<{ event_id: string }>(
+      'select event_id from pilot.calibration_annotation_events where organization_id = $1 and annotation_set_id = any($2)',
+      [ORG_ID, sets.map((set) => set.setId)],
+    );
+    for (const id of [...sets.flatMap((set) => [set.setId, set.clipId]), ...events.rows.map((row) => row.event_id), COACH_A, COACH_B]) {
+      expect(wire).not.toContain(id);
+    }
+  });
+
+  test('a study of another organization reads as none, and a vocabulary without body points has no agreement', async () => {
+    const projectId = await study(V04);
+    expect(await bodyPoints.loadBodyPointAgreement(OTHER_ORG_ID, projectId)).toBeNull();
+    expect(await bodyPoints.loadBodyPointAgreement(ORG_ID, PROJECTS[ORG_ID])).toEqual({
+      projectName: 'Body points module study',
+      ontologyVersion: V01,
+      agreement: null,
+    });
   });
 });

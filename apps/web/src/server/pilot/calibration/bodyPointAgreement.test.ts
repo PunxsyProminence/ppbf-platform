@@ -501,3 +501,29 @@ describe('only this read model asks the comparison for a same-annotator pair', (
     ]);
   });
 });
+
+describe('only bodyPoints.ts feeds this read model', () => {
+  test('no other runtime file imports it', () => {
+    // The rows it measures come from the body-point tables, which only
+    // bodyPoints.ts may read (bodyPoints.test.ts). Its one caller is that
+    // module's loader, reached only through the body-points routes, so the
+    // figures cannot be computed from rows read some other way.
+    const repoRoot = path.resolve(__dirname, '../../../../../..');
+    const importsIt = /from\s+['"](?:@\/src\/server\/pilot\/calibration\/bodyPointAgreement|\.{1,2}\/(?:calibration\/)?bodyPointAgreement)['"]|\bbodyPointAgreement['"]\s*\)/;
+    const importers: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (['node_modules', '.next', '.git'].includes(entry.name)) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(ts|tsx|mts|cts|mjs|cjs|js|jsx)$/.test(entry.name) && !/\.test\.[cm]?[jt]sx?$/.test(entry.name)
+          && importsIt.test(fs.readFileSync(full, 'utf8'))) {
+          importers.push(path.relative(repoRoot, full).replaceAll('\\', '/'));
+        }
+      }
+    };
+    walk(path.join(repoRoot, 'apps', 'web'));
+    walk(path.join(repoRoot, 'packages'));
+    expect(importers.sort()).toStrictEqual(['apps/web/src/server/pilot/calibration/bodyPoints.ts']);
+  });
+});
