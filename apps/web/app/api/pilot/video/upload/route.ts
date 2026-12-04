@@ -14,7 +14,7 @@ import {
   ShadowRateLimitExceeded,
 } from '@/src/server/pilot/shadowRateLimit';
 import { writeShadowTelemetryEvent } from '@/src/server/pilot/shadowTelemetry';
-import { isCameraAngle, isCameraHeight, isFrameSide } from '@/src/server/pilot/teachShadow/takeMarks';
+import { isCameraAngle, isCameraHeight, isFrameSide } from '@/src/server/pilot/teachShadow/cameraFacts';
 import { isVideoScanConfigured, resolveVideoScanConfig } from '@/src/server/pilot/videoScanPolicy';
 import {
   describeVideoUpload,

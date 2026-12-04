@@ -144,8 +144,8 @@ export async function POST(request: NextRequest) {
           recording_session_id?: unknown;
           athlete_id?: unknown;
           capture_take_id?: unknown;
-          fighter_1_boxer_group_id?: unknown;
-          fighter_2_boxer_group_id?: unknown;
+          fighter_1?: unknown;
+          fighter_2?: unknown;
           adults_only?: unknown;
           video_session_id?: unknown;
           [field: string]: unknown;
@@ -173,7 +173,7 @@ export async function POST(request: NextRequest) {
      * take again (takeMarks.ts setTakeMarks).
      */
     if (action === 'set_take_marks') {
-      refuseOtherFields(body, ['capture_take_id', 'fighter_1_boxer_group_id', 'fighter_2_boxer_group_id', 'adults_only', 'shown']);
+      refuseOtherFields(body, ['capture_take_id', 'fighter_1', 'fighter_2', 'adults_only', 'shown']);
       const captureTakeId = typeof body?.capture_take_id === 'string' ? body.capture_take_id.trim() : '';
       if (!captureTakeId) throw new Error('Missing capture_take_id');
       const shown = body?.shown;
@@ -181,15 +181,15 @@ export async function POST(request: NextRequest) {
       const marks = await setTakeMarks({
         principal,
         captureTakeId,
-        fighter1BoxerGroupId: body?.fighter_1_boxer_group_id as string | null,
-        fighter2BoxerGroupId: body?.fighter_2_boxer_group_id as string | null,
+        fighter1BoxerGroupId: body?.fighter_1 as string | null,
+        fighter2BoxerGroupId: body?.fighter_2 as string | null,
         adultsOnly: body?.adults_only as boolean,
         // Anything but an object reaches the module as missing, which refuses it (400).
         shown: (shownFields === null
           ? undefined
           : {
-              fighter1BoxerGroupId: shownFields.fighter_1_boxer_group_id,
-              fighter2BoxerGroupId: shownFields.fighter_2_boxer_group_id,
+              fighter1BoxerGroupId: shownFields.fighter_1,
+              fighter2BoxerGroupId: shownFields.fighter_2,
               adultsOnlyConfirmed: shownFields.adults_only_confirmed,
             }) as ShownTakeMarks,
       });

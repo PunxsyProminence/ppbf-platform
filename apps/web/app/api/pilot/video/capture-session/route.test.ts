@@ -444,7 +444,7 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
   };
   const BOXER_A = { boxerGroupId: 'g-a', label: 'Boxer A' };
   // What the coach's screen showed before the change, as the screen sends it.
-  const SHOWN = { fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only_confirmed: false };
+  const SHOWN = { fighter_1: null, fighter_2: null, adults_only_confirmed: false };
   const MARKS = { captureTakeId: 'take-1', fighter1: BOXER_A, fighter2: null, adultsOnlyConfirmedAt: '2026-09-23T10:02:00.000Z' };
   const FACTS = {
     videoSessionId: 'vid-1',
@@ -516,8 +516,8 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
       jsonRequest({
         action: 'set_take_marks',
         capture_take_id: 'take-1',
-        fighter_1_boxer_group_id: 'g-a',
-        fighter_2_boxer_group_id: null,
+        fighter_1: 'g-a',
+        fighter_2: null,
         adults_only: true,
         shown: SHOWN,
       }),
@@ -548,7 +548,7 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
     mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
     mockSetMarks.mockRejectedValueOnce(new ValidationError('Saving take marks needs the marks the screen showed'));
     const response = await POST(
-      jsonRequest({ action: 'set_take_marks', capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false, shown }),
+      jsonRequest({ action: 'set_take_marks', capture_take_id: 'take-1', fighter_1: null, fighter_2: null, adults_only: false, shown }),
     );
     expect(response.status).toBe(400);
     expect(mockSetMarks.mock.calls[0][0].shown).toBeUndefined();
@@ -558,7 +558,7 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
     mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
     mockSetMarks.mockRejectedValueOnce(new ConflictError('These marks were changed on another screen. Reload them and try again.'));
     const response = await POST(
-      jsonRequest({ action: 'set_take_marks', capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: true, shown: SHOWN }),
+      jsonRequest({ action: 'set_take_marks', capture_take_id: 'take-1', fighter_1: null, fighter_2: null, adults_only: true, shown: SHOWN }),
     );
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: 'These marks were changed on another screen. Reload them and try again.' });
@@ -575,7 +575,7 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
   });
 
   test.each([
-    ['set_take_marks', { capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false }],
+    ['set_take_marks', { capture_take_id: 'take-1', fighter_1: null, fighter_2: null, adults_only: false }],
     ['set_file_marks', { video_session_id: 'vid-1', camera_angle: 'side' }],
   ])('%s before the migration is applied is a 409 that says why, never a 500', async (action, fields) => {
     mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
@@ -588,7 +588,7 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
   });
 
   test.each([
-    ['set_take_marks', { capture_take_id: 'take-other-gym', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false }],
+    ['set_take_marks', { capture_take_id: 'take-other-gym', fighter_1: null, fighter_2: null, adults_only: false }],
     ['set_file_marks', { video_session_id: 'vid-other-gym', camera_angle: 'side' }],
   ])("%s on another gym's take or file is the same 404 as one that does not exist", async (action, fields) => {
     mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
@@ -608,8 +608,8 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
   });
 
   test.each([
-    ['set_take_marks', { capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false, fighter_1_name: 'someone' }, 'fighter_1_name'],
-    ['set_take_marks', { capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false, athlete_id: 'a-1' }, 'athlete_id'],
+    ['set_take_marks', { capture_take_id: 'take-1', fighter_1: null, fighter_2: null, adults_only: false, fighter_1_name: 'someone' }, 'fighter_1_name'],
+    ['set_take_marks', { capture_take_id: 'take-1', fighter_1: null, fighter_2: null, adults_only: false, athlete_id: 'a-1' }, 'athlete_id'],
     ['set_file_marks', { video_session_id: 'vid-1', frame_width_px: 1920 }, 'frame_width_px'],
     ['set_file_marks', { video_session_id: 'vid-1', camera_view: 'by the ropes' }, 'camera_view'],
   ])('%s refuses a field it does not take (%#), and writes nothing', async (action, fields, field) => {
@@ -633,7 +633,7 @@ describe('the take marks (PUNCH-1 1c): who is in frame, the adults-only confirma
 
   test.each(['athlete', 'parent', 'board', 'platform_owner'])('a %s cannot write marks: the route\'s gate, unchanged', async (role) => {
     for (const body of [
-      { action: 'set_take_marks', capture_take_id: 'take-1', fighter_1_boxer_group_id: null, fighter_2_boxer_group_id: null, adults_only: false },
+      { action: 'set_take_marks', capture_take_id: 'take-1', fighter_1: null, fighter_2: null, adults_only: false },
       { action: 'set_file_marks', video_session_id: 'vid-1', camera_angle: 'side' },
     ]) {
       mockRequirePrincipal.mockResolvedValueOnce(principal(role));
