@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
+import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 
 // The quotes library: the gym's own sayings, motivational lines and boxing
 // quotes, kept per organization. A quote is switched off, never deleted -- what
@@ -55,6 +56,13 @@ export default function QuotesPage() {
   // moment, so a quote stored with several is only rewritten when they change it.
   const [shownChanged, setShownChanged] = useState(false);
   const inFlight = useRef(false);
+  // A coach adds quotes; only the gym admin edits or switches one off (the route
+  // refuses a coach's PATCH). Hide the two controls rather than offer a dead button.
+  const isCoach = useSyncExternalStore(
+    subscribeRoleSession,
+    () => getRoleSessionSnapshot()?.role === 'coach',
+    () => false,
+  );
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch(`${apiBase()}/api/pilot/quotes`, { credentials: 'include', signal });
@@ -155,7 +163,7 @@ export default function QuotesPage() {
   };
 
   return (
-    <RoleSessionGate allowedRoles={['admin']}>
+    <RoleSessionGate allowedRoles={['admin', 'coach']}>
       <main className="room room--office min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
         <div className="mx-auto w-full max-w-4xl">
           <header className="mb-[var(--s5)]">
@@ -262,6 +270,7 @@ export default function QuotesPage() {
                     <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
                       {TYPE_LABELS[quote.quote_type]} · {quote.shown.map((m) => SHOWN_LABELS[m]).join(', ')}
                     </span>
+                    {!isCoach && (<>
                     <button type="button" className="btn btn--ghost" disabled={busy}
                       aria-label={`Edit: ${quote.quote_text}`}
                       onClick={() => startEdit(quote)}>
@@ -272,6 +281,7 @@ export default function QuotesPage() {
                       onClick={() => void send('PATCH', { quote_id: quote.quote_id, active: !quote.active }, 'Unable to change the quote.')}>
                       {quote.active ? 'Switch off' : 'Switch on'}
                     </button>
+                    </>)}
                   </div>
                   <p className="t-body mt-[var(--s2)] font-semibold text-[color:var(--bone-100)]">{quote.quote_text}</p>
                   {quote.speaker || quote.source ? (
