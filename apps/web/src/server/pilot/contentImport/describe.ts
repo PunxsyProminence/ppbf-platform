@@ -62,7 +62,8 @@ const REFERENCE_TEXT: Record<NonNullable<ColumnSpec['references']>, string> = {
 };
 
 function columnRow(spec: FileSpec, column: ColumnSpec): string {
-  const required = column.required ? 'yes' : '';
+  // "column": the header must carry it, and a blank cell means what the table says (lane NOTSET, Q3 = C on #2441).
+  const required = column.required ? (column.blankMeans === undefined ? 'yes' : 'column') : '';
   const blankText = column.blankDefault ?? column.blankMeans;
   const blank = blankText ? ` Blank means ${blankText}.` : '';
   return `| ${column.name} | ${required} | ${cellText(allowedText(spec, column))} | ${cellText(column.description + blank)} |`;
@@ -163,6 +164,8 @@ export function describeContract(): string {
     '  table shows ("Blank means ..."), and is the same content as writing that default; with no default shown it means',
     '  "no value".',
     '- A column the file does not define is refused (its values would otherwise be dropped silently).',
+    '- `required` in the tables: `yes` means the file must have the column and every row must fill it; `column` means',
+    '  the file must have the column, and a blank cell means what the table says ("Blank means ...").',
     '',
     '## Identity',
     '',

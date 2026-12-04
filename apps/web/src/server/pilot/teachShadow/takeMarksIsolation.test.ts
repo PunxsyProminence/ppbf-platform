@@ -38,8 +38,12 @@ const PERSON_TABLES = [
   /\brecording_session_participants\b/i,
   /\bathletes\b/i,
 ];
-// The routes that read or write marks. 1c's capture-session route adds itself here by name.
-const MAY_IMPORT_TAKE_MARKS = new Set(['apps/web/app/api/pilot/teach-shadow/boxer-groups/route.ts']);
+// The routes that read or write marks.
+const MAY_IMPORT_TAKE_MARKS = new Set([
+  'apps/web/app/api/pilot/teach-shadow/boxer-groups/route.ts',
+  // 1c: the take and file marks on the capture screen.
+  'apps/web/app/api/pilot/video/capture-session/route.ts',
+]);
 const IMPORTS_TAKE_MARKS = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"][^'"]*\/takeMarks(?:\.[cm]?[jt]sx?)?['"]/;
 
 function walk(dir: string, out: string[]): void {
