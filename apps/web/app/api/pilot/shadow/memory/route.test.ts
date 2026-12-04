@@ -6,9 +6,9 @@
 
 import { NextRequest } from 'next/server';
 
-import { POST } from './route';
+import { GET, POST } from './route';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { submitMemoryCorrection } from '@/src/server/pilot/shadowConversations';
+import { listOwnRememberedFacts, submitMemoryCorrection } from '@/src/server/pilot/shadowConversations';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -17,10 +17,12 @@ jest.mock('@/src/server/pilot/http', () => {
 });
 jest.mock('@/src/server/pilot/shadowConversations', () => ({
   submitMemoryCorrection: jest.fn(),
+  listOwnRememberedFacts: jest.fn(),
 }));
 
 const mockRequirePrincipal = jest.mocked(requirePrincipal);
 const mockSubmit = jest.mocked(submitMemoryCorrection);
+const mockList = jest.mocked(listOwnRememberedFacts);
 
 const athlete: PilotPrincipal = {
   accountId: 'account-1',
@@ -95,5 +97,60 @@ describe('POST /api/pilot/shadow/memory', () => {
 
     expect(response.status).toBe(400);
     expect(mockSubmit).not.toHaveBeenCalled();
+  });
+});
+
+// MEM-1 (OVERWATCH GO on #2393, Q2 A): the read beside the correction, gated
+// exactly like it -- a signed-in principal, the server function scoped to that
+// principal's own account and organization, board refused inside it.
+describe('GET /api/pilot/shadow/memory', () => {
+  function getRequest(query = ''): NextRequest {
+    return new NextRequest(`http://localhost/api/pilot/shadow/memory${query}`, { method: 'GET' });
+  }
+
+  test('returns the caller\'s own remembered facts', async () => {
+    const facts = [{
+      key: 'engaged_topic_recovery', value: 'true', support: 'repeated' as const,
+      firstObservedAt: '2026-11-01T10:00:00.000Z', updatedAt: '2026-11-20T10:00:00.000Z',
+    }];
+    mockList.mockResolvedValueOnce(facts);
+
+    const response = await GET(getRequest());
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({ success: true, facts });
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    expect(mockList).toHaveBeenCalledWith(athlete);
+  });
+
+  test('an account named in the address is ignored: the read is the principal\'s', async () => {
+    mockList.mockResolvedValueOnce([]);
+
+    await GET(getRequest('?accountId=someone-else&organizationId=org-2'));
+
+    expect(mockList).toHaveBeenCalledTimes(1);
+    expect(mockList).toHaveBeenCalledWith(athlete);
+  });
+
+  test('no session is a 401 and nothing is read', async () => {
+    mockRequirePrincipal.mockRejectedValueOnce(new Error('Unauthorized'));
+
+    const response = await GET(getRequest());
+
+    expect(response.status).toBe(401);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  // The board refusal itself is proven on the server function
+  // (shadowConversations.test.ts, "refuses board before reading anything");
+  // this pins only that its refusal reaches the caller as a 403.
+  test('the reader\'s board refusal is answered 403', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce({ ...athlete, role: 'board', athleteId: null });
+    mockList.mockRejectedValueOnce(new Error('Forbidden: board role cannot access account-level SHADOW memory'));
+
+    const response = await GET(getRequest());
+
+    expect(response.status).toBe(403);
   });
 });

@@ -586,6 +586,13 @@ describe('ids no row can have, and a broken audit table', () => {
       await expect(take('take-a1\u0000', null)).rejects.toThrow(new NotFoundError('Not found'));
       await expect(take('take-a1', 'not-a-uuid\u0000')).rejects.toThrow(new NotFoundError('Not found'));
       await expect(take('take-a1', '00000000-0000-4000-8000-00000000000A')).rejects.toThrow(new NotFoundError('Not found'));
+      // What the screen showed is checked the same way: a NUL byte there is a bad request, not a 22021 500 (1c review A).
+      await expect(
+        marks.setTakeMarks({
+          principal: COACH_A, captureTakeId: 'take-a1', fighter1BoxerGroupId: null, fighter2BoxerGroupId: null, adultsOnly: false,
+          shown: { ...shown, fighter1BoxerGroupId: '\u0000' },
+        }),
+      ).rejects.toThrow(new ValidationError('Saving take marks needs the marks the screen showed'));
       await expect(marks.setFileMarks({ principal: COACH_A, videoSessionId: 'vid-a1\u0000', changes: { cameraAngle: 'side' } })).rejects.toThrow(
         new NotFoundError('Not found'),
       );
