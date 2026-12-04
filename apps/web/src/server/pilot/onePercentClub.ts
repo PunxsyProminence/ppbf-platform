@@ -480,6 +480,8 @@ export async function withdrawNomination(input: {
  * those are the staff's (the 1% Club screen), and a family reading who voted
  * how would turn a confirmation into a tally. Confirmed is permanent (the
  * migration's header), so this read has nothing to expire and writes nothing.
+ * decided_at is an ISO instant in UTC (to_char, not ::text, which follows the
+ * session DateStyle), so a phone's date parser reads it.
  */
 export interface ConfirmedMembership {
   nomination_id: string;
@@ -493,10 +495,13 @@ export async function listConfirmedMembershipsForAthlete(
   athleteId: string,
 ): Promise<ConfirmedMembership[]> {
   return query<ConfirmedMembership>(
-    `select nomination_id, source, milestone_key, decided_at::text as decided_at
-     from pilot.one_percent_nominations
-     where organization_id = $1 and athlete_id = $2 and status = 'confirmed'
-     order by decided_at desc nulls last, nomination_id asc`,
+    `select n.nomination_id, n.source, n.milestone_key,
+            to_char(n.decided_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as decided_at
+     from ${NOMINATION_FROM}
+     where n.organization_id = $1 and n.athlete_id = $2 and n.status = 'confirmed'
+       -- Scope B: a deleted athlete's nominations are marked deleted with them.
+       and a.deleted_at is null
+     order by n.decided_at desc nulls last, n.nomination_id asc`,
     [organizationId, athleteId],
   );
 }

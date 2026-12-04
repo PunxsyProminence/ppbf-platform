@@ -6,6 +6,8 @@
 import { query } from './db';
 import {
   RECOGNITION_PAGE_MAX,
+  countCompletedSessions,
+  getCoachDisplayName,
   listMilestoneAwards,
   listPersonalGoals,
   listRecognitionsForAthlete,
@@ -19,6 +21,8 @@ import { MILESTONES as TRAINING_CARD_SEALS } from '@/components/TrainingCard';
 jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
 jest.mock('./achievements', () => ({
   ...jest.requireActual('./achievements'),
+  countCompletedSessions: jest.fn(),
+  getCoachDisplayName: jest.fn(),
   listMilestoneAwards: jest.fn(),
   listPersonalGoals: jest.fn(),
   listRecognitionsForAthlete: jest.fn(),
@@ -33,6 +37,19 @@ const mockAwards = listMilestoneAwards as jest.Mock;
 const mockGoals = listPersonalGoals as jest.Mock;
 const mockRecognitions = listRecognitionsForAthlete as jest.Mock;
 const mockMemberships = listConfirmedMembershipsForAthlete as jest.Mock;
+const mockCompleted = countCompletedSessions as jest.Mock;
+const mockCoachName = getCoachDisplayName as jest.Mock;
+
+const SEAL_ROWS = [
+  { sessions: 13, earned_on: '2026-11-20' },
+  { sessions: 5, earned_on: '2026-10-02' },
+];
+const COACH_MARK_ROWS = [{ milestone_key: 'conditioning.mile_unbroken', awarded_by_account_id: 'acct-coach-1' }];
+
+/** The two queries this module runs itself, told apart by the table each reads. */
+function sealQueryCalls() {
+  return mockQuery.mock.calls.filter(([sql]) => String(sql).includes('pilot.sessions'));
+}
 
 const ORG = 'org-fc';
 const ATHLETE = 'ath-fc';
@@ -54,10 +71,10 @@ function goal(overrides: Partial<PersonalGoal>): PersonalGoal {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockQuery.mockResolvedValue([
-    { sessions: 13, earned_on: '2026-11-20' },
-    { sessions: 5, earned_on: '2026-10-02' },
-  ]);
+  mockQuery.mockImplementation(async (sql: string) =>
+    (sql.includes('pilot.athlete_milestones') ? COACH_MARK_ROWS : SEAL_ROWS));
+  mockCompleted.mockResolvedValue(14);
+  mockCoachName.mockResolvedValue('Coach J.');
   mockAwards.mockResolvedValue([
     {
       athlete_id: ATHLETE,
@@ -89,7 +106,7 @@ beforeEach(() => {
       nomination_id: 'nom-1',
       source: 'coach_nomination',
       milestone_key: null,
-      decided_at: '2026-11-23 18:00:00+00',
+      decided_at: '2026-11-23T18:00:00.000Z',
       nominated_by_account_id: 'acct-should-never-ride-along',
       nominator_note: 'should never ride along',
     },
@@ -107,14 +124,15 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
   test('reads one athlete, and asks the seal query for exactly the ladder', async () => {
     await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' });
 
-    expect(mockQuery).toHaveBeenCalledTimes(1);
-    const [sql, params] = mockQuery.mock.calls[0];
+    expect(sealQueryCalls()).toHaveLength(1);
+    const [sql, params] = sealQueryCalls()[0];
     expect(sql).toContain('completed_flag = true');
     expect(sql).toContain('row_number() over (order by date asc, session_id asc)');
     expect(params).toEqual([ORG, ATHLETE, [5, 13, 34, 89, 233]]);
     for (const read of [mockAwards, mockGoals, mockMemberships]) {
       expect(read).toHaveBeenCalledWith(ORG, ATHLETE);
     }
+    expect(mockCompleted).toHaveBeenCalledWith(ORG, ATHLETE);
     expect(mockRecognitions).toHaveBeenCalledWith(ORG, ATHLETE, RECOGNITION_PAGE_MAX);
   });
 
@@ -163,6 +181,7 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
       {
         milestone_key: 'conditioning.mile_unbroken',
         awarded_by_role: 'coach',
+        coach_display_name: 'Coach J.',
         note: 'Clean mile',
         awarded_at: '2026-11-21T18:00:00.000Z',
       },
@@ -177,7 +196,7 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
       },
     ]);
     expect(earned.one_percent_club).toEqual([
-      { nomination_id: 'nom-1', source: 'coach_nomination', milestone_key: null, decided_at: '2026-11-23 18:00:00+00' },
+      { nomination_id: 'nom-1', source: 'coach_nomination', milestone_key: null, decided_at: '2026-11-23T18:00:00.000Z' },
     ]);
   });
 
@@ -193,6 +212,48 @@ describe('readEarnedItems: only what is earned, from named fields', () => {
       'session_seals',
     ]);
     expect(JSON.stringify(earned)).not.toMatch(/"(total|score|rank|points|count)[a-z_]*"\s*:/i);
+  });
+
+  test('a coach\'s mark carries the coach\'s name; the athlete\'s own mark and a parent\'s carry none', async () => {
+    mockAwards.mockResolvedValue([
+      { milestone_key: 'conditioning.mile_unbroken', awarded_by_role: 'coach', note: '', awarded_at: '2026-11-21T18:00:00.000Z' },
+      { milestone_key: 'craft.wraps_own_hands', awarded_by_role: 'self', note: '', awarded_at: '2026-11-20T18:00:00.000Z' },
+      { milestone_key: 'conditioning.plank_one_minute', awarded_by_role: 'parent', note: '', awarded_at: '2026-11-19T18:00:00.000Z' },
+    ]);
+
+    const earned = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'parent' });
+
+    expect(earned.milestones.map((m) => [m.awarded_by_role, m.coach_display_name])).toEqual([
+      ['coach', 'Coach J.'],
+      ['self', null],
+      ['parent', null],
+    ]);
+    expect(mockCoachName).toHaveBeenCalledTimes(1);
+    expect(mockCoachName).toHaveBeenCalledWith(ORG, 'acct-coach-1');
+    expect(JSON.stringify(earned)).not.toContain('acct-coach-1');
+  });
+
+  test('a membership names its milestone only while the athlete still holds it', async () => {
+    mockCompleted.mockResolvedValue(3);
+    mockAwards.mockResolvedValue([
+      { milestone_key: 'conditioning.mile_unbroken', awarded_by_role: 'coach', note: '', awarded_at: '2026-11-21T18:00:00.000Z' },
+    ]);
+    mockMemberships.mockResolvedValue([
+      // Held: a live award.
+      { nomination_id: 'nom-award', source: 'milestone_surfaced', milestone_key: 'conditioning.mile_unbroken', decided_at: null },
+      // Held: three completed sessions have crossed the first one.
+      { nomination_id: 'nom-count', source: 'milestone_surfaced', milestone_key: 'consistency.first_session', decided_at: null },
+      // Taken back since: no live award and no count behind it.
+      { nomination_id: 'nom-gone', source: 'milestone_surfaced', milestone_key: 'conditioning.three_rounds', decided_at: null },
+    ]);
+
+    const earned = await readEarnedItems({ organizationId: ORG, athleteId: ATHLETE, readerRole: 'athlete' });
+
+    expect(earned.one_percent_club.map((m) => [m.nomination_id, m.source, m.milestone_key])).toEqual([
+      ['nom-award', 'milestone_surfaced', 'conditioning.mile_unbroken'],
+      ['nom-count', 'milestone_surfaced', 'consistency.first_session'],
+      ['nom-gone', 'milestone_surfaced', null],
+    ]);
   });
 
   test('a full page of recognitions says older ones may exist; a short one does not', async () => {

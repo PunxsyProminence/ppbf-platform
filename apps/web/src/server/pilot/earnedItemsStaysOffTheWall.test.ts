@@ -7,8 +7,9 @@
 // import graph (relative and "@/" specifiers, to any depth) and fails if it
 // reaches the earned read or its route. A tripwire on the code's shape, not a
 // runtime proof: it says the TV cannot call this read because nothing it loads
-// imports it. Seen red: adding `import './earnedItems';` to wallDisplayDb.ts
-// fails "no TV or wall entry point loads the earned read".
+// imports it. Seen red: adding `import './earnedItems';`, or the
+// `@/server/pilot/earnedItems` form, to wallDisplayDb.ts fails "no TV or wall
+// entry point loads the earned read".
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,15 +34,24 @@ const FORBIDDEN = [
 const EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs', '.jsx'];
 const SPECIFIER = /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['"]([^'"]+)['"]/gm;
 
+// "@/x" resolves against ./src/x before ./x, as tsconfig.json "paths" and
+// jest.config.js moduleNameMapper both do; "@/server/pilot/earnedItems" is a
+// working import of the read and must be followed.
 function resolveLocal(fromFile: string, specifier: string): string | null {
-  let base: string;
-  if (specifier.startsWith('@/')) base = path.join(WEB_ROOT, specifier.slice(2));
-  else if (specifier.startsWith('.')) base = path.resolve(path.dirname(fromFile), specifier);
-  else return null;
+  let bases: string[];
+  if (specifier.startsWith('@/')) {
+    bases = [path.join(WEB_ROOT, 'src', specifier.slice(2)), path.join(WEB_ROOT, specifier.slice(2))];
+  } else if (specifier.startsWith('.')) {
+    bases = [path.resolve(path.dirname(fromFile), specifier)];
+  } else {
+    return null;
+  }
 
-  const candidates = [base, ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => path.join(base, 'index' + ext))];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+  for (const base of bases) {
+    const candidates = [base, ...EXTENSIONS.map((ext) => base + ext), ...EXTENSIONS.map((ext) => path.join(base, 'index' + ext))];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+    }
   }
   return null;
 }
@@ -73,6 +83,15 @@ describe('the earned read stays off the gym TV and the wall', () => {
   test('the walk follows imports at all (it reaches the TV board read)', () => {
     const reached = reachableFrom(ENTRY_POINTS);
     expect(reached.has(path.join(WEB_ROOT, 'src/server/pilot/wallDisplayDb.ts'))).toBe(true);
+  });
+
+  test('every import form of the read resolves to it, so none can slip past the walk', () => {
+    const from = path.join(WEB_ROOT, 'src/server/pilot/wallDisplayDb.ts');
+    const read = path.join(WEB_ROOT, 'src/server/pilot/earnedItems.ts');
+    expect(resolveLocal(from, './earnedItems')).toBe(read);
+    expect(resolveLocal(from, '@/src/server/pilot/earnedItems')).toBe(read);
+    expect(resolveLocal(from, '@/server/pilot/earnedItems')).toBe(read);
+    expect(resolveLocal(from, '@/server/pilot/noSuchModule')).toBeNull();
   });
 
   test('no TV or wall entry point loads the earned read', () => {

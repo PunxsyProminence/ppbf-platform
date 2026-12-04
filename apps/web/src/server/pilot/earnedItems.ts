@@ -1,5 +1,7 @@
 import {
   RECOGNITION_PAGE_MAX,
+  countCompletedSessions,
+  getCoachDisplayName,
   listMilestoneAwards,
   listPersonalGoals,
   listRecognitionsForAthlete,
@@ -9,6 +11,7 @@ import type { PilotRole } from './contracts';
 import { query } from './db';
 import { readsFullGoals } from './goalProjection';
 import { listConfirmedMembershipsForAthlete, type ConfirmedMembership } from './onePercentClub';
+import { earnedMilestoneKeys } from '@/src/shared/achievementPaths';
 
 /**
  * WHAT ONE ATHLETE HAS EARNED, GATHERED FOR THEIR OWN PAGE (lane FLOORCARD,
@@ -31,7 +34,11 @@ import { listConfirmedMembershipsForAthlete, type ConfirmedMembership } from './
  *   - a goal whose "I did it" was taken back has reached_at null again and is
  *     left out here;
  *   - a recognition is append-only and a confirmed 1% Club membership is
- *     permanent (their migrations' headers), so neither ever leaves;
+ *     permanent (their migrations' headers), so neither ever leaves. The
+ *     milestone a membership was raised from is checked only when it was
+ *     raised (onePercentClub.ts verifyEarnedMilestone); if the athlete has
+ *     since taken that mark back, the membership stays and the milestone it
+ *     names is left off it here;
  *   - a session seal exists exactly while the completed sessions do.
  * So there is no second record to fall out of step with the first.
  *
@@ -62,6 +69,12 @@ export interface EarnedMilestone {
   milestone_key: string;
   /** 'coach', 'self' or 'parent', as stored. Never the account behind it. */
   awarded_by_role: string;
+  /**
+   * Who marked it, for a coach's mark: the name the gym's other screens sign
+   * that coach with (getCoachDisplayName). Null for the athlete's own mark and
+   * a parent's, which the page words as "you" and the parent (plan section 2).
+   */
+  coach_display_name: string | null;
   note: string;
   awarded_at: string;
 }
@@ -111,7 +124,7 @@ export async function listSessionSeals(
   return query<EarnedSessionSeal>(
     `select ranked.session_number::int as sessions, ranked.crossed_on as earned_on
      from (
-       select date::text as crossed_on,
+       select to_char(date, 'YYYY-MM-DD') as crossed_on,
               row_number() over (order by date asc, session_id asc) as session_number
        from pilot.sessions
        where organization_id = $1 and athlete_id = $2 and completed_flag = true
@@ -143,6 +156,32 @@ function newestFirst(a: string, b: string): number {
   return new Date(b).getTime() - new Date(a).getTime();
 }
 
+/**
+ * The coach's name on each milestone a coach marked, by milestone (one row
+ * per milestone per athlete: the table's primary key). Named the way every
+ * other screen names a coach, through getCoachDisplayName, once per coach.
+ * The account id stays in here; only the name leaves.
+ */
+async function coachNamesByMilestone(organizationId: string, athleteId: string): Promise<Map<string, string>> {
+  const marks = await query<{ milestone_key: string; awarded_by_account_id: string }>(
+    `select milestone_key, awarded_by_account_id
+     from pilot.athlete_milestones
+     where organization_id = $1 and athlete_id = $2 and undone_at is null and awarded_by_role = 'coach'`,
+    [organizationId, athleteId],
+  );
+  const nameOf = new Map<string, Promise<string>>();
+  for (const mark of marks) {
+    if (!nameOf.has(mark.awarded_by_account_id)) {
+      nameOf.set(mark.awarded_by_account_id, getCoachDisplayName(organizationId, mark.awarded_by_account_id));
+    }
+  }
+  const names = new Map<string, string>();
+  for (const mark of marks) {
+    names.set(mark.milestone_key, await (nameOf.get(mark.awarded_by_account_id) as Promise<string>));
+  }
+  return names;
+}
+
 export async function readEarnedItems(params: {
   organizationId: string;
   athleteId: string;
@@ -150,13 +189,21 @@ export async function readEarnedItems(params: {
 }): Promise<EarnedItems> {
   const { organizationId, athleteId, readerRole } = params;
 
-  const [seals, awards, recognitions, goals, memberships] = await Promise.all([
+  const [seals, awards, coachNames, completedSessions, recognitions, goals, memberships] = await Promise.all([
     listSessionSeals(organizationId, athleteId),
     listMilestoneAwards(organizationId, athleteId),
+    coachNamesByMilestone(organizationId, athleteId),
+    countCompletedSessions(organizationId, athleteId),
     listRecognitionsForAthlete(organizationId, athleteId, RECOGNITION_PAGE_MAX),
     listPersonalGoals(organizationId, athleteId),
     listConfirmedMembershipsForAthlete(organizationId, athleteId),
   ]);
+
+  // What the athlete holds now, by the one rule the panel and the 1% Club use.
+  const heldNow = new Set(earnedMilestoneKeys({
+    completedSessions,
+    awardedKeys: awards.map((award) => award.milestone_key),
+  }));
 
   return {
     athlete_id: athleteId,
@@ -164,6 +211,7 @@ export async function readEarnedItems(params: {
     milestones: awards.map((award) => ({
       milestone_key: award.milestone_key,
       awarded_by_role: award.awarded_by_role,
+      coach_display_name: award.awarded_by_role === 'coach' ? coachNames.get(award.milestone_key) ?? null : null,
       note: award.note,
       awarded_at: award.awarded_at,
     })),
@@ -182,7 +230,9 @@ export async function readEarnedItems(params: {
     one_percent_club: memberships.map((membership) => ({
       nomination_id: membership.nomination_id,
       source: membership.source,
-      milestone_key: membership.milestone_key,
+      milestone_key: membership.milestone_key !== null && heldNow.has(membership.milestone_key)
+        ? membership.milestone_key
+        : null,
       decided_at: membership.decided_at,
     })),
   };

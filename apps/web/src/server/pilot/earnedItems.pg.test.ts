@@ -46,6 +46,7 @@ import {
   awardMilestone,
   createPersonalGoal,
   createRecognition,
+  getCoachDisplayName,
   markPersonalGoalReached,
   undoPersonalGoalReached,
   undoSelfMilestone,
@@ -67,6 +68,10 @@ const COACH = 'acct-earned-coach';
 const ATHLETE_ACCOUNT = 'acct-earned-athlete';
 const ATHLETE = 'ATH-EARNED-1';
 const OTHER_ATHLETE = 'ATH-EARNED-2';
+// A second gym whose roster import gave one of its children the same athlete id
+// (pilot.athletes is keyed by organization and athlete).
+const OTHER_ORG = 'org-earned-items-other';
+const OTHER_ORG_COACH = 'acct-earned-other-coach';
 const MILE = 'conditioning.mile_unbroken';
 const WRAPS = 'craft.wraps_own_hands';
 
@@ -125,12 +130,24 @@ async function buildTemplate(): Promise<void> {
        values ($1, 'coach', $3, 'microsoft'), ($2, 'athlete', $3, 'microsoft')`,
       [COACH, ATHLETE_ACCOUNT, ORG],
     );
-    for (const athleteId of [ATHLETE, OTHER_ATHLETE]) {
+    await client.query(
+      `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+      [OTHER_ORG],
+    );
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`,
+      [OTHER_ORG_COACH, OTHER_ORG],
+    );
+    for (const [organizationId, athleteId, coachId] of [
+      [ORG, ATHLETE, COACH],
+      [ORG, OTHER_ATHLETE, COACH],
+      [OTHER_ORG, ATHLETE, OTHER_ORG_COACH],
+    ]) {
       await client.query(
         `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
            emergency_contact, active_flag, coach_id, created_at, updated_at)
          values ($1, $2, 'Earned Athlete', '2012-03-04', 'fly', 'active', 'contact', true, $3, now(), now())`,
-        [ORG, athleteId, COACH],
+        [organizationId, athleteId, coachId],
       );
     }
   } finally {
@@ -151,12 +168,14 @@ async function withDatabase(run: (client: Client) => Promise<void>): Promise<voi
 }
 
 /** One session on a calendar day; completed or not. */
-async function session(client: Client, athleteId: string, sessionId: string, day: string, completed: boolean) {
+async function session(
+  client: Client, athleteId: string, sessionId: string, day: string, completed: boolean, organizationId = ORG,
+) {
   await client.query(
     `insert into pilot.sessions (organization_id, session_id, athlete_id, date, rpe, rpe_method, notes,
        completed_flag, created_at, updated_at)
      values ($1, $2, $3, $4, 5, 'athlete_post_session_self_report', '', $5, now(), now())`,
-    [ORG, sessionId, athleteId, day, completed],
+    [organizationId, sessionId, athleteId, day, completed],
   );
 }
 
@@ -168,22 +187,30 @@ function dayOf(n: number): string {
 
 async function nomination(
   client: Client,
-  params: { id: string; athleteId?: string; status: 'open' | 'confirmed' | 'withdrawn' | 'expired' },
+  params: {
+    id: string;
+    athleteId?: string;
+    status: 'open' | 'confirmed' | 'withdrawn' | 'expired';
+    organizationId?: string;
+    milestoneKey?: string;
+  },
 ) {
   await client.query(
     `insert into pilot.one_percent_nominations (organization_id, nomination_id, athlete_id, source,
        nominated_by_account_id, nominated_by_role, nominated_by_display_name, nominator_note, milestone_key,
        status, withdrawal_reason, expires_at, decided_at)
-     values ($1, $2, $3, 'coach_nomination', $4, 'coach', 'Coach Earned', 'a private note', null,
+     values ($1, $2, $3, $8, $4, 'coach', 'Coach Earned', 'a private note', $9,
        $5, $6, now() + interval '30 days', $7)`,
     [
-      ORG,
+      params.organizationId ?? ORG,
       params.id,
       params.athleteId ?? ATHLETE,
-      COACH,
+      params.organizationId === OTHER_ORG ? OTHER_ORG_COACH : COACH,
       params.status,
       params.status === 'withdrawn' ? 'moved away' : null,
       params.status === 'open' ? null : '2026-11-23T18:00:00Z',
+      params.milestoneKey ? 'milestone_surfaced' : 'coach_nomination',
+      params.milestoneKey ?? null,
     ],
   );
 }
@@ -288,7 +315,13 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
 
       const after = await read();
       expect(after.milestones).toEqual([
-        expect.objectContaining({ milestone_key: WRAPS, awarded_by_role: 'coach', note: 'Wrapped clean' }),
+        expect.objectContaining({
+          milestone_key: WRAPS,
+          awarded_by_role: 'coach',
+          // Signed the way every other screen signs this coach, never with the account.
+          coach_display_name: await getCoachDisplayName(ORG, COACH),
+          note: 'Wrapped clean',
+        }),
       ]);
       expect(JSON.stringify(after)).not.toContain(COACH);
       expect(JSON.stringify(after)).not.toContain(ATHLETE_ACCOUNT);
@@ -373,11 +406,72 @@ describe('readEarnedItems against the real schema (FLOORCARD FC-1a)', () => {
       });
       expect(Object.keys(earned.one_percent_club[0]).sort())
         .toEqual(['decided_at', 'milestone_key', 'nomination_id', 'source']);
-      expect(new Date(String(earned.one_percent_club[0].decided_at)).toISOString()).toBe('2026-11-23T18:00:00.000Z');
+      // An ISO instant in UTC, whatever the server's DateStyle.
+      expect(earned.one_percent_club[0].decided_at).toBe('2026-11-23T18:00:00.000Z');
       const text = JSON.stringify(earned);
       expect(text).not.toContain('a private note');
       expect(text).not.toContain('Coach Earned');
       expect(text).not.toContain(COACH);
+    });
+  });
+
+  test('1% Club: a membership raised from a milestone stops naming it once the athlete takes the mark back', async () => {
+    await withDatabase(async (client) => {
+      await awardMilestone({
+        organizationId: ORG, athleteId: ATHLETE, milestoneKey: MILE, awardedByRole: 'self',
+        awardedByAccountId: ATHLETE_ACCOUNT,
+      });
+      await nomination(client, { id: 'nom-from-mile', status: 'confirmed', milestoneKey: MILE });
+      expect((await read()).one_percent_club).toEqual([
+        expect.objectContaining({ nomination_id: 'nom-from-mile', source: 'milestone_surfaced', milestone_key: MILE }),
+      ]);
+
+      expect(await undoSelfMilestone({
+        organizationId: ORG, athleteId: ATHLETE, milestoneKey: MILE, actorAccountId: ATHLETE_ACCOUNT,
+      })).not.toBeNull();
+
+      // The membership is permanent; the milestone it names is not shown once it is gone.
+      expect((await read()).one_percent_club).toEqual([
+        expect.objectContaining({ nomination_id: 'nom-from-mile', source: 'milestone_surfaced', milestone_key: null }),
+      ]);
+    });
+  });
+
+  test('another gym\'s child with the same athlete id lends this athlete nothing', async () => {
+    await withDatabase(async (client) => {
+      for (let n = 1; n <= 6; n += 1) await session(client, ATHLETE, `x-${n}`, dayOf(n), true, OTHER_ORG);
+      await awardMilestone({
+        organizationId: OTHER_ORG, athleteId: ATHLETE, milestoneKey: WRAPS, awardedByRole: 'coach',
+        awardedByAccountId: OTHER_ORG_COACH,
+      });
+      await createRecognition({
+        organizationId: OTHER_ORG, athleteId: ATHLETE, coachAccountId: OTHER_ORG_COACH,
+        coachDisplayName: 'Coach Elsewhere', kind: 'helped_someone',
+      });
+      const goal = await createPersonalGoal({
+        organizationId: OTHER_ORG, athleteId: ATHLETE, ownWords: 'Elsewhere goal', setByRole: 'athlete',
+      });
+      expect(await markPersonalGoalReached(OTHER_ORG, goal.goal_id, ATHLETE)).not.toBeNull();
+      await nomination(client, { id: 'nom-elsewhere', status: 'confirmed', organizationId: OTHER_ORG });
+
+      // The other gym's read sees its own child's record, so the rows are really there.
+      const elsewhere = await readEarnedItems({ organizationId: OTHER_ORG, athleteId: ATHLETE, readerRole: 'coach' });
+      expect(elsewhere.session_seals.map((s) => s.sessions)).toEqual([5]);
+      expect(elsewhere.milestones).toHaveLength(1);
+      expect(elsewhere.recognitions).toHaveLength(1);
+      expect(elsewhere.goals_reached).toHaveLength(1);
+      expect(elsewhere.one_percent_club).toHaveLength(1);
+
+      // This gym's child with the same id has earned none of it.
+      expect(await read('coach')).toEqual({
+        athlete_id: ATHLETE,
+        session_seals: [],
+        milestones: [],
+        recognitions: [],
+        recognitions_capped: false,
+        goals_reached: [],
+        one_percent_club: [],
+      });
     });
   });
 
