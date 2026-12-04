@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
+import { MEDICAL_RESTRICTION_SOURCE_WORDS } from '@/src/lib/medicalRestrictionWords';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 import { RestrictedMark } from '@/components/MedicalRestrictionNotice';
 import { type RecheckOutcome, recheckLine } from '@/components/saveFailureWords';
@@ -56,11 +57,9 @@ interface StaffRestriction {
   state: RestrictionState;
 }
 
-const SOURCES: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'ringside_affidavit', label: 'Ringside Restriction Affidavit' },
-  { value: 'training_knockout_or_concussion', label: 'Training knockout or concussion' },
-  { value: 'other', label: 'Other' },
-];
+// The issuer words are shared with the bout records panel (lane BB2-FU, FU-4).
+const SOURCES: ReadonlyArray<{ value: string; label: string }> = MEDICAL_RESTRICTION_SOURCE_WORDS
+  .map(([value, label]) => ({ value, label }));
 
 const LOC_VALUES: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'none', label: 'None' },

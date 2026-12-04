@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 import { GET, POST } from './route';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { ConflictError } from '@/src/server/pilot/errors';
+import { ConflictError, ValidationError } from '@/src/server/pilot/errors';
 import {
   getMedicalRestrictionById,
   recordLbcInformed,
@@ -100,6 +100,30 @@ test('the recorder is the session, never the body', async () => {
   expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({
     organizationId: 'org-1', actorAccountId: 'acct-coach', actorRole: 'coach', athleteId: 'ath-1',
   }));
+});
+
+// Lane BB2-FU, PR FU-4: the issuer source USA Boxing uses for an unsanctioned
+// event is taken (a 400 before). The database's own refusal of it, where the
+// medical-restriction-issuer migration has not run, is the module's
+// (medicalRestrictions.pg.test.ts).
+test.each([
+  'ringside_affidavit',
+  'training_knockout_or_concussion',
+  'usab_unsanctioned_event',
+  'other',
+])('record takes the source %s and hands it to the module as sent', async (source) => {
+  mockPrincipal.mockResolvedValue(as('coach'));
+  expect((await post({ ...RECORD, source })).status).toBe(201);
+  expect(mockRecord).toHaveBeenCalledTimes(1);
+  expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ source }));
+});
+
+test("the module's refusal of a source the database does not take yet reaches the panel as that 400", async () => {
+  mockPrincipal.mockResolvedValue(as('coach'));
+  mockRecord.mockRejectedValueOnce(new ValidationError('Unsupported source: this source cannot be recorded yet'));
+  const response = await post({ ...RECORD, source: 'usab_unsanctioned_event' });
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: 'Unsupported source: this source cannot be recorded yet' });
 });
 
 test.each([
