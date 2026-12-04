@@ -22,8 +22,9 @@ import BodyPointAgreementSection from './BodyPointAgreementSection';
  *
  * BODY POINTS HAVE THEIR OWN SECTION (BodyPointAgreementSection.tsx, lane
  * PUNCH-1 item 6), from their own route. The punch and defense report above it
- * knows nothing of body points, and its scope note now says where they are
- * instead of saying they are missing (OD-2026-10-02-008).
+ * knows nothing of body points. The scope note says where they are instead of
+ * saying they are missing (OD-2026-10-02-008), and sits between the two
+ * sections, outside the report's panel, so it shows whenever a study is chosen.
  *
  * Wire shapes are declared here rather than imported from the calibration
  * modules, which would pull the Postgres driver into the browser bundle.
@@ -325,11 +326,6 @@ export default function LabelAgreementPage() {
               </p>
             ) : null}
 
-            <p className="t-body mt-[var(--s4)] max-w-2xl" data-testid="scope-note">
-              This measures the labelling, not a coach and not an athlete. Body points are measured in their
-              own section below.
-            </p>
-
             {payload.report && payload.comparison_count > 0 ? (
               <button
                 type="button"
@@ -393,6 +389,17 @@ export default function LabelAgreementPage() {
                 </ul>
               </div>
             ) : null}
+          </section>
+        ) : null}
+
+        {/* Outside the report's panel, so it is on screen whenever a study is
+            chosen, while the report is read or after it fails too, and covers
+            both sections. On leather, as every line on this page is. */}
+        {studyId ? (
+          <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
+            <p className="t-body max-w-2xl" data-testid="scope-note">
+              This measures the labelling, not a coach and not an athlete. Body points have their own section below.
+            </p>
           </section>
         ) : null}
 

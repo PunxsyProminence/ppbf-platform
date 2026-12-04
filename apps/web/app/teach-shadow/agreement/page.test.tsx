@@ -5,12 +5,13 @@
 // LABEL AGREEMENT -- one sentence first, detail behind a button.
 //
 // What this suite pins: the sentence never states a percentage the report
-// withheld, the page says where body points are measured, a gym with one study
-// is not asked to pick it, and a coach who is sent no progress sees none. The
-// body-point section's own behaviour is BodyPointAgreementSection.test.tsx's.
+// withheld, the page says where body points are, in every state a study is
+// chosen, a gym with one study is not asked to pick it, and a coach who is sent
+// no progress sees none. The body-point section's own behaviour is
+// BodyPointAgreementSection.test.tsx's.
 
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import LabelAgreementPage from './page';
@@ -115,14 +116,47 @@ test('one study opens straight onto its sentence, with no picker', async () => {
   expect(screen.queryByTestId('below-minimum')).not.toBeInTheDocument();
 });
 
-test('says body points are measured in their own section, and that nobody is being scored', async () => {
+test('says body points have their own section, and that nobody is being scored', async () => {
   mockFetch([STUDY], { 'proj-1': { body: report() } });
   render(<LabelAgreementPage />);
 
-  const note = await screen.findByTestId('scope-note');
-  expect(note).toHaveTextContent('Body points are measured in their own section below.');
+  await screen.findByTestId('headline');
+  const note = screen.getByTestId('scope-note');
+  expect(note).toHaveTextContent(
+    /^This measures the labelling, not a coach and not an athlete\. Body points have their own section below\.$/,
+  );
   expect(note).not.toHaveTextContent('not included');
-  expect(note).toHaveTextContent('not a coach and not an athlete');
+  // Between the two sections, so it reads as about both.
+  expect(screen.getByTestId('headline').compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(note.compareDocumentPosition(screen.getByTestId('body-points')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test('while the punch report is still being read, the scope note and the body points are already there', async () => {
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const answer = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+    if (url.endsWith(PROJECTS_URL)) return answer({ projects: [STUDY] });
+    if (url.endsWith(BODY_POINTS_URL('proj-1'))) {
+      return answer({ ok: true, project_name: 'Jab study', ontology_version: 'boxing-ontology-0.1', agreement: null });
+    }
+    return new Promise(() => {});
+  }) as unknown as typeof fetch;
+  const { container } = render(<LabelAgreementPage />);
+
+  expect(await screen.findByTestId('no-body-points')).toBeInTheDocument();
+  expect(screen.getByText('Reading…')).toBeInTheDocument();
+  expect(screen.queryByTestId('headline')).not.toBeInTheDocument();
+  expect(screen.getByTestId('scope-note')).toHaveTextContent('not a coach and not an athlete');
+  expect(textOnTheWall(container)).toEqual([]);
+});
+
+test('when the punch report fails, the scope note and the body points still show', async () => {
+  mockFetch([STUDY], { 'proj-1': { status: 403, body: { error: 'Forbidden: role not allowed' } } });
+  render(<LabelAgreementPage />);
+
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Forbidden: role not allowed'));
+  expect(await screen.findByTestId('no-body-points')).toBeInTheDocument();
+  expect(screen.getByTestId('scope-note')).toHaveTextContent('not a coach and not an athlete');
 });
 
 test('says what window counted as the same moment, when the server sends it (OD-2026-10-08-005 A-Q10c)', async () => {
@@ -270,6 +304,7 @@ test('a slow answer for the first study is not shown under the second', async ()
       await first;
       return answer(report({ project_name: 'Jab study', comparison_count: 9 }));
     }
+    if (url.includes('/body-points/')) return answer({ ok: true, project_name: 'Hook study', agreement: null });
     return answer(report({ project_name: 'Hook study', comparison_count: 0 }));
   }) as unknown as typeof fetch;
   render(<LabelAgreementPage />);
@@ -278,8 +313,12 @@ test('a slow answer for the first study is not shown under the second', async ()
   fireEvent.change(picker, { target: { value: 'proj-1' } });
   fireEvent.change(picker, { target: { value: 'proj-2' } });
   await screen.findByText('Hook study', { selector: 'p' });
-  releaseFirst(undefined);
-  await new Promise((resolve) => { setTimeout(resolve, 0); });
+  // Inside act, so the late answer would be rendered before the check below
+  // if the page let it through.
+  await act(async () => {
+    releaseFirst(undefined);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+  });
 
   expect(screen.getByTestId('headline')).toHaveTextContent('No clips can be compared yet.');
   expect(screen.queryByText('Jab study', { selector: 'p' })).not.toBeInTheDocument();
