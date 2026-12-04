@@ -249,7 +249,7 @@ describe('the floor minimums (a coach reads this on the floor)', () => {
     .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
     .replace(/^\s*\/\/.*$/gm, '');
 
-  test.each(['app/coach/earned/page.tsx', 'components/earnedRead.tsx'])('%s declares no text below --t-md', (file) => {
+  test.each(['app/coach/locker/page.tsx', 'components/earnedRead.tsx'])('%s declares no text below --t-md', (file) => {
     const source = code(fs.readFileSync(path.join(__dirname, '../../..', file), 'utf8'));
     expect(source.split('\n').filter((line) => BELOW_FLOOR.test(line))).toEqual([]);
   });

@@ -89,8 +89,8 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
   'family-room': [
     '/parent/dashboard', '/parent/consent', '/parent/safety', '/parent/progression-visibility',
     '/parent/development-blocks', '/parent/video', '/parent/mental-skills',
-    // Lane FLOORCARD, FC-1c: the guardian's earned page.
-    '/parent/earned',
+    // Lane FLOORCARD, FC-1c: the guardian's view of their child's Locker.
+    '/parent/locker',
   ],
   window: ['/', '/help', '/store'],
   floor: [
@@ -114,8 +114,8 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
     '/coach/athlete-intelligence', '/coach/progression-intelligence', '/coach/performance-analytics',
     '/coach/intervention-protocols', '/coach/intervention-executions', '/coach/intervention-review',
     '/coach/adult-pathway', '/coach/disciplines', '/coach/parent-resources', '/coach/mental-skills', '/coach/assessments',
-    // Lane FLOORCARD, FC-1c: the coach's earned page, beside Recognition.
-    '/coach/earned',
+    // Lane FLOORCARD, FC-1c: the coach's view of an athlete's Locker, beside Recognition.
+    '/coach/locker',
     // Lane W4-6, SC-2: Overwatch's W4-6 Q5 A, with four of the five other "Who needs you" pages.
     '/coach/stopped-coming',
     // Lane PRIV: the coach's portrait review (OD-2026-12-03-015, "A: Build the coach screen").

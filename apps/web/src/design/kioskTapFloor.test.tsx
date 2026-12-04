@@ -163,7 +163,7 @@ const FLOOR_ROUTES = [
   'coach/stopped-coming', // W4 item 6 (lane W4-6, SC-2)
   'coach/one-percent-club', // app scrub CF-24 (lane U1, SC2-2)
   'coach/mental-skills', // app scrub CF-24 (lane U1, SC2-2)
-  'coach/earned', // lane FLOORCARD, FC-1c: the coach's earned page, a Gym Floor door
+  'coach/locker', // lane FLOORCARD, FC-1c: the coach's view of an athlete's Locker, a Gym Floor door
   'coach/development-blocks', // app scrub CF-24 (lane U1, SC2-2)
   'coach/class', // the class screen (lane U2-6a)
   'coach/workout-templates', // app scrub CF-24 remainder: the whole page, not only Issue and Make a plan (lane SWP, SWP-2; Q3 = A on #2046)

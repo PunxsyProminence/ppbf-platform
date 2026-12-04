@@ -73,7 +73,7 @@ export default function CoachEarnedPage() {
       <div className="space-y-[var(--s5)]">
         <header className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
           <p className="t-eyebrow">Athlete Development</p>
-          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Earned</h1>
+          <h1 className="t-command mt-[var(--s3)] text-[length:var(--t-xl)]">Locker</h1>
           <div className="mt-[var(--s3)]"><BackHome /></div>
           <p className="mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
             {/* PROPOSED wording. */}
