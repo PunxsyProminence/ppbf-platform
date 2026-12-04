@@ -15597,6 +15597,60 @@
     }
   },
   {
+    "id": "app/api/pilot/teach-shadow/boxer-groups/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/teach-shadow/boxer-groups",
+    "gate": "requirePrincipal + requireAnnotator (coach, organization_admin)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lists the gym's teaching-footage boxers as server-minted letters with the last date each was filmed (boxer-groups/route.ts GET, takeMarks.ts listBoxerGroups). Org from the session. No name, no take counts, no list of a boxer's takes (PUNCH-1 Q7 A). Answers available:false before the capture-take-marks migration is applied.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireAnnotator"
+      ],
+      "roleLiterals": []
+    }
+  },
+  {
+    "id": "app/api/pilot/teach-shadow/boxer-groups/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/teach-shadow/boxer-groups",
+    "gate": "requirePrincipal + requireAnnotator (coach, organization_admin)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Adds the gym's next boxer letter (takeMarks.ts createBoxerGroup, one audit row, shadow_mirror false). A body carrying any field is refused 400: the server mints the letter, so no name can be typed (PUNCH-1 Q7 A). 409 before the capture-take-marks migration is applied.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireAnnotator"
+      ],
+      "roleLiterals": []
+    }
+  },
+  {
     "id": "app/api/pilot/teach-shadow/coverage/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/teach-shadow/coverage",
