@@ -10,7 +10,9 @@ import ClusterNav from '@/components/ClusterNav';
 import { readVideoFrameSize } from '@/src/lib/videoFrameSize';
 import {
   CAMERA_ANGLES,
+  CAMERA_ANGLE_WORDS as ANGLE_WORDS,
   CAMERA_HEIGHTS,
+  cameraViewWords,
   isCameraAngle,
   isCameraHeight,
   type CameraAngle,
@@ -108,18 +110,11 @@ interface TakeContext {
 }
 
 /*
- * THE FIXED LISTS, IN WORDS (cameraFacts.ts; Q1 A, and PR 1a's heights). The
- * angle is where the camera is as seen from Fighter 1. Not known is left
+ * THE FIXED LISTS, IN WORDS. The angles' words are in cameraFacts.ts (Q1 A),
+ * shared with the lists that show a file's angle; the heights are PR 1a's.
+ * The angle is where the camera is as seen from Fighter 1. Not known is left
  * unpicked, never a list value.
  */
-const ANGLE_WORDS: Record<CameraAngle, string> = {
-  front: 'Front',
-  front_45: 'Front 45°',
-  side: 'Side',
-  rear_45: 'Rear 45°',
-  rear: 'Rear',
-  overhead: 'Overhead',
-};
 const HEIGHT_WORDS: Record<CameraHeight, string> = {
   floor: 'Floor',
   waist: 'Waist',
@@ -143,13 +138,8 @@ interface FactLine {
 function fileFactLines(file: TakeFile, angleNotSaved: boolean): FactLine[] {
   const set = (words: string): FactLine => ({ glyph: '✓', words });
   const unset = (words: string): FactLine => ({ glyph: '○', words });
-  const angle = isCameraAngle(file.cameraAngle)
-    ? set(ANGLE_WORDS[file.cameraAngle])
-    : file.cameraView
-      ? set(file.cameraView)
-      : angleNotSaved
-        ? unset('Angle not saved')
-        : unset('Angle not picked');
+  const view = cameraViewWords(file.cameraAngle, file.cameraView);
+  const angle = view ? set(view) : angleNotSaved ? unset('Angle not saved') : unset('Angle not picked');
   const height = isCameraHeight(file.cameraHeight)
     ? set(`Height: ${HEIGHT_WORDS[file.cameraHeight]}`)
     : unset('Height: Not recorded');

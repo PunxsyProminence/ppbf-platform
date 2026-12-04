@@ -13,6 +13,8 @@ import {
 } from '@/src/lib/clipTime';
 import { CLIP_SAMPLING_REASONS } from '@/src/server/pilot/calibration/ontology';
 import ClusterNav from '@/components/ClusterNav';
+import { cameraViewWords } from '@/src/server/pilot/teachShadow/cameraFacts';
+import TakeMarksPanel, { type TakeMarksWire } from '../capture/TakeMarksPanel';
 
 /*
  * CUT A STUDY CLIP.
@@ -52,6 +54,14 @@ interface ReleasedFootage {
   clips_cut: number;
   clips_labelled: number;
   archived: boolean;
+  /* With take marks (lane PUNCH-1, PR 2b; plan #2390 Q3 A): the take, what it
+     was filming, who is in it, this file's angle (2a-Q1 A) and its sync
+     cue. Absent before the capture-take-marks migration, when the page is
+     exactly as it was. */
+  capture_take_id?: string;
+  training_context?: string | null;
+  marks?: TakeMarksWire | null;
+  file_facts?: { cameraAngle: string | null; syncCueMs: number | null };
 }
 
 interface CalibrationProject {
@@ -68,6 +78,9 @@ function readable(term: string): string {
 
 export default function CutStudyClipPage() {
   const [footage, setFootage] = useState<ReleasedFootage[]>([]);
+  const [marksAvailable, setMarksAvailable] = useState(false);
+  const [cueBusy, setCueBusy] = useState(false);
+  const [cueMessage, setCueMessage] = useState('');
   const [projects, setProjects] = useState<CalibrationProject[]>([]);
   /* The vocabularies this build can label (the projects route's
      annotatable_ontology_versions). Null until read, and when the route sends
@@ -101,7 +114,7 @@ export default function CutStudyClipPage() {
       ]);
 
       const footagePayload = (await footageResponse.json().catch(() => ({}))) as {
-        items?: ReleasedFootage[]; error?: string;
+        items?: ReleasedFootage[]; marks_available?: boolean; error?: string;
       };
       const projectsPayload = (await projectsResponse.json().catch(() => ({}))) as {
         projects?: CalibrationProject[]; annotatable_ontology_versions?: string[]; error?: string;
@@ -122,6 +135,7 @@ export default function CutStudyClipPage() {
       // Filtered here rather than shown greyed out: this is a picker, and an
       // option that can only be refused is not an option.
       setFootage(footagePayload.items.filter((item) => !item.archived));
+      setMarksAvailable(footagePayload.marks_available === true);
       setProjects(projectsPayload.projects);
       /* The LABELLABLE list, not the version new studies are created on: a
          study still running on 0.1 is labelled to the end on 0.1
@@ -174,7 +188,42 @@ export default function CutStudyClipPage() {
     setEndMs(null);
     setCurrentMs(0);
     setNotice('');
+    setCueMessage('');
     void loadStream(nextVideoSessionId);
+  }
+
+  /*
+   * THE SYNC CUE (R1, comment 7398294454 on #2390): one moment every camera of
+   * a take sees and hears, such as a glove slap on a pad, marked in each angle
+   * at the player's current time. Stored per file in milliseconds; unmarked
+   * reads "Not marked", never 0. It gates nothing.
+   */
+  async function saveSyncCue(syncCueMs: number | null) {
+    if (!videoSessionId) return;
+    setCueBusy(true);
+    setCueMessage('');
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/video/capture-session`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'set_file_marks', video_session_id: videoSessionId, sync_cue_ms: syncCueMs }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as { file?: { syncCueMs: number | null }; error?: string };
+      if (!response.ok || !payload.file) throw new Error(payload.error || 'The sync cue could not be saved.');
+      const saved = payload.file.syncCueMs;
+      setFootage((items) =>
+        items.map((item) =>
+          item.video_session_id === videoSessionId && item.file_facts
+            ? { ...item, file_facts: { ...item.file_facts, syncCueMs: saved } }
+            : item,
+        ),
+      );
+    } catch (cueError) {
+      setCueMessage(cueError instanceof Error ? cueError.message : 'The sync cue could not be saved.');
+    } finally {
+      setCueBusy(false);
+    }
   }
 
   function seekBy(deltaMs: number) {
@@ -255,6 +304,9 @@ export default function CutStudyClipPage() {
     }
   }
 
+  const opened = footage.find((item) => item.video_session_id === videoSessionId) ?? null;
+  const openedTake = marksAvailable && opened?.capture_take_id ? opened.capture_take_id : null;
+  const openedCue = marksAvailable && opened?.file_facts ? opened.file_facts.syncCueMs : undefined;
   const spanIsUsable = startMs !== null && endMs !== null && endMs > startMs;
   const canCut = Boolean(projectId) && Boolean(videoSessionId) && spanIsUsable && clipCode.trim().length > 0;
 
@@ -394,7 +446,7 @@ export default function CutStudyClipPage() {
                   <p className="t-data uppercase tracking-[0.12em] text-[color:var(--brass-300)]">
                     {item.take_number === null ? 'Take not recorded' : `Take ${item.take_number}`}
                     {' · '}
-                    {item.camera_view ?? 'View not described'}
+                    {cameraViewWords(item.file_facts?.cameraAngle, item.camera_view) ?? 'View not described'}
                     {videoSessionId === item.video_session_id ? ' · Open' : ''}
                   </p>
                   <p className="t-body mt-[var(--s2)]">{item.file_name}</p>
@@ -473,6 +525,59 @@ export default function CutStudyClipPage() {
                 </button>
               ))}
             </div>
+
+            {openedCue !== undefined ? (
+              <div data-surface="kiosk" data-testid="sync-cue" className="mt-[var(--s4)]">
+                <p className="t-body">
+                  <span aria-hidden="true">{openedCue === null ? '○ ' : '✓ '}</span>
+                  {openedCue === null ? 'Sync cue: Not marked' : `Sync cue: ${formatMediaOffset(openedCue)}`}
+                </p>
+                <p className="t-body mt-[var(--s2)] max-w-3xl">
+                  The cue is one moment every camera on the take sees and hears, such as a glove slap on a
+                  pad. Mark it in each angle.
+                </p>
+                <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    disabled={!streamUrl || cueBusy || busy || currentMs < 1}
+                    onClick={() => { void saveSyncCue(currentMs); }}
+                  >
+                    <span aria-hidden="true">⌖ </span>The cue is here
+                  </button>
+                  {openedCue !== null ? (
+                    <button
+                      type="button"
+                      className="btn btn--ghost"
+                      disabled={cueBusy || busy}
+                      onClick={() => { void saveSyncCue(null); }}
+                    >
+                      <span aria-hidden="true">○ </span>Clear the cue
+                    </button>
+                  ) : null}
+                </div>
+                <p role="status" className="t-body mt-[var(--s2)]">{cueBusy ? 'Saving…' : cueMessage}</p>
+              </div>
+            ) : null}
+
+            {openedTake && opened?.marks ? (
+              <div className="mt-[var(--s4)]">
+                <TakeMarksPanel
+                  key={openedTake}
+                  captureTakeId={openedTake}
+                  trainingContext={opened.training_context ?? ''}
+                  marks={opened.marks}
+                  lastTakeMarks={null}
+                  disabled={busy}
+                  onSaved={(marks) =>
+                    setFootage((items) =>
+                      items.map((item) => (item.capture_take_id === openedTake ? { ...item, marks } : item)),
+                    )
+                  }
+                  onStale={() => { void loadLists(); }}
+                />
+              </div>
+            ) : null}
 
             <div className="mt-[var(--s4)] flex flex-wrap gap-[var(--s3)]">
               <button

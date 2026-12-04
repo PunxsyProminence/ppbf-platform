@@ -60,6 +60,22 @@ const CREATE_ATTEMPTS = 20;
 
 export type NotApplied = 'not_applied';
 
+/*
+ * FOR LIST SCREENS ONLY (PR 2b): the held and released lists are how a coach
+ * reaches their footage, and the marks gate nothing, so there a failed marks
+ * read of any kind is logged (its code only) and the list goes out as it was
+ * before the marks. Writes, and the capture screen's own reads, still throw.
+ */
+export async function readForListOrSkip<T>(where: string, read: () => Promise<T | NotApplied>): Promise<T | NotApplied> {
+  try {
+    return await read();
+  } catch (error) {
+    const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
+    console.warn(`${where} marks read failed`, { code: typeof code === 'string' ? code : null });
+    return 'not_applied';
+  }
+}
+
 /**
  * "Boxer A" ... "Boxer Z", "Boxer AA" ...: the group number as letters, so it
  * can never be read as Fighter 1 or Fighter 2. Display only; the number is what

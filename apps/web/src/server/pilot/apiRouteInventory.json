@@ -15774,7 +15774,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Lists held (unreleased) teaching footage; coach sees only own uploads, org admin all (held/route.ts, uploaderAccountId from session). No athlete name crosses it per route comment.",
+    "notes": "Lists held (unreleased) teaching footage; coach sees only own uploads, org admin all (held/route.ts, uploaderAccountId from session). No athlete name crosses it per route comment. Each item also carries camera_angle, read through takeMarks.ts; null before the capture-take-marks migration or on a failed read.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -15883,7 +15883,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Lists released teaching footage and labelling progress (released/route.ts:31-54); uploaderAccountId decided from session; no athlete name crosses it.",
+    "notes": "Lists released teaching footage and labelling progress; uploaderAccountId decided from session; no athlete name crosses it. With the capture-take-marks migration, each item also carries its take's marks (boxer letters, adults-only time) and the file's facts through takeMarks.ts, and marks_available; before it, or on a failed read, the items are as before.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

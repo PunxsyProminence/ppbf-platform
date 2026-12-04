@@ -1120,3 +1120,44 @@ test('the prompt says the reason outlives the click', async () => {
 
   expect(releasedSection().textContent).toContain('stays on the footage');
 });
+
+describe('the angle on the held and released lists (PUNCH-1, PR 2b; 2a-Q1 A)', () => {
+  // The list's first line: "Take N · <view>". Read from the line itself, so a
+  // word elsewhere on the row cannot pass the test.
+  const viewLine = (section: HTMLElement, take: number) =>
+    within(section).getByText(new RegExp(`^Take ${take} · `)).textContent;
+
+  test('a held file with a picked angle shows the angle\'s word, not "View not described"', async () => {
+    mockCoverageFetch(
+      () => jsonResponse({ ok: true, coverage: COVERAGE }),
+      () => jsonResponse({
+        ok: true,
+        items: [
+          { ...HELD_ITEM, camera_view: null, camera_angle: 'front_45' },
+          { ...HELD_ITEM, video_session_id: 'vs-2', take_number: 4, camera_view: 'by the ring door', camera_angle: null },
+          { ...HELD_ITEM, video_session_id: 'vs-3', take_number: 5, camera_view: null, camera_angle: null },
+        ],
+      }),
+    );
+    render(<TeachShadowHomePage />);
+    await screen.findByText(/Take 3/);
+
+    expect(viewLine(heldSection(), 3)).toBe('Take 3 · Front 45°');
+    expect(viewLine(heldSection(), 4)).toBe('Take 4 · by the ring door');
+    expect(viewLine(heldSection(), 5)).toBe('Take 5 · View not described');
+  });
+
+  test('a released file shows its angle from the file\'s facts, and an older typed view as before', async () => {
+    mockWithReleased([
+      { ...RELEASED_LIVE, camera_view: null, file_facts: { cameraAngle: 'overhead', cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null } },
+      { ...RELEASED_ARCHIVED, camera_view: 'desk' },
+      { ...RELEASED_LIVE, video_session_id: 'vs-none', take_number: 6, camera_view: null },
+    ]);
+    render(<TeachShadowHomePage />);
+    await screen.findByText(/Take 2/);
+
+    expect(viewLine(releasedSection(), 2)).toBe('Take 2 · Overhead');
+    expect(viewLine(releasedSection(), 9)).toBe('Take 9 · desk · Archived');
+    expect(viewLine(releasedSection(), 6)).toBe('Take 6 · View not described');
+  });
+});

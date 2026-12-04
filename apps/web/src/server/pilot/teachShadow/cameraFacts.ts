@@ -8,6 +8,16 @@
 export const CAMERA_ANGLES = ['front', 'front_45', 'side', 'rear_45', 'rear', 'overhead'] as const;
 export type CameraAngle = (typeof CAMERA_ANGLES)[number];
 
+/** The angle in words, as seen from Fighter 1 (Q1 A), for every screen that shows it. */
+export const CAMERA_ANGLE_WORDS: Record<CameraAngle, string> = {
+  front: 'Front',
+  front_45: 'Front 45°',
+  side: 'Side',
+  rear_45: 'Rear 45°',
+  rear: 'Rear',
+  overhead: 'Overhead',
+};
+
 /** Read against the boxer's body, so no tape measure is needed (PR 1a's list). */
 export const CAMERA_HEIGHTS = ['floor', 'waist', 'chest', 'head', 'above_head'] as const;
 export type CameraHeight = (typeof CAMERA_HEIGHTS)[number];
@@ -20,6 +30,17 @@ const MAX_INTEGER = 2_147_483_647;
 
 export function isCameraAngle(value: unknown): value is CameraAngle {
   return typeof value === 'string' && (CAMERA_ANGLES as readonly string[]).includes(value);
+}
+
+/*
+ * What a list shows for how a file was filmed (2a-Q1 A, OVERWATCH comment
+ * 7405183769): the picked angle's word, else the view an older file was typed
+ * with, else null (the screen says "View not described"). One stored answer
+ * per fact: the angle is never copied into camera_view.
+ */
+export function cameraViewWords(cameraAngle: unknown, cameraView: string | null | undefined): string | null {
+  if (isCameraAngle(cameraAngle)) return CAMERA_ANGLE_WORDS[cameraAngle];
+  return cameraView ? cameraView : null;
 }
 
 export function isCameraHeight(value: unknown): value is CameraHeight {

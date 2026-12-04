@@ -398,6 +398,18 @@ describe('the released teaching footage read', () => {
     expect(taught).toMatchObject({ clips_cut: 2, clips_labelled: 1, archived: false });
   });
 
+  test('each file carries its take and what the take\'s session was filming, and that join adds no row (PUNCH-1, PR 2b)', async () => {
+    const { items } = await readReleasedTeachingFootage(ORG, null, 50);
+    const ids = items.map((item) => item.video_session_id);
+
+    // The cut screen hands the take to the marks panel and the session's
+    // context decides "No one else" or "Not marked" for an empty Fighter 2.
+    expect(items.find((item) => item.video_session_id === TAUGHT_VIDEO))
+      .toMatchObject({ capture_take_id: `take-${ORG}`, training_context: 'shadowboxing' });
+    expect(new Set(ids).size).toBe(ids.length);
+    expect([...ids].sort()).toStrictEqual([BARE_VIDEO, TAUGHT_VIDEO].sort());
+  });
+
   test('held footage is not in it, and neither is Film Study', async () => {
     const { items } = await readReleasedTeachingFootage(ORG, null, 50);
     const ids = items.map((item) => item.video_session_id);
