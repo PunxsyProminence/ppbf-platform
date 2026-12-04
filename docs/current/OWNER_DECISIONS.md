@@ -20,6 +20,14 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-03-017 | 2026-12-03 | Overwatch's application, NOT a new ruling of Jason's: App Overwatch's answers at the evening plan gates (PUNCH-1, INT-MEM, REC, OFF, SMALL, PRIV, REDACT-2, D16-WIDEN) and the four TRK-6b choices | App |  |  |
+| OD-2026-12-03-016 | 2026-12-03 | Punch recognition items 7 and 8: coach-marked body points (adults only) may become gold reference records with a locked held-out test set, and leave the app only through a governed export the organization admin runs while signed in; no training run and no spending | PRIMARY |  | yes |
+| OD-2026-12-03-015 | 2026-12-03 | Portrait review: build a coach portrait-review screen (view first, then release or block); replaces, for the screen, the 2026-08-29 "portrait review stays admin-only" decision | PRIMARY |  |  |
+| OD-2026-12-03-014 | 2026-12-03 | D16 test logins: "A, widen then apply" (the cleanup tool is widened to the switched-off test logins first; a new report and the list go to Jason before any apply) | PRIMARY |  |  |
+| OD-2026-12-03-013 | 2026-12-03 | "Yes, go through them": four open decisions answered A (refused-clip count, coaches add quotes, grappling fields researched first, transfer claims rewritten against PPBF's drills); the rest applied from existing rulings | PRIMARY |  |  |
+| OD-2026-12-03-012 | 2026-12-03 | "Yes, run checks": the read-only D16 test-login report and the D18 Quick Round model check in production; B5 and D18 need no change | PRIMARY |  |  |
+| OD-2026-12-03-011 | 2026-12-03 | "i want to get everything started that missing": every missing item gets a lane; research goes to Claude Science | PRIMARY |  | yes |
+| OD-2026-12-03-010 | 2026-12-03 | "approve" and "i though there was stuff ready": no release was waiting; the release-timing question was asked once and is not answered | PRIMARY |  |  |
 | OD-2026-12-03-009 | 2026-12-03 | Release of main `3492b75e` to production: "B" (straight to production after staging passes its automatic checks, with no signed-in staging look first) | PRIMARY |  |  |
 | OD-2026-12-03-008 | 2026-12-03 | More admin@ cloud lanes on its last weekly usage: LOCKTO-LIST and ADULT-ONSPINE, then LOCKTO-FIX, BB2-FU and SAVEFAIL-P3 ("run max"); App Overwatch's calls on their plans | PRIMARY |  |  |
 | OD-2026-12-03-007 | 2026-12-03 | Footage rule: "we can use any boxing photage that we have rights to" (Jason confirms it as his ruling) | PRIMARY |  |  |
@@ -483,7 +491,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-10-02-014 | 2026-10-02 | Named stance types are labelled too, once per event, by sanctioning body | PRIMARY |  |  |
 | OD-2026-10-02-013 | 2026-10-02 | Research intake: the platform owner writes the platform shelf in the app; licensed excerpts stay private; platform material on the platform shelf, gym material on the gym shelf; curator-chosen excerpts only; approval as today | PRIMARY |  |  |
 | OD-2026-10-02-012 | 2026-10-02 | Workout intake: the AI prompt is to link steps to the gym's own drills (a second item, after #1103) | PRIMARY |  |  |
-| OD-2026-10-02-011 | 2026-10-02 | PPBF builds its own pose model from nothing; coaches hand-mark every point until it exists (replaces pick 8A); it runs inside the app on the gym's own devices; all 24 points at three moments on every event (replaces the click range). The agreement screen's opening sentence | PRIMARY |  |  |
+| OD-2026-10-02-011 | 2026-10-02 | PPBF builds its own pose model from nothing; coaches hand-mark every point until it exists (replaces pick 8A); it runs inside the app on the gym's own devices; all 24 points at three moments on every event (replaces the click range). The agreement screen's opening sentence | PRIMARY | partly replaced by OD-2026-12-03-016 (section 3, how labelled footage leaves the app: coach-marked body points, adults only, leave only through a governed export the organization admin runs while signed in; training, computing cost and the acceptance test stay not designed and not approved) (2026-12-03) |  |
 | OD-2026-10-02-010 | 2026-10-02 | Two "Yes" answers: the look-pin tests are covered by "remove anything that will hinder this"; the Label Agreement screen, what coaches see on it, and the tablet hand-over | PRIMARY | partly replaced by OD-2026-10-02-011 (the example sentence of section 2 item 1) (2026-11-11) |  |
 | OD-2026-10-02-009 | 2026-10-02 | "Remove anything that will hinder this": read as removing now the tests that pin a look | PRIMARY |  |  |
 | OD-2026-10-02-008 | 2026-10-02 | Teaching the recognizer body points: positions clicked at set moments; a 24-point list with glove and chin; a click range; a pose tool that pre-fills; the agreement report is built now | PRIMARY | partly replaced by OD-2026-10-02-011 (pick 8A and the click range) (2026-11-11); partly replaced by OD-2026-10-03-006 (section 3 item 9A) (2026-11-11) |  |
@@ -624,7 +632,8 @@ the source.
 - `apps/web/public/plates/README.md` -- owner instructions on plates
   (2026-09-26).
 - `docs/PLATFORM_AUDIT_2026-08-28_ROUTE_REACHABILITY.md` -- "Owner decision,
-  2026-08-29: portrait review stays admin-only".
+  2026-08-29: portrait review stays admin-only". For the screen, replaced
+  2026-12-03 by OD-2026-12-03-015 (a coach portrait-review screen is built).
 - `docs/design/CHECKIN_API_CONTRACT.md` -- resting heart rate, HRV and blood
   pressure deferred, not dropped.
 - `AGENT_KERNEL.md`, "Authority doctrine (owner decision, 2026-08-20)" -- the
@@ -727,6 +736,252 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-03-017 -- Overwatch's application, NOT a new ruling of Jason's: App Overwatch's answers at the evening plan gates (PUNCH-1, INT-MEM, REC, OFF, SMALL, PRIV, REDACT-2, D16-WIDEN) and the four TRK-6b choices
+
+**Provenance: App Overwatch's own calls**, not Jason's words. They are the technical and scope calls App Overwatch makes as lead of the lanes. Sources: App Overwatch's own PR comments, each starting "OVERWATCH:", read back with `gh api` on 2026-12-04.
+
+**Calls:**
+1. **PUNCH-1 plan #2390 (comment 7397016946, 2026-12-04T00:39:09Z).**
+   - GO for items 1, 2, 3, 5 and 6.
+   - Item 4: Q4 A. 4a builds only on a GO to its own design comment.
+   - Q1 A: six angles.
+   - Q2 A: no carry-forward; *"Same as last take" is the coach's act*.
+   - Q3 A: the marks panel goes on the cut screen too.
+   - Q6 A: an organization-admin route, for 8b.
+   - Q7 A: *"letter and last-filmed date; no faces, no counts, nowhere to type a name"*.
+   - Q5 went to Jason and is answered in OD-2026-12-03-016 (comment 7397060602).
+2. **INT-MEM plan #2393 (comment 7397015909, 00:39:05Z): GO.**
+   - Q1 A: INT-1 is already built (the coach home SHADOW and Tasks tabs); it closes with no code.
+   - Q2 A: add `GET /api/pilot/shadow/memory`, gated exactly like the POST beside it, self-scoped to the caller. *"this comment is the named approval of that one route addition"*.
+3. **REC plan #2394 (comment 7397015574, 00:39:04Z): GO.**
+   - Q1 A: the record detail screens go on Passbook and the athlete workspace.
+   - Q2 A: nothing new on the class screen. LL-Q1 (OD-2026-11-21-004, *"A: Sampled window (Recommended)"*) stands.
+4. **OFF plan #2395 (comment 7397015195, 00:39:03Z): GO.**
+   - Q1 A: no new add-account control. `platform/users/create` keeps its /admin/system row (OD-2026-10-08-013 ruling 1).
+   - Q2 A: build the PIN set and clear controls now.
+   - Q3 A: the route list less the legacy admin alias.
+   - *"No route, role, gate or sign-in change."*
+5. **SMALL #2396 (comments 7397016536 and 7397023611).**
+   - The refused-clip count was already built on main; the measurement row was stale.
+   - Coaches may add quotes (POST); edit and remove stay admin-only (`QUOTE_EDIT_ROLES`).
+   - Merged as `3fad279c` on green CI.
+6. **PRIV plan #2397 (comment 7397016259, 00:39:07Z).** The lane's CONFLICT with the 2026-08-29 portrait decision went to Jason. His answer and the GO are in OD-2026-12-03-015. Item 2 (coach name instead of account id) was already built on main; no PR.
+7. **REDACT-2 plan #2398 (comment 7397014839, 00:39:02Z): GO.**
+   - Q1 A: redact the copies; `intake_documents.file_name` stays as the document name reviewers open.
+   - Q2 A: every structurally matching row, any date, re-runnable.
+   - Q3 A: PR 4 stops the upload writing the file name into the SHADOW event payload and the authority metadata (OD-2026-11-09-003; OD-2026-10-02-015 D4).
+8. **D16-WIDEN plan #2399 (comment 7397014512, 00:39:01Z): GO, Q1 A (the closed test household).** A test parent retires only when all of these hold:
+   - every athlete its cascade reaches is in `ppbf-default-org`;
+   - those athletes are held only by test-parent candidates;
+   - none of them has a switched-on login or an email.
+
+   Any other case holds. Reachable athlete ids go in the private report for Jason before the apply.
+9. **The four TRK-6b choices (#2276, comment 7397542265, 2026-12-04T01:10:06Z).** READ-1 found them unanswered (`docs/current/READ1_UNVERIFIED_ROWS_2026-12-03.md` section 3b). They fall under App Overwatch's own O-REDATE answer on #2268 (2026-11-28 22:26Z, "A").
+   - Choice 1 (re-date moves dates later only) stands.
+   - Choice 2 (measured from the first remaining block) stands.
+   - Choice 3 (open the next block, then complete this one) stands: both writes now run on one transaction.
+   - Choice 4: a coach's direct status change on the development-blocks route writes no audit row. It becomes a follow-up (ACTIVE_WORK, "Follow-ups from the 2026-12-02 lanes").
+
+**Ruling:** none by Jason. He is told about each call in one line and may correct it.
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-016 -- Punch recognition items 7 and 8: coach-marked body points (adults only) may become gold reference records with a locked held-out test set, and leave the app only through a governed export the organization admin runs while signed in; no training run and no spending
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): App Overwatch's question-dialog card at line 5073 (2026-12-04T00:39:20.935Z) and Jason's answer at line 5074 (2026-12-04T00:41:26.533Z).
+
+App Overwatch asked:
+
+> Punch recognition items 7 and 8: may coach-marked body points (adults only) become gold reference records with a locked held-out test set, and leave the app only through a governed export the org admin runs while signed in? OD-2026-10-02-011 s3 says the export is 'not designed and not approved'. No training run and no spending are approved by this. (Your 'get everything started' was taken as plan shape A, data first.)
+
+Plain English, as asked: *"once coaches have marked enough punches, can those marks become the answer key for the punch AI, and can the gym export them to train it?"* The options were "A: Approve items 7 and 8 (Recommended)" and "B: Not yet".
+
+**Jason (2026-12-04 00:41:26 UTC):** *"A: Approve items 7 and 8 (Recommended)"*
+
+**Ruling (as the card worded it):**
+- Coach-marked body points, adults only, may become gold reference records with a locked held-out test set.
+- They leave the app only through a governed export that the organization admin runs while signed in.
+
+**Not ruled here:** any training run; any spending or computing cost; the test for accepting a trained model. OD-2026-10-02-011 section 3 still holds for these.
+
+**What was done:** PUNCH-1 #2390 was told Q5 A (comment 7397060602): 7b and 8b each add their one module.
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-015 -- Portrait review: build a coach portrait-review screen (view first, then release or block); replaces, for the screen, the 2026-08-29 "portrait review stays admin-only" decision
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): App Overwatch's question-dialog card at line 5073 (2026-12-04T00:39:20.935Z) and Jason's answer at line 5074 (2026-12-04T00:41:26.533Z).
+
+App Overwatch asked:
+
+> Portrait review: on 2026-08-29 you decided portrait review stays admin-only and no coach screen gets built (kept on 2026-10-06). Since then you ruled that a coach must view a child's portrait before releasing it (OD-2026-10-09-002), and that every coach of the gym can release or block a child's photo after viewing it (Q5). Should lane PRIV build a coach portrait-review screen (view first, then release or block)?
+
+Plain English, as asked: *"your later rules let coaches approve kids' photos, but only admins have a screen to do it. Should coaches get that screen?"* The options were "A: Build the coach screen (Recommended)" and "B: Keep admin-only".
+
+**Jason (2026-12-04 00:41:26 UTC):** *"A: Build the coach screen (Recommended)"*
+
+**Ruling:** lane PRIV builds a coach portrait-review screen: view first, then release or block.
+- The 2026-08-29 owner decision *"portrait review stays admin-only"* (`docs/PLATFORM_AUDIT_2026-08-28_ROUTE_REACHABILITY.md`) is replaced for the screen.
+- The server rules are unchanged (OD-2026-10-09-002; OD-2026-10-12-016 and its Q5 status note).
+
+**What was done:** PRIV #2397 got GO for item 1, section 4, with Q-PRIV-1 A: a field on the roster and no new permission line (comment 7397060225).
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-014 -- D16 test logins: "A, widen then apply" (the cleanup tool is widened to the switched-off test logins first; a new report and the list go to Jason before any apply)
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab):
+- App Overwatch's question at line 4157 (2026-12-03T23:37:46.320Z);
+- Jason's typed messages at line 4839 (2026-12-04T00:07:12.077Z) and line 4966 (2026-12-04T00:16:23.131Z);
+- App Overwatch's reply at line 4973 (00:16:26.813Z).
+
+App Overwatch asked: *"D16: widen the tool to the 35 test logins first, or apply now (removes 1)?"* The options were "A: widen, then apply" and "B: apply now".
+
+**Jason (2026-12-04 00:07:12 UTC):** *"A, widen then apply"*
+
+**Ruling:** the D16 cleanup tool is widened first, to reach the switched-off test logins it now holds. This applies D16 *"Remove all test logins"* (OD-2026-10-08-009).
+- Then a new read-only production report is made.
+- Its list is shown to Jason.
+- The apply runs only on his word, and its production gate needs his approval.
+- The 60-second rule covers releases only, not this apply.
+
+**What was done:** lane D16-WIDEN opened plan #2399; App Overwatch's GO with Q1 A is in OD-2026-12-03-017 item 8.
+
+**Jason (2026-12-04 00:16:23 UTC):** *"checks are good"*
+
+App Overwatch took this as an acknowledgement only, not a go-ahead for any production run (line 4973). No production run started from it.
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-013 -- "Yes, go through them": four open decisions answered A (refused-clip count, coaches add quotes, grappling fields researched first, transfer claims rewritten against PPBF's drills); the rest applied from existing rulings
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab):
+- App Overwatch's question at line 4491 (2026-12-03T23:45:07.123Z);
+- Jason's typed answer at line 4540 (2026-12-03T23:50:23.531Z);
+- the question-dialog cards at line 4650 (23:52:20.277Z);
+- Jason's answers at line 4657 (2026-12-03T23:53:20.540Z).
+
+App Overwatch asked: *"Go through the 16 open decisions now?"*
+
+**Jason (2026-12-03 23:50:23 UTC):** *"Yes, go through them"*
+
+App Overwatch checked OWNER_DECISIONS first and put only the four with no ruling to Jason as cards. **Jason's answers (2026-12-03 23:53:20 UTC):**
+1. Teach Shadow refused-clip count: *"A: Build the count (Recommended)"*. It turned out to be already built on main; the measurement row was stale (OD-2026-12-03-017 item 5).
+2. Quotes library, who may add quotes: *"A: Coaches too (Recommended)"*. This settles the 2026-10-03 *"(and coaches, if you want)"* (OD-2026-10-03-015). Built in SMALL #2396, merged `3fad279c`: coaches add; editing and removing stay with the gym admin.
+3. Grappling exposure logging, what a coach is prompted to enter: *"A: Research, then you approve (Recommended)"*. Asked of Claude Science as R-E (`TO_BACKBONE.md`, 2026-12-03T23:56Z). The write path is not built until Jason approves the researched fields.
+4. The 173 transfer claims: *"A: Rewrite against our drills (Recommended)"*. Asked of Claude Science as R-F. The 2026-08-09 rule against a guessed crosswalk stands. The rewrite is research, NOT APP SOURCE until approved.
+
+**Applied from rulings already made (App Overwatch's application, told to Jason in one line each; not new rulings):**
+- the coach portrait screen (OD-2026-10-09-002, OD-2026-10-12-016), which later went to Jason as a CONFLICT (OD-2026-12-03-015);
+- coach name, not account id (OD-2026-10-06-025);
+- redaction reaches the SHADOW copies (OD-2026-11-09-003);
+- P8 "not set" dropped (OD-2026-11-17-001);
+- the Technique Hold Under Volume cue drafted for coach approval (OD-2026-10-11-009 item 3; R-H);
+- the chat adapters kept (OD-2026-10-08-013);
+- Stripe still "Later" (OD-2026-10-06-024 Q3);
+- D21 thresholds asked when each engine is built;
+- W4 Q1.11, Q9.1 and Q9.2 (OD-2026-11-21-007);
+- AS-13b (answered and built).
+
+**What was done:**
+- Lanes SMALL (#2396, merged), PRIV (#2397) and REDACT-2 (#2398) started on admin@ cloud.
+- Research asks R-E to R-H were posted to Claude Science; R-G is the Floor Card / Individual Workspace options.
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-012 -- "Yes, run checks": the read-only D16 test-login report and the D18 Quick Round model check in production; B5 and D18 need no change
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): App Overwatch's question at line 3934 (2026-12-03T23:29:27.508Z) and Jason's typed answer at line 3945 (2026-12-03T23:33:56.517Z). The results are tool output in the same transcript (lines 3572, 4074 and 4115).
+
+App Overwatch asked: *"Run the read-only production checks now (D16 login list, D18 model check)?"*
+
+**Jason (2026-12-03 23:33:56 UTC):** *"Yes, run checks"*
+
+**What ran and what it found (OBSERVED):**
+1. **D16 report**, cleanup-test-logins run 47228606322 (production, report mode, read-only): success.
+   - 77 logins in all, under plan fingerprint `sha256:6268de3f62238d6067311bc77493ed55cdf4d7cff50df2405760c844bf156b8e`.
+   - Retire: 1 (switched off).
+   - Hold: 21 switched off in a live gym; 16 parents whose removal would reach athletes; 1 last active admin of an organization; 1 on the hold list; 1 switched on and not on the keep list.
+   - Keep: 5. Skip: 31 (21 with a live athlete record; 10 gate fixtures).
+   - The list itself is in the private report only. Next step: OD-2026-12-03-014.
+2. **D18** (OD-2026-10-08-009, *"Check, then move to luna (Recommended)"*): production `AZURE_AI_DEPLOYMENT_NAME` equals `gpt-5.6-luna-shadow`. The value was compared, not printed. The Quick Round already uses luna, so no change is needed.
+3. **B5**, the public wall's default gym: production `PPBF_PILOT_DEFAULT_ORG_ID` equals `punxsy_prominence` (compared, not printed). Already set, so no run is needed.
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-011 -- "i want to get everything started that missing": every missing item gets a lane; research goes to Claude Science
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab):
+- Jason's queued message at line 3423 (2026-12-03T23:10:28.981Z);
+- Jason's typed messages at line 3511 (2026-12-03T23:13:45.490Z) and line 3536 (2026-12-03T23:22:47.093Z);
+- App Overwatch's report at line 3940 (23:29:37.925Z).
+
+**Jason (2026-12-03 23:10:28 UTC):** *"ok what left to finish the app"*
+
+**Jason (2026-12-03 23:13:45 UTC):** *"exsplain sp14"* (answered as an explanation; SP-14 stays held as in OD-2026-12-03-008).
+
+**Jason (2026-12-03 23:22:47 UTC):** *"i want to get everything started that missing if you need research done on it send  it to claude science and ask it wfor what yo need"*
+
+**Reading (App Overwatch's, open to Jason's correction):**
+- Every item on the list of what is left gets a lane.
+- What needs research first goes to Claude Science through `TO_BACKBONE.md`.
+- Punch recognition starts as plan shape A, "data first", the PUNCH-0 plan's recommendation. Jason was told he could say "B" for the other shape; he has not.
+
+**What was done:**
+1. **Lanes on admin@ cloud:**
+   - PUNCH-1, plan #2390 (Opus, plan gate);
+   - MISSING-MEASURE, #2389 merged `bc88445b`.
+2. **Research asks R-A to R-D** were posted to Claude Science (`TO_BACKBONE.md`, 2026-12-03T23:25Z): the punch plan addendum, D13/D14 specs, the SP-14 whole-session log and the 493-capability crosswalk. The D13/D14 and SP-14 lanes wait on those answers.
+3. **From the measurement's lane list:**
+   - READ-1, #2391 merged `b2bf2d29`;
+   - SYS-1, #2392 merged `fccd2916`;
+   - AS (no PR yet);
+   - REC, plan #2394 (REC-1 #2401);
+   - OFF, plan #2395;
+   - INT-MEM, plan #2393.
+
+**Not ruled here:** when the next release goes (OD-2026-12-03-010); any punch training run or spending (OD-2026-12-03-016).
+
+**Status:** recorded 2026-12-03 by PR.
+
+---
+
+## OD-2026-12-03-010 -- "approve" and "i though there was stuff ready": no release was waiting; the release-timing question was asked once and is not answered
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab):
+- Jason's typed messages at line 3219 (2026-12-03T22:44:41.539Z) and line 3254 (2026-12-03T22:55:56.477Z);
+- App Overwatch's questions at line 3249 (22:44:56.414Z) and line 3297 (22:56:27.435Z).
+
+**Jason (2026-12-03 22:44:41 UTC):** *"approve"*
+
+App Overwatch found nothing waiting for an approval: no run at a gate, and no approve button on the lane page. It asked what "approve" applied to.
+
+**Jason (2026-12-03 22:55:56 UTC):** *"i though there was stuff ready"*
+
+App Overwatch listed what was merged since production `3492b75e` and asked: *"When should the next release go?"* The options:
+- A (recommended): wait for BB2-FU's and SAVEFAIL-P3's remaining PRs, then one release;
+- B: release main now, with its database changes.
+
+**Ruling:** none. "approve" was not taken as an approval of any run. The release-timing question was asked once, is not answered, and is not re-asked. Nothing was released.
+
+Main now carries three unreleased migrations: `medical_restriction_issuer`, `app_note_events` (edited in place) and `athlete_injury_request_key` (OBSERVED, `git diff --name-only 3492b75e origin/main -- infra/azure`). They apply only in a release on Jason's word.
+
+**Status:** recorded 2026-12-03 by PR.
 
 ---
 
@@ -13979,6 +14234,8 @@ version"*.
 **The opening sentence names every kind of disagreement found, with no counts
 and no ranking.** This replaces the example sentence of OD-2026-10-02-010
 section 2 item 1; the rest of that item stands.
+
+**Status, 2026-12-03:** partly replaced by OD-2026-12-03-016 (section 3, how labelled footage leaves the app: coach-marked body points, adults only, leave only through a governed export the organization admin runs while signed in; training, computing cost and the acceptance test stay not designed and not approved)
 
 ---
 
