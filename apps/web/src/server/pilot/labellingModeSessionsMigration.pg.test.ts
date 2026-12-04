@@ -18,8 +18,12 @@
 //    NULL, and an insert in the form every sign-in path uses still works.
 // 2. The method admits exactly the five methods, or none.
 // 3. A mode id is set exactly on a labelling session.
-// 4. A labelling row ends at most 60 minutes after it was made, cannot be
-//    renewed, and a switch that copies the mode's end time is admitted.
+// 4. A labelling row starts no later than now and ends at most 60 minutes
+//    after its own start, cannot be stretched from either end, and a switch
+//    that copies the mode's end time is admitted. The rule holds each row, not
+//    the mode: holding a mode to its first hour is 4a-1's SQL (a switch copies
+//    the live row's end time), and the limit is pinned here so the claim stays
+//    true.
 // 5. One unrevoked row per mode; a switch (revoke, then mint) in one
 //    transaction is admitted.
 // 6. A re-run is a no-op that takes no lock but ACCESS SHARE, and it puts back
@@ -91,7 +95,7 @@ const CHECKS = {
   pilot_session_tokens_labelling_mode_pair_check:
     "CHECK (((labelling_mode_id IS NOT NULL) = ((sign_in_method IS NOT NULL) AND (sign_in_method = 'labelling_pin'::text))))",
   pilot_session_tokens_labelling_hour_check:
-    "CHECK (((labelling_mode_id IS NULL) OR (expires_at <= (created_at + '01:00:00'::interval))))",
+    "CHECK (((labelling_mode_id IS NULL) OR ((created_at <= now()) AND (expires_at <= (created_at + '01:00:00'::interval)))))",
 } as const;
 const INDEX_DEF =
   'CREATE UNIQUE INDEX idx_pilot_session_tokens_labelling_mode_live ON pilot.session_tokens USING btree (labelling_mode_id) WHERE ((labelling_mode_id IS NOT NULL) AND (revoked_at IS NULL))';
@@ -489,7 +493,8 @@ describe('the mode id', () => {
 });
 
 describe('the hour', () => {
-  const START = '2026-12-04T12:00:00.000Z';
+  // Two hours ago, so every time below is in the past and only the length of a row is in question.
+  const START = new Date(Date.now() - 2 * 3_600_000).toISOString();
   const at = (minutes: number, seconds = 0) => new Date(Date.parse(START) + minutes * 60_000 + seconds * 1000).toISOString();
   const hour = { code: '23514', constraint: 'pilot_session_tokens_labelling_hour_check' };
 
@@ -514,7 +519,24 @@ describe('the hour', () => {
     }
   });
 
-  test('cannot be renewed', async () => {
+  test('starts no later than now: a row made, or moved, into the future is refused', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      const soon = new Date(Date.now() + 5 * 60_000).toISOString();
+      const soonEnd = new Date(Date.now() + 65 * 60_000).toISOString();
+      expect(await errorOf(insertSession(client, { token: 'tok-h-future', method: 'labelling_pin', modeId: randomUUID(), createdAt: soon, expiresAt: soonEnd })))
+        .toMatchObject(hour);
+      await insertSession(client, { token: 'tok-h-now', method: 'labelling_pin', modeId: randomUUID() });
+      expect(await errorOf(client.query(`update pilot.session_tokens set created_at = now() + interval '1 minute' where token_hash = 'tok-h-now'`)))
+        .toMatchObject(hour);
+      // An ordinary session is untouched by the rule.
+      expect(await errorOf(insertSession(client, { token: 'tok-h-pin-future', method: 'pin', createdAt: soon, expiresAt: soonEnd }))).toBeNull();
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a row cannot be stretched past an hour from its own start, from either end', async () => {
     const client = await cloneOf(AFTER);
     try {
       await insertSession(client, { token: 'tok-h-renew', method: 'labelling_pin', modeId: randomUUID(), createdAt: START, expiresAt: at(60) });
@@ -547,6 +569,23 @@ describe('the hour', () => {
       );
       expect(rows.map((row: { token_hash: string; lasts: { minutes?: number; hours?: number } }) => [row.token_hash, row.lasts.hours ?? 0, row.lasts.minutes ?? 0]))
         .toEqual([['tok-h-first', 1, 0], ['tok-h-second', 0, 15]]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('the rule holds each row, not the mode: a later row given its own hour is admitted here, and 4a-1 copies the end time', async () => {
+    // Pinned so the migration's claim stays the true one. If this ever goes red, the database has
+    // started holding the mode itself and the claim in the migration's header should say so.
+    const client = await cloneOf(AFTER);
+    try {
+      const mode = randomUUID();
+      await insertSession(client, { token: 'tok-h-mode-1', method: 'labelling_pin', modeId: mode, createdAt: START, expiresAt: at(60) });
+      await client.query('BEGIN');
+      await client.query(`update pilot.session_tokens set revoked_at = $1 where token_hash = 'tok-h-mode-1'`, [at(45)]);
+      expect(await errorOf(insertSession(client, { token: 'tok-h-mode-2', method: 'labelling_pin', modeId: mode, createdAt: at(45), expiresAt: at(105), account: ADMIN })))
+        .toBeNull();
+      await client.query('ROLLBACK');
     } finally {
       await client.end();
     }
@@ -728,6 +767,20 @@ describe('the runner refuses a database that does not hold every piece', () => {
       /: hour_check_ready$/,
     ],
     [
+      'the hour check without its start rule',
+      `alter table pilot.session_tokens drop constraint pilot_session_tokens_labelling_hour_check;
+       alter table pilot.session_tokens add constraint pilot_session_tokens_labelling_hour_check
+         check (labelling_mode_id is null or expires_at <= created_at + interval '60 minutes')`,
+      /: hour_check_ready$/,
+    ],
+    ['the start time made nullable (the hour check passes on a null)', `alter table pilot.session_tokens alter column created_at drop not null`, /: hour_check_ready$/],
+    ['the end time made nullable (the hour check passes on a null)', `alter table pilot.session_tokens alter column expires_at drop not null`, /: hour_check_ready$/],
+    [
+      'the mode column retyped to text',
+      `alter table pilot.session_tokens alter column labelling_mode_id type text using labelling_mode_id::text`,
+      /: mode_column_ready$/,
+    ],
+    [
       'the index not unique',
       `drop index pilot.idx_pilot_session_tokens_labelling_mode_live;
        create index idx_pilot_session_tokens_labelling_mode_live on pilot.session_tokens (labelling_mode_id)
@@ -739,6 +792,32 @@ describe('the runner refuses a database that does not hold every piece', () => {
       `drop index pilot.idx_pilot_session_tokens_labelling_mode_live;
        create unique index idx_pilot_session_tokens_labelling_mode_live on pilot.session_tokens (labelling_mode_id)
          where labelling_mode_id is not null`,
+      /: one_labeller_per_mode_ready$/,
+    ],
+    [
+      'the index on the mode and the account (one live row per labeller, not per mode)',
+      `drop index pilot.idx_pilot_session_tokens_labelling_mode_live;
+       create unique index idx_pilot_session_tokens_labelling_mode_live on pilot.session_tokens (labelling_mode_id, account_id)
+         where labelling_mode_id is not null and revoked_at is null`,
+      /: one_labeller_per_mode_ready$/,
+    ],
+    [
+      'the index on an expression of the mode id',
+      `drop index pilot.idx_pilot_session_tokens_labelling_mode_live;
+       create unique index idx_pilot_session_tokens_labelling_mode_live on pilot.session_tokens ((labelling_mode_id::text))
+         where labelling_mode_id is not null and revoked_at is null`,
+      /: one_labeller_per_mode_ready$/,
+    ],
+    [
+      'the index on the mode id and an expression (its column list alone still reads as the mode id)',
+      `drop index pilot.idx_pilot_session_tokens_labelling_mode_live;
+       create unique index idx_pilot_session_tokens_labelling_mode_live on pilot.session_tokens (labelling_mode_id, (account_id || ''))
+         where labelling_mode_id is not null and revoked_at is null`,
+      /: one_labeller_per_mode_ready$/,
+    ],
+    [
+      'the index marked not valid (a failed concurrent build leaves one)',
+      `update pg_index set indisvalid = false where indexrelid = 'pilot.idx_pilot_session_tokens_labelling_mode_live'::regclass`,
       /: one_labeller_per_mode_ready$/,
     ],
     [
@@ -772,6 +851,57 @@ describe('the runner refuses a database that does not hold every piece', () => {
       await expect(applyMigrationTransaction(client, migrationSql)).rejects.toThrow(/pilot\.session_tokens is missing/);
       const { rows } = await client.query(`select count(*)::int as n from pg_attribute where attname = 'labelling_mode_id' and not attisdropped`);
       expect(rows[0].n).toBe(0);
+    } finally {
+      await client.end();
+    }
+  });
+
+  // The probe on its own, for a rule readiness would already name by its text: the probe must
+  // still catch it by behaviour (a check of another name, or one that prints differently).
+  const probeCatches: Array<[string, string, RegExp]> = [
+    [
+      'no check refuses a labelling session of 61 minutes',
+      'alter table pilot.session_tokens drop constraint pilot_session_tokens_labelling_hour_check',
+      /^LABELLING_MODE_SESSIONS_NOT_READY:no check refuses a labelling session of 61 minutes$/,
+    ],
+    [
+      'no check refuses a labelling session that starts in the future',
+      `alter table pilot.session_tokens drop constraint pilot_session_tokens_labelling_hour_check;
+       alter table pilot.session_tokens add constraint pilot_session_tokens_labelling_hour_check
+         check (labelling_mode_id is null or expires_at <= created_at + interval '60 minutes')`,
+      /^LABELLING_MODE_SESSIONS_NOT_READY:no check refuses a labelling session that starts in the future$/,
+    ],
+    [
+      'no check refuses a labelling session with no mode id',
+      'alter table pilot.session_tokens drop constraint pilot_session_tokens_labelling_mode_pair_check',
+      /^LABELLING_MODE_SESSIONS_NOT_READY:no check refuses a labelling session with no mode id$/,
+    ],
+  ];
+
+  test.each(probeCatches)('the behaviour probe alone: %s', async (_label, loosen, named) => {
+    const client = await cloneOf(AFTER);
+    try {
+      const runner = await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href);
+      await expect(client.query(runner.READINESS_PROBE as string)).resolves.toBeDefined();
+      await client.query(loosen);
+      await expect(client.query(runner.READINESS_PROBE as string)).rejects.toThrow(named);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('passes on a server whose IntervalStyle is not the default: the runner pins it for its own transaction', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      await client.query("set intervalstyle = 'iso_8601'");
+      // Under this style the hour check prints its interval as 'PT1H', not '01:00:00'.
+      const { rows } = await client.query(
+        `select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'pilot_session_tokens_labelling_hour_check'`,
+      );
+      expect(rows[0].def).toContain("'PT1H'::interval");
+      await expect(applyMigrationTransaction(client, migrationSql)).resolves.toBeUndefined();
+      // set local: the session's own style is back once the transaction ends.
+      expect((await client.query('show intervalstyle')).rows[0].IntervalStyle).toBe('iso_8601');
     } finally {
       await client.end();
     }

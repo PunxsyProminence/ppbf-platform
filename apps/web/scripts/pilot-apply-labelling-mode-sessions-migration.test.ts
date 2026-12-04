@@ -1,6 +1,6 @@
 // Guards the transaction of the labelling-mode-sessions migration runner (lane PUNCH-1, PR 4a-m):
 // set local lock_timeout = '10s' is the first statement after BEGIN, before any DDL (OVERWATCH
-// 7411334502), COMMIT comes only after both readiness checks pass, and a lock timeout, a failed
+// 7411334502), IntervalStyle is pinned before readiness prints the hour check, COMMIT comes only after both readiness checks pass, and a lock timeout, a failed
 // readiness or a failed behaviour probe rolls back and surfaces. The form of
 // pilot-apply-capture-take-marks-migration.test.ts. The pg client is stubbed; the SQL itself is
 // covered by src/server/pilot/labellingModeSessionsMigration.pg.test.ts.
@@ -61,12 +61,12 @@ function runStub(
 }
 
 describe('pilot-apply-labelling-mode-sessions-migration transaction', () => {
-  test('issues set local lock_timeout right after BEGIN, before the migration SQL', () => {
+  test('issues set local lock_timeout right after BEGIN, then pins IntervalStyle, before the migration SQL', () => {
     const r = runStub(false, 'none');
     // The stub returns no readiness row, so the run fails after the DDL and rolls back; the
     // order is what is checked.
     expect(r.message).toBe('LABELLING_MODE_SESSIONS_NOT_READY: readiness');
-    expect(r.statements.slice(0, 3)).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL']);
+    expect(r.statements.slice(0, 4)).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local intervalstyle = 'postgres'", 'MIGRATION_SQL']);
     expect(r.statements[r.statements.length - 1]).toBe('ROLLBACK');
     expect(r.statements).not.toContain('COMMIT');
   });
@@ -74,30 +74,30 @@ describe('pilot-apply-labelling-mode-sessions-migration transaction', () => {
   test('commits only after readiness and the behaviour probe both pass', () => {
     const r = runStub(false, 'ready');
     expect(r.message).toBe('');
-    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'READINESS', 'PROBE', 'COMMIT']);
+    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local intervalstyle = 'postgres'", 'MIGRATION_SQL', 'READINESS', 'PROBE', 'COMMIT']);
   });
 
   test('a probe that finds a rule missing rolls back and never commits', () => {
     const r = runStub(false, 'ready', 'refuses');
     expect(r.message).toBe('LABELLING_MODE_SESSIONS_NOT_READY:no check refuses a labelling session of 61 minutes');
-    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'READINESS', 'PROBE', 'ROLLBACK']);
+    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local intervalstyle = 'postgres'", 'MIGRATION_SQL', 'READINESS', 'PROBE', 'ROLLBACK']);
   });
 
   test('a check the probe cannot evaluate is reported as not ready, rolls back and never commits', () => {
     const r = runStub(false, 'ready', 'cannot_evaluate');
     expect(r.message).toBe('LABELLING_MODE_SESSIONS_NOT_READY:a check could not be evaluated: column "station_id" does not exist');
-    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'READINESS', 'PROBE', 'ROLLBACK']);
+    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local intervalstyle = 'postgres'", 'MIGRATION_SQL', 'READINESS', 'PROBE', 'ROLLBACK']);
   });
 
   test('a failed readiness names every piece that failed (a null counts as failed), rolls back and never commits', () => {
     const r = runStub(false, 'not_ready');
     expect(r.message).toBe('LABELLING_MODE_SESSIONS_NOT_READY: pair_check_ready, one_labeller_per_mode_ready');
-    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'READINESS', 'ROLLBACK']);
+    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local intervalstyle = 'postgres'", 'MIGRATION_SQL', 'READINESS', 'ROLLBACK']);
   });
 
   test('a lock timeout rolls back, never commits, and surfaces the error', () => {
     const r = runStub(true, 'ready');
     expect(r.code).toBe('55P03');
-    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'ROLLBACK']);
+    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", "set local intervalstyle = 'postgres'", 'MIGRATION_SQL', 'ROLLBACK']);
   });
 });

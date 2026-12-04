@@ -29,9 +29,13 @@ export const SIGN_IN_METHOD_CHECK_DEFINITION =
 export const LABELLING_MODE_PAIR_CHECK_DEFINITION =
   "CHECK (((labelling_mode_id IS NOT NULL) = ((sign_in_method IS NOT NULL) AND (sign_in_method = 'labelling_pin'::text))))";
 
-/** The hour check as PostgreSQL prints it: a labelling row ends within 60 minutes of being made. */
+/**
+ * The hour check as PostgreSQL prints it (under IntervalStyle 'postgres', which
+ * the runner sets): a labelling row starts no later than now and ends within
+ * 60 minutes of its own start.
+ */
 export const LABELLING_HOUR_CHECK_DEFINITION =
-  "CHECK (((labelling_mode_id IS NULL) OR (expires_at <= (created_at + '01:00:00'::interval))))";
+  "CHECK (((labelling_mode_id IS NULL) OR ((created_at <= now()) AND (expires_at <= (created_at + '01:00:00'::interval)))))";
 
 const quote = (text) => `'${text.replace(/'/g, "''")}'`;
 
@@ -63,6 +67,10 @@ const READINESS_QUERY = `
       as pair_check_ready,
     ${TOKENS} is not null
       and ${checkIs('pilot_session_tokens_labelling_hour_check', LABELLING_HOUR_CHECK_DEFINITION)}
+      -- The check passes on a null start or end, so both must be NOT NULL (they are in the base schema).
+      and (select count(*) = 2 from pg_attribute a
+            where a.attrelid = ${TOKENS} and a.attname in ('created_at', 'expires_at') and not a.attisdropped
+              and a.attnotnull and format_type(a.atttypid, a.atttypmod) = 'timestamp with time zone')
       as hour_check_ready,
     ${TOKENS} is not null and exists (
       select 1 from pg_index x join pg_class i on i.oid = x.indexrelid
@@ -81,8 +89,9 @@ const READINESS_QUERY = `
 // labelling session, or one that admits a bad row, is caught whatever it is
 // named. A check that names a column the probe does not supply cannot be
 // evaluated and fails closed. Each probe row is
-// (method, has mode id, minutes from created_at to expires_at, should admit).
-const READINESS_PROBE = `
+// (method, minutes from now to created_at, has mode id, minutes from
+// created_at to expires_at, should admit).
+export const READINESS_PROBE = `
 do $labelling_mode_sessions_probe$
 declare
   check_name text;
@@ -93,23 +102,24 @@ declare
 begin
   for probe in
     select * from (values
-      ('magic_link'::text,    false, 1440, true,  'a sign-in link session'),
-      ('password'::text,      false, 1440, true,  'a password session'),
-      ('pin'::text,           false, 1440, true,  'a PIN session'),
-      ('microsoft'::text,     false, 1440, true,  'a Microsoft session'),
-      (null::text,            false, 1440, true,  'a session with no method recorded'),
-      ('labelling_pin'::text, true,  60,   true,  'a labelling session of 60 minutes'),
-      ('labelling_pin'::text, true,  1,    true,  'a labelling session of 1 minute'),
-      ('labelling_pin'::text, true,  61,   false, 'a labelling session of 61 minutes'),
-      ('labelling_pin'::text, true,  1440, false, 'a labelling session of 24 hours'),
-      ('labelling_pin'::text, false, 60,   false, 'a labelling session with no mode id'),
-      ('pin'::text,           true,  60,   false, 'a PIN session with a mode id'),
-      (null::text,            true,  60,   false, 'a session with no method and a mode id'),
-      ('emailed'::text,       false, 1440, false, 'the method "emailed"'),
-      ('LABELLING_PIN'::text, false, 1440, false, 'the method "LABELLING_PIN"'),
-      ('labelling'::text,     false, 1440, false, 'the method "labelling"'),
-      (''::text,              false, 1440, false, 'an empty method')
-    ) as p(method, has_mode, minutes, should_admit, label)
+      ('magic_link'::text, -1,    false, 1440, true,  'a sign-in link session'),
+      ('password'::text, -1,      false, 1440, true,  'a password session'),
+      ('pin'::text, -1,           false, 1440, true,  'a PIN session'),
+      ('microsoft'::text, -1,     false, 1440, true,  'a Microsoft session'),
+      (null::text, -1,            false, 1440, true,  'a session with no method recorded'),
+      ('labelling_pin'::text, -1, true,  60,   true,  'a labelling session of 60 minutes'),
+      ('labelling_pin'::text, -1, true,  1,    true,  'a labelling session of 1 minute'),
+      ('labelling_pin'::text, -1, true,  61,   false, 'a labelling session of 61 minutes'),
+      ('labelling_pin'::text, 5,  true,  60,   false, 'a labelling session that starts in the future'),
+      ('labelling_pin'::text, -1, true,  1440, false, 'a labelling session of 24 hours'),
+      ('labelling_pin'::text, -1, false, 60,   false, 'a labelling session with no mode id'),
+      ('pin'::text, -1,           true,  60,   false, 'a PIN session with a mode id'),
+      (null::text, -1,            true,  60,   false, 'a session with no method and a mode id'),
+      ('emailed'::text, -1,       false, 1440, false, 'the method "emailed"'),
+      ('LABELLING_PIN'::text, -1, false, 1440, false, 'the method "LABELLING_PIN"'),
+      ('labelling'::text, -1,     false, 1440, false, 'the method "labelling"'),
+      (''::text, -1,              false, 1440, false, 'an empty method')
+    ) as p(method, start_in, has_mode, minutes, should_admit, label)
   loop
     all_admit := true;
     for check_name, check_expr in
@@ -124,7 +134,7 @@ begin
                         $6::text as sign_in_method, $7::uuid as labelling_mode_id) probe',
         check_expr
       ) into admitted
-        using 'probe-token', 'probe-account', 'probe-org', timestamptz '2026-12-04 12:00:00+00', probe.minutes,
+        using 'probe-token', 'probe-account', 'probe-org', now() + make_interval(mins => probe.start_in), probe.minutes,
               probe.method, case when probe.has_mode then '00000000-0000-4000-8000-000000000000'::uuid end;
       if not admitted then
         all_admit := false;
@@ -161,6 +171,10 @@ export async function applyMigrationTransaction(client, sql) {
     // (an ALTER TABLE, VACUUM FULL, CLUSTER or LOCK TABLE), never behind a
     // sign-in or a VACUUM; the pg suite pins both halves.
     await client.query("set local lock_timeout = '10s'");
+    // The hour check's printed definition carries an interval, which
+    // PostgreSQL prints by IntervalStyle; readiness compares it as 'postgres'
+    // prints it, whatever the server's default.
+    await client.query("set local intervalstyle = 'postgres'");
     await client.query(sql);
     const readiness = await client.query(READINESS_QUERY);
     const row = readiness.rows[0];
