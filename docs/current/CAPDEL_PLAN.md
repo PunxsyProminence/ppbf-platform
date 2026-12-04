@@ -7,6 +7,20 @@ Nothing is built until `OVERWATCH: GO`.
 Facts below were re-read on main `c99ea1bf25db9c1f66f7b518bd76a886ffd79d46`.
 Labels: OBSERVED (read in code or a tool's output, cited), INFERRED, UNVERIFIED.
 
+> **Narrowed after GO (2026-12-04).** Rows 1-2 are not fixed by the build PR
+> (#2440); rows 3-7 are. The minors'-data reviewer found that a null
+> `capture_take_id` is what marks a video as Film Study media
+> (`apps/web/src/server/pilot/videoDestination.ts:18-21,58`), so scoping keys
+> 1-2 would turn a deleted take's teaching footage into Film Study media,
+> against OD-2026-09-28-006 ruling 1. The lane posted CONFLICT (comment
+> 7421546377); App Overwatch answered A (comment 7421660737): the two video
+> keys stay whole-key (the delete keeps failing, the safe way), the static
+> guard lists them KNOWN_OPEN, and the follow-up is the
+> `docs/current/ACTIVE_WORK.md` row "CAPDEL rows 1-2" (a Teach Shadow marker
+> that survives the delete, then re-scope; OD-2026-09-30-002 rules out
+> CASCADE). The rest of this plan is kept as GO'd; where it says "seven", the
+> build ships five.
+
 ## 1. The defect
 
 *Plain English: when a take or a filming session is deleted, the database tries
@@ -79,8 +93,8 @@ Whole-key composite `SET NULL` keys in `infra/azure` (OBSERVED, file:line of the
 
 | # | Constraint | Where | Key -> target | NOT NULL columns it would null | Delete path that reaches it | This lane |
 |---|---|---|---|---|---|---|
-| 1 | `video_sessions_recording_session_fk` | `capture_sessions_migration.sql:183` | `(organization_id, recording_session_id)` -> `pilot.recording_sessions` | `organization_id` | a session delete (none in app code today) | **fixes** |
-| 2 | `video_sessions_capture_take_fk` | `capture_sessions_migration.sql:196` | `(organization_id, capture_take_id)` -> `pilot.capture_takes` | `organization_id` | a take delete, or a session delete through its cascade | **fixes** |
+| 1 | `video_sessions_recording_session_fk` | `capture_sessions_migration.sql:183` | `(organization_id, recording_session_id)` -> `pilot.recording_sessions` | `organization_id` | a session delete (none in app code today) | **left open** (narrowed after GO, note at top) |
+| 2 | `video_sessions_capture_take_fk` | `capture_sessions_migration.sql:196` | `(organization_id, capture_take_id)` -> `pilot.capture_takes` | `organization_id` | a take delete, or a session delete through its cascade | **left open** (narrowed after GO, note at top) |
 | 3 | `pilot_intervention_executions_decision_fk` | `intervention_executions_migration.sql:91` | `(organization_id, decision_id)` -> `pilot.shadow_decisions` | `organization_id` | a decision is deleted by cascade from its athlete (`shadow_decision_loop_migration.sql:68-69`) or from the deciding coach's account (`:61`) | **fixes** (recommended, Q1) |
 | 4 | `pilot_intervention_executions_session_run_fk` | `intervention_executions_migration.sql:94` | `(organization_id, session_run_id)` -> `pilot.session_script_runs` | `organization_id` | a run is deleted by cascade from its session script (`session_scripts_migration.sql:150`) | **fixes** (recommended, Q1) |
 | 5 | `pilot_recognitions_standard_fk` | `behavior_standards_migration.sql:69` | `(organization_id, standard_id)` -> `pilot.behavior_standards` | `organization_id` | a standard delete (none in app code; standards carry `active`) | **fixes** (recommended, Q1) |
