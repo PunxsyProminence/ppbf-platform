@@ -13,14 +13,17 @@
 // are unchanged ('expert', 0 and 181 refused; the four levels, 1 and 180 taken), session_type and
 // intent still refuse NULL, and nothing else on the table changes.
 //
-// RE-RUN. A re-run through the runner changes nothing and takes no lock on any pilot table (every
-// release re-runs the `all` list); workout-templates-v2 and workout-template-details re-run after it
-// through their own runners and change nothing. A NOT NULL or default put back is taken off again.
+// RE-RUN. A re-run through the runner changes nothing, and the file run again takes no lock on any
+// pilot table (every release re-runs the `all` list); workout-templates-v2 and
+// workout-template-details re-run after it through their own runners and change nothing, each
+// compared right after it runs. A NOT NULL or default put back is taken off again.
 //
-// REFUSALS. The runner's readiness refuses a same-named check it did not write (one that also
-// allows NULL but a wider set), rolls back and names it; a lock held on the table stops the first
-// apply after 10 seconds with nothing changed; the migration refuses a database without the
-// templates table or before workout-template-details.
+// REFUSALS. A same-named check that is not the old one is kept, not overwritten, and the runner's
+// readiness refuses it, names it and rolls everything back; so does a check that allows NULL but a
+// wider set. Readiness refuses each part on its own: a column still NOT NULL or with a default, and
+// a check added NOT VALID. A lock held on the table stops the first apply after 10 seconds with
+// nothing changed; the migration refuses a database without the templates table or before
+// workout-template-details.
 //
 // Spins up the same disposable, local-only embedded Postgres the other pg suites use. It NEVER
 // connects to production or staging.
@@ -398,20 +401,25 @@ describe('the workout_template_not_set migration', () => {
       const rowsBefore = await allTemplates(client);
       const shapeBefore = await tableShape(client);
 
-      await applyRunner(client, migrationSql);
-      await applyRunner(client, migrationSql);
-      await applyV2Runner(client, await readSql(V2_FILE));
-      await applyDetailsRunner(client, await readSql(DETAILS_FILE));
-      await applyRunner(client, migrationSql);
-
-      expect(await tableShape(client)).toEqual(shapeBefore);
-      expect(await allTemplates(client)).toEqual(rowsBefore);
+      // Compared after every step, so a later step cannot undo what an earlier one changed.
+      const steps: Array<[string, () => Promise<void>]> = [
+        ['this runner', () => applyRunner(client, migrationSql)],
+        ['this runner again', () => applyRunner(client, migrationSql)],
+        ['workout-templates-v2', async () => applyV2Runner(client, await readSql(V2_FILE))],
+        ['workout-template-details', async () => applyDetailsRunner(client, await readSql(DETAILS_FILE))],
+        ['this runner after them', () => applyRunner(client, migrationSql)],
+      ];
+      for (const [label, step] of steps) {
+        await step();
+        expect({ label, shape: await tableShape(client) }).toEqual({ label, shape: shapeBefore });
+        expect({ label, rows: await allTemplates(client) }).toEqual({ label, rows: rowsBefore });
+      }
     } finally {
       await client.end();
     }
   });
 
-  it('a re-run takes no lock on any pilot table, and the lock timeout does not outlive a committed apply', async () => {
+  it('the file run again takes no lock on any pilot table, and the lock timeout does not outlive a committed apply', async () => {
     const client = await freshDatabase('wtnotset_rerun_locks', 'full');
     try {
       // Every release re-runs the `all` list, so a re-run must not queue behind anything.
@@ -440,7 +448,7 @@ describe('the workout_template_not_set migration', () => {
       const shapeBefore = await tableShape(client);
       await client.query(`alter table pilot.workout_templates
         alter column difficulty set not null, alter column difficulty set default 'beginner',
-        alter column duration_minutes set not null`);
+        alter column duration_minutes set not null, alter column duration_minutes set default 60`);
       await applyRunner(client, migrationSql);
       expect(await tableShape(client)).toEqual(shapeBefore);
     } finally {
@@ -449,19 +457,62 @@ describe('the workout_template_not_set migration', () => {
   });
 
   it.each([
-    [DIFFICULTY_CHECK, "check (difficulty is null or difficulty in ('beginner','intermediate','advanced','elite','expert'))", 'difficulty_check_ready'],
-    [DURATION_CHECK, 'check (duration_minutes is null or duration_minutes between 1 and 240)', 'duration_check_ready'],
-  ])('the runner refuses a same-named %s it did not write, rolls back and names it', async (name, wider, ready) => {
-    const client = await freshDatabase(`wtnotset_refuse_${ready}`, 'before');
+    ['difficulty_wider', DIFFICULTY_CHECK, "check (difficulty in ('beginner','intermediate','advanced','elite','expert'))", 'difficulty_check_ready'],
+    ['difficulty_null_wider', DIFFICULTY_CHECK, "check (difficulty is null or difficulty in ('beginner','intermediate','advanced','elite','expert'))", 'difficulty_check_ready'],
+    ['duration_wider', DURATION_CHECK, 'check (duration_minutes between 1 and 240)', 'duration_check_ready'],
+    ['duration_null_wider', DURATION_CHECK, 'check (duration_minutes is null or duration_minutes between 1 and 240)', 'duration_check_ready'],
+  ])('a same-named check that is not the old one (%s) is kept, refused by the runner, and rolled back', async (label, name, other, ready) => {
+    const client = await freshDatabase(`wtnotset_refuse_${label}`, 'before');
     try {
-      // A check that already allows NULL is kept by the migration, so only readiness can catch it.
-      await client.query(`alter table pilot.workout_templates drop constraint ${name}, add constraint ${name} ${wider}`);
+      await client.query(`alter table pilot.workout_templates drop constraint ${name}, add constraint ${name} ${other}`);
       const shapeBefore = await tableShape(client);
       await expect(applyRunner(client, migrationSql)).rejects.toThrow(`${NOT_READY}: ${ready}`);
-      // Rolled back: difficulty is still NOT NULL with its default; the wider check is still there.
+      // Rolled back: difficulty is still NOT NULL with its default; the other check is still there.
       expect(await tableShape(client)).toEqual(shapeBefore);
     } finally {
       await client.end();
+    }
+  });
+
+  it('readiness refuses each part on its own: a column still NOT NULL or with a default, a check added NOT VALID', async () => {
+    // `select 1` in place of the migration: readiness reads the database as it is.
+    const before = await freshDatabase('wtnotset_ready_before', 'before');
+    try {
+      await expect(applyRunner(before, 'select 1')).rejects.toThrow(
+        `${NOT_READY}: difficulty_column_ready, duration_column_ready, difficulty_check_ready, duration_check_ready`,
+      );
+    } finally {
+      await before.end();
+    }
+
+    const cases: Array<[string, string, string]> = [
+      ['difficulty_default', "alter table pilot.workout_templates alter column difficulty set default 'intermediate'", 'difficulty_column_ready'],
+      ['difficulty_not_null', 'alter table pilot.workout_templates alter column difficulty set not null', 'difficulty_column_ready'],
+      ['duration_default', 'alter table pilot.workout_templates alter column duration_minutes set default 60', 'duration_column_ready'],
+      ['duration_not_null', 'alter table pilot.workout_templates alter column duration_minutes set not null', 'duration_column_ready'],
+      [
+        'difficulty_not_valid',
+        `alter table pilot.workout_templates drop constraint ${DIFFICULTY_CHECK}, add constraint ${DIFFICULTY_CHECK}
+           check (difficulty is null or difficulty in ('beginner','intermediate','advanced','elite')) not valid`,
+        'difficulty_check_ready',
+      ],
+      [
+        'duration_not_valid',
+        `alter table pilot.workout_templates drop constraint ${DURATION_CHECK}, add constraint ${DURATION_CHECK}
+           check (duration_minutes is null or duration_minutes between 1 and 180) not valid`,
+        'duration_check_ready',
+      ],
+    ];
+    // A check added NOT VALID is stored with " NOT VALID" at the end of its text, so the full-text
+    // comparison refuses it as well as `convalidated` does (probed on Postgres 18.4).
+    for (const [label, change, ready] of cases) {
+      const client = await freshDatabase(`wtnotset_ready_${label}`, 'full');
+      try {
+        await client.query(change);
+        await expect(applyRunner(client, 'select 1')).rejects.toThrow(`${NOT_READY}: ${ready}`);
+      } finally {
+        await client.end();
+      }
     }
   });
 

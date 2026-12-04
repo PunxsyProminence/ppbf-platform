@@ -17,12 +17,15 @@ function sslConfig() {
 }
 
 // Readiness asserts the result, not the attempt, each piece looked up ON pilot.workout_templates
-// so a same-named object elsewhere does not pass: difficulty as nullable text with NO default (the
-// old default 'intermediate' would give a template that says nothing a difficulty it does not
-// have); duration_minutes as nullable integer; and both checks, validated, compared IN FULL against
-// the text Postgres stores for this migration's own checks, so a same-named check that still
-// refuses NULL, or that allows another value, is refused (workoutTemplateNotSetMigration.pg.test.ts).
-// NOT asserted: session_type and intent, which this migration does not touch.
+// so a same-named object elsewhere does not pass: both columns nullable with NO default (the old
+// default 'intermediate' would give a template that says nothing a difficulty it does not have, and
+// a length default would do the same for length), difficulty as text and duration_minutes as
+// integer; and both checks, validated, compared IN FULL against the text Postgres stores for this
+// migration's own checks, so a same-named check that allows another value, or one added NOT VALID,
+// is refused. Each part is refused on its own (workoutTemplateNotSetMigration.pg.test.ts).
+// NOT asserted: session_type and intent, which this migration does not touch; and that no check
+// under ANOTHER name refuses NULL in either column (nothing in this repository adds one; a CHECK
+// lets NULL through unless it says otherwise).
 const EXPECTED_DIFFICULTY_CHECK =
   "CHECK (((difficulty IS NULL) OR (difficulty = ANY (ARRAY['beginner'::text, 'intermediate'::text, 'advanced'::text, 'elite'::text]))))";
 const EXPECTED_DURATION_CHECK =
@@ -49,7 +52,7 @@ const READINESS_QUERY = `
       select 1 from pg_attribute a
        where a.attrelid = to_regclass('pilot.workout_templates')
          and a.attname = 'duration_minutes' and not a.attisdropped
-         and a.atttypid = 'integer'::regtype and not a.attnotnull
+         and a.atttypid = 'integer'::regtype and not a.attnotnull and not a.atthasdef
     ) as duration_column_ready,
     exists (
       select 1 from pg_constraint c
