@@ -502,6 +502,46 @@ test('A, then B, then A again: a late refusal of the first request for A is not 
   expect(screen.getByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
 });
 
+/** Every request waits until the test answers it, by its place in the order the requests were made. */
+function holdEveryRequest() {
+  const waiting: Array<(value: unknown) => void> = [];
+  global.fetch = jest.fn(() => new Promise((resolve) => { waiting.push(resolve); })) as unknown as typeof fetch;
+  return (index: number, value: unknown) => act(async () => {
+    waiting[index](value);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+  });
+}
+
+test('A, then B, then A again, with no answer yet: answers for B and for the first A, arriving early, are not shown', async () => {
+  const answerRequest = holdEveryRequest();
+  const view = render(<BodyPointAgreementSection studyId="proj-1" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-2" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-1" />);
+
+  await answerRequest(1, answer(200, payload({ two: { clipsCompared: 3 } })));
+  expect(screen.queryByTestId(/^block-/)).not.toBeInTheDocument();
+  expect(screen.getByText('Reading body points…')).toBeInTheDocument();
+  await answerRequest(0, answer(200, payload({ two: { clipsCompared: 1 } })));
+  expect(screen.queryByTestId(/^block-/)).not.toBeInTheDocument();
+  expect(screen.getByText('Reading body points…')).toBeInTheDocument();
+
+  await answerRequest(2, answer(200, payload({ two: { clipsCompared: 8 } })));
+  expect(screen.getByTestId('sentence-two_coaches')).toHaveTextContent('8 clips compared.');
+});
+
+test('A, then B, then A again: the first A answering early, then the newest A refused, shows the refusal alone', async () => {
+  const answerRequest = holdEveryRequest();
+  const view = render(<BodyPointAgreementSection studyId="proj-1" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-2" />);
+  view.rerender(<BodyPointAgreementSection studyId="proj-1" />);
+
+  await answerRequest(0, answer(200, payload({ two: { clipsCompared: 1 } })));
+  expect(screen.queryByTestId(/^block-/)).not.toBeInTheDocument();
+  await answerRequest(2, answer(403, { error: 'Forbidden: role not allowed' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Forbidden: role not allowed');
+  expect(screen.queryByTestId(/^block-/)).not.toBeInTheDocument();
+});
+
 test('the section is on the kiosk surface, so its text and button meet the floor sizes', async () => {
   mockFetch({ 'proj-1': { body: payload() } });
   render(<BodyPointAgreementSection studyId="proj-1" />);
