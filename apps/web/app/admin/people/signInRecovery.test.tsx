@@ -384,7 +384,7 @@ describe('an armed control is never out of sight, and never comes back armed', (
     expect(screen.getByText(/and 2 kept in view until what is open on them is confirmed or cancelled/)).not.toBeNull();
   });
 
-  it('a re-read that no longer offers the control disarms it', async () => {
+  it('a re-read that no longer offers the control disarms it, so it does not come back armed', async () => {
     await renderConsole();
 
     fireEvent.click(screen.getByRole('button', { name: resetName('coach@example.com') }));
@@ -397,6 +397,18 @@ describe('an armed control is never out of sight, and never comes back armed', (
     fireEvent.click(screen.getByRole('button', { name: 'Reactivate gone@example.com' }));
 
     await waitFor(() => expect(within(rowOf('coach@example.com')).getByText('Deactivated')).not.toBeNull());
+    expect(screen.queryByRole('button', { name: 'Confirm Reset' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Confirm Repair' })).toBeNull();
+
+    // Switched back on: each row offers its control again, unarmed, one press
+    // from arming and two from acting.
+    fireEvent.click(screen.getByRole('button', { name: 'Reactivate coach@example.com' }));
+    await waitFor(() => expect(within(rowOf('coach@example.com')).queryByText('Deactivated')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Reactivate old-staff@example.com' }));
+    await waitFor(() => expect(within(rowOf('old-staff@example.com')).queryByText('Deactivated')).toBeNull());
+
+    expect(within(rowOf('coach@example.com')).getByRole('button', { name: resetName('coach@example.com') })).not.toBeNull();
+    expect(within(rowOf('old-staff@example.com')).getByRole('button', { name: repairName('old-staff@example.com') })).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Confirm Reset' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Confirm Repair' })).toBeNull();
   });
