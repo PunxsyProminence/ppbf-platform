@@ -162,14 +162,14 @@ describe('Gym Membership', () => {
     expect([...offered].sort()).toEqual(routeRoles.filter((role) => role !== 'admin').sort());
   });
 
-  test('the section says what the write does, including what it leaves alone', async () => {
+  test('the section says what the write does, including what it leaves alone, and nothing more', async () => {
     mountDesk();
     await chooseGym();
-    const text = membership().getByText(/^Sets one account/).textContent ?? '';
-    expect(text).toMatch(/switches its membership on or off/);
-    expect(text).toMatch(/own role and gym become these, it is switched on or off with them/);
-    expect(text).toMatch(/they are signed out on every device/);
-    expect(text).toMatch(/A membership it holds in another gym is left as it is\./);
+    expect(membership().getByText(/^Sets one account/).textContent).toBe(
+      'Sets one account\'s role in the selected gym and switches its membership on or off. The account\'s own role'
+        + ' and gym become these, it is switched on or off with them, and they are signed out on every device.'
+        + ' A membership it holds in another gym is left as it is.',
+    );
   });
 
   test('nothing can be pressed before a gym is chosen', async () => {
@@ -372,6 +372,23 @@ describe('Gym Membership', () => {
   });
 });
 
+describe('a field edit here drops only its own section\'s armed write', () => {
+  test('a write armed in Account Status stays armed while both new sections are typed in', async () => {
+    const { posts } = mountDesk();
+    await chooseGym();
+    fireEvent.change(section('Account Status').getByPlaceholderText('account-id'), { target: { value: 'acct-7' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Disable Account' }));
+    const armedDisable = { name: 'Press again: disable acct-7 in Punxsy Prominence' };
+    expect(screen.getByRole('button', armedDisable)).toBeInTheDocument();
+
+    fillMembership('acct-8', 'staff');
+    fillReset('acct-9');
+
+    expect(screen.getByRole('button', armedDisable)).toBeInTheDocument();
+    expect(postsTo(posts, '/api/pilot/platform/users/status')).toHaveLength(0);
+  });
+});
+
 describe('Reset Microsoft Sign-In', () => {
   const ARMED =
     'Press again: if acct-9 has a Microsoft account linked, unlink it and sign them out on every device';
@@ -379,10 +396,11 @@ describe('Reset Microsoft Sign-In', () => {
   test('the section says it reaches past the chosen gym and promises no relink', async () => {
     mountDesk();
     await screen.findByRole('option', { name: /Punxsy Prominence/i });
-    const text = reset().getByText(/^Any other account/).textContent ?? '';
-    expect(text).toMatch(/^Any other account, in any gym, not only the gym selected above\./);
-    expect(text).toMatch(/this unlinks it and signs them out on every device\./);
-    expect(text).toMatch(/Nothing is linked until they next sign in with Microsoft\./);
+    expect(reset().getByText(/^Any other account/).textContent).toBe(
+      'Any other account, in any gym, not only the gym selected above. If a Microsoft account is linked to the'
+        + ' login, this unlinks it and signs them out on every device. Nothing is linked until they next sign in'
+        + ' with Microsoft.',
+    );
   });
 
   test('needs no gym: it arms and sends only the account ID', async () => {
@@ -427,7 +445,9 @@ describe('Reset Microsoft Sign-In', () => {
     fireEvent.click(reset().getByRole('button', { name: 'Reset Microsoft Sign-In' }));
     fireEvent.click(reset().getByRole('button', { name: ARMED }));
 
-    expect(await screen.findByRole('status')).toHaveTextContent(said);
+    const notice = await screen.findByRole('status');
+    expect(notice).toHaveTextContent(said);
+    expect(notice).toHaveClass('alert--success');
   });
 
   test('a refusal shows the server’s reason', async () => {

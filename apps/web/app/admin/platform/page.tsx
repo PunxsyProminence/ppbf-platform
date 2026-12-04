@@ -276,6 +276,13 @@ export default function PlatformConsole() {
   // and the button is no longer armed, so the next press only arms it again.
   const [armed, setArmed] = useState<{ action: ArmedAction; target: string } | null>(null);
 
+  // A Gym Membership or Reset Microsoft Sign-In field drops its own section's
+  // armed write as soon as it changes, so going away and back never re-arms it
+  // without a press. A write armed in another section is left as it was.
+  function disarmIf(...actions: ArmedAction[]) {
+    setArmed((current) => (current && actions.includes(current.action) ? null : current));
+  }
+
   useEffect(() => {
     if (!hasPlatformAccess) {
       return;
@@ -1231,7 +1238,7 @@ export default function PlatformConsole() {
                 type="text"
                 value={membershipAccountId}
                 onChange={(event) => {
-                  setArmed(null);
+                  disarmIf('memberOn', 'memberOff');
                   setMembershipAccountId(event.target.value);
                 }}
                 placeholder="account-id"
@@ -1243,7 +1250,7 @@ export default function PlatformConsole() {
               <select
                 value={membershipRole}
                 onChange={(event) => {
-                  setArmed(null);
+                  disarmIf('memberOn', 'memberOff');
                   setMembershipRole(event.target.value);
                 }}
                 className="select"
@@ -1329,7 +1336,7 @@ export default function PlatformConsole() {
                 type="text"
                 value={unbindAccountId}
                 onChange={(event) => {
-                  setArmed(null);
+                  disarmIf('unbind');
                   setUnbindAccountId(event.target.value);
                 }}
                 placeholder="account-id"
