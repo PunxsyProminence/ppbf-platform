@@ -13,9 +13,12 @@
 --   2. labelling_mode_id: one id per labelling mode, shared by every row a
 --      switch of labeller mints in that mode. Set exactly when the method is
 --      'labelling_pin'.
---   3. A labelling row ends at most 60 minutes after it was made (H7). A
---      switch copies the mode's end time onto the new row, so a later row
---      always ends sooner, and no row can be pushed past its own hour.
+--   3. A labelling row starts no later than now and ends at most 60 minutes
+--      after it starts. This is per row: no row can be stretched past an
+--      hour from its own start, or started in the future. It does NOT hold
+--      a mode to the hour from the mode's first row. That is the code's job
+--      in 4a-1: a switch copies the live row's end time onto the new row in
+--      the same statement (H7: a switch keeps the end time, no renewal).
 --   4. One unrevoked row per mode: one labeller at a time on the tablet.
 --
 -- Additive. Changes no existing row: every existing session keeps its method
@@ -65,9 +68,10 @@ begin
     alter table pilot.session_tokens drop constraint if exists pilot_session_tokens_sign_in_method_check;
     alter table pilot.session_tokens add constraint pilot_session_tokens_sign_in_method_check
       check (sign_in_method is null or sign_in_method in ('magic_link', 'password', 'pin', 'microsoft', 'labelling_pin'));
-    comment on column pilot.session_tokens.sign_in_method is
-      'How this session was minted: magic_link, password, pin, microsoft or labelling_pin (a labelling-only session on a shared tablet, PUNCH-1 item 4). Null = not recorded; never read null as proof of a method.';
   end if;
+  -- The column's comment is left to the parent-password migration, which
+  -- rewrites it on every run of the `all` chain; the mode id's comment
+  -- below names 'labelling_pin'.
 
   -- 2. The mode id. Read from the catalog first, so a re-run adds nothing.
   if not exists (
@@ -76,7 +80,7 @@ begin
   ) then
     alter table pilot.session_tokens add column labelling_mode_id uuid null;
     comment on column pilot.session_tokens.labelling_mode_id is
-      'Set exactly when sign_in_method = labelling_pin: the labelling mode this row belongs to. Every row a switch of labeller mints in one mode carries the same id and the same end time. Null on every other session.';
+      'Set exactly when sign_in_method = labelling_pin (a labelling-only session on a shared tablet, PUNCH-1 item 4): the labelling mode this row belongs to. Every row a switch of labeller mints in one mode carries the same id, and the code copies the same end time onto it. Null on every other session.';
   end if;
 
   -- 3. A mode id exactly when the row is a labelling session. Written so a
@@ -92,14 +96,17 @@ begin
       check ((labelling_mode_id is not null) = (sign_in_method is not null and sign_in_method = 'labelling_pin'));
   end if;
 
-  -- 4. A labelling row lasts at most 60 minutes from when it was made (H7).
+  -- 4. A labelling row starts no later than now and lasts at most 60 minutes
+  -- from its own start (H7). now() here is the writing transaction's start,
+  -- the same clock as created_at's default: 4a-1 takes both times from the
+  -- database, never from the app's clock.
   if not exists (
     select 1 from pg_constraint
      where conrelid = 'pilot.session_tokens'::regclass
        and conname = 'pilot_session_tokens_labelling_hour_check'
   ) then
     alter table pilot.session_tokens add constraint pilot_session_tokens_labelling_hour_check
-      check (labelling_mode_id is null or expires_at <= created_at + interval '60 minutes');
+      check (labelling_mode_id is null or (created_at <= now() and expires_at <= created_at + interval '60 minutes'));
   end if;
 
   -- 5. One labeller at a time per mode: at most one unrevoked row per mode
