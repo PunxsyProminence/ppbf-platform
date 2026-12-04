@@ -98,10 +98,15 @@ let passbookResponses: Record<string, { status: number; body: unknown }>;
 let holdAna: Promise<void> | null;
 let holdAnaOnce: Promise<void> | null;
 let fetchMock: jest.Mock;
+// Behaviour reports by athlete (lane REC, REC-2); unlisted athletes have none. A hold delays Ana's.
+let behaviourAnswers: Record<string, { status: number; body: unknown }>;
+let holdAnaReports: Promise<void> | null;
 
 beforeEach(() => {
   holdAna = null;
   holdAnaOnce = null;
+  holdAnaReports = null;
+  behaviourAnswers = {};
   passbookResponses = {
     'ath-1': { status: 200, body: { passbook: book('ath-1', 'Ana Boxer') } },
     'ath-2': { status: 200, body: { passbook: { ...book('ath-2', 'Ben Boxer'), pages: { ...book('ath-2', 'Ben Boxer').pages, attendance: [], sessions: [], readiness: [], goals: [], progression_gaps: [], corner: { coach: {}, guardians: [], observations: [] } } } } },
@@ -128,6 +133,13 @@ beforeEach(() => {
         await wait;
         return respond(500, {});
       }
+      return respond(r.status, r.body);
+    }
+    const reports = /\/api\/pilot\/coach\/behaviour-observations\?athleteId=([^&]+)$/.exec(url);
+    if (reports) {
+      const id = decodeURIComponent(reports[1]);
+      if (id === 'ath-1' && holdAnaReports) await holdAnaReports;
+      const r = behaviourAnswers[id] ?? { status: 200, body: { ok: true, observations: [] } };
       return respond(r.status, r.body);
     }
     return respond(404, {});
@@ -443,4 +455,52 @@ test('an own-words goal with no metric and no date reads as such, with no blank 
   const lines = Array.from(goals.querySelectorAll('li')).map((li) => li.textContent ?? '');
   expect(lines[1]).toBe('Keep my hands up · no target date · active');
   expect(goals.textContent).not.toMatch(/·\s*·|by\s*·/);
+});
+
+describe('behaviour reports on the book (lane REC, REC-2)', () => {
+  const reportCalls = () => fetchMock.mock.calls
+    .filter(([url]) => String(url).includes('/api/pilot/coach/behaviour-observations'))
+    .map(([url, init]) => ({ url: String(url), method: (init as RequestInit | undefined)?.method ?? 'GET' }));
+  const anaReport = {
+    observation_id: 'obs-1', athlete_id: 'ath-1', behaviour_label: 'Drops the right hand after the jab', polarity: 'occurrence',
+    task_constraint: 'live', attribution_target: 'unresolved', attribution_certainty: 'uncertain', author_role: 'coach',
+    observer_account_id: 'coach.login@example.org', supersedes_observation_id: null, note: '', observed_at: '2026-10-05T22:15:00.000Z',
+  };
+
+  test('nothing is read before an athlete is chosen', async () => {
+    render(<CoachPassbookPage />);
+    await act(async () => {});
+    expect(reportCalls()).toEqual([]);
+  });
+
+  test('a loaded book reads that athlete\'s reports once, by GET, and shows them', async () => {
+    behaviourAnswers['ath-1'] = { status: 200, body: { ok: true, observations: [anaReport] } };
+    await open();
+    expect(reportCalls()).toEqual([{ url: expect.stringMatching(/behaviour-observations\?athleteId=ath-1$/), method: 'GET' }]);
+    const section = screen.getByRole('region', { name: 'Behaviour reports' });
+    expect(section.textContent).toContain('Drops the right hand after the jab');
+    expect(document.body.textContent).not.toContain('coach.login@example.org');
+  });
+
+  test('a book that is not loaded reads no reports', async () => {
+    passbookResponses['ath-1'] = { status: 403, body: { error: 'Forbidden' } };
+    await open();
+    expect(reportCalls()).toEqual([]);
+    expect(screen.queryByRole('region', { name: 'Behaviour reports' })).toBeNull();
+  });
+
+  test('the previous athlete\'s reports, still on their way, never show under the next athlete', async () => {
+    behaviourAnswers['ath-1'] = { status: 200, body: { ok: true, observations: [anaReport] } };
+    let release!: () => void;
+    holdAnaReports = new Promise<void>((resolve) => { release = resolve; });
+    await open();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+    });
+    await act(async () => { release(); });
+    expect(screen.getByRole('heading', { name: 'Ben Boxer' })).toBeTruthy();
+    expect(reportCalls().map((call) => call.url.split('athleteId=')[1])).toEqual(['ath-1', 'ath-2']);
+    expect(screen.getByRole('region', { name: 'Behaviour reports' }).textContent).toContain('No behaviour reports recorded.');
+    expect(document.body.textContent).not.toContain('Drops the right hand after the jab');
+  });
 });
