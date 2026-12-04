@@ -61,6 +61,7 @@ import AthleteImHere, { useTodaySchedulerRead, type TodaySchedulerRead } from '.
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
 import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE, SaveRefusal, connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
 import { useTabParam } from './useTabParam';
+import { SessionDetail } from './RecordDetails';
 
 type TabID = 'my-dashboard' | 'athlete-floor' | 'smart-goals' | 'attempt-log' | 'tracks' | 'assessments' | 'bio-checkin' | 'drill-library' | 'rabbit-holes' | 'message-coach' | 'schedule-session' | 'shadow';
 type GroupID = 'today' | 'development' | 'learn' | 'schedule' | 'shadow';
@@ -1312,6 +1313,9 @@ export default function AthleteWorkspace() {
   // still inside.
   const [storedSessions, setStoredSessions] = useState<StoredSession[]>([]);
   const [storedSessionLoad, setStoredSessionLoad] = useState<StoredSessionLoadState>('loading');
+  // The one past session opened under Your Last Sessions (lane REC, REC-1): read by its id
+  // from sessions/get, which sends the athlete named fields of their own session only.
+  const [openPastSession, setOpenPastSession] = useState<string | null>(null);
   /* The athlete's notes for their coach: typed before check-in (the optional
      pre-check-in note) and after it (the open session's notes box). One state
      for both, so what was written before pressing Check In is the same text
@@ -3756,6 +3760,25 @@ export default function AthleteWorkspace() {
                           {isSystemCheckInNote(session.notes)
                             ? 'No notes on this one.'
                             : session.notes}
+                          {backendAthleteId ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn--ghost btn--tap mt-[var(--s2)] block"
+                                aria-expanded={openPastSession === session.sessionId}
+                                aria-controls={`past-session-${session.sessionId}`}
+                                onClick={() => setOpenPastSession(openPastSession === session.sessionId ? null : session.sessionId)}
+                              >
+                                {openPastSession === session.sessionId ? 'Hide details' : 'Details'}
+                                <span className="sr-only">{` for ${formatCalendarDay(session.date)}`}</span>
+                              </button>
+                              {openPastSession === session.sessionId ? (
+                                <div id={`past-session-${session.sessionId}`} className="mt-[var(--s2)] text-[color:var(--bone-100)]">
+                                  <SessionDetail key={session.sessionId} sessionId={session.sessionId} athleteId={backendAthleteId} reader="athlete" />
+                                </div>
+                              ) : null}
+                            </>
+                          ) : null}
                         </li>
                       ))}
                     </ul>
