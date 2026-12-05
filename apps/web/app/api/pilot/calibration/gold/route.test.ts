@@ -7,7 +7,9 @@
 // - the server mints the gold record id; the caller names an adjudication;
 // - promote names ONE record and must say whose body points, or none: it is
 //   never defaulted (7-Q1 A);
-// - no account id in what GET returns;
+// - GET passes gold.ts's list through as it is (that list names no account:
+//   the pg test pins its select);
+// - a second nomination of one adjudication is a 409, not a 500;
 // - the audit rows, with shadow_mirror off.
 
 import type { NextRequest } from 'next/server';
@@ -19,6 +21,7 @@ import {
   nominateGoldCandidate,
   promoteGoldRecord,
 } from '@/src/server/pilot/calibration/gold';
+import { ConflictError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
 
 import { GOLD_ROLES, GET, POST } from './route';
@@ -124,7 +127,7 @@ describe('who', () => {
 });
 
 describe('GET', () => {
-  test("lists the study's records, in the gym of the caller, with no account id", async () => {
+  test("lists the study's records, in the gym of the caller, as gold.ts reads them", async () => {
     mockList.mockResolvedValue([{
       gold_record_id: RECORD,
       calibration_clip_id: 'clip-1',
@@ -143,7 +146,6 @@ describe('GET', () => {
     const body = await response.json();
     expect(body.records).toHaveLength(1);
     expect(body.records[0].body_points_from).toBe('a');
-    expect(JSON.stringify(body)).not.toMatch(/account_id|admin-|annotation_set_id/);
   });
 
   test('a missing or malformed study id is a 400 and reads nothing', async () => {
@@ -193,6 +195,14 @@ describe('POST nominate', () => {
     mockNominate.mockRejectedValue(new Error('Missing eligibility: a take that names a held-out boxer takes LOCKED_TEST only'));
     const response = await POST(post({ action: 'nominate', adjudication_id: ADJUDICATION, eligibility: 'TRAINING_ELIGIBLE' }));
     expect(response.status).toBe(400);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a second nomination of one adjudication (a double tap) is a 409 with no audit row', async () => {
+    mockNominate.mockRejectedValue(new ConflictError('This adjudication already has a gold record', 'CALIBRATION_GOLD_ALREADY_NOMINATED'));
+    const response = await POST(post({ action: 'nominate', adjudication_id: ADJUDICATION, eligibility: 'LOCKED_TEST' }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ error: 'This adjudication already has a gold record' });
     expect(mockAudit).not.toHaveBeenCalled();
   });
 });

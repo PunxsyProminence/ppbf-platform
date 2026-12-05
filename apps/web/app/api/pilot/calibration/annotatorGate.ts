@@ -1,3 +1,5 @@
+import type { PoolClient } from 'pg';
+
 import { requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { AuditEventType } from '@/src/server/pilot/auditEventTypes';
@@ -105,8 +107,10 @@ export async function writeCalibrationAuditEvent(input: {
     | 'calibration_heldout_boxer_group';
   entityId: string;
   details: Record<string, unknown>;
+  /** Write inside the caller's transaction, so the act and its audit row commit together or not at all. */
+  client?: PoolClient;
 }): Promise<void> {
-  await writePilotAuditEvent({
+  const event = {
     event_type: input.eventType,
     actor_account_id: input.principal.accountId,
     actor_role: input.principal.role,
@@ -115,7 +119,9 @@ export async function writeCalibrationAuditEvent(input: {
     entity_id: input.entityId,
     details: input.details,
     shadow_mirror: false,
-  });
+  };
+  if (input.client) await writePilotAuditEvent(event, input.client);
+  else await writePilotAuditEvent(event);
 }
 
 /**

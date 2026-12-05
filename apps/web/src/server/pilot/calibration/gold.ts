@@ -48,8 +48,10 @@ import { isInVocabulary } from './ontology';
 // as "nobody is held out".
 //
 // NOTHING HERE TRAINS ANYTHING. This module records what MAY be used. It reads
-// no model, writes no corpus, emits no SHADOW event, exports nothing, and has
-// no HTTP route. TRAINING_ELIGIBLE is a permission, not an instruction.
+// no model, writes no corpus, emits no SHADOW event and exports nothing.
+// TRAINING_ELIGIBLE is a permission, not an instruction. Its HTTP routes are
+// /api/pilot/calibration/gold and /api/pilot/calibration/held-out-boxers
+// (PR 7b-2), an organization admin only.
 //
 // NO SCORE. There is no accuracy, confidence, quality or agreement figure on a
 // gold record, and none may be added here. A number attached to one of these
@@ -199,6 +201,15 @@ function translateHeldOutError(error: unknown): never {
   const refusal = HELD_OUT_REFUSALS.get(`${code}:${constraint}`) ?? HELD_OUT_REFUSALS.get(`${code}:${message}`);
   if (refusal) {
     throw refusal();
+  }
+  throw error;
+}
+
+/** A second record for one adjudication (a double tap on Nominate) is a plain 409, naming no id; anything else is rethrown. */
+function translateDuplicateNomination(error: unknown): never {
+  const { code, constraint } = (error ?? {}) as { code?: string; constraint?: string };
+  if (code === '23505' && constraint === 'pilot_calibration_gold_one_per_adjudication') {
+    throw new ConflictError('This adjudication already has a gold record', 'CALIBRATION_GOLD_ALREADY_NOMINATED');
   }
   throw error;
 }
@@ -408,7 +419,7 @@ export async function nominateGoldCandidate(
         input.eligibility,
         input.notes ?? null,
       ],
-    );
+    ).catch(translateDuplicateNomination);
 
     const row = inserted.rows[0];
     if (!row) {
@@ -739,6 +750,12 @@ export interface HoldOutBoxerGroupInput {
   organizationId: string;
   /** ONE boxer: a numbered group from the take marks, which names nobody. */
   boxerGroupId: string;
+  /**
+   * The caller's audit row, written in the hold-out's own transaction. The
+   * held-out table has no actor column, so this row is the only record of who
+   * held the boxer out; it commits with the hold-out or neither does.
+   */
+  recordWithin?: (client: PoolClient, result: { goldRecordsTightened: number }) => Promise<void>;
 }
 
 /**
@@ -781,7 +798,9 @@ export async function holdOutBoxerGroup(input: HoldOutBoxerGroupInput): Promise<
         [organizationId, boxerGroupId],
       )
       .catch(translateHeldOutError);
-    return { goldRecordsTightened: tightened.rowCount ?? 0 };
+    const result = { goldRecordsTightened: tightened.rowCount ?? 0 };
+    if (input.recordWithin) await input.recordWithin(client, result);
+    return result;
   });
 }
 

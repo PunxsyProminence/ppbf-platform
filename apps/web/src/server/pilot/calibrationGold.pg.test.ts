@@ -900,7 +900,7 @@ describe('a LOCKED_TEST record cannot become training data', () => {
         adjudicationId: staged.adjudicationId,
         eligibility: 'TRAINING_ELIGIBLE',
       }),
-    ).rejects.toThrow(/pilot_calibration_gold_one_per_adjudication/);
+    ).rejects.toMatchObject({ status: 409, code: 'CALIBRATION_GOLD_ALREADY_NOMINATED', message: 'This adjudication already has a gold record' });
 
     const client = await freshClient();
     try {
@@ -2016,6 +2016,39 @@ describe('held-out boxers and gold body points (item 7)', () => {
       ));
     }
     expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+  });
+
+  test("the caller's audit row is written in the hold-out's own transaction: if it fails, nothing is held out or tightened", async () => {
+    const boxer = await newBoxer();
+    const record = await nominate((await stage({ clipCode: 'G-HOLD-AUDIT', videoId: await footage({ fighter1: boxer }) })).adjudicationId);
+    const seen: Array<{ goldRecordsTightened: number }> = [];
+    const refused = await refusalOf(gold.holdOutBoxerGroup({
+      organizationId: ORG_ID,
+      boxerGroupId: boxer,
+      recordWithin: async (client, result) => {
+        seen.push(result);
+        // On the transaction's own client: it sees the hold-out not yet committed.
+        const inside = await client.query('select 1 from pilot.teach_heldout_boxer_groups where organization_id = $1 and boxer_group_id = $2', [ORG_ID, boxer]);
+        expect(inside.rowCount).toBe(1);
+        throw new Error('audit write failed');
+      },
+    }));
+    expect(refused?.message).toBe('audit write failed');
+    expect(seen).toEqual([{ goldRecordsTightened: 1 }]);
+    expect(await gold.listHeldOutBoxerGroups(ORG_ID)).not.toContainEqual(expect.objectContaining({ boxer_group_id: boxer }));
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ eligibility: 'TRAINING_ELIGIBLE' });
+
+    // And with the row written, both commit.
+    let wrote = false;
+    await expect(gold.holdOutBoxerGroup({
+      organizationId: ORG_ID,
+      boxerGroupId: boxer,
+      recordWithin: async () => {
+        wrote = true;
+      },
+    })).resolves.toEqual({ goldRecordsTightened: 1 });
+    expect(wrote).toBe(true);
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ eligibility: 'LOCKED_TEST' });
   });
 
   test("fails closed on a missing column too: the held-out table's, or a take's fighter column", async () => {

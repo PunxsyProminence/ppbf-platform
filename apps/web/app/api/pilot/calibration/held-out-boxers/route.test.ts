@@ -4,7 +4,8 @@
 // - GET shows a boxer's letter and the day held out, and nothing else: no
 //   boxer id, no count, no name;
 // - POST holds out ONE boxer of this gym by id, and audits the letter and how
-//   many records tightened, with shadow_mirror off;
+//   many records tightened, with shadow_mirror off, inside the hold-out's own
+//   transaction (a failed audit write is a failed hold-out);
 // - no way back: no PUT or DELETE.
 
 import type { NextRequest } from 'next/server';
@@ -79,6 +80,7 @@ test.each(['coach', 'athlete', 'parent', 'platform_owner'])('%s is refused, and 
   expect((await POST(post({ boxer_group_id: BOXER_A }))).status).toBe(403);
   expect(mockHeldOut).not.toHaveBeenCalled();
   expect(mockHoldOut).not.toHaveBeenCalled();
+  expect(mockGroups).not.toHaveBeenCalled();
   expect(mockAudit).not.toHaveBeenCalled();
 });
 
@@ -100,12 +102,32 @@ test('GET: the letter and the day held out, and nothing else', async () => {
   expect(JSON.stringify(body)).not.toMatch(/last_?filmed|count/i);
 });
 
-test('POST holds out one boxer and audits the letter and the records tightened', async () => {
-  mockHoldOut.mockResolvedValue({ goldRecordsTightened: 3 });
+test('GET: a held-out boxer whose letter cannot be read is a failure, never a null letter', async () => {
+  mockHeldOut.mockResolvedValue([{ boxer_group_id: '77777777-7777-4777-8777-777777777777', held_out_at: '2026-12-05T12:00:00.000Z' }]);
+  const response = await GET(get());
+  expect(response.status).toBe(500);
+  expect(JSON.stringify(await response.json())).not.toContain('77777777');
+});
+
+const TRANSACTION = { transaction: 'the hold-out' };
+
+/** gold.ts's hold-out as far as the route sees it: the act, then the caller's audit row on the same client. */
+function holdsOut(tightened: number) {
+  mockHoldOut.mockImplementation(async (input: { recordWithin?: (client: unknown, result: { goldRecordsTightened: number }) => Promise<void> }) => {
+    const result = { goldRecordsTightened: tightened };
+    await input.recordWithin?.(TRANSACTION, result);
+    return result;
+  });
+}
+
+test('POST holds out one boxer and audits the letter and the records tightened, in the same transaction', async () => {
+  holdsOut(3);
   const response = await POST(post({ boxer_group_id: BOXER_A }));
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ ok: true, boxer: 'Boxer A', gold_records_tightened: 3 });
-  expect(mockHoldOut).toHaveBeenCalledWith({ organizationId: ORG, boxerGroupId: BOXER_A });
+  expect(mockHoldOut).toHaveBeenCalledWith({ organizationId: ORG, boxerGroupId: BOXER_A, recordWithin: expect.any(Function) });
+  expect(mockAudit).toHaveBeenCalledTimes(1);
+  expect(mockAudit.mock.calls[0][1]).toBe(TRANSACTION);
   expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
     event_type: 'create',
     entity_type: 'calibration_heldout_boxer_group',
@@ -113,7 +135,14 @@ test('POST holds out one boxer and audits the letter and the records tightened',
     details: { boxer: 'Boxer A', gold_records_tightened: 3 },
     shadow_mirror: false,
     actor_account_id: 'admin-1',
-  }));
+  }), TRANSACTION);
+});
+
+test('an audit row that cannot be written fails the hold-out (gold.ts then rolls it back)', async () => {
+  holdsOut(3);
+  mockAudit.mockRejectedValueOnce(new Error('audit table gone'));
+  const response = await POST(post({ boxer_group_id: BOXER_A }));
+  expect(response.status).toBe(500);
 });
 
 test("a boxer that is not this gym's is not found, and nothing is held out", async () => {

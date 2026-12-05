@@ -50,10 +50,13 @@ export async function GET(request: NextRequest) {
       listHeldOutBoxerGroups(principal.organizationId),
       lettersById(principal.organizationId),
     ]);
-    const boxers = heldOut.map((row) => ({
-      boxer: letters.get(row.boxer_group_id) ?? null,
-      held_out_at: row.held_out_at,
-    }));
+    const boxers = heldOut.map((row) => {
+      const boxer = letters.get(row.boxer_group_id);
+      // Read in two statements, so a boxer made and held out between them has no letter yet. A held-out boxer
+      // without its letter cannot be told apart, so this is a failure (try again), never a null.
+      if (!boxer) throw new Error('CALIBRATION_HELDOUT_BOXER_WITHOUT_LETTER');
+      return { boxer, held_out_at: row.held_out_at };
+    });
     return NextResponse.json({ ok: true, boxers }, { headers: PRIVATE_NO_STORE });
   } catch (error) {
     return jsonError(error);
@@ -76,16 +79,21 @@ export async function POST(request: NextRequest) {
       throw new NotFoundError('Not found: no such boxer in this organization');
     }
 
+    // The audit row commits in the hold-out's own transaction: the held-out
+    // table keeps no actor, so a hold-out with no row would be for good and
+    // unattributed.
     const { goldRecordsTightened } = await holdOutBoxerGroup({
       organizationId: principal.organizationId,
       boxerGroupId,
-    });
-    await writeCalibrationAuditEvent({
-      eventType: 'create',
-      principal,
-      entityType: 'calibration_heldout_boxer_group',
-      entityId: boxerGroupId,
-      details: { boxer: letter, gold_records_tightened: goldRecordsTightened },
+      recordWithin: (client, result) =>
+        writeCalibrationAuditEvent({
+          eventType: 'create',
+          principal,
+          entityType: 'calibration_heldout_boxer_group',
+          entityId: boxerGroupId,
+          details: { boxer: letter, gold_records_tightened: result.goldRecordsTightened },
+          client,
+        }),
     });
     return NextResponse.json(
       { ok: true, boxer: letter, gold_records_tightened: goldRecordsTightened },
