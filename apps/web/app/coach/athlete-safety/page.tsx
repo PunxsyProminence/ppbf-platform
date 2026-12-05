@@ -467,7 +467,9 @@ export default function AthleteSafetyPage() {
       // confirmed save of it: the entry ends, said as saved, or with the change
       // made in the form since said not saved.
       const kept = recordKey.current;
-      const landed = kept && kept.athleteId === id && kept.before
+      // Only with a key: without one, each press can record its own injury, so a
+      // listed press proves nothing about the entry as a whole.
+      const landed = kept && kept.key && kept.athleteId === id && kept.before
         ? list.find((i) => !kept.before!.has(i.injury_id) && kept.sent.some((s) => listedAs(i, s))) ?? null
         : null;
       if (kept && landed) {
@@ -551,9 +553,8 @@ export default function AthleteSafetyPage() {
         // and the line says so: the list read now shows the injury as recorded.
         if (body.action === 'record' && refused?.code === 'ATHLETE_INJURY_REQUEST_KEY_REUSED') {
           recordKey.current = null;
-          const sent = kept?.sent ?? [];
-          const now = sent[sent.length - 1];
-          setMessage({ text: now ? savedLine(sent, now, null) : recheckLine('the injury record', 'saved'), error: false });
+          // Judged against the form as it stands now: its fields stay open while a press is out.
+          setMessage({ text: savedLine(kept?.sent ?? [], sentOf(formNow.current), null), error: false });
           setForm(EMPTY_FORM);
           setEditing(null);
           await load(current.current, true);
@@ -593,26 +594,28 @@ export default function AthleteSafetyPage() {
       let landed: Injury | null = null;
       if (list) {
         const sent = body as Record<string, unknown>;
-        const matches = (i: Injury) => (['injury_date', 'body_area', 'injury_type', 'context', 'reported_by', 'staff_note'] as const)
-          .every((k) => String(i[k] ?? '') === String(sent[k] ?? ''));
+        const matches = (i: Injury) => LISTED_FIELDS.every((k) => String(i[k] ?? '') === String(sent[k] ?? ''));
         if (sent.action === 'update') {
           const now = list.find((i) => i.injury_id === sent.injury_id);
           outcome = now && matches(now) ? 'saved' : 'unknown';
         } else if (before) {
           // "Did not save" only when nothing new is on the list at all: a new
           // row that differs in a trimmed word is not proof it did not save.
-          // Any press of this entry counts, not only this one: an earlier,
-          // different press may be the one that saved.
+          // With a key, any press of this entry counts, not only this one: an
+          // earlier, different press may be the one that saved. Without one,
+          // each press can record its own injury, so only this press is looked for.
           const added = list.filter((i) => !before.has(i.injury_id));
-          landed = added.find((i) => (kept ? kept.sent.some((s) => listedAs(i, s)) : matches(i))) ?? null;
+          landed = added.find((i) => (kept?.key ? kept.sent.some((s) => listedAs(i, s)) : matches(i))) ?? null;
           outcome = landed ? 'saved' : added.length === 0 ? 'not_saved' : 'unknown';
         }
       }
       if (outcome === 'saved') {
         recordKey.current = null;
-        const sent = kept?.sent ?? [];
-        const now = sent[sent.length - 1];
-        setMessage({ text: now ? savedLine(sent, now, landed) : recheckLine('the injury record', 'saved'), error: false });
+        // With a key: judged against the form as it stands now. Without one, the press that saved is this one.
+        setMessage({
+          text: kept?.key ? savedLine(kept.sent, sentOf(formNow.current), landed) : recheckLine('the injury record', 'saved'),
+          error: false,
+        });
         setForm(EMPTY_FORM);
         setEditing(null);
       } else {
