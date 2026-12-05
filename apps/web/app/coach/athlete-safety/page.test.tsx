@@ -477,6 +477,19 @@ test('recording sends the full record with empty fields as null, then reloads', 
   expect(await screen.findByText('Injury recorded.')).toBeTruthy();
 });
 
+/** The line for an entry whose earlier press saved, after the form was changed (OVERWATCH: GO on #2457). */
+const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the injury record saved as an earlier Record injury press sent it. The change made after that was not saved.';
+
+/** A newly listed injury holding exactly what the Record injury form sends for 2026-10-01 with defaults. */
+function newRow(over: Record<string, unknown>) {
+  return {
+    injury_id: 'inj-new', injury_date: '2026-10-01', body_area: 'knee', injury_type: 'other', context: 'training',
+    reported_by: 'athlete', staff_note: '', expected_return_date: null, returned_on: null, linked_rtt_plan_id: null,
+    linked_hold_id: null, linked_clearance_status_id: null, linked_pain_report_id: null, plan_earliest_return_date: null,
+    ...over,
+  };
+}
+
 describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
   /** Every record POST the page sends, the dropped ones too; `drop` decides which get no answer. */
   function watchRecords(drop: (n: number) => boolean, reply?: (n: number) => { status: number; body: unknown } | null) {
@@ -552,7 +565,7 @@ describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent[1].request_key).not.toBe(sent[0].request_key);
   });
 
-  test("the server says this entry's own key already recorded an injury: the earlier press landed, so it is said as saved, the entry ends and the list is read again", async () => {
+  test("the server says this entry's own key already recorded an injury, and the form was changed since: the earlier press is what saved, and the change is said not saved; the entry ends and the list is read again", async () => {
     await openAthlete();
     const reused = { status: 409, body: { error: 'This request was already used to record a different injury.', code: 'ATHLETE_INJURY_REQUEST_KEY_REUSED' } };
     const sent = watchRecords((n) => n === 1, (n) => (n === 2 ? reused : null));
@@ -563,7 +576,8 @@ describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
     const readsBefore = readsOf();
     // The first press had landed; the coach changed a field and pressed again.
     await fillAndRecord('2026-10-01', 'wrist');
-    expect(await screen.findByText(/the injury record saved\./)).toBeTruthy();
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+    expect(screen.queryByText(/the injury record saved\./)).toBeNull();
     expect(screen.queryByText('This request was already used to record a different injury.')).toBeNull();
     await waitFor(() => expect(readsOf()).toBe(readsBefore + 1));
     // The entry ended: the form is empty, so that entry is never sent again under a new key.
@@ -573,6 +587,88 @@ describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent[1].request_key).toBe(sent[0].request_key);
     expect(sent[2].request_key).not.toBe(sent[0].request_key);
     expect(sent[2].injury_date).toBe('2026-10-02');
+  });
+
+  test("the server says this entry's own key already recorded an injury, with the form unchanged: it is said as saved, plainly", async () => {
+    await openAthlete();
+    const reused = { status: 409, body: { error: 'This request was already used to record a different injury.', code: 'ATHLETE_INJURY_REQUEST_KEY_REUSED' } };
+    watchRecords((n) => n === 1, (n) => (n === 2 ? reused : null));
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText('The connection dropped, and the screen checked again: the injury record saved.')).toBeTruthy();
+    expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
+  });
+
+  test('two lost presses, the form changed between them: a re-read listing the FIRST press is a confirmed save, with the change said not saved', async () => {
+    await openAthlete();
+    const sent = watchRecords((n) => {
+      // The first press landed, though its answer was lost and the list was not read yet.
+      if (n === 2) injuriesReply = [...injuriesReply, newRow({ body_area: 'knee' })];
+      return n <= 2;
+    });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    await fillAndRecord('2026-10-01', 'wrist');
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
+    // The entry ended: the next record is a new entry with a new key.
+    await fillAndRecord('2026-10-02');
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+    expect(sent[2].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('two lost presses, the form changed between them: a re-read listing the press just made says saved, plainly', async () => {
+    await openAthlete();
+    watchRecords((n) => {
+      if (n === 2) injuriesReply = [...injuriesReply, newRow({ body_area: 'wrist' })];
+      return n <= 2;
+    });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    await fillAndRecord('2026-10-01', 'wrist');
+    expect(await screen.findByText('The connection dropped, and the screen checked again: the injury record saved.')).toBeTruthy();
+    expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+  });
+
+  test('a lost press the screen could not check, then a Return plan save whose re-read lists it: the entry ends there, said as saved', async () => {
+    const list = await openAthlete();
+    let failNextRead = false;
+    const sent = watchRecords((n) => {
+      if (n === 1) failNextRead = true;
+      return n === 1;
+    });
+    const watched = global.fetch as jest.Mock;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (failNextRead && String(url).includes('/api/pilot/coach/injuries?athlete_id=ath-1')) {
+        failNextRead = false;
+        throw new TypeError('Failed to fetch');
+      }
+      return watched(url, init);
+    }) as unknown as typeof fetch;
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/It is not known whether the injury record saved, and the screen could not check\./)).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-10-01');
+    // A Return plan save on the wrist; the list read after it shows the knee entry recorded.
+    planPostReply = {
+      status: 200,
+      body: { ok: true, plan: NEW_PLAN, injury: { injury_id: 'inj-2', linked_rtt_plan_id: 'plan-2' } },
+      injuries: [PLAN_INJURY, { ...WRIST, linked_rtt_plan_id: 'plan-2', expected_return_date: null }, newRow({ body_area: 'knee' })],
+    };
+    const block = within(list).getAllByRole('region', { name: 'Return plan' })[1];
+    fireEvent.click(within(block).getByRole('button', { name: 'Start a return plan' }));
+    const form = within(block).getByRole('form', { name: 'Start a return plan' });
+    fireEvent.change(within(form).getByLabelText('Triggering event'), { target: { value: 'injury' } });
+    fireEvent.change(within(form).getByLabelText('Medical clearance on file'), { target: { value: 'no' } });
+    fireEvent.change(within(form).getByLabelText('Who set the rest period (rulebook, physician)'), { target: { value: 'Dr. Reyes' } });
+    await act(async () => { fireEvent.click(within(form).getByRole('button', { name: 'Save plan' })); });
+    expect(await screen.findByText('The connection dropped, and the screen checked again: the injury record saved.')).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
+    await fillAndRecord('2026-10-02');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].request_key).not.toBe(sent[0].request_key);
   });
 
   test('a save that empties the form ends the entry: after Entered in error, the next record gets a new key', async () => {

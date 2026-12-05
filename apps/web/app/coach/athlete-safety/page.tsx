@@ -102,6 +102,34 @@ const EMPTY_FORM = {
   linked_rtt_plan_id: '', linked_hold_id: '', linked_clearance_status_id: '', linked_pain_report_id: '',
 };
 type Form = typeof EMPTY_FORM;
+const FORM_FIELDS = Object.keys(EMPTY_FORM) as Array<keyof Form>;
+
+/** One Record injury press as the server keeps it: the staff note trimmed (route.ts), an empty field as empty. */
+type SentInjury = Form;
+function sentOf(form: Form): SentInjury {
+  return { ...form, staff_note: form.staff_note.trim() };
+}
+function sameSent(a: SentInjury, b: SentInjury): boolean {
+  return FORM_FIELDS.every((k) => a[k] === b[k]);
+}
+/** A new listed injury counts as one press of this entry on the fields the lost-answer check has always used. */
+const LISTED_FIELDS = ['injury_date', 'body_area', 'injury_type', 'context', 'reported_by', 'staff_note'] as const;
+function listedAs(i: Injury, s: SentInjury): boolean {
+  return LISTED_FIELDS.every((k) => String(i[k] ?? '') === s[k]);
+}
+/** A listed injury holds exactly what the form holds, every field. */
+function listedIsForm(i: Injury, s: SentInjury): boolean {
+  return FORM_FIELDS.every((k) => String(i[k] ?? '') === s[k]);
+}
+
+/** An earlier press of this entry is what saved, and the form was changed after it (OVERWATCH 7399446355; #2457 GO). */
+const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the injury record saved as an earlier Record injury press sent it. The change made after that was not saved.';
+
+/** The line for an entry confirmed saved: plain saved, unless the form was changed after an earlier press and what saved is not what the form holds. */
+function savedLine(sent: readonly SentInjury[], now: SentInjury, listed: Injury | null): string {
+  const changed = sent.some((s) => !sameSent(s, now));
+  return changed && !(listed && listedIsForm(listed, now)) ? SAVED_NOT_CHANGE : recheckLine('the injury record', 'saved');
+}
 
 function words(value: string): string {
   const text = value.replace(/_/g, ' ');
@@ -375,8 +403,16 @@ export default function AthleteSafetyPage() {
      the first one recorded instead of recording it twice (athleteInjuries.ts).
      Page memory only, never stored on the device. Dropped once the record is
      confirmed saved, and whenever a new entry starts: another athlete, an Edit,
-     Cancel, or any save that empties the form. */
-  const recordKey = useRef<{ athleteId: string; key: string | null } | null>(null);
+     Cancel, or any save that empties the form. It also holds every press sent
+     under it and the injuries listed before the first, so any later read that
+     lists one of those presses is a confirmed save of the entry (OVERWATCH
+     7399446355, the check #2400 and #2446 made; #2457 GO). */
+  const recordKey = useRef<{ athleteId: string; key: string | null; before: Set<string> | null; sent: SentInjury[] } | null>(null);
+  // The form as it stands now, for a read that lands after it was typed in.
+  const formNow = useRef<Form>(EMPTY_FORM);
+  useEffect(() => {
+    formNow.current = form;
+  }, [form]);
   const fail = (text: string) => setMessage({ text, error: true });
 
   // `keep`: a re-read of the athlete already on screen leaves the list mounted,
@@ -414,18 +450,33 @@ export default function AthleteSafetyPage() {
       const offered = payload.candidates ?? NO_CANDIDATES;
       setInjuries(list);
       setCandidates(offered);
+      let blockSaid: { text: string; error: boolean; title?: string } | null = null;
       if (said && said.kind !== 'saved') {
         const wanted = said.injuryId;
         const now = list.find((i) => i.injury_id === wanted);
         if (!now || (said.kind === 'refused' && now.linked_rtt_plan_id)) {
           // The route links after it creates, so even a refused start can have left a plan: name any that is loose.
           const loose = loosePlansOf(list, offered);
-          setMessage({
+          blockSaid = {
             text: loose.length ? `${said.text} Return plans for this athlete not linked to an injury listed here: ${loose.join('; ')}.` : said.text,
             error: true, title: SAID_TITLE[said.kind],
-          });
+          };
         }
       }
+      // A read that lists a press of the Record injury entry still open is a
+      // confirmed save of it: the entry ends, said as saved, or with the change
+      // made in the form since said not saved.
+      const kept = recordKey.current;
+      const landed = kept && kept.athleteId === id && kept.before
+        ? list.find((i) => !kept.before!.has(i.injury_id) && kept.sent.some((s) => listedAs(i, s))) ?? null
+        : null;
+      if (kept && landed) {
+        recordKey.current = null;
+        const line = savedLine(kept.sent, sentOf(formNow.current), landed);
+        setForm(EMPTY_FORM);
+        blockSaid = blockSaid ? { ...blockSaid, text: `${blockSaid.text} ${line}` } : { text: line, error: false };
+      }
+      if (blockSaid) setMessage(blockSaid);
     } catch {
       lost('Injuries could not be loaded.');
     } finally {
@@ -480,6 +531,8 @@ export default function AthleteSafetyPage() {
   }, [choose]);
 
   const post = async (body: Record<string, unknown>, done: string) => {
+    // The Record injury entry this press belongs to (none for an update).
+    const kept = body.action === 'record' ? recordKey.current : null;
     setBusy(true);
     setMessage(null);
     try {
@@ -494,9 +547,13 @@ export default function AthleteSafetyPage() {
         // changed since (here or elsewhere). That is a confirmed save, as
         // SessionStaffNotesPanel takes its own key's refusal: said as saved, the entry
         // ends, and the list read now shows the injury as it stands.
+        // If the form was changed after an earlier press, that change did not save,
+        // and the line says so: the list read now shows the injury as recorded.
         if (body.action === 'record' && refused?.code === 'ATHLETE_INJURY_REQUEST_KEY_REUSED') {
           recordKey.current = null;
-          setMessage({ text: recheckLine('the injury record', 'saved'), error: false });
+          const sent = kept?.sent ?? [];
+          const now = sent[sent.length - 1];
+          setMessage({ text: now ? savedLine(sent, now, null) : recheckLine('the injury record', 'saved'), error: false });
           setForm(EMPTY_FORM);
           setEditing(null);
           await load(current.current, true);
@@ -516,7 +573,8 @@ export default function AthleteSafetyPage() {
          kept unless the read shows it saved, so a retry of a record that landed is
          answered with that injury, not recorded twice (P3). */
       const id = current.current;
-      const before = injuries ? new Set(injuries.map((i) => i.injury_id)) : null;
+      // A record is judged against the list as it stood before this entry's first press.
+      const before = kept?.before ?? (injuries ? new Set(injuries.map((i) => i.injury_id)) : null);
       let list: Injury[] | null = null;
       try {
         const res = await fetch(`${apiBase()}/api/pilot/coach/injuries?athlete_id=${encodeURIComponent(id)}`, {
@@ -532,6 +590,7 @@ export default function AthleteSafetyPage() {
         list = null;
       }
       let outcome: RecheckOutcome = 'unknown';
+      let landed: Injury | null = null;
       if (list) {
         const sent = body as Record<string, unknown>;
         const matches = (i: Injury) => (['injury_date', 'body_area', 'injury_type', 'context', 'reported_by', 'staff_note'] as const)
@@ -542,13 +601,18 @@ export default function AthleteSafetyPage() {
         } else if (before) {
           // "Did not save" only when nothing new is on the list at all: a new
           // row that differs in a trimmed word is not proof it did not save.
+          // Any press of this entry counts, not only this one: an earlier,
+          // different press may be the one that saved.
           const added = list.filter((i) => !before.has(i.injury_id));
-          outcome = added.some(matches) ? 'saved' : added.length === 0 ? 'not_saved' : 'unknown';
+          landed = added.find((i) => (kept ? kept.sent.some((s) => listedAs(i, s)) : matches(i))) ?? null;
+          outcome = landed ? 'saved' : added.length === 0 ? 'not_saved' : 'unknown';
         }
       }
       if (outcome === 'saved') {
         recordKey.current = null;
-        setMessage({ text: recheckLine('the injury record', 'saved'), error: false });
+        const sent = kept?.sent ?? [];
+        const now = sent[sent.length - 1];
+        setMessage({ text: now ? savedLine(sent, now, landed) : recheckLine('the injury record', 'saved'), error: false });
         setForm(EMPTY_FORM);
         setEditing(null);
       } else {
@@ -566,8 +630,11 @@ export default function AthleteSafetyPage() {
       recordKey.current = {
         athleteId,
         key: typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : null,
+        before: injuries ? new Set(injuries.map((i) => i.injury_id)) : null,
+        sent: [],
       };
     }
+    if (!editing) recordKey.current?.sent.push(sentOf(form));
     const key = editing ? null : recordKey.current?.key ?? null;
     void post(
       editing
