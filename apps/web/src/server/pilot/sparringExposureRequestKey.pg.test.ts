@@ -601,6 +601,18 @@ describe('recordSparringExposure with a request key', () => {
     expect(await roundsOn(ORG, day)).toEqual([1]);
   });
 
+  test('rounds sent past two places are stored rounded, as the column holds them; the same send again is the same entry', async () => {
+    const day = '2026-10-13';
+    const key = randomUUID();
+    // The route accepts a value within 1e-9 of whole hundredths; 0.1 + 0.2 is one.
+    const first = await save({ requestKey: key, sessionDate: day, roundEquivalent: 0.1 + 0.2 });
+    expect(first.round_equivalent).toBe('0.30');
+    const second = await save({ requestKey: key, sessionDate: day, roundEquivalent: 0.1 + 0.2 });
+    expect(second.replayed).toBe(true);
+    expect(second.exposure_id).toBe(first.exposure_id);
+    expect(await roundsOn(ORG, day)).toEqual([1]);
+  });
+
   test('the same key with any recorded field changed is refused and writes nothing', async () => {
     const day = '2026-10-10';
     const key = randomUUID();

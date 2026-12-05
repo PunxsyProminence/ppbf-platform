@@ -19,6 +19,7 @@ import type { ReactNode } from 'react';
 
 import CoachSparringExposurePage, { CONTACT_STAGES } from './page';
 import { ATHLETE_SAFETY_PAGE, takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { gymDayIso } from '@/src/lib/gymTime';
 // The shared ladder (vocabularies.ts imports nothing server-side, so jsdom can load it).
 import { VOCABULARIES } from '@/src/server/pilot/contentImport/vocabularies';
 
@@ -55,6 +56,11 @@ function entry(overrides: Record<string, unknown> = {}) {
     stop_reason: null,
     ...overrides,
   };
+}
+
+/** The gym day `days` before today. */
+function daysBefore(days: number) {
+  return new Date(Date.parse(`${gymDayIso()}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
 }
 
 /** A sent body as the list returns it once saved: trimmed text, the route's defaults, numeric(4,2) as text. */
@@ -100,6 +106,8 @@ interface Stubs {
   restrictions?: unknown[] | 'fail';
   /** GET athlete-minor-limits fails (AS5-3b status block and the panel alike). */
   minorFails?: boolean;
+  /** since_day on the GET counts back from the gym's today by the days asked, as the route does; default a fixed day. */
+  sinceFromToday?: boolean;
   /** GET sparring-incidents (BB2-7): the rows; default none. */
   incidents?: unknown[];
 }
@@ -151,7 +159,8 @@ function installFetch(stubs: Stubs = {}) {
         status: stubs.recentOk === false ? 500 : 200,
         json: async () => ({
           window_days: 28,
-          since_day: '2026-09-06',
+          since_day: stubs.sinceFromToday
+            ? daysBefore(Number(new URL(url, 'http://localhost').searchParams.get('days')) - 1) : '2026-09-06',
           entries: stubs.entries ?? [entry()],
           entries_truncated: stubs.truncated ?? false,
           counts: {
@@ -1304,11 +1313,14 @@ describe('one segment entry, one key (P3, lane SAVEFAIL-P3)', () => {
    * saved). After the first dropped answer, the list reads that follow take the
    * next of `rereads`, then stay as the last one left the list: the list as it
    * was, the list with the first dropped segment on it, with another coach's new
-   * segment on it (`alike`: the same day, type and time, a different intensity),
-   * or a failed read. Returns every body posted, in order.
+   * segment on it (`alike`: the same day, type and time, a different intensity;
+   * `{ like }`: the dropped segment with those fields changed), or a failed read.
+   * Returns every body posted, in order.
    */
   async function screenWith(
-    answers: Answer[], rereads: Array<'same' | 'saved' | 'other' | 'alike' | 'fails'> = ['same'], stubs: Stubs = {},
+    answers: Answer[],
+    rereads: Array<'same' | 'saved' | 'other' | 'alike' | 'fails' | { like: Record<string, unknown> }> = ['same'],
+    stubs: Stubs = {},
   ) {
     installFetch(stubs);
     const base = global.fetch as jest.Mock;
@@ -1346,6 +1358,7 @@ describe('one segment entry, one key (P3, lane SAVEFAIL-P3)', () => {
         if (read === 'saved') shown = [listedRow(dropped, 'new-1')];
         if (read === 'other') shown = [entry({ exposure_id: 'other-1', sparring_day: dropped.session_date })];
         if (read === 'alike') shown = [listedRow({ ...dropped, coach_observed_intensity: 'light' }, 'other-2')];
+        if (typeof read === 'object') shown = [{ ...listedRow(dropped, 'other-3'), ...read.like }];
         if (read === 'same') shown = [];
         const got = (await (await base(input, init)).json()) as { entries: unknown[] };
         return { ok: true, status: 200, json: async () => ({ ...got, entries: [...shown, ...got.entries] }) } as Response;
@@ -1441,8 +1454,8 @@ describe('one segment entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent[2].request_key).not.toBe(sent[0].request_key);
   });
 
-  test('every field as the route stores it: a re-read that lists the segment with its text trimmed and its rounds as "1.50" is this entry, saved', async () => {
-    const sent = await screenWith(['drop'], ['saved']);
+  /** Every field the screen can send, set. */
+  function fillEvery() {
     fillRequired();
     choose('Contact stage (optional)', 'open_sparring');
     choose('Partner (optional)', 'ath-2');
@@ -1454,10 +1467,40 @@ describe('one segment entry, one key (P3, lane SAVEFAIL-P3)', () => {
     choose('Stop rule (optional)', 'ust_bleeding');
     fireEvent.change(screen.getByLabelText('What ended it'), { target: { value: '  Nose bleed ' } });
     fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: ' Stopped by me.  ' } });
+  }
+
+  test('every field as the route stores it: a re-read that lists the segment with its text trimmed and its rounds as "1.50" is this entry, saved', async () => {
+    const sent = await screenWith(['drop'], ['saved']);
+    fillEvery();
     await save();
     expect(sent[0]).toMatchObject({ partner_athlete_id: 'ath-2', round_equivalent: 1.5, coach_note: ' Stopped by me.  ' });
     expect(screen.getByRole('status').textContent).toBe(SAVED_LINE);
     expect(minutes()).toBe('');
+  });
+
+  test.each([
+    ['day', { sparring_day: daysBefore(1) }],
+    ['type', { sparring_type: 'technical' }],
+    ['contact stage', { contact_stage: 'light_technical' }],
+    ['time', { time_under_impact_sec: 66 }],
+    ['rounds', { round_equivalent: '2.00' }],
+    ['partner', { partner_athlete_id: null }],
+    ['headgear', { headgear_worn: false }],
+    ['mouthpiece', { mouthpiece_worn: 'no' }],
+    ['glove', { glove_oz: 14 }],
+    ['intensity', { coach_observed_intensity: 'light' }],
+    ['head contact', { coach_observed_head_contact: 'incidental' }],
+    ['presentation', { athlete_presentation: 'normal' }],
+    ['note', { coach_note: 'Another note.' }],
+    ['stopped early', { stopped_early: false }],
+    ['stop rule', { stop_rule_id: null }],
+    ['what ended it', { stop_reason: 'Another reason' }],
+  ])('a new segment that differs from what was sent only in its %s is not this entry: not known', async (_field, like) => {
+    await screenWith(['drop'], [{ like }]);
+    fillEvery();
+    await save();
+    expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved/);
+    expect(minutes()).toBe('1');
   });
 
   test('a new segment alike on day, type and time but not in what was seen is not this entry: not known', async () => {
@@ -1540,6 +1583,61 @@ describe('one segment entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent).toHaveLength(2);
     expect(typeof sent[0].request_key).toBe('string');
     expect(sent[1].request_key).toBe(sent[0].request_key);
+  });
+
+  test("a Save of a day before the days the first list covered, re-read over more days: not known, never 'did not save'", async () => {
+    const sent = await screenWith(['drop', 'drop'], ['same', 'saved'], { sinceFromToday: true });
+    fillRequired();
+    // Outside the 28 days the first list covered, inside 90.
+    fireEvent.change(screen.getByLabelText('Day'), { target: { value: daysBefore(40) } });
+    await save();
+    expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved/);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Window'), { target: { value: '90' } });
+    });
+    // Listed now, but the first list could not have shown it: not taken as this entry.
+    expect(minutes()).toBe('1');
+    await save();
+    expect(sent).toHaveLength(2);
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+    expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved/);
+  });
+
+  test('a Save made while the list is still read again after a save takes no list from before: the last round, alike, on its re-read is not known, never this entry', async () => {
+    installFetch();
+    const base = global.fetch as jest.Mock;
+    const sent: Array<Record<string, unknown>> = [];
+    let release: () => void = () => undefined;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/pilot/coach/sparring-exposure') && init?.method === 'POST') {
+        sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        if (sent.length === 2) throw new TypeError('Failed to fetch');
+        return base(input, init);
+      }
+      if (url.includes('/api/pilot/coach/sparring-exposure') && sent.length > 0) {
+        const got = (await (await base(input, init)).json()) as { entries: unknown[] };
+        const answer = { ok: true, status: 200, json: async () => ({ ...got, entries: [listedRow(sent[0], 'round-1'), ...got.entries] }) } as Response;
+        // The read after the first round's save is held until the end.
+        if (sent.length === 1) return new Promise<Response>((resolve) => { release = () => resolve(answer); });
+        return answer;
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<CoachSparringExposurePage />);
+    });
+    await pick('ath-1');
+    fillRequired();
+    await save();
+    expect(screen.getByText('Saved.')).toBeTruthy();
+    fillRequired();
+    await save();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ time_under_impact_sec: sent[0].time_under_impact_sec, sparring_type: sent[0].sparring_type });
+    expect(screen.getByRole('alert').textContent).toMatch(/It is not known whether the sparring segment saved/);
+    expect(minutes()).toBe('1');
+    await act(async () => release());
   });
 
   test('another athlete ends the entry: back on the first athlete, the next segment gets a new key', async () => {
