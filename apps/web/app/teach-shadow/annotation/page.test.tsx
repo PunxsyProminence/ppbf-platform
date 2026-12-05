@@ -2339,3 +2339,108 @@ describe('re-marking a clip blind (PUNCH-1, item 3)', () => {
     expect(screen.getByTestId('remark-start').textContent).toContain('not pass 2');
   });
 });
+
+// ---------------------------------------------------------------------------
+// The labelling tablet (PUNCH-1 4b; 4b-Q1 A, 7431777214 on #2390). This page
+// is one of two that draw for a labelling session, which /auth/session
+// refuses. In labelling mode it draws the bench with the hand-over bar, and
+// leaves out the doors to pages that refuse the session.
+describe('labelling mode', () => {
+  const ENDS_AT = new Date(Date.now() + 42 * 60_000).toISOString();
+
+  function withLabellingMode(answer: { status: number; body: unknown }) {
+    const inner = mockFetch();
+    return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/teach-shadow/labelling-mode')) {
+        calls.push({ url: String(input), method: init?.method ?? 'GET', body: null });
+        return {
+          ok: answer.status === 200,
+          status: answer.status,
+          headers: new Headers(),
+          json: async () => answer.body,
+        } as unknown as Response;
+      }
+      return inner(input, init);
+    }) as unknown as typeof fetch;
+  }
+
+  test('a labelling session gets the bench, who is labelling, and Switch labeller', async () => {
+    global.fetch = withLabellingMode({
+      status: 200,
+      body: { mode: 'labelling', display_name: 'Coach Sample', ends_at: ENDS_AT, picker: [] },
+    });
+    await openClip();
+
+    expect(screen.getByText(/^Labelling: Coach Sample · ends in 4[12] minutes$/)).toBeTruthy();
+    const handOver = screen.getByRole('link', { name: '⇄ Switch labeller' });
+    expect(handOver.getAttribute('href')).toBe('/teach-shadow/labelling');
+    // The bench itself works: the clip opened.
+    expect((screen.getByLabelText('Clip') as HTMLSelectElement).value).toBe('clip-1');
+    // No door to a page that refuses a labelling session.
+    expect(screen.queryByRole('navigation', { name: /Teach Shadow/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Coach video console' })).toBeNull();
+  });
+
+  test('a full session keeps the ordinary page: its doors, and no hand-over bar', async () => {
+    global.fetch = withLabellingMode({ status: 200, body: { mode: 'full' } });
+    await openClip();
+
+    expect(screen.getByRole('link', { name: 'Coach video console' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: '⇄ Switch labeller' })).toBeNull();
+    expect(screen.queryByText(/^Labelling:/)).toBeNull();
+  });
+
+  test('a refused read (401) is the ordinary page, never the labelling bar', async () => {
+    global.fetch = withLabellingMode({ status: 401, body: { error: 'Unauthorized' } });
+    await openClip();
+
+    expect(screen.queryByRole('link', { name: '⇄ Switch labeller' })).toBeNull();
+  });
+
+  test('an ended mode (end time past) is never drawn as labelling', async () => {
+    global.fetch = withLabellingMode({
+      status: 200,
+      body: { mode: 'labelling', display_name: 'Coach Sample', ends_at: new Date(Date.now() - 1_000).toISOString(), picker: [] },
+    });
+    await openClip();
+
+    expect(screen.queryByRole('link', { name: '⇄ Switch labeller' })).toBeNull();
+    expect(screen.queryByText(/^Labelling:/)).toBeNull();
+  });
+
+  test('a mode with nobody chosen (started without a PIN) draws no bench, only the way to choose', async () => {
+    global.fetch = withLabellingMode({
+      status: 200,
+      body: { mode: 'labelling', display_name: null, ends_at: ENDS_AT, picker: [] },
+    });
+    await act(async () => {
+      render(<CoachCalibrationPage />);
+    });
+
+    expect(screen.getByRole('heading', { name: 'Choose who is labelling' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: '☰ Choose who is labelling' }).getAttribute('href')).toBe('/teach-shadow/labelling');
+    expect(screen.queryByLabelText('Calibration project')).toBeNull();
+    expect(screen.queryByText(/Name not set/)).toBeNull();
+    expect(screen.queryByText(/^Labelling:/)).toBeNull();
+  });
+
+  test('with no study yet, a labelling session is told where studies are made, with no link to a page that refuses it', async () => {
+    const labellingFetch = withLabellingMode({
+      status: 200,
+      body: { mode: 'labelling', display_name: 'Coach Sample', ends_at: ENDS_AT, picker: [] },
+    });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/calibration/projects')) {
+        return { ok: true, status: 200, headers: new Headers(), json: async () => ({ ok: true, projects: [] }) } as unknown as Response;
+      }
+      return labellingFetch(input, init);
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<CoachCalibrationPage />);
+    });
+
+    const line = screen.getByText(/No study yet\. Studies are made on/);
+    expect(line.textContent).toBe('No study yet. Studies are made on Cut Study Clips.');
+    expect(line.querySelector('a')).toBeNull();
+  });
+});

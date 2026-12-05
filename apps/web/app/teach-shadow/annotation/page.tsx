@@ -6,7 +6,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import BodyPointCanvas from '@/components/BodyPointCanvas';
 import BodyPointMomentPanel from '@/components/BodyPointMomentPanel';
 import BodyPointProgress, { readableMissingItem } from '@/components/BodyPointProgress';
+import LabellingSessionGate, { LABELLING_RECHECK_MS } from '@/components/LabellingSessionGate';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
+import { minutesLeft, type LabellingModeState } from '@/components/labellingModeClient';
 import { apiBase } from '@/lib/apiBase';
 import {
   ANNOTATION_CERTAINTIES,
@@ -1566,19 +1568,48 @@ export default function CoachCalibrationPage() {
        (removed 2026-10-02, OD-2026-10-02-004). A page that painted the room
        classes itself would be a second answer to "what room is this", and
        would add another use of the retired visual vocabulary. */
-    <RoleStandaloneView
-      roleLabel="Coach Workspace"
-      routeLabel="/teach-shadow/annotation"
-      allowedRoles={['coach', 'admin']}
-      showShellHeader={false}
-    >
+    /* Two ways in (PUNCH-1 4b; 4b-Q1 A, 7431777214 on #2390). A labelling
+       session, which /auth/session refuses, is drawn by LabellingSessionGate
+       with the hand-over bar; anything else goes through RoleStandaloneView
+       exactly as before. The server checks every request either way. */
+    <LabellingSessionGate
+      renderLabelling={(mode) => (
+        <main data-surface="kiosk" className="min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
+          {/* A mode started by someone with no labelling PIN has no name to
+              show. Labels would go in under an account nobody on screen can
+              see, so the bench waits until a labeller is chosen. */}
+          {mode.displayName === null ? <ChooseLabellerFirst /> : (
+            <>
+              <LabellingBar mode={mode} />
+              {renderBench(true)}
+            </>
+          )}
+        </main>
+      )}
+      renderNotLabelling={() => (
+        <RoleStandaloneView
+          roleLabel="Coach Workspace"
+          routeLabel="/teach-shadow/annotation"
+          allowedRoles={['coach', 'admin']}
+          showShellHeader={false}
+        >
+          {renderBench(false)}
+        </RoleStandaloneView>
+      )}
+    />
+  );
+
+  function renderBench(labelling: boolean) {
+    return (
       <div className="mx-auto w-full max-w-5xl space-y-[var(--s5)] p-[var(--s5)]">
           <header>
             <p className="t-eyebrow">Teach Shadow</p>
             <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>
               Clip Annotation
             </h1>
-            <ClusterNav cluster="teach-shadow" />
+            {/* The other Teach Shadow pages refuse a labelling session, so
+                their doors are not drawn for one. */}
+            {labelling ? null : <ClusterNav cluster="teach-shadow" />}
             <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
               Watch the clip and label what you saw, from the fixed vocabulary. Two coaches label
               the same clip separately, and neither sees the other&apos;s answers -- the point is to
@@ -1587,9 +1618,11 @@ export default function CoachCalibrationPage() {
               platform stores no frame rate, so nothing here is frame-accurate and no control
               claims to be.
             </p>
-            <p className="t-muted mt-[var(--s3)]">
-              <Link href="/coach/video-analysis" className="btn btn--ghost">Coach video console</Link>
-            </p>
+            {labelling ? null : (
+              <p className="t-muted mt-[var(--s3)]">
+                <Link href="/coach/video-analysis" className="btn btn--ghost">Coach video console</Link>
+              </p>
+            )}
           </header>
 
           {refusal ? (
@@ -1672,7 +1705,8 @@ export default function CoachCalibrationPage() {
             {projectsRead === 'loaded' && projects.length === 0 ? (
               <p className="t-muted mt-[var(--s3)]">
                 No study yet. Studies are made on{' '}
-                <Link href="/teach-shadow/cut" className="underline">Cut Study Clips</Link>.
+                {/* Cut Study Clips refuses a labelling session: named, not linked. */}
+                {labelling ? 'Cut Study Clips' : <Link href="/teach-shadow/cut" className="underline">Cut Study Clips</Link>}.
               </p>
             ) : null}
             {projectsRead === 'unread' ? (
@@ -2577,6 +2611,54 @@ export default function CoachCalibrationPage() {
             </section>
           ) : null}
       </div>
-    </RoleStandaloneView>
+    );
+  }
+}
+
+/** Labelling mode with nobody chosen yet: the way to the hand-over screen, and no bench. */
+function ChooseLabellerFirst() {
+  return (
+    <div className="mx-auto w-full max-w-3xl px-[var(--s5)] py-[var(--s6)]">
+      <h1 className="t-command" style={{ fontSize: 'var(--t-xl)' }}>Choose who is labelling</h1>
+      <p className="t-body mt-[var(--s3)]">
+        Nobody is chosen to label on this tablet yet. Each label is saved under the labeller&apos;s own name, so
+        pick your name and enter your PIN first.
+      </p>
+      <Link
+        href="/teach-shadow/labelling"
+        className="btn mt-[var(--s4)] inline-flex min-h-[var(--tap)] items-center text-[length:var(--t-md)]"
+      >
+        ☰ Choose who is labelling
+      </Link>
+    </div>
+  );
+}
+
+/**
+ * The labelling tablet's bar on the annotation page (PUNCH-1 4b): who is
+ * labelling, the time left, and the one way to hand over, which goes through
+ * the hand-over screen's PIN pad.
+ */
+function LabellingBar({ mode }: { readonly mode: LabellingModeState }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), LABELLING_RECHECK_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+  const left = minutesLeft(mode.endsAtLocalMs, now);
+  return (
+    <div className="mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s3)]">
+      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-[var(--s3)]">
+        <p className="t-body">
+          {`Labelling: ${mode.displayName} · ends in ${left} ${left === 1 ? 'minute' : 'minutes'}`}
+        </p>
+        <Link
+          href="/teach-shadow/labelling"
+          className="btn inline-flex min-h-[var(--tap)] items-center text-[length:var(--t-md)]"
+        >
+          ⇄ Switch labeller
+        </Link>
+      </div>
+    </div>
   );
 }

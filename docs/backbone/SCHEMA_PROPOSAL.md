@@ -232,7 +232,7 @@ Reuse (SP-4): signed documents use `pilot.waivers` (`waiver_type`, `signed_by_ro
 `signed_at`, `consent_version`, `status`) instead of a new `member_agreements` table. Add types
 release (or confirm `general` is the release), risk_acknowledgment and research_consent; map
 signer roles self, parent_1, parent_2, guardian to `signed_by_role`. Keep `app_note_events` as
-proposed. Contact level for notes (SP-14, accepted narrowed): `activity_log.logged_contact_level`
+proposed. Contact level for notes (SP-14, accepted narrowed): `pilot.session_script_runs.contact_level_reached` and `pilot.session_run_athletes.contact_level` (as built; first named `activity_log.logged_contact_level`; see `infra/azure/pilot_slice_postgres_session_run_contact_level_migration.sql`)
 (five-level vocabulary), so notes fire for a session logged as controlled_sparring or
 open_sparring without a sparring segment.
 
