@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { isOrganizationAdminRole } from '@/src/server/pilot/access';
 import { jsonError, parseSafeLimit, requirePrincipal } from '@/src/server/pilot/http';
 import { readReleasedTeachingFootage } from '@/src/server/pilot/teachShadow/releasedFootage';
+import { readFileFacts, readForListOrSkip, readTakeMarks } from '@/src/server/pilot/teachShadow/takeMarks';
 
 import { requireAnnotator } from '../../calibration/annotatorGate';
 
@@ -27,6 +28,17 @@ export const runtime = 'nodejs';
  *
  * NO AUDIT ROW: a list read of the reader's own footage. An audit write on
  * every page load would bury the writes that matter.
+ *
+ * THE TAKE MARKS (lane PUNCH-1, PR 2b; plan #2390, Q3 A): who is in each
+ * file's take and how the file was filmed, so the cut screen can mark takes
+ * filmed before the capture screen had marks. Read through takeMarks.ts only.
+ * Before the capture-take-marks migration, or if either read fails for any
+ * reason, `marks_available` is false and the items carry no `marks` and no
+ * `file_facts`: the list is how a coach reaches their footage, and the marks
+ * gate nothing. (Each item now always carries its `capture_take_id` and
+ * `training_context`, from releasedFootage.ts.)
+ * The angle in `file_facts` is also what the Teach Shadow home's released
+ * list and the cut screen's picker show for the file (2a-Q1 A).
  */
 export async function GET(request: NextRequest) {
   try {
@@ -47,8 +59,33 @@ export async function GET(request: NextRequest) {
       : principal.accountId;
 
     const released = await readReleasedTeachingFootage(principal.organizationId, uploaderAccountId, limit);
+    if (released.items.length === 0) return NextResponse.json({ ok: true, ...released, marks_available: false });
 
-    return NextResponse.json({ ok: true, ...released });
+    const [marks, facts] = await Promise.all([
+      readForListOrSkip('released footage take', () => readTakeMarks(principal.organizationId, [...new Set(released.items.map((item) => item.capture_take_id))])),
+      readForListOrSkip('released footage file', () => readFileFacts(principal.organizationId, released.items.map((item) => item.video_session_id))),
+    ]);
+    if (marks === 'not_applied' || facts === 'not_applied') {
+      return NextResponse.json({ ok: true, ...released, marks_available: false });
+    }
+    const items = released.items.map((item) => {
+      const take = marks.get(item.capture_take_id);
+      const file = facts.get(item.video_session_id);
+      return {
+        ...item,
+        marks: take
+          ? { fighter1: take.fighter1, fighter2: take.fighter2, adultsOnlyConfirmedAt: take.adultsOnlyConfirmedAt }
+          : null,
+        file_facts: {
+          cameraAngle: file?.cameraAngle ?? null,
+          cameraHeight: file?.cameraHeight ?? null,
+          frameWidthPx: file?.frameWidthPx ?? null,
+          frameHeightPx: file?.frameHeightPx ?? null,
+          syncCueMs: file?.syncCueMs ?? null,
+        },
+      };
+    });
+    return NextResponse.json({ ok: true, items, marks_available: true });
   } catch (error) {
     return jsonError(error);
   }

@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { isOrganizationAdminRole } from '@/src/server/pilot/access';
 import { jsonError, parseSafeLimit, requirePrincipal } from '@/src/server/pilot/http';
 import { readHeldTeachingFootage } from '@/src/server/pilot/teachShadow/heldFootage';
+import { readFileFacts, readForListOrSkip } from '@/src/server/pilot/teachShadow/takeMarks';
 
 import { requireAnnotator } from '../../calibration/annotatorGate';
 
@@ -30,6 +31,12 @@ export const runtime = 'nodejs';
  *
  * NO AUDIT ROW: this is a list read of the reader's own held uploads. An audit
  * write on every page load would bury the writes that matter.
+ *
+ * THE ANGLE (lane PUNCH-1, PR 2b; 2a-Q1 A, OVERWATCH comment 7405183769): each
+ * item carries `camera_angle`, the angle the capture screen picked, so a new
+ * file is not "View not described". Read through takeMarks.ts only. Before the
+ * capture-take-marks migration, or if the read fails for any reason, every
+ * angle is null and the list is otherwise today's.
  */
 export async function GET(request: NextRequest) {
   try {
@@ -53,8 +60,18 @@ export async function GET(request: NextRequest) {
       : principal.accountId;
 
     const held = await readHeldTeachingFootage(principal.organizationId, uploaderAccountId, limit);
+    const facts = held.items.length === 0
+      ? 'not_applied'
+      : await readForListOrSkip('held footage', () => readFileFacts(
+        principal.organizationId,
+        held.items.map((item) => item.video_session_id),
+      ));
+    const items = held.items.map((item) => ({
+      ...item,
+      camera_angle: facts === 'not_applied' ? null : facts.get(item.video_session_id)?.cameraAngle ?? null,
+    }));
 
-    return NextResponse.json({ ok: true, ...held });
+    return NextResponse.json({ ok: true, ...held, items });
   } catch (error) {
     return jsonError(error);
   }
