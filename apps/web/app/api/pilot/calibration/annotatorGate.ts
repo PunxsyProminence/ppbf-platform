@@ -100,7 +100,9 @@ export async function writeCalibrationAuditEvent(input: {
     | 'calibration_adjudication'
     | 'calibration_body_moment'
     | 'calibration_body_point'
-    | 'calibration_event_stance_label';
+    | 'calibration_event_stance_label'
+    | 'calibration_gold_record'
+    | 'calibration_heldout_boxer_group';
   entityId: string;
   details: Record<string, unknown>;
 }): Promise<void> {

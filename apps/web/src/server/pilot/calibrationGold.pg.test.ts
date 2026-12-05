@@ -1811,6 +1811,52 @@ describe('held-out boxers and gold body points (item 7)', () => {
     expect(await readingsOf(record.gold_record_id)).toEqual([{ from_set: 'b', annotation_set_id: ids.setB, source_event_id: ids.eventB }]);
   });
 
+  test('the gold list (7b-2) shows state, resolution and whose body points, for this gym and study only, and names no account', async () => {
+    const promotedIds = await stageWithBodyPoints(await footage(), 'accept_a');
+    const promoted = await nominate(promotedIds.adjudicationId, 'VALIDATION_ONLY');
+    await gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: promoted.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: 'a',
+    });
+    const candidateIds = await stageWithBodyPoints(await footage(), 'agreement');
+    const candidate = await nominate(candidateIds.adjudicationId);
+
+    const listed = await gold.listGoldRecordSummaries(ORG_ID, BODY_PROJECT_ID);
+    const mine = listed.filter((row) => [promoted.gold_record_id, candidate.gold_record_id].includes(row.gold_record_id));
+    expect(mine).toEqual([
+      {
+        gold_record_id: promoted.gold_record_id,
+        calibration_clip_id: promoted.calibration_clip_id,
+        adjudication_id: promotedIds.adjudicationId,
+        governance_state: 'gold',
+        eligibility: 'VALIDATION_ONLY',
+        resolution_type: 'accept_a',
+        body_points_from: 'a',
+        promoted_at: expect.any(Date),
+        created_at: expect.any(Date),
+      },
+      {
+        gold_record_id: candidate.gold_record_id,
+        calibration_clip_id: candidate.calibration_clip_id,
+        adjudication_id: candidateIds.adjudicationId,
+        governance_state: 'candidate',
+        eligibility: 'TRAINING_ELIGIBLE',
+        resolution_type: 'agreement',
+        body_points_from: null,
+        promoted_at: null,
+        created_at: expect.any(Date),
+      },
+    ]);
+    const text = JSON.stringify(listed);
+    for (const account of [PROMOTER, ADJUDICATOR, ANNOTATOR_A, ANNOTATOR_B]) expect(text).not.toContain(account);
+    for (const set of [promotedIds.setA, promotedIds.setB, candidateIds.setA, candidateIds.setB]) expect(text).not.toContain(set);
+
+    expect(await gold.listGoldRecordSummaries(OTHER_ORG_ID, BODY_PROJECT_ID)).toEqual([]);
+    expect(await gold.listGoldRecordSummaries(ORG_ID, crypto.randomUUID())).toEqual([]);
+  });
+
   test('a take not confirmed adults-only gives no body points (7-Q4 A), and still promotes without them', async () => {
     const ids = await stageWithBodyPoints(await footage({ adultsOnly: false }), 'accept_a');
     const record = await nominate(ids.adjudicationId);
@@ -1945,7 +1991,7 @@ describe('held-out boxers and gold body points (item 7)', () => {
     expect((await gold.listHeldOutBoxerGroups(ORG_ID)).map((row) => row.boxer_group_id)).not.toContain(boxer);
   });
 
-  test('fails closed: with the held-out tables missing, nomination, promotion, holding out and the list all refuse', async () => {
+  test('fails closed: with the held-out tables missing, nomination, promotion, holding out and both lists refuse', async () => {
     const boxer = await newBoxer();
     const record = await nominate((await stage({ clipCode: 'G-NOT-APPLIED-1', videoId: await footage() })).adjudicationId, 'LOCKED_TEST');
     const unnominated = await stage({ clipCode: 'G-NOT-APPLIED-2', videoId: await footage() });
@@ -1959,6 +2005,7 @@ describe('held-out boxers and gold body points (item 7)', () => {
         () => gold.promoteGoldRecord({ organizationId: ORG_ID, goldRecordId: record.gold_record_id, promotedByAccountId: PROMOTER }),
         () => gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer }),
         () => gold.listHeldOutBoxerGroups(ORG_ID),
+        () => gold.listGoldRecordSummaries(ORG_ID, PROJECT_ID),
       ]) {
         expect(await refusalOf(attempt())).toMatchObject({ status: 503, code: 'CALIBRATION_GOLD_HELD_OUT_NOT_APPLIED' });
       }

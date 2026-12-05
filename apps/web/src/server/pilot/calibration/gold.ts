@@ -832,3 +832,44 @@ export async function listGoldRecordsForProject(
     [organizationId, calibrationProjectId],
   );
 }
+
+/** One line of the gold list (PR 7b-2): what an organization admin needs to nominate and promote. No account id. */
+export interface GoldRecordSummaryRow {
+  gold_record_id: string;
+  calibration_clip_id: string;
+  adjudication_id: string;
+  governance_state: string;
+  eligibility: string;
+  resolution_type: string;
+  /** Whose body points this record took at promotion (7-Q1 A); null when none. */
+  body_points_from: 'a' | 'b' | null;
+  /** A Date at runtime; typed as GoldRecordRow types its timestamps. */
+  promoted_at: string | null;
+  created_at: string;
+}
+
+/**
+ * Every governance record for one study, in creation order, as the gold route
+ * lists them (item 7 design, 7b-2): state, eligibility, the adjudication's
+ * resolution, whose body points it took, and when it was promoted. Neither
+ * account on the record (adjudicator, promoter) and neither annotator's set is
+ * returned. Before the item 7 migration is applied this refuses, as every
+ * held-out path does.
+ */
+export async function listGoldRecordSummaries(
+  organizationId: string,
+  calibrationProjectId: string,
+): Promise<GoldRecordSummaryRow[]> {
+  return query<GoldRecordSummaryRow>(
+    `select g.gold_record_id, g.calibration_clip_id, g.adjudication_id, g.governance_state, g.eligibility,
+            adj.resolution_type, r.from_set as body_points_from, g.promoted_at, g.created_at
+       from pilot.calibration_gold_records g
+       join pilot.calibration_adjudications adj
+         on adj.organization_id = g.organization_id and adj.adjudication_id = g.adjudication_id
+       left join pilot.calibration_gold_body_readings r
+         on r.organization_id = g.organization_id and r.gold_record_id = g.gold_record_id
+      where g.organization_id = $1 and g.calibration_project_id = $2
+      order by g.created_at asc, g.gold_record_id asc`,
+    [requireNonEmpty(organizationId, 'organization_id'), requireNonEmpty(calibrationProjectId, 'calibration_project_id')],
+  ).catch(translateHeldOutError);
+}
