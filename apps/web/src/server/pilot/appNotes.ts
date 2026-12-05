@@ -486,6 +486,11 @@ async function memberSparringNotes(input: {
   day: string;
   source: { kind: ShowingContext['sourceKind']; id: string };
   replay?: boolean;
+  /**
+   * false: shown again for a save answered as a replay, not recorded again (lane SAVEFAIL-P3, Q2 A):
+   * in full, with no showing id, nothing read back. Unlike `replay`, which reads back the showings recorded then.
+   */
+  record?: boolean;
 }): Promise<SparringNotesResult> {
   const { organizationId, athleteId, partnerId } = input;
   try {
@@ -504,7 +509,11 @@ async function memberSparringNotes(input: {
       partner: partnerId ? { athleteId: partnerId, membership: partnerMembership } : null,
     });
     const context = { organizationId, shownToAccountId: input.shownToAccountId, sourceKind: input.source.kind, sourceId: input.source.id };
-    const notes = input.replay ? await recordedShowings(context, evaluated.notes) : await recordShowings(context, evaluated.notes);
+    const notes = input.replay
+      ? await recordedShowings(context, evaluated.notes)
+      : input.record === false
+        ? evaluated.notes.map((note) => ({ ...note, display: 'full' as const, event_id: null }))
+        : await recordShowings(context, evaluated.notes);
     return { notes, unchecked: evaluated.unchecked };
   } catch (error) {
     logFailure('app-notes-evaluation-failed', error);
@@ -526,6 +535,8 @@ export async function sparringExposureNotes(input: {
   exposure: Pick<SparringExposureRow, 'exposure_id' | 'athlete_id' | 'partner_athlete_id'>;
   /** The entry's day (sparringExposureDay: session_date, else the linked activity's), else the gym's today. */
   day: string;
+  /** false for a save answered as a replay: the notes are shown again, not recorded again. */
+  record?: boolean;
 }): Promise<SparringNotesResult> {
   const { exposure } = input;
   return memberSparringNotes({
@@ -535,6 +546,7 @@ export async function sparringExposureNotes(input: {
     partnerId: exposure.partner_athlete_id,
     day: input.day,
     source: { kind: 'sparring_exposure', id: exposure.exposure_id },
+    record: input.record,
   });
 }
 
