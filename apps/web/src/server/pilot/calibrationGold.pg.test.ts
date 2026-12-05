@@ -1592,7 +1592,7 @@ describe('held-out boxers and gold body points (item 7)', () => {
   }
 
   /** Two coaches' complete 0.4 readings of a new clip of this footage, settled with this resolution. */
-  async function stageWithBodyPoints(videoId: string, resolution: string) {
+  async function stageWithBodyPoints(videoId: string, resolution: string, verdict: string | null = null) {
     const clipId = crypto.randomUUID();
     const ids = {
       setA: crypto.randomUUID(),
@@ -1641,11 +1641,30 @@ describe('held-out boxers and gold body points (item 7)', () => {
         source_event_id_a: ids.eventA,
         source_event_id_b: ids.eventB,
         resolution_type: resolution,
+        missed_event_verdict: verdict,
         adjudicator_account_id: ADJUDICATOR,
         ontology_version: V04,
       });
     });
-    return ids;
+    return { ...ids, clipId };
+  }
+
+  /** A later revision of the same disagreement (the revisions trigger numbers it), settled as `resolution`. */
+  async function correctAdjudication(ids: Awaited<ReturnType<typeof stageWithBodyPoints>>, resolution: string) {
+    await withClient((client) =>
+      insertRow(client, 'pilot.calibration_adjudications', {
+        organization_id: ORG_ID,
+        adjudication_id: crypto.randomUUID(),
+        calibration_clip_id: ids.clipId,
+        annotation_set_id_a: ids.setA,
+        annotation_set_id_b: ids.setB,
+        source_event_id_a: ids.eventA,
+        source_event_id_b: ids.eventB,
+        resolution_type: resolution,
+        adjudicator_account_id: ADJUDICATOR,
+        ontology_version: V04,
+      }),
+    );
   }
 
   /**
@@ -1794,6 +1813,71 @@ describe('held-out boxers and gold body points (item 7)', () => {
     // Refused inside the promotion's transaction, so nothing was kept.
     expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
     expect(await readingsOf(record.gold_record_id)).toEqual([]);
+  });
+
+  test('7b-1-Q1 A: an adjudication a later revision corrected gives no body points; it still promotes without them', async () => {
+    const ids = await stageWithBodyPoints(await footage(), 'accept_a');
+    const record = await nominate(ids.adjudicationId);
+    await correctAdjudication(ids, 'accept_b');
+    const refused = await refusalOf(gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: 'a',
+    }));
+    expect(refused).toMatchObject({ status: 400 });
+    expect(refused?.message).toMatch(/^Missing body_points_from: .*later revision/);
+    expectNoIds(refused, [...Object.values(ids), record.gold_record_id]);
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+    expect(await readingsOf(record.gold_record_id)).toEqual([]);
+
+    // Unchanged without body points (the owner question on corrected records stays open).
+    await expect(gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+    })).resolves.toMatchObject({ governance_state: 'gold' });
+    expect(await readingsOf(record.gold_record_id)).toEqual([]);
+  });
+
+  test.each([
+    ['agreement', 'neither_valid', 'a'],
+    ['agreement', 'neither_valid', 'b'],
+    ['accept_a', 'b_event_real', 'a'],
+    ['accept_b', 'a_event_real', 'b'],
+    ['agreement', 'a_event_real', 'b'],
+    ['agreement', 'b_event_real', 'a'],
+  ] as const)('7b-1-Q2 A: %s with %s gives no body points from side %s', async (resolution, verdict, side) => {
+    const ids = await stageWithBodyPoints(await footage(), resolution, verdict);
+    const record = await nominate(ids.adjudicationId);
+    const refused = await refusalOf(gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: side,
+    }));
+    expect(refused).toMatchObject({ status: 400 });
+    expect(refused?.message).toMatch(/^Missing body_points_from: .*not real/);
+    expectNoIds(refused, [...Object.values(ids), record.gold_record_id]);
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+    expect(await readingsOf(record.gold_record_id)).toEqual([]);
+  });
+
+  test.each([
+    ['accept_a', 'a_event_real', 'a'],
+    ['accept_b', 'b_event_real', 'b'],
+    ['agreement', 'both_distinct', 'a'],
+    ['agreement', 'a_event_real', 'a'],
+  ] as const)('7b-1-Q2 A: %s with %s still gives body points from side %s', async (resolution, verdict, side) => {
+    const ids = await stageWithBodyPoints(await footage(), resolution, verdict);
+    const record = await nominate(ids.adjudicationId);
+    await gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: side,
+    });
+    expect(await readingsOf(record.gold_record_id)).toHaveLength(1);
   });
 
   test('on a held-out take, promotion tightens and takes the body points in the same act', async () => {

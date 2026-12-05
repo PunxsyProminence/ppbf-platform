@@ -581,11 +581,19 @@ export async function promoteGoldRecord(input: PromoteGoldRecordInput): Promise<
 
 /** Whose body points a record promoted in this transaction took: one row, pointing at that side's event. */
 async function takeBodyPoints(client: PoolClient, record: GoldRecordRow, side: 'a' | 'b'): Promise<void> {
-  const { rows } = await client.query<{ resolution_type: string; set_id: string; event_id: string | null }>(
-    `select resolution_type,
-            case $3::text when 'a' then annotation_set_id_a else annotation_set_id_b end as set_id,
-            case $3::text when 'a' then source_event_id_a else source_event_id_b end as event_id
-       from pilot.calibration_adjudications where organization_id = $1 and adjudication_id = $2`,
+  const { rows } = await client.query<{
+    resolution_type: string;
+    set_id: string;
+    event_id: string | null;
+    missed_event_verdict: string | null;
+    is_current: boolean;
+  }>(
+    `select adj.resolution_type,
+            case $3::text when 'a' then adj.annotation_set_id_a else adj.annotation_set_id_b end as set_id,
+            case $3::text when 'a' then adj.source_event_id_a else adj.source_event_id_b end as event_id,
+            adj.missed_event_verdict,
+            ${currentAdjudicationPredicate('adj')} as is_current
+       from pilot.calibration_adjudications adj where adj.organization_id = $1 and adj.adjudication_id = $2`,
     [record.organization_id, record.adjudication_id, side],
   );
   const decision = rows[0];
@@ -595,6 +603,24 @@ async function takeBodyPoints(client: PoolClient, record: GoldRecordRow, side: '
   // 7-Q1 A, the trigger's rule, said first with the field's name.
   if (decision.resolution_type !== 'agreement' && decision.resolution_type !== `accept_${side}`) {
     throw new Error(`Missing body_points_from: this adjudication's resolution (${decision.resolution_type}) does not accept side ${side}`);
+  }
+  // 7b-1-Q1 A (OVERWATCH 7441235955): only the current answer to a disagreement gives body points. A record whose
+  // adjudication was corrected still promotes without them; what a correction does to the record itself is an open
+  // owner question, and this does not answer it.
+  if (!decision.is_current) {
+    throw new ValidationError(
+      'Missing body_points_from: a later revision corrected this adjudication, so it gives no body points',
+      'CALIBRATION_GOLD_BODY_READING_SUPERSEDED',
+    );
+  }
+  // 7b-1-Q2 A: never body points from an event the adjudicator recorded as not real -- neither was, or the other
+  // side's was. (adjudication.ts lets those pairs be recorded; Overwatch files that separately.)
+  const otherSideReal = side === 'a' ? 'b_event_real' : 'a_event_real';
+  if (decision.missed_event_verdict === 'neither_valid' || decision.missed_event_verdict === otherSideReal) {
+    throw new ValidationError(
+      `Missing body_points_from: the adjudicator recorded side ${side}'s event as not real`,
+      'CALIBRATION_GOLD_BODY_READING_EVENT_NOT_REAL',
+    );
   }
   // Unreachable while pilot_calibration_adjudications_verdict_supported holds (adjudication migration :138-144).
   if (decision.event_id === null) {
