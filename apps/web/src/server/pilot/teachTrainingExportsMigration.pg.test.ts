@@ -729,6 +729,47 @@ describe('what may be written, and only in the export\'s own transaction (8a-Q2 
     }
   });
 
+  // Review L1: the guard's read of the file locks it FOR SHARE, so a file
+  // moving to another take in an open transaction holds the item back until
+  // that commits, and the guard then reads the take it moved to. Without the
+  // lock the item went in at once, and both committed: item t1, file t2.
+  test('an item waits on a file being moved to another take, and is refused once the move commits (review L1)', async () => {
+    const client = await cloneOf(AFTER);
+    const mover = await secondSession();
+    let insert: Promise<PgError | null> | null = null;
+    try {
+      await client.query(`set statement_timeout = '20s'`);
+      await mover.query(`set statement_timeout = '20s'`);
+      const moverPid = (await mover.query('select pg_backend_pid() as pid')).rows[0].pid as number;
+      await mover.query('BEGIN');
+      await mover.query(
+        'update pilot.video_sessions set capture_take_id = $1 where organization_id = $2 and video_session_id = $3',
+        [takes.t2, ORG, FILES.f1],
+      );
+      await client.query('BEGIN');
+      await insertExport(client);
+      const pid = (await client.query('select pg_backend_pid() as pid')).rows[0].pid as number;
+      insert = errorOf(insertItem(client));
+      const settled = await Promise.race([
+        insert.then((error) => `settled: ${error ? error.message : 'admitted'}`),
+        new Promise<string>((resolve) => setTimeout(() => resolve('pending'), 500)),
+      ]);
+      expect(settled).toBe('pending');
+      const blockers = await mover.query('select pg_blocking_pids($1) as pids', [pid]);
+      expect(blockers.rows[0].pids).toEqual([moverPid]);
+      await mover.query('COMMIT');
+      expect(await insert).toMatchObject(fileNotOfTake);
+      await client.query('ROLLBACK');
+      expect(await counts(client)).toEqual({ exports: 0, items: 0 });
+    } finally {
+      await mover.query('ROLLBACK').catch(() => undefined);
+      if (insert) await insert;
+      await client.query('ROLLBACK').catch(() => undefined);
+      await mover.end();
+      await client.end();
+    }
+  });
+
   test('M1 probe 4: the same file twice in one export, under another file number, is refused', async () => {
     const client = await cloneOf(AFTER);
     try {

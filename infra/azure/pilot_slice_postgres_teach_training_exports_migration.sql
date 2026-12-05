@@ -56,9 +56,11 @@
 -- table if not exists`, the functions by `create or replace`, and every key,
 -- check, trigger and index behind a catalog read BEFORE it is added, so a
 -- re-run of this SQL takes no lock on the gyms, the takes or the files (nor on
--- these two), and puts back any one piece that went missing. The first apply
--- takes a SHARE ROW EXCLUSIVE lock on each table a new key points at, for the
--- moment it takes to add a key to an empty table.
+-- these two), and puts back any one piece that went missing. A trigger there
+-- in an older shape is not replaced; readiness, which pins its events, then
+-- refuses it, so a re-run fails closed. The first apply takes a SHARE ROW
+-- EXCLUSIVE lock on each table a new key points at, for the moment it takes
+-- to add a key to an empty table.
 --
 -- DEPENDS ON capture-sessions (pilot.capture_takes, its key
 -- capture_takes_org_scoped_unique) and calibration-projects (the key
@@ -151,12 +153,15 @@ begin
       raise exception 'TEACH_TRAINING_EXPORT_ITEM_EXPORT_NOT_WRITTEN_NOW'
         using errcode = 'check_violation';
     end if;
-    -- A file named with a take must be that take's.
+    -- A file named with a take must be that take's. FOR SHARE: a file being
+    -- moved to another take in an open transaction is waited for, then read
+    -- as moved, so the item cannot go in beside it naming the old take.
     if new.capture_take_id is not null and new.video_session_id is not null
        and not exists (
          select 1 from pilot.video_sessions
           where organization_id = new.organization_id and video_session_id = new.video_session_id
             and capture_take_id = new.capture_take_id
+            for share
        )
     then
       raise exception 'TEACH_TRAINING_EXPORT_ITEM_FILE_NOT_OF_TAKE'
