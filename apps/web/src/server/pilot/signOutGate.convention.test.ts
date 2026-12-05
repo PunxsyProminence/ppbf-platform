@@ -73,6 +73,28 @@ const EXEMPT_READER_HANDLERS: Record<string, string[]> = {
   resolvePrincipal: [
     'app/api/pilot/auth/session/route.ts#POST',
   ],
+  // The one gate that admits a labelling session (sign_in_method
+  // 'labelling_pin', PUNCH-1 item 4). resolvePrincipal refuses one, so every
+  // other gate does; these handlers are the whole list of what a labelling
+  // session reaches. PR 4a-2 adds the labelling page's own 18 handlers here.
+  // auth/logout takes one too (ruling 4a-1-Q A): it only takes access away.
+  requireLabellingPrincipal: [
+    'app/api/pilot/auth/logout/route.ts#POST',
+    'app/api/pilot/teach-shadow/labelling-mode/route.ts#GET',
+    'app/api/pilot/teach-shadow/labelling-mode/route.ts#PUT',
+    'app/api/pilot/teach-shadow/labelling-mode/route.ts#DELETE',
+  ],
+};
+
+/**
+ * Handlers in a pinned caller file that do NOT reach that file's reader. The
+ * export check below allows them by name, and the test after it proves the
+ * walker sees each one and that it reaches requirePrincipal instead.
+ */
+const OTHER_HANDLERS_IN_PINNED_FILES: Record<string, string[]> = {
+  // Starting labelling mode needs a full session: a labelling session cannot
+  // start another mode or renew its own hour.
+  'app/api/pilot/teach-shadow/labelling-mode/route.ts': ['POST'],
 };
 
 /**
@@ -104,6 +126,19 @@ const EXEMPT_READER_FILES: Record<string, string[]> = {
     'app/api/pilot/auth/change-pin/route.ts',
     'src/server/pilot/routeGateWalk.ts',
     'src/server/pilot/apiRouteInventory.json',
+  ],
+  requireLabellingPrincipal: [
+    'src/server/pilot/http.ts',
+    'app/api/pilot/auth/logout/route.ts',
+    'app/api/pilot/teach-shadow/labelling-mode/route.ts',
+    'src/server/pilot/routeGateWalk.ts',
+    'src/server/pilot/apiRouteInventory.json',
+  ],
+  // The resolver behind it is not a gate the walker recognises, so it is
+  // pinned by file alone: its definition and the one gate built on it.
+  resolveLabellingPrincipal: [
+    'src/server/pilot/auth.ts',
+    'src/server/pilot/http.ts',
   ],
 };
 
@@ -228,10 +263,57 @@ describe('the session readers that skip the bootstrap-PIN stop are called only w
             if (new RegExp(`^(${methods})$`).test(name)) exported.add(name);
           }
         }
+        const allowed = [...pinnedMethods, ...(OTHER_HANDLERS_IN_PINNED_FILES[file] ?? [])];
         expect({ reader, file, exported: [...exported].sort() })
-          .toEqual({ reader, file, exported: [...pinnedMethods].sort() });
+          .toEqual({ reader, file, exported: allowed.sort() });
       }
     }
+  });
+
+  test('each other handler in a pinned file is walked and reaches requirePrincipal, not an exempt reader', () => {
+    const exempt = new Set(Object.keys(EXEMPT_READER_HANDLERS));
+    const others = Object.entries(OTHER_HANDLERS_IN_PINNED_FILES)
+      .flatMap(([file, list]) => list.map((method) => `${file}#${method}`));
+    expect(others.length).toBeGreaterThan(0);
+    for (const id of others) {
+      const handler = walked.find((h) => h.id === id);
+      expect({ id, gates: handler?.sessionGates })
+        .toEqual({ id, gates: ['requirePrincipal'] });
+      expect([...(handler?.sessionGates ?? [])].filter((gate) => exempt.has(gate))).toEqual([]);
+    }
+  });
+
+  // The labelling gate admits a session every other gate refuses, so it must
+  // be built on the labelling resolver and keep the PIN stop, and no other
+  // function in http.ts may reach that resolver: one swapped call would open
+  // every route on that gate to a labelling session.
+  test('only requireLabellingPrincipal reads the labelling resolver, and it keeps the PIN stop', () => {
+    const source = blankLiterals(fs.readFileSync(path.join(WEB_ROOT, 'src/server/pilot/http.ts'), 'utf8'));
+    const bodies = collectFunctionBodies(source);
+    const callers = [...bodies.entries()]
+      .filter(([, span]) => calledNames(source, span).includes('resolveLabellingPrincipal'))
+      .map(([name]) => name);
+    expect(callers).toEqual(['requireLabellingPrincipal']);
+
+    const body = bodies.get('requireLabellingPrincipal');
+    expect(body).toBeDefined();
+    const calls = calledNames(source, body!);
+    expect(calls.filter((name) => name === 'requirePrincipal' || name in EXEMPT_READER_HANDLERS)).toEqual([]);
+    expect(source.slice(...body!)).toContain('mustChangePin');
+  });
+
+  // The labelling admission itself is readSession(request, true) in auth.ts.
+  // A third caller there would let a labelling session through a resolver no
+  // pin above names, with every other check still green (review of 4a-1, B1).
+  test('inside auth.ts only resolvePrincipal and resolveLabellingPrincipal call readSession', () => {
+    const source = blankLiterals(fs.readFileSync(path.join(WEB_ROOT, 'src/server/pilot/auth.ts'), 'utf8'));
+    const bodies = collectFunctionBodies(source);
+    const callers = [...bodies.entries()]
+      .filter(([, span]) => calledNames(source, span).includes('readSession'))
+      .map(([name]) => name)
+      .sort();
+    expect(callers).toEqual(['resolveLabellingPrincipal', 'resolvePrincipal']);
+    expect(source.slice(...bodies.get('resolvePrincipal')!)).toContain('readSession(request, false)');
   });
 
   // http.ts is an allowed file, so the scan would not notice one of the gates
