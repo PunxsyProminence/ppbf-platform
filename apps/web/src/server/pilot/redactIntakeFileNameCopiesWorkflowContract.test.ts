@@ -317,6 +317,14 @@ describe(`${FILE}: the report job's shape (reviewer B's surviving mutants)`, () 
     expect(step.indexOf('echo "AZURE_POSTGRES_CONNECTION_STRING=$CONN" >> "$GITHUB_ENV"')).toBeGreaterThan(maskAt);
     expect(step.indexOf('test -n "$CONN"')).toBeLessThan(maskAt);
   });
+
+  // With tracing on, bash prints `+ CONN=<connection string>` before the mask
+  // line runs: the password would reach this public repository's log
+  // (reviewer B, re-review of PR 3).
+  test('no line turns on bash tracing, which would print the connection string before it is masked', () => {
+    const tracing = code.filter((line) => /\bset\s+-[a-z]*x|xtrace|\bbash\s+-[a-z]*x|BASH_XTRACEFD|SHELLOPTS/i.test(line));
+    expect(tracing).toEqual([]);
+  });
 });
 
 describe(`${FILE}: the guard step, run`, () => {
