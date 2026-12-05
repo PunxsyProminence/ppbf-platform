@@ -1,12 +1,13 @@
 import type { NextRequest } from 'next/server';
 
+import { resolveLabellingPrincipal, resolvePrincipal } from '@/src/server/pilot/auth';
 import { getPilotVideoSasUrl } from '@/src/server/pilot/blob';
 import {
   VideoNotClippableError,
   assertVideoClippable,
 } from '@/src/server/pilot/calibration/projects';
 import { queryOne } from '@/src/server/pilot/db';
-import { requirePrincipal } from '@/src/server/pilot/http';
+import { requireLabellingPrincipal } from '@/src/server/pilot/http';
 
 import { GET } from './route';
 
@@ -28,15 +29,25 @@ jest.mock('@/src/server/pilot/calibration/projects', () => {
 
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
-  return { ...actual, requirePrincipal: jest.fn() };
+  return { ...actual, requireLabellingPrincipal: jest.fn() };
 });
+
+// The labelling-session tests at the end run the real gate over these.
+jest.mock('@/src/server/pilot/auth', () => ({
+  ...jest.requireActual('@/src/server/pilot/auth'),
+  resolvePrincipal: jest.fn(),
+  resolveLabellingPrincipal: jest.fn(),
+}));
 
 jest.mock('@/src/server/pilot/db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
 jest.mock('@/src/server/pilot/blob', () => ({
   getPilotVideoSasUrl: jest.fn(() => 'https://blob.example/take.webm?sas'),
 }));
 
-const mockPrincipal = requirePrincipal as jest.Mock;
+const mockPrincipal = requireLabellingPrincipal as jest.Mock;
+const mockResolve = resolvePrincipal as jest.Mock;
+const mockResolveLabelling = resolveLabellingPrincipal as jest.Mock;
+const realGates = jest.requireActual<typeof import('@/src/server/pilot/http')>('@/src/server/pilot/http');
 const mockClippable = assertVideoClippable as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
 const mockSas = getPilotVideoSasUrl as jest.Mock;
@@ -166,4 +177,66 @@ test('no athlete name crosses this route', async () => {
   expect(raw).not.toContain('athlete');
   const [sql] = mockQueryOne.mock.calls[0]!;
   expect(String(sql)).not.toContain('athlete_id');
+});
+
+/*
+ * PUNCH-1 item 4 (PR 4a-2): the labelling page calls this route for every clip it plays, so it takes a
+ * labelling session. These run the REAL requireLabellingPrincipal over mocked
+ * resolvers, as the labelling-mode route's suite does. That every other gate
+ * refuses the session is auth.ts's default deny, proven against Postgres in
+ * labellingMode.pg.test.ts.
+ */
+describe('a labelling session, through the real gate', () => {
+  const LABELLING = {
+    ...COACH,
+    signInMethod: 'labelling_pin',
+    labellingModeId: '4a2d0000-0000-4000-8000-000000000001',
+    expiresAt: new Date('2026-12-04T13:00:00.000Z'),
+  };
+  const FULL = { ...COACH, signInMethod: 'magic_link', labellingModeId: null, expiresAt: null };
+
+  beforeEach(() => {
+    mockPrincipal.mockReset();
+    mockPrincipal.mockImplementation(realGates.requireLabellingPrincipal);
+    mockClippable.mockResolvedValue({ videoSessionId: 'vid-teaching', athleteId: null });
+    mockQueryOne.mockResolvedValue({ blob_path: 'org-1/vid/take.webm', file_name: 'take.webm' });
+  });
+
+  test.each([['a labelling session', LABELLING], ['a full session', FULL]])('%s gets the stream', async (_name, session) => {
+    mockResolveLabelling.mockResolvedValue(session);
+
+    const response = await call();
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).stream_url).toBe('https://blob.example/take.webm?sas');
+    expect(mockClippable).toHaveBeenCalledWith('org-1', 'vid-teaching');
+    expect(mockResolve).not.toHaveBeenCalled();
+  });
+
+  test('requireAnnotator still holds: a labeller who is no longer a coach or admin is refused', async () => {
+    mockResolveLabelling.mockResolvedValue({ ...LABELLING, role: 'volunteer' });
+
+    expect((await call()).status).toBe(403);
+    expect(mockClippable).not.toHaveBeenCalled();
+  });
+
+  // requirePrincipal refused a full session that owes a PIN change; the
+  // labelling gate must too, before the handler runs (review of 4a-2, B1).
+  test('a full session that still owes a PIN change is refused before the handler runs', async () => {
+    mockResolveLabelling.mockResolvedValue({ ...FULL, mustChangePin: true });
+
+    const response = await call();
+
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toMatch(/PIN change required/);
+    expect(mockClippable).not.toHaveBeenCalled();
+    expect(mockSas).not.toHaveBeenCalled();
+  });
+
+  test('no session is the gate\'s 401', async () => {
+    mockResolveLabelling.mockResolvedValue(null);
+
+    expect((await call()).status).toBe(401);
+    expect(mockSas).not.toHaveBeenCalled();
+  });
 });

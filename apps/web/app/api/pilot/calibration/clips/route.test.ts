@@ -1,12 +1,13 @@
 import type { NextRequest } from 'next/server';
 
+import { resolveLabellingPrincipal, resolvePrincipal } from '@/src/server/pilot/auth';
 import {
   VideoNotClippableError,
   assertVideoClippable,
   createCalibrationClip,
   listCalibrationClips,
 } from '@/src/server/pilot/calibration/projects';
-import { requirePrincipal } from '@/src/server/pilot/http';
+import { requireLabellingPrincipal, requirePrincipal } from '@/src/server/pilot/http';
 
 import { writeCalibrationAuditEvent } from '../annotatorGate';
 import { GET, POST } from './route';
@@ -37,12 +38,25 @@ jest.mock('../annotatorGate', () => {
   return { ...actual, writeCalibrationAuditEvent: jest.fn() };
 });
 
+// GET takes a labelling session (PUNCH-1 item 4) and POST does not, so each
+// gate has its own double.
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
-  return { ...actual, requirePrincipal: jest.fn() };
+  return { ...actual, requirePrincipal: jest.fn(), requireLabellingPrincipal: jest.fn() };
 });
 
+// The labelling-session tests at the end run the real gates over these.
+jest.mock('@/src/server/pilot/auth', () => ({
+  ...jest.requireActual('@/src/server/pilot/auth'),
+  resolvePrincipal: jest.fn(),
+  resolveLabellingPrincipal: jest.fn(),
+}));
+
 const mockPrincipal = requirePrincipal as jest.Mock;
+const mockLabellingPrincipal = requireLabellingPrincipal as jest.Mock;
+const mockResolve = resolvePrincipal as jest.Mock;
+const mockResolveLabelling = resolveLabellingPrincipal as jest.Mock;
+const realGates = jest.requireActual<typeof import('@/src/server/pilot/http')>('@/src/server/pilot/http');
 const mockListClips = listCalibrationClips as jest.Mock;
 const mockClippable = assertVideoClippable as jest.Mock;
 const mockCreateClip = createCalibrationClip as jest.Mock;
@@ -71,7 +85,7 @@ beforeEach(() => {
 });
 
 test('marks each clip with whether the study\'s own gate is satisfied right now', async () => {
-  mockPrincipal.mockResolvedValue(COACH);
+  mockLabellingPrincipal.mockResolvedValue(COACH);
   mockListClips.mockResolvedValue([clip('clip-1', 'vid-ready'), clip('clip-2', 'vid-held')]);
   mockClippable.mockImplementation(async (_org: string, videoId: string) => {
     if (videoId === 'vid-held') throw new VideoNotClippableError('quarantined');
@@ -88,7 +102,7 @@ test('marks each clip with whether the study\'s own gate is satisfied right now'
 });
 
 test('the reason a clip is unavailable is never disclosed', async () => {
-  mockPrincipal.mockResolvedValue(COACH);
+  mockLabellingPrincipal.mockResolvedValue(COACH);
   mockListClips.mockResolvedValue([clip('clip-2', 'vid-held')]);
   mockClippable.mockRejectedValue(new VideoNotClippableError('quarantined'));
 
@@ -100,7 +114,7 @@ test('the reason a clip is unavailable is never disclosed', async () => {
 });
 
 test('the organization is the session\'s, never one named in the query', async () => {
-  mockPrincipal.mockResolvedValue(COACH);
+  mockLabellingPrincipal.mockResolvedValue(COACH);
   mockListClips.mockResolvedValue([]);
 
   await GET(get('calibration_project_id=proj-1&organization_id=org-9'));
@@ -109,7 +123,7 @@ test('the organization is the session\'s, never one named in the query', async (
 });
 
 test('a missing project id is a 400 naming it', async () => {
-  mockPrincipal.mockResolvedValue(COACH);
+  mockLabellingPrincipal.mockResolvedValue(COACH);
 
   const response = await GET(get(''));
   const body = await response.json();
@@ -122,7 +136,7 @@ test('a missing project id is a 400 naming it', async () => {
 test.each(['athlete', 'parent', 'board', 'platform_owner', 'volunteer', 'staff'])(
   'a %s cannot list study clips',
   async (role) => {
-    mockPrincipal.mockResolvedValue({ ...COACH, role });
+    mockLabellingPrincipal.mockResolvedValue({ ...COACH, role });
 
     const response = await GET(get());
 
@@ -312,5 +326,94 @@ describe('POST /api/pilot/calibration/clips', () => {
 
     expect(response.status).not.toBe(201);
     expect(JSON.stringify(body)).toContain('C-01');
+  });
+});
+
+/*
+ * PUNCH-1 item 4 (PR 4a-2): the labelling page lists a study's clips, so GET
+ * takes a labelling session; cutting a clip is not labelling, so POST stays
+ * full session only. These run the REAL gates over mocked resolvers, as the
+ * labelling-mode route's suite does: resolvePrincipal answers null for a
+ * labelling session, which is auth.ts's default deny (proven against Postgres
+ * in labellingMode.pg.test.ts).
+ */
+describe('a labelling session, through the real gates', () => {
+  const LABELLING = {
+    ...COACH,
+    signInMethod: 'labelling_pin',
+    labellingModeId: '4a2d0000-0000-4000-8000-000000000001',
+    expiresAt: new Date('2026-12-04T13:00:00.000Z'),
+  };
+  const FULL = { ...COACH, signInMethod: 'magic_link', labellingModeId: null, expiresAt: null };
+
+  beforeEach(() => {
+    mockPrincipal.mockReset();
+    mockPrincipal.mockImplementation(realGates.requirePrincipal);
+    mockLabellingPrincipal.mockReset();
+    mockLabellingPrincipal.mockImplementation(realGates.requireLabellingPrincipal);
+    mockListClips.mockResolvedValue([clip('clip-1', 'vid-ready')]);
+    mockClippable.mockResolvedValue({ videoSessionId: 'vid-ready', athleteId: 'ath-1' });
+    mockCreateClip.mockResolvedValue(createdClip);
+  });
+
+  function asLabellingSession(session: object | null = LABELLING) {
+    mockResolve.mockResolvedValue(null);
+    mockResolveLabelling.mockResolvedValue(session);
+  }
+
+  test('a labelling session reads the list', async () => {
+    asLabellingSession();
+
+    const response = await GET(get());
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).clips).toHaveLength(1);
+    expect(mockListClips).toHaveBeenCalledWith('org-1', 'proj-1');
+  });
+
+  test('a labelling session cannot use POST: 401, and nothing is written', async () => {
+    asLabellingSession();
+
+    expect((await POST(post(validBody()))).status).toBe(401);
+    expect(mockResolveLabelling).not.toHaveBeenCalled();
+    expect(mockCreateClip).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a full session reads the list and uses POST as before', async () => {
+    mockResolve.mockResolvedValue(COACH);
+    mockResolveLabelling.mockResolvedValue(FULL);
+
+    expect((await GET(get())).status).toBe(200);
+    expect((await POST(post(validBody()))).status).toBe(201);
+  });
+
+  test('requireAnnotator still holds: a labeller who is no longer a coach or admin is refused', async () => {
+    asLabellingSession({ ...LABELLING, role: 'volunteer' });
+
+    expect((await GET(get())).status).toBe(403);
+    expect(mockListClips).not.toHaveBeenCalled();
+  });
+
+  // requirePrincipal refused a full session that owes a PIN change; the
+  // labelling gate must too, before the handler runs (review of 4a-2, B1).
+  test('a full session that still owes a PIN change is refused on both methods, before either handler runs', async () => {
+    mockResolve.mockResolvedValue({ ...COACH, mustChangePin: true });
+    mockResolveLabelling.mockResolvedValue({ ...FULL, mustChangePin: true });
+
+    for (const response of [await GET(get()), await POST(post(validBody()))]) {
+      expect(response.status).toBe(403);
+      expect((await response.json()).error).toMatch(/PIN change required/);
+    }
+    expect(mockListClips).not.toHaveBeenCalled();
+    expect(mockCreateClip).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('no session is a 401 on both methods', async () => {
+    asLabellingSession(null);
+
+    expect((await GET(get())).status).toBe(401);
+    expect((await POST(post(validBody()))).status).toBe(401);
   });
 });

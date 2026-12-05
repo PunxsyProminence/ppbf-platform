@@ -37,6 +37,12 @@
 // the exempt readers (http.ts is an allowed file, so the scan alone would not
 // notice that swap).
 //
+// The review of 4a-2 found three more ways past those pins, each closed below:
+// a second wrapper written inside http.ts or auth.ts (both are allowed files,
+// and the walker reads only routes), a session gate renamed by an import alias
+// in a file the scan allows, and a condition added to the labelling gate's
+// PIN stop.
+//
 // The pins are equalities, not floors. Adding a legitimate caller means
 // editing this file, which is the point: a reviewer sees the exemption widen.
 
@@ -46,11 +52,16 @@ import path from 'node:path';
 import {
   API_ROOT,
   HTTP_METHODS,
+  SESSION_GATES,
   WEB_ROOT,
   blankLiterals,
   calledNames,
   collectFunctionBodies,
+  collectRouteFiles,
+  reachableNames,
+  relative,
   walkApiRoutes,
+  type Span,
 } from './routeGateWalk';
 
 /**
@@ -76,13 +87,33 @@ const EXEMPT_READER_HANDLERS: Record<string, string[]> = {
   // The one gate that admits a labelling session (sign_in_method
   // 'labelling_pin', PUNCH-1 item 4). resolvePrincipal refuses one, so every
   // other gate does; these handlers are the whole list of what a labelling
-  // session reaches. PR 4a-2 adds the labelling page's own 18 handlers here.
-  // auth/logout takes one too (ruling 4a-1-Q A): it only takes access away.
+  // session reaches. auth/logout takes one too (ruling 4a-1-Q A): it only
+  // takes access away. PR 4a-2 added the 18 handlers below the mode route's:
+  // the whole fetch list of app/teach-shadow/annotation/page.tsx (design
+  // comment 7411059591), each still behind requireAnnotator.
   requireLabellingPrincipal: [
     'app/api/pilot/auth/logout/route.ts#POST',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts#GET',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts#PUT',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts#DELETE',
+    'app/api/pilot/calibration/projects/route.ts#GET',
+    'app/api/pilot/calibration/clips/route.ts#GET',
+    'app/api/pilot/calibration/annotation-set/route.ts#GET',
+    'app/api/pilot/calibration/annotation-set/route.ts#POST',
+    'app/api/pilot/calibration/annotation-set/submit/route.ts#POST',
+    'app/api/pilot/calibration/events/route.ts#POST',
+    'app/api/pilot/calibration/events/route.ts#PUT',
+    'app/api/pilot/calibration/events/route.ts#PATCH',
+    'app/api/pilot/calibration/events/route.ts#DELETE',
+    'app/api/pilot/calibration/body-points/route.ts#GET',
+    'app/api/pilot/calibration/body-points/moments/route.ts#POST',
+    'app/api/pilot/calibration/body-points/moments/route.ts#PUT',
+    'app/api/pilot/calibration/body-points/moments/route.ts#DELETE',
+    'app/api/pilot/calibration/body-points/points/route.ts#PUT',
+    'app/api/pilot/calibration/body-points/points/route.ts#DELETE',
+    'app/api/pilot/calibration/body-points/stance/route.ts#PUT',
+    'app/api/pilot/calibration/body-points/stance/route.ts#DELETE',
+    'app/api/pilot/teach-shadow/footage/[videoId]/stream/route.ts#GET',
   ],
 };
 
@@ -95,6 +126,9 @@ const OTHER_HANDLERS_IN_PINNED_FILES: Record<string, string[]> = {
   // Starting labelling mode needs a full session: a labelling session cannot
   // start another mode or renew its own hour.
   'app/api/pilot/teach-shadow/labelling-mode/route.ts': ['POST'],
+  // Making a study and cutting a clip are not labelling: full session only.
+  'app/api/pilot/calibration/projects/route.ts': ['POST'],
+  'app/api/pilot/calibration/clips/route.ts': ['POST'],
 };
 
 /**
@@ -131,6 +165,16 @@ const EXEMPT_READER_FILES: Record<string, string[]> = {
     'src/server/pilot/http.ts',
     'app/api/pilot/auth/logout/route.ts',
     'app/api/pilot/teach-shadow/labelling-mode/route.ts',
+    'app/api/pilot/calibration/projects/route.ts',
+    'app/api/pilot/calibration/clips/route.ts',
+    'app/api/pilot/calibration/annotation-set/route.ts',
+    'app/api/pilot/calibration/annotation-set/submit/route.ts',
+    'app/api/pilot/calibration/events/route.ts',
+    'app/api/pilot/calibration/body-points/route.ts',
+    'app/api/pilot/calibration/body-points/moments/route.ts',
+    'app/api/pilot/calibration/body-points/points/route.ts',
+    'app/api/pilot/calibration/body-points/stance/route.ts',
+    'app/api/pilot/teach-shadow/footage/[videoId]/stream/route.ts',
     'src/server/pilot/routeGateWalk.ts',
     'src/server/pilot/apiRouteInventory.json',
   ],
@@ -314,6 +358,110 @@ describe('the session readers that skip the bootstrap-PIN stop are called only w
       .sort();
     expect(callers).toEqual(['resolveLabellingPrincipal', 'resolvePrincipal']);
     expect(source.slice(...bodies.get('resolvePrincipal')!)).toContain('readSession(request, false)');
+  });
+
+  // The two tests above read DIRECT calls. A second wrapper inside http.ts or
+  // auth.ts, say requirePrincipal re-pointed at requireLabellingPrincipal, or a
+  // new helper returning it, would open every route on it with each pin above
+  // still green: both files may name the gate, and the walker reads only
+  // routes (review of 4a-2, A1 and B4). So follow calls through each file's
+  // own functions, as the walker follows a handler's helpers, and count the
+  // bare names, which also catches a function passed by value.
+  function definitionFile(file: string): { raw: string; source: string; bodies: Map<string, Span> } {
+    const raw = fs.readFileSync(path.join(WEB_ROOT, file), 'utf8');
+    const source = blankLiterals(raw);
+    return { raw, source, bodies: collectFunctionBodies(source) };
+  }
+
+  function reachersOf(file: string, target: string): string[] {
+    const { source, bodies } = definitionFile(file);
+    return [...bodies.entries()]
+      .filter(([name, span]) => name !== target && reachableNames(source, bodies, span).reached.has(target))
+      .map(([name]) => name)
+      .sort();
+  }
+
+  function mentionsOf(file: string, name: string): number {
+    return [...definitionFile(file).source.matchAll(new RegExp(`\\b${name}\\b`, 'g'))].length;
+  }
+
+  test('inside http.ts only requireLabellingPrincipal reaches the labelling resolver, and nothing there uses that gate', () => {
+    const file = 'src/server/pilot/http.ts';
+    expect(reachersOf(file, 'resolveLabellingPrincipal')).toEqual(['requireLabellingPrincipal']);
+    expect(reachersOf(file, 'requireLabellingPrincipal')).toEqual([]);
+    // The resolver: its import and the gate's one call. The gate: its definition.
+    expect(mentionsOf(file, 'resolveLabellingPrincipal')).toBe(2);
+    expect(mentionsOf(file, 'requireLabellingPrincipal')).toBe(1);
+  });
+
+  test('inside auth.ts nothing reaches resolveLabellingPrincipal, and only it reads a session with labelling admitted', () => {
+    const file = 'src/server/pilot/auth.ts';
+    const { source, bodies } = definitionFile(file);
+    expect(reachersOf(file, 'resolveLabellingPrincipal')).toEqual([]);
+    expect(mentionsOf(file, 'resolveLabellingPrincipal')).toBe(1);
+
+    // Each function whose reachable code calls readSession with anything but
+    // `request, false`.
+    const admitting = [...bodies.entries()]
+      .filter(([, span]) => reachableNames(source, bodies, span).spans.some(([start, end]) =>
+        [...source.slice(start, end).matchAll(/\breadSession\s*\(([^)]*)\)/g)]
+          .some((call) => call[1].replace(/\s+/g, ' ').trim() !== 'request, false')))
+      .map(([name]) => name);
+    expect(admitting).toEqual(['resolveLabellingPrincipal']);
+    expect(source.slice(...bodies.get('resolveLabellingPrincipal')!)).toContain('readSession(request, true)');
+    // Its definition and the two resolvers' calls: never passed by value.
+    expect(mentionsOf(file, 'readSession')).toBe(3);
+  });
+
+  // After 4a-2 this stop is all that keeps a full session that owes a PIN
+  // change off the labelling page's 18 handlers, which requirePrincipal used
+  // to refuse (review of 4a-2, B1). A condition added to it, or a return above
+  // it, would leave the substring check above green, so the gate's body is
+  // pinned whole, whitespace aside. The route tests prove the same stop by
+  // behaviour.
+  test('requireLabellingPrincipal is the resolver, the 401, an unconditional PIN stop and the return, nothing else', () => {
+    const { raw, bodies } = definitionFile('src/server/pilot/http.ts');
+    const body = raw.slice(...bodies.get('requireLabellingPrincipal')!).replace(/\s+/g, ' ');
+    expect(body).toBe(
+      '{ const principal = await resolveLabellingPrincipal(request); '
+      + "if (!principal) { throw new Error('Unauthorized'); } "
+      + 'if (principal.mustChangePin === true) { '
+      + "throw new Error('Forbidden: PIN change required before using this account'); } "
+      + 'return principal; }',
+    );
+  });
+
+  // The walker reads the name at the call site, and the file scan allows the
+  // labelling gate's name in projects/route.ts and clips/route.ts, whose POST
+  // must stay full-session only. `import { requireLabellingPrincipal as
+  // requirePrincipal }` there would hand POST the labelling session with every
+  // pin above green (review of 4a-2, B3). So no route file renames a session
+  // gate or reader, in either direction, by import, re-export or destructuring.
+  test('no route file renames a session gate or reader', () => {
+    const names = new Set([
+      ...SESSION_GATES,
+      ...Object.keys(EXEMPT_READER_HANDLERS),
+      ...Object.keys(EXEMPT_READER_FILES),
+    ]);
+    const importOrExport = /\b(?:import|export)\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}/g;
+    const destructured = new RegExp(`[{,]\\s*(?:${[...names].join('|')})\\s*:\\s*[A-Za-z_$]`, 'g');
+    const routeFiles = collectRouteFiles(path.join(WEB_ROOT, 'app'));
+    expect(routeFiles.length).toBeGreaterThan(200);
+
+    const renames: string[] = [];
+    for (const full of routeFiles) {
+      const source = blankLiterals(fs.readFileSync(full, 'utf8'));
+      for (const match of source.matchAll(importOrExport)) {
+        for (const piece of match[1].split(',')) {
+          const sides = piece.trim().replace(/^type\s+/, '').split(/\s+as\s+/);
+          if (sides.length === 2 && (names.has(sides[0]) || names.has(sides[1]))) {
+            renames.push(`${relative(full)}: ${piece.trim()}`);
+          }
+        }
+      }
+      for (const match of source.matchAll(destructured)) renames.push(`${relative(full)}: ${match[0]}`);
+    }
+    expect(renames).toEqual([]);
   });
 
   // http.ts is an allowed file, so the scan would not notice one of the gates

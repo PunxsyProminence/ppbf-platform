@@ -3893,7 +3893,7 @@
     "id": "app/api/pilot/calibration/annotation-set/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/calibration/annotation-set",
-    "gate": "requirePrincipal + requireAnnotator (coach + organization_admin, annotatorGate.ts:57-60)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (coach + organization_admin, annotatorGate.ts:57-60)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -3908,7 +3908,7 @@
     "notes": "calibration/annotation-set/route.ts requireAnnotator at the top of the handler; returns the caller's own annotation set and events for a clip. Footage is limited to teaching footage with a capture_take_id so athlete exposure is limited and athlete_id is nullable; flagged because no coach-reach helper runs. platform_owner refused. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Coach can open any in-org ready teaching clip by calibration_clip_id with no assigned-athlete check; loadPlayableClip/assertVideoClippable (projects.ts:262-285) check org and video status only, and the response includes clip.athlete_id and the video pointer.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -3920,7 +3920,7 @@
     "id": "app/api/pilot/calibration/annotation-set/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/calibration/annotation-set",
-    "gate": "requirePrincipal + requireAnnotator (coach + organization_admin, annotatorGate.ts:57-60)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (coach + organization_admin, annotatorGate.ts:57-60)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -3935,7 +3935,7 @@
     "notes": "calibration/annotation-set/route.ts requireAnnotator at the top of the handler; opens an annotation set (openAnnotationSet) and writes an audit row. Footage is limited to teaching footage with a capture_take_id so athlete exposure is limited and athlete_id is nullable; flagged because no coach-reach helper runs. platform_owner refused. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Coach can open any in-org ready teaching clip by calibration_clip_id with no assigned-athlete check; loadPlayableClip/assertVideoClippable (projects.ts:262-285) check org and video status only, and the response includes clip.athlete_id and the video pointer.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -3947,7 +3947,7 @@
     "id": "app/api/pilot/calibration/annotation-set/submit/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/calibration/annotation-set/submit",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -3962,7 +3962,7 @@
     "notes": "One-way submit of the caller's own annotation set (submit/route.ts POST) and writes an audit event. Gate via annotatorGate.ts:57-61; the set belongs to a calibration clip of Teach Shadow footage which carries athlete_id. A body-point set (0.2+) the database refuses as incomplete (CALIBRATION_BODY_POINTS_INCOMPLETE) returns a 400 carrying the trigger's missing list; other failures stay opaque 500s. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Coach reach rule is not run; access is limited to the caller's own annotation set (annotatorGate.ts loadOwnAnnotationSet), so reach is by ownership, not athlete assignment.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -3974,7 +3974,7 @@
     "id": "app/api/pilot/calibration/body-points/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/calibration/body-points",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -3989,7 +3989,7 @@
     "notes": "Reads the caller's own set's body moments, points, stance labels and the submission's missing list (body-points/route.ts GET; bodyPoints.ts listBodyDataForSet/listMissingBodyData). Teaching footage clip; clip rows carry a nullable athlete_id. No clippability check on a read of marks; private no-store. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only (loadOwnAnnotationSet); no coach-athlete assignment check, as for every calibration annotation route.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4001,7 +4001,7 @@
     "id": "app/api/pilot/calibration/body-points/moments/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/calibration/body-points/moments",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4016,7 +4016,7 @@
     "notes": "Opens one moment of one event in the caller's own in-progress set (moments/route.ts POST); loadPlayableClip re-checks the footage; the module derives the moment's time from the event. Writes moment + audit (event and slot only, no label). Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only (loadOwnAnnotationSet); no coach-athlete assignment check, as for every calibration annotation route.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4028,7 +4028,7 @@
     "id": "app/api/pilot/calibration/body-points/moments/route.ts#PUT",
     "method": "PUT",
     "path": "/api/pilot/calibration/body-points/moments",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4043,7 +4043,7 @@
     "notes": "Relabels a moment (lead side, guard, picture size, free-middle time) in the caller's own in-progress set (moments/route.ts PUT); loadPlayableClip re-checks the footage. Writes + audit (field names only). Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only (loadOwnAnnotationSet); no coach-athlete assignment check, as for every calibration annotation route.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4055,7 +4055,7 @@
     "id": "app/api/pilot/calibration/body-points/moments/route.ts#DELETE",
     "method": "DELETE",
     "path": "/api/pilot/calibration/body-points/moments",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4070,7 +4070,7 @@
     "notes": "Removes a moment and its points from the caller's own in-progress set (moments/route.ts DELETE); no clippability check, as events DELETE. Writes + audit. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only (loadOwnAnnotationSet); no coach-athlete assignment check, as for every calibration annotation route.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4082,7 +4082,7 @@
     "id": "app/api/pilot/calibration/body-points/points/route.ts#PUT",
     "method": "PUT",
     "path": "/api/pilot/calibration/body-points/points",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4097,7 +4097,7 @@
     "notes": "Marks one or more points at a moment in the caller's own in-progress set (points/route.ts PUT); loadPlayableClip re-checks the footage; the module holds the version's point list and the [0,1] range. Writes + audit (counts only, no coordinate). Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only (loadOwnAnnotationSet); no coach-athlete assignment check, as for every calibration annotation route.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4109,7 +4109,7 @@
     "id": "app/api/pilot/calibration/body-points/points/route.ts#DELETE",
     "method": "DELETE",
     "path": "/api/pilot/calibration/body-points/points",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4124,7 +4124,7 @@
     "notes": "Removes one point's mark in the caller's own in-progress set (points/route.ts DELETE); no clippability check. Writes + audit. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only (loadOwnAnnotationSet); no coach-athlete assignment check, as for every calibration annotation route.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4136,7 +4136,7 @@
     "id": "app/api/pilot/calibration/body-points/stance/route.ts#PUT",
     "method": "PUT",
     "path": "/api/pilot/calibration/body-points/stance",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4151,7 +4151,7 @@
     "notes": "Sets or changes the stance type of one event in the caller's own in-progress set (stance/route.ts PUT); loadPlayableClip re-checks the footage. Writes + audit (event only, no stance). Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only (loadOwnAnnotationSet); no coach-athlete assignment check, as for every calibration annotation route.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4163,7 +4163,7 @@
     "id": "app/api/pilot/calibration/body-points/stance/route.ts#DELETE",
     "method": "DELETE",
     "path": "/api/pilot/calibration/body-points/stance",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:57-61 -> requireRole coach, organization_admin) + loadOwnAnnotationSet (annotator must own the set)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4178,7 +4178,7 @@
     "notes": "Clears the stance type of one event in the caller's own in-progress set (stance/route.ts DELETE); no clippability check. Writes + audit. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only (loadOwnAnnotationSet); no coach-athlete assignment check, as for every calibration annotation route.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4217,7 +4217,7 @@
     "id": "app/api/pilot/calibration/clips/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/calibration/clips",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:20-22 -> requireRole coach, organization_admin)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:20-22 -> requireRole coach, organization_admin)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4232,7 +4232,7 @@
     "notes": "Lists calibration clips for a project and checks each is still playable (clips/route.ts GET). Gate annotatorGate.ts:20-22. Clip rows include athlete_id taken from the video (projects.ts:348,392). Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Any coach gets every clip in a study, including clip athlete_id, with no assigned-athlete check.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4299,7 +4299,7 @@
     "id": "app/api/pilot/calibration/events/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/calibration/events",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:20-22 -> requireRole coach, organization_admin) + loadOwnAnnotationSet",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:20-22 -> requireRole coach, organization_admin) + loadOwnAnnotationSet",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4314,7 +4314,7 @@
     "notes": "Records an annotation event in the caller's own in-progress set (events/route.ts POST); loadPlayableClip checks clip playable and Teach Shadow only. Writes event + audit. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only; no coach-athlete assignment check on the clip footage.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4326,7 +4326,7 @@
     "id": "app/api/pilot/calibration/events/route.ts#PUT",
     "method": "PUT",
     "path": "/api/pilot/calibration/events",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:20-22 -> requireRole coach, organization_admin) + loadOwnAnnotationSet",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:20-22 -> requireRole coach, organization_admin) + loadOwnAnnotationSet",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4341,7 +4341,7 @@
     "notes": "Replaces an event (insert new, delete old) in the caller's own in-progress set (events/route.ts PUT). On a body-point set, an event that holds body marks is refused (409) instead of replaced, since the delete would cascade them away. Writes + audit. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only; no coach-athlete assignment check.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4353,7 +4353,7 @@
     "id": "app/api/pilot/calibration/events/route.ts#PATCH",
     "method": "PATCH",
     "path": "/api/pilot/calibration/events",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts -> requireRole coach, organization_admin) + loadOwnAnnotationSet",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts -> requireRole coach, organization_admin) + loadOwnAnnotationSet",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4368,7 +4368,7 @@
     "notes": "Edits an event in place (same event_id, so its body marks stay) in the caller's own in-progress set (events/route.ts PATCH); loadPlayableClip checks the footage is still clippable. Only the keys sent change; the database refuses start, end, contact time, class and actor while the event holds marks, reported as 409. Writes + audit. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only; no coach-athlete assignment check.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4380,7 +4380,7 @@
     "id": "app/api/pilot/calibration/events/route.ts#DELETE",
     "method": "DELETE",
     "path": "/api/pilot/calibration/events",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:20-22 -> requireRole coach, organization_admin) + loadOwnAnnotationSet",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:20-22 -> requireRole coach, organization_admin) + loadOwnAnnotationSet",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4395,7 +4395,7 @@
     "notes": "Deletes an event from the caller's own in-progress set (events/route.ts DELETE). Writes + audit. Issue #1480 (Jason, 2026-10-12: \"lets make it coaches to whole gym\"): a coach's reach is the whole gym, so a coach reaching any athlete of the gym here is the rule, not a gap. Was flagged: \"Reach is by owning the annotation set only; no coach-athlete assignment check.\"",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -4407,7 +4407,7 @@
     "id": "app/api/pilot/calibration/projects/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/calibration/projects",
-    "gate": "requirePrincipal + requireAnnotator (annotatorGate.ts:20-22 -> requireRole coach, organization_admin)",
+    "gate": "requireLabellingPrincipal + requireAnnotator (annotatorGate.ts:20-22 -> requireRole coach, organization_admin)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -4422,7 +4422,7 @@
     "notes": "Lists calibration studies (names, ontology version) for the gym (projects/route.ts GET). Study metadata only, no athlete identifier; coach admitted but no athlete data.",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"
@@ -15793,7 +15793,7 @@
     "id": "app/api/pilot/teach-shadow/footage/[videoId]/stream/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/teach-shadow/footage/[videoId]/stream",
-    "gate": "requirePrincipal + requireAnnotator + assertVideoClippable (org, ready, teaching footage)",
+    "gate": "requireLabellingPrincipal + requireAnnotator + assertVideoClippable (org, ready, teaching footage)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -15808,7 +15808,7 @@
     "notes": "Returns a SAS URL for anonymised Teach Shadow footage (stream/route.ts:67-133). Deliberately skips assertActorCanAccessAthlete because take-backed rows have athlete_id NULL (route header). Cache-Control no-store.",
     "mechanical": {
       "sessionGates": [
-        "requirePrincipal"
+        "requireLabellingPrincipal"
       ],
       "authorizationGates": [
         "requireAnnotator"

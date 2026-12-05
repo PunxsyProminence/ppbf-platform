@@ -5,7 +5,7 @@ import {
   submitAnnotationSet,
 } from '@/src/server/pilot/calibration/annotations';
 import { ValidationError } from '@/src/server/pilot/errors';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, requireLabellingPrincipal } from '@/src/server/pilot/http';
 
 import {
   assertSetInProgress,
@@ -70,7 +70,7 @@ function translateIncompleteBodyPoints(error: unknown): never {
  */
 export async function POST(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
 
     const body = (await request.json().catch(() => ({}))) as { annotation_set_id?: string };

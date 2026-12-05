@@ -55,7 +55,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getPilotVideoSasUrl } from '@/src/server/pilot/blob';
 import { assertVideoClippable } from '@/src/server/pilot/calibration/projects';
 import { queryOne } from '@/src/server/pilot/db';
-import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { hiddenNotFound, jsonError, requireLabellingPrincipal } from '@/src/server/pilot/http';
 
 import { requireAnnotator } from '../../../../calibration/annotatorGate';
 
@@ -71,7 +71,7 @@ export async function GET(
   { params }: { params: Promise<{ videoId: string }> },
 ) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
     const { videoId } = await params;
 

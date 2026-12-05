@@ -8,7 +8,7 @@ import {
   listCalibrationClips,
   type CalibrationClipRow,
 } from '@/src/server/pilot/calibration/projects';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, requireLabellingPrincipal, requirePrincipal } from '@/src/server/pilot/http';
 
 import { requireAnnotator, writeCalibrationAuditEvent } from '../annotatorGate';
 
@@ -75,7 +75,7 @@ interface CalibrationClipListItem extends CalibrationClipRow {
 
 export async function GET(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
 
     const { searchParams } = new URL(request.url);
@@ -134,6 +134,8 @@ export async function GET(request: NextRequest) {
  */
 export async function POST(request: NextRequest) {
   try {
+    // Full session only: a labelling session (PUNCH-1 item 4) reads the list
+    // above but cannot cut a clip.
     const principal = await requirePrincipal(request);
     requireAnnotator(principal);
 
