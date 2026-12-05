@@ -8,8 +8,9 @@
 // in it" (OD-2026-09-28-006). So three lines:
 //
 // 1. No runtime file but takeMarks.ts names the boxer-group tables or the
-//    columns that point at them (migrations, their runner and tests may). 8b's
-//    export module, which joins the groups by name, adds itself here by name.
+//    columns that point at them (migrations, their runner and tests may, and
+//    calibration/gold.ts for the held-out boxers, PR 7b-1). 8b's export
+//    module, which joins the groups by name, adds itself here by name.
 // 2. No runtime file that names them names a participant table or the
 //    athletes table.
 // 3. Only the routes that read or write marks import takeMarks.ts, and none
@@ -41,6 +42,8 @@ const MAY_NAME_GROUPS = new Set([
   'apps/web/scripts/pilot-apply-capture-take-marks-migration.mjs',
   // 7a: its readiness reads the catalog for the held-out table's key into the groups; it reads no rows.
   'apps/web/scripts/pilot-apply-calibration-gold-body-points-migration.mjs',
+  // 7b-1: writes the held-out table and reads a take's two fighter columns, to hold a boxer's takes out of training.
+  'apps/web/src/server/pilot/calibration/gold.ts',
 ]);
 const PERSON_TABLES = [
   /\bcapture_participants\b/i,

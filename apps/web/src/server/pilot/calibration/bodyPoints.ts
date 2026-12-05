@@ -45,9 +45,12 @@ import { choosePair } from './qaReportLoader';
 // WHAT THIS MODULE IS. The one place runtime code reads or writes
 // pilot.calibration_body_moments, pilot.calibration_body_points and
 // pilot.calibration_event_stance_labels. bodyPoints.test.ts holds that line
-// with a source grep, so body points cannot quietly become an input to gold
-// records, an export or a model: using them for training is a later,
-// separately governed item (OD-2026-10-02-011 section 3).
+// with a source grep, so body points cannot quietly become an input to an
+// export or a model: using them for training is a later, separately governed
+// item (OD-2026-10-02-011 section 3). Gold records take them openly, by name
+// (PR 7b-1, item 7, 7-Q2 A): at promotion calibration/gold.ts records which
+// side's event a record took, in the gold body-readings table, and reads none
+// of these three tables nor this module.
 //
 // EVERY RULE LIVES IN THE DATABASE FIRST. The two body-point migrations hold
 // the version gate, the submitted freeze, the per-version point list, the

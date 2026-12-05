@@ -1,5 +1,7 @@
+import type { PoolClient } from 'pg';
+
 import { query, queryOne, withTransaction } from '../db';
-import { ConflictError } from '../errors';
+import { ConflictError, ServiceUnavailableError, ValidationError } from '../errors';
 import { currentAdjudicationPredicate } from './adjudication';
 import { isInVocabulary } from './ontology';
 
@@ -24,6 +26,18 @@ import { isInVocabulary } from './ontology';
 // everything adjudicated in this project" is precisely the act the owner's
 // order forbids, and a bulk helper is how it arrives wearing a reasonable
 // name. One record, one named human, one act.
+//
+// HOLDING A BOXER OUT IS A BULK TIGHTEN, NEVER A BULK PROMOTE, so the paragraph
+// above stays true: holdOutBoxerGroup writes eligibility (to LOCKED_TEST) on
+// every gold record of one boxer's takes, never governance_state or the
+// promotion columns. Tightening "is the correct response to discovering that a
+// clip belongs in the held-out set after all" (the calibration-gold migration).
+//
+// HELD-OUT BOXERS (PR 7b-1, item 7) are held out by take, as Fighter 1 or
+// Fighter 2. The one rule here the database does not hold (item 7 design,
+// "Known limits"): eligibility can lag a later hold-out or a re-marked take,
+// and the export's split at use is the authority. A missing held-out table
+// refuses; it is never read as "nobody is held out".
 //
 // NOTHING HERE TRAINS ANYTHING. This module records what MAY be used. It reads
 // no model, writes no corpus, emits no SHADOW event, exports nothing, and has
@@ -130,6 +144,55 @@ function requireNonEmpty(value: unknown, field: string): string {
     throw new Error(`Missing ${field}`);
   }
   return value.trim();
+}
+
+/** The sides of an adjudication a gold record may take its body points from (7-Q1 A). */
+const BODY_POINT_SIDES = ['a', 'b'] as const;
+
+/** SQL: the take the source video `video` (in gym $1) came from meets `names`, a condition on that take, `t`. */
+function takeOf(video: string, names: string): string {
+  return `exists (
+    select 1 from pilot.video_sessions v
+      join pilot.capture_takes t on t.organization_id = v.organization_id and t.capture_take_id = v.capture_take_id
+     where v.organization_id = $1 and v.video_session_id = ${video} and ${names})`;
+}
+
+/** The take names a held-out boxer, as Fighter 1 or Fighter 2. */
+const NAMES_A_HELD_OUT_BOXER = `exists (
+  select 1 from pilot.teach_heldout_boxer_groups h
+   where h.organization_id = t.organization_id
+     and h.boxer_group_id in (t.fighter_1_boxer_group_id, t.fighter_2_boxer_group_id))`;
+
+const NO_SUCH_BOXER = () => new Error('Not found: no such boxer in this organization');
+const READING_GONE = () => new Error('Not found: the record or reading these body points belong to is gone');
+
+/** The item 7 tables' refusals a caller can meet: keys by constraint name, the reading trigger by its text. */
+const HELD_OUT_REFUSALS = new Map<string, () => Error>([
+  ['23505:teach_heldout_boxer_groups_pkey', () => new ConflictError('This boxer is already held out', 'CALIBRATION_HELDOUT_BOXER_ALREADY_HELD_OUT')],
+  ['23503:teach_heldout_boxer_groups_organization_fk', NO_SUCH_BOXER],
+  ['23503:teach_heldout_boxer_groups_boxer_group_fk', NO_SUCH_BOXER],
+  ['23505:pilot_calibration_gold_body_readings_pkey', () => new ConflictError('This gold record already has its body points', 'CALIBRATION_GOLD_BODY_READING_EXISTS')],
+  ['23503:pilot_calibration_gold_body_readings_organization_fk', READING_GONE],
+  ['23503:pilot_calibration_gold_body_readings_record_fk', READING_GONE],
+  ['23503:pilot_calibration_gold_body_readings_event_fk', READING_GONE],
+  ['23514:CALIBRATION_GOLD_BODY_READING_SET_NOT_SUBMITTED_WITH_BODY_POINTS',
+    () => new Error("Missing body_points_from: that side's reading was not submitted with body points")],
+  // 7-Q4 A: the refusal says only this.
+  ['23514:not confirmed adults-only', () => new ValidationError('not confirmed adults-only', 'CALIBRATION_GOLD_BODY_READING_NOT_ADULTS_ONLY')],
+]);
+
+/** Those refusals as plain ones; no message is built from the error, whose `detail` names ids. Before the migration
+ *  is applied (42P01 or 42703, takeMarks.ts's test) the path refuses. Anything else is rethrown for jsonError to hide. */
+function translateHeldOutError(error: unknown): never {
+  const { code, constraint, message } = (error ?? {}) as { code?: string; constraint?: string; message?: string };
+  if (code === '42P01' || code === '42703') {
+    throw new ServiceUnavailableError('Held-out boxers are not set up yet', 'CALIBRATION_GOLD_HELD_OUT_NOT_APPLIED');
+  }
+  const refusal = HELD_OUT_REFUSALS.get(`${code}:${constraint}`) ?? HELD_OUT_REFUSALS.get(`${code}:${message}`);
+  if (refusal) {
+    throw refusal();
+  }
+  throw error;
 }
 
 export interface NominateGoldCandidateInput {
@@ -291,14 +354,23 @@ export async function nominateGoldCandidate(
      * checked here, over no code at all. Corrected 2026-10-02 (TEACH-DATA-01).
      * What this function does refuse is all visible in it: a superseded
      * adjudication, a source that is not teaching footage, archived footage,
-     * and (below) an adjudication that settled nothing. Consent is not among
-     * them.
+     * and (below) an adjudication that settled nothing and a looser
+     * eligibility on a held-out take. Consent is not among them.
      */
 
     if (source.resolution_type === 'unresolvable' || source.missed_event_verdict === 'unresolvable') {
       throw new Error(
         'Missing resolution_type: an unresolvable adjudication settled no reading to govern',
       );
+    }
+
+    // HELD OUT BY TAKE (item 7): LOCKED_TEST and nothing looser. Read at every
+    // eligibility, so a database without the held-out table refuses.
+    const heldOut = await client
+      .query<{ held_out: boolean }>(`select ${takeOf('$2', NAMES_A_HELD_OUT_BOXER)} as held_out`, [organizationId, source.video_session_id])
+      .catch(translateHeldOutError);
+    if (heldOut.rows[0]?.held_out && input.eligibility !== 'LOCKED_TEST') {
+      throw new Error("Missing eligibility: this clip's take names a held-out boxer, so it can only be LOCKED_TEST");
     }
 
     const inserted = await client.query<GoldRecordRow>(
@@ -338,6 +410,9 @@ export interface PromoteGoldRecordInput {
   goldRecordId: string;
   /** The human taking responsibility for this reading being reference data. */
   promotedByAccountId: string;
+  /** Whose body points become gold with it (item 7, 7-Q1 A): side 'a' or 'b' of
+   *  the adjudication, or none. accept_a allows a, accept_b b, agreement either. */
+  bodyPointsFrom?: 'a' | 'b' | null;
 }
 
 /**
@@ -356,15 +431,23 @@ export interface PromoteGoldRecordInput {
  * path would make exclusion advisory. Reversing an exclusion is a real need
  * and a real conversation; it is not this function.
  *
- * ELIGIBILITY IS NOT TOUCHED HERE. Promotion answers "is this reference data";
- * eligibility answers "what may it be used for". Fusing them would mean a
- * promotion could quietly widen a held-out record, which is the exact failure
- * this slice exists to prevent.
+ * ELIGIBILITY MAY TIGHTEN HERE, AND NEVER LOOSENS (PR 7b-1, item 7). Promotion
+ * answers "is this reference data"; eligibility answers "what may it be used
+ * for", and a promotion that could widen a held-out record would be the exact
+ * failure this slice exists to prevent. Its one move is to LOCKED_TEST, when
+ * the take names a held-out boxer. Body points, when named, are recorded in the
+ * same transaction as a pointer to that side's frozen event (7-Q1 A, 7-Q2 A);
+ * the reading trigger also refuses a set without body points and a take not
+ * confirmed adults-only (7-Q4 A).
  */
 export async function promoteGoldRecord(input: PromoteGoldRecordInput): Promise<GoldRecordRow> {
   const organizationId = requireNonEmpty(input.organizationId, 'organization_id');
   const goldRecordId = requireNonEmpty(input.goldRecordId, 'gold_record_id');
   const promotedByAccountId = requireNonEmpty(input.promotedByAccountId, 'promoted_by_account_id');
+  const bodyPointsFrom = input.bodyPointsFrom ?? null;
+  if (bodyPointsFrom !== null && !isInVocabulary(BODY_POINT_SIDES, bodyPointsFrom)) {
+    throw new Error('Missing body_points_from: must be a, b or none');
+  }
 
   return withTransaction(async (client) => {
     const promoted = await client.query<GoldRecordRow>(
@@ -395,7 +478,19 @@ export async function promoteGoldRecord(input: PromoteGoldRecordInput): Promise<
 
     const row = promoted.rows[0];
     if (row) {
-      return row;
+      const tightened = await client
+        .query<GoldRecordRow>(
+          `update pilot.calibration_gold_records set eligibility = 'LOCKED_TEST'
+            where organization_id = $1 and gold_record_id = $2 and eligibility <> 'LOCKED_TEST'
+              and ${takeOf('pilot.calibration_gold_records.video_session_id', NAMES_A_HELD_OUT_BOXER)}
+            returning ${GOLD_COLUMNS}`,
+          [organizationId, goldRecordId],
+        )
+        .catch(translateHeldOutError);
+      if (bodyPointsFrom !== null) {
+        await takeBodyPoints(client, row, bodyPointsFrom);
+      }
+      return tightened.rows[0] ?? row;
     }
 
     /*
@@ -444,6 +539,39 @@ export async function promoteGoldRecord(input: PromoteGoldRecordInput): Promise<
       `Missing governance_state: only a candidate can be promoted, and this record is '${current.governance_state}'`,
     );
   });
+}
+
+/** Whose body points a record promoted in this transaction took: one row, pointing at that side's event. */
+async function takeBodyPoints(client: PoolClient, record: GoldRecordRow, side: 'a' | 'b'): Promise<void> {
+  const { rows } = await client.query<{ resolution_type: string; set_id: string; event_id: string | null }>(
+    `select resolution_type,
+            case $3::text when 'a' then annotation_set_id_a else annotation_set_id_b end as set_id,
+            case $3::text when 'a' then source_event_id_a else source_event_id_b end as event_id
+       from pilot.calibration_adjudications where organization_id = $1 and adjudication_id = $2`,
+    [record.organization_id, record.adjudication_id, side],
+  );
+  const decision = rows[0];
+  if (!decision) {
+    throw new Error('CALIBRATION_GOLD_WRITE_FAILED');
+  }
+  // 7-Q1 A, the trigger's rule, said first with the field's name.
+  if (decision.resolution_type !== 'agreement' && decision.resolution_type !== `accept_${side}`) {
+    throw new Error(`Missing body_points_from: this adjudication's resolution (${decision.resolution_type}) does not accept side ${side}`);
+  }
+  if (decision.event_id === null) {
+    throw new Error(`Missing body_points_from: side ${side} names no event in this adjudication`);
+  }
+  const inserted = await client
+    .query(
+      `insert into pilot.calibration_gold_body_readings (organization_id, gold_record_id, from_set, annotation_set_id, source_event_id)
+       values ($1, $2, $3, $4, $5)`,
+      [record.organization_id, record.gold_record_id, side, decision.set_id, decision.event_id],
+    )
+    .catch(translateHeldOutError);
+  // Exactly one: a rule such as `do instead nothing` would otherwise store nothing, silently.
+  if (inserted.rowCount !== 1) {
+    throw new Error('CALIBRATION_GOLD_WRITE_FAILED');
+  }
 }
 
 export interface ExcludeGoldRecordInput {
@@ -577,6 +705,55 @@ export async function tightenGoldEligibility(
     }
     return row;
   });
+}
+
+export interface HoldOutBoxerGroupInput {
+  organizationId: string;
+  /** ONE boxer: a numbered group from the take marks, which names nobody. */
+  boxerGroupId: string;
+}
+
+/**
+ * Holds ONE boxer out of training for good (7-Q3 A), and in the same
+ * transaction tightens to LOCKED_TEST every gold record, in any governance
+ * state, whose clip's take names that boxer as Fighter 1 or Fighter 2; returns
+ * how many. A BULK TIGHTEN, NEVER A BULK PROMOTE: it writes eligibility only.
+ * Who held the boxer out is the caller's audit row.
+ */
+export async function holdOutBoxerGroup(input: HoldOutBoxerGroupInput): Promise<{ goldRecordsTightened: number }> {
+  const organizationId = requireNonEmpty(input.organizationId, 'organization_id');
+  const boxerGroupId = requireNonEmpty(input.boxerGroupId, 'boxer_group_id');
+
+  return withTransaction(async (client) => {
+    const inserted = await client
+      .query('insert into pilot.teach_heldout_boxer_groups (organization_id, boxer_group_id) values ($1, $2)', [organizationId, boxerGroupId])
+      .catch(translateHeldOutError);
+    if (inserted.rowCount !== 1) {
+      throw new Error('CALIBRATION_GOLD_WRITE_FAILED');
+    }
+    const tightened = await client.query(
+      `update pilot.calibration_gold_records g set eligibility = 'LOCKED_TEST'
+        where g.organization_id = $1 and g.eligibility <> 'LOCKED_TEST'
+          and ${takeOf('g.video_session_id', '$2 in (t.fighter_1_boxer_group_id, t.fighter_2_boxer_group_id)')}`,
+      [organizationId, boxerGroupId],
+    );
+    return { goldRecordsTightened: tightened.rowCount ?? 0 };
+  });
+}
+
+export interface HeldOutBoxerGroupRow {
+  boxer_group_id: string;
+  /** A Date at runtime; typed as GoldRecordRow types its timestamps. */
+  held_out_at: string;
+}
+
+/** This gym's held-out boxers: each boxer's id and when it was held out, nothing else. */
+export async function listHeldOutBoxerGroups(organizationId: string): Promise<HeldOutBoxerGroupRow[]> {
+  return query<HeldOutBoxerGroupRow>(
+    `select boxer_group_id, held_out_at from pilot.teach_heldout_boxer_groups
+      where organization_id = $1 order by held_out_at, boxer_group_id`,
+    [requireNonEmpty(organizationId, 'organization_id')],
+  ).catch(translateHeldOutError);
 }
 
 export async function getGoldRecord(

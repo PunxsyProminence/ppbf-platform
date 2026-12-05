@@ -158,12 +158,18 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
   });
 
   // Whose body points a gold record took (calibration-gold-body-points, PR 7a):
-  // for now only its migration's runner names the table. The PR that writes
-  // or reads it adds its file here by name. This line has its own, wider walk,
-  // as takeMarksIsolation.test.ts does: all of apps/ (an export or a bridge
-  // outside apps/web) and packages/, JSON too, matched in any letter case.
+  // only its migration's runner and gold.ts, which writes it at promotion (PR
+  // 7b-1), name the table. gold.ts still names none of the three tables above
+  // and does not import this module (the lines above and below hold that). A
+  // later PR that reads it adds its file here by name. This line has its own,
+  // wider walk, as takeMarksIsolation.test.ts does: all of apps/ (an export or
+  // a bridge outside apps/web) and packages/, JSON too, matched in any letter
+  // case. Listed in walk order, which is sorted (libuv's scandir).
   const GOLD_READINGS = 'calibration_gold_body_readings';
-  const MAY_NAME_GOLD_READINGS = new Set(['apps/web/scripts/pilot-apply-calibration-gold-body-points-migration.mjs']);
+  const MAY_NAME_GOLD_READINGS = new Set([
+    'apps/web/scripts/pilot-apply-calibration-gold-body-points-migration.mjs',
+    'apps/web/src/server/pilot/calibration/gold.ts',
+  ]);
 
   function walkWide(dir: string, out: string[]): void {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -177,7 +183,7 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
   walkWide(path.join(repoRoot, 'apps'), wideFiles);
   walkWide(path.join(repoRoot, 'packages'), wideFiles);
 
-  test('no runtime file in apps/ or packages/ but its migration runner names the gold readings table, in any case', () => {
+  test('no runtime file in apps/ or packages/ but its migration runner and gold.ts name the gold readings table, in any case', () => {
     const walked = wideFiles.map(relative);
     expect(walked).toContain('apps/web/src/server/pilot/apiRouteInventory.json');
     expect(walked.some((file) => file.startsWith('apps/research-bridge/'))).toBe(true);

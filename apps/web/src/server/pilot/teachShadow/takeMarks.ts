@@ -31,17 +31,20 @@ export {
  * everyone visible is an adult, and how each file was filmed. The schema is
  * the capture-take-marks migration (PR 1a).
  *
- * THE ONLY MODULE THAT NAMES pilot.teach_boxer_groups OR THE TAKE COLUMNS.
- * takeMarksIsolation.test.ts holds that line, and holds that nothing which
- * names them names a member or a restricted participant table: a boxer here is
- * a number in a gym, never a person's record ("teaching footage names nobody",
- * OD-2026-09-28-006 ruling 2).
+ * THE ONLY MODULE THAT WRITES pilot.teach_boxer_groups OR THE TAKE COLUMNS;
+ * calibration/gold.ts also names the two fighter columns and the held-out
+ * table (PR 7b-1, item 7). takeMarksIsolation.test.ts holds that line, and
+ * holds that nothing which names them names a member or a restricted
+ * participant table: a boxer here is a number in a gym, never a person's
+ * record ("teaching footage names nobody", OD-2026-09-28-006 ruling 2).
  *
- * THE MARKS GATE NOTHING. "Filming for teaching the ml should never be
- * restricted." (same ruling.) Nothing here refuses a recording, an upload or a
- * label over a missing mark. Only the governed export (item 8) reads them, to
- * keep a take nobody confirmed as adults-only out of training
- * (OD-2026-10-03-019 ruling 1).
+ * THE MARKS GATE NO RECORDING, UPLOAD OR LABEL. "Filming for teaching the ml
+ * should never be restricted." (same ruling.) Nothing here refuses one over a
+ * missing mark. The governed export (item 8) reads them, to keep a take nobody
+ * confirmed as adults-only out of training (OD-2026-10-03-019 ruling 1). So do
+ * gold.ts, to hold a held-out boxer's takes at LOCKED_TEST, and the gold
+ * body-reading trigger, which refuses body points from an unconfirmed take
+ * (PR 7b-1, item 7; OVERWATCH 7412772776, 7-Q4 A).
  *
  * BEFORE THE MIGRATION IS APPLIED (code deployed first), every read and every
  * write answers 'not_applied' (a missing column, 42703, or table, 42P01), the
