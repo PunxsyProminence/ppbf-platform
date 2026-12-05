@@ -101,7 +101,11 @@ function buildQuickRoundContext(input: ShadowContextBuilderInput): string {
       ]
     : [];
 
-  const topicsSection = profile.recent_topics && profile.recent_topics.length > 0
+  // Recent topics are recorded from watching what this person asks, so they
+  // are personalization and sit behind the same gate as the style above
+  // (lane FIX-PRIV item 3; Q3 A, OVERWATCH comment 7445501925 on #2458).
+  const topicsSection = input.personalizationEnabled
+    && profile.recent_topics && profile.recent_topics.length > 0
     ? [`## Recent Discussion Topics`, `- ${profile.recent_topics.slice(-5).join(', ')}`]
     : [];
 
@@ -141,7 +145,7 @@ function buildHeavyBagSections(profile: ShadowUserProfileRow, input: ShadowConte
 
   const communicationSection = buildCommunicationSection(profile, input.personalizationEnabled);
   const factsSection = buildFactsSection(profile, input.personalizationEnabled);
-  const topicsSection = buildTopicsSection(profile);
+  const topicsSection = buildTopicsSection(profile, input.personalizationEnabled);
   const athleteSection = buildAthleteSection(profile, input);
   const querySection = buildQuerySection(queryType);
   const authoritySection = buildAuthoritySection(input.userRole);
@@ -203,7 +207,13 @@ function buildFactsSection(
   ];
 }
 
-function buildTopicsSection(profile: ShadowUserProfileRow): string[] {
+function buildTopicsSection(
+  profile: ShadowUserProfileRow,
+  // Gated like the style and the facts: topics are recorded from watching
+  // what this person asks (FIX-PRIV item 3; Q3 A on #2458).
+  personalizationEnabled: boolean,
+): string[] {
+  if (!personalizationEnabled) return [];
   return profile.recent_topics && profile.recent_topics.length > 0
     ? [`## Discussion Topics`, `- Recent topics: ${profile.recent_topics.slice(0, 10).join(', ')}`]
     : [];
