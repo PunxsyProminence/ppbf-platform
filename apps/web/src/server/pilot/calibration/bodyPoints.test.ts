@@ -164,7 +164,7 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
   // later PR that reads it adds its file here by name. This line has its own,
   // wider walk, as takeMarksIsolation.test.ts does: all of apps/ (an export or
   // a bridge outside apps/web) and packages/, JSON too, matched in any letter
-  // case. Listed in walk order, which is sorted (libuv's scandir).
+  // case.
   const GOLD_READINGS = 'calibration_gold_body_readings';
   const MAY_NAME_GOLD_READINGS = new Set([
     'apps/web/scripts/pilot-apply-calibration-gold-body-points-migration.mjs',
@@ -190,7 +190,7 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
     const naming = wideFiles
       .filter((file) => fs.readFileSync(file, 'utf8').toLowerCase().includes(GOLD_READINGS))
       .map(relative);
-    expect(naming).toEqual([...MAY_NAME_GOLD_READINGS]);
+    expect(naming.sort()).toEqual([...MAY_NAME_GOLD_READINGS].sort());
   });
 
   test('no runtime file outside the body-points routes imports the module, the events route apart', () => {
