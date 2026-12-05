@@ -816,6 +816,31 @@ describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
     }
   });
 
+  test('with no request key, a later read listing two presses that each recorded an injury does not say the change was not saved', async () => {
+    const realUuid = globalThis.crypto.randomUUID;
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      const list = await openAthlete();
+      watchRecords(() => true);
+      const reads = failNextInjuryRead();
+      reads.armed = true;
+      await fillAndRecord('2026-10-01');
+      expect(await screen.findByText(/It is not known whether the injury record saved, and the screen could not check\./)).toBeTruthy();
+      reads.armed = true;
+      await fillAndRecord('2026-10-01', 'wrist');
+      await waitFor(() => expect(reads.armed).toBe(false));
+      // Both presses recorded their own injury, and a Return plan save's read lists them.
+      await startPlanOnWrist(list, [
+        PLAN_INJURY, WRIST_PLANNED, newRow({ injury_id: 'inj-a', body_area: 'knee' }), newRow({ injury_id: 'inj-b', body_area: 'wrist' }),
+      ]);
+      await waitFor(() => expect(planPosts).toHaveLength(1));
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Record injury' }) as HTMLButtonElement).disabled).toBe(false));
+      expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis.crypto, 'randomUUID', { value: realUuid, configurable: true });
+    }
+  });
+
   test('a save that empties the form ends the entry: after Entered in error, the next record gets a new key', async () => {
     const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
     const list = await openAthlete();
