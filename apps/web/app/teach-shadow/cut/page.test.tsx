@@ -577,6 +577,43 @@ describe('take marks and the sync cue on the cut screen (PUNCH-1, PR 2b)', () =>
     await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent('Not found'));
   });
 
+  test('a cue save on another angle neither frees this angle\'s cue button nor drops its refusal (automated review 4807725444)', async () => {
+    const saves = [held(), held()];
+    let posted = 0;
+    mockFetch({
+      released: withMarks([MARKED, { ...SAME_TAKE_OTHER_ANGLE, take_number: 3 }]),
+      captureSession: () => { throw new Error('replaced below'); },
+    });
+    const base = global.fetch;
+    global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === CAPTURE_SESSION_URL) return saves[posted++]!.promise;
+      return base(input, init);
+    }) as typeof fetch;
+    render(<CutStudyClipPage />);
+    const firstPlayer = await openTake();
+    fireEvent.timeUpdate(firstPlayer, { target: { currentTime: 2 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Saving…');
+    // The other angle, while the first save is out: its own cue is saved too.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
+    await waitFor(() => expect(screen.getByText(/^Take 3 · /).textContent).toContain('· Open'));
+    fireEvent.timeUpdate(await screen.findByTestId('cutter-player'), { target: { currentTime: 3 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Saving…');
+    // Back on the first angle, its save is still out: it reads "Saving…" and its button stays locked.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
+    await waitFor(() => expect(screen.getByText(/^Take 2 · /).textContent).toContain('· Open'));
+    fireEvent.timeUpdate(await screen.findByTestId('cutter-player'), { target: { currentTime: 4 } });
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Saving…');
+    expect(screen.getByRole('button', { name: /The cue is here/ })).toBeDisabled();
+    expect(posted).toBe(2);
+    // Its refusal lands while it is open, and is shown; the other angle's success does not wipe it.
+    await act(async () => { saves[0]!.release(jsonResponse({ error: 'Not found' }, false)); });
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent('Not found'));
+    await act(async () => { saves[1]!.release(jsonResponse({ ok: true, file: { syncCueMs: 3000 } })); });
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Not found');
+  });
+
   test('a list read that left before a cue save does not put the old cue back', async () => {
     let releasedReads = 0;
     const staleRead = held();

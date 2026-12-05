@@ -80,9 +80,11 @@ function readable(term: string): string {
 export default function CutStudyClipPage() {
   const [footage, setFootage] = useState<ReleasedFootage[]>([]);
   const [marksAvailable, setMarksAvailable] = useState(false);
-  /* The sync cue's save, for the file it was made on (review A finding 2): a
-     save still running, or its refusal, is shown on that file only. */
-  const [cueSave, setCueSave] = useState<{ videoSessionId: string; busy: boolean; message: string } | null>(null);
+  /* The sync cue's saves, one entry per file, keyed by video_session_id (review
+     A finding 2; automated review 4807725444): a save still running, or its
+     refusal, is shown on its own file only, and a save on another angle
+     neither frees this file's cue button nor drops its refusal. */
+  const [cueSaves, setCueSaves] = useState<Record<string, { busy: boolean; message: string }>>({});
   const [projects, setProjects] = useState<CalibrationProject[]>([]);
   /* The vocabularies this build can label (the projects route's
      annotatable_ontology_versions). Null until read, and when the route sends
@@ -224,9 +226,10 @@ export default function CutStudyClipPage() {
   async function saveSyncCue(syncCueMs: number | null) {
     if (!videoSessionId) return;
     const savingFor = videoSessionId;
-    const settle = (message: string) =>
-      setCueSave((now) => (now && now.videoSessionId === savingFor ? { videoSessionId: savingFor, busy: false, message } : now));
-    setCueSave({ videoSessionId: savingFor, busy: true, message: '' });
+    // A file's button is locked while its save is out (cueSaves[...].busy), so
+    // at most one save per file is running, and this entry is its own.
+    const settle = (message: string) => setCueSaves((now) => ({ ...now, [savingFor]: { busy: false, message } }));
+    setCueSaves((now) => ({ ...now, [savingFor]: { busy: true, message: '' } }));
     try {
       const saved = await postSyncCue(savingFor, syncCueMs);
       setFootage((items) =>
@@ -324,7 +327,7 @@ export default function CutStudyClipPage() {
   const opened = footage.find((item) => item.video_session_id === videoSessionId) ?? null;
   const openedTake = marksAvailable && opened?.capture_take_id ? opened.capture_take_id : null;
   const openedCue = marksAvailable && opened?.file_facts ? opened.file_facts.syncCueMs : undefined;
-  const openedCueSave = cueSave && cueSave.videoSessionId === videoSessionId ? cueSave : null;
+  const openedCueSave = videoSessionId ? cueSaves[videoSessionId] ?? null : null;
   const footagePlaying = Boolean(streamUrl) && !streamNotice;
   const spanIsUsable = startMs !== null && endMs !== null && endMs > startMs;
   const canCut = Boolean(projectId) && Boolean(videoSessionId) && spanIsUsable && clipCode.trim().length > 0;
