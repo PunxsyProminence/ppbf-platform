@@ -233,11 +233,11 @@ function coach() {
   return { accountId: 'acct-coach', role: 'coach', organizationId: ORG, athleteId: null } as never;
 }
 
-function decisionRequest(decision: string): NextRequest {
+function decisionRequest(decision: string, extra: Record<string, unknown> = {}): NextRequest {
   return new NextRequest('https://ppbf.example/api/pilot/profile/photo/review', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ account_id: SUBJECT, decision }),
+    body: JSON.stringify({ account_id: SUBJECT, decision, ...extra }),
   });
 }
 
@@ -479,14 +479,15 @@ describe('POST /api/pilot/profile/photo/review -- a release rests on a look at T
   });
 });
 
-/* Lane FIX-PRIV item 1 (Q1 A, OVERWATCH comment 7445501925 on #2458): THIS
-   ROUTE DECIDES ONLY A PORTRAIT THAT IS STILL PENDING. The coach screen lists
-   pending portraits and the look route serves only pending ones, but a list
-   on screen can be minutes old. Compared against the state the route had just
-   read, a stale "block" on a portrait another reviewer had already released
-   deleted it, and a stale "release" re-recorded the reviewer. The expected
-   state is now 'pending_review' on both writes, the same as the admin console
-   (admin/portrait-review/route.ts). */
+/* Lane FIX-PRIV item 1 (reopened Q1 A, OVERWATCH comment 7445894278 on
+   #2460): A CLICK MADE ON A PENDING PORTRAIT DECIDES ONLY A PORTRAIT THAT IS
+   STILL PENDING. The coach screen lists pending portraits and sends no
+   expected_state, but a list on screen can be minutes old. Compared against
+   the state the route had just read, a stale "block" on a portrait another
+   reviewer had already released deleted it, and a stale "release" re-recorded
+   the reviewer. The expected state on the write is now the one the reviewer
+   acted on, 'pending_review' unless a takedown says 'released' (see the
+   takedown tests below). */
 describe('POST /api/pilot/profile/photo/review -- a stale list cannot re-decide a portrait (FIX-PRIV item 1)', () => {
   test('a block of a portrait already released elsewhere is refused, and nothing is deleted', async () => {
     seedRow({ photo_review_state: 'released', photo_reviewed_by_account_id: 'acct-other-coach' });
@@ -609,5 +610,101 @@ describe('POST /api/pilot/profile/photo/review -- a release is bound to the byte
     expect(response.status).toBe(200);
     expect(row.photo_review_state).toBe('blocked');
     expect(mockDeleteBlob).toHaveBeenCalled();
+  });
+});
+
+/* The staff takedown stays (reopened Q1 A, OVERWATCH comment 7445894278 on
+   #2460). A guardian has no takedown route of their own; they ask staff to
+   block, and this route is that block (docs/capabilities/GATES.md:184-188).
+   The reviewer says they mean a released portrait with expected_state, and
+   the write is still guarded on that state and on the photograph. */
+describe('POST /api/pilot/profile/photo/review -- a deliberate takedown of a released portrait (FIX-PRIV item 1)', () => {
+  test('a released portrait blocked with expected_state "released" is taken down, bytes and all', async () => {
+    seedRow({ photo_review_state: 'released', photo_reviewed_by_account_id: 'acct-other-coach' });
+
+    const response = await POST(decisionRequest('block', { expected_state: 'released' }));
+
+    expect(response.status).toBe(200);
+    expect(row.photo_review_state).toBe('blocked');
+    expect(row.photo_blob_path).toBeNull();
+    expect(row.photo_reviewed_by_account_id).toBe('acct-coach');
+    expect(mockDeleteBlob).toHaveBeenCalledWith('portrait/org-a/acct-athlete/portrait.jpg');
+  });
+
+  test('a released portrait blocked with nothing sent answers 409 and stays', async () => {
+    seedRow({ photo_review_state: 'released' });
+
+    const response = await POST(decisionRequest('block'));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('released');
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+  });
+
+  test('a takedown cannot hit a replacement uploaded in the gap: nothing is deleted', async () => {
+    seedRow({ photo_review_state: 'released' });
+    onProfileRead = replacementUploadCommits;
+
+    const response = await POST(decisionRequest('block', { expected_state: 'released' }));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('pending_review');
+    expect(row.photo_blob_path).not.toBeNull();
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+  });
+
+  test('a takedown sent for a portrait that is still pending answers 409', async () => {
+    const response = await POST(decisionRequest('block', { expected_state: 'released' }));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('pending_review');
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+  });
+
+  test('a release is made only from pending review', async () => {
+    seedRow({ photo_review_state: 'released', photo_reviewed_by_account_id: 'acct-other-coach' });
+
+    const response = await POST(decisionRequest('release', { expected_state: 'released' }));
+
+    expect(response.status).toBe(400);
+    expect(row.photo_reviewed_by_account_id).toBe('acct-other-coach');
+    expect(statements.some((sql) => /update pilot\.account_profiles/.test(sql))).toBe(false);
+  });
+
+  test.each(['blocked', 'removed', '', 7, null])('expected_state %p is refused before anything is read', async (value) => {
+    const response = await POST(decisionRequest('block', { expected_state: value }));
+
+    expect(response.status).toBe(400);
+    expect(statements).toHaveLength(0);
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+  });
+
+  test('expected_state "pending_review" sent explicitly is the default, unchanged', async () => {
+    const response = await POST(decisionRequest('block', { expected_state: 'pending_review' }));
+
+    expect(response.status).toBe(200);
+    expect(row.photo_review_state).toBe('blocked');
+  });
+
+  test('a takedown is bound to the bytes too: changed bytes lose and nothing is deleted (FIX-PRIV item 2)', async () => {
+    seedRow({ photo_review_state: 'released' });
+    onProfileRead = () => {
+      row.photo_sha256 = REPLACEMENT_SHA256;
+    };
+
+    const response = await POST(decisionRequest('block', { expected_state: 'released' }));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('released');
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+  });
+
+  test('a released portrait with no hash can still be taken down (Q2 A: refusing is never slowed)', async () => {
+    seedRow({ photo_review_state: 'released', photo_sha256: null });
+
+    const response = await POST(decisionRequest('block', { expected_state: 'released' }));
+
+    expect(response.status).toBe(200);
+    expect(row.photo_review_state).toBe('blocked');
   });
 });

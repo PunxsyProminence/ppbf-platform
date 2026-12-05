@@ -67,7 +67,7 @@ export async function POST(request: NextRequest) {
     requireRole(principal, ['organization_admin', 'admin', 'coach']);
 
     const body = (await request.json().catch(() => null)) as
-      | { account_id?: unknown; decision?: unknown }
+      | { account_id?: unknown; decision?: unknown; expected_state?: unknown }
       | null;
     const accountId = typeof body?.account_id === 'string' ? body.account_id.trim() : '';
     const decision = body?.decision;
@@ -76,6 +76,29 @@ export async function POST(request: NextRequest) {
     }
     if (decision !== 'release' && decision !== 'block') {
       return NextResponse.json({ ok: false, error: 'decision must be "release" or "block".' }, { status: 400 });
+    }
+
+    // WHICH STATE THE REVIEWER ACTED ON (lane FIX-PRIV item 1; reopened Q1 A,
+    // OVERWATCH comment 7445894278 on #2460). Absent, it is 'pending_review':
+    // the coach screen sends nothing, and a list that is minutes old cannot
+    // decide a portrait somebody else already decided. 'released' is sent only
+    // to take down a portrait already released -- the documented route for a
+    // guardian's request (docs/capabilities/GATES.md:184-188) -- and is
+    // accepted for a block only. A release is made from 'pending_review' and
+    // nowhere else.
+    const rawExpectedState = body?.expected_state;
+    const expectedState = rawExpectedState === undefined ? 'pending_review' : rawExpectedState;
+    if (expectedState !== 'pending_review' && expectedState !== 'released') {
+      return NextResponse.json(
+        { ok: false, error: 'expected_state must be "pending_review" or "released".' },
+        { status: 400 },
+      );
+    }
+    if (decision === 'release' && expectedState !== 'pending_review') {
+      return NextResponse.json(
+        { ok: false, error: 'A portrait is released only from pending review.' },
+        { status: 400 },
+      );
     }
 
     const identity = await getSubjectIdentity(principal.organizationId, accountId);
@@ -122,18 +145,20 @@ export async function POST(request: NextRequest) {
     // Both halves of the CAS ride on the UPDATE: the state, and
     // photo_uploaded_at, which is the photograph's identity (the blob path is
     // deliberately account-stable, so it does NOT move on a replacement --
-    // see setPhoto). Zero rows matched is the denial. This is the same guard
-    // the sibling admin console (admin/portrait-review) already carries, and
-    // the same shape as video/[videoId]/release repeating its state predicate
-    // on the write.
+    // see setPhoto). Zero rows matched is the denial. The sibling admin
+    // console (admin/portrait-review) guards its approve on both halves and
+    // its reject on the state half only; this route guards both decisions on
+    // both. The shape is the one video/[videoId]/release uses, repeating its
+    // state predicate on the write.
     //
-    // The state half is 'pending_review', not the state this read returned
-    // (lane FIX-PRIV item 1; Q1 A, OVERWATCH comment 7445501925 on #2458).
-    // This route is the exit from pending, and a reviewer's list can be
-    // minutes old. Matched against the state as read, a stale "block" on a
-    // portrait another reviewer had already released deleted it, and a stale
-    // "release" re-recorded the reviewer. A portrait that is no longer
-    // pending is not decided again here; the answer is the 409 below.
+    // The state half is the state the reviewer said they acted on
+    // (expectedState above), never the state this read returned (lane
+    // FIX-PRIV item 1; reopened Q1 A, OVERWATCH comment 7445894278 on #2460).
+    // A reviewer's list can be minutes old. Matched against the state as
+    // read, a stale "block" on a portrait another reviewer had already
+    // released deleted it, and a stale "release" re-recorded the reviewer.
+    // Now a click made on a pending portrait that is no longer pending gets
+    // the 409 below, and a takedown says it means a released one.
     //
     // Block CASes FIRST and deletes only after it has won, so a reviewer who
     // loses the race never destroys bytes another decision is still using.
@@ -230,7 +255,7 @@ export async function POST(request: NextRequest) {
           accountId,
           'blocked',
           principal.accountId,
-          'pending_review',
+          expectedState,
           profile.photoUploadedAt,
           profile.photoSha256 ?? undefined,
         );
