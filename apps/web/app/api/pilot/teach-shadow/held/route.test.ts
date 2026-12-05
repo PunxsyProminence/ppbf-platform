@@ -4,6 +4,7 @@ import { query } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { getVideoReleasePolicy } from '@/src/server/pilot/videoReleasePolicy';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
+import { readFileFacts } from '@/src/server/pilot/teachShadow/takeMarks';
 
 import { GET } from './route';
 
@@ -21,9 +22,24 @@ jest.mock('@/src/server/pilot/videoReleasePolicy', () => {
   return { ...actual, getVideoReleasePolicy: jest.fn(async () => 'scan_required') };
 });
 
+// The angle is read through takeMarks.ts (PUNCH-1, PR 2b; 2a-Q1 A); its own
+// suites and 1c's real-database suite cover the read. Unless a test says
+// otherwise, the migration is not applied. The list's skip-on-failure wrapper
+// is the real one.
+jest.mock('@/src/server/pilot/teachShadow/takeMarks', () => ({
+  readForListOrSkip: jest.requireActual('@/src/server/pilot/teachShadow/takeMarks').readForListOrSkip,
+  readFileFacts: jest.fn(),
+}));
+
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockQuery = query as jest.Mock;
 const mockPolicy = getVideoReleasePolicy as jest.Mock;
+const mockReadFileFacts = readFileFacts as jest.Mock;
+
+beforeEach(() => {
+  mockReadFileFacts.mockReset();
+  mockReadFileFacts.mockResolvedValue('not_applied');
+});
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -170,4 +186,64 @@ test('an invalid limit is refused before anything is read', async () => {
 
   expect(response.status).toBe(400);
   expect(mockQuery).not.toHaveBeenCalled();
+});
+
+describe('the angle each held file was filmed from (PUNCH-1, PR 2b; 2a-Q1 A)', () => {
+  const facts = (videoSessionId: string, cameraAngle: string | null) => ({
+    videoSessionId, cameraAngle, cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null,
+  });
+
+  test('before the migration every angle is null and the list is otherwise as before', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal());
+    mockQuery.mockResolvedValueOnce([heldRow()]);
+
+    const body = await (await GET(request())).json();
+
+    expect(mockReadFileFacts).toHaveBeenCalledWith('org-1', ['vs-1']);
+    const { camera_angle: angle, ...rest } = body.items[0];
+    expect(angle).toBeNull();
+    expect(rest).toStrictEqual({ ...heldRow(), releasable: true, refused_by_scan: false });
+  });
+
+  test('with the migration each file carries its own picked angle, read for this gym once', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal());
+    mockQuery.mockResolvedValueOnce([
+      heldRow({ video_session_id: 'vs-1', camera_view: null }),
+      heldRow({ video_session_id: 'vs-2' }),
+    ]);
+    mockReadFileFacts.mockResolvedValue(new Map([['vs-1', facts('vs-1', 'front_45')]]));
+
+    const body = await (await GET(request())).json();
+
+    expect(mockReadFileFacts).toHaveBeenCalledTimes(1);
+    expect(mockReadFileFacts).toHaveBeenCalledWith('org-1', ['vs-1', 'vs-2']);
+    expect(body.items.map((item: { camera_angle: string | null }) => item.camera_angle)).toStrictEqual(['front_45', null]);
+    // The typed view is passed on as stored; the angle is not written into it.
+    expect(body.items.map((item: { camera_view: string | null }) => item.camera_view)).toStrictEqual([null, 'front']);
+  });
+
+  test('a failed angle read never fails the list', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal());
+    mockQuery.mockResolvedValueOnce([heldRow()]);
+    mockReadFileFacts.mockRejectedValue(Object.assign(new Error('connection lost'), { code: '08006' }));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const response = await GET(request());
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body.items[0]).toMatchObject({ video_session_id: 'vs-1', camera_angle: null });
+    expect(warn).toHaveBeenCalledWith('held footage marks read failed', { code: '08006' });
+    warn.mockRestore();
+  });
+
+  test('an empty list reads no angles', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal());
+    mockQuery.mockResolvedValueOnce([]);
+
+    const body = await (await GET(request())).json();
+
+    expect(body.items).toStrictEqual([]);
+    expect(mockReadFileFacts).not.toHaveBeenCalled();
+  });
 });
