@@ -64,6 +64,16 @@ describe('unbindMicrosoftIdentity', () => {
     expect(writes()).toHaveLength(0);
   });
 
+  // OFF-1 leftover (OVERWATCH A on #2404; OD-2026-12-04-002 call 1): a login moved to another gym
+  // keeps its old gym's membership row active (auth.ts upsertOrganizationMembership), so the
+  // membership alone does not make it the old gym's own. Its home gym must be the admin's too.
+  test('an organization admin\'s lookup also requires the account\'s home gym to be their own', async () => {
+    await expect(unbindMicrosoftIdentity(orgAdmin, 'target')).rejects.toThrow('Not found: account');
+    const [sql, params] = currentClient.query.mock.calls[0];
+    expect(sql).toMatch(/a\.organization_id = \$2/);
+    expect(params).toEqual(['target', 'org-1']);
+  });
+
   test('an organization admin cannot reach the platform owner, and the refusal reads like a missing account', async () => {
     currentClient.query.mockResolvedValueOnce({
       rows: [{ account_id: 'target', organization_id: 'org-1', is_platform_owner: true, microsoft_oid: 'oid-1234', microsoft_tid: 'tid' }],
@@ -76,6 +86,7 @@ describe('unbindMicrosoftIdentity', () => {
     await expect(unbindMicrosoftIdentity(owner, 'target')).rejects.toThrow('Not found: account');
     const [sql, params] = currentClient.query.mock.calls[0];
     expect(sql).not.toMatch(/organization_memberships/);
+    expect(sql).not.toMatch(/organization_id = \$/);
     expect(params).toEqual(['target']);
   });
 
