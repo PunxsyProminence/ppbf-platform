@@ -260,7 +260,7 @@ async function insertTemplateRows(
        (organization_id, template_id, lineage_id, version, name, session_type, difficulty, age_band, active,
         duration_minutes, intent)
      values ($1,$2,$2,1,$3,'technical','intermediate','any',true,$4,$5)`,
-    [gym.organizationId, template.template_id, template.name, Number(template.duration_minutes), template.intent],
+    [gym.organizationId, template.template_id, template.name, template.duration_minutes === '' ? null : Number(template.duration_minutes), template.intent],
   );
   const orNull = (cell: string) => (cell === '' ? null : cell);
   for (const item of items) {
@@ -606,6 +606,29 @@ describe('making a session script from a workout template', () => {
     ]);
     // The last block ends at 14, but the plan runs to 17: longer than the template's stated 15.
     expect(detail?.total_minutes).toBe(17);
+  });
+
+  // Jason, 2026-12-04 (lane NOTSET; Q1 A on #2437): not set stays not set. Under the stated-length
+  // rule this plan would read 25 min: step a's 20, then 5 for step b, which states none.
+  test('a plan made from a template whose length is not set states no length; its blocks still run as before', async () => {
+    const gym = await newGym('not-set');
+    const step = (item_id: string, ordinal: number, duration_minutes: string) => ({
+      item_id, ordinal: String(ordinal), block: 'technical', drill_id: '', free_text_drill: `Step ${item_id}`,
+      scale_level: '', duration_minutes, rep_count: '', contact_level: 'none', coach_note: '', details: '',
+    });
+    await insertTemplateRows(gym, { template_id: 'wtp_notset', name: 'Length not set', duration_minutes: '', intent: 'Fixture intent' }, [
+      step('wti_a', 1, '20'),
+      step('wti_b', 2, ''),
+    ], new Map());
+
+    const created = await create(gym, undefined, 'wtp_notset');
+
+    const detail = await getSessionScriptWithDetail(gym.organizationId, created.script_id);
+    expect(detail?.blocks.map((block) => [block.block_label, block.start_offset_min, block.end_offset_min])).toEqual([
+      ['Step wti_a', 0, 20],
+      ['Step wti_b', 20, 25],
+    ]);
+    expect(detail?.total_minutes).toBeNull();
   });
 
   test('the contact label reads the blocks in the order the plan runs them, either way', async () => {
@@ -988,6 +1011,51 @@ describe('editing a session script', () => {
 
     expect(await storedBytes(owner, created.script_id)).toBe(bytes);
     expect(await counts(owner)).toEqual({ scripts: 1, blocks: 3, audit: 1 });
+  });
+
+  // App Overwatch, Q4 = A on #2441 (lane NOTSET): a plan made with no stated length keeps none
+  // after an edit, as it is made with none (Q1 A on #2437). Reviewer D's probe on PR-3: under the
+  // old rule, shortening step a stated 25, step b's end, 5 of whose minutes nobody wrote.
+  test('a plan with no stated length keeps none when it is renamed, a block is shortened or a block is added', async () => {
+    const gym = await newGym('not-set-edit');
+    const step = (item_id: string, ordinal: number, duration_minutes: string) => ({
+      item_id, ordinal: String(ordinal), block: 'technical', drill_id: '', free_text_drill: `Step ${item_id}`,
+      scale_level: '', duration_minutes, rep_count: '', contact_level: 'none', coach_note: '', details: '',
+    });
+    await insertTemplateRows(gym, { template_id: 'wtp_notset_edit', name: 'Length not set', duration_minutes: '', intent: 'Fixture intent' }, [
+      step('wti_a', 1, '20'),
+      step('wti_b', 2, ''),
+    ], new Map());
+    const created = await create(gym, undefined, 'wtp_notset_edit');
+    const read = async () => (await getSessionScriptWithDetail(gym.organizationId, created.script_id))!;
+    const [a, b] = (await read()).blocks;
+
+    await edit(gym, created.script_id, { name: 'Renamed, length not set' });
+    expect(await read()).toMatchObject({ name: 'Renamed, length not set', total_minutes: null });
+
+    await edit(gym, created.script_id, {
+      blocks: [{ block_id: a.block_id, block_label: a.block_label, start_offset_min: 0, end_offset_min: 18 }],
+    });
+    const shortened = await read();
+    expect(shortened.blocks.map((block) => [block.block_id, block.start_offset_min, block.end_offset_min])).toEqual([
+      [a.block_id, 0, 18],
+      [b.block_id, 20, 25],
+    ]);
+    expect(shortened.total_minutes).toBeNull();
+
+    await edit(gym, created.script_id, {
+      add: [{
+        ref: 't', kind: 'text', block_kind: 'reflection', block_label: 'Cool-down talk', text: 'What did you feel?',
+        contact_level: 'none', start_offset_min: 25, end_offset_min: 40,
+      }],
+    });
+    const added = await read();
+    expect(added.blocks.map((block) => [block.block_label, block.start_offset_min, block.end_offset_min])).toEqual([
+      ['Step wti_a', 0, 18],
+      ['Step wti_b', 20, 25],
+      ['Cool-down talk', 25, 40],
+    ]);
+    expect(added).toMatchObject({ version: 1, total_minutes: null });
   });
 });
 
