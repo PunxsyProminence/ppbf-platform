@@ -19,6 +19,11 @@
 //   * cross-organization references are refused structurally
 //   * deleting the source video takes a 'gold' + LOCKED_TEST record with it --
 //     the single hardest row in this schema to delete on purpose
+//   * held-out boxers (item 7, PR 7b-1): a take naming one, as either fighter,
+//     is held out whole -- nomination refuses anything looser than
+//     LOCKED_TEST, promotion and holding a boxer out tighten -- and a promoter
+//     names whose body points become gold, as the resolution allows (7-Q1 A),
+//     only from a take confirmed adults-only (7-Q4 A)
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -36,6 +41,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
 
 import { seedCaptureTake } from '../../testing/captureFixture';
+import { BODY_POINTS_BY_VERSION } from './calibration/ontology';
 
 jest.setTimeout(180_000);
 
@@ -68,6 +74,13 @@ const ADJUDICATION_SQL = 'pilot_slice_postgres_calibration_adjudication_migratio
 // this suite adjudicates in needs the superseding migration too.
 const REVISIONS_SQL = 'pilot_slice_postgres_calibration_adjudication_revisions_migration.sql';
 const GOLD_SQL = 'pilot_slice_postgres_calibration_gold_migration.sql';
+// Item 7 (PR 7b-1), in the workflow's order: the body-point tables after gold,
+// so a 0.4 reading is submitted only with every point; the take marks, which
+// give a take its boxers; then the held-out boxers and the gold body readings.
+const BODY_POINTS_SQL = 'pilot_slice_postgres_calibration_body_points_migration.sql';
+const BODY_POINT_RULES_SQL = 'pilot_slice_postgres_calibration_body_point_rules_migration.sql';
+const TAKE_MARKS_SQL = 'pilot_slice_postgres_capture_take_marks_migration.sql';
+const GOLD_BODY_POINTS_SQL = 'pilot_slice_postgres_calibration_gold_body_points_migration.sql';
 
 const ORG_ID = 'org-gold';
 const OTHER_ORG_ID = 'org-gold-other';
@@ -387,9 +400,13 @@ beforeAll(async () => {
     ADJUDICATION_SQL,
     REVISIONS_SQL,
     GOLD_SQL,
+    BODY_POINTS_SQL,
+    BODY_POINT_RULES_SQL,
     'pilot_slice_postgres_calibration_remark_pass_migration.sql',
     // annotations.ts reads received_from_event_id (plan PR #2350, RP-2).
     'pilot_slice_postgres_calibration_received_punch_migration.sql',
+    TAKE_MARKS_SQL,
+    GOLD_BODY_POINTS_SQL,
   ]) {
     await migrateClient.query(await readMigration(file));
   }
@@ -1400,5 +1417,804 @@ describe('withdrawn footage cannot become reference data', () => {
     });
 
     expect(promoted.governance_state).toBe('gold');
+  });
+});
+
+/*
+ * HELD-OUT BOXERS AND GOLD BODY POINTS (item 7, PR 7b-1; design comment
+ * 7412496660, OVERWATCH GO 7412772776, 7-Q1 to 7-Q4 all A).
+ *
+ * Hold-out works by take: a take that names a held-out boxer, as Fighter 1 or
+ * Fighter 2, is held out whole. Every test here films its own takes and adds
+ * its own boxers, because a held-out boxer is never put back (7-Q3 A), and the
+ * take seedTenancy shares must stay free of boxers for the rest of the file.
+ */
+describe('held-out boxers and gold body points (item 7)', () => {
+  const V04 = 'boxing-ontology-0.4';
+  const EV_START = 1_000;
+  const EV_END = 1_400;
+  const EV_CONTACT = 1_250;
+  const BODY_PROJECT_ID = crypto.randomUUID();
+  let boxerCount = 0;
+  let footageCount = 0;
+
+  type Refusal = { message?: string; status?: number; code?: string; detail?: unknown };
+  const refusalOf = (work: Promise<unknown>): Promise<Refusal | null> =>
+    work.then(() => null, (error: unknown) => error as Refusal);
+
+  /** A refusal names no row: none of these ids is in its message, and it carries no `detail`. */
+  function expectNoIds(refusal: Refusal | null, ids: string[]): void {
+    expect(refusal).not.toBeNull();
+    for (const id of ids) expect(refusal?.message).not.toContain(id);
+    expect(refusal?.detail).toBeUndefined();
+  }
+
+  async function withClient<T>(work: (client: Client) => Promise<T>): Promise<T> {
+    const client = await freshClient();
+    try {
+      return await work(client);
+    } finally {
+      await client.end();
+    }
+  }
+
+  function insertRow(client: Client, table: string, row: Record<string, unknown>) {
+    const columns = Object.keys(row);
+    return client.query(
+      `insert into ${table} (${columns.join(', ')}) values (${columns.map((_, index) => `$${index + 1}`).join(', ')})`,
+      Object.values(row),
+    );
+  }
+
+  /** A boxer: a numbered group in a gym, naming nobody. */
+  async function newBoxer(organizationId = ORG_ID): Promise<string> {
+    boxerCount += 1;
+    const boxerGroupId = crypto.randomUUID();
+    await withClient((client) =>
+      insertRow(client, 'pilot.teach_boxer_groups', {
+        boxer_group_id: boxerGroupId,
+        organization_id: organizationId,
+        group_number: boxerCount,
+      }),
+    );
+    return boxerGroupId;
+  }
+
+  /** Holds a boxer out by the row alone, so a test of nominate or promote does not lean on holdOutBoxerGroup. */
+  async function holdOutByRow(boxerGroupId: string): Promise<void> {
+    await withClient((client) =>
+      insertRow(client, 'pilot.teach_heldout_boxer_groups', { organization_id: ORG_ID, boxer_group_id: boxerGroupId }),
+    );
+  }
+
+  /** Teaching footage on a take of its own, naming these boxers; confirmed adults-only unless told otherwise. */
+  async function footage(
+    { fighter1 = null, fighter2 = null, adultsOnly = true }: { fighter1?: string | null; fighter2?: string | null; adultsOnly?: boolean } = {},
+  ): Promise<string> {
+    footageCount += 1;
+    const suffix = `i7n${footageCount}`;
+    const videoId = `vs-gold-${suffix}`;
+    await withClient(async (client) => {
+      const take = await seedCaptureTake(client, { organizationId: ORG_ID, createdByAccountId: ANNOTATOR_A, suffix });
+      await client.query(
+        `update pilot.capture_takes
+            set fighter_1_boxer_group_id = $2, fighter_2_boxer_group_id = $3,
+                adults_only_confirmed_at = case when $4::boolean then now() end
+          where organization_id = $1 and capture_take_id = $5`,
+        [ORG_ID, fighter1, fighter2, adultsOnly, take.captureTakeId],
+      );
+      await client.query(
+        `insert into pilot.video_sessions
+           (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title,
+            blob_path, file_name, file_size_bytes, mime_type, status, recording_session_id, capture_take_id)
+         values ($1, $2, $3, null, 'Sparring', $4, 'g.mp4', 2048, 'video/mp4', 'ready', $5, $6)`,
+        [videoId, ORG_ID, ANNOTATOR_A, `p/${videoId}.mp4`, take.recordingSessionId, take.captureTakeId],
+      );
+    });
+    return videoId;
+  }
+
+  function nominate(adjudicationId: string, eligibility: 'TRAINING_ELIGIBLE' | 'VALIDATION_ONLY' | 'LOCKED_TEST' = 'TRAINING_ELIGIBLE') {
+    return gold.nominateGoldCandidate({ organizationId: ORG_ID, goldRecordId: crypto.randomUUID(), adjudicationId, eligibility });
+  }
+
+  function storedRecord(goldRecordId: string) {
+    return withClient(async (client) => (await client.query(
+      `select governance_state, eligibility, promoted_by_account_id, promoted_at
+         from pilot.calibration_gold_records where organization_id = $1 and gold_record_id = $2`,
+      [ORG_ID, goldRecordId],
+    )).rows[0]);
+  }
+
+  function readingsOf(goldRecordId: string) {
+    return withClient(async (client) => (await client.query(
+      `select from_set, annotation_set_id, source_event_id
+         from pilot.calibration_gold_body_readings where organization_id = $1 and gold_record_id = $2`,
+      [ORG_ID, goldRecordId],
+    )).rows);
+  }
+
+  /** A complete 0.4 event: a landed punch, its stance type, and three moments with every point placed. */
+  async function seedBodyEvent(client: Client, clipId: string, setId: string, eventId: string): Promise<void> {
+    await insertRow(client, 'pilot.calibration_annotation_events', {
+      organization_id: ORG_ID,
+      event_id: eventId,
+      annotation_set_id: setId,
+      calibration_clip_id: clipId,
+      clip_start_ms: CLIP_START_MS,
+      clip_end_ms: CLIP_END_MS,
+      event_class: 'punch',
+      actor_track: 'red',
+      start_ms: EV_START,
+      end_ms: EV_END,
+      contact_ms: EV_CONTACT,
+      physical_hand: 'left',
+      hand_role: 'lead',
+      punch_type: 'lead_straight',
+      target_zone: 'head',
+      contact_result: 'clean_target_contact',
+      visibility: 'clear',
+      certainty: 'clear',
+    });
+    await insertRow(client, 'pilot.calibration_event_stance_labels', {
+      organization_id: ORG_ID,
+      annotation_set_id: setId,
+      event_id: eventId,
+      stance_type: 'usa_boxing__classic',
+    });
+    for (const [slot, kind, observationMs] of [
+      ['start', 'start', EV_START],
+      ['middle', 'contact', EV_CONTACT],
+      ['end', 'end', EV_END],
+    ] as const) {
+      const momentId = `${eventId}-${slot}`;
+      await insertRow(client, 'pilot.calibration_body_moments', {
+        organization_id: ORG_ID,
+        body_moment_id: momentId,
+        annotation_set_id: setId,
+        calibration_clip_id: clipId,
+        event_id: eventId,
+        event_start_ms: EV_START,
+        event_end_ms: EV_END,
+        moment_slot: slot,
+        moment_kind: kind,
+        observation_ms: observationMs,
+        lead_side: 'orthodox',
+        guard_type: 'usa_boxing__high_double_guard',
+      });
+      await client.query(
+        `insert into pilot.calibration_body_points
+           (organization_id, body_point_id, annotation_set_id, body_moment_id, point_code, state, x_norm, y_norm)
+         select $1, $3 || '-' || code, $2, $3, code, 'placed', 0.5, 0.5 from unnest($4::text[]) as code`,
+        [ORG_ID, setId, momentId, BODY_POINTS_BY_VERSION[V04]],
+      );
+    }
+  }
+
+  /** Two coaches' complete 0.4 readings of a new clip of this footage, settled with this resolution. */
+  async function stageWithBodyPoints(videoId: string, resolution: string, verdict: string | null = null) {
+    const clipId = crypto.randomUUID();
+    const ids = {
+      setA: crypto.randomUUID(),
+      setB: crypto.randomUUID(),
+      eventA: crypto.randomUUID(),
+      eventB: crypto.randomUUID(),
+      adjudicationId: crypto.randomUUID(),
+    };
+    await withClient(async (client) => {
+      await insertRow(client, 'pilot.calibration_clips', {
+        organization_id: ORG_ID,
+        calibration_clip_id: clipId,
+        calibration_project_id: BODY_PROJECT_ID,
+        video_session_id: videoId,
+        clip_code: `GB-${clipId}`,
+        start_ms: CLIP_START_MS,
+        end_ms: CLIP_END_MS,
+        primary_sampling_reason: 'isolated_punch',
+        created_by_account_id: ANNOTATOR_A,
+      });
+      for (const [setId, eventId, annotator] of [
+        [ids.setA, ids.eventA, ANNOTATOR_A],
+        [ids.setB, ids.eventB, ANNOTATOR_B],
+      ] as const) {
+        await insertRow(client, 'pilot.calibration_annotation_sets', {
+          organization_id: ORG_ID,
+          annotation_set_id: setId,
+          calibration_clip_id: clipId,
+          annotator_account_id: annotator,
+          ontology_version: V04,
+          status: 'in_progress',
+        });
+        await seedBodyEvent(client, clipId, setId, eventId);
+        await client.query(
+          `update pilot.calibration_annotation_sets set status = 'submitted', submitted_at = now()
+            where organization_id = $1 and annotation_set_id = $2`,
+          [ORG_ID, setId],
+        );
+      }
+      await insertRow(client, 'pilot.calibration_adjudications', {
+        organization_id: ORG_ID,
+        adjudication_id: ids.adjudicationId,
+        calibration_clip_id: clipId,
+        annotation_set_id_a: ids.setA,
+        annotation_set_id_b: ids.setB,
+        source_event_id_a: ids.eventA,
+        source_event_id_b: ids.eventB,
+        resolution_type: resolution,
+        missed_event_verdict: verdict,
+        adjudicator_account_id: ADJUDICATOR,
+        ontology_version: V04,
+      });
+    });
+    return { ...ids, clipId };
+  }
+
+  /** A later revision of the same disagreement (the revisions trigger numbers it), settled as `resolution`. */
+  async function correctAdjudication(ids: Awaited<ReturnType<typeof stageWithBodyPoints>>, resolution: string) {
+    await withClient((client) =>
+      insertRow(client, 'pilot.calibration_adjudications', {
+        organization_id: ORG_ID,
+        adjudication_id: crypto.randomUUID(),
+        calibration_clip_id: ids.clipId,
+        annotation_set_id_a: ids.setA,
+        annotation_set_id_b: ids.setB,
+        source_event_id_a: ids.eventA,
+        source_event_id_b: ids.eventB,
+        resolution_type: resolution,
+        adjudicator_account_id: ADJUDICATOR,
+        ontology_version: V04,
+      }),
+    );
+  }
+
+  /**
+   * Runs `work` while a temporary trigger pauses one statement for a second, the race technique of the review's
+   * probes: `timing` and `level` place the trigger on `table`, and `when` (on new/old) says which statement pauses.
+   */
+  async function withPause<T>(
+    { timing, table, level = 'row', when = 'true' }: { timing: string; table: string; level?: 'row' | 'statement'; when?: string },
+    work: () => Promise<T>,
+  ): Promise<T> {
+    await withClient((client) => client.query(`
+      create or replace function pilot.gold_test_pause() returns trigger language plpgsql as $f$
+      begin if ${when} then perform pg_sleep(1); end if; return new; end $f$;
+      create trigger gold_test_pause ${timing} on ${table} for each ${level} execute function pilot.gold_test_pause();`));
+    try {
+      return await work();
+    } finally {
+      await withClient((client) => client.query(`drop trigger gold_test_pause on ${table}; drop function pilot.gold_test_pause();`));
+    }
+  }
+
+  /** Waits until another session in this database is inside pg_sleep: the paused side has reached its pause. */
+  async function untilPaused(): Promise<void> {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const paused = await withClient((client) => client.query(
+        `select 1 from pg_stat_activity where datname = current_database() and wait_event = 'PgSleep' and pid <> pg_backend_pid()`,
+      ));
+      if (paused.rows.length > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error('the paused side never reached its pause');
+  }
+
+  /** A promise whose rejection is reported where it is awaited, not as unhandled meanwhile. */
+  function started<T>(work: Promise<T>): Promise<T> {
+    work.catch(() => undefined);
+    return work;
+  }
+
+  beforeAll(async () => {
+    await withClient((client) =>
+      insertRow(client, 'pilot.calibration_projects', {
+        organization_id: ORG_ID,
+        calibration_project_id: BODY_PROJECT_ID,
+        name: 'Gold body points study',
+        ontology_version: V04,
+        created_by_account_id: ANNOTATOR_A,
+      }),
+    );
+  });
+
+  test('nomination refuses anything looser than LOCKED_TEST on a take naming a held-out boxer, as Fighter 1 or Fighter 2', async () => {
+    const heldOut = await newBoxer();
+    const other = await newBoxer();
+    await holdOutByRow(heldOut);
+    for (const [code, boxers] of [
+      ['F1', { fighter1: heldOut }],
+      ['F2', { fighter1: other, fighter2: heldOut }],
+    ] as const) {
+      const videoId = await footage(boxers);
+      const staged = await stage({ clipCode: `G-HELD-NOM-${code}`, videoId });
+      for (const eligibility of ['TRAINING_ELIGIBLE', 'VALIDATION_ONLY'] as const) {
+        const goldRecordId = crypto.randomUUID();
+        const refused = await refusalOf(
+          gold.nominateGoldCandidate({ organizationId: ORG_ID, goldRecordId, adjudicationId: staged.adjudicationId, eligibility }),
+        );
+        expect(refused?.message).toMatch(/^Missing eligibility: .*held-out boxer.*LOCKED_TEST/);
+        expectNoIds(refused, [heldOut, other, videoId, staged.adjudicationId, goldRecordId]);
+        expect(await storedRecord(goldRecordId)).toBeUndefined();
+      }
+      expect((await nominate(staged.adjudicationId, 'LOCKED_TEST')).eligibility).toBe('LOCKED_TEST');
+    }
+  });
+
+  test('a take naming only boxers who are not held out nominates at any eligibility', async () => {
+    const staged = await stage({ clipCode: 'G-HELD-NONE', videoId: await footage({ fighter1: await newBoxer() }) });
+    expect((await nominate(staged.adjudicationId, 'TRAINING_ELIGIBLE')).eligibility).toBe('TRAINING_ELIGIBLE');
+  });
+
+  test('promotion tightens a record whose take names a held-out boxer to LOCKED_TEST, says so, and touches no other record', async () => {
+    const heldOut = await newBoxer();
+    const other = await newBoxer();
+    const heldVideo = await footage({ fighter1: other, fighter2: heldOut });
+    const otherHeldVideo = await footage({ fighter1: heldOut });
+    const plainVideo = await footage({ fighter1: other });
+    // Nominated before the boxer was held out: the case promotion catches.
+    const loose = await nominate((await stage({ clipCode: 'G-HELD-PRO-T', videoId: heldVideo })).adjudicationId, 'TRAINING_ELIGIBLE');
+    const validation = await nominate((await stage({ clipCode: 'G-HELD-PRO-V', videoId: heldVideo })).adjudicationId, 'VALIDATION_ONLY');
+    const locked = await nominate((await stage({ clipCode: 'G-HELD-PRO-L', videoId: heldVideo })).adjudicationId, 'LOCKED_TEST');
+    const bystander = await nominate((await stage({ clipCode: 'G-HELD-PRO-B', videoId: otherHeldVideo })).adjudicationId, 'TRAINING_ELIGIBLE');
+    const untouched = await nominate((await stage({ clipCode: 'G-HELD-PRO-P', videoId: plainVideo })).adjudicationId, 'VALIDATION_ONLY');
+    await holdOutByRow(heldOut);
+
+    for (const record of [loose, validation]) {
+      const promoted = await gold.promoteGoldRecord({
+        organizationId: ORG_ID,
+        goldRecordId: record.gold_record_id,
+        promotedByAccountId: PROMOTER,
+      });
+      expect(promoted).toMatchObject({ governance_state: 'gold', eligibility: 'LOCKED_TEST', promoted_by_account_id: PROMOTER, heldOutTightened: true });
+      expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'gold', eligibility: 'LOCKED_TEST' });
+    }
+    // One record, one act: a loose record on another of the boxer's takes is left for its own promotion.
+    expect(await storedRecord(bystander.gold_record_id)).toMatchObject({ governance_state: 'candidate', eligibility: 'TRAINING_ELIGIBLE' });
+    // Already LOCKED_TEST, or on a take with no held-out boxer: nothing tightened, and it says so.
+    const already = await gold.promoteGoldRecord({ organizationId: ORG_ID, goldRecordId: locked.gold_record_id, promotedByAccountId: PROMOTER });
+    expect(already).toMatchObject({ governance_state: 'gold', eligibility: 'LOCKED_TEST', heldOutTightened: false });
+    const plain = await gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: untouched.gold_record_id,
+      promotedByAccountId: PROMOTER,
+    });
+    expect(plain).toMatchObject({ governance_state: 'gold', eligibility: 'VALIDATION_ONLY', heldOutTightened: false });
+  });
+
+  test.each([
+    ['accept_a', 'a', true],
+    ['accept_a', 'b', false],
+    ['accept_b', 'b', true],
+    ['accept_b', 'a', false],
+    ['agreement', 'a', true],
+    ['agreement', 'b', true],
+    ['new_adjudicated_value', 'a', false],
+    ['new_adjudicated_value', 'b', false],
+  ] as const)('a %s record promoted with body points from side %s: taken is %s (7-Q1 A)', async (resolution, side, taken) => {
+    const ids = await stageWithBodyPoints(await footage(), resolution);
+    const record = await nominate(ids.adjudicationId);
+    const attempt = gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: side,
+    });
+    if (taken) {
+      expect(await attempt).toMatchObject({ governance_state: 'gold', eligibility: 'TRAINING_ELIGIBLE' });
+      expect(await readingsOf(record.gold_record_id)).toEqual([{
+        from_set: side,
+        annotation_set_id: side === 'a' ? ids.setA : ids.setB,
+        source_event_id: side === 'a' ? ids.eventA : ids.eventB,
+      }]);
+      return;
+    }
+    const refused = await refusalOf(attempt);
+    expect(refused?.message).toMatch(new RegExp(`^Missing body_points_from: .*${resolution}.*side ${side}`));
+    expectNoIds(refused, [...Object.values(ids), record.gold_record_id]);
+    // Refused inside the promotion's transaction, so nothing was kept.
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+    expect(await readingsOf(record.gold_record_id)).toEqual([]);
+  });
+
+  test('7b-1-Q1 A: an adjudication a later revision corrected gives no body points; it still promotes without them', async () => {
+    const ids = await stageWithBodyPoints(await footage(), 'accept_a');
+    const record = await nominate(ids.adjudicationId);
+    await correctAdjudication(ids, 'accept_b');
+    const refused = await refusalOf(gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: 'a',
+    }));
+    expect(refused).toMatchObject({ status: 400 });
+    expect(refused?.message).toMatch(/^Missing body_points_from: .*later revision/);
+    expectNoIds(refused, [...Object.values(ids), record.gold_record_id]);
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+    expect(await readingsOf(record.gold_record_id)).toEqual([]);
+
+    // Unchanged without body points (the owner question on corrected records stays open).
+    await expect(gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+    })).resolves.toMatchObject({ governance_state: 'gold' });
+    expect(await readingsOf(record.gold_record_id)).toEqual([]);
+  });
+
+  test.each([
+    ['agreement', 'neither_valid', 'a'],
+    ['agreement', 'neither_valid', 'b'],
+    ['accept_a', 'b_event_real', 'a'],
+    ['accept_b', 'a_event_real', 'b'],
+    ['agreement', 'a_event_real', 'b'],
+    ['agreement', 'b_event_real', 'a'],
+  ] as const)('7b-1-Q2 A: %s with %s gives no body points from side %s', async (resolution, verdict, side) => {
+    const ids = await stageWithBodyPoints(await footage(), resolution, verdict);
+    const record = await nominate(ids.adjudicationId);
+    const refused = await refusalOf(gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: side,
+    }));
+    expect(refused).toMatchObject({ status: 400 });
+    expect(refused?.message).toMatch(/^Missing body_points_from: .*not real/);
+    expectNoIds(refused, [...Object.values(ids), record.gold_record_id]);
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+    expect(await readingsOf(record.gold_record_id)).toEqual([]);
+  });
+
+  test.each([
+    ['accept_a', 'a_event_real', 'a'],
+    ['accept_b', 'b_event_real', 'b'],
+    ['agreement', 'both_distinct', 'a'],
+    ['agreement', 'a_event_real', 'a'],
+    // An 'unresolvable' verdict never reaches promotion: nomination refuses it (gold.ts, "settled no reading").
+  ] as const)('7b-1-Q2 A: %s with %s still gives body points from side %s', async (resolution, verdict, side) => {
+    const ids = await stageWithBodyPoints(await footage(), resolution, verdict);
+    const record = await nominate(ids.adjudicationId);
+    await gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: side,
+    });
+    expect(await readingsOf(record.gold_record_id)).toHaveLength(1);
+  });
+
+  test('on a held-out take, promotion tightens and takes the body points in the same act', async () => {
+    const heldOut = await newBoxer();
+    const ids = await stageWithBodyPoints(await footage({ fighter1: heldOut }), 'agreement');
+    const record = await nominate(ids.adjudicationId);
+    await holdOutByRow(heldOut);
+    const promoted = await gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: 'b',
+    });
+    expect(promoted).toMatchObject({ governance_state: 'gold', eligibility: 'LOCKED_TEST' });
+    expect(await readingsOf(record.gold_record_id)).toEqual([{ from_set: 'b', annotation_set_id: ids.setB, source_event_id: ids.eventB }]);
+  });
+
+  test('a take not confirmed adults-only gives no body points (7-Q4 A), and still promotes without them', async () => {
+    const ids = await stageWithBodyPoints(await footage({ adultsOnly: false }), 'accept_a');
+    const record = await nominate(ids.adjudicationId);
+    const refused = await refusalOf(gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: 'a',
+    }));
+    expect(refused).toMatchObject({ message: 'not confirmed adults-only', status: 400 });
+    expectNoIds(refused, [...Object.values(ids), record.gold_record_id]);
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+
+    const promoted = await gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+    });
+    expect(promoted).toMatchObject({ governance_state: 'gold', eligibility: 'TRAINING_ELIGIBLE', promoted_by_account_id: PROMOTER });
+    expect(await readingsOf(record.gold_record_id)).toEqual([]);
+  });
+
+  test('a reading submitted without body points gives none, and a side that is not a or b is refused before any write', async () => {
+    const staged = await stage({ clipCode: 'G-BODY-V01', videoId: await footage() });
+    const record = await nominate(staged.adjudicationId);
+    const noPoints = await refusalOf(gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: 'a',
+    }));
+    expect(noPoints?.message).toMatch(/^Missing body_points_from: .*not submitted with body points/);
+    expectNoIds(noPoints, [staged.setA, staged.eventA, record.gold_record_id]);
+
+    const notASide = await refusalOf(gold.promoteGoldRecord({
+      organizationId: ORG_ID,
+      goldRecordId: record.gold_record_id,
+      promotedByAccountId: PROMOTER,
+      bodyPointsFrom: 'c' as 'a',
+    }));
+    expect(notASide?.message).toBe('Missing body_points_from: must be a, b or none');
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+  });
+
+  test('holding a boxer out tightens every record of its takes to LOCKED_TEST, in any state, and changes nothing else', async () => {
+    const boxer = await newBoxer();
+    const other = await newBoxer();
+    const asFighter1 = await footage({ fighter1: boxer });
+    const asFighter2 = await footage({ fighter1: other, fighter2: boxer });
+    const notTheirs = await footage({ fighter1: other });
+
+    const candidate = await nominate((await stage({ clipCode: 'G-HOLD-CAND', videoId: asFighter1 })).adjudicationId, 'TRAINING_ELIGIBLE');
+    const promoted = await nominate((await stage({ clipCode: 'G-HOLD-GOLD', videoId: asFighter2 })).adjudicationId, 'TRAINING_ELIGIBLE');
+    await gold.promoteGoldRecord({ organizationId: ORG_ID, goldRecordId: promoted.gold_record_id, promotedByAccountId: PROMOTER });
+    const excluded = await nominate((await stage({ clipCode: 'G-HOLD-EXCL', videoId: asFighter1 })).adjudicationId, 'VALIDATION_ONLY');
+    await gold.excludeGoldRecord({ organizationId: ORG_ID, goldRecordId: excluded.gold_record_id });
+    const alreadyLocked = await nominate((await stage({ clipCode: 'G-HOLD-LOCK', videoId: asFighter2 })).adjudicationId, 'LOCKED_TEST');
+    const elsewhere = await nominate((await stage({ clipCode: 'G-HOLD-ELSE', videoId: notTheirs })).adjudicationId, 'TRAINING_ELIGIBLE');
+    const records = [candidate, promoted, excluded, alreadyLocked, elsewhere];
+    const governance = async () => Promise.all(records.map(async (record) => {
+      const { governance_state, promoted_by_account_id, promoted_at } = await storedRecord(record.gold_record_id);
+      return { governance_state, promoted_by_account_id, promoted_at };
+    }));
+    const before = await governance();
+
+    expect(await gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer })).toEqual({ goldRecordsTightened: 3 });
+
+    const eligibilities = await Promise.all(records.map(async (record) => (await storedRecord(record.gold_record_id)).eligibility));
+    expect(eligibilities).toEqual(['LOCKED_TEST', 'LOCKED_TEST', 'LOCKED_TEST', 'LOCKED_TEST', 'TRAINING_ELIGIBLE']);
+    // A bulk tighten, never a bulk promote: no state, promoter or promotion time moved.
+    expect(await governance()).toEqual(before);
+    expect(before.map((row) => row.governance_state)).toEqual(['candidate', 'gold', 'excluded', 'candidate', 'candidate']);
+  });
+
+  test('a boxer is held out once: a second hold-out, or a boxer this gym does not have, is a plain refusal naming no id', async () => {
+    const boxer = await newBoxer();
+    expect(await gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer })).toEqual({ goldRecordsTightened: 0 });
+    const again = await refusalOf(gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer }));
+    expect(again).toMatchObject({ status: 409, code: 'CALIBRATION_HELDOUT_BOXER_ALREADY_HELD_OUT' });
+    expectNoIds(again, [boxer, ORG_ID]);
+
+    const otherGymBoxer = await newBoxer(OTHER_ORG_ID);
+    for (const boxerGroupId of [otherGymBoxer, crypto.randomUUID(), 'not-a-boxer-id']) {
+      const refused = await refusalOf(gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId }));
+      expect(refused?.message).toBe('Not found: no such boxer in this organization');
+      expectNoIds(refused, [boxerGroupId, ORG_ID]);
+    }
+    // A gym that does not exist: its own key, the same plain refusal.
+    const noGym = crypto.randomUUID();
+    const refused = await refusalOf(gold.holdOutBoxerGroup({ organizationId: noGym, boxerGroupId: boxer }));
+    expect(refused?.message).toBe('Not found: no such boxer in this organization');
+    expectNoIds(refused, [boxer, noGym]);
+    expect((await gold.listHeldOutBoxerGroups(ORG_ID)).map((row) => row.boxer_group_id)).not.toContain(otherGymBoxer);
+  });
+
+  test("the held-out list gives each boxer's id and when it was held out, nothing else, and only this gym's", async () => {
+    const boxer = await newBoxer();
+    await gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer });
+    const listed = await gold.listHeldOutBoxerGroups(ORG_ID);
+    expect(listed.map((row) => row.boxer_group_id)).toContain(boxer);
+    for (const row of listed) expect(Object.keys(row).sort()).toEqual(['boxer_group_id', 'held_out_at']);
+    expect((await gold.listHeldOutBoxerGroups(OTHER_ORG_ID)).map((row) => row.boxer_group_id)).not.toContain(boxer);
+  });
+
+  test('a reading or a hold-out that stores nothing is a failure, never a silent success', async () => {
+    // A rule such as `do instead nothing` turns an INSERT into a no-op that raises nothing, so gold.ts
+    // checks that each insert stored exactly one row.
+    const boxer = await newBoxer();
+    const ids = await stageWithBodyPoints(await footage(), 'accept_a');
+    const record = await nominate(ids.adjudicationId);
+    await withClient((client) => client.query(
+      `create rule gold_readings_store_nothing as on insert to pilot.calibration_gold_body_readings do instead nothing;
+       create rule heldout_store_nothing as on insert to pilot.teach_heldout_boxer_groups do instead nothing`,
+    ));
+    try {
+      const reading = await refusalOf(gold.promoteGoldRecord({
+        organizationId: ORG_ID,
+        goldRecordId: record.gold_record_id,
+        promotedByAccountId: PROMOTER,
+        bodyPointsFrom: 'a',
+      }));
+      expect(reading?.message).toBe('CALIBRATION_GOLD_WRITE_FAILED');
+      const heldOut = await refusalOf(gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer }));
+      expect(heldOut?.message).toBe('CALIBRATION_GOLD_WRITE_FAILED');
+    } finally {
+      await withClient((client) => client.query(
+        `drop rule gold_readings_store_nothing on pilot.calibration_gold_body_readings;
+         drop rule heldout_store_nothing on pilot.teach_heldout_boxer_groups`,
+      ));
+    }
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+    expect((await gold.listHeldOutBoxerGroups(ORG_ID)).map((row) => row.boxer_group_id)).not.toContain(boxer);
+  });
+
+  test('fails closed: with the held-out tables missing, nomination, promotion, holding out and the list all refuse', async () => {
+    const boxer = await newBoxer();
+    const record = await nominate((await stage({ clipCode: 'G-NOT-APPLIED-1', videoId: await footage() })).adjudicationId, 'LOCKED_TEST');
+    const unnominated = await stage({ clipCode: 'G-NOT-APPLIED-2', videoId: await footage() });
+    await withClient((client) => client.query(
+      `alter table pilot.teach_heldout_boxer_groups rename to teach_heldout_boxer_groups_away;
+       alter table pilot.calibration_gold_body_readings rename to calibration_gold_body_readings_away`,
+    ));
+    try {
+      for (const attempt of [
+        () => nominate(unnominated.adjudicationId, 'LOCKED_TEST'),
+        () => gold.promoteGoldRecord({ organizationId: ORG_ID, goldRecordId: record.gold_record_id, promotedByAccountId: PROMOTER }),
+        () => gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer }),
+        () => gold.listHeldOutBoxerGroups(ORG_ID),
+      ]) {
+        expect(await refusalOf(attempt())).toMatchObject({ status: 503, code: 'CALIBRATION_GOLD_HELD_OUT_NOT_APPLIED' });
+      }
+    } finally {
+      await withClient((client) => client.query(
+        `alter table pilot.teach_heldout_boxer_groups_away rename to teach_heldout_boxer_groups;
+         alter table pilot.calibration_gold_body_readings_away rename to calibration_gold_body_readings`,
+      ));
+    }
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+  });
+
+  test("fails closed on a missing column too: the held-out table's, or a take's fighter column", async () => {
+    const boxer = await newBoxer();
+    const record = await nominate((await stage({ clipCode: 'G-NOT-APPLIED-C1', videoId: await footage() })).adjudicationId, 'LOCKED_TEST');
+    const unnominated = await stage({ clipCode: 'G-NOT-APPLIED-C2', videoId: await footage() });
+    for (const [table, column] of [['teach_heldout_boxer_groups', 'boxer_group_id'], ['capture_takes', 'fighter_2_boxer_group_id']]) {
+      await withClient((client) => client.query(`alter table pilot.${table} rename column ${column} to ${column}_away`));
+      try {
+        for (const attempt of [
+          () => nominate(unnominated.adjudicationId, 'LOCKED_TEST'),
+          () => gold.promoteGoldRecord({ organizationId: ORG_ID, goldRecordId: record.gold_record_id, promotedByAccountId: PROMOTER }),
+          () => gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer }),
+        ]) {
+          expect(await refusalOf(attempt())).toMatchObject({ status: 503, code: 'CALIBRATION_GOLD_HELD_OUT_NOT_APPLIED' });
+        }
+      } finally {
+        await withClient((client) => client.query(`alter table pilot.${table} rename column ${column}_away to ${column}`));
+      }
+    }
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+    expect((await gold.listHeldOutBoxerGroups(ORG_ID)).map((row) => row.boxer_group_id)).not.toContain(boxer);
+  });
+
+  test('a refusal the translator does not know passes through as it came, and jsonError answers it as an opaque 500', async () => {
+    const { jsonError } = await import('./http');
+    const ids = await stageWithBodyPoints(await footage(), 'accept_a');
+    const record = await nominate(ids.adjudicationId);
+    // Re-stamps promoted_at, so the reading trigger raises NOT_PROMOTED_NOW, which gold.ts does not translate.
+    await withClient((client) => client.query(`
+      create function pilot.gold_test_restamp() returns trigger language plpgsql as $f$
+      begin if new.governance_state = 'gold' then new.promoted_at := now() - interval '1 second'; end if; return new; end $f$;
+      create trigger gold_test_restamp before update on pilot.calibration_gold_records for each row execute function pilot.gold_test_restamp();`));
+    let refused: Refusal | null;
+    try {
+      refused = await refusalOf(gold.promoteGoldRecord({
+        organizationId: ORG_ID,
+        goldRecordId: record.gold_record_id,
+        promotedByAccountId: PROMOTER,
+        bodyPointsFrom: 'a',
+      }));
+    } finally {
+      await withClient((client) => client.query(
+        'drop trigger gold_test_restamp on pilot.calibration_gold_records; drop function pilot.gold_test_restamp();',
+      ));
+    }
+    expect(refused).toMatchObject({ code: '23514', message: 'CALIBRATION_GOLD_BODY_READING_NOT_PROMOTED_NOW' });
+    expect(refused?.constructor.name).toBe('DatabaseError');
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const response = jsonError(refused);
+      const body = await response.json();
+      expect({ status: response.status, body }).toEqual({ status: 500, body: { error: 'Internal server error' } });
+      const said = JSON.stringify(body) + JSON.stringify(logged.mock.calls);
+      for (const id of [...Object.values(ids), record.gold_record_id, ORG_ID]) expect(said).not.toContain(id);
+    } finally {
+      logged.mockRestore();
+    }
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'candidate', promoted_at: null });
+  });
+
+  // RACES, each forced with a pause inside one side (the review's PR1, PR2 and PR2b probes). Every path locks the
+  // take rows first and writes gold rows second, so the other side waits and then sees what was committed.
+  test('a hold-out during a nomination of its take waits for it, then tightens what it nominated', async () => {
+    const boxer = await newBoxer();
+    const staged = await stage({ clipCode: 'G-RACE-NOM', videoId: await footage({ fighter1: boxer }) });
+    const goldRecordId = crypto.randomUUID();
+    const [nominated, held] = await withPause(
+      { timing: 'before insert', table: 'pilot.calibration_gold_records', when: "new.notes = 'pause'" },
+      async () => {
+        const nominating = started(gold.nominateGoldCandidate({
+          organizationId: ORG_ID, goldRecordId, adjudicationId: staged.adjudicationId, eligibility: 'TRAINING_ELIGIBLE', notes: 'pause',
+        }));
+        await untilPaused();
+        return Promise.all([nominating, gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer })]);
+      },
+    );
+    // The nomination committed loose, then the hold-out tightened it, and each says what it did.
+    expect(nominated.eligibility).toBe('TRAINING_ELIGIBLE');
+    expect(held).toEqual({ goldRecordsTightened: 1 });
+    expect(await storedRecord(goldRecordId)).toMatchObject({ governance_state: 'candidate', eligibility: 'LOCKED_TEST' });
+  });
+
+  test('a nomination during a hold-out of its take waits for it, then refuses anything looser than LOCKED_TEST', async () => {
+    const boxer = await newBoxer();
+    const staged = await stage({ clipCode: 'G-RACE-HOLD', videoId: await footage({ fighter1: boxer }) });
+    const goldRecordId = crypto.randomUUID();
+    const [held, refused] = await withPause(
+      { timing: 'before update', table: 'pilot.calibration_gold_records', level: 'statement' },
+      async () => {
+        const holding = started(gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer }));
+        await untilPaused();
+        return Promise.all([holding, refusalOf(gold.nominateGoldCandidate({
+          organizationId: ORG_ID, goldRecordId, adjudicationId: staged.adjudicationId, eligibility: 'TRAINING_ELIGIBLE',
+        }))]);
+      },
+    );
+    expect(held).toEqual({ goldRecordsTightened: 0 });
+    expect(refused?.message).toMatch(/^Missing eligibility: .*held-out boxer/);
+    expect(await storedRecord(goldRecordId)).toBeUndefined();
+  });
+
+  test("an upload to a take a hold-out has locked does not wait for it (video_sessions_capture_take_fk's key share)", async () => {
+    const boxer = await newBoxer();
+    const videoId = await footage({ fighter1: boxer });
+    const take = await withClient(async (client) => (await client.query(
+      'select capture_take_id, recording_session_id from pilot.video_sessions where organization_id = $1 and video_session_id = $2',
+      [ORG_ID, videoId],
+    )).rows[0]);
+    const [held, uploaded] = await withPause(
+      // Paused in its tighten, so after its take lock.
+      { timing: 'before update', table: 'pilot.calibration_gold_records', level: 'statement' },
+      async () => {
+        const holding = started(gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer }));
+        await untilPaused();
+        // A second file of the take. Its foreign-key check takes FOR KEY SHARE on the take; the short lock_timeout
+        // makes a lock it would wait on fail in half a second, not hang until the hold-out commits.
+        const upload = withClient(async (client) => {
+          await client.query("set lock_timeout = '500ms'");
+          await client.query(
+            `insert into pilot.video_sessions
+               (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title,
+                blob_path, file_name, file_size_bytes, mime_type, status, recording_session_id, capture_take_id)
+             values ($1, $2, $3, null, 'Sparring', $4, 'g2.mp4', 2048, 'video/mp4', 'ready', $5, $6)`,
+            [`${videoId}-2`, ORG_ID, ANNOTATOR_A, `p/${videoId}-2.mp4`, take.recording_session_id, take.capture_take_id],
+          );
+          return 'committed';
+        });
+        return Promise.all([holding, upload.catch((error: { code?: string }) => `refused ${error.code}`)]);
+      },
+    );
+    expect(uploaded).toBe('committed');
+    expect(held).toEqual({ goldRecordsTightened: 0 });
+  });
+
+  test.each([
+    ['the hold-out pauses after its insert', { timing: 'after insert', table: 'pilot.teach_heldout_boxer_groups' }, 'holdOut'],
+    [
+      'the promotion pauses inside its update',
+      { timing: 'before update', table: 'pilot.calibration_gold_records', when: "old.governance_state = 'candidate' and new.governance_state = 'gold'" },
+      'promote',
+    ],
+  ] as const)('a promotion racing a hold-out of its take, when %s: one of them tightens, and each says which', async (_, pause, first) => {
+    const boxer = await newBoxer();
+    const record = await nominate((await stage({ clipCode: `G-RACE-PRO-${first}`, videoId: await footage({ fighter1: boxer }) })).adjudicationId);
+    const promote = () => gold.promoteGoldRecord({ organizationId: ORG_ID, goldRecordId: record.gold_record_id, promotedByAccountId: PROMOTER });
+    const holdOut = () => gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer });
+    const [promoted, held] = await withPause(pause, async () => {
+      if (first === 'promote') {
+        const promoting = started(promote());
+        await untilPaused();
+        return Promise.all([promoting, holdOut()]);
+      }
+      const holding = started(holdOut());
+      await untilPaused();
+      return Promise.all([promote(), holding]);
+    });
+    // The promotion committed first, before the hold-out could be seen, and tightened nothing; the hold-out then
+    // tightened the gold record. No deadlock either way, because both lock the take before any gold row.
+    expect(promoted).toMatchObject({ governance_state: 'gold', eligibility: 'TRAINING_ELIGIBLE', heldOutTightened: false });
+    expect(held).toEqual({ goldRecordsTightened: 1 });
+    expect(await storedRecord(record.gold_record_id)).toMatchObject({ governance_state: 'gold', eligibility: 'LOCKED_TEST' });
   });
 });
