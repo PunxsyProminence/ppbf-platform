@@ -140,7 +140,6 @@ export async function POST(request: NextRequest) {
       withinApprovedOptions: true,
       restrictionConflict: false,
       metadata: {
-        file_name: uploadDescriptor.safeOriginalName,
         document_type: documentType,
         quarantine_status: 'pending_security_review',
       },
@@ -228,14 +227,12 @@ export async function POST(request: NextRequest) {
       actorAccountId: principal.accountId,
       actorRole: principal.role,
       payload: {
-        file_name: uploadDescriptor.safeOriginalName,
         intake_case_id: intakeCaseId,
         intake_document_id: intakeDocumentId,
         document_type: documentType,
         classification,
         routed_queue: routedQueue,
         automation_mode: automationMode,
-        research_requirement: researchFields.researchRequirement,
         knowledge_gap: researchFields.knowledgeGap,
         source_status: researchFields.sourceStatus,
         source_verification_state: researchFields.sourceVerificationState,
@@ -252,11 +249,15 @@ export async function POST(request: NextRequest) {
     // for the subject gate to narrow on, so the file name -- often the child's
     // name, as the admin saved the form -- was readable by athletes, parents
     // and volunteers. The intake record above keeps the file name, where
-    // only intake readers see it. The SHADOW event above still carries it,
-    // and the read model strips it for every role that is not staff
-    // (shadowReadModels.ts, sanitizeEventPayload). Rows written before this
-    // change are not touched here: what to do with them is Jason's (question
-    // Q1 of the 2026-10-03 intake audit, PR #1121).
+    // only intake readers see it. The research requirement rows written
+    // before 2026-10-03 are for scripts/pilot-cleanup-intake-research-requirements.mjs
+    // to delete (OD-2026-10-03-002 section 1, "Delete them all").
+    //
+    // The SHADOW event and the authority check above no longer carry the
+    // file name, nor the requirement text that held it: Q3 A on #2398
+    // (comment 7397014839; OD-2026-12-03-017 item 7), the principle of
+    // OD-2026-11-09-003 applied to these copies. Older copies are for
+    // scripts/pilot-redact-intake-file-name-copies.mjs to redact.
 
     await writeShadowTelemetryEvent({
       organizationId: principal.organizationId,
