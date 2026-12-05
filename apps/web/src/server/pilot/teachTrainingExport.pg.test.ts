@@ -15,7 +15,10 @@
 // across re-marks, not_visible kept apart from missing, the left-out counts by
 // reason, the log and items on the caller's transaction with the manifest's
 // hash, and (carried from 7b-2's review) nothing of a take not confirmed
-// adults-only reaches the manifest, an event-only gold record included.
+// adults-only reaches the manifest, an event-only gold record included. And
+// 8b-1-Q1 A (OVERWATCH 7445156429): a VALIDATION_ONLY record in any state puts
+// its take in validation, and a take an earlier export carried as validation
+// never reaches train later (reviewer B's M2 sequence first).
 //
 // Every id, name and piece of text is synthetic. Spins up the disposable,
 // local-only embedded Postgres the other suites use. It NEVER connects to
@@ -297,7 +300,7 @@ async function reading(clipId: string, coach: string, options: ReadingOptions = 
 }
 
 interface GoldOptions {
-  state: 'candidate' | 'gold';
+  state: 'candidate' | 'gold' | 'excluded';
   eligibility: 'TRAINING_ELIGIBLE' | 'VALIDATION_ONLY' | 'LOCKED_TEST';
   bodyFrom?: 'a' | null;
   fields?: Array<{ name: string; value: string }>;
@@ -350,14 +353,11 @@ async function goldRecord(
     annotation_set_id_b: b.setId,
     eligibility,
     notes: TYPED.note,
+    ...(state === 'excluded' ? { governance_state: 'excluded' } : {}),
   });
   if (state === 'gold') {
     await db.query('begin');
-    await db.query(
-      `update pilot.calibration_gold_records set governance_state = 'gold', promoted_by_account_id = $2, promoted_at = now()
-        where organization_id = $1 and gold_record_id = $3`,
-      [ORG, PROMOTER, goldRecordId],
-    );
+    await promote(goldRecordId);
     if (bodyFrom) {
       await insertRow('pilot.calibration_gold_body_readings', {
         organization_id: ORG,
@@ -370,6 +370,15 @@ async function goldRecord(
     await db.query('commit');
   }
   return goldRecordId;
+}
+
+/** Promotes a candidate record to gold, as a separate act. */
+function promote(goldRecordId: string) {
+  return db.query(
+    `update pilot.calibration_gold_records set governance_state = 'gold', promoted_by_account_id = $2, promoted_at = now()
+      where organization_id = $1 and gold_record_id = $3`,
+    [ORG, PROMOTER, goldRecordId],
+  );
 }
 
 /** Runs one export on `db` inside a REPEATABLE READ transaction the test holds, as the route will; commits unless told to roll back. */
@@ -485,7 +494,8 @@ beforeAll(async () => {
 
   // TRAIN: one file, two clips. Clip 1: coach A (pass 1, chin not visible), coach B, coach A's re-mark (pass 2),
   // coach C naming a fighter outside the two, coach D unsubmitted, and a 0.1 reading; gold over A and B with A's body
-  // points. Clip 2: a VALIDATION_ONLY record still a candidate, which neither leaves nor moves the take.
+  // points. Clip 2: a TRAINING_ELIGIBLE record still a candidate, which does not leave. (A VALIDATION_ONLY record in
+  // any state moves its take to validation, 8b-1-Q1 A: see the last tests.)
   const [trainFile] = await take('train', { f1: await boxer() });
   const trainClip = await clip(trainFile);
   const a1 = await reading(trainClip, COACH_A, { notVisible: ['chin'] });
@@ -503,7 +513,7 @@ beforeAll(async () => {
   const trainClip2 = await clip(trainFile, ORG, 30_000);
   const c2a = await reading(trainClip2, COACH_A);
   const c2b = await reading(trainClip2, COACH_B);
-  await goldRecord(trainClip2, trainFile, c2a, c2b, { state: 'candidate', eligibility: 'VALIDATION_ONLY' });
+  await goldRecord(trainClip2, trainFile, c2a, c2b, { state: 'candidate', eligibility: 'TRAINING_ELIGIBLE' });
 
   // VALIDATION: VALIDATION_ONLY gold, no body points.
   const [validFile] = await take('validation', { f1: await boxer() });
@@ -874,5 +884,39 @@ describe('the governed export', () => {
     } finally {
       await db.query('rollback');
     }
+  });
+
+  // 8b-1-Q1 A. These run last: each adds a take, and a held-out boxer, that the counts above do not expect.
+  /** A take of one file and one clip with two readings, and a VALIDATION_ONLY record over them in `state`. */
+  async function validationTake(name: string, state: GoldOptions['state'], f1?: string) {
+    const [file] = await take(name, { f1: f1 ?? await boxer() });
+    const onClip = await clip(file);
+    return goldRecord(onClip, file, await reading(onClip, COACH_A), await reading(onClip, COACH_B), { state, eligibility: 'VALIDATION_ONLY' });
+  }
+  const splitOfTake = async (name: string) => splitsByTake(await itemsOf((await runExport()).exportId))[name];
+
+  test('a VALIDATION_ONLY record in any state puts its take in validation: candidate, then promoted, it never reaches train (M2)', async () => {
+    const record = await validationTake('m2', 'candidate');
+    await validationTake('excludedValidation', 'excluded');
+    const first = splitsByTake(await itemsOf((await runExport()).exportId));
+    expect([first.m2, first.excludedValidation]).toEqual(['validation', 'validation']);
+    await promote(record);
+    expect(await splitOfTake('m2')).toBe('validation');
+  });
+
+  test('a take an earlier export carried as validation stays validation when its VALIDATION_ONLY record is deleted since', async () => {
+    const record = await validationTake('validationGone', 'gold');
+    expect(await splitOfTake('validationGone')).toBe('validation');
+    await db.query('delete from pilot.calibration_gold_records where organization_id = $1 and gold_record_id = $2', [ORG, record]);
+    expect(await splitOfTake('validationGone')).toBe('validation');
+  });
+
+  test('a take an earlier export carried as validation goes to test once it qualifies: its boxer is held out', async () => {
+    const group = await boxer();
+    const record = await validationTake('validationHeld', 'gold', group);
+    expect(await splitOfTake('validationHeld')).toBe('validation');
+    await db.query('delete from pilot.calibration_gold_records where organization_id = $1 and gold_record_id = $2', [ORG, record]);
+    await insertRow('pilot.teach_heldout_boxer_groups', { organization_id: ORG, boxer_group_id: group });
+    expect(await splitOfTake('validationHeld')).toBe('test');
   });
 });
