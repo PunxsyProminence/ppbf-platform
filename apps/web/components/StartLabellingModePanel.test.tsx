@@ -69,7 +69,7 @@ test('nothing is drawn while the session is still loading', () => {
 
 test('starting loads the hand-over screen as a new document', async () => {
   sessionAs('coach');
-  mockStart.mockResolvedValue({ ok: true, error: null });
+  mockStart.mockResolvedValue({ ok: true, error: null, status: 200 });
   render(<StartLabellingModePanel />);
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /Start labelling mode/ }));
@@ -80,7 +80,7 @@ test('starting loads the hand-over screen as a new document', async () => {
 
 test('a refused start stays here and shows the server words', async () => {
   sessionAs('coach');
-  mockStart.mockResolvedValue({ ok: false, error: 'Forbidden' });
+  mockStart.mockResolvedValue({ ok: false, error: 'Forbidden', status: 403 });
   render(<StartLabellingModePanel />);
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /Start labelling mode/ }));

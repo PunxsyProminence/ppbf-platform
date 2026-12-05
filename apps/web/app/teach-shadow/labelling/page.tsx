@@ -52,6 +52,11 @@ function HandOver({ state }: { readonly state: LabellingModeState }) {
       leaveLabelling('/teach-shadow/annotation');
       return;
     }
+    if (result.status === 401) {
+      // This device's labelling session is gone (ended elsewhere, or its hour is up): nothing here works any more.
+      leaveLabelling('/login');
+      return;
+    }
     setBusy(false);
     setError(result.error ?? 'Could not switch labeller. Try again.');
   }
@@ -60,7 +65,7 @@ function HandOver({ state }: { readonly state: LabellingModeState }) {
     setBusy(true);
     setError('');
     const result = await endLabellingMode();
-    if (result.ok) {
+    if (result.ok || result.status === 401) {
       leaveLabelling('/login');
       return;
     }

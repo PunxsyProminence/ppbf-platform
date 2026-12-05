@@ -98,6 +98,8 @@ export async function readLabellingMode(signal?: AbortSignal): Promise<Labelling
 export interface ModeWriteResult {
   readonly ok: boolean;
   readonly error: string | null;
+  /** The HTTP status, or null when no answer came. A 401 means this device's labelling session is gone. */
+  readonly status: number | null;
 }
 
 async function send(method: 'POST' | 'PUT' | 'DELETE', body?: unknown): Promise<ModeWriteResult> {
@@ -111,10 +113,14 @@ async function send(method: 'POST' | 'PUT' | 'DELETE', body?: unknown): Promise<
         : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     });
     const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: unknown };
-    if (response.ok && payload.ok) return { ok: true, error: null };
-    return { ok: false, error: typeof payload.error === 'string' && payload.error ? payload.error : null };
+    if (response.ok && payload.ok) return { ok: true, error: null, status: response.status };
+    return {
+      ok: false,
+      error: typeof payload.error === 'string' && payload.error ? payload.error : null,
+      status: response.status,
+    };
   } catch {
-    return { ok: false, error: null };
+    return { ok: false, error: null, status: null };
   }
 }
 

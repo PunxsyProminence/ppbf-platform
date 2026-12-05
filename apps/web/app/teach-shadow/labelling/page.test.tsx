@@ -107,7 +107,7 @@ test('picking a name opens the PIN pad; nothing is sent until the PIN is in', as
 
 test('a matching PIN switches to that labeller and loads the annotation page anew', async () => {
   labellingFor(30);
-  mockSwitch.mockResolvedValue({ ok: true, error: null });
+  mockSwitch.mockResolvedValue({ ok: true, error: null, status: 200 });
   await open();
   fireEvent.click(screen.getByRole('button', { name: '☰ Coach Other' }));
   enterPin('4821');
@@ -121,7 +121,7 @@ test('a matching PIN switches to that labeller and loads the annotation page ane
 
 test('a refused PIN stays here, says why, and leaves no digit in the page', async () => {
   labellingFor(30);
-  mockSwitch.mockResolvedValue({ ok: false, error: 'That name and PIN do not match' });
+  mockSwitch.mockResolvedValue({ ok: false, error: 'That name and PIN do not match', status: 403 });
   await open();
   fireEvent.click(screen.getByRole('button', { name: '☰ Coach Other' }));
   enterPin('1357');
@@ -136,7 +136,7 @@ test('a refused PIN stays here, says why, and leaves no digit in the page', asyn
 
 test('a slow-down (429) is shown in the server words too', async () => {
   labellingFor(30);
-  mockSwitch.mockResolvedValue({ ok: false, error: 'Too many PIN attempts. Wait a moment and try again' });
+  mockSwitch.mockResolvedValue({ ok: false, error: 'Too many PIN attempts. Wait a moment and try again', status: 429 });
   await open();
   fireEvent.click(screen.getByRole('button', { name: '☰ Coach Other' }));
   enterPin('0000');
@@ -158,7 +158,7 @@ test('"Choose someone else" goes back to the names without sending anything', as
 
 test('End labelling ends the mode and loads /login', async () => {
   labellingFor(30);
-  mockEnd.mockResolvedValue({ ok: true, error: null });
+  mockEnd.mockResolvedValue({ ok: true, error: null, status: 200 });
   await open();
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /End labelling/ }));
@@ -170,13 +170,36 @@ test('End labelling ends the mode and loads /login', async () => {
 
 test('a failed end stays on screen and says so', async () => {
   labellingFor(30);
-  mockEnd.mockResolvedValue({ ok: false, error: null });
+  mockEnd.mockResolvedValue({ ok: false, error: null, status: 500 });
   await open();
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /End labelling/ }));
   });
   expect(mockLeave).not.toHaveBeenCalled();
   expect(screen.getByRole('alert')).toHaveTextContent('Could not end labelling mode');
+});
+
+test('a switch or an end answered 401 (the mode is gone) leaves for /login instead of offering a retry', async () => {
+  labellingFor(30);
+  mockSwitch.mockResolvedValue({ ok: false, error: 'Unauthorized', status: 401 });
+  await open();
+  fireEvent.click(screen.getByRole('button', { name: '☰ Coach Other' }));
+  enterPin('4821');
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Switch to Coach Other/ }));
+  });
+  expect(mockLeave).toHaveBeenCalledWith('/login');
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+  cleanup();
+  mockLeave.mockReset();
+  labellingFor(30);
+  mockEnd.mockResolvedValue({ ok: false, error: 'Unauthorized', status: 401 });
+  await open();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /End labelling/ }));
+  });
+  expect(mockLeave).toHaveBeenCalledWith('/login');
 });
 
 test('"Forgot your PIN?" sends the labeller to their own sign-in, then Teach Shadow (4-Q1 A)', async () => {

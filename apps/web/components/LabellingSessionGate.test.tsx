@@ -155,6 +155,93 @@ test('on waking, a server error keeps the view (the server still refuses each re
   expect(screen.getByText('labelling view for Coach Sample')).toBeInTheDocument();
 });
 
+test('while visible, each 15-second check asks the server too: a mode ended elsewhere stops drawing', async () => {
+  mockRead.mockResolvedValueOnce(labelling(30 * 60_000));
+  await draw();
+  mockRead.mockResolvedValue({ kind: 'not_labelling' });
+  await act(async () => {
+    jest.advanceTimersByTime(LABELLING_RECHECK_MS);
+  });
+  expect(mockLeave).toHaveBeenCalledTimes(1);
+  expect(mockLeave).toHaveBeenCalledWith();
+  expect(screen.queryByText(/labelling view/)).not.toBeInTheDocument();
+});
+
+test('a different labeller (switched in another tab) stops drawing this one and loads the hand-over screen', async () => {
+  mockRead.mockResolvedValueOnce(labelling(30 * 60_000));
+  await draw();
+  mockRead.mockResolvedValue({
+    kind: 'labelling',
+    state: { displayName: 'Coach Other', endsAtLocalMs: Date.now() + 30 * 60_000, picker: [] },
+  });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect(mockLeave).toHaveBeenCalledTimes(1);
+  expect(mockLeave).toHaveBeenCalledWith('/teach-shadow/labelling');
+  expect(screen.queryByText(/labelling view/)).not.toBeInTheDocument();
+  expect(screen.getByText('The labeller has changed')).toBeInTheDocument();
+});
+
+test('the same labeller on a re-read keeps the view', async () => {
+  mockRead.mockResolvedValue(labelling(30 * 60_000));
+  await draw();
+  await act(async () => {
+    jest.advanceTimersByTime(LABELLING_RECHECK_MS * 3);
+  });
+  expect(mockRead.mock.calls.length).toBeGreaterThanOrEqual(4);
+  expect(mockLeave).not.toHaveBeenCalled();
+  expect(screen.getByText('labelling view for Coach Sample')).toBeInTheDocument();
+});
+
+test('a page restored from the back-forward cache asks the server again', async () => {
+  mockRead.mockResolvedValueOnce(labelling(30 * 60_000));
+  await draw();
+  mockRead.mockResolvedValue({ kind: 'not_labelling' });
+  const restored = new Event('pageshow') as PageTransitionEvent;
+  Object.defineProperty(restored, 'persisted', { value: true });
+  await act(async () => {
+    window.dispatchEvent(restored);
+  });
+  expect(mockLeave).toHaveBeenCalledTimes(1);
+});
+
+test('the view comes down at the end time itself, not up to 15 seconds later', async () => {
+  mockRead.mockResolvedValue(labelling(LABELLING_RECHECK_MS + 2_000));
+  await draw();
+  await act(async () => {
+    jest.advanceTimersByTime(LABELLING_RECHECK_MS + 1_999);
+  });
+  expect(mockLeave).not.toHaveBeenCalled();
+  await act(async () => {
+    jest.advanceTimersByTime(1);
+  });
+  expect(mockLeave).toHaveBeenCalledTimes(1);
+});
+
+test("setting the device's clock back does not keep the view up past the end", async () => {
+  mockRead.mockResolvedValueOnce(labelling(10 * 60_000));
+  await draw();
+  // Re-reads from here on answer "labelling" with the end moved by the clock: only the monotonic clock still holds.
+  mockRead.mockImplementation(async () => labelling(10 * 60_000));
+  await act(async () => {
+    jest.advanceTimersByTime(60_000);
+  });
+  jest.setSystemTime(Date.now() - 30 * 60_000);
+  await act(async () => {
+    jest.advanceTimersByTime(9 * 60_000);
+  });
+  expect(mockLeave).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(/labelling view/)).not.toBeInTheDocument();
+});
+
+test('the gate screens are on the kiosk surface', async () => {
+  mockRead.mockResolvedValue({ kind: 'error' });
+  await draw();
+  expect(screen.getByRole('main')).toHaveAttribute('data-surface', 'kiosk');
+});
+
 test('it leaves once, however many checks see the end', async () => {
   mockRead.mockResolvedValue(labelling(1_000));
   await draw();

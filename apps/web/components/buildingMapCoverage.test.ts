@@ -59,6 +59,7 @@ const EXCLUDED: Record<string, string> = {
   '/guardian': 'permanent redirect to /parent/dashboard (UX audit A-10: one parent front door) -- the door is the Parent Hub itself',
   '/guardian/dashboard': 'permanent redirect to /parent/dashboard, as /guardian',
   '/director/dashboard': 'redirect to /admin/escalations, after its organization_admin gate (lane BT, BOA-23) -- the door is the queue itself',
+  '/teach-shadow/labelling': "the labelling tablet's hand-over screen (PUNCH-1 4b) -- reached from Start labelling mode on Teach Shadow and from Switch labeller on Clip Annotation, never from the corridor: a door would put a page only a labelling tablet can use in everyone's navigation",
 };
 
 /**

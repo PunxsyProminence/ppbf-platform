@@ -1698,7 +1698,8 @@ export default function CoachCalibrationPage() {
             {projectsRead === 'loaded' && projects.length === 0 ? (
               <p className="t-muted mt-[var(--s3)]">
                 No study yet. Studies are made on{' '}
-                <Link href="/teach-shadow/cut" className="underline">Cut Study Clips</Link>.
+                {/* Cut Study Clips refuses a labelling session: named, not linked. */}
+                {labelling ? 'Cut Study Clips' : <Link href="/teach-shadow/cut" className="underline">Cut Study Clips</Link>}.
               </p>
             ) : null}
             {projectsRead === 'unread' ? (

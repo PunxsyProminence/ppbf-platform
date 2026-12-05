@@ -148,7 +148,7 @@ describe('localEndMs and minutesLeft', () => {
 describe('writes', () => {
   test('switchLabeller sends the PIN in the PUT body only, never in the address', async () => {
     answer(200, { ok: true, ends_at: LABELLING.ends_at });
-    await expect(switchLabeller('acct-2', '4821')).resolves.toEqual({ ok: true, error: null });
+    await expect(switchLabeller('acct-2', '4821')).resolves.toEqual({ ok: true, error: null, status: 200 });
     expect(calls[0].init?.method).toBe('PUT');
     expect(calls[0].url).not.toContain('4821');
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({ account_id: 'acct-2', pin: '4821' });
@@ -159,11 +159,13 @@ describe('writes', () => {
     await expect(switchLabeller('acct-2', '0000')).resolves.toEqual({
       ok: false,
       error: 'That name and PIN do not match',
+      status: 403,
     });
     answer(429, { error: 'Too many PIN attempts. Wait a moment and try again' });
     await expect(switchLabeller('acct-2', '0000')).resolves.toEqual({
       ok: false,
       error: 'Too many PIN attempts. Wait a moment and try again',
+      status: 429,
     });
   });
 
@@ -177,10 +179,16 @@ describe('writes', () => {
 
   test('a 200 without ok, or no network, is not a success', async () => {
     answer(200, {});
-    await expect(startLabellingMode()).resolves.toEqual({ ok: false, error: null });
+    await expect(startLabellingMode()).resolves.toEqual({ ok: false, error: null, status: 200 });
     global.fetch = jest.fn(async () => {
       throw new TypeError('network');
     }) as unknown as typeof fetch;
-    await expect(endLabellingMode()).resolves.toEqual({ ok: false, error: null });
+    await expect(endLabellingMode()).resolves.toEqual({ ok: false, error: null, status: null });
+  });
+
+  test("a 401 says this device's labelling session is gone, so the page can leave", async () => {
+    answer(401, { error: 'Unauthorized' });
+    await expect(switchLabeller('acct-2', '4821')).resolves.toEqual({ ok: false, error: 'Unauthorized', status: 401 });
+    await expect(endLabellingMode()).resolves.toEqual({ ok: false, error: 'Unauthorized', status: 401 });
   });
 });

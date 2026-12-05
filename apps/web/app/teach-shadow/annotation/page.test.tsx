@@ -2407,4 +2407,24 @@ describe('labelling mode', () => {
     expect(screen.queryByRole('link', { name: '⇄ Switch labeller' })).toBeNull();
     expect(screen.queryByText(/^Labelling:/)).toBeNull();
   });
+
+  test('with no study yet, a labelling session is told where studies are made, with no link to a page that refuses it', async () => {
+    const labellingFetch = withLabellingMode({
+      status: 200,
+      body: { mode: 'labelling', display_name: 'Coach Sample', ends_at: ENDS_AT, picker: [] },
+    });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/calibration/projects')) {
+        return { ok: true, status: 200, headers: new Headers(), json: async () => ({ ok: true, projects: [] }) } as unknown as Response;
+      }
+      return labellingFetch(input, init);
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<CoachCalibrationPage />);
+    });
+
+    const line = screen.getByText(/No study yet\. Studies are made on/);
+    expect(line.textContent).toBe('No study yet. Studies are made on Cut Study Clips.');
+    expect(line.querySelector('a')).toBeNull();
+  });
 });
