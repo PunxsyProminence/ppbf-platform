@@ -20,9 +20,9 @@
 //    gym exists. An item is final but for the two set-nulls a take's or a
 //    file's deletion makes, each admitted only once that row is gone; DELETE
 //    is refused while the export exists.
-// 3. Deleting a file or a take clears its id and keeps the item; deleting the
-//    gym removes everything; nothing here blocks a deletion of footage, a
-//    take, a gym or a person.
+// 3. Deleting a file or a take, or purging a person, clears the id and keeps
+//    the item; deleting the gym removes its export and items; nothing here
+//    blocks a deletion of footage, a take, a gym or a person.
 // 4. A re-run is a no-op that takes no lock on any existing table, gives up at
 //    the lock timeout behind a lock on its own tables, and puts back a piece
 //    that went missing.
@@ -209,17 +209,17 @@ function insertRow(client: Client, table: string, row: Record<string, unknown>) 
   );
 }
 
-async function insertFile(client: Client, organizationId: string, videoId: string, take: string | null, recordingSessionId: string | null) {
+async function insertFile(client: Client, organizationId: string, videoId: string, take: string | null, recordingSessionId: string | null, athleteId: string | null = null) {
   await client.query(
     `insert into pilot.video_sessions
        (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title,
         blob_path, file_name, file_size_bytes, mime_type, status, recording_session_id, capture_take_id)
-     values ($1, $2, $3, null, 'Sparring', $4, 'e.mp4', 2048, 'video/mp4', 'ready', $5, $6)`,
-    [videoId, organizationId, UPLOADER, `p/${videoId}.mp4`, recordingSessionId, take],
+     values ($1, $2, $3, $7, 'Sparring', $4, 'e.mp4', 2048, 'video/mp4', 'ready', $5, $6)`,
+    [videoId, organizationId, UPLOADER, `p/${videoId}.mp4`, recordingSessionId, take, athleteId],
   );
 }
 
-/** Two gyms; in ORG two takes, two files (f1 of take t1, f2 of none) and a boxer of f1 on the participant link. */
+/** Two gyms; in ORG two takes, two files (f1 of take t1, f2 of none) and a boxer whose own file is f1, also on its participant link. */
 async function seed(client: Client): Promise<void> {
   for (const org of [HOME, ORG]) {
     await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [org]);
@@ -231,7 +231,7 @@ async function seed(client: Client): Promise<void> {
   const t1 = await seedCaptureTake(client, { organizationId: ORG, createdByAccountId: UPLOADER, suffix: TAKE_SUFFIXES.t1 });
   await seedCaptureTake(client, { organizationId: ORG, createdByAccountId: UPLOADER, suffix: TAKE_SUFFIXES.t2 });
   const home = await seedCaptureTake(client, { organizationId: HOME, createdByAccountId: UPLOADER, suffix: 'h' });
-  await insertFile(client, ORG, FILES.f1, t1.captureTakeId, t1.recordingSessionId);
+  await insertFile(client, ORG, FILES.f1, t1.captureTakeId, t1.recordingSessionId, ATHLETE);
   await insertFile(client, ORG, FILES.f2, null, null);
   await insertFile(client, HOME, FILES.home, home.captureTakeId, home.recordingSessionId);
   await client.query(
@@ -579,6 +579,8 @@ describe('what an export row may hold', () => {
     ['no ontology version', { ontology_versions: [] }, 'teach_training_exports_ontology_versions_check'],
     ['version 0.3', { ontology_versions: [BOXING_ONTOLOGY_VERSION_0_4, 'boxing-ontology-0.3'] }, 'teach_training_exports_ontology_versions_check'],
     ['a null version', { ontology_versions: [null] }, 'teach_training_exports_ontology_versions_check'],
+    ['a two-dimensional list', { ontology_versions: [[BOXING_ONTOLOGY_VERSION_0_4], [BOXING_ONTOLOGY_VERSION_0_5]] }, 'teach_training_exports_ontology_versions_check'],
+    ['a list counted from 0', { ontology_versions: `[0:0]={${BOXING_ONTOLOGY_VERSION_0_4}}` }, 'teach_training_exports_ontology_versions_check'],
     ['a frame preparation (8a-Q1 A)', { frame_preparation_version: 'frames-1' }, 'teach_training_exports_no_frame_preparation'],
   ])('%s is refused', async (_label, overrides, constraint) => {
     const client = await cloneOf(AFTER);
@@ -589,12 +591,15 @@ describe('what an export row may hold', () => {
     }
   });
 
-  test('one version alone, 0.4 or 0.5, is admitted', async () => {
+  test('one version alone, 0.4 or 0.5, is admitted, and so is a repeated version', async () => {
     const client = await cloneOf(AFTER);
     try {
       await insertExport(client, { ontology_versions: [BOXING_ONTOLOGY_VERSION_0_5] });
       await insertExport(client, { training_export_id: HOME_EXPORT, ontology_versions: [BOXING_ONTOLOGY_VERSION_0_4] });
-      expect(await counts(client)).toEqual({ exports: 2, items: 0 });
+      const repeated = [BOXING_ONTOLOGY_VERSION_0_4, BOXING_ONTOLOGY_VERSION_0_4];
+      await insertExport(client, { training_export_id: '8a8a8a8a-0000-4000-8000-000000000003', ontology_versions: repeated });
+      expect((await client.query(`select ontology_versions from ${EXPORTS} where training_export_id like '%3'`)).rows).toEqual([{ ontology_versions: repeated }]);
+      expect(await counts(client)).toEqual({ exports: 3, items: 0 });
     } finally {
       await client.end();
     }
@@ -851,7 +856,9 @@ describe('no guard blocks a deletion', () => {
     }
   });
 
-  test('deleting the gym removes every export and item', async () => {
+  // The files and takes have no key to the gym, so they do not cascade from it
+  // and no set-null runs here: this proves only the export's and items' cascade.
+  test('deleting the gym removes its export and the export\'s items', async () => {
     const client = await cloneOf(AFTER);
     try {
       await commitExport(client);
@@ -859,20 +866,37 @@ describe('no guard blocks a deletion', () => {
       expect((await client.query(`delete from pilot.athletes where organization_id = $1`, [ORG])).rowCount).toBe(1);
       expect((await client.query(`delete from pilot.organizations where organization_id = $1`, [ORG])).rowCount).toBe(1);
       expect(await counts(client)).toEqual({ exports: 0, items: 0 });
+      expect((await client.query(`select count(*)::int as n from pilot.video_sessions where organization_id = $1`, [ORG])).rows).toEqual([{ n: 2 }]);
     } finally {
       await client.end();
     }
   });
 
-  test('deleting a person on the footage passes and leaves the export as it was', async () => {
+  // The athlete purge of pilot-cleanup-deleted-data.mjs, in its order: the
+  // violations' pointer to the person's own files cleared, the files deleted,
+  // then the person.
+  test('purging a person deletes their file, which clears its id on the item and keeps the item in its gym', async () => {
     const client = await cloneOf(AFTER);
     try {
       await commitExport(client);
-      const rows = await itemIds(client);
-      expect((await client.query(`delete from pilot.athletes where organization_id = $1 and athlete_id = $2`, [ORG, ATHLETE])).rowCount).toBe(1);
-      const { rows: links } = await client.query(`select count(*)::int as n from pilot.video_capture_participants where video_session_id = $1`, [FILES.f1]);
-      expect(links).toEqual([{ n: 0 }]);
-      expect(await itemIds(client)).toEqual(rows);
+      const key = [ORG, ATHLETE];
+      await client.query('BEGIN');
+      const { rows: files } = await client.query(
+        'select video_session_id from pilot.video_sessions where organization_id = $1 and athlete_id = $2 for update',
+        key,
+      );
+      const ids = files.map((row) => row.video_session_id);
+      expect(ids).toEqual([FILES.f1]);
+      await client.query('update pilot.compliance_violations set video_session_id = null where video_session_id = any($1::text[])', [ids]);
+      expect((await client.query('delete from pilot.video_sessions where video_session_id = any($1::text[])', [ids])).rowCount).toBe(1);
+      expect((await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', key)).rowCount).toBe(1);
+      await client.query('COMMIT');
+      expect(await itemIds(client)).toEqual([
+        { file_key: 1, capture_take_id: takes.t1, video_session_id: null },
+        { file_key: 2, capture_take_id: takes.t2, video_session_id: FILES.f2 },
+        { file_key: 3, capture_take_id: null, video_session_id: null },
+      ]);
+      expect((await client.query(`select organization_id from ${ITEMS} where file_key = 1`)).rows).toEqual([{ organization_id: ORG }]);
       expect(await counts(client)).toEqual({ exports: 1, items: 3 });
     } finally {
       await client.end();
@@ -883,15 +907,15 @@ describe('no guard blocks a deletion', () => {
     const client = await cloneOf(AFTER);
     try {
       const { rows } = await client.query(
-        `select conrelid::regclass::text as table_name, confrelid::regclass::text as target from pg_constraint
-          where conrelid = any(array[$1, $2]::text[]::regclass[]) and contype = 'f' order by 1, 2`,
+        `select conrelid::regclass::text as table_name, confrelid::regclass::text as target, conindid::regclass::text as target_key
+           from pg_constraint where conrelid = any(array[$1, $2]::text[]::regclass[]) and contype = 'f' order by 1, 2`,
         [EXPORTS, ITEMS],
       );
       expect(rows).toEqual([
-        { table_name: ITEMS, target: 'pilot.capture_takes' },
-        { table_name: ITEMS, target: EXPORTS },
-        { table_name: ITEMS, target: 'pilot.video_sessions' },
-        { table_name: EXPORTS, target: 'pilot.organizations' },
+        { table_name: ITEMS, target: 'pilot.capture_takes', target_key: 'pilot.capture_takes_org_scoped_unique' },
+        { table_name: ITEMS, target: EXPORTS, target_key: 'pilot.teach_training_exports_org_scoped_unique' },
+        { table_name: ITEMS, target: 'pilot.video_sessions', target_key: 'pilot.pilot_video_sessions_org_video_uq' },
+        { table_name: EXPORTS, target: 'pilot.organizations', target_key: 'pilot.organizations_pkey' },
       ]);
     } finally {
       await client.end();
@@ -1073,10 +1097,20 @@ describe('the runner refuses a database that does not hold every piece', () => {
     ['the versions under another collation', `alter table ${E} alter column ontology_versions type text[] collate "C"`, 'exports_columns_ready'],
     ['the take id made required', `alter table ${I} alter column capture_take_id set not null`, 'items_columns_ready'],
     ['the file number made bigint', `alter table ${I} alter column file_key type bigint`, 'items_columns_ready'],
+    ['the file number made an identity column', `alter table ${I} alter column file_key add generated always as identity`, 'items_columns_ready'],
+    // A generated column's expression is held as its default: a shadowing now() makes it print as the expected one.
+    [
+      'the export time made a generated column',
+      `create function public.now() returns timestamptz language sql immutable as $$select timestamptz '2026-01-01'$$;
+       set search_path = public, pg_catalog; alter table ${E} drop column exported_at;
+       alter table ${E} add column exported_at timestamptz not null generated always as (now()) stored`,
+      'exports_columns_ready',
+    ],
     // Constraints: exactly these, each check as printed and validated.
     ['a check added to the items', `alter table ${I} add constraint teachexp_extra check (file_key < 100000)`, 'items_constraints_ready'],
     ['the hash check loosened to any 64 characters', replaceConstraint(E, 'teach_training_exports_manifest_sha256_check', `check (length(manifest_sha256) = 64)`), 'exports_constraints_ready'],
     ['the versions check admitting none', replaceConstraint(E, 'teach_training_exports_ontology_versions_check', `check (ontology_versions <@ array['boxing-ontology-0.4', 'boxing-ontology-0.5']::text[])`), 'exports_constraints_ready'],
+    ['the versions check admitting any shape of list', replaceConstraint(E, 'teach_training_exports_ontology_versions_check', `check (cardinality(ontology_versions) > 0 and ontology_versions <@ array['boxing-ontology-0.4', 'boxing-ontology-0.5']::text[])`), 'exports_constraints_ready'],
     ['the versions check admitting 0.3', replaceConstraint(E, 'teach_training_exports_ontology_versions_check', `check (cardinality(ontology_versions) > 0 and ontology_versions <@ array['boxing-ontology-0.3', 'boxing-ontology-0.4', 'boxing-ontology-0.5']::text[])`), 'exports_constraints_ready'],
     ['the frame preparation check renamed', `alter table ${E} rename constraint teach_training_exports_no_frame_preparation to teachexp_frames`, 'exports_constraints_ready, exports_no_frame_preparation_ready'],
     ['the frame preparation check left NOT VALID', replaceConstraint(E, 'teach_training_exports_no_frame_preparation', 'check (frame_preparation_version is null) not valid'), 'exports_no_frame_preparation_ready'],
@@ -1096,6 +1130,16 @@ describe('the runner refuses a database that does not hold every piece', () => {
     ['the file key cascading (8-Q1 C)', replaceConstraint(I, FILE_FK, `${FILE_REF} on delete cascade`), 'items_video_session_key_ready'],
     ['the file key setting its default', replaceConstraint(I, FILE_FK, `${FILE_REF} on delete set default (video_session_id)`), 'items_video_session_key_ready'],
     ['the file key matching full', replaceConstraint(I, FILE_FK, `${FILE_REF} match full on delete set null (video_session_id)`), 'items_video_session_key_ready'],
+    [
+      'the export key backed by another unique index on the exports',
+      `alter table ${I} drop constraint teach_training_export_items_export_fk;
+       alter table ${E} drop constraint teach_training_exports_org_scoped_unique;
+       create unique index teachexp_other_uq on ${E}(organization_id, training_export_id);
+       alter table ${E} add constraint teach_training_exports_org_scoped_unique unique (organization_id, training_export_id);
+       alter table ${I} add constraint teach_training_export_items_export_fk foreign key (organization_id, training_export_id)
+         references ${E}(organization_id, training_export_id) on delete cascade`,
+      'exports_indexes_ready, items_export_key_ready',
+    ],
     ['the file key without the gym', replaceConstraint(I, FILE_FK, 'foreign key (video_session_id) references pilot.video_sessions(video_session_id) on delete set null'), 'items_video_session_key_ready'],
     // Indexes: exactly these, each partial btree on the gym and its id.
     ['the take index whole-table', replaceIndex('idx_teach_training_export_items_capture_take', `index idx_teach_training_export_items_capture_take on ${I}(organization_id, capture_take_id)`), 'items_capture_take_index_ready'],
@@ -1103,6 +1147,8 @@ describe('the runner refuses a database that does not hold every piece', () => {
     ['the file index under another predicate', replaceIndex('idx_teach_training_export_items_video_session', `index idx_teach_training_export_items_video_session on ${I}(organization_id, video_session_id) where capture_take_id is not null`), 'items_video_session_index_ready'],
     ['the file index made unique', replaceIndex('idx_teach_training_export_items_video_session', `unique index idx_teach_training_export_items_video_session on ${I}(organization_id, video_session_id) where video_session_id is not null`), 'items_video_session_index_ready'],
     ['a hash file index', replaceIndex('idx_teach_training_export_items_video_session', `index idx_teach_training_export_items_video_session on ${I} using hash (video_session_id) where video_session_id is not null`), 'items_video_session_index_ready'],
+    ['the take index under text_pattern_ops', replaceIndex('idx_teach_training_export_items_capture_take', `index idx_teach_training_export_items_capture_take on ${I}(organization_id, capture_take_id text_pattern_ops) where capture_take_id is not null`), 'items_capture_take_index_ready'],
+    ['the file index descending', replaceIndex('idx_teach_training_export_items_video_session', `index idx_teach_training_export_items_video_session on ${I}(organization_id, video_session_id desc) where video_session_id is not null`), 'items_video_session_index_ready'],
     ['an extra index on the exports', `create index teachexp_extra_idx on ${E}(exported_at)`, 'exports_indexes_ready'],
     ['an extra index on the items', `create index teachexp_extra_idx on ${I}(split)`, 'items_indexes_ready'],
     // Functions and triggers.

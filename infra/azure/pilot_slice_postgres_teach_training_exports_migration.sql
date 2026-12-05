@@ -38,7 +38,8 @@
 -- points at a person, so no person's deletion reaches these tables.
 --
 -- KNOWN LIMITS:
---   - TRUNCATE passes both guards, which fire on rows (the
+--   - A TRUNCATE (by the owner, or by a role granted it) passes both guards,
+--     which fire on rows, and readiness does not read grants (the
 --     calibration-gold-body-points header gives why no TRUNCATE guard is
 --     added).
 --   - Deleting a take that a file still names fails today, before it reaches
@@ -207,8 +208,8 @@ begin
       add constraint teach_training_exports_manifest_sha256_check check (manifest_sha256 ~ '^[0-9a-f]{64}$');
   end if;
 
-  -- At least one version, and each one 0.4 or 0.5: the versions whose sets
-  -- carry body points (ontology.ts).
+  -- A plain list from 1 of at least one version, each 0.4 or 0.5: the
+  -- versions whose sets carry body points (ontology.ts). Repeats are admitted.
   if not exists (
     select 1 from pg_constraint
      where conrelid = 'pilot.teach_training_exports'::regclass and conname = 'teach_training_exports_ontology_versions_check'
@@ -216,6 +217,7 @@ begin
     alter table pilot.teach_training_exports
       add constraint teach_training_exports_ontology_versions_check
       check (cardinality(ontology_versions) > 0
+             and array_ndims(ontology_versions) = 1 and array_lower(ontology_versions, 1) = 1
              and ontology_versions <@ array['boxing-ontology-0.4', 'boxing-ontology-0.5']::text[]);
   end if;
 

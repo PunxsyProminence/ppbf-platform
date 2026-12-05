@@ -26,14 +26,14 @@ export const EXPORT_ID_IS_UUID_DEFINITION =
   "CHECK ((training_export_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))";
 export const MANIFEST_SHA256_DEFINITION = "CHECK ((manifest_sha256 ~ '^[0-9a-f]{64}$'::text))";
 export const ONTOLOGY_VERSIONS_DEFINITION =
-  "CHECK (((cardinality(ontology_versions) > 0) AND (ontology_versions <@ ARRAY['boxing-ontology-0.4'::text, 'boxing-ontology-0.5'::text])))";
+  "CHECK (((cardinality(ontology_versions) > 0) AND (array_ndims(ontology_versions) = 1) AND (array_lower(ontology_versions, 1) = 1) AND (ontology_versions <@ ARRAY['boxing-ontology-0.4'::text, 'boxing-ontology-0.5'::text])))";
 export const FILE_KEY_POSITIVE_DEFINITION = 'CHECK ((file_key > 0))';
 export const TAKE_KEY_POSITIVE_DEFINITION = 'CHECK ((take_key > 0))';
 export const SPLIT_DEFINITION = "CHECK ((split = ANY (ARRAY['train'::text, 'validation'::text, 'test'::text])))";
 
-// 8a-Q1 A: frame_preparation_version is held at null. Kept to these two lines,
-// its own readiness entry and its own constraint, so that the PR approving
-// frames removes it cleanly.
+// 8a-Q1 A: frame_preparation_version is held at null. The PR approving frames
+// removes these two lines, its readiness entry, its name in EXPORTS_CONSTRAINTS
+// and the pg suite's expectations of it.
 const NO_FRAME_PREPARATION = 'teach_training_exports_no_frame_preparation';
 export const NO_FRAME_PREPARATION_DEFINITION = 'CHECK ((frame_preparation_version IS NULL))';
 
@@ -83,6 +83,8 @@ const ITEMS_INDEXES = [
 
 // The database's default collation, the one a text column gets when none is named.
 const DEFAULT_COLLATION = "(select oid from pg_collation where collname = 'default' and collnamespace = 'pg_catalog'::regnamespace)";
+// The default btree operator class for text.
+const TEXT_OPCLASS = "(select oid from pg_opclass where opcmethod = (select oid from pg_am where amname = 'btree') and opcintype = 'text'::regtype and opcdefault)";
 
 const quote = (text) => `'${text.replace(/'/g, "''")}'`;
 const textArray = (values) => `array[${values.map(quote).join(', ')}]::text[]`;
@@ -90,7 +92,7 @@ const textArray = (values) => `array[${values.map(quote).join(', ')}]::text[]`;
 const namesOf = (relation, attnums) => `array(select a.attname::text from unnest(${attnums}::int2[]) with ordinality k(n, i)
                      join pg_attribute a on a.attrelid = ${relation} and a.attnum = k.n order by k.i)`;
 
-/** Each (column, type, default, not null) is on the table; text under the default collation. And no other column. */
+/** Each (column, type, default, not null) is on the table, neither identity nor generated; text under the default collation. And no other column. */
 function columnsAre(table, columns) {
   const wanted = columns
     .map(([name, type, defaultExpr, notNull]) =>
@@ -102,6 +104,7 @@ function columnsAre(table, columns) {
         join pg_attribute a on a.attrelid = ${table} and a.attname = w.name
         left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
        where format_type(a.atttypid, a.atttypmod) = w.type and a.attnotnull = w.not_null
+         and a.attidentity = '' and a.attgenerated = ''
          and pg_get_expr(d.adbin, d.adrelid) is not distinct from w.default_expr
          and (w.type not in ('text', 'text[]') or a.attcollation = ${DEFAULT_COLLATION})
     )
@@ -138,18 +141,20 @@ function checkIs(table, name, definition) {
 
 /**
  * A key read as structure rather than as printed text: these columns to the
- * target's columns, ON UPDATE NO ACTION, MATCH SIMPLE, not deferrable,
- * validated, and ON DELETE CASCADE ('c'), or ON DELETE SET NULL ('n') of
- * exactly these columns. Catalog reads only, so no lock on the target.
+ * target's columns, backed by the target's named key, ON UPDATE NO ACTION,
+ * MATCH SIMPLE, not deferrable, validated, and ON DELETE CASCADE ('c'), or ON
+ * DELETE SET NULL ('n') of exactly these columns. Catalog reads only, so no
+ * lock on the target.
  */
-function keyIs(table, name, columns, target, targetColumns, deleteAction, setNullColumns = null) {
+function keyIs(table, name, columns, target, targetKey, targetColumns, deleteAction, setNullColumns = null) {
   const setNull = setNullColumns === null
     ? 'c.confdelsetcols is null'
     : `${namesOf('c.conrelid', 'c.confdelsetcols')} = ${textArray(setNullColumns)}`;
   return `exists (
       select 1 from pg_constraint c
        where c.conrelid = ${table} and c.conname = ${quote(name)} and c.contype = 'f' and c.convalidated
-         and c.confrelid = to_regclass(${quote(target)}) and c.confdeltype = ${quote(deleteAction)} and c.confupdtype = 'a'
+         and c.confrelid = to_regclass(${quote(target)}) and c.conindid = to_regclass(${quote(`pilot.${targetKey}`)})
+         and c.confdeltype = ${quote(deleteAction)} and c.confupdtype = 'a'
          and c.confmatchtype = 's' and not c.condeferrable
          and ${namesOf('c.conrelid', 'c.conkey')} = ${textArray(columns)}
          and ${namesOf('c.confrelid', 'c.confkey')} = ${textArray(targetColumns)}
@@ -165,7 +170,7 @@ function indexesAre(table, names) {
       and not exists (select 1 from pg_index x where x.indrelid = ${table} and not x.indisvalid)`;
 }
 
-/** A plain btree index on (organization_id, <column>) where <column> is not null, under the default collation. */
+/** A plain btree index on (organization_id, <column>) where <column> is not null: default collation and opclass, ascending. */
 function partialIndexIs(table, name, column) {
   return `exists (
       select 1 from pg_index x join pg_class i on i.oid = x.indexrelid
@@ -174,6 +179,8 @@ function partialIndexIs(table, name, column) {
          and pg_get_expr(x.indpred, x.indrelid) = ${quote(`(${column} IS NOT NULL)`)}
          and i.relam = (select oid from pg_am where amname = 'btree')
          and string_to_array(x.indcollation::text, ' ')::oid[] = array[${DEFAULT_COLLATION}, ${DEFAULT_COLLATION}]::oid[]
+         and string_to_array(x.indclass::text, ' ')::oid[] = array[${TEXT_OPCLASS}, ${TEXT_OPCLASS}]::oid[]
+         and x.indoption::text = '0 0'
          and ${namesOf('x.indrelid', 'x.indkey')} = ${textArray(['organization_id', column])}
     )`;
 }
@@ -243,7 +250,7 @@ const READINESS_QUERY = `
       and ${checkIs(EXPORTS, 'teach_training_exports_ontology_versions_check', ONTOLOGY_VERSIONS_DEFINITION)}
       as exports_constraints_ready,
     ${checkIs(EXPORTS, NO_FRAME_PREPARATION, NO_FRAME_PREPARATION_DEFINITION)} as exports_no_frame_preparation_ready,
-    ${keyIs(EXPORTS, 'teach_training_exports_organization_fk', ['organization_id'], 'pilot.organizations', ['organization_id'], 'c')}
+    ${keyIs(EXPORTS, 'teach_training_exports_organization_fk', ['organization_id'], 'pilot.organizations', 'organizations_pkey', ['organization_id'], 'c')}
       as exports_organization_key_ready,
     ${indexesAre(EXPORTS, EXPORTS_INDEXES)} as exports_indexes_ready,
     ${guardFunctionIs('pilot.teach_training_exports_guard()')} as exports_guard_function_ready,
@@ -256,11 +263,11 @@ const READINESS_QUERY = `
       and ${checkIs(ITEMS, 'teach_training_export_items_take_key_positive', TAKE_KEY_POSITIVE_DEFINITION)}
       and ${checkIs(ITEMS, 'teach_training_export_items_split_check', SPLIT_DEFINITION)}
       as items_constraints_ready,
-    ${keyIs(ITEMS, 'teach_training_export_items_export_fk', ['organization_id', 'training_export_id'], 'pilot.teach_training_exports', ['organization_id', 'training_export_id'], 'c')}
+    ${keyIs(ITEMS, 'teach_training_export_items_export_fk', ['organization_id', 'training_export_id'], 'pilot.teach_training_exports', 'teach_training_exports_org_scoped_unique', ['organization_id', 'training_export_id'], 'c')}
       as items_export_key_ready,
-    ${keyIs(ITEMS, 'teach_training_export_items_capture_take_fk', ['organization_id', 'capture_take_id'], 'pilot.capture_takes', ['organization_id', 'capture_take_id'], 'n', ['capture_take_id'])}
+    ${keyIs(ITEMS, 'teach_training_export_items_capture_take_fk', ['organization_id', 'capture_take_id'], 'pilot.capture_takes', 'capture_takes_org_scoped_unique', ['organization_id', 'capture_take_id'], 'n', ['capture_take_id'])}
       as items_capture_take_key_ready,
-    ${keyIs(ITEMS, 'teach_training_export_items_video_session_fk', ['organization_id', 'video_session_id'], 'pilot.video_sessions', ['organization_id', 'video_session_id'], 'n', ['video_session_id'])}
+    ${keyIs(ITEMS, 'teach_training_export_items_video_session_fk', ['organization_id', 'video_session_id'], 'pilot.video_sessions', 'pilot_video_sessions_org_video_uq', ['organization_id', 'video_session_id'], 'n', ['video_session_id'])}
       as items_video_session_key_ready,
     ${indexesAre(ITEMS, ITEMS_INDEXES)} as items_indexes_ready,
     ${partialIndexIs(ITEMS, 'idx_teach_training_export_items_capture_take', 'capture_take_id')} as items_capture_take_index_ready,
