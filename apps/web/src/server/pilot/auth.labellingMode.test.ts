@@ -184,6 +184,14 @@ describe('requireLabellingPrincipal', () => {
     await expect(requireLabellingPrincipal(requestWithToken())).rejects.toThrow('Forbidden: PIN change required');
   });
 
+  // The labelling page's 18 handlers used to take requirePrincipal, whose stop
+  // refuses a full session that owes a PIN change; this gate must still
+  // refuse it (review of 4a-2, B1).
+  test('keeps the stop for a FULL session that still owes a PIN change, too', async () => {
+    mockQueryOne.mockResolvedValueOnce(row({ must_change_pin: true }));
+    await expect(requireLabellingPrincipal(requestWithToken())).rejects.toThrow('Forbidden: PIN change required');
+  });
+
   test('admits a labelling session and a full session alike', async () => {
     mockQueryOne.mockResolvedValueOnce(row(LABELLING_ROW));
     await expect(requireLabellingPrincipal(requestWithToken())).resolves.toMatchObject({ labellingModeId: MODE_ID });

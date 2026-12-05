@@ -7,7 +7,7 @@ import {
   type OpenBodyMomentInput,
   type UpdateBodyMomentInput,
 } from '@/src/server/pilot/calibration/bodyPoints';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, requireLabellingPrincipal } from '@/src/server/pilot/http';
 
 import {
   assertSetInProgress,
@@ -71,7 +71,7 @@ async function readBody(request: NextRequest): Promise<{ body: MomentBody; annot
 /** Opens a moment on one of the annotator's own events. */
 export async function POST(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
     const { body, annotationSetId } = await readBody(request);
 
@@ -117,7 +117,7 @@ export async function POST(request: NextRequest) {
 /** Changes what was recorded at a moment. A field left out stays as it is. */
 export async function PUT(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
     const { body, annotationSetId } = await readBody(request);
     const bodyMomentId = wireId(body.body_moment_id);
@@ -180,7 +180,7 @@ export async function PUT(request: NextRequest) {
  */
 export async function DELETE(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
     const { body, annotationSetId } = await readBody(request);
     const bodyMomentId = wireId(body.body_moment_id);

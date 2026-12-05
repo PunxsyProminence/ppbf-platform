@@ -1,11 +1,12 @@
 import type { NextRequest } from 'next/server';
 
+import { resolveLabellingPrincipal, resolvePrincipal } from '@/src/server/pilot/auth';
 import { BOXING_ONTOLOGY_VERSION_0_5 } from '@/src/server/pilot/calibration/ontology';
 import {
   createCalibrationProject,
   listCalibrationProjects,
 } from '@/src/server/pilot/calibration/projects';
-import { requirePrincipal } from '@/src/server/pilot/http';
+import { requireLabellingPrincipal, requirePrincipal } from '@/src/server/pilot/http';
 
 import { writeCalibrationAuditEvent } from '../annotatorGate';
 import { GET, POST } from './route';
@@ -32,12 +33,25 @@ jest.mock('../annotatorGate', () => {
   return { ...actual, writeCalibrationAuditEvent: jest.fn() };
 });
 
+// GET takes a labelling session (PUNCH-1 item 4) and POST does not, so each
+// gate has its own double.
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
-  return { ...actual, requirePrincipal: jest.fn() };
+  return { ...actual, requirePrincipal: jest.fn(), requireLabellingPrincipal: jest.fn() };
 });
 
+// The labelling-session tests at the end run the real gates over these.
+jest.mock('@/src/server/pilot/auth', () => ({
+  ...jest.requireActual('@/src/server/pilot/auth'),
+  resolvePrincipal: jest.fn(),
+  resolveLabellingPrincipal: jest.fn(),
+}));
+
 const mockPrincipal = requirePrincipal as jest.Mock;
+const mockLabellingPrincipal = requireLabellingPrincipal as jest.Mock;
+const mockResolve = resolvePrincipal as jest.Mock;
+const mockResolveLabelling = resolveLabellingPrincipal as jest.Mock;
+const realGates = jest.requireActual<typeof import('@/src/server/pilot/http')>('@/src/server/pilot/http');
 const mockList = listCalibrationProjects as jest.Mock;
 const mockCreateProject = createCalibrationProject as jest.Mock;
 const mockAudit = writeCalibrationAuditEvent as jest.Mock;
@@ -60,7 +74,7 @@ beforeEach(() => {
 });
 
 test('a coach sees the studies their own organization is running', async () => {
-  mockPrincipal.mockResolvedValueOnce({ accountId: 'coach-1', role: 'coach', organizationId: 'org-1' });
+  mockLabellingPrincipal.mockResolvedValueOnce({ accountId: 'coach-1', role: 'coach', organizationId: 'org-1' });
   mockList.mockResolvedValueOnce([{ calibration_project_id: 'proj-1', name: 'Pilot' }]);
 
   const response = await GET(request());
@@ -76,7 +90,7 @@ test('the list says which vocabulary new studies use and which ones can be label
   // (plan #2350, RP-4); 0.1 and 0.4 stay labellable so running studies finish
   // on their own labels (OD-2026-10-02-008 4A); 0.2 and 0.3 are never opened
   // (-024 2A).
-  mockPrincipal.mockResolvedValueOnce({ accountId: 'coach-1', role: 'coach', organizationId: 'org-1' });
+  mockLabellingPrincipal.mockResolvedValueOnce({ accountId: 'coach-1', role: 'coach', organizationId: 'org-1' });
   mockList.mockResolvedValueOnce([]);
 
   const body = await (await GET(request())).json();
@@ -90,7 +104,7 @@ test('the list says which vocabulary new studies use and which ones can be label
 });
 
 test('the organization comes from the session, never from the request', async () => {
-  mockPrincipal.mockResolvedValueOnce({ accountId: 'admin-1', role: 'organization_admin', organizationId: 'org-2' });
+  mockLabellingPrincipal.mockResolvedValueOnce({ accountId: 'admin-1', role: 'organization_admin', organizationId: 'org-2' });
   mockList.mockResolvedValueOnce([]);
 
   await GET(new Request(
@@ -103,7 +117,7 @@ test('the organization comes from the session, never from the request', async ()
 test.each(['athlete', 'parent', 'volunteer', 'staff', 'board', 'platform_owner'])(
   'a %s is refused without the list being read',
   async (role) => {
-    mockPrincipal.mockResolvedValueOnce({ accountId: 'who-1', role, organizationId: 'org-1' });
+    mockLabellingPrincipal.mockResolvedValueOnce({ accountId: 'who-1', role, organizationId: 'org-1' });
 
     const response = await GET(request());
 
@@ -113,7 +127,7 @@ test.each(['athlete', 'parent', 'volunteer', 'staff', 'board', 'platform_owner']
 );
 
 test('the legacy admin role is the same person as organization_admin', async () => {
-  mockPrincipal.mockResolvedValueOnce({ accountId: 'admin-1', role: 'admin', organizationId: 'org-1' });
+  mockLabellingPrincipal.mockResolvedValueOnce({ accountId: 'admin-1', role: 'admin', organizationId: 'org-1' });
   mockList.mockResolvedValueOnce([]);
 
   const response = await GET(request());
@@ -244,5 +258,92 @@ describe('POST /api/pilot/calibration/projects', () => {
     expect(response.status).not.toBe(201);
     expect(body.error).toContain('Calibration round 2');
     expect(body.error).toContain('still exists');
+  });
+});
+
+/*
+ * PUNCH-1 item 4 (PR 4a-2): the labelling page lists studies, so GET
+ * takes a labelling session; starting a study is not labelling, so POST stays
+ * full session only. These run the REAL gates over mocked resolvers, as the
+ * labelling-mode route's suite does: resolvePrincipal answers null for a
+ * labelling session, which is auth.ts's default deny (proven against Postgres
+ * in labellingMode.pg.test.ts).
+ */
+describe('a labelling session, through the real gates', () => {
+  const LABELLING = {
+    ...COACH,
+    signInMethod: 'labelling_pin',
+    labellingModeId: '4a2d0000-0000-4000-8000-000000000001',
+    expiresAt: new Date('2026-12-04T13:00:00.000Z'),
+  };
+  const FULL = { ...COACH, signInMethod: 'magic_link', labellingModeId: null, expiresAt: null };
+
+  beforeEach(() => {
+    mockPrincipal.mockReset();
+    mockPrincipal.mockImplementation(realGates.requirePrincipal);
+    mockLabellingPrincipal.mockReset();
+    mockLabellingPrincipal.mockImplementation(realGates.requireLabellingPrincipal);
+    mockList.mockResolvedValue([]);
+    mockCreateProject.mockResolvedValue(CREATED_PROJECT);
+  });
+
+  function asLabellingSession(session: object | null = LABELLING) {
+    mockResolve.mockResolvedValue(null);
+    mockResolveLabelling.mockResolvedValue(session);
+  }
+
+  test('a labelling session reads the list', async () => {
+    asLabellingSession();
+
+    const response = await GET(request());
+
+    expect(response.status).toBe(200);
+    expect(mockList).toHaveBeenCalledWith('org-1');
+  });
+
+  test('a labelling session cannot use POST: 401, and nothing is written', async () => {
+    asLabellingSession();
+
+    expect((await POST(postProject({ name: 'Round 3' }))).status).toBe(401);
+    expect(mockResolveLabelling).not.toHaveBeenCalled();
+    expect(mockCreateProject).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a full session reads the list and uses POST as before', async () => {
+    mockResolve.mockResolvedValue(COACH);
+    mockResolveLabelling.mockResolvedValue(FULL);
+
+    expect((await GET(request())).status).toBe(200);
+    expect((await POST(postProject({ name: 'Round 3' }))).status).toBe(201);
+  });
+
+  test('requireAnnotator still holds: a labeller who is no longer a coach or admin is refused', async () => {
+    asLabellingSession({ ...LABELLING, role: 'volunteer' });
+
+    expect((await GET(request())).status).toBe(403);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  // requirePrincipal refused a full session that owes a PIN change; the
+  // labelling gate must too, before the handler runs (review of 4a-2, B1).
+  test('a full session that still owes a PIN change is refused on both methods, before either handler runs', async () => {
+    mockResolve.mockResolvedValue({ ...COACH, mustChangePin: true });
+    mockResolveLabelling.mockResolvedValue({ ...FULL, mustChangePin: true });
+
+    for (const response of [await GET(request()), await POST(postProject({ name: 'Round 3' }))]) {
+      expect(response.status).toBe(403);
+      expect((await response.json()).error).toMatch(/PIN change required/);
+    }
+    expect(mockList).not.toHaveBeenCalled();
+    expect(mockCreateProject).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('no session is a 401 on both methods', async () => {
+    asLabellingSession(null);
+
+    expect((await GET(request())).status).toBe(401);
+    expect((await POST(postProject({ name: 'Round 3' }))).status).toBe(401);
   });
 });

@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { resolveLabellingPrincipal, resolvePrincipal } from '@/src/server/pilot/auth';
 import { listAdjudicationsForClip } from '@/src/server/pilot/calibration/adjudication';
 import {
   listAnnotationEvents,
@@ -50,8 +51,17 @@ jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
   return { ...actual, requirePrincipal: jest.fn() };
 });
+// The labelling-session test at the end runs the real gate over these.
+jest.mock('@/src/server/pilot/auth', () => ({
+  ...jest.requireActual('@/src/server/pilot/auth'),
+  resolvePrincipal: jest.fn(),
+  resolveLabellingPrincipal: jest.fn(),
+}));
 
 const mockPrincipal = requirePrincipal as jest.Mock;
+const mockResolve = resolvePrincipal as jest.Mock;
+const mockResolveLabelling = resolveLabellingPrincipal as jest.Mock;
+const realGates = jest.requireActual<typeof import('@/src/server/pilot/http')>('@/src/server/pilot/http');
 const mockProject = getCalibrationProject as jest.Mock;
 const mockClips = listCalibrationClips as jest.Mock;
 const mockSets = listAnnotationSetsForClip as jest.Mock;
@@ -574,5 +584,34 @@ describe('what leaves', () => {
     expect(query).not.toHaveBeenCalled();
     expect(queryOne).not.toHaveBeenCalled();
     expect(writePilotAuditEvent).not.toHaveBeenCalled();
+  });
+});
+
+/*
+ * PUNCH-1 item 4 (PR 4a-2): the agreement read-out is not on the labelling
+ * page's list, so a labelling session is refused here. The REAL
+ * requirePrincipal runs over mocked resolvers: resolvePrincipal answers null for
+ * a labelling session, which is auth.ts's default deny (proven against Postgres
+ * in labellingMode.pg.test.ts), and the labelling resolver is never asked.
+ */
+describe('a labelling session', () => {
+  test('is refused with 401 and nothing is read, while a full session of the same coach reads the answer', async () => {
+    stage({ 'clip-1': usualClip('clip-1') });
+    mockPrincipal.mockReset();
+    mockPrincipal.mockImplementation(realGates.requirePrincipal);
+    mockResolveLabelling.mockResolvedValue({
+      ...COACH,
+      signInMethod: 'labelling_pin',
+      labellingModeId: '4a2d0000-0000-4000-8000-000000000001',
+      expiresAt: new Date('2026-12-04T13:00:00.000Z'),
+    });
+    mockResolve.mockResolvedValueOnce(null);
+
+    expect((await GET(request())).status).toBe(401);
+    expect(mockProject).not.toHaveBeenCalled();
+    expect(mockResolveLabelling).not.toHaveBeenCalled();
+
+    mockResolve.mockResolvedValueOnce(COACH);
+    expect((await GET(request())).status).toBe(200);
   });
 });

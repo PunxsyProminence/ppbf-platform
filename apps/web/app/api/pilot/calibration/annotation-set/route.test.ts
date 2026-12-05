@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { resolveLabellingPrincipal, resolvePrincipal } from '@/src/server/pilot/auth';
 import {
   listAnnotationEvents,
   listAnnotationSetsForClip,
@@ -13,7 +14,7 @@ import {
   getCalibrationClip,
   getCalibrationProject,
 } from '@/src/server/pilot/calibration/projects';
-import { requirePrincipal } from '@/src/server/pilot/http';
+import { requireLabellingPrincipal } from '@/src/server/pilot/http';
 
 import { GET, POST } from './route';
 
@@ -52,10 +53,20 @@ jest.mock('@/src/server/pilot/audit', () => ({
 
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
-  return { ...actual, requirePrincipal: jest.fn() };
+  return { ...actual, requireLabellingPrincipal: jest.fn() };
 });
 
-const mockPrincipal = requirePrincipal as jest.Mock;
+// The labelling-session tests at the end run the real gate over these.
+jest.mock('@/src/server/pilot/auth', () => ({
+  ...jest.requireActual('@/src/server/pilot/auth'),
+  resolvePrincipal: jest.fn(),
+  resolveLabellingPrincipal: jest.fn(),
+}));
+
+const mockPrincipal = requireLabellingPrincipal as jest.Mock;
+const mockResolve = resolvePrincipal as jest.Mock;
+const mockResolveLabelling = resolveLabellingPrincipal as jest.Mock;
+const realGates = jest.requireActual<typeof import('@/src/server/pilot/http')>('@/src/server/pilot/http');
 const mockListSets = listAnnotationSetsForClip as jest.Mock;
 const mockListEvents = listAnnotationEvents as jest.Mock;
 const mockOpen = openAnnotationSet as jest.Mock;
@@ -607,5 +618,94 @@ describe('POST { remark: true } to open the next pass', () => {
     mockOpenNext.mockResolvedValueOnce(OPEN_REMARK);
 
     expect((await remark()).status).toBe(200);
+  });
+});
+
+/*
+ * PUNCH-1 item 4 (PR 4a-2): the labelling page calls both methods here, so they take a
+ * labelling session. These run the REAL requireLabellingPrincipal over mocked
+ * resolvers, as the labelling-mode route's suite does. That every other gate
+ * refuses the session is auth.ts's default deny, proven against Postgres in
+ * labellingMode.pg.test.ts.
+ */
+describe('a labelling session, through the real gate', () => {
+  const LABELLING = {
+    ...COACH,
+    signInMethod: 'labelling_pin',
+    labellingModeId: '4a2d0000-0000-4000-8000-000000000001',
+    expiresAt: new Date('2026-12-04T13:00:00.000Z'),
+  };
+  const FULL = { ...COACH, signInMethod: 'magic_link', labellingModeId: null, expiresAt: null };
+  const SESSIONS = [['a labelling session', LABELLING], ['a full session', FULL]] as const;
+
+  beforeEach(() => {
+    mockPrincipal.mockReset();
+    mockPrincipal.mockImplementation(realGates.requireLabellingPrincipal);
+    mockGetClip.mockResolvedValue(CLIP);
+    mockClippable.mockResolvedValue({ videoSessionId: 'vid-1', athleteId: 'ath-1' });
+    mockGetProject.mockResolvedValue(PROJECT);
+    mockListEvents.mockResolvedValue([]);
+  });
+
+  test.each(SESSIONS)('GET: %s gets its own workspace', async (_name, session) => {
+    mockResolveLabelling.mockResolvedValue(session);
+    mockListSets.mockResolvedValue([MY_SET, THEIR_SET]);
+
+    const response = await GET(get());
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).set.annotation_set_id).toBe('set-mine');
+    expect(mockResolve).not.toHaveBeenCalled();
+  });
+
+  test('GET: after a switch the next labeller gets their own set, and nothing of the last one\'s', async () => {
+    mockResolveLabelling.mockResolvedValue({ ...LABELLING, accountId: 'coach-2' });
+    mockListSets.mockResolvedValue([MY_SET, THEIR_SET]);
+
+    const body = await (await GET(get())).json();
+
+    expect(body.set.annotation_set_id).toBe('set-theirs');
+    expect(JSON.stringify(body)).not.toContain('set-mine');
+  });
+
+  test.each(SESSIONS)('POST: %s opens a pass that is its own', async (_name, session) => {
+    mockResolveLabelling.mockResolvedValue(session);
+    mockListSets.mockResolvedValue([]);
+    mockOpen.mockResolvedValueOnce(MY_SET);
+
+    const response = await POST(post({ calibration_clip_id: 'clip-1' }));
+
+    expect(response.status).toBe(200);
+    expect(mockOpen).toHaveBeenCalledWith(expect.objectContaining({ annotatorAccountId: 'coach-1' }));
+    expect(mockAudit.mock.calls[0][0].actor_account_id).toBe('coach-1');
+  });
+
+  test('both methods still hold a labelling session to requireAnnotator', async () => {
+    mockResolveLabelling.mockResolvedValue({ ...LABELLING, role: 'volunteer' });
+
+    expect((await GET(get())).status).toBe(403);
+    expect((await POST(post({ calibration_clip_id: 'clip-1' }))).status).toBe(403);
+    expect(mockGetClip).not.toHaveBeenCalled();
+  });
+
+  // requirePrincipal refused a full session that owes a PIN change; the
+  // labelling gate must too, before the handler runs (review of 4a-2, B1).
+  test('both methods refuse a full session that still owes a PIN change before the handler runs', async () => {
+    mockResolveLabelling.mockResolvedValue({ ...FULL, mustChangePin: true });
+
+    for (const response of [await GET(get()), await POST(post({ calibration_clip_id: 'clip-1' }))]) {
+      expect(response.status).toBe(403);
+      expect((await response.json()).error).toMatch(/PIN change required/);
+    }
+    expect(mockGetClip).not.toHaveBeenCalled();
+    expect(mockOpen).not.toHaveBeenCalled();
+  });
+
+  test('both methods answer no session with the gate\'s 401', async () => {
+    mockResolveLabelling.mockResolvedValue(null);
+
+    expect((await GET(get())).status).toBe(401);
+    expect((await POST(post({ calibration_clip_id: 'clip-1' }))).status).toBe(401);
+    expect(mockGetClip).not.toHaveBeenCalled();
   });
 });
