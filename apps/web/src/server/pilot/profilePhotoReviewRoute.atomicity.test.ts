@@ -461,3 +461,51 @@ describe('POST /api/pilot/profile/photo/review -- a release rests on a look at T
     expect(row.photo_review_state).toBe('blocked');
   });
 });
+
+/* Lane FIX-PRIV item 1 (Q1 A, OVERWATCH comment 7445501925 on #2458): THIS
+   ROUTE DECIDES ONLY A PORTRAIT THAT IS STILL PENDING. The coach screen lists
+   pending portraits and the look route serves only pending ones, but a list
+   on screen can be minutes old. Compared against the state the route had just
+   read, a stale "block" on a portrait another reviewer had already released
+   deleted it, and a stale "release" re-recorded the reviewer. The expected
+   state is now 'pending_review' on both writes, the same as the admin console
+   (admin/portrait-review/route.ts). */
+describe('POST /api/pilot/profile/photo/review -- a stale list cannot re-decide a portrait (FIX-PRIV item 1)', () => {
+  test('a block of a portrait already released elsewhere is refused, and nothing is deleted', async () => {
+    seedRow({ photo_review_state: 'released', photo_reviewed_by_account_id: 'acct-other-coach' });
+
+    const response = await POST(decisionRequest('block'));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('released');
+    expect(row.photo_blob_path).toBe('portrait/org-a/acct-athlete/portrait.jpg');
+    expect(row.photo_reviewed_by_account_id).toBe('acct-other-coach');
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a release of a portrait already released elsewhere is refused, and the reviewer on record stays', async () => {
+    // This coach looked while it was pending: the look names the same upload,
+    // so the attestation alone would not stop the second release.
+    seedRow({ photo_review_state: 'released', photo_reviewed_by_account_id: 'acct-other-coach' });
+
+    const response = await POST(decisionRequest('release'));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('released');
+    expect(row.photo_reviewed_by_account_id).toBe('acct-other-coach');
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('the expected state on the write is pending_review, whatever the read returned', async () => {
+    seedRow({ photo_review_state: 'released' });
+
+    await POST(decisionRequest('block'));
+
+    const [sql, params] = mockQuery.mock.calls
+      .find(([text]) => /update pilot\.account_profiles/.test(text as string)) as [string, unknown[]];
+    expect(sql).toMatch(/and photo_review_state = \$\d+/);
+    expect(params).toContain('pending_review');
+    expect(params).not.toContain('released');
+  });
+});

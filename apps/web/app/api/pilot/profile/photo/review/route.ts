@@ -119,13 +119,21 @@ export async function POST(request: NextRequest) {
     //     against this route's own promise that a block takes the bytes with
     //     it.
     //
-    // Both halves of the CAS ride on the UPDATE: the state as read, and
+    // Both halves of the CAS ride on the UPDATE: the state, and
     // photo_uploaded_at, which is the photograph's identity (the blob path is
     // deliberately account-stable, so it does NOT move on a replacement --
     // see setPhoto). Zero rows matched is the denial. This is the same guard
     // the sibling admin console (admin/portrait-review) already carries, and
     // the same shape as video/[videoId]/release repeating its state predicate
     // on the write.
+    //
+    // The state half is 'pending_review', not the state this read returned
+    // (lane FIX-PRIV item 1; Q1 A, OVERWATCH comment 7445501925 on #2458).
+    // This route is the exit from pending, and a reviewer's list can be
+    // minutes old. Matched against the state as read, a stale "block" on a
+    // portrait another reviewer had already released deleted it, and a stale
+    // "release" re-recorded the reviewer. A portrait that is no longer
+    // pending is not decided again here; the answer is the 409 below.
     //
     // Block CASes FIRST and deletes only after it has won, so a reviewer who
     // loses the race never destroys bytes another decision is still using.
@@ -187,7 +195,7 @@ export async function POST(request: NextRequest) {
           principal.organizationId,
           accountId,
           principal.accountId,
-          profile.photoReviewState,
+          'pending_review',
           profile.photoUploadedAt,
         )
       : await clearPhoto(
@@ -195,7 +203,7 @@ export async function POST(request: NextRequest) {
           accountId,
           'blocked',
           principal.accountId,
-          profile.photoReviewState,
+          'pending_review',
           profile.photoUploadedAt,
         );
 
