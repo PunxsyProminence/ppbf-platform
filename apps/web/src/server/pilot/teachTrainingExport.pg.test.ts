@@ -512,9 +512,11 @@ beforeAll(async () => {
   const [held2File] = await take('heldFighter2', { f1: await boxer(), f2: heldOut.fighter2 });
   await reading(await clip(held2File), COACH_B, { actor: 'fighter_2' });
 
-  // EARLIER: an earlier export carried it as test.
+  // EARLIER: an earlier export carried it as test. Written as the module writes one (8a-Q2 A): the export row with
+  // exported_at left to its default, then its item, in one transaction; the item names the file's own take, once.
   const [earlierFile] = await take('earlier', { f1: await boxer() });
   await reading(await clip(earlierFile), COACH_A);
+  await db.query('begin');
   await insertRow('pilot.teach_training_exports', {
     training_export_id: EARLIER_EXPORT,
     organization_id: ORG,
@@ -530,6 +532,7 @@ beforeAll(async () => {
     video_session_id: earlierFile,
     split: 'test',
   });
+  await db.query('commit');
 
   // LEFT OUT. Unconfirmed: two readings and an event-only gold record (no body points), TRAINING_ELIGIBLE.
   const [unconfirmedFile] = await take('unconfirmed', { adults: false, f1: await boxer() });
@@ -614,6 +617,16 @@ describe('the governed export', () => {
       result.manifest.files.map((file) => [file.file, file.take, result.manifest.takes.find((t) => t.take === file.take)?.split]),
     );
     expect(result.filesBySplit).toEqual({ train: 1, validation: 1, test: 4 });
+    // As 8a-Q2 A's insert guard will hold: each item names its file's own take, and each file once.
+    const shape = await db.query(
+      `select count(*)::int as items, count(distinct i.video_session_id)::int as files,
+              count(*) filter (where v.capture_take_id is distinct from i.capture_take_id)::int as other_take
+         from pilot.teach_training_export_items i
+         join pilot.video_sessions v on v.organization_id = i.organization_id and v.video_session_id = i.video_session_id
+        where i.organization_id = $1 and i.training_export_id = $2`,
+      [ORG, result.exportId],
+    );
+    expect(shape.rows).toEqual([{ items: 6, files: 6, other_take: 0 }]);
   });
 
   test('a held-out boxer\'s take never reaches train; a LOCKED_TEST record on any clip of it, or an earlier export\'s test, puts it in test; VALIDATION_ONLY gold, validation; else train', async () => {
