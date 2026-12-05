@@ -330,6 +330,20 @@ describe('recording the showings (PK-01)', () => {
     expect((await notesFor(KID_ID)).result.notes.map((note) => note.display)).toEqual(['full', 'full', 'full']);
   });
 
+  test('a save answered as a replay shows its notes again, in full, and records no second showing (lane SAVEFAIL-P3, Q2 A)', async () => {
+    await freshDatabase('app_notes_replay');
+    const first = await notesFor(KID_ID);
+    const recorded = await showings();
+    expect(recorded).toHaveLength(3);
+    const again = await sparringExposureNotes({
+      organizationId: ORG_ID, shownToAccountId: COACH_ID, exposure: first.exposure, day: addDays(today, -1), record: false,
+    });
+    expect(again.notes.map((note) => [note.key, note.display, note.event_id]))
+      .toEqual(first.result.notes.map((note) => [note.key, 'full', null]));
+    expect(again.unchecked).toEqual(first.result.unchecked);
+    expect(await showings()).toEqual(recorded);
+  });
+
   test('a refused showing leaves the others recorded (a savepoint each)', async () => {
     await freshDatabase('app_notes_savepoint');
     const base = { text: 't', sources: [] };

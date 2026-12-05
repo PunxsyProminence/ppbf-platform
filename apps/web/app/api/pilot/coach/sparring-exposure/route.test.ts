@@ -4,6 +4,7 @@ import { GET, POST } from './route';
 import { sparringExposureNotes } from '@/src/server/pilot/appNotes';
 import { readCapForEntry } from '@/src/server/pilot/athleteContactCaps';
 import { queryOne } from '@/src/server/pilot/db';
+import { ConflictError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { listLinkedClipsForExposures } from '@/src/server/pilot/videoClipTags';
 import {
@@ -341,6 +342,7 @@ describe('POST /api/pilot/coach/sparring-exposure', () => {
       stoppedEarly: false,
       stopRuleId: null,
       stopReason: null,
+      requestKey: null,
     });
     // Unlinked and auto-numbered: no activity row, no caller-chosen segment.
     expect('activityId' in input).toBe(false);
@@ -566,6 +568,7 @@ describe('P14 notes (BB2-12): after the save, never holding it', () => {
       shownToAccountId: 'coach-cover',
       exposure: { exposure_id: 'new', athlete_id: 'ath-kid', session_date: GYM_DAY, partner_athlete_id: null },
       day: GYM_DAY,
+      record: true,
     });
     expect(mockNotes.mock.invocationCallOrder[0]).toBeGreaterThan(mockRecord.mock.invocationCallOrder[0]);
     const body = await response.json();
@@ -795,5 +798,68 @@ describe('GET: clips linked to each entry (Jason 2026-10-05: behind the scenes n
     const response = await GET(getRequest(`athlete_id=${athleteId}`));
     expect(response.status).toBe(403);
     expect(mockLinkedClips).not.toHaveBeenCalled();
+  });
+});
+
+describe('an entry sent with a request key (P3, lane SAVEFAIL-P3)', () => {
+  beforeEach(() => mockRequirePrincipal.mockResolvedValue(COACH_OF_RECORD));
+
+  test('passes the key to the module as sent; an entry without one passes none', async () => {
+    expect((await POST(postRequest({ ...VALID_BODY, request_key: ' k-1 ' }))).status).toBe(201);
+    expect(mockRecord).toHaveBeenLastCalledWith(expect.objectContaining({ requestKey: ' k-1 ' }));
+    expect((await POST(postRequest(VALID_BODY))).status).toBe(201);
+    expect(mockRecord).toHaveBeenLastCalledWith(expect.objectContaining({ requestKey: null }));
+  });
+
+  test("the module's refusal of a reused key reaches the screen as a 409 with its code", async () => {
+    mockRecord.mockRejectedValue(new ConflictError(
+      'This request was already used to record a different sparring segment.',
+      'SPARRING_EXPOSURE_REQUEST_KEY_REUSED',
+    ));
+    const response = await POST(postRequest({ ...VALID_BODY, request_key: 'k-1' }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(expect.objectContaining({ code: 'SPARRING_EXPOSURE_REQUEST_KEY_REUSED' }));
+    expect(mockNotes).not.toHaveBeenCalled();
+  });
+
+  test('a replay from the module is answered as a first save, with replayed: true; its notes are shown again, not recorded again (Q2 A)', async () => {
+    mockRecord.mockResolvedValueOnce({
+      exposure_id: 'first', athlete_id: 'ath-kid', session_date: GYM_DAY, partner_athlete_id: null, replayed: true,
+    });
+    const response = await POST(postRequest({ ...VALID_BODY, request_key: 'k-1' }));
+    expect(response.status).toBe(201);
+    const body = await response.json();
+    expect(Object.keys(body).sort()).toEqual(['app_notes', 'cap_check', 'entry', 'replayed']);
+    expect(body.replayed).toBe(true);
+    expect(body.entry).toEqual({ exposure_id: 'first', athlete_id: 'ath-kid', session_date: GYM_DAY, partner_athlete_id: null });
+    expect(body.app_notes).toEqual(APP_NOTES);
+    expect(mockNotes).toHaveBeenCalledTimes(1);
+    expect(mockNotes).toHaveBeenCalledWith(expect.objectContaining({
+      exposure: { exposure_id: 'first', athlete_id: 'ath-kid', session_date: GYM_DAY, partner_athlete_id: null },
+      record: false,
+    }));
+  });
+
+  test('a first save carries no replayed flag, and its notes are recorded', async () => {
+    const body = await (await POST(postRequest({ ...VALID_BODY, request_key: 'k-1' }))).json();
+    expect(body).not.toHaveProperty('replayed');
+    expect(body.entry).not.toHaveProperty('replayed');
+    expect(mockNotes).toHaveBeenCalledWith(expect.objectContaining({ record: true }));
+  });
+
+  test.each([
+    ['blank', ''],
+    ['all spaces', '   '],
+    ['over 200 characters', 'k'.repeat(201)],
+    ['not text', 42],
+    ['holding a NUL', `k${String.fromCharCode(0)}1`],
+  ])('a key %s is refused and nothing is recorded', async (_label, key) => {
+    expect((await POST(postRequest({ ...VALID_BODY, request_key: key }))).status).toBe(400);
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  test('200 characters is kept', async () => {
+    expect((await POST(postRequest({ ...VALID_BODY, request_key: 'k'.repeat(200) }))).status).toBe(201);
+    expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ requestKey: 'k'.repeat(200) }));
   });
 });
