@@ -4404,6 +4404,118 @@
     }
   },
   {
+    "id": "app/api/pilot/calibration/gold/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/calibration/gold",
+    "gate": "requirePrincipal + requireRole(GOLD_ROLES = ['organization_admin'])",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "PUNCH-1 7b-2 (GO 7412772776 on #2390). Org-admin-only list of one study's gold governance records through gold.ts listGoldRecordSummaries: state, eligibility, resolution, whose body points, promoted date. No account id and no annotator's set returned. Coach and platform_owner not admitted, as adjudication.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/calibration/gold/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/calibration/gold",
+    "gate": "requirePrincipal + requireRole(GOLD_ROLES = ['organization_admin'])",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "PUNCH-1 7b-2 (GO 7412772776 on #2390). Org-admin-only nominate (server mints the id) or promote ONE record, naming body_points_from a, b or null (7-Q1 A); gold.ts enforces held-out tightening and the adults-only rule for body points (7-Q4 A). Audit create/update calibration_gold_record, shadow_mirror false.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/calibration/held-out-boxers/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/calibration/held-out-boxers",
+    "gate": "requirePrincipal + requireRole(HELD_OUT_ROLES = ['organization_admin'])",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "PUNCH-1 7b-2 (GO 7412772776 on #2390). Org-admin-only list of held-out boxers by letter and day held out only (Q7 A). A boxer is a numbered group that names nobody.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/calibration/held-out-boxers/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/calibration/held-out-boxers",
+    "gate": "requirePrincipal + requireRole(HELD_OUT_ROLES = ['organization_admin'])",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "PUNCH-1 7b-2 (GO 7412772776 on #2390). Org-admin-only hold ONE boxer out for good (7-Q3 A); gold.ts tightens that boxer's gold records to LOCKED_TEST in the same transaction. No way back: no PUT or DELETE. Audit create calibration_heldout_boxer_group with the letter.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/calibration/projects/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/calibration/projects",

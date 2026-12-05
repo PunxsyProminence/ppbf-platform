@@ -48,8 +48,10 @@ import { isInVocabulary } from './ontology';
 // as "nobody is held out".
 //
 // NOTHING HERE TRAINS ANYTHING. This module records what MAY be used. It reads
-// no model, writes no corpus, emits no SHADOW event, exports nothing, and has
-// no HTTP route. TRAINING_ELIGIBLE is a permission, not an instruction.
+// no model, writes no corpus, emits no SHADOW event and exports nothing.
+// TRAINING_ELIGIBLE is a permission, not an instruction. Its HTTP routes are
+// /api/pilot/calibration/gold and /api/pilot/calibration/held-out-boxers
+// (PR 7b-2), an organization admin only.
 //
 // NO SCORE. There is no accuracy, confidence, quality or agreement figure on a
 // gold record, and none may be added here. A number attached to one of these
@@ -199,6 +201,15 @@ function translateHeldOutError(error: unknown): never {
   const refusal = HELD_OUT_REFUSALS.get(`${code}:${constraint}`) ?? HELD_OUT_REFUSALS.get(`${code}:${message}`);
   if (refusal) {
     throw refusal();
+  }
+  throw error;
+}
+
+/** A second record for one adjudication (a double tap on Nominate) is a plain 409, naming no id; anything else is rethrown. */
+function translateDuplicateNomination(error: unknown): never {
+  const { code, constraint } = (error ?? {}) as { code?: string; constraint?: string };
+  if (code === '23505' && constraint === 'pilot_calibration_gold_one_per_adjudication') {
+    throw new ConflictError('This adjudication already has a gold record', 'CALIBRATION_GOLD_ALREADY_NOMINATED');
   }
   throw error;
 }
@@ -408,7 +419,7 @@ export async function nominateGoldCandidate(
         input.eligibility,
         input.notes ?? null,
       ],
-    );
+    ).catch(translateDuplicateNomination);
 
     const row = inserted.rows[0];
     if (!row) {
@@ -768,6 +779,12 @@ export interface HoldOutBoxerGroupInput {
   organizationId: string;
   /** ONE boxer: a numbered group from the take marks, which names nobody. */
   boxerGroupId: string;
+  /**
+   * The caller's audit row, written in the hold-out's own transaction. The
+   * held-out table has no actor column, so this row is the only record of who
+   * held the boxer out; it commits with the hold-out or neither does.
+   */
+  recordWithin?: (client: PoolClient, result: { goldRecordsTightened: number }) => Promise<void>;
 }
 
 /**
@@ -810,7 +827,9 @@ export async function holdOutBoxerGroup(input: HoldOutBoxerGroupInput): Promise<
         [organizationId, boxerGroupId],
       )
       .catch(translateHeldOutError);
-    return { goldRecordsTightened: tightened.rowCount ?? 0 };
+    const result = { goldRecordsTightened: tightened.rowCount ?? 0 };
+    if (input.recordWithin) await input.recordWithin(client, result);
+    return result;
   });
 }
 
@@ -860,4 +879,45 @@ export async function listGoldRecordsForProject(
       order by created_at asc, gold_record_id asc`,
     [organizationId, calibrationProjectId],
   );
+}
+
+/** One line of the gold list (PR 7b-2): what an organization admin needs to nominate and promote. No account id. */
+export interface GoldRecordSummaryRow {
+  gold_record_id: string;
+  calibration_clip_id: string;
+  adjudication_id: string;
+  governance_state: string;
+  eligibility: string;
+  resolution_type: string;
+  /** Whose body points this record took at promotion (7-Q1 A); null when none. */
+  body_points_from: 'a' | 'b' | null;
+  /** A Date at runtime; typed as GoldRecordRow types its timestamps. */
+  promoted_at: string | null;
+  created_at: string;
+}
+
+/**
+ * Every governance record for one study, in creation order, as the gold route
+ * lists them (item 7 design, 7b-2): state, eligibility, the adjudication's
+ * resolution, whose body points it took, and when it was promoted. Neither
+ * account on the record (adjudicator, promoter) and neither annotator's set is
+ * returned. Before the item 7 migration is applied this refuses, as every
+ * held-out path does.
+ */
+export async function listGoldRecordSummaries(
+  organizationId: string,
+  calibrationProjectId: string,
+): Promise<GoldRecordSummaryRow[]> {
+  return query<GoldRecordSummaryRow>(
+    `select g.gold_record_id, g.calibration_clip_id, g.adjudication_id, g.governance_state, g.eligibility,
+            adj.resolution_type, r.from_set as body_points_from, g.promoted_at, g.created_at
+       from pilot.calibration_gold_records g
+       join pilot.calibration_adjudications adj
+         on adj.organization_id = g.organization_id and adj.adjudication_id = g.adjudication_id
+       left join pilot.calibration_gold_body_readings r
+         on r.organization_id = g.organization_id and r.gold_record_id = g.gold_record_id
+      where g.organization_id = $1 and g.calibration_project_id = $2
+      order by g.created_at asc, g.gold_record_id asc`,
+    [requireNonEmpty(organizationId, 'organization_id'), requireNonEmpty(calibrationProjectId, 'calibration_project_id')],
+  ).catch(translateHeldOutError);
 }
