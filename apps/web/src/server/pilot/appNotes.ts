@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 
 import { type PhysicalReadingRow, listPhysicalsIfApplied, physicalReading } from './athletePhysicals';
 import { ageOnGymDay, gymToday } from './competenceCohorts';
-import { queryOne, withTransaction } from './db';
+import { query, queryOne, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import { ConflictError } from './errors';
-import type { SparringExposureRow } from './sparringExposure';
+import { gymDayOf, isGatedContactLevel } from './medicalRestrictions';
+import { type SparringExposureRow, membersWithSparringOn } from './sparringExposure';
 import { type IncidentNote, type IncidentType, type Involved, notesForIncident } from './sparringIncidents';
 import { type UsabMembershipRow, readMembershipIfApplied } from './usabMembership';
 
@@ -24,7 +25,9 @@ import { type UsabMembershipRow, readMembershipIfApplied } from './usabMembershi
  * sparring-incident save. Staff only: shown to the person saving. Also the
  * staff saves that hand a member sparring-level work: a Coach Card (one member
  * or a group), a progression assignment and a workout issue (lane BB2-FU,
- * FU-6; plan PR #2379, OVERWATCH Q2 A). These name no partner.
+ * FU-6; plan PR #2379, OVERWATCH Q2 A). These name no partner. And End
+ * session's finish, for each member whose level saved at a sparring level with
+ * no sparring segment that day (lane SP14, SP-14; plan PR #2410 section 5).
  *
  * FULL OR BADGE (PK-01). A note shows in full when no full showing of that key
  * for that member was recorded in the rolling 7 days before; otherwise as a
@@ -373,7 +376,7 @@ export type AssignmentSourceKind = 'drill_assignment' | 'workout_issue';
 interface ShowingContext {
   organizationId: string;
   shownToAccountId: string;
-  sourceKind: 'sparring_exposure' | 'sparring_incident' | AssignmentSourceKind;
+  sourceKind: 'sparring_exposure' | 'sparring_incident' | AssignmentSourceKind | 'session_run';
   sourceId: string;
 }
 
@@ -431,8 +434,48 @@ export async function recordShowings<T extends { key: AppNoteKey; athlete_id: st
 }
 
 /**
+ * A resend's showings, writing nothing. Each note takes the showing already
+ * recorded for this member, key and source (its display and event id, so "seen"
+ * still taps the same row); a note with none shows in full and unrecorded, as
+ * one that could not be recorded does. A deleted member's showings are not read
+ * (deletion scope B). Never throws: a failed read leaves every note unrecorded,
+ * in full.
+ */
+async function recordedShowings<T extends { key: AppNoteKey; athlete_id: string }>(
+  context: ShowingContext,
+  notes: readonly T[],
+): Promise<Array<T & Showing>> {
+  const unrecorded = (note: T): T & Showing => ({ ...note, display: 'full', event_id: null });
+  if (!notes.length) return [];
+  try {
+    const rows = await query<{ event_id: string; note_key: string; athlete_id: string; display: 'full' | 'badge' }>(
+      `select e.event_id::text as event_id, e.note_key, e.athlete_id, e.display
+         from pilot.app_note_events e
+        where e.organization_id = $1 and e.source_kind = $2 and e.source_id = $3
+          and e.athlete_id = any($4::text[])
+          and ${athleteNotDeletedSql('e')}
+        order by e.shown_at, e.event_id`,
+      [context.organizationId, context.sourceKind, context.sourceId, [...new Set(notes.map((note) => note.athlete_id))]],
+    );
+    const first = new Map<string, Showing>();
+    for (const row of rows) {
+      const at = `${row.athlete_id}\u0000${row.note_key}`;
+      if (!first.has(at)) first.set(at, { display: row.display, event_id: row.event_id });
+    }
+    return notes.map((note) => {
+      const shown = first.get(`${note.athlete_id}\u0000${note.key}`);
+      return shown ? { ...note, ...shown } : unrecorded(note);
+    });
+  } catch (error) {
+    logFailure('app-note-showings-not-read', error);
+    return notes.map(unrecorded);
+  }
+}
+
+/**
  * One member's five sparring notes, evaluated on `day` and recorded under the
- * save they rode on. The partner, when one is named, enters the pairing note
+ * save they rode on (or, on a resend, matched to the showings recorded then:
+ * recordedShowings). The partner, when one is named, enters the pairing note
  * only. Never throws: a failure lists every note unchecked.
  */
 async function memberSparringNotes(input: {
@@ -442,6 +485,7 @@ async function memberSparringNotes(input: {
   partnerId: string | null;
   day: string;
   source: { kind: ShowingContext['sourceKind']; id: string };
+  replay?: boolean;
 }): Promise<SparringNotesResult> {
   const { organizationId, athleteId, partnerId } = input;
   try {
@@ -459,10 +503,8 @@ async function memberSparringNotes(input: {
       physicals,
       partner: partnerId ? { athleteId: partnerId, membership: partnerMembership } : null,
     });
-    const notes = await recordShowings(
-      { organizationId, shownToAccountId: input.shownToAccountId, sourceKind: input.source.kind, sourceId: input.source.id },
-      evaluated.notes,
-    );
+    const context = { organizationId, shownToAccountId: input.shownToAccountId, sourceKind: input.source.kind, sourceId: input.source.id };
+    const notes = input.replay ? await recordedShowings(context, evaluated.notes) : await recordShowings(context, evaluated.notes);
     return { notes, unchecked: evaluated.unchecked };
   } catch (error) {
     logFailure('app-notes-evaluation-failed', error);
@@ -568,6 +610,91 @@ export async function notesForAssignedWork(input: {
     });
   } catch (error) {
     logFailure('app-notes-assigned-work-failed', error);
+    return null;
+  }
+}
+
+async function liveMembersShownHere(
+  organizationId: string,
+  runId: string,
+  athleteIds: readonly string[],
+): Promise<{ live: string[]; shownHere: Set<string> }> {
+  // Which of these members are not deleted (deletion scope B), and which already have a showing
+  // recorded under this run: none on a first finish, the ones the first answer showed on a resend.
+  const rows = await query<{ athlete_id: string; shown_here: boolean }>(
+    `select a.athlete_id,
+            exists (select 1 from pilot.app_note_events e
+                     where e.organization_id = a.organization_id and e.athlete_id = a.athlete_id
+                       and e.source_kind = 'session_run' and e.source_id = $3) as shown_here
+       from pilot.athletes a
+      where a.organization_id = $1 and a.athlete_id = any($2::text[]) and a.deleted_at is null`,
+    [organizationId, [...athleteIds], runId],
+  );
+  const found = new Set(rows.map((row) => row.athlete_id));
+  return {
+    live: athleteIds.filter((id) => found.has(id)),
+    shownHere: new Set(rows.filter((row) => row.shown_here).map((row) => row.athlete_id)),
+  };
+}
+
+/**
+ * The notes on End session's finish (lane SP14, SP-14; plan PR #2410 section 5),
+ * after the finish committed: for each member whose level saved at a sparring
+ * level (controlled_sparring or open_sparring, the levels P22 gates) with no
+ * sparring segment on the session's day, their five notes, recorded under the
+ * run (source session_run, the run id). A member with a segment that day had
+ * them at that save. No partner is named on a session, so the pairing note is
+ * listed as not recorded. Judged on the session's gym day (its start's), the
+ * day P22 checked the levels on.
+ *   - undefined: nobody saved at a sparring level. No notes (D-Q01), and the
+ *     finish's answer carries none.
+ *   - null: the members, or whether they had a segment that day, could not be
+ *     read. The screen says the notes could not be checked; never "no notes".
+ * A resend of a finish that landed (`replay`) writes nothing. It shows again
+ * the notes this run recorded (recordedShowings), each with its display and
+ * event id. A member this run already recorded a showing for keeps their notes
+ * even if a segment was saved for that day since, because they may never have
+ * seen the first answer (the usual reason for a resend). The notes are
+ * evaluated again on the same day: a recorded note whose facts no longer hold
+ * is left out, because its on-file lines can only be read as they are now, and
+ * a note with no recorded showing shows in full, unrecorded.
+ * A member deleted since the save has no notes (deletion scope B).
+ * Never throws.
+ */
+export async function sessionRunNotes(input: {
+  organizationId: string;
+  shownToAccountId: string;
+  runId: string;
+  /** The run's start; null reads as the gym's today. */
+  startedAt: string | Date | null;
+  /** The members whose level saved, with that level (the finish's contact_levels.saved). */
+  saved: ReadonlyArray<{ athlete_id: string; contact_level: string }>;
+  replay: boolean;
+}): Promise<SparringNotesResult | null | undefined> {
+  const sparring = input.saved.filter((member) => isGatedContactLevel(member.contact_level)).map((member) => member.athlete_id);
+  if (!sparring.length) return undefined;
+  try {
+    const day = input.startedAt ? gymDayOf(input.startedAt) : gymToday();
+    const { live, shownHere } = await liveMembersShownHere(input.organizationId, input.runId, sparring);
+    const withSegment = await membersWithSparringOn(input.organizationId, live.filter((id) => !shownHere.has(id)), day);
+    const result: SparringNotesResult = { notes: [], unchecked: [] };
+    for (const athleteId of live) {
+      if (withSegment.has(athleteId)) continue;
+      const one = await memberSparringNotes({
+        organizationId: input.organizationId,
+        shownToAccountId: input.shownToAccountId,
+        athleteId,
+        partnerId: null,
+        day,
+        source: { kind: 'session_run', id: input.runId },
+        replay: input.replay,
+      });
+      result.notes.push(...one.notes);
+      result.unchecked.push(...one.unchecked);
+    }
+    return result;
+  } catch (error) {
+    logFailure('app-notes-session-run-failed', error);
     return null;
   }
 }
