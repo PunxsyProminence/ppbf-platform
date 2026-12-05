@@ -11,6 +11,8 @@
 // - an unconfirmed, ungrouped, archived or not-ready file is not exported;
 // - the manifest has no account id, athlete id, name or free text, checked by
 //   key list and by a value scan for every id in the fixture.
+// 8b-2's route over this database: a gym whose export lock another process
+// holds is refused (409) and nothing is written, while another gym is not.
 // And the design's own: the split rules, the reading filters, coach numbering
 // across re-marks, not_visible kept apart from missing, the left-out counts by
 // reason, the log and items on the caller's transaction with the manifest's
@@ -31,10 +33,15 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
+import { NextRequest } from 'next/server';
 import { Client } from 'pg';
 
 import { seedCaptureTake } from '../../testing/captureFixture';
+import type { PilotPrincipal } from './auth';
 import { BODY_POINTS_BY_VERSION } from './calibration/ontology';
+import { requirePrincipal } from './http';
+
+jest.mock('./http', () => ({ ...jest.requireActual('./http'), requirePrincipal: jest.fn() }));
 
 const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
@@ -830,6 +837,28 @@ describe('the governed export', () => {
     const refused = await errorOf(runExport(EMPTY_ORG));
     expect(refused).toMatchObject({ status: 409, code: 'TEACH_TRAINING_EXPORT_EMPTY', leftOut: {} });
     expect((await db.query('select 1 from pilot.teach_training_exports where organization_id = $1', [EMPTY_ORG])).rows).toEqual([]);
+  });
+
+  test('the route: while another process holds this gym\'s export lock, POST is a 409 and writes nothing; another gym is not blocked', async () => {
+    const { POST } = await import('@/app/api/pilot/teach-shadow/training-exports/route');
+    const post = async (organizationId: string) => {
+      jest.mocked(requirePrincipal).mockResolvedValue({ accountId: 'acct-txpg-admin', role: 'organization_admin', organizationId, athleteId: null } as unknown as PilotPrincipal);
+      const response = await POST(new NextRequest('http://localhost/api/pilot/teach-shadow/training-exports', { method: 'POST' }));
+      return { status: response.status, body: await response.json() };
+    };
+    const before = await exportCount();
+    await db.query('begin');
+    try {
+      // The lock another process's POST holds (route.ts: its namespace, then the organization id).
+      const held = await db.query(`select pg_try_advisory_xact_lock(hashtext('pilot.teach_training_export'), hashtext($1)) as locked`, [ORG]);
+      expect(held.rows[0].locked).toBe(true);
+      expect(await post(ORG)).toEqual({ status: 409, body: { error: 'An export is already running. Try again when it finishes.', code: 'TEACH_TRAINING_EXPORT_BUSY' } });
+      // Another gym takes its own lock and reaches the module, whose isolation check passes: its refusal is "nothing to export", not a 500.
+      expect(await post(EMPTY_ORG)).toMatchObject({ status: 409, body: { code: 'TEACH_TRAINING_EXPORT_EMPTY' } });
+    } finally {
+      await db.query('rollback');
+    }
+    expect(await exportCount()).toBe(before);
   });
 
   test('a READ COMMITTED transaction is refused, with a plain error, before anything is written', async () => {

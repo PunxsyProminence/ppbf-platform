@@ -11,6 +11,10 @@
 // - POST runs the export in one REPEATABLE READ transaction with exactly one
 //   audit row on the same client, { ontology_versions, files_by_split } and
 //   nothing else, shadow_mirror off; any failure rolls back with no audit row;
+// - one export at a time: a second POST in this process is a 409 before any
+//   pool client is taken, and a gym whose lock another process holds is a 409;
+//   footage changed under the export (40001, 40P01) is a 409, not a 500;
+// - every response, refusals included, is private and not stored;
 // - POST returns the manifest as the exact text whose hash was logged, and the
 //   takes left out by reason; an empty export is a 409 carrying them;
 // - GET lists date, versions, files per split and the two flags, no other id;
@@ -19,6 +23,7 @@
 import { NextRequest } from 'next/server';
 
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
+import type { PilotRole } from '@/src/server/pilot/contracts';
 import { ConflictError, ServiceUnavailableError } from '@/src/server/pilot/errors';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { exportTrainingData, LEFT_OUT, listTrainingExports } from '@/src/server/pilot/teachShadow/trainingExport';
@@ -64,11 +69,19 @@ const MANIFEST_JSON = `{"format_version":1, "export_id":"${EXPORT_ID}", "ontolog
 const LEFT = { [LEFT_OUT.notAdultsOnly]: 2, [LEFT_OUT.noReadyFile]: 1 };
 const BY_SPLIT = { train: 3, validation: 1, test: 2 };
 
+const NO_STORE = 'private, no-store, max-age=0';
+const LOCK = 'select pg_try_advisory_xact_lock(hashtext($1), hashtext($2))';
+const BUSY = { error: 'An export is already running. Try again when it finishes.', code: 'TEACH_TRAINING_EXPORT_BUSY' };
+const CHANGED = { error: 'The footage changed while the export was being built. Try again.', code: 'TEACH_TRAINING_EXPORT_CHANGED' };
+
 type FakeClient = { query: jest.Mock; release: jest.Mock; texts: () => string[] };
 let clients: FakeClient[];
 
-function fakeClient(): FakeClient {
-  const query = jest.fn().mockResolvedValue({ rows: [], rowCount: 0 });
+/** A pg client whose gym lock is free unless told otherwise. */
+function fakeClient(locked = true): FakeClient {
+  const query = jest.fn().mockImplementation(async (text: string) => (
+    text.startsWith(LOCK) ? { rows: [{ locked }], rowCount: 1 } : { rows: [], rowCount: 0 }
+  ));
   return { query, release: jest.fn(), texts: () => query.mock.calls.map(([text]) => String(text).trim().split(/\s+/).slice(0, 3).join(' ')) };
 }
 
@@ -99,11 +112,19 @@ beforeEach(() => {
   exportsOnClient();
 });
 
+// Every role the repo defines (a new one fails tsc here until it is placed).
+const ADMITTED: Record<PilotRole, boolean> = {
+  organization_admin: true, admin: true,
+  platform_owner: false, coach: false, athlete: false, parent: false, board: false, volunteer: false, staff: false,
+};
+
 describe('who', () => {
-  test.each(['coach', 'athlete', 'parent', 'platform_owner'])('%s is refused, and nothing is read or written', async (role) => {
+  test.each(Object.keys(ADMITTED).filter((role) => !ADMITTED[role as PilotRole]))('%s is refused, and nothing is read or written', async (role) => {
     mockPrincipal.mockResolvedValue({ ...ADMIN, role } as PilotPrincipal);
-    expect((await GET(request('GET'))).status).toBe(403);
-    expect((await POST(request('POST'))).status).toBe(403);
+    for (const response of [await GET(request('GET')), await POST(request('POST'))]) {
+      expect(response.status).toBe(403);
+      expect(response.headers.get('Cache-Control')).toBe(NO_STORE);
+    }
     expect(mockConnect).not.toHaveBeenCalled();
     expect(mockExport).not.toHaveBeenCalled();
     expect(mockList).not.toHaveBeenCalled();
@@ -111,12 +132,14 @@ describe('who', () => {
 
   test('no session is a 401, and nothing is read or written', async () => {
     mockPrincipal.mockRejectedValue(new Error('Unauthorized'));
-    expect((await GET(request('GET'))).status).toBe(401);
-    expect((await POST(request('POST'))).status).toBe(401);
+    for (const response of [await GET(request('GET')), await POST(request('POST'))]) {
+      expect(response.status).toBe(401);
+      expect(response.headers.get('Cache-Control')).toBe(NO_STORE);
+    }
     expect(mockConnect).not.toHaveBeenCalled();
   });
 
-  test.each(['organization_admin', 'admin'])('%s is admitted to both', async (role) => {
+  test.each(Object.keys(ADMITTED).filter((role) => ADMITTED[role as PilotRole]))('%s is admitted to both', async (role) => {
     mockPrincipal.mockResolvedValue({ ...ADMIN, role } as PilotPrincipal);
     mockList.mockResolvedValue([]);
     expect((await GET(request('GET'))).status).toBe(200);
@@ -130,20 +153,21 @@ describe('POST', () => {
     expect(response.status).toBe(200);
     expect(clients).toHaveLength(1);
     const [client] = clients;
-    expect(client.texts()).toEqual(['BEGIN', 'set transaction isolation', 'select module_reads_and_writes_here', 'insert into pilot.audit_events', 'COMMIT']);
+    expect(client.texts()).toEqual(['BEGIN', 'set transaction isolation', LOCK, 'select module_reads_and_writes_here', 'insert into pilot.audit_events', 'COMMIT']);
     expect(client.query.mock.calls[1][0]).toBe('set transaction isolation level repeatable read');
+    expect(client.query.mock.calls[2][1]).toEqual(['pilot.teach_training_export', ORG]);
     expect(mockExport).toHaveBeenCalledTimes(1);
     expect(mockExport).toHaveBeenCalledWith(client, ORG);
     expect(client.release).toHaveBeenCalledTimes(1);
 
-    const [, values] = client.query.mock.calls[3];
+    const [, values] = client.query.mock.calls[4];
     expect(values.slice(0, 6)).toEqual(['create', ACCOUNT, 'organization_admin', ORG, 'teach_training_export', EXPORT_ID]);
     expect(JSON.parse(values[6])).toEqual({ ontology_versions: ['boxing-ontology-0.4'], files_by_split: BY_SPLIT });
   });
 
   test('returns the manifest as the exact text whose hash was logged, and the takes left out by reason; no account id', async () => {
     const response = await POST(request('POST'));
-    expect(response.headers.get('Cache-Control')).toContain('no-store');
+    expect(response.headers.get('Cache-Control')).toBe(NO_STORE);
     const text = await response.text();
     expect(JSON.parse(text)).toEqual({ ok: true, manifest_json: MANIFEST_JSON, left_out: LEFT });
     expect(text).not.toContain(ACCOUNT);
@@ -153,25 +177,77 @@ describe('POST', () => {
   test.each([
     ['the export fails', () => mockExport.mockRejectedValue(new Error('module broke')), 500],
     ['the tables are not set up', () => mockExport.mockRejectedValue(new ServiceUnavailableError('Training exports are not set up yet', 'TEACH_TRAINING_EXPORT_NOT_APPLIED')), 503],
-  ])('when %s, it rolls back with no audit row', async (_, arrange, status) => {
+  ])('when %s, it rolls back with no audit row, and the next POST runs', async (_, arrange, status) => {
     arrange();
     const response = await POST(request('POST'));
     expect(response.status).toBe(status);
-    expect(clients[0].texts()).toEqual(['BEGIN', 'set transaction isolation', 'ROLLBACK']);
+    expect(response.headers.get('Cache-Control')).toBe(NO_STORE);
+    expect(clients[0].texts()).toEqual(['BEGIN', 'set transaction isolation', LOCK, 'ROLLBACK']);
+    exportsOnClient();
+    expect((await POST(request('POST'))).status).toBe(200);
+  });
+
+  test.each(['40001', '40P01'])('footage changed under the export (%s) is a 409 asking to try again, rolled back with no audit row', async (code) => {
+    mockExport.mockRejectedValue(Object.assign(new Error('could not serialize access'), { code }));
+    const response = await POST(request('POST'));
+    expect(response.status).toBe(409);
+    expect(response.headers.get('Cache-Control')).toBe(NO_STORE);
+    expect(await response.json()).toEqual(CHANGED);
+    expect(clients[0].texts()).toEqual(['BEGIN', 'set transaction isolation', LOCK, 'ROLLBACK']);
+  });
+
+  test('a second POST while one runs in this process is a 409 that takes no pool client; once it finishes, a POST runs', async () => {
+    let finish = () => {};
+    mockExport.mockImplementationOnce(async (client) => {
+      await client.query('select module_reads_and_writes_here');
+      await new Promise<void>((resolve) => { finish = resolve; });
+      return {
+        exportId: EXPORT_ID, manifest: MANIFEST as never, manifestJson: MANIFEST_JSON, manifestSha256: 'a'.repeat(64),
+        ontologyVersions: ['boxing-ontology-0.4'], filesBySplit: BY_SPLIT, leftOut: LEFT,
+      };
+    });
+    const first = POST(request('POST'));
+    while (mockExport.mock.calls.length === 0) await new Promise((resolve) => setImmediate(resolve));
+    const second = await POST(request('POST'));
+    expect(second.status).toBe(409);
+    expect(second.headers.get('Cache-Control')).toBe(NO_STORE);
+    expect(await second.json()).toEqual(BUSY);
+    expect(mockConnect).toHaveBeenCalledTimes(1);
+    expect(mockExport).toHaveBeenCalledTimes(1);
+    finish();
+    expect((await first).status).toBe(200);
+    expect((await POST(request('POST'))).status).toBe(200);
+    expect(mockConnect).toHaveBeenCalledTimes(2);
+  });
+
+  test('a gym whose lock another process holds is a 409, rolled back before the export, and the next POST runs', async () => {
+    mockConnect.mockImplementationOnce(async () => {
+      const client = fakeClient(false);
+      clients.push(client);
+      return client;
+    });
+    const response = await POST(request('POST'));
+    expect(response.status).toBe(409);
+    expect(response.headers.get('Cache-Control')).toBe(NO_STORE);
+    expect(await response.json()).toEqual(BUSY);
+    expect(clients[0].texts()).toEqual(['BEGIN', 'set transaction isolation', LOCK, 'ROLLBACK']);
+    expect(mockExport).not.toHaveBeenCalled();
+    expect((await POST(request('POST'))).status).toBe(200);
   });
 
   test('an audit row that cannot be written fails the export, which rolls back', async () => {
     mockConnect.mockImplementationOnce(async () => {
       const client = fakeClient();
+      const answer = client.query.getMockImplementation()!;
       client.query.mockImplementation(async (text: string) => {
         if (text.includes('pilot.audit_events')) throw new Error('audit table gone');
-        return { rows: [], rowCount: 0 };
+        return answer(text);
       });
       clients.push(client);
       return client;
     });
     expect((await POST(request('POST'))).status).toBe(500);
-    expect(clients[0].texts()).toEqual(['BEGIN', 'set transaction isolation', 'select module_reads_and_writes_here', 'insert into pilot.audit_events', 'ROLLBACK']);
+    expect(clients[0].texts()).toEqual(['BEGIN', 'set transaction isolation', LOCK, 'select module_reads_and_writes_here', 'insert into pilot.audit_events', 'ROLLBACK']);
   });
 
   test('nothing to export is a 409 carrying the takes left out by reason, with no audit row', async () => {
@@ -181,7 +257,8 @@ describe('POST', () => {
     expect(await response.json()).toEqual({
       error: 'There is nothing to export: no take meets every condition yet', code: 'TEACH_TRAINING_EXPORT_EMPTY', left_out: LEFT,
     });
-    expect(clients[0].texts()).toEqual(['BEGIN', 'set transaction isolation', 'ROLLBACK']);
+    expect(response.headers.get('Cache-Control')).toBe(NO_STORE);
+    expect(clients[0].texts()).toEqual(['BEGIN', 'set transaction isolation', LOCK, 'ROLLBACK']);
   });
 });
 
@@ -197,7 +274,7 @@ describe('GET', () => {
     mockList.mockResolvedValue([{ ...ROW, organization_id: ORG, capture_take_id: TAKE_ID, video_session_id: FILE_ID } as never, second]);
     const response = await GET(request('GET'));
     expect(response.status).toBe(200);
-    expect(response.headers.get('Cache-Control')).toContain('no-store');
+    expect(response.headers.get('Cache-Control')).toBe(NO_STORE);
     const text = await response.text();
     expect(JSON.parse(text)).toEqual({
       ok: true,
@@ -215,7 +292,16 @@ describe('GET', () => {
 
   test('before the tables are set up, a 503', async () => {
     mockList.mockRejectedValue(new ServiceUnavailableError('Training exports are not set up yet', 'TEACH_TRAINING_EXPORT_NOT_APPLIED'));
-    expect((await GET(request('GET'))).status).toBe(503);
+    const response = await GET(request('GET'));
+    expect(response.status).toBe(503);
+    expect(response.headers.get('Cache-Control')).toBe(NO_STORE);
+  });
+
+  test('a fault is an opaque 500, not stored', async () => {
+    mockList.mockRejectedValue(new Error('driver detail'));
+    const response = await GET(request('GET'));
+    expect(response.status).toBe(500);
+    expect(response.headers.get('Cache-Control')).toBe(NO_STORE);
   });
 });
 
