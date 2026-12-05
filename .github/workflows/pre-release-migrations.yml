@@ -91,21 +91,26 @@ concurrency:
 jobs:
   migrations:
     runs-on: ubuntu-latest
-    # Measured: the full 105-suite loop below runs in 11m52s wall clock on a
-    # developer machine (individual suites are 3-14s each), plus `npm ci`,
-    # which is also where embedded-postgres unpacks its server binaries. A
-    # hosted runner is slower, so budget roughly triple. 90 minutes leaves room
-    # for that and for the suite count to keep growing without anyone
-    # remembering to revisit this number.
+    # SHARDED (FIX-CI, 2026-12-05). Measured on run 47493690011: 465 suites
+    # ran serially in 83.6 min (mean 10 s, median 4 s) against the old 90 min
+    # cap, and 5 of the last 8 runs hit the cap. The suite count had grown
+    # about 4.6x since this job was sized for about 105 suites (467 on 2026-12-05).
     #
-    # Serial on purpose. The suites allocate their Postgres port by binding :0
-    # and reading it back, which is a race the moment two run concurrently, and
-    # sharding across a matrix would split the failure list this job exists to
-    # produce whole. Twelve minutes of a machine nobody is waiting on is not
-    # worth trading either property away.
-    timeout-minutes: 90
+    # Six legs, each its own runner, each running every sixth suite
+    # (selectShard, the same function ci.yml's pg matrix uses). The suites'
+    # Postgres port race is within one machine (they bind :0 and read it
+    # back), and separate runners share no ports, so each leg is still serial.
+    # fail-fast is off so every leg reports its whole failure list; the `gate`
+    # job below fails the run if any leg failed or if the legs together did
+    # not run every discovered suite.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       CI: true
+      SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
 
     steps:
       - name: Check out source
@@ -148,21 +153,25 @@ jobs:
           # that this step imports rather than reimplements.
           node --input-type=module <<'NODE' > suites.txt
           import fs from 'node:fs';
-          import { discoverSuiteScripts } from './apps/web/scripts/run-migration-suites.mjs';
+          import { discoverSuiteScripts, selectShard } from './apps/web/scripts/run-migration-suites.mjs';
 
           const { scripts } = JSON.parse(
             fs.readFileSync('apps/web/package.json', 'utf8'),
           );
 
-          const suites = discoverSuiteScripts(scripts);
+          const all = discoverSuiteScripts(scripts);
+          const suites = process.env.SHARD ? selectShard(all, [`--shard=${process.env.SHARD}`]) : all;
+          if (process.env.SHARD) {
+            fs.writeFileSync('suites-total.txt', `${all.length}\n`);
+          }
 
           // The same floor the runner refuses on, for the same reason: a
           // discovery that returns nothing would run zero suites and report a
           // clean gate. A chain cannot fail this way; discovery can, so it is
           // refused explicitly rather than trusted.
-          if (suites.length < 50) {
+          if (all.length < 50) {
             throw new Error(
-              `discovered only ${suites.length} migration suite scripts, which cannot be right. ` +
+              `discovered only ${all.length} migration suite scripts, which cannot be right. ` +
                 'Expected 100+. Either apps/web/package.json is truncated or the naming ' +
                 'convention changed. Refusing to report a clean gate while running almost nothing.',
             );
@@ -171,7 +180,7 @@ jobs:
           process.stdout.write(`${suites.join('\n')}\n`);
           NODE
 
-          echo "Resolved $(wc -l < suites.txt) migration suites by discovery."
+          echo "Shard ${SHARD}: resolved $(wc -l < suites.txt) of $(cat suites-total.txt) migration suites by discovery."
 
       - name: Run every migration suite (report all failures)
         shell: bash
@@ -227,6 +236,12 @@ jobs:
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
 
+          # What this leg ran, for the gate job. A leg that dies before here
+          # uploads nothing, and the gate treats a missing leg as a failure.
+          printf '{"shard":"%s","total":%s,"ran":%s,"failed":%s}\n' \
+            "${SHARD}" "$(cat suites-total.txt)" "$((passed + ${#failed[@]}))" "${#failed[@]}" \
+            > "shard-result-${{ matrix.shard }}.json"
+
           if [[ ${#failed[@]} -gt 0 ]]; then
             echo ""
             echo "${#failed[@]} migration suite(s) failed:"
@@ -236,3 +251,55 @@ jobs:
 
           echo ""
           echo "All ${passed} migration suites passed."
+
+      - name: Upload this leg's result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: shard-result-${{ matrix.shard }}
+          path: shard-result-${{ matrix.shard }}.json
+          if-no-files-found: error
+
+  # Fails the run unless all six legs reported, none failed, and together they
+  # ran every suite discovery found. This is the "every suite in, every suite out" check: a
+  # shard that silently ran too few suites cannot read as a clean gate.
+  gate:
+    needs: migrations
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download every leg's result
+        uses: actions/download-artifact@v7
+        with:
+          pattern: shard-result-*
+          merge-multiple: true
+
+      - name: Every suite ran, in some leg, and none failed
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(shard-result-*.json)
+          expected=6
+          ran=0; failed=0; total=-1
+          for f in "${files[@]}"; do
+            r=$(node -p "JSON.parse(require('fs').readFileSync('$f','utf8')).ran")
+            x=$(node -p "JSON.parse(require('fs').readFileSync('$f','utf8')).failed")
+            t=$(node -p "JSON.parse(require('fs').readFileSync('$f','utf8')).total")
+            ran=$((ran + r)); failed=$((failed + x))
+            if [[ $total -ge 0 && $total -ne $t ]]; then echo "legs disagree on the suite total"; exit 1; fi
+            total=$t
+          done
+          {
+            echo "### Pre-release migration gate (all legs)"
+            echo ""
+            echo "- legs reported: ${#files[@]} of ${expected}"
+            echo "- suites discovered: ${total}"
+            echo "- suites run across legs: ${ran}"
+            echo "- suites failed: ${failed}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ ${#files[@]} -ne $expected ]]; then echo "only ${#files[@]} of ${expected} legs reported"; exit 1; fi
+          if [[ $ran -ne $total ]]; then echo "ran ${ran} of ${total} suites"; exit 1; fi
+          if [[ $failed -gt 0 ]]; then echo "${failed} suite(s) failed; see the legs"; exit 1; fi
+          echo "All ${ran} of ${total} migration suites ran and passed."
