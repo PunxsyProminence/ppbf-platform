@@ -493,5 +493,11 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // capture-take-marks creates; its SQL refuses to run without either.
     expect(at('calibration-gold-body-points')).toBeGreaterThan(at('calibration-gold'));
     expect(at('calibration-gold-body-points')).toBeGreaterThan(at('capture-take-marks'));
+    // teach-training-exports keys its items to pilot.capture_takes'
+    // capture_takes_org_scoped_unique, which capture-sessions creates, and to
+    // pilot.video_sessions' pilot_video_sessions_org_video_uq, which
+    // calibration-projects adds; its SQL refuses to run without either.
+    expect(at('teach-training-exports')).toBeGreaterThan(at('capture-sessions'));
+    expect(at('teach-training-exports')).toBeGreaterThan(at('calibration-projects'));
   });
 });
