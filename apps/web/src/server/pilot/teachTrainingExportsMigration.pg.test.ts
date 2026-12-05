@@ -115,6 +115,7 @@ const ALL_KEYS = [
   'items_indexes_ready',
   'items_capture_take_index_ready',
   'items_video_session_index_ready',
+  'items_one_file_per_export_index_ready',
   'items_guard_function_ready',
   'items_guard_trigger_ready',
 ];
@@ -279,17 +280,29 @@ function insertItem(client: Client, overrides: Record<string, unknown> = {}) {
 }
 
 /**
- * A committed export with three items: file 1 is f1 of take t1; file 2 is f2,
- * marked as take t2 (named by no file, so it can be deleted alone); file 3 has
- * neither id.
+ * A committed export with four items, written with it in one transaction
+ * (8a-Q2 A): file 1 is f1 of take t1; file 2 is take t2 alone (named by no
+ * file, so it can be deleted alone); file 3 has neither id; file 4 is f2 alone,
+ * a file with no take.
  */
 async function commitExport(client: Client): Promise<void> {
   await client.query('BEGIN');
   await insertExport(client);
   await insertItem(client);
-  await insertItem(client, { file_key: 2, take_key: 2, capture_take_id: takes.t2, video_session_id: FILES.f2, split: 'test' });
+  await insertItem(client, { file_key: 2, take_key: 2, capture_take_id: takes.t2, video_session_id: null, split: 'test' });
   await insertItem(client, { file_key: 3, take_key: 3, capture_take_id: null, video_session_id: null, split: 'validation' });
+  await insertItem(client, { file_key: 4, take_key: 4, capture_take_id: null, video_session_id: FILES.f2, split: 'train' });
   await client.query('COMMIT');
+}
+
+/** The items commitExport writes, with any file's ids overridden. */
+function committedItems(changes: Record<number, { capture_take_id?: string | null; video_session_id?: string | null }> = {}) {
+  return [
+    { file_key: 1, capture_take_id: takes.t1, video_session_id: FILES.f1 },
+    { file_key: 2, capture_take_id: takes.t2, video_session_id: null },
+    { file_key: 3, capture_take_id: null, video_session_id: null },
+    { file_key: 4, capture_take_id: null, video_session_id: FILES.f2 },
+  ].map((item) => ({ ...item, ...changes[item.file_key] }));
 }
 
 async function counts(client: Client): Promise<{ exports: number; items: number }> {
@@ -564,7 +577,7 @@ describe('what an export row may hold', () => {
       await commitExport(client);
       const { rows } = await client.query(`select ontology_versions, frame_preparation_version, exported_at <= now() as stamped from ${EXPORTS}`);
       expect(rows).toEqual([{ ontology_versions: [BOXING_ONTOLOGY_VERSION_0_4, BOXING_ONTOLOGY_VERSION_0_5], frame_preparation_version: null, stamped: true }]);
-      expect(await counts(client)).toEqual({ exports: 1, items: 3 });
+      expect(await counts(client)).toEqual({ exports: 1, items: 4 });
     } finally {
       await client.end();
     }
@@ -624,22 +637,135 @@ describe('what an item may hold', () => {
     ['file number 0', { file_key: 0 }, '23514', 'teach_training_export_items_file_key_positive'],
     ['take number 0', { take_key: 0 }, '23514', 'teach_training_export_items_take_key_positive'],
     ['a fourth split', { split: 'holdout' }, '23514', 'teach_training_export_items_split_check'],
-    ['an export that does not exist', { training_export_id: HOME_EXPORT }, '23503', 'teach_training_export_items_export_fk'],
-    ['another gym\'s export', { organization_id: HOME, training_export_id: EXPORT, capture_take_id: null, video_session_id: null }, '23503', 'teach_training_export_items_export_fk'],
-    ['a take that does not exist', { capture_take_id: 'take-teachexp-none' }, '23503', 'teach_training_export_items_capture_take_fk'],
-    ['another gym\'s take', { capture_take_id: 'HOME_TAKE' }, '23503', 'teach_training_export_items_capture_take_fk'],
-    ['a file that does not exist', { video_session_id: 'vs-teachexp-none' }, '23503', 'teach_training_export_items_video_session_fk'],
-    ['another gym\'s file', { video_session_id: FILES.home }, '23503', 'teach_training_export_items_video_session_fk'],
+    // Each id alone, so the key refuses it rather than the guard's file-of-take check.
+    ['a take that does not exist', { capture_take_id: 'take-teachexp-none', video_session_id: null }, '23503', 'teach_training_export_items_capture_take_fk'],
+    ['another gym\'s take', { capture_take_id: 'HOME_TAKE', video_session_id: null }, '23503', 'teach_training_export_items_capture_take_fk'],
+    ['a file that does not exist', { capture_take_id: null, video_session_id: 'vs-teachexp-none' }, '23503', 'teach_training_export_items_video_session_fk'],
+    ['another gym\'s file', { capture_take_id: null, video_session_id: FILES.home }, '23503', 'teach_training_export_items_video_session_fk'],
     ['the same file number twice', { take_key: 2, capture_take_id: null, video_session_id: null }, '23505', 'teach_training_export_items_pkey'],
   ])('%s is refused', async (_label, overrides, code, constraint) => {
     const client = await cloneOf(AFTER);
     try {
+      // The exports and the item in one transaction (8a-Q2 A).
+      await client.query('BEGIN');
       await insertExport(client);
-      await insertExport(client, { training_export_id: HOME_EXPORT, organization_id: HOME });
       if (constraint === 'teach_training_export_items_pkey') await insertItem(client);
       const row = { ...overrides } as Record<string, unknown>;
       if (row.capture_take_id === 'HOME_TAKE') row.capture_take_id = homeTake;
       expect(await errorOf(insertItem(client, row))).toMatchObject({ code, constraint });
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+// 8a-Q2 A (OVERWATCH 7443487324): the log is the record of what went into
+// training, so the database keeps it from growing or being back-dated after
+// the fact, in 7a's "in this same transaction" form. Reviewer A's four probes
+// (M1) first, each watched failing before the guard was added.
+describe('what may be written, and only in the export\'s own transaction (8a-Q2 A)', () => {
+  const exportNotNow = { code: '23514', message: 'TEACH_TRAINING_EXPORT_NOT_WRITTEN_NOW' };
+  const itemNotNow = { code: '23514', message: 'TEACH_TRAINING_EXPORT_ITEM_EXPORT_NOT_WRITTEN_NOW' };
+  const fileNotOfTake = { code: '23514', message: 'TEACH_TRAINING_EXPORT_ITEM_FILE_NOT_OF_TAKE' };
+  const oneFilePerExport = { code: '23505', constraint: 'teach_training_export_items_one_file_per_export' };
+
+  test('M1 probe 1: an item added to an export committed in an earlier transaction is refused', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      await commitExport(client);
+      await client.query('BEGIN');
+      expect(await errorOf(insertItem(client, { file_key: 5, take_key: 5, capture_take_id: null, video_session_id: null })))
+        .toMatchObject(itemNotNow);
+      await client.query('ROLLBACK');
+      await insertExport(client, { training_export_id: HOME_EXPORT });
+      expect(await errorOf(insertItem(client, { training_export_id: HOME_EXPORT }))).toMatchObject(itemNotNow);
+      expect(await counts(client)).toEqual({ exports: 2, items: 4 });
+    } finally {
+      await client.end();
+    }
+  });
+
+  // The guard runs before the export key, so it is what refuses these.
+  test('an item of an export that does not exist, or of another gym\'s export, is refused', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      await client.query('BEGIN');
+      await insertExport(client);
+      for (const overrides of [{ training_export_id: HOME_EXPORT }, { organization_id: HOME, capture_take_id: null, video_session_id: null }]) {
+        await client.query('SAVEPOINT attempt');
+        expect(await errorOf(insertItem(client, overrides))).toMatchObject(itemNotNow);
+        await client.query('ROLLBACK TO SAVEPOINT attempt');
+      }
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    ['M1 probe 2: back-dated', '2001-01-01T00:00:00Z'],
+    ['dated ahead', '2999-01-01T00:00:00Z'],
+  ])('an export %s is refused', async (_label, exportedAt) => {
+    const client = await cloneOf(AFTER);
+    try {
+      expect(await errorOf(insertExport(client, { exported_at: exportedAt }))).toMatchObject(exportNotNow);
+      expect(await counts(client)).toEqual({ exports: 0, items: 0 });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test.each([
+    ['M1 probe 3: a Film Study file, which has no take', 't1', 'f2'],
+    ['M1 probe 3: another take\'s file', 't2', 'f1'],
+  ])('an item naming a take with %s is refused', async (_label, take, file) => {
+    const client = await cloneOf(AFTER);
+    try {
+      await client.query('BEGIN');
+      await insertExport(client);
+      const ids = { capture_take_id: takes[take as keyof Takes], video_session_id: FILES[file as keyof typeof FILES] };
+      expect(await errorOf(insertItem(client, ids))).toMatchObject(fileNotOfTake);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('M1 probe 4: the same file twice in one export, under another file number, is refused', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      await client.query('BEGIN');
+      await insertExport(client);
+      await insertItem(client);
+      expect(await errorOf(insertItem(client, { file_key: 2, take_key: 2 }))).toMatchObject(oneFilePerExport);
+      await client.query('ROLLBACK');
+      await client.query('BEGIN');
+      await insertExport(client);
+      await insertItem(client, { capture_take_id: null });
+      expect(await errorOf(insertItem(client, { file_key: 2, capture_take_id: null }))).toMatchObject(oneFilePerExport);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('an export and its items in one transaction are admitted: a take with its own file, a take alone, neither, a file alone', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      await commitExport(client);
+      expect(await itemIds(client)).toEqual(committedItems());
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a file alone may be a take\'s file, and a later export may list a file again', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      await commitExport(client);
+      await client.query('BEGIN');
+      await insertExport(client, { training_export_id: HOME_EXPORT });
+      await insertItem(client, { training_export_id: HOME_EXPORT, capture_take_id: null });
+      await insertItem(client, { training_export_id: HOME_EXPORT, file_key: 2, video_session_id: FILES.f2, capture_take_id: null });
+      await client.query('COMMIT');
+      expect(await counts(client)).toEqual({ exports: 2, items: 6 });
     } finally {
       await client.end();
     }
@@ -658,7 +784,7 @@ describe('once stored, final', () => {
       expect(await errorOf(client.query(`update ${EXPORTS} set manifest_sha256 = $1`, ['b'.repeat(64)]))).toMatchObject(exportFinal);
       expect(await errorOf(client.query(`update ${EXPORTS} set ontology_versions = array['boxing-ontology-0.5']`))).toMatchObject(exportFinal);
       expect(await errorOf(client.query(`delete from ${EXPORTS}`))).toMatchObject(exportFinal);
-      expect(await counts(client)).toEqual({ exports: 1, items: 3 });
+      expect(await counts(client)).toEqual({ exports: 1, items: 4 });
     } finally {
       await client.end();
     }
@@ -671,11 +797,7 @@ describe('once stored, final', () => {
       for (const change of ["split = 'test'", 'file_key = file_key + 10', 'take_key = 9', 'split = split']) {
         expect(await errorOf(client.query(`update ${ITEMS} set ${change} where file_key = 1`))).toMatchObject(itemFinal);
       }
-      expect(await itemIds(client)).toEqual([
-        { file_key: 1, capture_take_id: takes.t1, video_session_id: FILES.f1 },
-        { file_key: 2, capture_take_id: takes.t2, video_session_id: FILES.f2 },
-        { file_key: 3, capture_take_id: null, video_session_id: null },
-      ]);
+      expect(await itemIds(client)).toEqual(committedItems());
     } finally {
       await client.end();
     }
@@ -696,7 +818,7 @@ describe('once stored, final', () => {
       expect(await errorOf(client.query(`update ${ITEMS} set video_session_id = $1 where file_key = 3`, [FILES.f2]))).toMatchObject(itemFinal);
       expect(await errorOf(client.query(`update ${ITEMS} set capture_take_id = $1 where file_key = 3`, [takes.t1]))).toMatchObject(itemFinal);
       expect(await errorOf(client.query(`delete from ${ITEMS}`))).toMatchObject(itemFinal);
-      expect(await counts(client)).toEqual({ exports: 1, items: 3 });
+      expect(await counts(client)).toEqual({ exports: 1, items: 4 });
     } finally {
       await client.end();
     }
@@ -727,12 +849,12 @@ describe('once stored, final', () => {
   test('with the take gone, its id alone may be cleared: not the file\'s, not with another change', async () => {
     const client = await cloneOf(AFTER);
     try {
-      await withParentGone(client, `delete from pilot.capture_takes where capture_take_id = '${takes.t2}'`, async () => {
-        await refusedThenRolledBack(client, `update ${ITEMS} set capture_take_id = null, video_session_id = null where file_key = 2`, itemFinal);
-        await refusedThenRolledBack(client, `update ${ITEMS} set capture_take_id = null, split = 'train' where file_key = 2`, itemFinal);
-        await refusedThenRolledBack(client, `update ${ITEMS} set capture_take_id = '${takes.t1}' where file_key = 2`, itemFinal);
-        expect((await client.query(`update ${ITEMS} set capture_take_id = null where file_key = 2`)).rowCount).toBe(1);
-        await refusedThenRolledBack(client, `update ${ITEMS} set capture_take_id = null where file_key = 2`, itemFinal);
+      await withParentGone(client, `delete from pilot.capture_takes where capture_take_id = '${takes.t1}'`, async () => {
+        await refusedThenRolledBack(client, `update ${ITEMS} set capture_take_id = null, video_session_id = null where file_key = 1`, itemFinal);
+        await refusedThenRolledBack(client, `update ${ITEMS} set capture_take_id = null, split = 'test' where file_key = 1`, itemFinal);
+        await refusedThenRolledBack(client, `update ${ITEMS} set capture_take_id = '${takes.t2}' where file_key = 1`, itemFinal);
+        expect((await client.query(`update ${ITEMS} set capture_take_id = null where file_key = 1`)).rowCount).toBe(1);
+        await refusedThenRolledBack(client, `update ${ITEMS} set capture_take_id = null where file_key = 1`, itemFinal);
       });
     } finally {
       await client.end();
@@ -754,11 +876,11 @@ describe('once stored, final', () => {
   test('with both gone, both may be cleared at once', async () => {
     const client = await cloneOf(AFTER);
     try {
-      await withParentGone(client, `delete from pilot.capture_takes where capture_take_id = '${takes.t2}'`, async () => {
+      await withParentGone(client, `delete from pilot.capture_takes where capture_take_id = '${takes.t1}'`, async () => {
         await client.query(`set local session_replication_role = replica`);
-        expect((await client.query(`delete from pilot.video_sessions where video_session_id = '${FILES.f2}'`)).rowCount).toBe(1);
+        expect((await client.query(`delete from pilot.video_sessions where video_session_id = '${FILES.f1}'`)).rowCount).toBe(1);
         await client.query(`set local session_replication_role = origin`);
-        expect((await client.query(`update ${ITEMS} set capture_take_id = null, video_session_id = null where file_key = 2`)).rowCount).toBe(1);
+        expect((await client.query(`update ${ITEMS} set capture_take_id = null, video_session_id = null where file_key = 1`)).rowCount).toBe(1);
       });
     } finally {
       await client.end();
@@ -770,7 +892,7 @@ describe('once stored, final', () => {
     try {
       await withParentGone(client, `delete from ${EXPORTS} where training_export_id = '${EXPORT}'`, async () => {
         await refusedThenRolledBack(client, `update ${ITEMS} set split = split`, itemFinal);
-        expect((await client.query(`delete from ${ITEMS}`)).rowCount).toBe(3);
+        expect((await client.query(`delete from ${ITEMS}`)).rowCount).toBe(4);
       });
     } finally {
       await client.end();
@@ -797,12 +919,21 @@ describe('no guard blocks a deletion', () => {
     try {
       await commitExport(client);
       expect((await client.query(`delete from pilot.video_sessions where video_session_id = $1`, [FILES.f1])).rowCount).toBe(1);
-      expect(await itemIds(client)).toEqual([
-        { file_key: 1, capture_take_id: takes.t1, video_session_id: null },
-        { file_key: 2, capture_take_id: takes.t2, video_session_id: FILES.f2 },
-        { file_key: 3, capture_take_id: null, video_session_id: null },
-      ]);
-      expect(await counts(client)).toEqual({ exports: 1, items: 3 });
+      expect(await itemIds(client)).toEqual(committedItems({ 1: { video_session_id: null } }));
+      expect(await counts(client)).toEqual({ exports: 1, items: 4 });
+    } finally {
+      await client.end();
+    }
+  });
+
+  // The one-file-per-export index holds nulls apart, so the ids a deletion clears never collide.
+  test('deleting two files of one export clears both ids, beside the export\'s other cleared ids', async () => {
+    const client = await cloneOf(AFTER);
+    try {
+      await commitExport(client);
+      expect((await client.query(`delete from pilot.video_sessions where video_session_id = any($1::text[])`, [[FILES.f1, FILES.f2]])).rowCount).toBe(2);
+      expect(await itemIds(client)).toEqual(committedItems({ 1: { video_session_id: null }, 4: { video_session_id: null } }));
+      expect(await counts(client)).toEqual({ exports: 1, items: 4 });
     } finally {
       await client.end();
     }
@@ -813,11 +944,7 @@ describe('no guard blocks a deletion', () => {
     try {
       await commitExport(client);
       expect((await client.query(`delete from pilot.capture_takes where capture_take_id = $1`, [takes.t2])).rowCount).toBe(1);
-      expect(await itemIds(client)).toEqual([
-        { file_key: 1, capture_take_id: takes.t1, video_session_id: FILES.f1 },
-        { file_key: 2, capture_take_id: null, video_session_id: FILES.f2 },
-        { file_key: 3, capture_take_id: null, video_session_id: null },
-      ]);
+      expect(await itemIds(client)).toEqual(committedItems({ 2: { capture_take_id: null } }));
     } finally {
       await client.end();
     }
@@ -830,7 +957,7 @@ describe('no guard blocks a deletion', () => {
       expect((await client.query(`delete from pilot.video_sessions where video_session_id = $1`, [FILES.f1])).rowCount).toBe(1);
       expect((await client.query(`delete from pilot.capture_takes where capture_take_id = $1`, [takes.t1])).rowCount).toBe(1);
       expect((await itemIds(client))[0]).toEqual({ file_key: 1, capture_take_id: null, video_session_id: null });
-      expect(await counts(client)).toEqual({ exports: 1, items: 3 });
+      expect(await counts(client)).toEqual({ exports: 1, items: 4 });
     } finally {
       await client.end();
     }
@@ -891,13 +1018,9 @@ describe('no guard blocks a deletion', () => {
       expect((await client.query('delete from pilot.video_sessions where video_session_id = any($1::text[])', [ids])).rowCount).toBe(1);
       expect((await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', key)).rowCount).toBe(1);
       await client.query('COMMIT');
-      expect(await itemIds(client)).toEqual([
-        { file_key: 1, capture_take_id: takes.t1, video_session_id: null },
-        { file_key: 2, capture_take_id: takes.t2, video_session_id: FILES.f2 },
-        { file_key: 3, capture_take_id: null, video_session_id: null },
-      ]);
+      expect(await itemIds(client)).toEqual(committedItems({ 1: { video_session_id: null } }));
       expect((await client.query(`select organization_id from ${ITEMS} where file_key = 1`)).rows).toEqual([{ organization_id: ORG }]);
-      expect(await counts(client)).toEqual({ exports: 1, items: 3 });
+      expect(await counts(client)).toEqual({ exports: 1, items: 4 });
     } finally {
       await client.end();
     }
@@ -935,7 +1058,7 @@ describe('re-running the migration', () => {
       const whole = await ownPieces(client);
       await applyMigrationTransaction(client, migrationSql);
       expect(await itemIds(client)).toEqual(rows);
-      expect(await counts(client)).toEqual({ exports: 1, items: 3 });
+      expect(await counts(client)).toEqual({ exports: 1, items: 4 });
       expect(await ownPieces(client)).toEqual(whole);
     } finally {
       await client.end();
@@ -1011,7 +1134,7 @@ describe('re-running the migration', () => {
     ['the export gym key', `alter table ${EXPORTS} drop constraint teach_training_exports_organization_fk`, 'exports_constraints_ready, exports_organization_key_ready'],
     ['the export trigger', `drop trigger teach_training_exports_guard on ${EXPORTS}`, 'exports_guard_trigger_ready'],
     ['the export guard', 'drop function pilot.teach_training_exports_guard() cascade', 'exports_guard_function_ready, exports_guard_trigger_ready'],
-    ['the items table', `drop table ${ITEMS}`, 'items_table_ready, items_columns_ready, items_constraints_ready, items_export_key_ready, items_capture_take_key_ready, items_video_session_key_ready, items_indexes_ready, items_capture_take_index_ready, items_video_session_index_ready, items_guard_trigger_ready'],
+    ['the items table', `drop table ${ITEMS}`, 'items_table_ready, items_columns_ready, items_constraints_ready, items_export_key_ready, items_capture_take_key_ready, items_video_session_key_ready, items_indexes_ready, items_capture_take_index_ready, items_video_session_index_ready, items_one_file_per_export_index_ready, items_guard_trigger_ready'],
     ['the item primary key', `alter table ${ITEMS} drop constraint teach_training_export_items_pkey`, 'items_constraints_ready, items_indexes_ready'],
     ['the file number check', `alter table ${ITEMS} drop constraint teach_training_export_items_file_key_positive`, 'items_constraints_ready'],
     ['the take number check', `alter table ${ITEMS} drop constraint teach_training_export_items_take_key_positive`, 'items_constraints_ready'],
@@ -1021,6 +1144,7 @@ describe('re-running the migration', () => {
     ['the file key', `alter table ${ITEMS} drop constraint teach_training_export_items_video_session_fk`, 'items_constraints_ready, items_video_session_key_ready'],
     ['the take index', 'drop index pilot.idx_teach_training_export_items_capture_take', 'items_indexes_ready, items_capture_take_index_ready'],
     ['the file index', 'drop index pilot.idx_teach_training_export_items_video_session', 'items_indexes_ready, items_video_session_index_ready'],
+    ['the one-file-per-export index', 'drop index pilot.teach_training_export_items_one_file_per_export', 'items_indexes_ready, items_one_file_per_export_index_ready'],
     ['the item trigger', `drop trigger teach_training_export_items_guard on ${ITEMS}`, 'items_guard_trigger_ready'],
     ['the item guard', 'drop function pilot.teach_training_export_items_guard() cascade', 'items_guard_function_ready, items_guard_trigger_ready'],
   ];
@@ -1075,6 +1199,8 @@ describe('the runner refuses a database that does not hold every piece', () => {
   const FILE_FK = 'teach_training_export_items_video_session_fk';
   const TAKE_REF = 'foreign key (organization_id, capture_take_id) references pilot.capture_takes(organization_id, capture_take_id)';
   const FILE_REF = 'foreign key (organization_id, video_session_id) references pilot.video_sessions(organization_id, video_session_id)';
+  const ONE_FILE = 'teach_training_export_items_one_file_per_export';
+  const ONE_FILE_COLUMNS = 'organization_id, training_export_id, video_session_id';
 
   const loosened: Array<[string, string, string]> = [
     // The tables themselves.
@@ -1149,16 +1275,30 @@ describe('the runner refuses a database that does not hold every piece', () => {
     ['a hash file index', replaceIndex('idx_teach_training_export_items_video_session', `index idx_teach_training_export_items_video_session on ${I} using hash (video_session_id) where video_session_id is not null`), 'items_video_session_index_ready'],
     ['the take index under text_pattern_ops', replaceIndex('idx_teach_training_export_items_capture_take', `index idx_teach_training_export_items_capture_take on ${I}(organization_id, capture_take_id text_pattern_ops) where capture_take_id is not null`), 'items_capture_take_index_ready'],
     ['the file index descending', replaceIndex('idx_teach_training_export_items_video_session', `index idx_teach_training_export_items_video_session on ${I}(organization_id, video_session_id desc) where video_session_id is not null`), 'items_video_session_index_ready'],
+    ['the one-file index not unique', replaceIndex(ONE_FILE, `index ${ONE_FILE} on ${I}(${ONE_FILE_COLUMNS})`), 'items_one_file_per_export_index_ready'],
+    ['the one-file index holding nulls alike', replaceIndex(ONE_FILE, `unique index ${ONE_FILE} on ${I}(${ONE_FILE_COLUMNS}) nulls not distinct`), 'items_one_file_per_export_index_ready'],
+    ['the one-file index partial', replaceIndex(ONE_FILE, `unique index ${ONE_FILE} on ${I}(${ONE_FILE_COLUMNS}) where video_session_id is not null`), 'items_one_file_per_export_index_ready'],
+    ['the one-file index without the gym', replaceIndex(ONE_FILE, `unique index ${ONE_FILE} on ${I}(training_export_id, video_session_id)`), 'items_one_file_per_export_index_ready'],
+    ['the one-file index columns in another order', replaceIndex(ONE_FILE, `unique index ${ONE_FILE} on ${I}(organization_id, video_session_id, training_export_id)`), 'items_one_file_per_export_index_ready'],
+    ['the one-file index descending', replaceIndex(ONE_FILE, `unique index ${ONE_FILE} on ${I}(organization_id, training_export_id, video_session_id desc)`), 'items_one_file_per_export_index_ready'],
+    ['the one-file index under text_pattern_ops', replaceIndex(ONE_FILE, `unique index ${ONE_FILE} on ${I}(organization_id, training_export_id, video_session_id text_pattern_ops)`), 'items_one_file_per_export_index_ready'],
     ['an extra index on the exports', `create index teachexp_extra_idx on ${E}(exported_at)`, 'exports_indexes_ready'],
     ['an extra index on the items', `create index teachexp_extra_idx on ${I}(split)`, 'items_indexes_ready'],
     // Functions and triggers.
     ['the item guard swapped for a built-in', `create or replace function pilot.teach_training_export_items_guard() returns trigger language internal as 'suppress_redundant_updates_trigger'`, 'items_guard_function_ready'],
     ['the export trigger disabled', `alter table ${E} disable trigger teach_training_exports_guard`, 'exports_guard_trigger_ready'],
     ['the item trigger on deletes only', itemsTrigger('before delete'), 'items_guard_trigger_ready'],
-    ['the item trigger after the change', itemsTrigger('after update or delete'), 'items_guard_trigger_ready'],
-    ['the item trigger on one column\'s updates', itemsTrigger('before update of split or delete'), 'items_guard_trigger_ready'],
-    ['the item trigger with a WHEN', itemsTrigger('before update or delete', 'when (pg_trigger_depth() < 5) execute function pilot.teach_training_export_items_guard()'), 'items_guard_trigger_ready'],
-    ['the item trigger calling the export guard', itemsTrigger('before update or delete', 'execute function pilot.teach_training_exports_guard()'), 'items_guard_trigger_ready'],
+    ['the item trigger without inserts (8a-Q2 A)', itemsTrigger('before update or delete'), 'items_guard_trigger_ready'],
+    [
+      'the export trigger without inserts (8a-Q2 A)',
+      `drop trigger teach_training_exports_guard on ${E};
+       create trigger teach_training_exports_guard before update or delete on ${E} for each row execute function pilot.teach_training_exports_guard()`,
+      'exports_guard_trigger_ready',
+    ],
+    ['the item trigger after the change', itemsTrigger('after insert or update or delete'), 'items_guard_trigger_ready'],
+    ['the item trigger on one column\'s updates', itemsTrigger('before insert or update of split or delete'), 'items_guard_trigger_ready'],
+    ['the item trigger with a WHEN', itemsTrigger('before insert or update or delete', 'when (pg_trigger_depth() < 5) execute function pilot.teach_training_export_items_guard()'), 'items_guard_trigger_ready'],
+    ['the item trigger calling the export guard', itemsTrigger('before insert or update or delete', 'execute function pilot.teach_training_exports_guard()'), 'items_guard_trigger_ready'],
     ['a second trigger on the exports', `create trigger teachexp_extra before insert on ${E} for each row execute function pilot.teach_training_exports_guard()`, 'exports_guard_trigger_ready'],
   ];
 
