@@ -24,6 +24,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-12-05-003 | 2026-12-05 | neeko@ cloud finishes the work admin@ left: "neeko@ is loged in", "are we redoing the work that admin@ did", "no finish adm@ work" | PRIMARY |  | yes |
 | OD-2026-12-05-002 | 2026-12-05 | Release of main `7c848e02` to production: "is there anything left to deploy", "A, add them" (#2446 and three library updates join), "Checked, release it" | PRIMARY |  | yes |
 | OD-2026-12-05-001 | 2026-12-05 | "Wait for Dec 10": the admin@ cloud lanes pause until admin@'s weekly reset (chosen against the recommended A) | PRIMARY | partly replaced by OD-2026-12-05-003 (the PUNCH-1 lane runs on neeko@ in cloud, not paused until Dec 10) (2026-12-05) | yes |
+| OD-2026-12-04-004 | 2026-12-04 | Release of main `d420f61d` ("staging checked, release it"), the NOTSET lane ("let get this in ..."), the CAPDEL lane start, and release of main `298ee4bf` ("stage it release it and send it into production") | PRIMARY |  | yes |
 | OD-2026-12-04-003 | 2026-12-04 | Two production gates approved on Jason's word: "pull it front or i athorize you to make the clicks" (cleanup-test-logins apply 47367775919, seed-reference-data training-tracks 47368801642) | PRIMARY |  | yes |
 | OD-2026-12-04-002 | 2026-12-04 | Overwatch's application, NOT a new ruling of Jason's: App Overwatch's technical and scope calls from 2026-12-04 UTC (OFF-1, REDACT-2, SP-14, FLOORCARD, TRK-1, SAVEFAIL-P3, PUNCH-1 items 1 to 8, CF-33, D16-WIDEN, R-D, SP14-1, the pre-release timeout) | App |  |  |
 | OD-2026-12-04-001 | 2026-12-04 | Floor Card names, finish ladder and adult records; D16 test-login cleanup apply; the grant mailbox login stays; the six startable training tracks are loaded without the check | PRIMARY |  | yes |
@@ -801,7 +802,7 @@ and should not try to.
 
 **Cost, stated once (REPORTED, the question card):** neeko@ is also the Claude Science account and shares its usage (7% of the 5-hour limit, 25% of the week, resets Dec 10 20:00Z at that time).
 
-**This narrows OD-2026-12-05-001 and the 2026-12-03 ruling "b"** (all lanes on admin@ cloud; OD-2026-12-03-003): for this work the lane runs on neeko@, not admin@. "Wait for Dec 10" now applies to nothing that is still open.
+**This narrows OD-2026-12-05-001 and the 2026-12-03 ruling "b"** (all lanes on admin@ cloud; OD-2026-12-03-003): for this work the lane runs on neeko@, not admin@. The one other admin@ lane still open, FLOORCARD, holds for Jason's finish ladder (OD-2026-12-04-001 item 3); where it runs once he gives the ladder is not ruled here.
 
 **Not ruled here:** any other lane starting on neeko@.
 
@@ -883,6 +884,199 @@ Re-put at line 14099, last line: *Continue lane work with **A** (finish the open
 **Not ruled here:** nothing else.
 
 **Status, 2026-12-05:** partly replaced by OD-2026-12-05-003 (the PUNCH-1 lane runs on neeko@ in cloud, not paused until Dec 10). The newer entry's own words: "no finish adm@ work"
+
+**Status:** recorded 2026-12-05 by PR.
+
+---
+
+## OD-2026-12-04-004 -- Release of main `d420f61d` ("staging checked, release it"), the NOTSET lane ("let get this in ..."), the CAPDEL lane start, and release of main `298ee4bf` ("stage it release it and send it into production")
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): twelve of Jason's typed messages from 2026-12-04 16:56 to 18:46 UTC, each copied by script, with the App Overwatch question or card each one answered (copied by script from the assistant message or tool call at the line named). Some are one-word replies to a card; each is recorded with the card it answered. The first is typed after the question App Overwatch put at lines 9235 and 9314, which OD-2026-12-04-001 left open ("the production release of `d420f61d` waits on his staging check"). "Yes, start it" (line 10515) is a question-card click, stored as a user message with a system note attached; the note says he also started the NOTSET background task in the same moment.
+
+### 1. Release of main `d420f61d`
+
+**App Overwatch's question (line 9235, 15:58:22Z, copied by script):**
+
+> **Staging check (official):** Sign in on staging with your gym login (ppbf@, organization admin) and check three screens:
+> 1. `/teach-shadow/annotation`: set a labelling PIN (OFF-3).
+> 2. `/admin/people`: clear a member's PIN from the roster (OFF-3).
+> 3. `/coach/passbook`: the behaviour reports list shows and opens (REC-2).
+>
+> Staging: https://app-ppbf-staging.purpledesert-3a75d580.eastus.azurecontainerapps.io
+>
+> *Plain English:* make sure the new PIN controls and the behaviour reports work when you're actually signed in. My tests can't show how a screen looks or works in use. Only you signed in can.
+>
+> **After you say it passed:** I apply the 3 database changes to production, then deploy that same image. Lane merges stay held until then.
+>
+> **Still waiting on your approval clicks:**
+> - Test-login cleanup: https://github.com/PunxsyProminence/ppbf-platform/actions/runs/47367775919
+> - Training-tracks load: https://github.com/PunxsyProminence/ppbf-platform/actions/runs/47368801642
+>
+> The pre-release check (47367890666) is still running.
+>
+> Did the staging check pass: passed and release it, or did you find a problem?
+
+Card (line 9314, 2026-12-04 15:59:33Z): ask "Did your signed-in staging check pass?"; options: "Passed, release it", "Found a problem".
+
+**Jason (line 9415, 2026-12-04 16:56:24 UTC):** *"staging checked, release it"*
+
+App Overwatch's reply (line 9460, 16:57:06Z): production migrations dispatched one at a time (athlete-plan-start-id, capture-take-marks, earned-choices), each at a production gate.
+
+**Jason (line 9465, 2026-12-04 17:09:51 UTC):** *"approved the gates what else is currently working"*
+
+(The second half is a status question.) App Overwatch's message just before it (line 9460, copied by script):
+
+> Production migrations are running in the background, one at a time: athlete-plan-start-id, then capture-take-marks, then earned-choices. Each one stops at a production gate first. Approve it in GitHub within 60 seconds, or I approve it under your rule.
+>
+> When all three succeed, I'll check the pre-release run (47367890666, still running). Then I deploy production with the staging image (`sha256:605b76c7…`), which opens one more gate.
+
+**Jason (line 9539, 2026-12-04 17:15:53 UTC):** *"approved the deploy gate"*
+
+App Overwatch's message just before it (line 9534, copied by script):
+
+> All three production migrations succeeded. The production deploy is now dispatched: one gate, approve it within 60 seconds or I approve it under your rule.
+>
+> The pre-release check (47367890666) hit its 90-minute limit and was cancelled. Its log shows 432 passed and 0 failed tests, including the three new migrations' tests. I treated the timeout as not blocking, the same call as the last release.
+
+**What was done (OBSERVED, `gh run view` and `gh api .../approvals`, read 2026-12-05):**
+- Staging on `d420f61d`: deploy-staging 47368855121 success (15:48:19Z to 15:57:17Z).
+- Production migrations, apply-migrations on `d420f61d`, all success: athlete-plan-start-id **47381639873** (16:57:05Z), capture-take-marks **47383431224** (17:06:50Z), earned-choices **47384294559** (17:11:34Z).
+- deploy-production **47384952501**, success on `d420f61d` (created 17:15:09Z, last update 17:22:27Z).
+- Every one of these four production gates shows one approval, by the PunxsyProminence login, whose comment says App Overwatch approved under the 60-second rule and quotes "staging checked, release it". GitHub cannot tell his own click from App Overwatch's on that login; the comments are App Overwatch's record. His "approved the gates" and "approved the deploy gate" may mean he clicked some himself; that is not checkable here and nothing turns on it.
+- The pre-release check 47367890666 hit its 90-minute limit with 432 passed and 0 failed (REPORTED, App Overwatch line 9534); judged non-blocking, as in OD-2026-12-04-002 item 15.
+
+**Ruling:** release main `d420f61d` to production. Done.
+
+### 2. The NOTSET lane: workout templates may show "not set" for length and difficulty
+
+**App Overwatch's question (line 10169, 18:04:11Z; the question at the end and the list item it points at, copied by script):**
+
+> **My recommendation:** set up 2 or 3 real or test accounts and do one coach-plus-athlete dry run on staging before adding more features. Per your earlier ruling, the test accounts are neeko's (OD-2026-10-19-012).
+>
+> ```
+> WRITES: none.
+> CONTROL CHECK: newest from Jason = "ok look at the app and tell me what is left to complete it for a coach and athlete to use it".
+> ```
+>
+> Should I write a step-by-step coach and athlete dry run for staging: yes, write it, or not now?
+
+The item he picked is the last bullet under "3. Not built, waiting on your rulings" in the same message: *"Workout templates showing "not set" for length and difficulty."*
+
+**Jason (line 10180, 2026-12-04 18:05:49 UTC):** *"Not now"*
+
+(Answers the dry-run question above: not now; App Overwatch replied at line 10187 that it would leave it.)
+
+**Jason (line 10192, 2026-12-04 18:05:56 UTC):** *"let get this in Workout templates showing "not set" for length and difficulty."*
+
+**Cost, stated once by App Overwatch (line 10271, 18:07:09Z):** this changes Jason's ruling OD-2026-11-17-001 ("B: AI drafts the values") for these two fields: new templates with blanks show "not set" instead of an AI-drafted number; templates already loaded keep their values; type and intent stay required.
+
+**Ruling:** build it. It narrows OD-2026-11-17-001 for length and difficulty only. The lane starts with a plan PR for App Overwatch's approval; its one migration reaches production only in a release on his word.
+
+**Starting the lane.** App Overwatch could not open the admin@ lane tab because a sign-in popup was open in the Browser pane.
+
+App Overwatch's question (line 10271, copied by script) ends:
+
+> Close or finish the popup in the browser pane, then tell me "closed, go ahead" and I'll start the lane.
+
+Card (line 10266, 2026-12-04 18:07:03Z): ask "Close or finish the popup in the browser pane so I can start the lane?"; options: "Closed, go ahead".
+
+**Jason (line 10322, 2026-12-04 18:09:35 UTC):** *"Closed, go ahead"*
+
+The popup stayed open (App Overwatch, line 10380, 18:09:59Z). Card (line 10375, 2026-12-04 18:09:56Z): ask "Can you close the popup tab in this session's browser pane on the PC?"; options: "Closed it now".
+
+**Jason (line 10385, 2026-12-04 18:11:05 UTC):** *"open it here in our cloud then"*
+
+App Overwatch took this as: start the lane as a cloud session from the desktop (Overwatch) account instead (line 10429, 18:11:35Z; "open it here in our cloud then" quoted in the lane prompt). The system note at line 10515 (18:23:19Z) says the NOTSET cloud task was started. Cost, stated by App Overwatch (line 10451): the lane uses that account's usage, not admin@'s.
+
+**What came of it (OBSERVED, `gh pr list`):** NOTSET plan #2437 merged 19:22:08Z; PR-1 #2439 (the migration) merged 20:19:16Z; PR-2 #2441 (the import) merged 21:51:37Z; PR-3 #2442 (a coach may set "not set") merged 22:52:14Z. Its migration is `workout-template-not-set`, applied to production in the 2026-12-05 release (OD-2026-12-05-002).
+
+### 3. Starting the CAPDEL lane
+
+**App Overwatch's question (line 10510, 18:21:29Z, copied by script):**
+
+> At the 18:20Z check one thing needs your decision. The PUNCH-1 lane found a bug: a capture take or recording session that has a video linked to it **cannot be deleted**.
+>
+> What causes it: a database rule tries to blank the gym ID on the take, and the database refuses that. The original design says these deletes must never be blocked, and a take can name a minor. The fix needs a small database change, so it should be its own lane, planned first and released only on your word. I've written the brief at `C:\Users\jason\Documents\PPBF-overwatch\cloud\CLOUD_BRIEF_CAPDEL.md`.
+>
+> **Official:** start lane CAPDEL as a cloud session from here, on this account's usage.
+> - **Yes (recommended).** It writes a plan for one migration, plus tests showing the delete is refused today and works after the fix.
+> - **Not now.** It stays on the follow-up list.
+>
+> *Plain English:* right now some recordings of a boxer can't be removed. This lane fixes that.
+>
+> Everything else from the check:
+> - PUNCH-1 is fixing the same stale-figures bug on the Label Agreement page headline. It's part of its existing fix PR, #2435.
+> - A minor gap in the gold-record lock is logged as a low-priority follow-up. The app never makes the write it would need.
+> - Main is unchanged at c99ea1bf. Backbone has no new note.
+> - The NOTSET lane hasn't opened its plan PR yet. I'll be told when the session starts.
+>
+> Should I start the CAPDEL lane in our cloud now? Yes, start it, or not now?
+
+Card (line 10505, 2026-12-04 18:21:21Z): ask "Start the CAPDEL fix lane in our cloud?"; options: "Yes, start it", "Not now".
+
+**Jason (line 10515, 2026-12-04 18:23:19 UTC):** *"Yes, start it"*
+
+**What was done (from the transcript):** the cloud start was refused (lines 10528 to 10549: the app only starts a named-repository cloud session while the conversation is open in the Code tab). App Overwatch asked at line 10549 (18:23:39Z, copied by script):
+
+> CAPDEL didn't start. The app only lets me start a session on a named repository while this conversation is open in the Code tab on the PC. NOTSET is running in its own cloud session.
+>
+> You can start CAPDEL yourself:
+> 1. Open **New session → Cloud** and pick the repository **PunxsyProminence/ppbf-platform**.
+> 2. Paste the brief from `C:\Users\jason\Documents\PPBF-overwatch\cloud\CLOUD_BRIEF_CAPDEL.md`.
+>
+> Or I can start it once you're back at the PC with this session open.
+>
+> ```
+>
+> Will you start CAPDEL from New session → Cloud, or should I wait until you're at the PC?
+
+**Jason (line 10554, 2026-12-04 18:32:03 UTC):** *"im at the PC"*
+
+App Overwatch's reply (line 10577, 18:32:19Z), last line:
+
+> Open this session in the Code tab (or reload the window), then reply "open, go".
+
+**Jason (line 10582, 2026-12-04 18:34:16 UTC):** *"Open, go"*
+
+Refused a third time (line 10634, 18:34:50Z), App Overwatch put the brief on his clipboard to start it from New session, Cloud.
+
+**Jason (line 10639, 2026-12-04 18:37:14 UTC):** *"just run it here on the pc"*
+
+App Overwatch started CAPDEL as a **local** build lane on his PC in its own worktree, session local_6904146d (line 10647, 18:37:33Z; the lane prompt quotes "Yes, start it", then "just run it here on the pc"; its brief forbids touching any database or the production `.env.local` and allows draft PRs only). **What came of it (OBSERVED):** plan #2438 and build #2440 merged; see OD-2026-12-05-004 item 2 and the 2026-12-05 close.
+
+**Ruling:** start the CAPDEL lane (plan first, then App Overwatch's GO). Where it runs: his last word is the PC.
+
+### 4. Release of main `298ee4bf`
+
+App Overwatch's message just before it (line 10758, 18:44:12Z, copied by script; it was not a question):
+
+> #2414 (PUNCH-1 1c) merged as 298ee4bf, so main is now 298ee4bf.
+
+**Jason (line 10763, 2026-12-04 18:46:40 UTC):** *"stage it release it and send it into production"*
+
+App Overwatch's reply (line 10807, 18:47:31Z, copied by script, including the cost it stated once):
+
+> The release of main 298ee4bf is running in the background, start to finish:
+> 1. Staging: apply its one migration (`medical-restriction-request-key`), then deploy.
+> 2. Production: apply the same migration, then deploy the image staging built.
+> 3. Verify the live site.
+>
+> Two production gates will open, one for the migration and one for the deploy. Approve each within 60 seconds, or I approve it under your rule. Lane merges are held until it's done.
+>
+> **Cost, said once:** the Locker and "What You Have Earned" pages show minors' records. They go to production without your signed-in staging check.
+
+**What was done (OBSERVED, `gh run view` and `gh api .../approvals`, read 2026-12-05):**
+- Staging on `298ee4bf`: apply-migrations 47401456847 **failed** (18:47:30Z) and 47402524470 succeeded (18:53:34Z), both targeting staging; deploy-staging **47403113411** success (18:56:59Z). The reason for the first failure is not recorded here.
+- Production migration, apply-migrations on `298ee4bf`: medical-restriction-request-key **47405369025**, success (19:09:44Z). Its gate comment quotes "stage it release it and send it into production" and says App Overwatch approved under the 60-second rule.
+- deploy-production **47406014193**, success on `298ee4bf` (created 19:13:20Z, last update 19:24:49Z), approved the same way.
+- Not read: the revision number and the live-site check (the transcript has them; not re-read).
+- So production was `298ee4bf` from 2026-12-04 19:24Z until the 2026-12-05 release of `7c848e02` (OD-2026-12-05-002). The release of `1443048b` (OD-2026-12-03-020) was followed by `d420f61d` and then `298ee4bf` on 2026-12-04.
+
+**Cost, as App Overwatch stated it once (line 10807):** the Locker and "What You Have Earned" pages show minors' records and went to production without his signed-in staging check. His words name no staging check, and App Overwatch did not ask for one; OD-2026-12-03-009 ("B") is the earlier ruling on release timing and is not re-ruled here.
+
+**Ruling:** stage, release and deploy main `298ee4bf` to production. Done.
+
+**Not ruled here:** the finish ladder (OD-2026-12-04-001 item 3); anything else.
 
 **Status:** recorded 2026-12-05 by PR.
 
