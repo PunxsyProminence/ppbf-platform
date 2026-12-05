@@ -44,26 +44,26 @@ const PANEL = 'mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] border border-[c
 const BUTTON = 'btn min-h-[var(--tap)] text-[length:var(--t-md)] disabled:opacity-50';
 
 type Body<T> = Partial<T> & { error?: string; left_out?: LeftOut };
-interface Reply<T> { ok: boolean; status: number; json: boolean; body: Body<T> }
+interface Reply<T> { ok: boolean; status: number; body: Body<T> }
 
-/** One request; a network failure reads as a reply that is not JSON, never a throw. */
+/** One request; a network failure is status 0, and a reply that is not JSON has no words: never a throw. */
 async function call<T>(url: string, init?: RequestInit): Promise<Reply<T>> {
   try {
     const response = await fetch(`${apiBase()}${url}`, { credentials: 'include', cache: 'no-store', ...init });
-    const body = (await response.json().catch(() => null)) as Body<T> | null;
-    return { ok: response.ok, status: response.status, json: body !== null, body: body ?? {} };
+    return { ok: response.ok, status: response.status, body: (await response.json().catch(() => ({}))) as Body<T> };
   } catch {
-    return { ok: false, status: 0, json: false, body: {} };
+    return { ok: false, status: 0, body: {} };
   }
 }
 
 const WENT_WRONG = 'Something went wrong. Try again.';
 
-/** A refusal in plain words. The 409s and 503s (and a 404) are already plain, so they keep the server's words. */
-function refusal({ status, json, body }: Reply<unknown>): Message {
+/** A refusal in plain words. The 409s and 503s (and a 404) are already plain, so they keep the server's words;
+ *  a reply with no words (not JSON, or no answer) says something went wrong. */
+function refusal({ status, body }: Reply<unknown>): Message {
   if (status === 401) return { text: 'Your sign-in has ended. Sign in again.', failed: true, signIn: true };
   if (status === 403) return { text: 'This page is for organization admins.', failed: true };
-  if (!json || (status >= 500 && status !== 503)) return { text: WENT_WRONG, failed: true };
+  if (status >= 500 && status !== 503) return { text: WENT_WRONG, failed: true };
   return { text: body.error || WENT_WRONG, failed: true, leftOut: body.left_out };
 }
 
