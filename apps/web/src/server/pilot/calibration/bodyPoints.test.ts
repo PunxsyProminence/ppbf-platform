@@ -106,11 +106,13 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
   // module names the three tables (migrations, their runners and tests may),
   // and no runtime file but the body-points routes imports the module.
   //
-  // ONE EXCEPTION, held to one name: the events route imports
+  // TWO EXCEPTIONS, each held to one name. The events route imports
   // eventHoldsBodyMarks, a yes-or-no on whether an event holds a moment or a
   // stance type, so that replacing an event cannot delete its marks by
-  // cascade. It may import nothing else from the module, and it still may not
-  // name the tables.
+  // cascade. The governed export (PR 8b-1, item 8, Q5 A) imports
+  // listBodyDataForSet, to put submitted readings' points in its manifest.
+  // Neither may import anything else from the module, and neither may name the
+  // tables.
   const TABLES = ['calibration_body_moments', 'calibration_body_points', 'calibration_event_stance_labels'];
   const MAY_NAME_TABLES = new Set([
     'apps/web/src/server/pilot/calibration/bodyPoints.ts',
@@ -124,6 +126,11 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
   ]);
   const MAY_IMPORT_MODULE = /^apps\/web\/app\/api\/pilot\/calibration\/body-points\//;
   const EVENTS_ROUTE = 'apps/web/app/api/pilot/calibration/events/route.ts';
+  const TRAINING_EXPORT = 'apps/web/src/server/pilot/teachShadow/trainingExport.ts';
+  const PINNED_IMPORTERS = new Map([
+    [EVENTS_ROUTE, '{ eventHoldsBodyMarks }'],
+    [TRAINING_EXPORT, '{ listBodyDataForSet }'],
+  ]);
   // As wide as takeMarksIsolation.test.ts's: from, import(), require, with or without a suffix.
   const IMPORTS_MODULE = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"][^'"]*\/bodyPoints(?:\.[cm]?[jt]sx?)?['"]/;
 
@@ -173,7 +180,8 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
   // and does not import this module (the lines above and below hold that, for
   // a name in lower case, or in any case as a word, and any from, import() or
   // require of the module; not for a name built from pieces). A
-  // later PR that reads it adds its file here by name. This line has its own,
+  // later PR that reads it adds its file here by name: the governed export
+  // (PR 8b-1) reads it, for whose body points a gold record took. This line has its own,
   // wider walk, as takeMarksIsolation.test.ts does: all of apps/ (an export or
   // a bridge outside apps/web) and packages/, JSON too, matched in any letter
   // case.
@@ -181,6 +189,7 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
   const MAY_NAME_GOLD_READINGS = new Set([
     'apps/web/scripts/pilot-apply-calibration-gold-body-points-migration.mjs',
     'apps/web/src/server/pilot/calibration/gold.ts',
+    'apps/web/src/server/pilot/teachShadow/trainingExport.ts',
   ]);
 
   function walkWide(dir: string, out: string[]): void {
@@ -205,19 +214,19 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
     expect(naming.sort()).toEqual([...MAY_NAME_GOLD_READINGS].sort());
   });
 
-  test('no runtime file outside the body-points routes imports the module, the events route apart', () => {
+  test('no runtime file outside the body-points routes imports the module, the two pinned importers apart', () => {
     const offenders = files
       .filter((file) => IMPORTS_MODULE.test(fs.readFileSync(file, 'utf8')))
       .map(relative)
-      .filter((file) => !MAY_IMPORT_MODULE.test(file) && file !== EVENTS_ROUTE);
+      .filter((file) => !MAY_IMPORT_MODULE.test(file) && !PINNED_IMPORTERS.has(file));
     expect(offenders).toEqual([]);
   });
 
-  test('the events route takes one function from the module, the yes-or-no on marks, and nothing else', () => {
-    const text = fs.readFileSync(path.join(repoRoot, EVENTS_ROUTE), 'utf8');
+  test.each([...PINNED_IMPORTERS])('%s takes one function from the module, %s, and nothing else', (file, named) => {
+    const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
     const taken = [...text.matchAll(/import\s+([^;]*?)\s+from\s+['"][^'"]*\/bodyPoints['"]/g)]
       .map((match) => match[1].replace(/\s+/g, ' '));
-    expect(taken).toEqual(['{ eventHoldsBodyMarks }']);
+    expect(taken).toEqual([named]);
     // No other way in (a re-export, require(), a dynamic import()): that one
     // import line is the only place the module's path appears in the file.
     expect(text.match(/\/bodyPoints['"`]/g)).toHaveLength(1);
