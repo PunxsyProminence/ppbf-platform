@@ -93,4 +93,29 @@ describe('every other pair is unchanged', () => {
     ).resolves.toBe(REACHED);
     expect(mockWithTransaction).toHaveBeenCalledTimes(1);
   });
+
+  test.each([
+    ['unresolvable', 'a_event_real'],
+    ['unresolvable', 'b_event_real'],
+    ['new_adjudicated_value', 'neither_valid'],
+    ['new_adjudicated_value', 'a_event_real'],
+    ['new_adjudicated_value', 'b_event_real'],
+  ] as const)('%s with %s reaches the transaction', async (resolutionType, missedEventVerdict) => {
+    await expect(
+      recordAdjudication(input({
+        resolutionType,
+        missedEventVerdict,
+        sourceEventIdA: 'evt-a',
+        // new_adjudicated_value must carry the value the adjudicator supplied.
+        fields: [{
+          adjudicatedFieldId: 'fld-1',
+          fieldName: 'punch_type',
+          disagreementCategory: 'EVENT_MISSED',
+          resolvedFrom: 'adjudicator',
+          resolvedValue: 'lead_hook',
+        }],
+      })),
+    ).resolves.toBe(REACHED);
+    expect(mockWithTransaction).toHaveBeenCalledTimes(1);
+  });
 });
