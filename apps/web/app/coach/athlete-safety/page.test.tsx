@@ -816,6 +816,60 @@ describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
     }
   });
 
+  test('with no request key, a re-read that lists only an earlier, different press is "not known": the press just made may not have saved', async () => {
+    const realUuid = globalThis.crypto.randomUUID;
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      await openAthlete();
+      watchRecords((n) => {
+        // Only the first press (knee) recorded an injury; the second (wrist) is not on the list.
+        if (n === 2) injuriesReply = [...injuriesReply, newRow({ injury_id: 'inj-a', body_area: 'knee' })];
+        return true;
+      });
+      failNextInjuryRead().armed = true;
+      await fillAndRecord('2026-10-01');
+      expect(await screen.findByText(/It is not known whether the injury record saved, and the screen could not check\./)).toBeTruthy();
+      await fillAndRecord('2026-10-01', 'wrist');
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Record injury' }) as HTMLButtonElement).disabled).toBe(false));
+      expect(screen.getByText(/It is not known whether the injury record saved/)).toBeTruthy();
+      expect(screen.queryByText('The connection dropped, and the screen checked again: the injury record saved.')).toBeNull();
+      expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+      expect((screen.getByLabelText('Body area') as HTMLSelectElement).value).toBe('wrist');
+    } finally {
+      Object.defineProperty(globalThis.crypto, 'randomUUID', { value: realUuid, configurable: true });
+    }
+  });
+
+  test('a field typed while a press is out is judged too: REUSED then says the change was not saved', async () => {
+    await openAthlete();
+    const reused = { status: 409, body: { error: 'This request was already used to record a different injury.', code: 'ATHLETE_INJURY_REQUEST_KEY_REUSED' } };
+    watchRecords((n) => n === 1, (n) => {
+      if (n !== 2) return null;
+      // The fields stay open while the press is out: the coach changes one before the answer.
+      fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'wrist' } });
+      return reused;
+    });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record injury' }));
+    });
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+  });
+
+  test('a field typed while a press is out is judged too: a re-read listing the press says the change was not saved', async () => {
+    await openAthlete();
+    watchRecords((n) => {
+      if (n === 1) {
+        injuriesReply = [...injuriesReply, newRow({ body_area: 'knee' })];
+        fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'wrist' } });
+      }
+      return n === 1;
+    });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+  });
+
   test('with no request key, a later read listing two presses that each recorded an injury does not say the change was not saved', async () => {
     const realUuid = globalThis.crypto.randomUUID;
     Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
