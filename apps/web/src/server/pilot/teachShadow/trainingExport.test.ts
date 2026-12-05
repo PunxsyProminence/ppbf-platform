@@ -415,7 +415,10 @@ describe('numbers keyed on the export id', () => {
       readings: takes.flatMap((take) => [readingRow(`set-${take}-a`, `clip-${take}`, `vs-${take}`, COACH_A), readingRow(`set-${take}-b`, `clip-${take}`, `vs-${take}`, COACH_B)]),
       events: takes.flatMap((take) => [eventRow(`set-${take}-a`, `ev-${take}-a`), eventRow(`set-${take}-b`, `ev-${take}-b`)]),
       body: new Map(takes.flatMap((take) => [`set-${take}-a`, `set-${take}-b`].map((set) => [set, bodyFor(set, [])] as const))),
-      gold: [],
+      gold: takes.map((take) => ({
+        calibration_clip_id: `clip-${take}`, eligibility: 'TRAINING_ELIGIBLE', resolution_type: 'agreement', annotation_set_id_a: `set-${take}-a`,
+        annotation_set_id_b: `set-${take}-b`, source_event_id_a: `ev-${take}-a`, source_event_id_b: `ev-${take}-b`, body_points_from: null, settled: [],
+      })),
     });
   };
   const boxerOfTake = (manifest: ReturnType<typeof built>['manifest']) =>
@@ -431,6 +434,8 @@ describe('numbers keyed on the export id', () => {
       takes.map((take) => [rank(takes.map((t) => `vs-${t}`)).get(`vs-${take}`) as number, rank(takes).get(take) as number]).sort((a, b) => a[0] - b[0]),
     );
     expect(manifest.clips.map((clip) => clip.clip)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(manifest.files.map((file) => [file.file, file.take])).toEqual(items.map((item) => [item.file_key, item.take_key]));
+    expect(manifest.boxers.map((entry) => entry.boxer)).toEqual([1, 2, 3, 4, 5, 6].map((number) => `boxer ${number}`));
     const sets = takes.flatMap((take) => [`set-${take}-a`, `set-${take}-b`]);
     expect(manifest.readings.map((reading) => reading.reading)).toEqual(sets.map((_, index) => index + 1));
     const readingNo = rank(sets);
@@ -445,6 +450,11 @@ describe('numbers keyed on the export id', () => {
     for (const take of takes) {
       expect(manifest.readings.find((entry) => entry.reading === readingNo.get(`set-${take}-a`))?.clip).toBe(clipNo.get(`clip-${take}`));
     }
+    // Gold read in the order it was made goes out in its clips' order, each naming its own clip's events.
+    expect(takes.map((take) => clipNo.get(`clip-${take}`))).not.toEqual([1, 2, 3, 4, 5, 6]);
+    expect(manifest.gold.map((record) => [record.clip, record.event_a])).toEqual(
+      takes.map((take) => [clipNo.get(`clip-${take}`), eventNo.get(`ev-${take}-a`)]).sort((a, b) => (a[0] as number) - (b[0] as number)),
+    );
   });
 
   test('another export of the same rows numbers them in another order', () => {
