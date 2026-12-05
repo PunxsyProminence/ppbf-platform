@@ -887,16 +887,17 @@ describe('the governed export', () => {
   });
 
   // 8b-1-Q1 A. These run last: each adds a take, and a held-out boxer, that the counts above do not expect.
-  /** A take of one file and one clip with two readings, and a VALIDATION_ONLY record over them in `state`. */
-  async function validationTake(name: string, state: GoldOptions['state'], f1?: string) {
-    const [file] = await take(name, { f1: f1 ?? await boxer() });
-    const onClip = await clip(file);
-    return goldRecord(onClip, file, await reading(onClip, COACH_A), await reading(onClip, COACH_B), { state, eligibility: 'VALIDATION_ONLY' });
+  /** A take whose first file has one clip with two readings and a VALIDATION_ONLY record over them in `state`. */
+  async function validationTake(name: string, state: GoldOptions['state'], f1?: string, statuses?: string[]) {
+    const files = await take(name, { f1: f1 ?? await boxer(), statuses });
+    const onClip = await clip(files[0]);
+    const record = await goldRecord(onClip, files[0], await reading(onClip, COACH_A), await reading(onClip, COACH_B), { state, eligibility: 'VALIDATION_ONLY' });
+    return { record, files };
   }
   const splitOfTake = async (name: string) => splitsByTake(await itemsOf((await runExport()).exportId))[name];
 
   test('a VALIDATION_ONLY record in any state puts its take in validation: candidate, then promoted, it never reaches train (M2)', async () => {
-    const record = await validationTake('m2', 'candidate');
+    const { record } = await validationTake('m2', 'candidate');
     await validationTake('excludedValidation', 'excluded');
     const first = splitsByTake(await itemsOf((await runExport()).exportId));
     expect([first.m2, first.excludedValidation]).toEqual(['validation', 'validation']);
@@ -904,16 +905,22 @@ describe('the governed export', () => {
     expect(await splitOfTake('m2')).toBe('validation');
   });
 
-  test('a take an earlier export carried as validation stays validation when its VALIDATION_ONLY record is deleted since', async () => {
-    const record = await validationTake('validationGone', 'gold');
+  test('a take an earlier export carried as validation stays validation when its VALIDATION_ONLY record is deleted since, and when that file is too', async () => {
+    const { record, files: [first, later] } = await validationTake('validationGone', 'gold', undefined, ['ready', 'processing']);
+    await reading(await clip(later), COACH_A);
     expect(await splitOfTake('validationGone')).toBe('validation');
     await db.query('delete from pilot.calibration_gold_records where organization_id = $1 and gold_record_id = $2', [ORG, record]);
     expect(await splitOfTake('validationGone')).toBe('validation');
+    // Matched by take, not by file: the file carried is gone, and the take's one file now was never exported.
+    await db.query(`update pilot.video_sessions set status = 'ready' where organization_id = $1 and video_session_id = $2`, [ORG, later]);
+    await db.query('delete from pilot.video_sessions where organization_id = $1 and video_session_id = $2', [ORG, first]);
+    const items = await itemsOf((await runExport()).exportId);
+    expect(items.filter((item) => item.capture_take_id === takes.validationGone).map((item) => [item.video_session_id, item.split])).toEqual([[later, 'validation']]);
   });
 
   test('a take an earlier export carried as validation goes to test once it qualifies: its boxer is held out', async () => {
     const group = await boxer();
-    const record = await validationTake('validationHeld', 'gold', group);
+    const { record } = await validationTake('validationHeld', 'gold', group);
     expect(await splitOfTake('validationHeld')).toBe('validation');
     await db.query('delete from pilot.calibration_gold_records where organization_id = $1 and gold_record_id = $2', [ORG, record]);
     await insertRow('pilot.teach_heldout_boxer_groups', { organization_id: ORG, boxer_group_id: group });
