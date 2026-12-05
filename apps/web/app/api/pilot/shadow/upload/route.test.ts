@@ -226,9 +226,12 @@ describe('POST /api/pilot/shadow/upload', () => {
   // SHADOW event payload and the authority-check metadata. Staff read the
   // payload whole, and /research showed its research_requirement ("Review
   // <type> (<file name>) and validate routing to ...").
-  // The scan is over the whole call, keys included, and matches any casing of
-  // the fixture name's first word, so a part of the name is caught too.
-  const namesTheFile = (value: unknown) => strings(value).some((text) => text.toLowerCase().includes('jane'));
+  // The scan is over the whole call, keys included, and matches either word of
+  // the fixture's name in any casing, so the given name or the surname alone
+  // is caught too. No fixed string in either call holds "jane" or "doe" today;
+  // one that did would fail this test, not pass it.
+  const namesTheFile = (value: unknown) =>
+    strings(value).some((text) => ['jane', 'doe'].some((word) => text.toLowerCase().includes(word)));
   const PENDING_CASE_ID = '11111111-1111-4111-8111-111111111111';
   test.each([
     ['that opens its own case', () => pdfUpload('medical_form'), 'case-1'],
@@ -239,6 +242,11 @@ describe('POST /api/pilot/shadow/upload', () => {
     ],
   ] as const)('the SHADOW event and the authority check carry no file name, for an upload %s', async (_path, upload, caseId) => {
     expect((await POST(upload())).status).toBe(202);
+
+    // The intake copies stay on this path too (the plan: "The intake-table writes are unchanged").
+    expect(mockCreateDocument).toHaveBeenCalledWith(expect.objectContaining({ intakeCaseId: caseId, fileName: FILE_NAME }));
+    const shadowIntakeInsert = mockQuery.mock.calls.find(([sql]) => String(sql).includes('insert into pilot.shadow_intake'));
+    expect(shadowIntakeInsert?.[1]?.[2]).toBe(FILE_NAME);
 
     expect(mockEmit).toHaveBeenCalledTimes(1);
     const [event] = mockEmit.mock.calls[0];
