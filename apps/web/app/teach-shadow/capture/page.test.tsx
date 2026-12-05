@@ -840,7 +840,7 @@ describe('with take marks available', () => {
     await openSession();
     const lines = screen.getAllByTestId('take-file').map((line) => line.textContent);
     expect(lines).toEqual([
-      '✓ Side · ✓ Height: Chest · ✓ Frame: 1280 × 720 · ✓ Sync cue: 1.50 s · Ready',
+      '✓ Side · ✓ Height: Chest · ✓ Frame: 1280 × 720 · ✓ Sync cue: 0:01.500 · Ready',
       '○ Angle not picked · ○ Height: Not recorded · ○ Frame: Not recorded · ○ Sync cue: Not marked · Uploaded, being checked',
       '✓ by the ropes · ○ Height: Not recorded · ○ Frame: Not recorded · ○ Sync cue: Not marked · Ready',
     ]);

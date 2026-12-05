@@ -42,6 +42,10 @@ import { query } from '@/src/server/pilot/db';
 export interface ReleasedTeachingFootage {
   video_session_id: string;
   file_name: string;
+  /** The take this file belongs to, so the cut screen can mark the take (PUNCH-1, PR 2b). */
+  capture_take_id: string;
+  /** What the session was filming ('shadowboxing', 'mitts', ...); null when the take is gone. */
+  training_context: string | null;
   /** Human-facing within its session: "take 3", not an id nobody can say. */
   take_number: number | null;
   camera_view: string | null;
@@ -63,6 +67,8 @@ export interface ReleasedTeachingFootage {
 interface ReleasedRow {
   video_session_id: string;
   file_name: string;
+  capture_take_id: string;
+  training_context: string | null;
   take_number: number | null;
   camera_view: string | null;
   recorded_at: string | null;
@@ -103,7 +109,7 @@ export async function readReleasedTeachingFootage(
      * whose take was deleted is still this coach's footage and still needs to
      * be actionable. Filtering on the take's existence would strand it.
      */
-    `select v.video_session_id, v.file_name, t.take_number, v.camera_view,
+    `select v.video_session_id, v.file_name, v.capture_take_id, rs.training_context, t.take_number, v.camera_view,
             v.recorded_at, v.created_at, v.status, v.scan_state,
             coalesce(c.clips_cut, 0)::int as clips_cut,
             coalesce(c.clips_labelled, 0)::int as clips_labelled,
@@ -112,6 +118,9 @@ export async function readReleasedTeachingFootage(
        left join pilot.capture_takes t
          on t.capture_take_id = v.capture_take_id
         and t.organization_id = v.organization_id
+       left join pilot.recording_sessions rs
+         on rs.recording_session_id = t.recording_session_id
+        and rs.organization_id = t.organization_id
        left join lateral (
          select count(*)::int as clips_cut,
                 count(*) filter (

@@ -7,6 +7,7 @@ import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
 import LabellingPinPanel from '@/components/LabellingPinPanel';
+import { cameraViewWords } from '@/src/server/pilot/teachShadow/cameraFacts';
 
 /*
  * TEACH SHADOW: the home.
@@ -50,6 +51,8 @@ interface HeldFootage {
   file_name: string;
   take_number: number | null;
   camera_view: string | null;
+  /** The picked angle (PR 2b, 2a-Q1 A); null or absent before the marks migration. */
+  camera_angle?: string | null;
   status: string;
   scan_state: string;
   releasable: boolean;
@@ -67,6 +70,8 @@ interface ReleasedFootage {
   clips_labelled: number;
   archived: boolean;
   archive_reason: string | null;
+  /** The file's facts, with take marks (PR 2b); only the angle is shown here (2a-Q1 A). */
+  file_facts?: { cameraAngle: string | null };
 }
 
 /** One labellable vocabulary's counts (coverage.ts, VersionCoverage). */
@@ -594,7 +599,7 @@ export default function TeachShadowHomePage() {
                     <p className="t-data uppercase tracking-[0.12em] text-[color:var(--brass-300)]">
                       {item.take_number === null ? 'Take not recorded' : `Take ${item.take_number}`}
                       {' · '}
-                      {item.camera_view ?? 'View not described'}
+                      {cameraViewWords(item.camera_angle, item.camera_view) ?? 'View not described'}
                     </p>
                     <p className="t-body mt-[var(--s2)]">{item.file_name}</p>
                     {/* WHAT IS TRUE OF THIS ROW, not a verdict on the footage.
@@ -934,7 +939,7 @@ export default function TeachShadowHomePage() {
                     <p className="t-data uppercase tracking-[0.12em] text-[color:var(--brass-300)]">
                       {item.take_number === null ? 'Take not recorded' : `Take ${item.take_number}`}
                       {' · '}
-                      {item.camera_view ?? 'View not described'}
+                      {cameraViewWords(item.file_facts?.cameraAngle, item.camera_view) ?? 'View not described'}
                       {item.archived ? ' · Archived' : null}
                     </p>
                     <p className="t-body mt-[var(--s2)]">{item.file_name}</p>
