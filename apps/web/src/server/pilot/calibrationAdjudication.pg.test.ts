@@ -625,6 +625,60 @@ describe('a verdict must be answerable from the events present', () => {
     expect(row.missed_event_verdict).toBe('both_distinct');
   });
 
+  test('accepting a side while ruling its event not real is refused, and nothing is written', async () => {
+    // FIX-CAL FIXCAL-4: the same rule gold.ts applies to body points, at write
+    // time. accept_a says A's event stands; b_event_real and neither_valid say
+    // it does not. Symmetrically for accept_b.
+    const staged = await stagedDisagreement('C-CONTRADICT');
+    const base = {
+      organizationId: ORG_ID,
+      calibrationClipId: staged.clipId,
+      annotationSetIdA: staged.setA,
+      annotationSetIdB: staged.setB,
+      adjudicatorAccountId: ADJUDICATOR,
+      ontologyVersion: ontology.BOXING_ONTOLOGY_VERSION_0_1,
+      expectedCurrentRevision: 0,
+    };
+    for (const [resolutionType, missedEventVerdict, events] of [
+      ['accept_a', 'b_event_real', { sourceEventIdA: staged.eventA, sourceEventIdB: null }],
+      ['accept_a', 'neither_valid', { sourceEventIdA: staged.eventA, sourceEventIdB: null }],
+      ['accept_b', 'a_event_real', { sourceEventIdA: null, sourceEventIdB: staged.eventB }],
+      ['accept_b', 'neither_valid', { sourceEventIdA: null, sourceEventIdB: staged.eventB }],
+    ] as const) {
+      await expect(
+        adjudication.recordAdjudication({
+          ...base,
+          ...events,
+          adjudicationId: crypto.randomUUID(),
+          resolutionType,
+          missedEventVerdict,
+        }),
+      ).rejects.toThrow(/^Missing missed_event_verdict: /);
+    }
+
+    const client = await freshClient();
+    try {
+      const written = await client.query(
+        'select count(*)::int as n from pilot.calibration_adjudications where organization_id = $1 and calibration_clip_id = $2',
+        [ORG_ID, staged.clipId],
+      );
+      expect(written.rows[0].n).toBe(0);
+    } finally {
+      await client.end();
+    }
+
+    // Control: the pair that agrees is written, on the same staged events.
+    const { adjudication: row } = await adjudication.recordAdjudication({
+      ...base,
+      sourceEventIdA: staged.eventA,
+      sourceEventIdB: null,
+      adjudicationId: crypto.randomUUID(),
+      resolutionType: 'accept_a',
+      missedEventVerdict: 'a_event_real',
+    });
+    expect(row.missed_event_verdict).toBe('a_event_real');
+  });
+
   test('an unrecognised resolution or verdict is rejected, never coerced', async () => {
     const staged = await stagedDisagreement('C-VOCAB');
     const base = {
