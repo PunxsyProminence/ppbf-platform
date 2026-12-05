@@ -633,6 +633,27 @@ describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
   });
 
+  test('a new injury the entry cannot account for stays "not known" on every later press: it is never read as "did not save"', async () => {
+    await openAthlete();
+    const readsOf = () => (global.fetch as jest.Mock).mock.calls
+      .filter(([url]) => String(url).includes('/api/pilot/coach/injuries?athlete_id=ath-1')).length;
+    const sent = watchRecords((n) => {
+      // Something new is listed that is not this entry's press as sent (another device, or a changed word).
+      if (n === 1) injuriesReply = [...injuriesReply, newRow({ body_area: 'knee', staff_note: 'Written elsewhere.' })];
+      return true;
+    });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/It is not known whether the injury record saved/)).toBeTruthy();
+    const readsBefore = readsOf();
+    await fillAndRecord('2026-10-01');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    // The second press's own re-read has landed before the line is judged.
+    await waitFor(() => expect(readsOf()).toBe(readsBefore + 1));
+    await waitFor(() => expect(screen.getAllByText(/It is not known whether the injury record saved/)).toHaveLength(1));
+    expect(screen.queryByText(/the injury record did not save/)).toBeNull();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-10-01');
+  });
+
   test('a lost press the screen could not check, then a Return plan save whose re-read lists it: the entry ends there, said as saved', async () => {
     const list = await openAthlete();
     let failNextRead = false;
