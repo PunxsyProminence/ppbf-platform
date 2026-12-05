@@ -16,6 +16,22 @@ import { REQUIRES_FLOOR_VALIDATION_PROVENANCE } from '@/src/lib/drillFloorValida
 
 jest.mock('@/lib/apiBase', () => ({ apiBase: () => '' }));
 
+// SP-14 (lane SP14): the real levels panel, with what each draw of it was given kept, so a test can
+// see every render, including one an effect replaces before any tap could land in jsdom.
+const mockLevelsPanelDraws: Array<{ marked: unknown; onChoices: unknown }> = [];
+jest.mock('@/components/SessionContactLevels', () => {
+  const actual = jest.requireActual('@/components/SessionContactLevels');
+  const { createElement } = jest.requireActual('react');
+  return {
+    ...actual,
+    __esModule: true,
+    default: (props: { marked: unknown; onChoices: unknown }) => {
+      mockLevelsPanelDraws.push({ marked: props.marked, onChoices: props.onChoices });
+      return createElement(actual.default, props);
+    },
+  };
+});
+
 function jsonResponse(body: unknown, ok = true, status = ok ? 200 : 400) {
   const response = { ok, status, json: async () => body, clone: () => response };
   return response as unknown as Response;
@@ -662,7 +678,7 @@ describe('finishing a session', () => {
         what_did_not: 'Room too loud for teaching minute.',
       },
     ]);
-    expect(onSettled).toHaveBeenCalledWith(settledRow);
+    expect(onSettled).toHaveBeenCalledWith(settledRow, true);
   });
 
   it('the athletes present box starts from the athletes marked here, and the coach\'s own number is what is sent', async () => {
@@ -727,7 +743,8 @@ describe('finishing a session', () => {
         gym: [{ athlete_id: 'ath-1', full_name: 'Ada Reyes' }],
       }),
     });
-    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    // The panel reads who is marked here when it opens (lane SP14): let that read land.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'End session...' })); });
     expect(screen.getByLabelText('Athletes present')).toHaveValue('11');
     expect(screen.queryByText('Filled in from the athletes marked here. Change it if your count is different.')).not.toBeInTheDocument();
   });
@@ -759,7 +776,7 @@ describe('finishing a session', () => {
     });
 
     expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'abandoned' }]);
-    expect(onSettled).toHaveBeenCalledWith(settledRow);
+    expect(onSettled).toHaveBeenCalledWith(settledRow, true);
   });
 
   it('empty optional fields are omitted, never sent as zeroes', async () => {
@@ -1065,7 +1082,8 @@ describe('a plain session', () => {
 
 test('a plain session is not asked how many blocks it completed', async () => {
   await renderLive(liveRun({ script_id: null, script_version: null, current_block_id: null }));
-  fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+  // The panel reads who is marked here when it opens (lane SP14): let that read land.
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'End session...' })); });
   expect(screen.queryByLabelText('Blocks completed')).toBeNull();
   expect(screen.getByLabelText('Athletes present')).toBeTruthy();
 });
@@ -1166,7 +1184,7 @@ describe('a write whose answer proves nothing is checked against the server (aud
         finishedGet: () => jsonResponse({ runs: [settledSummary] }),
       });
       await finish();
-      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'ssrun_1', run_state: 'completed' }));
+      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'ssrun_1', run_state: 'completed' }), true);
       expect(onRunGone).not.toHaveBeenCalled();
     });
 
@@ -1177,7 +1195,7 @@ describe('a write whose answer proves nothing is checked against the server (aud
         finishedGet: () => jsonResponse({ runs: [{ ...settledSummary, run_state: 'abandoned' }] }),
       });
       await finish();
-      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'ssrun_1', run_state: 'abandoned' }));
+      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'ssrun_1', run_state: 'abandoned' }), true);
     });
 
     it('(d) a refusal is shown in words and needs no check', async () => {
@@ -2337,7 +2355,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
       fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
       await tap('Record as abandoned');
       await wait(RESEND_MS);
-      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_state: 'abandoned' }));
+      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_state: 'abandoned' }), true);
       expect(onRunGone).not.toHaveBeenCalled();
     });
   });
@@ -2371,8 +2389,50 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     await wait(RESEND_MS);
     expect(patchCalls(fetchMock).filter((body) => body.action === 'finish')).toHaveLength(2);
     expect(onSettled).toHaveBeenCalledTimes(1);
-    expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_state: 'completed' }));
+    expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_state: 'completed' }), true);
     expect(onRunGone).not.toHaveBeenCalled();
+  });
+
+  // Lane SP14 (reviewer on 5556e84): a kept finish for the run this console had before it took
+  // another over in place is handed over as not this console's run, at once; the page must not wait
+  // for onRunChange to know it. The console goes on with its run.
+  it('a kept finish that lands after the console took another run over in place is handed over as not its current run', async () => {
+    jest.useFakeTimers();
+    let sends = 0;
+    const { onSettled, onRunGone } = await renderKept(liveRun(), {
+      patch: (body) => {
+        sends += 1;
+        if (sends === 1) throw new TypeError('Failed to fetch');
+        return jsonResponse({ run: { ...liveRun(), run_state: body.run_state, ended_at: 'x' } });
+      },
+      runsGet: () => jsonResponse({ run: liveRun({ run_id: 'ssrun_2' }) }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    await tap('Record as completed');
+    expect(sends).toBe(1);
+    // The round clock's read finds ssrun_1 no longer live; the console asks what is and takes ssrun_2.
+    const answered = global.fetch as jest.Mock;
+    let refused = false;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (!refused && String(input).endsWith('/runs/ssrun_1/timer')) {
+        refused = true;
+        return Promise.resolve(jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409));
+      }
+      return answered(input, init);
+    }) as unknown as typeof fetch;
+    await wait(10_500);
+    expect(refused).toBe(true);
+    // It asked what is live and now reads ssrun_2's own clock.
+    const since = (global.fetch as jest.Mock).mock.calls.map(([url, init]) => `${(init as RequestInit | undefined)?.method ?? 'GET'} ${String(url)}`);
+    expect(since).toContain('GET /api/pilot/session-scripts/runs');
+    expect(since).toContain('GET /api/pilot/session-scripts/runs/ssrun_2/timer');
+    // ssrun_1's kept finish is sent again and lands: not the run this console is on.
+    await wait(RESEND_MS);
+    expect(sends).toBe(2);
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'ssrun_1', run_state: 'completed' }), false);
+    expect(onRunGone).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Pause session' })).toBeEnabled();
   });
 
   it('the intervention log is kept with its pair key and the account that made it, named without the athlete, resent with the same key, and logged once', async () => {
@@ -3461,5 +3521,458 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(keys[1]).toBe(keys[0]);
     expect(keys[2]).not.toBe(keys[0]);
     expect(keys[3]).toBe(keys[2]);
+  });
+
+  // SP-14 (lane SP14): a kept finish carries the levels on every send, and the answer that lands
+  // hands the page the levels with the names of the members marked here when it was sent.
+  it('a kept finish carries the contact levels on every send, and hands the page what they answered, named', async () => {
+    jest.useFakeTimers();
+    let sends = 0;
+    const answer = { state: 'saved', saved: [{ athlete_id: 'ath-2', contact_level: 'open_sparring' }], not_saved: [] };
+    const { fetchMock, onSettled } = await renderKept(liveRun(), {
+      presence: () => jsonResponse({
+        present: [{ athlete_id: 'ath-1', full_name: 'Ada Reyes' }, { athlete_id: 'ath-2', full_name: 'Ben Ortiz' }],
+        gym: [{ athlete_id: 'ath-1', full_name: 'Ada Reyes' }, { athlete_id: 'ath-2', full_name: 'Ben Ortiz' }],
+      }),
+      patch: (body) => {
+        sends += 1;
+        if (sends === 1) throw new TypeError('Failed to fetch');
+        return jsonResponse({ run: { ...liveRun(), run_state: body.run_state, ended_at: 'x' }, contact_levels: answer, medical_restriction_notes: [] });
+      },
+    });
+    await tap('End session...');
+    fireEvent.change(screen.getByLabelText('Contact level: Ben Ortiz'), { target: { value: 'open_sparring' } });
+    await tap('Record as completed');
+    await wait(RESEND_MS);
+    const finishes = patchCalls(fetchMock).filter((body) => body.action === 'finish');
+    expect(finishes).toHaveLength(2);
+    for (const body of finishes) expect(body.athlete_contact_levels).toEqual([{ athlete_id: 'ath-2', contact_level: 'open_sparring' }]);
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled.mock.calls[0][0]).toEqual(expect.objectContaining({
+      run_state: 'completed',
+      levels: { answer: { contact_levels: answer, medical_restriction_notes: [] }, names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' }, sent: ['ath-2'] },
+    }));
+  });
+
+  // SP-14 (lane SP14, reviewer finding): a here tap still waiting is a row in the levels, as it is in the
+  // athletes present box (#2182), and a level set on it goes with the finish.
+  it('a here tap still waiting is a row in the contact levels, and its level goes with the finish', async () => {
+    jest.useFakeTimers();
+    const ada = { athlete_id: 'ath-1', full_name: 'Ada Reyes' };
+    const ben = { athlete_id: 'ath-2', full_name: 'Ben Ortiz' };
+    let present = [ada];
+    let taps = 0;
+    const { fetchMock } = await renderKept(liveRun(), {
+      presence: () => jsonResponse({ present: present.map((athlete) => ({ ...athlete, marked_at: 'x' })), gym: [ada, ben] }),
+      presenceTap: () => {
+        taps += 1;
+        if (taps === 1) throw new TypeError('Failed to fetch');
+        present = [ada, ben];
+        return jsonResponse({ outcome: 'marked' });
+      },
+      patch: (body) => jsonResponse({ run: { ...liveRun(), run_state: body.run_state, ended_at: 'x' } }),
+    });
+    await tap('End session...');
+    expect(screen.queryByLabelText('Contact level: Ben Ortiz')).toBeNull();
+    // Ben tapped here; the send is lost, so it waits: his row is in the levels as it is in the box.
+    await tap('Mark here Ben Ortiz');
+    expect(taps).toBe(1);
+    fireEvent.change(screen.getByLabelText('Contact level: Ben Ortiz'), { target: { value: 'controlled_sparring' } });
+    await tap('Record as completed');
+    await wait(RESEND_MS);
+    await wait(0);
+    const finishes = patchCalls(fetchMock).filter((body) => body.action === 'finish');
+    expect(finishes.length).toBeGreaterThan(0);
+    for (const body of finishes) {
+      expect(body.athletes_present).toBe(2);
+      expect(body.athlete_contact_levels).toEqual([{ athlete_id: 'ath-2', contact_level: 'controlled_sparring' }]);
+    }
+  });
+});
+
+// SP-14 (lane SP14, plan PR #2410 section 6): the contact levels at End session go with the finish.
+// The panel's own promises are in SessionContactLevels.test.tsx; here, what the console sends and
+// what it hands the page.
+describe('the contact levels at End session (lane SP14)', () => {
+  const ADA = { athlete_id: 'ath-1', full_name: 'Ada Reyes' };
+  const BEN = { athlete_id: 'ath-2', full_name: 'Ben Ortiz' };
+  const CY = { athlete_id: 'ath-3', full_name: 'Cy Marsh' };
+  const hang = () => new Promise<Response>(() => {});
+  const MARKED = {
+    present: [
+      { athlete_id: 'ath-1', full_name: 'Ada Reyes', marked_at: '2026-08-14T22:05:00.000Z' },
+      { athlete_id: 'ath-2', full_name: 'Ben Ortiz', marked_at: '2026-08-14T22:06:00.000Z' },
+    ],
+    // The route names who is marked here from the gym's own list (runs/[runId]/athletes/route.ts:87-88).
+    gym: [ADA, BEN, CY],
+  };
+  const settledRow = { ...liveRun(), run_state: 'completed', ended_at: '2026-08-14T23:00:00.000Z' };
+  const dropped = () => Promise.reject(new TypeError('Failed to fetch'));
+  const settledSummary = { run_id: 'ssrun_1', script_id: 'scr-friday', run_state: 'completed', delivered_by_me: true };
+
+  async function openPanel() {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'End session...' })); });
+  }
+  async function finish() {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record as completed' })); });
+  }
+  const level = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  async function tapHere(name: string) {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+  }
+  const finishes = (fetchMock: jest.Mock) => patchCalls(fetchMock).filter((body) => body.action === 'finish');
+
+  it('the finish carries the session\'s level and each athlete\'s, for the athletes marked here', async () => {
+    const { fetchMock } = await renderLive(liveRun(), { presence: () => jsonResponse(MARKED), patch: () => jsonResponse({ run: settledRow }) });
+    await openPanel();
+    level('Contact level reached', 'conditioned');
+    level('Contact level: Ben Ortiz', 'open_sparring');
+    await finish();
+    expect(patchCalls(fetchMock)).toEqual([{
+      action: 'finish',
+      run_state: 'completed',
+      athletes_present: 2,
+      contact_level_reached: 'conditioned',
+      athlete_contact_levels: [
+        { athlete_id: 'ath-1', contact_level: 'conditioned' },
+        { athlete_id: 'ath-2', contact_level: 'open_sparring' },
+      ],
+    }]);
+  });
+
+  it('with every level at "Not set" the finish body is exactly today\'s, and the page gets exactly the run', async () => {
+    const { fetchMock, onSettled } = await renderLive(liveRun(), { presence: () => jsonResponse(MARKED), patch: () => jsonResponse({ run: settledRow }) });
+    await openPanel();
+    expect((screen.getByLabelText('Contact level reached') as HTMLSelectElement).value).toBe('');
+    await finish();
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 2 }]);
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled.mock.calls[0][0]).toStrictEqual(settledRow);
+  });
+
+  it('the choices stay while the panel closes and opens again', async () => {
+    const { fetchMock } = await renderLive(liveRun(), { presence: () => jsonResponse(MARKED), patch: () => jsonResponse({ run: settledRow }) });
+    await openPanel();
+    level('Contact level: Ada Reyes', 'none');
+    fireEvent.click(screen.getByRole('button', { name: 'Keep delivering' }));
+    await openPanel();
+    expect((screen.getByLabelText('Contact level: Ada Reyes') as HTMLSelectElement).value).toBe('none');
+    await finish();
+    expect(patchCalls(fetchMock)[0].athlete_contact_levels).toEqual([{ athlete_id: 'ath-1', contact_level: 'none' }]);
+  });
+
+  it('who is marked here could not be read: the session\'s level goes, no athlete\'s does', async () => {
+    const { fetchMock } = await renderLive(liveRun(), { presence: () => jsonResponse({}, false, 500), patch: () => jsonResponse({ run: settledRow }) });
+    await openPanel();
+    level('Contact level reached', 'open_sparring');
+    expect(screen.getByTestId('contact-levels-unread')).toBeInTheDocument();
+    await finish();
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', contact_level_reached: 'open_sparring' }]);
+  });
+
+  it('the answer\'s levels, P22\'s notes and the P14 notes go to the page with the names of who was marked here', async () => {
+    const levels = {
+      state: 'saved',
+      saved: [{ athlete_id: 'ath-2', contact_level: 'open_sparring' }],
+      not_saved: [{ athlete_id: 'ath-1', reason: 'MEDICAL_RESTRICTION', message: 'Not saved: words.' }],
+    };
+    const notes = { notes: [], unchecked: [] };
+    const { onSettled } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      patch: () => jsonResponse({ run: settledRow, contact_levels: levels, medical_restriction_notes: [], app_notes: notes }),
+    });
+    await openPanel();
+    level('Contact level reached', 'open_sparring');
+    await finish();
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled.mock.calls[0][0]).toStrictEqual({
+      ...settledRow,
+      levels: {
+        answer: { contact_levels: levels, medical_restriction_notes: [], app_notes: notes },
+        names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' },
+        sent: ['ath-1', 'ath-2'],
+      },
+    });
+  });
+
+  // Reviewer on e3a0183d: a sign-out (or another account, or a 401) while the finish is on its way
+  // drops the kept saves and the page's lines at once; the answer that lands after it is the run's
+  // settle only, with no member's name and no P22 words.
+  it('a drop while the finish is on its way: the answer is handed over without the members\' names or notes', async () => {
+    const answer: { land?: (response: Response) => void } = {};
+    const { onSettled } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      patch: () => new Promise<Response>((resolve) => { answer.land = resolve; }),
+    });
+    await openPanel();
+    level('Contact level: Ada Reyes', 'open_sparring');
+    await finish();
+    expect(answer.land).toBeDefined();
+    act(() => { resetSaveQueueForTests(); });
+    await act(async () => {
+      answer.land!(jsonResponse({
+        run: settledRow,
+        contact_levels: { state: 'saved', saved: [], not_saved: [{ athlete_id: 'ath-1', reason: 'MEDICAL_RESTRICTION', message: 'Not saved: words.' }] },
+        medical_restriction_notes: [],
+      }));
+    });
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled.mock.calls[0][0]).toStrictEqual(settledRow);
+    expect(onSettled.mock.calls[0][1]).toBe(true);
+  });
+
+  // The control: a drop before the finish is sent (another coach signed in, say) leaves that finish
+  // the names of who is marked here when it is sent.
+  it('a drop before the finish is sent leaves its answer the names of who was marked here', async () => {
+    act(() => { resetSaveQueueForTests(); });
+    const { onSettled } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      patch: () => jsonResponse({
+        run: settledRow,
+        contact_levels: { state: 'saved', saved: [], not_saved: [{ athlete_id: 'ath-1', reason: 'MEDICAL_RESTRICTION', message: 'Not saved: words.' }] },
+        medical_restriction_notes: [],
+      }),
+    });
+    await openPanel();
+    level('Contact level: Ada Reyes', 'open_sparring');
+    await finish();
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled.mock.calls[0][0].levels.names).toEqual({ 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' });
+  });
+
+  it('a drop while a lost finish answer is being found: the run is handed over as settled, with no members\' names', async () => {
+    const finished: { land?: (response: Response) => void } = {};
+    const { onSettled } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      patch: dropped,
+      runsGet: () => jsonResponse({ run: null }),
+      finishedGet: () => new Promise<Response>((resolve) => { finished.land = resolve; }),
+    });
+    await openPanel();
+    level('Contact level: Ada Reyes', 'open_sparring');
+    await finish();
+    expect(finished.land).toBeDefined();
+    act(() => { resetSaveQueueForTests(); });
+    await act(async () => { finished.land!(jsonResponse({ runs: [settledSummary] })); });
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled.mock.calls[0][0]).toStrictEqual(settledSummary);
+  });
+
+  it('a finish with levels whose answer was lost is handed over as settled, its levels as not checked, never none', async () => {
+    const { onSettled } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      patch: dropped,
+      runsGet: () => jsonResponse({ run: null }),
+      finishedGet: () => jsonResponse({ runs: [settledSummary] }),
+    });
+    await openPanel();
+    level('Contact level: Ben Ortiz', 'controlled_sparring');
+    await finish();
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled.mock.calls[0][0]).toEqual(expect.objectContaining({
+      run_id: 'ssrun_1',
+      run_state: 'completed',
+      levels: { answer: null, names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' }, sentSparring: true },
+    }));
+  });
+
+  it('a lost answer after only the session\'s level: not checked, with no notes to have missed', async () => {
+    const { fetchMock, onSettled } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      patch: dropped,
+      runsGet: () => jsonResponse({ run: null }),
+      finishedGet: () => jsonResponse({ runs: [settledSummary] }),
+    });
+    await openPanel();
+    level('Contact level reached', 'conditioned');
+    level('Contact level: Ada Reyes', '');
+    level('Contact level: Ben Ortiz', '');
+    await finish();
+    // Both rows set back to "Not set": only the session's level went.
+    expect(finishes(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 2, contact_level_reached: 'conditioned' }]);
+    expect(onSettled.mock.calls[0][0]).toEqual(expect.objectContaining({
+      levels: { answer: null, names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' }, sentSparring: false },
+    }));
+  });
+
+  it('a lost answer for a finish that sent no levels hands over the run as before', async () => {
+    const { onSettled } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      patch: dropped,
+      runsGet: () => jsonResponse({ run: null }),
+      finishedGet: () => jsonResponse({ runs: [settledSummary] }),
+    });
+    await openPanel();
+    await finish();
+    expect(onSettled).toHaveBeenCalledTimes(1);
+    expect(onSettled.mock.calls[0][0]).not.toHaveProperty('levels');
+  });
+  // Reviewer findings (SP14-3, before it opened): the rows are who the screen's own list has marked
+  // here now, never a list read once when the panel opened.
+  it('a member unmarked after the panel opened has no row and no level, with no read needed', async () => {
+    let present = [ADA, BEN];
+    let reads = 0;
+    const { fetchMock } = await renderLive(liveRun(), {
+      // The first read answers; every read after it never does.
+      presence: () => { reads += 1; return reads === 1 ? jsonResponse({ present, gym: [ADA, BEN, CY] }) : hang(); },
+      presenceTap: () => { present = [BEN]; return jsonResponse({ outcome: 'unmarked' }); },
+      patch: () => jsonResponse({ run: settledRow }),
+    });
+    await openPanel();
+    level('Contact level reached', 'open_sparring');
+    expect(screen.getByLabelText('Contact level: Ada Reyes')).toBeInTheDocument();
+    await tapHere('Here Ada Reyes');
+    expect(screen.getByRole('button', { name: 'Mark here Ada Reyes' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Contact level: Ada Reyes')).toBeNull();
+    await finish();
+    expect(finishes(fetchMock)).toEqual([{
+      action: 'finish', run_state: 'completed', athletes_present: 1,
+      contact_level_reached: 'open_sparring',
+      athlete_contact_levels: [{ athlete_id: 'ath-2', contact_level: 'open_sparring' }],
+    }]);
+  });
+
+  it('a member marked after the panel opened gets a row at the session\'s level, and it goes with the finish, named', async () => {
+    let present = [ADA];
+    let reads = 0;
+    const levels = { state: 'saved', saved: [{ athlete_id: 'ath-2', contact_level: 'open_sparring' }], not_saved: [] };
+    const { fetchMock, onSettled } = await renderLive(liveRun(), {
+      presence: () => { reads += 1; return reads === 1 ? jsonResponse({ present, gym: [ADA, BEN, CY] }) : hang(); },
+      presenceTap: () => { present = [ADA, BEN]; return jsonResponse({ outcome: 'marked' }); },
+      patch: () => jsonResponse({ run: settledRow, contact_levels: levels, medical_restriction_notes: [] }),
+    });
+    await openPanel();
+    level('Contact level reached', 'open_sparring');
+    await tapHere('Mark here Ben Ortiz');
+    expect((screen.getByLabelText('Contact level: Ben Ortiz') as HTMLSelectElement).value).toBe('open_sparring');
+    await finish();
+    expect(finishes(fetchMock)[0].athlete_contact_levels).toEqual([
+      { athlete_id: 'ath-1', contact_level: 'open_sparring' },
+      { athlete_id: 'ath-2', contact_level: 'open_sparring' },
+    ]);
+    expect(onSettled.mock.calls[0][0].levels.names).toEqual({ 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' });
+  });
+
+  it('when the list is read again and who is marked has changed, the rows are the new list\'s', async () => {
+    let present = [ADA];
+    const { fetchMock } = await renderLive(liveRun(), {
+      presence: () => jsonResponse({ present, gym: [ADA, BEN, CY] }),
+      // A tap whose answer proves nothing: the list is read again, and another tablet swapped Ada for Ben.
+      presenceTap: () => { present = [BEN]; return jsonResponse({ error: 'boom' }, false, 500); },
+      patch: () => jsonResponse({ run: settledRow }),
+    });
+    await openPanel();
+    level('Contact level reached', 'controlled_sparring');
+    await tapHere('Mark here Cy Marsh');
+    expect(screen.getByRole('button', { name: 'Here Ben Ortiz' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Contact level: Ada Reyes')).toBeNull();
+    expect(screen.getByLabelText('Contact level: Ben Ortiz')).toBeInTheDocument();
+    await finish();
+    expect(finishes(fetchMock)[0].athlete_contact_levels).toEqual([{ athlete_id: 'ath-2', contact_level: 'controlled_sparring' }]);
+  });
+
+  it('a run the console takes over with the panel open starts at "Not set", with its own list: nothing of the last run\'s goes with its finish', async () => {
+    const { fetchMock } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      presenceTap: () => jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409),
+      runsGet: () => jsonResponse({ run: liveRun({ run_id: 'ssrun_2' }) }),
+      patch: () => jsonResponse({ run: { ...settledRow, run_id: 'ssrun_2' } }),
+    });
+    // ssrun_2's own list: Cy alone is marked there.
+    const answered = global.fetch as jest.Mock;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).includes('/runs/ssrun_2/athletes') && (init?.method ?? 'GET') === 'GET'
+        ? Promise.resolve(jsonResponse({ present: [{ ...CY, marked_at: 'x' }], gym: [ADA, BEN, CY] }))
+        : answered(input, init)
+    )) as unknown as typeof fetch;
+    await openPanel();
+    level('Contact level reached', 'conditioned');
+    level('Contact level: Ben Ortiz', 'open_sparring');
+    // Refused as no longer live: the console asks what is live and takes over ssrun_2 in place.
+    await tapHere('Here Ada Reyes');
+    expect(await screen.findByLabelText('Contact level: Cy Marsh')).toBeInTheDocument();
+    expect((screen.getByLabelText('Contact level reached') as HTMLSelectElement).value).toBe('');
+    expect(screen.queryByLabelText('Contact level: Ada Reyes')).toBeNull();
+    expect(screen.queryByLabelText('Contact level: Ben Ortiz')).toBeNull();
+    level('Contact level: Cy Marsh', 'light_technical');
+    await finish();
+    const sent = fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/session-scripts/runs/ssrun_') && !String(url).endsWith('/athletes') && (init as RequestInit | undefined)?.method === 'PATCH');
+    expect(sent).toHaveLength(1);
+    expect(String(sent[0][0])).toMatch(/\/ssrun_2$/);
+    expect(finishes(fetchMock)).toEqual([{
+      action: 'finish', run_state: 'completed', athletes_present: 1,
+      athlete_contact_levels: [{ athlete_id: 'ath-3', contact_level: 'light_technical' }],
+    }]);
+  });
+
+  it('a run taken over whose list has not come back yet is "reading": no member\'s level can go', async () => {
+    await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      presenceTap: () => jsonResponse({ error: 'SESSION_RUN_NOT_LIVE' }, false, 409),
+      runsGet: () => jsonResponse({ run: liveRun({ run_id: 'ssrun_2' }) }),
+      patch: () => jsonResponse({ run: { ...settledRow, run_id: 'ssrun_2' } }),
+    });
+    // ssrun_2's list never answers.
+    const answered = global.fetch as jest.Mock;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).includes('/runs/ssrun_2/athletes') ? hang() : answered(input, init)
+    )) as unknown as typeof fetch;
+    await openPanel();
+    level('Contact level: Ben Ortiz', 'open_sparring');
+    const lastRunsChoices = mockLevelsPanelDraws.at(-1)?.onChoices;
+    mockLevelsPanelDraws.length = 0;
+    await tapHere('Here Ada Reyes');
+    expect(await screen.findByText('Reading who is marked here...')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Contact level: Ben Ortiz')).toBeNull();
+    // Every draw for the run taken over (its own onChoices) was "reading": not one render, before its
+    // list could report, held the last run's members (a tap in that render would have sent them).
+    const taken = mockLevelsPanelDraws.filter((draw) => draw.onChoices !== lastRunsChoices);
+    expect(taken.length).toBeGreaterThan(0);
+    expect(taken.map((draw) => draw.marked)).toEqual(taken.map(() => 'reading'));
+    level('Contact level reached', 'open_sparring');
+    await finish();
+    const sent = patchCalls(answered).filter((body) => body.action === 'finish');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].contact_level_reached).toBe('open_sparring');
+    expect(sent[0]).not.toHaveProperty('athlete_contact_levels');
+  });
+
+  it('a row set, then the list could not be read again: that row does not go, the session\'s level does', async () => {
+    let reads = 0;
+    const { fetchMock } = await renderLive(liveRun(), {
+      presence: () => { reads += 1; return reads === 1 ? jsonResponse(MARKED) : jsonResponse({}, false, 500); },
+      // A tap whose answer proves nothing: the list is read again, and that read fails.
+      presenceTap: () => jsonResponse({ error: 'boom' }, false, 500),
+      patch: () => jsonResponse({ run: settledRow }),
+    });
+    await openPanel();
+    level('Contact level reached', 'conditioned');
+    level('Contact level: Ben Ortiz', 'open_sparring');
+    await tapHere('Mark here Cy Marsh');
+    expect(screen.getByTestId('contact-levels-unread')).toBeInTheDocument();
+    await finish();
+    expect(finishes(fetchMock)).toHaveLength(1);
+    expect(finishes(fetchMock)[0].contact_level_reached).toBe('conditioned');
+    expect(finishes(fetchMock)[0]).not.toHaveProperty('athlete_contact_levels');
+  });
+
+  it('a finish tapped before the list is read sends the session\'s level only', async () => {
+    const { fetchMock } = await renderLive(liveRun(), { presence: hang, patch: () => jsonResponse({ run: settledRow }) });
+    await openPanel();
+    expect(screen.getByText('Reading who is marked here...')).toBeInTheDocument();
+    level('Contact level reached', 'conditioned');
+    await finish();
+    expect(finishes(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', contact_level_reached: 'conditioned' }]);
+  });
+
+  it('levels sent whose answer carries none are handed over as not checked, never as nothing', async () => {
+    const { onSettled } = await renderLive(liveRun(), { presence: () => jsonResponse(MARKED), patch: () => jsonResponse({ run: settledRow }) });
+    await openPanel();
+    level('Contact level: Ben Ortiz', 'open_sparring');
+    await finish();
+    expect(onSettled.mock.calls[0][0]).toStrictEqual({
+      ...settledRow,
+      levels: { answer: null, names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' }, sentSparring: true },
+    });
   });
 });

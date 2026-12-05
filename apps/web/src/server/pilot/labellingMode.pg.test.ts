@@ -19,6 +19,11 @@
 //   4. A failed PIN changes no table but the limiter's buckets, and writes no
 //      audit row; the station key slows that tablet and not another.
 //   5. "Sign out everywhere" and an admin's revoke end a labelling session.
+//   6. (PR 4a-2) A route on the labelling page's list serves the session, and
+//      a full one, from the real database, while projects POST, clips POST and
+//      the agreement read-out, which are not on it, refuse it. A full session
+//      that owes a PIN change is refused on the list, as requirePrincipal
+//      refused it there before.
 //
 // Spins up the same disposable, local-only embedded Postgres the other .pg
 // suites use. It NEVER connects to production or staging.
@@ -76,6 +81,10 @@ import { POST as adminRevokePost } from '../../../app/api/pilot/admin/accounts/r
 import { POST as logoutAllPost } from '../../../app/api/pilot/auth/logout-all/route';
 import { POST as logoutPost } from '../../../app/api/pilot/auth/logout/route';
 import { POST as sessionPost } from '../../../app/api/pilot/auth/session/route';
+import { GET as annotationSetGet } from '../../../app/api/pilot/calibration/annotation-set/route';
+import { GET as agreementGet } from '../../../app/api/pilot/calibration/body-points/agreement/route';
+import { POST as clipsPost } from '../../../app/api/pilot/calibration/clips/route';
+import { GET as projectsGet, POST as projectsPost } from '../../../app/api/pilot/calibration/projects/route';
 import { GET as labellerPinGet } from '../../../app/api/pilot/teach-shadow/labeller-pin/route';
 import {
   DELETE as endModeRoute,
@@ -418,6 +427,53 @@ describe('the default deny: a labelling session reaches nothing outside its list
     expect(response.cookies.get(PILOT_SESSION_COOKIE)).toMatchObject({ value: '', maxAge: 0, httpOnly: true, path: '/' });
     expect((await row(token)).revoked_at).not.toBeNull();
     expect((await row(phone)).revoked_at).toBeNull();
+  });
+});
+
+describe('the labelling page\'s own routes take the session, and no others (PR 4a-2)', () => {
+  const NO_SUCH_ID = '4a2d0000-0000-4000-8000-0000000000ff';
+
+  test('projects GET and annotation-set GET pass it; projects POST, clips POST and the agreement read-out answer 401', async () => {
+    const { token } = await startMode(COACH_A);
+    const fullToken = await fullSession(COACH_A);
+    const projectsUrl = 'http://localhost/api/pilot/calibration/projects';
+
+    const listed = await projectsGet(request('GET', token, projectsUrl));
+    expect(listed.status).toBe(200);
+    expect((await listed.json()).projects).toEqual([]);
+    expect((await projectsGet(request('GET', fullToken, projectsUrl))).status).toBe(200);
+    // Past both gates to the handler's own lookup, which finds no such clip.
+    const workspace = await annotationSetGet(
+      request('GET', token, `http://localhost/api/pilot/calibration/annotation-set?calibration_clip_id=${NO_SUCH_ID}`),
+    );
+    expect(workspace.status).toBe(404);
+
+    expect((await projectsPost(request('POST', token, projectsUrl, { name: 'Round 3' }))).status).toBe(401);
+    expect((await client.query('select count(*)::int as n from pilot.calibration_projects')).rows[0].n).toBe(0);
+    // 401 is the gate's answer; past it, the missing project would be a 404.
+    const clipsUrl = 'http://localhost/api/pilot/calibration/clips';
+    expect((await clipsPost(request('POST', token, clipsUrl, { calibration_project_id: NO_SUCH_ID }))).status).toBe(401);
+    expect((await client.query('select count(*)::int as n from pilot.calibration_clips')).rows[0].n).toBe(0);
+
+    const agreementUrl = `http://localhost/api/pilot/calibration/body-points/agreement?calibration_project_id=${NO_SUCH_ID}`;
+    expect((await agreementGet(request('GET', token, agreementUrl))).status).toBe(401);
+    expect((await agreementGet(request('GET', fullToken, agreementUrl))).status).toBe(404);
+  });
+
+  test('a full session that still owes a PIN change is refused there, as requirePrincipal refused it', async () => {
+    const fullToken = await fullSession(COACH_A);
+    await client.query('update pilot.accounts set must_change_pin = true where account_id = $1', [COACH_A]);
+    try {
+      const refused = await projectsGet(request('GET', fullToken, 'http://localhost/api/pilot/calibration/projects'));
+      expect(refused.status).toBe(403);
+      expect((await refused.json()).error).toMatch(/PIN change required/);
+      const workspace = await annotationSetGet(
+        request('GET', fullToken, `http://localhost/api/pilot/calibration/annotation-set?calibration_clip_id=${NO_SUCH_ID}`),
+      );
+      expect(workspace.status).toBe(403);
+    } finally {
+      await client.query('update pilot.accounts set must_change_pin = false where account_id = $1', [COACH_A]);
+    }
   });
 });
 

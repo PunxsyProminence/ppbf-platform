@@ -243,6 +243,18 @@ describe('every API handler has a row in the committed inventory, and the row st
     }
   });
 
+  // The gate column is what a reviewer reads, and nothing above ties it to the
+  // code. For the one gate that admits a labelling session (PUNCH-1 item 4) it
+  // must say so exactly where the mechanical column does, which the test above
+  // ties to the code (review of 4a-2, B5). Scoped to that gate on purpose.
+  test('the gate text names requireLabellingPrincipal exactly where the code reaches it', () => {
+    const disagree = inventory
+      .filter((row) => row.gate.includes('requireLabellingPrincipal')
+        !== row.mechanical.sessionGates.includes('requireLabellingPrincipal'))
+      .map((row) => row.id);
+    expect(disagree).toEqual([]);
+  });
+
   // The two tests that would have caught #1411. The drift test above compares
   // the walker with the file, so a walker that reads nothing and a file that
   // records nothing agree with each other; these two refuse that agreement.

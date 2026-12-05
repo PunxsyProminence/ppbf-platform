@@ -15,10 +15,21 @@ import { BlockKindIcon, blockKindWord } from '@/components/blockKindIcons';
 import SessionRunPresence from '@/components/SessionRunPresence';
 import SessionRunClass, { goneWords, unknownOffPage, unknownOutcomeWords } from '@/components/SessionRunClass';
 import SessionNoShows from '@/components/SessionNoShows';
+import SessionContactLevels, {
+  NO_CHOICES,
+  contactLevelsBody,
+  sentLevels,
+  sentSparringMember,
+  settledLevelsOf,
+  type ContactLevelChoices,
+  type MarkedHere,
+  type SettledContactLevels,
+} from '@/components/SessionContactLevels';
 import {
   keepSave,
   prepareSaveQueue,
   readSaveQueue,
+  saveQueueGeneration,
   subscribeSaveQueue,
   type KeptSave,
 } from '@/src/lib/saveQueue';
@@ -238,13 +249,20 @@ export function runActionLabel(body: Record<string, unknown>, blocks: readonly B
 }
 
 /** The settled run handed back: only what the page reads from it, which both the PATCH answer
- *  and the finished-sessions read carry. */
-export type SettledRunSummary = Pick<SessionScriptRunRow, 'run_id' | 'script_id' | 'run_state'>;
+ *  and the finished-sessions read carry. `levels`: what a finish sent with contact levels answered
+ *  (lane SP14), with the names of the members marked here when it was sent; absent otherwise. */
+export type SettledRunSummary = Pick<SessionScriptRunRow, 'run_id' | 'script_id' | 'run_state'> & {
+  readonly levels?: SettledContactLevels;
+};
 
 interface SessionScriptLiveDeliveryProps {
   readonly initialRun: LiveSessionScriptRun;
-  /** The run settled (completed or abandoned) -- the server's settled row. */
-  readonly onSettled: (run: SettledRunSummary) => void;
+  /**
+   * The run settled (completed or abandoned) -- the server's settled row. `current` is false when
+   * that run is not the one this console is on now (a kept finish for the run it had before taking
+   * another over in place), said at once rather than after its onRunChange effect (lane SP14).
+   */
+  readonly onSettled: (run: SettledRunSummary, current: boolean) => void;
   /** The run is no longer live server-side and no live run replaced it. */
   readonly onRunGone: (message: string) => void;
   /**
@@ -307,7 +325,11 @@ export default function SessionScriptLiveDelivery({
   // never persisted, and any drift lasts only until the next server response.
   const [displaySeconds, setDisplaySeconds] = useState(initialRun.elapsed_seconds);
 
+  // The run this console is on now, set with it (a run taken over in place changes it): a kept
+  // finish's answer for the run it had before is not this run settling (SP-14).
+  const runIdNow = useRef(initialRun.run_id);
   const applyServerRun = useCallback((next: LiveSessionScriptRun) => {
+    runIdNow.current = next.run_id;
     setRun(next);
     setDisplaySeconds(next.elapsed_seconds);
   }, []);
@@ -480,10 +502,31 @@ export default function SessionScriptLiveDelivery({
       onPage.current = false;
     };
   }, []);
+  // SP-14 (lane SP14): the names of the members marked here when the finish was sent, so the page
+  // can name them in what the finish answered, and the save queue's drop count then. One finish is
+  // in hand at a time.
+  const finishNames = useRef<Readonly<Record<string, string>>>({});
+  const finishGeneration = useRef(0);
   const settledByThisConsole = useCallback((settled: SettledRunSummary) => {
-    settledHere.current = true;
-    onSettled(settled);
+    // Only this console's own run settling quiets it: a kept finish for the run it had before a
+    // takeover in place lands as an earlier session's, and the console goes on with its run (the
+    // page keeps it; OVERWATCH 7419556953 on #2432, reviewer A).
+    const current = settled.run_id === runIdNow.current;
+    if (current) settledHere.current = true;
+    // A drop of the kept saves since the finish was sent (a sign-out, another account, a 401): the
+    // members' names and P22's words never reach the screen, even when its answer is read after the
+    // drop (lane SP14; reviewer on e3a0183d). The run's settle is handed over all the same.
+    const { levels, ...withoutLevels } = settled;
+    onSettled(levels && saveQueueGeneration() !== finishGeneration.current ? withoutLevels : settled, current);
   }, [onSettled]);
+  // The finish's answer, with what it answered for the levels its body sent (none sent: the run as before).
+  const settledFromAnswer = useCallback(
+    (payload: Record<string, unknown>, settled: SettledRunSummary, body: Record<string, unknown>): SettledRunSummary => {
+      const levels = settledLevelsOf(payload, body, finishNames.current);
+      return levels ? { ...settled, levels } : settled;
+    },
+    [],
+  );
   // The page keeps its live-floor saves (W4 item 7): it learns who is signed in when it opens.
   useEffect(() => {
     prepareSaveQueue();
@@ -923,8 +966,12 @@ export default function SessionScriptLiveDelivery({
       // This run is no longer live: a finish that landed is among the gym's finished sessions.
       const settled = await readSettledRun();
       if (settled === 'unreadable') setActionError(RUN_UNCHECKED);
-      else if (settled) settledByThisConsole(settled);
-      else setActionError(RUN_END_UNKNOWN);
+      else if (settled) {
+        // Its answer was lost: what it answered for any levels sent with it is not known, never none.
+        settledByThisConsole(sentLevels(body)
+          ? { ...settled, levels: { answer: null, names: finishNames.current, sentSparring: sentSparringMember(body) } }
+          : settled);
+      } else setActionError(RUN_END_UNKNOWN);
     },
     [applyServerRun, detail, readLiveRun, readSettledRun, run.run_id, settledByThisConsole, showOtherLiveRun],
   );
@@ -972,15 +1019,15 @@ export default function SessionScriptLiveDelivery({
         onSaved: (response) => {
           releaseAsked();
           void (async () => {
-            const payload = response
-              ? ((await response.json().catch(() => ({}))) as { run?: LiveSessionScriptRun | SessionScriptRunRow | null; replayed?: unknown })
+            const payload: Record<string, unknown> & { run?: LiveSessionScriptRun | SessionScriptRunRow | null; replayed?: unknown } = response
+              ? ((await response.json().catch(() => ({}))) as Record<string, unknown>)
               : {};
             if (!payload.run) {
               // An earlier send landed, and the run has ended since (not here): the console resyncs.
               if (payload.replayed === true) void resyncAfterNotLive();
               return;
             }
-            if (body.action === 'finish') settledByThisConsole(payload.run);
+            if (body.action === 'finish') settledByThisConsole(settledFromAnswer(payload, payload.run, body));
             else applyServerRun(payload.run as LiveSessionScriptRun);
           })();
         },
@@ -1011,7 +1058,7 @@ export default function SessionScriptLiveDelivery({
         },
       };
     },
-    [applyServerRun, detail, resyncAfterNotLive, run.run_id, settledByThisConsole],
+    [applyServerRun, detail, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
   );
 
   const mutateRun = useCallback(
@@ -1053,7 +1100,7 @@ export default function SessionScriptLiveDelivery({
           return;
         }
 
-        const payload = (await response.json().catch(() => ({}))) as {
+        const payload = (await response.json().catch(() => ({}))) as Record<string, unknown> & {
           run?: LiveSessionScriptRun | SessionScriptRunRow;
           error?: string;
         };
@@ -1072,7 +1119,7 @@ export default function SessionScriptLiveDelivery({
           return;
         }
         if (body.action === 'finish') {
-          settledByThisConsole(payload.run);
+          settledByThisConsole(settledFromAnswer(payload, payload.run, body));
           return;
         }
         applyServerRun(payload.run as LiveSessionScriptRun);
@@ -1081,7 +1128,7 @@ export default function SessionScriptLiveDelivery({
         setActionBusy(null);
       }
     },
-    [actionBusy, applyServerRun, keptRunAction, recoverRunAction, resyncAfterNotLive, run.run_id, settledByThisConsole],
+    [actionBusy, applyServerRun, keptRunAction, recoverRunAction, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
   );
 
   // ---- Finish / abandon -------------------------------------------------
@@ -1120,6 +1167,26 @@ export default function SessionScriptLiveDelivery({
   const [whatWorked, setWhatWorked] = useState('');
   const [whatDidNot, setWhatDidNot] = useState('');
   const [settleFieldError, setSettleFieldError] = useState('');
+  // SP-14 (lane SP14): the contact levels chosen in the panel (kept while it closes and opens again),
+  // and who is marked here as the screen's own list shows it (SessionRunPresence, waiting taps
+  // applied). Both belong to the run they were made on: a run swapped in by a resync starts at "Not
+  // set", and its list is 'reading' until its own list reports.
+  const [levelChoicesFor, setLevelChoicesFor] = useState<{ runId: string; choices: ContactLevelChoices }>(
+    { runId: initialRun.run_id, choices: NO_CHOICES },
+  );
+  const levelChoices = levelChoicesFor.runId === run.run_id ? levelChoicesFor.choices : NO_CHOICES;
+  const setLevelChoices = useCallback(
+    (choices: ContactLevelChoices) => setLevelChoicesFor({ runId: run.run_id, choices }),
+    [run.run_id],
+  );
+  const [markedFor, setMarkedFor] = useState<{ runId: string; marked: MarkedHere }>(
+    { runId: initialRun.run_id, marked: 'reading' },
+  );
+  const markedHere: MarkedHere = markedFor.runId === run.run_id ? markedFor.marked : 'reading';
+  const markedFromPresence = useCallback(
+    (marked: MarkedHere) => setMarkedFor({ runId: run.run_id, marked }),
+    [run.run_id],
+  );
 
   function finishBody(runState: 'completed' | 'abandoned'): Record<string, unknown> | null {
     const body: Record<string, unknown> = { action: 'finish', run_state: runState };
@@ -1142,6 +1209,8 @@ export default function SessionScriptLiveDelivery({
     if (deviationNote.trim() !== '') body.deviation_note = deviationNote.trim();
     if (whatWorked.trim() !== '') body.what_worked = whatWorked.trim();
     if (whatDidNot.trim() !== '') body.what_did_not = whatDidNot.trim();
+    // Each level field only when something is set: with everything at "Not set" this is today's body.
+    Object.assign(body, contactLevelsBody(levelChoices, markedHere));
     return body;
   }
 
@@ -1149,6 +1218,10 @@ export default function SessionScriptLiveDelivery({
     setSettleFieldError('');
     const body = finishBody(runState);
     if (!body) return;
+    finishNames.current = typeof markedHere === 'string'
+      ? {}
+      : Object.fromEntries(markedHere.map((athlete) => [athlete.athlete_id, athlete.full_name]));
+    finishGeneration.current = saveQueueGeneration();
     await mutateRun(body, `finish-${runState}`);
   }
 
@@ -1440,6 +1513,7 @@ export default function SessionScriptLiveDelivery({
         classId={run.class_id ?? null}
         onPresentCount={presentFromMarks}
         onCountForFinish={finishCountFromMarks}
+        onMarkedForFinish={markedFromPresence}
         onRunNotLive={() => void resyncAfterNotLive()}
         isFinishWaiting={isFinishWaiting}
       />
@@ -1610,6 +1684,7 @@ export default function SessionScriptLiveDelivery({
                 )}
               </div>
             </div>
+            <SessionContactLevels marked={markedHere} choices={levelChoices} onChoices={setLevelChoices} />
             <label className="inline-flex min-h-[var(--tap)] items-center gap-[var(--s2)]">
               <input
                 type="checkbox"

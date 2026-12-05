@@ -14,6 +14,7 @@ import {
 } from '@/src/server/pilot/sessionScriptRuns';
 import { SessionRunClassError, markSessionNoShowsAbsent, setSessionRunClass } from '@/src/server/pilot/sessionRunClass';
 import { contactLevelsOnFinish } from '@/src/server/pilot/sessionRunAthletes';
+import { sessionRunNotes } from '@/src/server/pilot/appNotes';
 
 // requireRole and jsonError stay real; gating and error mapping are the point of this suite.
 jest.mock('@/src/server/pilot/http', () => ({
@@ -24,6 +25,11 @@ jest.mock('@/src/server/pilot/sessionRunClass', () => ({
   ...jest.requireActual('@/src/server/pilot/sessionRunClass'),
   setSessionRunClass: jest.fn(),
   markSessionNoShowsAbsent: jest.fn(),
+}));
+// The notes engine is appNotesSessionRun.pg.test.ts's; here only what the route hands it and answers.
+jest.mock('@/src/server/pilot/appNotes', () => ({
+  ...jest.requireActual('@/src/server/pilot/appNotes'),
+  sessionRunNotes: jest.fn(),
 }));
 // Real, watched: who the levels are saved as is the route's to say.
 jest.mock('@/src/server/pilot/sessionRunAthletes', () => {
@@ -52,6 +58,7 @@ const mockNoShows = jest.mocked(markSessionNoShowsAbsent);
 const mockKeyed = jest.mocked(keyedSessionScriptRunAction);
 const mockFinishWith = jest.mocked(finishSessionScriptRunWith);
 const mockLevelsOnFinish = jest.mocked(contactLevelsOnFinish);
+const mockNotes = jest.mocked(sessionRunNotes);
 
 const RUN_ID = 'ssrun_1';
 
@@ -782,5 +789,87 @@ describe('the contact levels at the finish', () => {
   it('a keyed finish without levels calls the keyed action exactly as before', async () => {
     await patch({ action: 'finish', request_key: 'key-1' });
     expect(mockKeyed.mock.calls[0]).toHaveLength(4);
+  });
+});
+
+describe('the P14 notes on a finish with levels', () => {
+  const started = '2026-08-09T22:00:00.000Z';
+  const settled = { ...liveRun, run_state: 'completed', ended_at: 'x', started_at: started };
+  const SPARRING = {
+    contact_levels: {
+      state: 'saved',
+      saved: [{ athlete_id: 'a-1', contact_level: 'open_sparring' }, { athlete_id: 'a-2', contact_level: 'conditioned' }],
+      not_saved: [],
+    },
+    medical_restriction_notes: [],
+  };
+  const NOTES = { notes: [{ key: 'not_covered_usab', athlete_id: 'a-1', display: 'full', event_id: 'ev-1' }], unchecked: [] };
+  const body = { action: 'finish', athlete_contact_levels: [{ athlete_id: 'a-1', contact_level: 'open_sparring' }] };
+
+  beforeEach(() => {
+    mockFinishWith.mockResolvedValue({ run: settled, extra: SPARRING } as never);
+    mockKeyed.mockResolvedValue({ run: settled, replayed: false, extra: SPARRING } as never);
+  });
+
+  it('hands the notes what the finish saved, after it, and answers them beside the levels', async () => {
+    mockNotes.mockResolvedValueOnce(NOTES as never);
+    const response = await patch(body);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ ...SPARRING, app_notes: NOTES, run: settled });
+    expect(mockNotes).toHaveBeenCalledTimes(1);
+    expect(mockNotes).toHaveBeenCalledWith({
+      organizationId: 'org-1',
+      shownToAccountId: 'acct-coach',
+      runId: RUN_ID,
+      startedAt: started,
+      saved: SPARRING.contact_levels.saved,
+      replay: false,
+    });
+    // After the finish settled: the notes are never part of it.
+    expect(mockNotes.mock.invocationCallOrder[0]).toBeGreaterThan(mockFinishWith.mock.invocationCallOrder[0]);
+  });
+
+  it('no field when nobody saved at a sparring level; null when the notes could not be checked', async () => {
+    mockNotes.mockResolvedValueOnce(undefined);
+    await expect((await patch(body)).json()).resolves.toEqual({ ...SPARRING, run: settled });
+    mockNotes.mockResolvedValueOnce(null);
+    await expect((await patch(body)).json()).resolves.toEqual({ ...SPARRING, app_notes: null, run: settled });
+  });
+
+  it('a keyed finish asks for the notes as a first send or as a resend, as the key answered', async () => {
+    mockNotes.mockResolvedValue(NOTES as never);
+    await expect((await patch({ ...body, request_key: 'key-1' })).json()).resolves.toEqual({ ...SPARRING, app_notes: NOTES, run: settled });
+    mockKeyed.mockResolvedValueOnce({ run: settled, replayed: true, extra: SPARRING } as never);
+    await expect((await patch({ ...body, request_key: 'key-1' })).json())
+      .resolves.toEqual({ ...SPARRING, app_notes: NOTES, run: settled, replayed: true });
+    expect(mockNotes.mock.calls.map(([input]) => input.replay)).toEqual([false, true]);
+  });
+
+  it('a finish without levels never asks for notes, plain or keyed, and answers as before', async () => {
+    mockFinish.mockResolvedValue(settled as never);
+    mockKeyed.mockResolvedValue({ run: settled, replayed: false } as never);
+    const plain = await patch({ action: 'finish' });
+    expect(plain.status).toBe(200);
+    await expect(plain.json()).resolves.toEqual({ run: settled });
+    const keyed = await patch({ action: 'finish', request_key: 'key-1' });
+    expect(keyed.status).toBe(200);
+    await expect(keyed.json()).resolves.toEqual({ run: settled });
+    expect(mockNotes).not.toHaveBeenCalled();
+  });
+
+  it('if the notes ever threw, the settled finish still answers 200, with the notes as not checked', async () => {
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      mockNotes.mockRejectedValueOnce(new Error('boom'));
+      const plain = await patch(body);
+      expect(plain.status).toBe(200);
+      await expect(plain.json()).resolves.toEqual({ ...SPARRING, app_notes: null, run: settled });
+      mockNotes.mockRejectedValueOnce(new Error('boom'));
+      const keyed = await patch({ ...body, request_key: 'key-1' });
+      expect(keyed.status).toBe(200);
+      await expect(keyed.json()).resolves.toEqual({ ...SPARRING, app_notes: null, run: settled });
+    } finally {
+      quiet.mockRestore();
+    }
   });
 });

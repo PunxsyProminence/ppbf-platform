@@ -199,6 +199,7 @@ export default function SessionRunPresence({
   classId = null,
   onPresentCount,
   onCountForFinish,
+  onMarkedForFinish,
   onRunNotLive,
   isFinishWaiting,
 }: {
@@ -216,6 +217,12 @@ export default function SessionRunPresence({
    * (round 21, reviewer A: the no-shows offer).
    */
   onCountForFinish?: (count: number | null) => void;
+  /**
+   * Who a finish tapped now has marked here, as this list shows them: the same marks onCountForFinish
+   * counts, each with the name this gym's list gives (End session's contact levels, lane SP14).
+   * 'reading' until the marks are read, 'unreadable' when they could not be.
+   */
+  onMarkedForFinish?: (marked: readonly Athlete[] | 'reading' | 'unreadable') => void;
   /** The server said this run is over or not this coach's: the live screen should ask what is live now. */
   onRunNotLive?: () => void;
   /** Whether a finish is kept and waiting now: once it lands this list goes, so a refusal is said in the page's list. */
@@ -602,6 +609,23 @@ export default function SessionRunPresence({
   useEffect(() => {
     onCountForFinish?.(countForFinish);
   }, [onCountForFinish, countForFinish]);
+  // The same marks, named, in this list's order. The route names who is marked here from this gym's
+  // own list (runs/[runId]/athletes/route.ts), so each mark has its name in `gym`.
+  const markedForFinish = useMemo((): readonly Athlete[] | 'reading' | 'unreadable' => {
+    if (reading.state === 'loading') return 'reading';
+    if (reading.state !== 'loaded') return 'unreadable';
+    const marks = new Set(reading.present);
+    for (const tap of askedTaps) {
+      if (tap.present) marks.add(tap.athleteId);
+      else marks.delete(tap.athleteId);
+    }
+    return reading.gym
+      .filter((athlete) => marks.has(athlete.athlete_id))
+      .map(({ athlete_id, full_name }) => ({ athlete_id, full_name }));
+  }, [askedTaps, reading]);
+  useEffect(() => {
+    onMarkedForFinish?.(markedForFinish);
+  }, [onMarkedForFinish, markedForFinish]);
 
   const mark = useCallback(
     async (athlete: Athlete, present: boolean) => {

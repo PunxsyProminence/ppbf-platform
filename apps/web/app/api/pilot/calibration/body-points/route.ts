@@ -4,7 +4,7 @@ import {
   listBodyDataForSet,
   listMissingBodyData,
 } from '@/src/server/pilot/calibration/bodyPoints';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, requireLabellingPrincipal } from '@/src/server/pilot/http';
 
 import { loadOwnAnnotationSet, loadPlayableClip, requireAnnotator } from '../annotatorGate';
 
@@ -27,7 +27,7 @@ export const runtime = 'nodejs';
  */
 export async function GET(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
 
     const { searchParams } = new URL(request.url);
