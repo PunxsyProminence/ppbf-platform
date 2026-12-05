@@ -14803,8 +14803,9 @@
     "id": "app/api/pilot/shadow/memory/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/shadow/memory",
-    "gate": "requirePrincipal only (no role gate); self-scoped by principal.accountId",
+    "gate": "requirePrincipal only (no role gate); self-scoped by principal.accountId and organizationId",
     "rolesAdmitted": [
+      "platform_owner",
       "organization_admin",
       "admin",
       "coach",
@@ -14819,7 +14820,7 @@
     "missingGate": false,
     "looksWrong": "No role gate by design: any signed-in role (platform_owner included; board refused inside submitMemoryCorrection) may edit its OWN SHADOW memory; confirm that is intended.",
     "confidence": "medium",
-    "notes": "memory/route.ts:8 requirePrincipal; shadowConversations.ts:1070-1118 submitMemoryCorrection updates/deletes only remembered_facts for input.actor.accountId and inserts a correction row; board refused at :1077. It touches only the caller's own SHADOW profile, so no coach-reach helper needed; rolesAdmitted derived (all but board).",
+    "notes": "memory/route.ts:25 requirePrincipal; shadowConversations.ts:1226-1275 submitMemoryCorrection updates only remembered_facts of input.actor.accountId in input.actor.organizationId and inserts a correction row; board refused at :1233. It touches only the caller's own SHADOW profile, so no coach-reach helper needed; rolesAdmitted derived (all but board).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

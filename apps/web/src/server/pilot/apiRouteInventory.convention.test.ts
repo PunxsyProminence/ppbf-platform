@@ -317,6 +317,20 @@ describe('every API handler has a row in the committed inventory, and the row st
     const silent = inventory.filter((r) => r.missingGate && (r.looksWrong ?? '').trim().length === 0).map((r) => r.id);
     expect(silent).toEqual([]);
   });
+
+  // Lane FIX-PRIV item 6 (OVERWATCH comment 7445501925 on #2458). The GET and
+  // POST of shadow/memory are gated identically (requirePrincipal, board
+  // refused inside the server functions; memory/route.ts header), so their
+  // rows must admit the same roles. The POST row left out platform_owner
+  // while its own looksWrong said "platform_owner included".
+  test('the two shadow/memory handlers, gated alike, admit the same roles', () => {
+    const get = byId.get('app/api/pilot/shadow/memory/route.ts#GET');
+    const post = byId.get('app/api/pilot/shadow/memory/route.ts#POST');
+    expect(get).toBeDefined();
+    expect(post).toBeDefined();
+    expect(canonicalRoles(post!.rolesAdmitted)).toEqual(canonicalRoles(get!.rolesAdmitted));
+    expect(post!.rolesAdmitted).toContain('platform_owner');
+  });
 });
 
 describe('the inventory regenerator is opt-in and rewrites only the mechanical block', () => {
