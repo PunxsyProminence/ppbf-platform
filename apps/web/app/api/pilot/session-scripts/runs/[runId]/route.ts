@@ -8,8 +8,15 @@ import {
   setSessionRunClass,
 } from '@/src/server/pilot/sessionRunClass';
 import {
+  type AskedContactLevels,
+  contactLevelsOnFinish,
+  isContactLevel,
+  type MemberContactLevel,
+} from '@/src/server/pilot/sessionRunAthletes';
+import {
   SessionScriptRunError,
   finishSessionScriptRun,
+  finishSessionScriptRunWith,
   keyedSessionScriptRunAction,
   moveSessionScriptRunCursor,
   pauseSessionScriptRun,
@@ -49,6 +56,9 @@ const FINISH_OPTIONAL_FIELDS = [
   'deviation_note',
   'what_worked',
   'what_did_not',
+  // SP-14 (lane SP14, PR SP14-2a): the contact level the session reached, and each member's.
+  'contact_level_reached',
+  'athlete_contact_levels',
 ] as const;
 
 function badRequest(code: string) {
@@ -81,6 +91,22 @@ function requestKeyOf(record: Record<string, unknown>): string | null | 'INVALID
 }
 
 const badKey = () => badRequest(`request_key:expected text of 1 to ${TEXT_MAX} characters`);
+
+// The levels at End session (SP-14): absent, or null for the session's, is "Not set", and a member
+// left at "Not set" is not sent. Each member once, at most NO_SHOWS_MAX of them, each row exactly
+// { athlete_id, contact_level }, each level one of the five (contentImport/vocabularies.ts).
+function isMemberContactLevels(value: unknown): value is MemberContactLevel[] {
+  if (!Array.isArray(value) || value.length > NO_SHOWS_MAX) return false;
+  const seen = new Set<string>();
+  return value.every((row: unknown) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+    const fields = row as Record<string, unknown>;
+    if (Object.keys(fields).sort().join(',') !== 'athlete_id,contact_level') return false;
+    if (!isIdText(fields.athlete_id) || seen.has(fields.athlete_id) || !isContactLevel(fields.contact_level)) return false;
+    seen.add(fields.athlete_id);
+    return true;
+  });
+}
 
 function optionalNonNegativeInt(value: unknown): number | null | 'INVALID' {
   if (value === undefined || value === null) return null;
@@ -121,9 +147,13 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     const requestKey = requestKeyOf(record);
     if (requestKey === 'INVALID') return badKey();
     // A keyed run action: the answer says whether this send wrote it or an earlier one had.
-    const keyed = async (asked: RunActionAsked) => {
-      const answer = await keyedSessionScriptRunAction({ organizationId, accountId, role: principal.role }, runId, requestKey as string, asked);
-      return NextResponse.json(answer.replayed ? { run: answer.run, replayed: true } : { run: answer.run });
+    const keyed = async (asked: RunActionAsked, levels?: AskedContactLevels) => {
+      const actor = { organizationId, accountId, role: principal.role };
+      const answer = levels
+        ? await keyedSessionScriptRunAction(actor, runId, requestKey as string, asked, contactLevelsOnFinish({ ...actor, athleteId: principal.athleteId }, levels))
+        : await keyedSessionScriptRunAction(actor, runId, requestKey as string, asked);
+      // run last, so nothing the levels answer carries can stand in for it.
+      return NextResponse.json({ ...answer.extra, run: answer.run, ...(answer.replayed ? { replayed: true } : {}) });
     };
 
     switch (action as RunAction) {
@@ -260,6 +290,18 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         const whatDidNot = optionalString(record.what_did_not);
         if (whatDidNot === 'INVALID') return badRequest('what_did_not');
 
+        const sessionLevel = record.contact_level_reached ?? null;
+        if (sessionLevel !== null && !isContactLevel(sessionLevel)) {
+          return badRequest('contact_level_reached:expected a contact level or null');
+        }
+        if (record.athlete_contact_levels !== undefined && !isMemberContactLevels(record.athlete_contact_levels)) {
+          return badRequest(`athlete_contact_levels:expected at most ${NO_SHOWS_MAX} rows of { athlete_id, contact_level }, each athlete once`);
+        }
+        // A finish with neither is exactly the finish it was before SP-14, and answers { run }.
+        const levels: AskedContactLevels | undefined = sessionLevel !== null || record.athlete_contact_levels !== undefined
+          ? { session: sessionLevel, members: (record.athlete_contact_levels as MemberContactLevel[] | undefined) ?? [] }
+          : undefined;
+
         const input = {
           runState,
           blocksCompleted,
@@ -269,7 +311,12 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
           whatWorked: whatWorked ?? undefined,
           whatDidNot: whatDidNot ?? undefined,
         } as const;
-        if (requestKey !== null) return await keyed({ action: 'finish', input });
+        if (requestKey !== null) return await keyed({ action: 'finish', input }, levels);
+        if (levels) {
+          const actor = { organizationId, accountId, role: principal.role, athleteId: principal.athleteId };
+          const finished = await finishSessionScriptRunWith(organizationId, accountId, runId, input, contactLevelsOnFinish(actor, levels));
+          return NextResponse.json({ ...finished.extra, run: finished.run });
+        }
         const run = await finishSessionScriptRun(organizationId, accountId, runId, input);
         return NextResponse.json({ run });
       }

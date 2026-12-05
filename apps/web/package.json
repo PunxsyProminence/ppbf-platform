@@ -361,6 +361,7 @@
     "test:migrations:medical-restriction-issuer": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/medicalRestrictionIssuerMigration.pg.test.ts --testTimeout=240000",
     "test:migrations:capture-take-marks": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/captureTakeMarksMigration.pg.test.ts --testTimeout=240000",
     "test:migrations:session-run-contact-level": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sessionRunContactLevelMigration.pg.test.ts --testTimeout=240000",
+    "test:migrations:session-run-contact-level-save": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sessionRunContactLevels.pg.test.ts --testTimeout=240000",
     "test:migrations:take-marks": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/teachShadowTakeMarks.pg.test.ts --testTimeout=240000",
     "test:migrations:capture-marks-routes": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/captureMarksRoutes.pg.test.ts --testTimeout=240000",
     "test:migrations:labelling-mode-sessions": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/labellingModeSessionsMigration.pg.test.ts --testTimeout=240000",
