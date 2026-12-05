@@ -1040,6 +1040,33 @@ describe('the submit gate and the edit warning (body-point sets)', () => {
     expect(screen.queryByRole('button', { name: /Yes, submit/ })).toBeNull();
   });
 
+  test('an open delete confirm closes when the marks it counts are removed, rather than claim a link', async () => {
+    let reads = 0;
+    global.fetch = mockFetch({
+      set: BODY_POINT_SET,
+      events: [PUNCH_EVENT],
+      bodyData: () => {
+        reads += 1;
+        return reads === 1 ? BODY_DATA : { ...BODY_DATA, moments: [], missing: [] };
+      },
+    });
+
+    await openClip();
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId('annotation-event')).getByRole('button', { name: 'Delete' }));
+    });
+    expect(screen.getByTestId('event-marks-warning').textContent).toContain('2 points on 1 moment');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove start moment' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Yes, remove it and its 2 points' }));
+    });
+
+    expect(screen.queryByTestId('event-marks-warning')).toBeNull();
+    expect(screen.queryByText(/linked to a received punch/)).toBeNull();
+  });
+
   test('an event with no marks edits and deletes without a warning', async () => {
     const BARE = { ...PUNCH_EVENT, event_id: 'evt-2', start_ms: 13_000, end_ms: 13_300 };
     global.fetch = mockFetch({ set: BODY_POINT_SET, events: [BARE] });
@@ -2089,6 +2116,8 @@ describe('a received punch (boxing-ontology-0.5; plan #2350, RP-4)', () => {
       expect(warning.textContent).toContain(SENTENCE);
       // No marks are on it, so the confirm names none.
       expect(warning.textContent).not.toMatch(/mark/i);
+      expect(warning.querySelector('.alert-title')?.textContent).toBe('This punch is linked to a received punch');
+      expect(within(warning).getByRole('button', { name: 'Keep this punch' })).toBeTruthy();
       expect(within(warning).queryByRole('button', { name: 'Keep the marks' })).toBeNull();
       expect(eventWrites()).toEqual([]);
 
@@ -2100,12 +2129,12 @@ describe('a received punch (boxing-ontology-0.5; plan #2350, RP-4)', () => {
       ]);
     });
 
-    test('"Keep it" closes the confirm and sends nothing', async () => {
+    test('"Keep this punch" closes the confirm and sends nothing', async () => {
       global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB, HIT], bodyData: NO_MARKS });
       await openClip();
       await pressDelete();
       await act(async () => {
-        fireEvent.click(within(screen.getByTestId('event-marks-warning')).getByRole('button', { name: 'Keep it' }));
+        fireEvent.click(within(screen.getByTestId('event-marks-warning')).getByRole('button', { name: 'Keep this punch' }));
       });
       expect(screen.queryByTestId('event-marks-warning')).toBeNull();
       expect(eventWrites()).toEqual([]);
@@ -2135,6 +2164,26 @@ describe('a received punch (boxing-ontology-0.5; plan #2350, RP-4)', () => {
       await openClip();
       await pressDelete();
       expect(screen.getByTestId('event-marks-warning').textContent).not.toContain(SENTENCE);
+    });
+
+    test('an open confirm closes when the received punch naming the punch is deleted, rather than claim a link', async () => {
+      let current: unknown[] = [JAB, HIT];
+      global.fetch = mockFetch({
+        set: RECEIVED_SET,
+        bodyData: NO_MARKS,
+        workspaceAnswer: () => ({ ok: true, body: { ok: true, project: PROJECT, clip: CLIP, set: RECEIVED_SET, events: current } }),
+      });
+      await openClip();
+      await pressDelete();
+      expect(screen.getByTestId('event-marks-warning').textContent).toContain(SENTENCE);
+
+      current = [JAB];
+      const hitRow = screen.getAllByTestId('annotation-event').find((item) => (item.textContent ?? '').includes('took'));
+      await act(async () => {
+        fireEvent.click(within(hitRow as HTMLElement).getByRole('button', { name: 'Delete' }));
+      });
+      expect(screen.getAllByTestId('annotation-event')).toHaveLength(1);
+      expect(screen.queryByTestId('event-marks-warning')).toBeNull();
     });
 
     test('deleting the received punch itself is unchanged: no sentence', async () => {

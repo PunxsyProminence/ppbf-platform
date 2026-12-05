@@ -1974,7 +1974,12 @@ export default function CoachCalibrationPage() {
                         // nothing, and the received punch itself stays.
                         const namedByReceived = events.some((row) => row.event_class === RECEIVED_PUNCH_EVENT_CLASS
                           && row.received_from_event_id === event.event_id);
+                        // Drawn only while it still has something true to say: a
+                        // confirm left open after its marks were removed, or after
+                        // the received punch naming this one went, closes rather
+                        // than name a mark or a link that is not there.
                         const confirming = confirmingEventAction?.eventId === event.event_id
+                          && (holdsMarks || namedByReceived)
                           ? confirmingEventAction
                           : null;
                         return (
@@ -2041,7 +2046,7 @@ export default function CoachCalibrationPage() {
                                       Delete it anyway
                                     </button>
                                     <button type="button" className="btn btn--ghost" onClick={() => setConfirmingEventAction(null)}>
-                                      {holdsMarks ? 'Keep the marks' : 'Keep it'}
+                                      {holdsMarks ? 'Keep the marks' : `Keep this ${label(event.event_class)}`}
                                     </button>
                                   </div>
                                 </div>
