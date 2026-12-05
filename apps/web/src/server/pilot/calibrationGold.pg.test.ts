@@ -1868,6 +1868,7 @@ describe('held-out boxers and gold body points (item 7)', () => {
     ['accept_b', 'b_event_real', 'b'],
     ['agreement', 'both_distinct', 'a'],
     ['agreement', 'a_event_real', 'a'],
+    // An 'unresolvable' verdict never reaches promotion: nomination refuses it (gold.ts, "settled no reading").
   ] as const)('7b-1-Q2 A: %s with %s still gives body points from side %s', async (resolution, verdict, side) => {
     const ids = await stageWithBodyPoints(await footage(), resolution, verdict);
     const record = await nominate(ids.adjudicationId);
