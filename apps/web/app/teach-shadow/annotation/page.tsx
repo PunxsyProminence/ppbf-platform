@@ -1575,8 +1575,15 @@ export default function CoachCalibrationPage() {
     <LabellingSessionGate
       renderLabelling={(mode) => (
         <main data-surface="kiosk" className="min-h-screen bg-[var(--hide-950)] text-[color:var(--bone-200)]">
-          <LabellingBar mode={mode} />
-          {renderBench(true)}
+          {/* A mode started by someone with no labelling PIN has no name to
+              show. Labels would go in under an account nobody on screen can
+              see, so the bench waits until a labeller is chosen. */}
+          {mode.displayName === null ? <ChooseLabellerFirst /> : (
+            <>
+              <LabellingBar mode={mode} />
+              {renderBench(true)}
+            </>
+          )}
         </main>
       )}
       renderNotLabelling={() => (
@@ -2608,6 +2615,25 @@ export default function CoachCalibrationPage() {
   }
 }
 
+/** Labelling mode with nobody chosen yet: the way to the hand-over screen, and no bench. */
+function ChooseLabellerFirst() {
+  return (
+    <div className="mx-auto w-full max-w-3xl px-[var(--s5)] py-[var(--s6)]">
+      <h1 className="t-command" style={{ fontSize: 'var(--t-xl)' }}>Choose who is labelling</h1>
+      <p className="t-body mt-[var(--s3)]">
+        Nobody is chosen to label on this tablet yet. Each label is saved under the labeller&apos;s own name, so
+        pick your name and enter your PIN first.
+      </p>
+      <Link
+        href="/teach-shadow/labelling"
+        className="btn mt-[var(--s4)] inline-flex min-h-[var(--tap)] items-center text-[length:var(--t-md)]"
+      >
+        ☰ Choose who is labelling
+      </Link>
+    </div>
+  );
+}
+
 /**
  * The labelling tablet's bar on the annotation page (PUNCH-1 4b): who is
  * labelling, the time left, and the one way to hand over, which goes through
@@ -2624,7 +2650,7 @@ function LabellingBar({ mode }: { readonly mode: LabellingModeState }) {
     <div className="mat-leather--raised border-b border-[color:rgb(var(--brass-400-rgb)_/_.22)] px-[var(--s5)] py-[var(--s3)]">
       <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-[var(--s3)]">
         <p className="t-body">
-          {`Labelling: ${mode.displayName ?? 'Name not set'} · ends in ${left} ${left === 1 ? 'minute' : 'minutes'}`}
+          {`Labelling: ${mode.displayName} · ends in ${left} ${left === 1 ? 'minute' : 'minutes'}`}
         </p>
         <Link
           href="/teach-shadow/labelling"

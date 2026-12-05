@@ -82,14 +82,21 @@ function HandOver({ state }: { readonly state: LabellingModeState }) {
           <p className="t-eyebrow">Labelling tablet</p>
           <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Labelling mode</h1>
           <p className="t-body mt-[var(--s3)]">
-            Labelling now: <strong>{state.displayName ?? 'Name not set'}</strong>
+            {state.displayName === null ? (
+              'Nobody is chosen to label yet. Pick your name below and enter your PIN.'
+            ) : (
+              <>Labelling now: <strong>{state.displayName}</strong></>
+            )}
           </p>
           <p className="t-body mt-[var(--s2)]">
             {`Ends in ${left} ${left === 1 ? 'minute' : 'minutes'}. This device can only label clips until then.`}
           </p>
-          <Link href="/teach-shadow/annotation" className={`${BUTTON} mt-[var(--s4)] inline-flex items-center`}>
-            ▶ Go to Clip Annotation
-          </Link>
+          {/* With nobody chosen, Clip Annotation would only send them back here. */}
+          {state.displayName === null ? null : (
+            <Link href="/teach-shadow/annotation" className={`${BUTTON} mt-[var(--s4)] inline-flex items-center`}>
+              ▶ Go to Clip Annotation
+            </Link>
+          )}
         </header>
 
         {error && (
@@ -133,9 +140,8 @@ function HandOver({ state }: { readonly state: LabellingModeState }) {
           <details className="mt-[var(--s4)]">
             <summary className="t-body min-h-[var(--tap)] cursor-pointer">Forgot your PIN?</summary>
             <p className="t-body mt-[var(--s2)]">
-              Sign in with your own account on any device: a coach uses the sign-in link emailed to them, an
-              organization admin uses Microsoft sign-in. Then set a new PIN on Teach Shadow, under Your Labelling
-              PIN.
+              Sign in with your own account, the way you usually do, on any device. Then set a new PIN on Teach
+              Shadow, under Your Labelling PIN.
             </p>
           </details>
         </section>

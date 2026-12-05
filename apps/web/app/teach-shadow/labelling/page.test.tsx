@@ -56,10 +56,10 @@ const PICKER = [
   { account_id: 'acct-2', display_name: 'Coach Other' },
 ];
 
-function labellingFor(minutes: number, picker = PICKER) {
+function labellingFor(minutes: number, picker = PICKER, displayName: string | null = 'Coach Sample') {
   mockRead.mockResolvedValue({
     kind: 'labelling',
-    state: { displayName: 'Coach Sample', endsAtLocalMs: Date.now() + minutes * 60_000, picker },
+    state: { displayName, endsAtLocalMs: Date.now() + minutes * 60_000, picker },
   });
 }
 
@@ -207,10 +207,19 @@ test('"Forgot your PIN?" sends the labeller to their own sign-in, then Teach Sha
   await open();
   const forgot = screen.getByText('Forgot your PIN?').closest('details');
   expect(forgot).not.toBeNull();
-  expect(forgot).toHaveTextContent(/sign-in link emailed to them/);
-  expect(forgot).toHaveTextContent(/Microsoft sign-in/);
+  // Every role's own sign-in, whatever it is (an emailed link, Microsoft, a board seat's Microsoft): no role is named.
+  expect(forgot).toHaveTextContent(/Sign in with your own account, the way you usually do, on any device/);
   expect(forgot).toHaveTextContent(/set a new PIN on Teach Shadow/);
   expect(forgot?.querySelector('a, button, input')).toBeNull();
+});
+
+test('a mode started by someone with no PIN says nobody is chosen yet, offers the names, and no way to the bench', async () => {
+  labellingFor(30, PICKER, null);
+  await open();
+  expect(screen.getByText('Nobody is chosen to label yet. Pick your name below and enter your PIN.')).toBeInTheDocument();
+  expect(screen.queryByText(/Name not set/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /Go to Clip Annotation/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Labellers' })).toBeInTheDocument();
 });
 
 test('with nobody holding a PIN, it says how to set one and draws no pad', async () => {

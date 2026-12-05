@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 /**
  * A four-digit PIN pad for the labelling tablet (PUNCH-1 4b; OD-2026-10-03-001
@@ -10,9 +10,14 @@ import { useRef, useState, type KeyboardEvent } from 'react';
  * a ref; React state holds only how many there are, which is all the dots
  * show. They are handed to `onSubmit` once and cleared at the same moment,
  * whatever the answer. No key, label or log line carries a digit typed.
+ *
+ * A PIN left half typed is cleared too: after PIN_IDLE_CLEAR_MS with no key,
+ * when the tablet sleeps or the tab is hidden, and when the page is left. The
+ * next person to pick up the tablet never finishes someone else's PIN.
  */
 
 export const PIN_LENGTH = 4;
+export const PIN_IDLE_CLEAR_MS = 30_000;
 
 interface LabellerPinPadProps {
   /** Who the PIN is for, read out with the pad. */
@@ -30,6 +35,32 @@ export default function LabellerPinPad({ forName, busy, onSubmit }: LabellerPinP
   function sync() {
     setCount(digits.current.length);
   }
+
+  useEffect(() => {
+    if (count === 0) return undefined;
+    // Restarted by every key (count changes), so it fires only after a pause.
+    const idle = window.setTimeout(() => {
+      digits.current = '';
+      setCount(0);
+    }, PIN_IDLE_CLEAR_MS);
+    return () => window.clearTimeout(idle);
+  }, [count]);
+
+  useEffect(() => {
+    const forget = () => {
+      digits.current = '';
+      setCount(0);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') forget();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', forget);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', forget);
+    };
+  }, []);
   function press(digit: string) {
     if (busy || digits.current.length >= PIN_LENGTH) return;
     digits.current += digit;
@@ -88,7 +119,7 @@ export default function LabellerPinPad({ forName, busy, onSubmit }: LabellerPinP
         <button type="button" className={KEY} disabled={busy} onClick={() => press('0')}>
           0
         </button>
-        <button type="button" className={KEY} disabled={busy || count === 0} onClick={back} aria-label="Delete last digit">
+        <button type="button" className={KEY} disabled={busy || count === 0} onClick={back} aria-label="Back: delete last digit">
           ⌫ Back
         </button>
       </div>

@@ -2408,6 +2408,22 @@ describe('labelling mode', () => {
     expect(screen.queryByText(/^Labelling:/)).toBeNull();
   });
 
+  test('a mode with nobody chosen (started without a PIN) draws no bench, only the way to choose', async () => {
+    global.fetch = withLabellingMode({
+      status: 200,
+      body: { mode: 'labelling', display_name: null, ends_at: ENDS_AT, picker: [] },
+    });
+    await act(async () => {
+      render(<CoachCalibrationPage />);
+    });
+
+    expect(screen.getByRole('heading', { name: 'Choose who is labelling' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: '☰ Choose who is labelling' }).getAttribute('href')).toBe('/teach-shadow/labelling');
+    expect(screen.queryByLabelText('Calibration project')).toBeNull();
+    expect(screen.queryByText(/Name not set/)).toBeNull();
+    expect(screen.queryByText(/^Labelling:/)).toBeNull();
+  });
+
   test('with no study yet, a labelling session is told where studies are made, with no link to a page that refuses it', async () => {
     const labellingFetch = withLabellingMode({
       status: 200,

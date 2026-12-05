@@ -4,12 +4,13 @@
 
 // The labelling tablet's PIN pad (PUNCH-1 4b). What this pins: a typed digit
 // never appears in the page, the PIN is handed over once and cleared at the
-// same moment, and nothing is sent before four digits.
+// same moment, nothing is sent before four digits, and a PIN left half typed
+// is cleared (idle, hidden, page left) so the next person cannot finish it.
 
 import '@testing-library/jest-dom';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-import LabellerPinPad from './LabellerPinPad';
+import LabellerPinPad, { PIN_IDLE_CLEAR_MS } from './LabellerPinPad';
 
 afterEach(cleanup);
 
@@ -61,7 +62,7 @@ test('takes no fifth digit', () => {
 test('back and clear take digits away', () => {
   const { onSubmit } = pad();
   press('1', '2', '3');
-  fireEvent.click(screen.getByRole('button', { name: 'Delete last digit' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Back: delete last digit' }));
   expect(dots()).toContain('●●○○');
   press('9', '9');
   fireEvent.click(screen.getByRole('button', { name: /Switch to/ }));
@@ -95,4 +96,55 @@ test('every key is at least the tap floor', () => {
   for (const button of screen.getAllByRole('button')) {
     expect(button.className).toMatch(/min-h-\[var\(--tap\)\]/);
   }
+});
+
+test("the Back key's spoken name starts with the word on it", () => {
+  pad();
+  expect(screen.getByRole('button', { name: /^Back\b/ })).toHaveTextContent('⌫ Back');
+});
+
+describe('a PIN left half typed is cleared', () => {
+  afterEach(() => jest.useRealTimers());
+
+  test('after a pause with no key, and only after a pause', () => {
+    jest.useFakeTimers();
+    const { onSubmit } = pad();
+    press('7', '3');
+    act(() => {
+      jest.advanceTimersByTime(PIN_IDLE_CLEAR_MS - 1_000);
+    });
+    press('9');
+    act(() => {
+      jest.advanceTimersByTime(PIN_IDLE_CLEAR_MS - 1_000);
+    });
+    // Each key restarts the wait: three digits are still in.
+    expect(dots()).toContain('●●●○');
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+    expect(dots()).toContain('○○○○');
+    press('1');
+    fireEvent.click(screen.getByRole('button', { name: /Switch to/ }));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  test('when the tab is hidden or the tablet sleeps', () => {
+    pad();
+    press('7', '3', '9');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    expect(dots()).toContain('○○○○');
+  });
+
+  test('when the page is left', () => {
+    pad();
+    press('7', '3');
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(dots()).toContain('○○○○');
+  });
 });
