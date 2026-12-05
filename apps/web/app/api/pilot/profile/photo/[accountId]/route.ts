@@ -106,7 +106,7 @@ export async function GET(
     // photo_sha256 are not served; the caller shows the plate. A row with no
     // hash is served as today (Q2 A, OVERWATCH comment 7445501925 on #2458),
     // and a viewer's own portrait is not checked: a person's own upload is
-    // theirs to see (FIX_PRIV_PLAN.md item 2).
+    // theirs to see (lane FIX-PRIV plan, PR #2458, item 2).
     if (
       relationship !== 'self'
       && profile.photoSha256 !== null

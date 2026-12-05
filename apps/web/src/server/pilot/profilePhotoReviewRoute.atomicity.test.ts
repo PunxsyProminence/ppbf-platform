@@ -180,8 +180,15 @@ function installEmulator(): void {
     if (!/select[\s\S]*from pilot\.account_profiles/.test(sql)) {
       throw new Error(`Unexpected SQL through db.queryOne: ${sql}`);
     }
+    // Only the columns the SELECT names, as Postgres would return them: a
+    // column dropped from profileDb's select list must arrive as absent, not
+    // be filled in by the harness (FIX-PRIV item 2 review: photo_sha256).
+    const selectList = /select\s+([\s\S]*?)\s+from pilot\.account_profiles/.exec(sql)?.[1] ?? '';
+    const selected = selectList.split(',').map((column) => column.trim().replace(/::\w+$/, ''));
     const found = row.organization_id === params[0] && row.account_id === params[1]
-      ? { ...row }
+      ? Object.fromEntries(
+        Object.entries(row).filter(([column]) => selected.includes(column)),
+      )
       : null;
     const hook = onProfileRead;
     onProfileRead = null;
@@ -596,7 +603,7 @@ describe('POST /api/pilot/profile/photo/review -- a release is bound to the byte
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual({
       ok: false,
-      error: 'This portrait cannot be released: the record does not say which photograph it is. Block it, or ask the member to upload it again.',
+      error: 'This portrait cannot be decided on: the record does not say which photograph it is.',
     });
     expect(row.photo_review_state).toBe('pending_review');
     expect(statements.some((sql) => /from pilot\.audit_events/.test(sql))).toBe(false);

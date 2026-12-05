@@ -21,7 +21,7 @@ import {
  * if that write fails -- a row still 'released' points at bytes nobody
  * reviewed. These pin that such bytes are not served, that a row with no hash
  * is served as today (Q2 A, OVERWATCH comment 7445501925 on #2458), and that a
- * person's own portrait is not checked (FIX_PRIV_PLAN.md item 2).
+ * person's own portrait is not checked (lane FIX-PRIV plan, PR #2458, item 2).
  *
  * The reads are faked; toProfileSubject and decidePortrait are the real ones,
  * so who may see the photograph at all is decided by the real rule.

@@ -191,7 +191,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           ok: false,
-          error: 'This portrait cannot be released: the record does not say which photograph it is. Block it, or ask the member to upload it again.',
+          // The same words as the null photo_uploaded_at refusal above: no
+          // new text reaches a reviewer (lane rule: no new warnings).
+          error: 'This portrait cannot be decided on: the record does not say which photograph it is.',
         },
         { status: 409 },
       );
