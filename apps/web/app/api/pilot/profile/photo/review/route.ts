@@ -157,8 +157,10 @@ export async function POST(request: NextRequest) {
     // A reviewer's list can be minutes old. Matched against the state as
     // read, a stale "block" on a portrait another reviewer had already
     // released deleted it, and a stale "release" re-recorded the reviewer.
-    // Now a click made on a pending portrait that is no longer pending gets
-    // the 409 below, and a takedown says it means a released one.
+    // Now a click made on a pending portrait that another reviewer has since
+    // released gets the 409 below; one they have since blocked holds no
+    // photograph and already got the hidden 404 above. Either way nothing is
+    // written. A takedown says it means a released portrait.
     //
     // Block CASes FIRST and deletes only after it has won, so a reviewer who
     // loses the race never destroys bytes another decision is still using.

@@ -527,6 +527,49 @@ describe('POST /api/pilot/profile/photo/review -- a deliberate takedown of a rel
     expect(row.photo_blob_path).toBeNull();
     expect(row.photo_reviewed_by_account_id).toBe('acct-coach');
     expect(mockDeleteBlob).toHaveBeenCalledWith('portrait/org-a/acct-athlete/portrait.jpg');
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+      actor_account_id: 'acct-coach',
+      entity_id: SUBJECT,
+      details: expect.objectContaining({ action: 'photo_blocked' }),
+    }));
+  });
+
+  test('a takedown is bound to the photograph read: a later upload released in the gap is not deleted', async () => {
+    // The state alone cannot see this: the row is 'released' before and
+    // after, but it is a different photograph. Only the photo_uploaded_at
+    // half of the guard refuses it.
+    seedRow({ photo_review_state: 'released' });
+    onProfileRead = () => {
+      replacementUploadCommits();
+      row.photo_review_state = 'released';
+      row.photo_reviewed_by_account_id = 'acct-other-coach';
+    };
+
+    const response = await POST(decisionRequest('block', { expected_state: 'released' }));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('released');
+    expect(row.photo_uploaded_at).toBe(REPLACEMENT_UPLOAD_AT);
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a stale click on a portrait another reviewer already blocked writes nothing (the hidden 404: no photograph is left)', async () => {
+    seedRow({
+      photo_review_state: 'blocked',
+      photo_blob_path: null,
+      photo_content_type: null,
+      photo_uploaded_at: null,
+      photo_reviewed_by_account_id: 'acct-other-coach',
+    });
+
+    for (const decision of ['block', 'release']) {
+      const response = await POST(decisionRequest(decision));
+      expect(response.status).toBe(404);
+    }
+    expect(statements.some((sql) => /update pilot\.account_profiles/.test(sql))).toBe(false);
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 
   test('a released portrait blocked with nothing sent answers 409 and stays', async () => {
@@ -573,6 +616,9 @@ describe('POST /api/pilot/profile/photo/review -- a deliberate takedown of a rel
     const response = await POST(decisionRequest('block', { expected_state: value }));
 
     expect(response.status).toBe(400);
+    // Refused on the body alone, before any account is looked up: the 400
+    // says nothing about anybody.
+    expect(mockGetSubjectIdentity).not.toHaveBeenCalled();
     expect(statements).toHaveLength(0);
     expect(mockDeleteBlob).not.toHaveBeenCalled();
   });
