@@ -76,7 +76,6 @@ const EXCLUDED: Record<string, string> = {
  * only with a reason as concrete as the ones above.
  */
 const PENDING_TRIAGE: Record<string, string> = {
-  '/teach-shadow/export': 'the training export (PUNCH-1 8c), admin only -- whether it gets a door is 8c-Q1, open with Overwatch: a door in the teach room for admin only, as the Calibration Adjudication door is (components/buildingMap.ts:304), or none',
 };
 
 /** Every route in app/ that renders a page, as a URL path. */
