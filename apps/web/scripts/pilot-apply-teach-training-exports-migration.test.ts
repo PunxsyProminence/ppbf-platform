@@ -30,6 +30,7 @@ const READY_ROW = {
   items_indexes_ready: true,
   items_capture_take_index_ready: true,
   items_video_session_index_ready: true,
+  items_one_file_per_export_index_ready: true,
   items_guard_function_ready: true,
   items_guard_trigger_ready: true,
 };

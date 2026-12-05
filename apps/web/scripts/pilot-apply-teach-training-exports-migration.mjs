@@ -8,7 +8,7 @@ import { assertDeclaredWriteTargetFromEnv } from './lib/postgres-write-target.mj
 
 // Applies the teach-training-exports migration (lane PUNCH-1, PR 8a: the
 // governed export's log and its items; item 8 design comment 7412497158,
-// OVERWATCH GO comment 7412772776, 8-Q1 A; 8a-Q1 A) inside one transaction.
+// OVERWATCH GO comment 7412772776, 8-Q1 A; 8a-Q1 A; 8a-Q2 A) inside one transaction.
 // The operator names the host and database they believe they are pointing at
 // (PPBF_EXPECTED_POSTGRES_HOSTNAME / _DATABASE); a mismatch refuses before
 // connecting. Shaped as pilot-apply-calibration-gold-body-points-migration.mjs.
@@ -75,9 +75,12 @@ const ITEMS_CONSTRAINTS = [
   'teach_training_export_items_take_key_positive',
   'teach_training_export_items_video_session_fk',
 ];
+// 8a-Q2 A: one file once per export.
+const ONE_FILE_PER_EXPORT = 'teach_training_export_items_one_file_per_export';
 const ITEMS_INDEXES = [
   'idx_teach_training_export_items_capture_take',
   'idx_teach_training_export_items_video_session',
+  ONE_FILE_PER_EXPORT,
   'teach_training_export_items_pkey',
 ];
 
@@ -170,18 +173,23 @@ function indexesAre(table, names) {
       and not exists (select 1 from pg_index x where x.indrelid = ${table} and not x.indisvalid)`;
 }
 
-/** A plain btree index on (organization_id, <column>) where <column> is not null: default collation and opclass, ascending. */
-function partialIndexIs(table, name, column) {
+/**
+ * A plain btree index on these text columns, in order, under the default
+ * collation and opclass, ascending: either not unique and partial on this
+ * predicate, or (predicate null) unique, whole-table and NULLS DISTINCT.
+ */
+function btreeIndexIs(table, name, columns, predicate) {
+  const each = (oid) => `array[${columns.map(() => oid).join(', ')}]::oid[]`;
   return `exists (
       select 1 from pg_index x join pg_class i on i.oid = x.indexrelid
-       where x.indrelid = ${table} and i.relname = ${quote(name)}
-         and x.indisvalid and not x.indisunique and x.indexprs is null
-         and pg_get_expr(x.indpred, x.indrelid) = ${quote(`(${column} IS NOT NULL)`)}
+       where x.indrelid = ${table} and i.relname = ${quote(name)} and x.indisvalid and x.indexprs is null
+         and ${predicate === null ? 'x.indisunique and not x.indnullsnotdistinct and x.indpred is null'
+           : `not x.indisunique and pg_get_expr(x.indpred, x.indrelid) = ${quote(predicate)}`}
          and i.relam = (select oid from pg_am where amname = 'btree')
-         and string_to_array(x.indcollation::text, ' ')::oid[] = array[${DEFAULT_COLLATION}, ${DEFAULT_COLLATION}]::oid[]
-         and string_to_array(x.indclass::text, ' ')::oid[] = array[${TEXT_OPCLASS}, ${TEXT_OPCLASS}]::oid[]
-         and x.indoption::text = '0 0'
-         and ${namesOf('x.indrelid', 'x.indkey')} = ${textArray(['organization_id', column])}
+         and string_to_array(x.indcollation::text, ' ')::oid[] = ${each(DEFAULT_COLLATION)}
+         and string_to_array(x.indclass::text, ' ')::oid[] = ${each(TEXT_OPCLASS)}
+         and x.indoption::text = ${quote(columns.map(() => '0').join(' '))}
+         and ${namesOf('x.indrelid', 'x.indkey')} = ${textArray(columns)}
     )`;
 }
 
@@ -196,16 +204,16 @@ function guardFunctionIs(signature) {
 }
 
 /**
- * The table's one trigger: this name, enabled, BEFORE, FOR EACH ROW, on UPDATE
- * and DELETE (tgtype: ROW 1, BEFORE 2, DELETE 8, UPDATE 16 = 27), on every
- * column (no UPDATE OF), with no WHEN, calling the guard function. No other
- * trigger on the table, which could act around it.
+ * The table's one trigger: this name, enabled, BEFORE, FOR EACH ROW, on INSERT,
+ * UPDATE and DELETE (tgtype: ROW 1, BEFORE 2, INSERT 4, DELETE 8, UPDATE 16 =
+ * 31; 8a-Q2 A), on every column (no UPDATE OF), with no WHEN, calling the guard
+ * function. No other trigger on the table, which could act around it.
  */
 function guardTriggerIs(table, name, signature) {
   return `exists (
       select 1 from pg_trigger g
        where g.tgrelid = ${table} and g.tgname = ${quote(name)}
-         and g.tgenabled in ('O', 'A') and g.tgtype = 27
+         and g.tgenabled in ('O', 'A') and g.tgtype = 31
          and g.tgattr::text = '' and g.tgqual is null and g.tgnargs = 0
          and g.tgfoid = to_regprocedure(${quote(signature)})
     )
@@ -270,8 +278,12 @@ const READINESS_QUERY = `
     ${keyIs(ITEMS, 'teach_training_export_items_video_session_fk', ['organization_id', 'video_session_id'], 'pilot.video_sessions', 'pilot_video_sessions_org_video_uq', ['organization_id', 'video_session_id'], 'n', ['video_session_id'])}
       as items_video_session_key_ready,
     ${indexesAre(ITEMS, ITEMS_INDEXES)} as items_indexes_ready,
-    ${partialIndexIs(ITEMS, 'idx_teach_training_export_items_capture_take', 'capture_take_id')} as items_capture_take_index_ready,
-    ${partialIndexIs(ITEMS, 'idx_teach_training_export_items_video_session', 'video_session_id')} as items_video_session_index_ready,
+    ${btreeIndexIs(ITEMS, 'idx_teach_training_export_items_capture_take', ['organization_id', 'capture_take_id'], '(capture_take_id IS NOT NULL)')}
+      as items_capture_take_index_ready,
+    ${btreeIndexIs(ITEMS, 'idx_teach_training_export_items_video_session', ['organization_id', 'video_session_id'], '(video_session_id IS NOT NULL)')}
+      as items_video_session_index_ready,
+    ${btreeIndexIs(ITEMS, ONE_FILE_PER_EXPORT, ['organization_id', 'training_export_id', 'video_session_id'], null)}
+      as items_one_file_per_export_index_ready,
     ${guardFunctionIs('pilot.teach_training_export_items_guard()')} as items_guard_function_ready,
     ${guardTriggerIs(ITEMS, 'teach_training_export_items_guard', 'pilot.teach_training_export_items_guard()')}
       as items_guard_trigger_ready

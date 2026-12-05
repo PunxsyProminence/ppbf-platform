@@ -15,9 +15,10 @@
 -- 1. pilot.teach_training_exports -- one row per export: the gym, when, the
 --    manifest's SHA-256, its ontology versions (0.4 and 0.5 only) and its
 --    frame preparation. No account column (8-Q1 A): who ran it is the audit
---    row's actor, as the take marks' adults-only confirmation does. An UPDATE
---    is refused; a DELETE is refused while the gym exists (7-Q3 A's form,
---    which the GO applies here), so the gym's cascade passes.
+--    row's actor, as the take marks' adults-only confirmation does. An INSERT
+--    is refused unless exported_at is now(), so the log cannot be back-dated
+--    (8a-Q2 A). An UPDATE is refused; a DELETE is refused while the gym exists
+--    (7-Q3 A's form, which the GO applies here), so the gym's cascade passes.
 --
 --    frame_preparation_version is held at null (8a-Q1 A): no frames are
 --    prepared today, and the GO's ready gating rests on that. The PR that
@@ -32,6 +33,11 @@
 --    The guard refuses every UPDATE but exactly that: one or both ids cleared,
 --    each only once the row it named is gone, nothing else changed. A DELETE
 --    is refused while the export exists, so the export's cascade passes.
+--    An INSERT is refused unless its export was written in this same
+--    transaction (exported_at = now(), 8a-Q2 A, 7a's form) and, when it names
+--    a take and a file, unless the file is that take's. One file once per
+--    export: a unique index on (gym, export, file), whose nulls, the ones a
+--    deletion leaves, are distinct.
 --
 -- DELETION STILL WORKS, AND MUST: deleting a gym removes both tables' rows;
 -- deleting a take or a file clears its id and keeps the item. Nothing here
@@ -104,6 +110,15 @@ returns trigger
 language plpgsql
 as $teach_training_exports_guard$
 begin
+  -- Written now: now() is the transaction's start.
+  if tg_op = 'INSERT' then
+    if new.exported_at is distinct from now() then
+      raise exception 'TEACH_TRAINING_EXPORT_NOT_WRITTEN_NOW'
+        using errcode = 'check_violation';
+    end if;
+    return new;
+  end if;
+
   if tg_op = 'UPDATE' then
     raise exception 'TEACH_TRAINING_EXPORT_IS_FINAL'
       using errcode = 'restrict_violation';
@@ -126,6 +141,30 @@ returns trigger
 language plpgsql
 as $teach_training_export_items_guard$
 begin
+  -- INSERT: only beside its export, written in this same transaction.
+  if tg_op = 'INSERT' then
+    if not exists (
+      select 1 from pilot.teach_training_exports
+       where organization_id = new.organization_id and training_export_id = new.training_export_id
+         and exported_at = now()
+    ) then
+      raise exception 'TEACH_TRAINING_EXPORT_ITEM_EXPORT_NOT_WRITTEN_NOW'
+        using errcode = 'check_violation';
+    end if;
+    -- A file named with a take must be that take's.
+    if new.capture_take_id is not null and new.video_session_id is not null
+       and not exists (
+         select 1 from pilot.video_sessions
+          where organization_id = new.organization_id and video_session_id = new.video_session_id
+            and capture_take_id = new.capture_take_id
+       )
+    then
+      raise exception 'TEACH_TRAINING_EXPORT_ITEM_FILE_NOT_OF_TAKE'
+        using errcode = 'check_violation';
+    end if;
+    return new;
+  end if;
+
   if tg_op = 'UPDATE' then
     if (to_jsonb(new) - 'capture_take_id' - 'video_session_id') = (to_jsonb(old) - 'capture_take_id' - 'video_session_id')
        and (new.capture_take_id is distinct from old.capture_take_id
@@ -236,7 +275,7 @@ begin
        and tgname = 'teach_training_exports_guard' and not tgisinternal
   ) then
     create trigger teach_training_exports_guard
-      before update or delete on pilot.teach_training_exports
+      before insert or update or delete on pilot.teach_training_exports
       for each row
       execute function pilot.teach_training_exports_guard();
   end if;
@@ -321,13 +360,19 @@ begin
       where video_session_id is not null;
   end if;
 
+  -- One file once per export; the nulls a deletion leaves are distinct.
+  if to_regclass('pilot.teach_training_export_items_one_file_per_export') is null then
+    create unique index teach_training_export_items_one_file_per_export
+      on pilot.teach_training_export_items(organization_id, training_export_id, video_session_id);
+  end if;
+
   if not exists (
     select 1 from pg_trigger
      where tgrelid = 'pilot.teach_training_export_items'::regclass
        and tgname = 'teach_training_export_items_guard' and not tgisinternal
   ) then
     create trigger teach_training_export_items_guard
-      before update or delete on pilot.teach_training_export_items
+      before insert or update or delete on pilot.teach_training_export_items
       for each row
       execute function pilot.teach_training_export_items_guard();
   end if;
