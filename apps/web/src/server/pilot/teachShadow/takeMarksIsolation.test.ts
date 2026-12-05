@@ -66,6 +66,8 @@ const MAY_IMPORT_TAKE_MARKS = new Set([
   // Teach Shadow home), and the angle on the held list (2a-Q1 A).
   'apps/web/app/api/pilot/teach-shadow/held/route.ts',
   'apps/web/app/api/pilot/teach-shadow/released/route.ts',
+  // 7b-2: the held-out boxers by letter (boxerGroupLabel through listBoxerGroups; Q7 A).
+  'apps/web/app/api/pilot/calibration/held-out-boxers/route.ts',
 ]);
 const IMPORTS_TAKE_MARKS = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"][^'"]*\/takeMarks(?:\.[cm]?[jt]sx?)?['"]/;
 

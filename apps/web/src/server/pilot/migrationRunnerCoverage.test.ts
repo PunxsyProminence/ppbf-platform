@@ -90,7 +90,7 @@ describe('the nightly gate and the runner resolve the same suites', () => {
     // it still satisfied a step-wide substring search, so the guard passed over
     // the exact regression it exists to catch. A comment is not an import.
     expect(executableResolveScript()).toMatch(
-      /import\s*\{\s*discoverSuiteScripts\s*\}\s*from\s*'[^']*run-migration-suites\.mjs'/,
+      /import\s*\{\s*discoverSuiteScripts(,\s*selectShard)?\s*\}\s*from\s*'[^']*run-migration-suites\.mjs'/,
     );
     expect(executableResolveScript()).toContain('discoverSuiteScripts(scripts)');
   });
@@ -139,7 +139,7 @@ describe('the nightly gate and the runner resolve the same suites', () => {
       WORKFLOW_SOURCE.indexOf('node --input-type=module'),
       WORKFLOW_SOURCE.indexOf('name: Run every migration suite'),
     );
-    expect(resolveStep).toMatch(/suites\.length < 50/);
+    expect(resolveStep).toMatch(/(all|suites)\.length < 50/);
   });
 
   it('every discovered suite is a script that actually exists', () => {

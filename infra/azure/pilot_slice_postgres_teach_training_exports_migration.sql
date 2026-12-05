@@ -34,10 +34,13 @@
 --    each only once the row it named is gone, nothing else changed. A DELETE
 --    is refused while the export exists, so the export's cascade passes.
 --    An INSERT is refused unless its export was written in this same
---    transaction (exported_at = now(), 8a-Q2 A, 7a's form) and, when it names
---    a take and a file, unless the file is that take's. One file once per
---    export: a unique index on (gym, export, file), whose nulls, the ones a
---    deletion leaves, are distinct.
+--    transaction (exported_at = now(), 8a-Q2 A, 7a's form), and unless it
+--    names a file of the gym and that file's own take, neither null (8a-Q3 A):
+--    so after a file is deleted the log still says which take went into
+--    training. The ids go null only later, through the keys' set-null; the
+--    columns stay nullable for that. One file once per export: a unique index
+--    on (gym, export, file), whose nulls, the ones a deletion leaves, are
+--    distinct.
 --
 -- DELETION STILL WORKS, AND MUST: deleting a gym removes both tables' rows;
 -- deleting a take or a file clears its id and keeps the item. Nothing here
@@ -153,18 +156,19 @@ begin
       raise exception 'TEACH_TRAINING_EXPORT_ITEM_EXPORT_NOT_WRITTEN_NOW'
         using errcode = 'check_violation';
     end if;
-    -- A file named with a take must be that take's. FOR SHARE: a file being
-    -- moved to another take in an open transaction is waited for, then read
-    -- as moved, so the item cannot go in beside it naming the old take.
-    if new.capture_take_id is not null and new.video_session_id is not null
-       and not exists (
-         select 1 from pilot.video_sessions
-          where organization_id = new.organization_id and video_session_id = new.video_session_id
-            and capture_take_id = new.capture_take_id
-            for share
-       )
-    then
-      raise exception 'TEACH_TRAINING_EXPORT_ITEM_FILE_NOT_OF_TAKE'
+    -- It names a file of this gym and that file's own take (8a-Q3 A): not a
+    -- file alone, a take alone, neither, nor a Film Study file, which has no
+    -- take. A null id equals nothing, so an item missing either id finds no
+    -- file and is refused. FOR SHARE: a file being moved to another take in an
+    -- open transaction is waited for, then read as moved, so the item cannot
+    -- go in beside it naming the old take.
+    if not exists (
+      select 1 from pilot.video_sessions
+       where organization_id = new.organization_id and video_session_id = new.video_session_id
+         and capture_take_id = new.capture_take_id
+         for share
+    ) then
+      raise exception 'TEACH_TRAINING_EXPORT_ITEM_NOT_A_TEACHING_FILE'
         using errcode = 'check_violation';
     end if;
     return new;
