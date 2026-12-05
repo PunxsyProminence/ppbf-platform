@@ -5,7 +5,7 @@ import type { PoolClient } from 'pg';
 import { listBodyDataForSet } from '../calibration/bodyPoints';
 import {
   ANNOTATION_CERTAINTIES, BOXING_ONTOLOGY_VERSION_0_4, BOXING_ONTOLOGY_VERSION_0_5, CONTACT_RESULTS, CONTACT_ZONES, DEFENSE_TYPES,
-  EVENT_CLASSES_0_5, FIGHTER_TRACKS, HAND_ROLES, PHYSICAL_HANDS, PUNCH_TYPES, STANCES, TARGET_ZONES, VISIBILITIES, isInVocabulary,
+  EVENT_CLASSES, EVENT_CLASSES_0_5, FIGHTER_TRACKS, HAND_ROLES, PHYSICAL_HANDS, PUNCH_TYPES, TARGET_ZONES, VISIBILITIES, isInVocabulary,
 } from '../calibration/ontology';
 import { ConflictError, ServiceUnavailableError } from '../errors';
 
@@ -16,9 +16,11 @@ import { ConflictError, ServiceUnavailableError } from '../errors';
  * (OD-2026-12-03-016). This module builds it and writes its log; the route
  * (8b-2) gates it, holds the transaction and writes the audit row.
  *
- * IT OPENS NOTHING: every read and both writes use the caller's client, so the
- * log row and its items are written in one call. listBodyDataForSet opens its
- * own (design "Known limits"); a reading that vanished between reads is left out.
+ * IT OPENS NOTHING: every read uses the caller's client, which must hold a
+ * REPEATABLE READ (or SERIALIZABLE) transaction, so the split and the gold are
+ * read from one snapshot; 8b-2 opens BEGIN ISOLATION LEVEL REPEATABLE READ. The
+ * log row and its items are one statement. listBodyDataForSet opens its own
+ * (design "Known limits"); a reading that vanished between reads is left out.
  *
  * WHO IS IN IT, read at the time of use (design "Filters"): a file of a take; the
  * take confirmed adults-only, Fighter 1 grouped, and Fighter 2 grouped when an
@@ -28,7 +30,8 @@ import { ConflictError, ServiceUnavailableError } from '../errors';
  *
  * WHAT NEVER GOES OUT: account or athlete ids, any database id but export_id,
  * the gym's boxer letters, names and free text, wall-clock times, media bytes.
- * Every value is picked by name; no row is copied whole.
+ * Every value is picked by name; no row is copied whole. Every number is ranked
+ * by sha256(export id:row id), so none follows the order rows were made in.
  */
 
 /** The versions whose submitted readings go out (design 8b-1; the log's own check, 8a). */
@@ -85,16 +88,23 @@ export interface ExportGoldRow {
 export type BodyData = Awaited<ReturnType<typeof listBodyDataForSet>>;
 
 /**
- * The settled values that may go out: an event column with a closed list, and a
- * value in it. The adjudicated field's name and value are typed text
- * (calibration-adjudication migration, field_name and resolved_value), so any
- * other name or value stays home.
+ * The settled values that may go out: an event column with a closed list at the
+ * readings' version, and a value in it. The adjudicated field's name and value
+ * are typed text (calibration-adjudication migration, field_name and
+ * resolved_value), so any other name or value stays home. Only 0.5 has the
+ * received punch (ontology.ts:150, :639); neither version has a stance on the
+ * event (calibration-body-point-rules migration :208), so none is listed.
  */
 const SETTLED_VOCABULARY: Readonly<Record<string, readonly string[]>> = {
-  actor_track: FIGHTER_TRACKS, opponent_track: FIGHTER_TRACKS, event_class: EVENT_CLASSES_0_5, physical_hand: PHYSICAL_HANDS,
-  hand_role: HAND_ROLES, stance: STANCES, punch_type: PUNCH_TYPES, target_zone: TARGET_ZONES, contact_result: CONTACT_RESULTS,
-  contact_zone: CONTACT_ZONES, defense_type: DEFENSE_TYPES, visibility: VISIBILITIES, certainty: ANNOTATION_CERTAINTIES,
+  actor_track: FIGHTER_TRACKS, opponent_track: FIGHTER_TRACKS, physical_hand: PHYSICAL_HANDS, hand_role: HAND_ROLES,
+  punch_type: PUNCH_TYPES, target_zone: TARGET_ZONES, contact_result: CONTACT_RESULTS, contact_zone: CONTACT_ZONES,
+  defense_type: DEFENSE_TYPES, visibility: VISIBILITIES, certainty: ANNOTATION_CERTAINTIES,
 };
+const SETTLED_EVENT_CLASSES: Readonly<Record<string, readonly string[]>> = {
+  [BOXING_ONTOLOGY_VERSION_0_4]: EVENT_CLASSES, [BOXING_ONTOLOGY_VERSION_0_5]: EVENT_CLASSES_0_5,
+};
+const settledList = (field: string, version: string): readonly string[] =>
+  (field === 'event_class' ? SETTLED_EVENT_CLASSES[version] : Object.hasOwn(SETTLED_VOCABULARY, field) ? SETTLED_VOCABULARY[field] : undefined) ?? [];
 
 interface AdmittedTake { take: ExportFileRow; files: ExportFileRow[] }
 
@@ -130,6 +140,15 @@ export function splitOf(take: ExportFileRow): Split {
 const namesOnlyFighters = (event: ExportEventRow) =>
   isInVocabulary(FIGHTER_TRACKS, event.actor_track) && (event.opponent_track === null || isInVocabulary(FIGHTER_TRACKS, event.opponent_track));
 const namesFighter2 = (event: ExportEventRow) => event.actor_track === 'fighter_2' || event.opponent_track === 'fighter_2';
+const settlesFighter2 = (field: ExportGoldRow['settled'][number]) =>
+  (field.field_name === 'actor_track' || field.field_name === 'opponent_track') && field.resolved_value === 'fighter_2';
+
+/** Numbers from 1 for these keys, in the order of sha256(export id:key); iterated in that order. */
+function ranked(exportId: string, keys: Iterable<string>): Map<string, number> {
+  const hash = (key: string) => createHash('sha256').update(`${exportId}:${key}`).digest('hex');
+  const order = [...new Set(keys)].map((key) => [hash(key), key]).sort(([a], [b]) => (a < b ? -1 : 1));
+  return new Map(order.map(([, key], index) => [key, index + 1]));
+}
 
 /** A counter from 1 per distinct key, in the order keys are first seen. */
 function numbering(): (key: string) => number {
@@ -158,119 +177,125 @@ export function assembleExport(input: {
 }) {
   const leftOut = { ...input.leftOut };
   const eventsBySet = groupBy(input.events, (event) => event.annotation_set_id);
+  const eventsOf = (setId: string) => eventsBySet.get(setId) ?? [];
   const readingsByFile = groupBy(input.readings, (reading) => reading.video_session_id);
-  const [boxerNo, takeNo, fileNo, clipNo, readingNo, coachNo, eventNo] = Array.from({ length: 7 }, numbering);
-  const readingOfSet = new Map<string, number>();
-  const boxers: Array<{ boxer: string; held_out: boolean }> = [];
-  const boxer = (group: string | null, heldOut: boolean) => {
-    if (group === null) return null;
-    const number = boxerNo(group);
-    if (number > boxers.length) boxers.push({ boxer: `boxer ${number}`, held_out: heldOut });
-    return `boxer ${number}`;
-  };
-  const manifest = {
-    format_version: MANIFEST_FORMAT_VERSION,
-    export_id: input.exportId,
-    ontology_versions: [] as string[],
-    frame_preparation: null,
-    boxers,
-    takes: [] as Array<{ take: number; fighter_1: string | null; fighter_2: string | null; split: Split }>,
-    files: [] as Array<Record<string, number | string | null>>,
-    clips: [] as Array<{ clip: number; file: number; start_ms: number; end_ms: number }>,
-    readings: [] as Array<Record<string, unknown>>,
-    gold: [] as Array<Record<string, unknown>>,
-  };
-  const items: Array<{ file_key: number; take_key: number; capture_take_id: string; video_session_id: string; split: Split }> = [];
-
+  const out: Array<{ take: ExportFileRow; split: Split; files: Array<{ file: ExportFileRow; readings: ExportReadingRow[] }> }> = [];
   for (const { take, files } of input.admitted) {
-    const fileReadings = files.map((file) => ({
-      file,
-      readings: (readingsByFile.get(file.video_session_id) ?? []).filter((reading) => input.body.has(reading.annotation_set_id)),
-    }));
-    const all = fileReadings.flatMap((entry) => entry.readings);
-    const kept = all.filter((reading) => (eventsBySet.get(reading.annotation_set_id) ?? []).every(namesOnlyFighters));
+    const all = files.flatMap((file) => readingsByFile.get(file.video_session_id) ?? []).filter((reading) => input.body.has(reading.annotation_set_id));
+    const kept = all.filter((reading) => eventsOf(reading.annotation_set_id).every(namesOnlyFighters));
     if (kept.length === 0) {
       if (all.length > 0) count(leftOut, LEFT_OUT.otherFighter);
       continue;
     }
-    if (take.fighter_2 === null && kept.some((reading) => (eventsBySet.get(reading.annotation_set_id) ?? []).some(namesFighter2))) {
+    const keptSets = new Set(kept.map((reading) => reading.annotation_set_id));
+    const goldNamesFighter2 = input.gold.some((record) =>
+      keptSets.has(record.annotation_set_id_a) && keptSets.has(record.annotation_set_id_b) && record.settled.some(settlesFighter2));
+    if (take.fighter_2 === null && (goldNamesFighter2 || kept.some((reading) => eventsOf(reading.annotation_set_id).some(namesFighter2)))) {
       count(leftOut, LEFT_OUT.noFighter2);
       continue;
     }
-    const split = splitOf(take);
-    const takeKey = takeNo(take.capture_take_id);
-    const [fighter1, fighter2] = [boxer(take.fighter_1, take.fighter_1_held_out), boxer(take.fighter_2, take.fighter_2_held_out)];
-    manifest.takes.push({ take: takeKey, fighter_1: fighter1, fighter_2: fighter2, split });
-    for (const { file, readings } of fileReadings) {
-      const exported = readings.filter((reading) => kept.includes(reading));
-      if (exported.length === 0) continue;
-      const fileKey = fileNo(file.video_session_id);
-      items.push({ file_key: fileKey, take_key: takeKey, capture_take_id: take.capture_take_id, video_session_id: file.video_session_id, split });
-      const { camera_angle: angle, camera_height, frame_width_px, frame_height_px, sync_cue_ms } = file;
-      manifest.files.push({ file: fileKey, take: takeKey, angle, camera_height, frame_width_px, frame_height_px, sync_cue_ms });
-      for (const reading of exported) {
-        const clipKey = clipNo(reading.calibration_clip_id);
-        if (clipKey > manifest.clips.length) {
-          manifest.clips.push({ clip: clipKey, file: fileKey, start_ms: reading.clip_start_ms, end_ms: reading.clip_end_ms });
-        }
-        const events = eventsBySet.get(reading.annotation_set_id) ?? [];
-        for (const event of events) eventNo(event.event_id);
-        const link = (id: string | null) => (id === null ? null : eventNo(id));
-        const combination = numbering();
-        const moments = (input.body.get(reading.annotation_set_id) as BodyData).moments;
-        readingOfSet.set(reading.annotation_set_id, readingNo(reading.annotation_set_id));
-        manifest.readings.push({
-          reading: readingNo(reading.annotation_set_id),
-          clip: clipKey,
-          coach: `coach ${coachNo(reading.annotator_account_id)}`,
-          pass: reading.pass_number,
-          ontology_version: reading.ontology_version,
-          events: events.map((event) => ({
-            event: eventNo(event.event_id),
-            actor: event.actor_track,
-            opponent: event.opponent_track,
-            ...pick(event, EVENT_VOCABULARY_FIELDS),
-            ...pick(event, ['start_ms', 'end_ms', 'contact_ms', 'peak_ms']),
-            counter_against: link(event.counter_against_event_id),
-            defends_against: link(event.defends_against_event_id),
-            received_from: link(event.received_from_event_id),
-            combination: event.combination_group === null ? null : combination(event.combination_group),
-            moments: moments
-              .filter((moment) => moment.event_id === event.event_id)
-              .map((moment) => ({
-                slot: moment.moment_slot,
-                kind: moment.moment_kind,
-                guard: moment.guard_type,
-                ...pick(moment, ['observation_ms', 'lead_side', 'source_frame_width_px', 'source_frame_height_px']),
-                points: moment.points.map((point) =>
-                  point.state === 'placed'
-                    ? { code: point.point_code, state: 'placed', x: point.x_norm, y: point.y_norm }
-                    : { code: point.point_code, state: 'not_visible' }),
-              })),
-          })),
-        });
-        if (!manifest.ontology_versions.includes(reading.ontology_version)) manifest.ontology_versions.push(reading.ontology_version);
-      }
-    }
+    const byFile = files.map((file) => ({ file, readings: kept.filter((reading) => reading.video_session_id === file.video_session_id) }));
+    out.push({ take, split: splitOf(take), files: byFile.filter((entry) => entry.readings.length > 0) });
   }
 
-  for (const record of input.gold) {
+  const readings = new Map(out.flatMap((entry) => entry.files.flatMap((file) => file.readings)).map((reading) => [reading.annotation_set_id, reading]));
+  const number = (keys: Iterable<string>) => ranked(input.exportId, keys);
+  const heldOut = new Map(out.flatMap(({ take }) => [[take.fighter_1, take.fighter_1_held_out], [take.fighter_2, take.fighter_2_held_out]] as const));
+  heldOut.delete(null);
+  const boxerNo = number([...heldOut.keys()] as string[]);
+  const takeNo = number(out.map((entry) => entry.take.capture_take_id));
+  const fileNo = number(out.flatMap((entry) => entry.files.map(({ file }) => file.video_session_id)));
+  const clipNo = number([...readings.values()].map((reading) => reading.calibration_clip_id));
+  const readingNo = number(readings.keys());
+  const coachNo = number([...readings.values()].map((reading) => reading.annotator_account_id));
+  const eventNo = number([...readings.keys()].flatMap((setId) => eventsOf(setId).map((event) => event.event_id)));
+  const eventOf = (id: string | null) => (id === null ? null : eventNo.get(id) ?? null);
+  const boxer = (group: string | null) => (group === null ? null : `boxer ${boxerNo.get(group)}`);
+  const byKey = <K extends string>(key: K) => (a: Record<K, number>, b: Record<K, number>) => a[key] - b[key];
+
+  const items = out
+    .flatMap(({ take, split, files }) => files.map(({ file }) => ({
+      file_key: fileNo.get(file.video_session_id) as number, take_key: takeNo.get(take.capture_take_id) as number,
+      capture_take_id: take.capture_take_id, video_session_id: file.video_session_id, split,
+    })))
+    .sort(byKey('file_key'));
+  const files = out.flatMap(({ take, files: entries }) => entries.map(({ file }) => {
+    const { camera_angle: angle, camera_height, frame_width_px, frame_height_px, sync_cue_ms } = file;
+    return { file: fileNo.get(file.video_session_id) as number, take: takeNo.get(take.capture_take_id) as number, angle, camera_height, frame_width_px, frame_height_px, sync_cue_ms };
+  }));
+  const clips = [...clipNo].map(([clipId, clip]) => {
+    const reading = [...readings.values()].find((entry) => entry.calibration_clip_id === clipId) as ExportReadingRow;
+    return { clip, file: fileNo.get(reading.video_session_id) as number, start_ms: reading.clip_start_ms, end_ms: reading.clip_end_ms };
+  });
+  const manifestReadings = [...readingNo].map(([setId, readingKey]) => {
+    const reading = readings.get(setId) as ExportReadingRow;
+    const combination = numbering();
+    const moments = (input.body.get(setId) as BodyData).moments;
+    return {
+      reading: readingKey,
+      clip: clipNo.get(reading.calibration_clip_id) as number,
+      coach: `coach ${coachNo.get(reading.annotator_account_id)}`,
+      pass: reading.pass_number,
+      ontology_version: reading.ontology_version,
+      events: eventsOf(setId).map((event) => ({
+        event: eventNo.get(event.event_id),
+        actor: event.actor_track,
+        opponent: event.opponent_track,
+        ...pick(event, EVENT_VOCABULARY_FIELDS),
+        ...pick(event, ['start_ms', 'end_ms', 'contact_ms', 'peak_ms']),
+        counter_against: eventOf(event.counter_against_event_id),
+        defends_against: eventOf(event.defends_against_event_id),
+        received_from: eventOf(event.received_from_event_id),
+        combination: event.combination_group === null ? null : combination(event.combination_group),
+        moments: moments
+          .filter((moment) => moment.event_id === event.event_id)
+          .map((moment) => ({
+            slot: moment.moment_slot,
+            kind: moment.moment_kind,
+            guard: moment.guard_type,
+            ...pick(moment, ['observation_ms', 'lead_side', 'source_frame_width_px', 'source_frame_height_px']),
+            points: moment.points.map((point) =>
+              point.state === 'placed'
+                ? { code: point.point_code, state: 'placed', x: point.x_norm, y: point.y_norm }
+                : { code: point.point_code, state: 'not_visible' }),
+          })),
+      })),
+    };
+  });
+
+  const gold = input.gold
     // Both readings must be in this export, so the record's event numbers name events in it.
-    if (!readingOfSet.has(record.annotation_set_id_a) || !readingOfSet.has(record.annotation_set_id_b)) continue;
-    const inList = (field: ExportGoldRow['settled'][number]) =>
-      Object.hasOwn(SETTLED_VOCABULARY, field.field_name) && SETTLED_VOCABULARY[field.field_name].includes(field.resolved_value as string);
-    const settled = record.settled.filter(inList);
-    manifest.gold.push({
-      clip: clipNo(record.calibration_clip_id),
-      eligibility: record.eligibility,
-      resolution: record.resolution_type,
-      event_a: record.source_event_id_a === null ? null : eventNo(record.source_event_id_a),
-      event_b: record.source_event_id_b === null ? null : eventNo(record.source_event_id_b),
-      settled: Object.fromEntries(settled.map((field) => [field.field_name, field.resolved_value])),
-      body_points_from: record.body_points_from,
-    });
-  }
-  manifest.ontology_versions.sort();
+    .filter((record) => readings.has(record.annotation_set_id_a) && readings.has(record.annotation_set_id_b))
+    .map((record) => {
+      const versions = [record.annotation_set_id_a, record.annotation_set_id_b].map((setId) => (readings.get(setId) as ExportReadingRow).ontology_version);
+      const inList = (field: ExportGoldRow['settled'][number]) =>
+        versions.every((version) => settledList(field.field_name, version).includes(field.resolved_value as string));
+      return {
+        clip: clipNo.get(record.calibration_clip_id) as number,
+        eligibility: record.eligibility,
+        resolution: record.resolution_type,
+        event_a: eventOf(record.source_event_id_a),
+        event_b: eventOf(record.source_event_id_b),
+        settled: Object.fromEntries(record.settled.filter(inList).map((field) => [field.field_name, field.resolved_value])),
+        body_points_from: record.body_points_from,
+      };
+    })
+    .sort((a, b) => a.clip - b.clip || (a.event_a ?? 0) - (b.event_a ?? 0) || (a.event_b ?? 0) - (b.event_b ?? 0));
+
+  const manifest = {
+    format_version: MANIFEST_FORMAT_VERSION,
+    export_id: input.exportId,
+    ontology_versions: [...new Set([...readings.values()].map((reading) => reading.ontology_version))].sort(),
+    frame_preparation: null,
+    boxers: [...boxerNo].map(([group, key]) => ({ boxer: `boxer ${key}`, held_out: heldOut.get(group) as boolean })),
+    takes: out
+      .map(({ take, split }) => ({ take: takeNo.get(take.capture_take_id) as number, fighter_1: boxer(take.fighter_1), fighter_2: boxer(take.fighter_2), split }))
+      .sort(byKey('take')),
+    files: files.sort(byKey('file')),
+    clips,
+    readings: manifestReadings,
+    gold,
+  };
   return { manifest, items, leftOut };
 }
 
@@ -312,6 +337,10 @@ const HELD_OUT = (column: string) => `exists (
  */
 export async function exportTrainingData(client: Pick<PoolClient, 'query'>, organizationId: string): Promise<TrainingExportResult> {
   if (typeof organizationId !== 'string' || organizationId.trim() === '') throw new Error('Missing organization_id');
+  const isolation = await client.query<{ transaction_isolation: string }>(`select current_setting('transaction_isolation') as transaction_isolation`);
+  if (!['repeatable read', 'serializable'].includes(isolation.rows[0]?.transaction_isolation)) {
+    throw new Error('trainingExport needs a REPEATABLE READ or SERIALIZABLE transaction');
+  }
   const files = await client
     .query<ExportFileRow>(
       `select v.capture_take_id, v.video_session_id, v.status,
@@ -388,27 +417,29 @@ export async function exportTrainingData(client: Pick<PoolClient, 'query'>, orga
   const exportId = randomUUID();
   const built = assembleExport({ exportId, admitted, leftOut, readings: readings.rows, events: events.rows, body, gold: gold.rows });
   if (built.items.length === 0) {
-    throw new ConflictError('There is nothing to export: no take meets every condition yet', 'TEACH_TRAINING_EXPORT_EMPTY');
+    const refusal = new ConflictError('There is nothing to export: no take meets every condition yet', 'TEACH_TRAINING_EXPORT_EMPTY');
+    throw Object.assign(refusal, { leftOut: built.leftOut });
   }
   const manifestJson = JSON.stringify(built.manifest);
   const manifestSha256 = createHash('sha256').update(manifestJson).digest('hex');
   const ontologyVersions = built.manifest.ontology_versions;
 
-  await client
-    .query(
-      `insert into pilot.teach_training_exports (training_export_id, organization_id, manifest_sha256, ontology_versions)
-       values ($1, $2, $3, $4::text[])`,
-      [exportId, organizationId, manifestSha256, ontologyVersions],
-    )
-    .catch(notApplied);
+  // One statement, so a refused item cannot leave its log row behind, with or without the caller's transaction.
   const written = await client
     .query(
-      `insert into pilot.teach_training_export_items
+      `with logged as (
+         insert into pilot.teach_training_exports (training_export_id, organization_id, manifest_sha256, ontology_versions)
+         values ($2, $1, $3, $4::text[])
+         returning organization_id, training_export_id)
+       insert into pilot.teach_training_export_items
          (organization_id, training_export_id, file_key, take_key, capture_take_id, video_session_id, split)
-       select $1, $2, item.file_key, item.take_key, item.capture_take_id, item.video_session_id, item.split
-         from unnest($3::int[], $4::int[], $5::text[], $6::text[], $7::text[])
+       select logged.organization_id, logged.training_export_id, item.file_key, item.take_key, item.capture_take_id, item.video_session_id, item.split
+         from logged cross join unnest($5::int[], $6::int[], $7::text[], $8::text[], $9::text[])
            as item(file_key, take_key, capture_take_id, video_session_id, split)`,
-      [organizationId, exportId, ...(['file_key', 'take_key', 'capture_take_id', 'video_session_id', 'split'] as const).map((key) => built.items.map((item) => item[key]))],
+      [
+        organizationId, exportId, manifestSha256, ontologyVersions,
+        ...(['file_key', 'take_key', 'capture_take_id', 'video_session_id', 'split'] as const).map((key) => built.items.map((item) => item[key])),
+      ],
     )
     .catch(notApplied);
   if (written.rowCount !== built.items.length) throw new Error('TEACH_TRAINING_EXPORT_WRITE_FAILED');

@@ -8,10 +8,14 @@
 // Every id and every piece of text is synthetic. The database half is
 // teachTrainingExport.pg.test.ts.
 
+import { createHash } from 'node:crypto';
+
+import { listBodyDataForSet } from '../calibration/bodyPoints';
 import {
   LEFT_OUT,
   admitTakes,
   assembleExport,
+  exportTrainingData,
   splitOf,
   type BodyData,
   type ExportEventRow,
@@ -20,12 +24,26 @@ import {
   type ExportReadingRow,
 } from './trainingExport';
 
+// Only exportTrainingData's tests use it: a set's body data, or a set deleted since it was read.
+jest.mock('../calibration/bodyPoints', () => ({ listBodyDataForSet: jest.fn() }));
+const listBody = listBodyDataForSet as jest.MockedFunction<typeof listBodyDataForSet>;
+
 const ORG = 'org-tx-unit';
 const COACH_A = 'acct-tx-unit-coach-a';
 const COACH_B = 'acct-tx-unit-coach-b';
 const COACH_C = 'acct-tx-unit-coach-c';
 const ATHLETE = 'ath-tx-unit-1';
 const EXPORT_ID = '8b8b8b8b-0000-4000-8000-000000000001';
+const OTHER_EXPORT_ID = '8b8b8b8b-0000-4000-8000-000000000002';
+
+/** Each key's number: its rank by sha256(export id + ':' + key), so no number follows the order rows were made in. */
+function rank(keys: readonly string[], exportId = EXPORT_ID): Map<string, number> {
+  const hash = (key: string) => createHash('sha256').update(`${exportId}:${key}`).digest('hex');
+  return new Map([...new Set(keys)].sort((a, b) => (hash(a) < hash(b) ? -1 : 1)).map((key, index) => [key, index + 1]));
+}
+/** A wall-clock time as ISO or Postgres text ('2026-12-05T20:31', '2026-12-05 20:31'), or as epoch seconds or milliseconds. */
+const WALL_CLOCK = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|(?<![\d.])\d{10}(?:\d{3})?(?!\d)/;
+const byNumber = <T>(key: keyof T) => (a: T, b: T) => (a[key] as number) - (b[key] as number);
 // Text a coach typed, and names that must stay home.
 const TYPED = ['Typed combo name', 'typed camera view', 'CLIP-CODE-TYPED', 'private-file-name.mp4', 'p/private/blob/path.mp4', 'Landed well', 'Synthetic Project'];
 
@@ -68,7 +86,7 @@ function fileRow(take: string, video: string, overrides: Partial<ExportFileRow> 
   );
 }
 
-function readingRow(set: string, clip: string, video: string, coach: string, pass = 1): ExportReadingRow {
+function readingRow(set: string, clip: string, video: string, coach: string, pass = 1, version = 'boxing-ontology-0.4'): ExportReadingRow {
   return Object.assign(
     {
       annotation_set_id: set,
@@ -78,7 +96,7 @@ function readingRow(set: string, clip: string, video: string, coach: string, pas
       clip_end_ms: 20_000,
       annotator_account_id: coach,
       pass_number: pass,
-      ontology_version: 'boxing-ontology-0.4',
+      ontology_version: version,
     },
     EXTRA,
   );
@@ -272,40 +290,55 @@ describe('the manifest', () => {
   const built = assembleExport({ exportId: EXPORT_ID, admitted, leftOut: admittedLeftOut, readings, events, body, gold });
   const { manifest } = built;
 
-  test('takes left out are counted by reason; the rest are numbered from 1 with their split', () => {
+  const takeNo = rank(['take-1', 'take-4']);
+  const boxerNo = rank(['grp-take-1-1', 'grp-take-4-1', 'grp-take-4-2']);
+  const fileNo = rank(['vs-1', 'vs-4']);
+  const clipNo = rank(['clip-1', 'clip-4']);
+  const readingNo = rank(['set-1a', 'set-1b', 'set-1a2', 'set-4']);
+  const coachNo = rank([COACH_A, COACH_B]);
+  const eventNo = rank(['ev-1a-1', 'ev-1a-2', 'ev-1b-1', 'ev-1a2-1', 'ev-4-1']);
+  const n = (numbers: Map<string, number>, key: string) => numbers.get(key) as number;
+
+  test('takes left out are counted by reason; the rest are numbered, each list in its numbers\' order, with their split', () => {
     expect(built.leftOut).toEqual({ [LEFT_OUT.noFighter2]: 1, [LEFT_OUT.otherFighter]: 1 });
     expect(manifest.takes).toEqual([
-      { take: 1, fighter_1: 'boxer 1', fighter_2: null, split: 'train' },
-      { take: 2, fighter_1: 'boxer 2', fighter_2: 'boxer 3', split: 'test' },
-    ]);
+      { take: n(takeNo, 'take-1'), fighter_1: `boxer ${n(boxerNo, 'grp-take-1-1')}`, fighter_2: null, split: 'train' },
+      { take: n(takeNo, 'take-4'), fighter_1: `boxer ${n(boxerNo, 'grp-take-4-1')}`, fighter_2: `boxer ${n(boxerNo, 'grp-take-4-2')}`, split: 'test' },
+    ].sort(byNumber('take')));
     expect(manifest.boxers).toEqual([
-      { boxer: 'boxer 1', held_out: false },
-      { boxer: 'boxer 2', held_out: true },
-      { boxer: 'boxer 3', held_out: false },
-    ]);
+      { number: n(boxerNo, 'grp-take-1-1'), held_out: false },
+      { number: n(boxerNo, 'grp-take-4-1'), held_out: true },
+      { number: n(boxerNo, 'grp-take-4-2'), held_out: false },
+    ].sort(byNumber('number')).map(({ number, held_out }) => ({ boxer: `boxer ${number}`, held_out })));
     expect(built.items).toEqual([
-      { file_key: 1, take_key: 1, capture_take_id: 'take-1', video_session_id: 'vs-1', split: 'train' },
-      { file_key: 2, take_key: 2, capture_take_id: 'take-4', video_session_id: 'vs-4', split: 'test' },
-    ]);
+      { file_key: n(fileNo, 'vs-1'), take_key: n(takeNo, 'take-1'), capture_take_id: 'take-1', video_session_id: 'vs-1', split: 'train' },
+      { file_key: n(fileNo, 'vs-4'), take_key: n(takeNo, 'take-4'), capture_take_id: 'take-4', video_session_id: 'vs-4', split: 'test' },
+    ].sort(byNumber('file_key')));
+    expect(manifest.clips).toEqual([
+      { clip: n(clipNo, 'clip-1'), file: n(fileNo, 'vs-1'), start_ms: 0, end_ms: 20_000 },
+      { clip: n(clipNo, 'clip-4'), file: n(fileNo, 'vs-4'), start_ms: 0, end_ms: 20_000 },
+    ].sort(byNumber('clip')));
   });
 
   test('a coach keeps one number across re-marks, so same-coach and two-coach stay apart; a reading naming another fighter is left out', () => {
-    expect(manifest.readings.filter((reading) => reading.clip === 1).map((reading) => [reading.coach, reading.pass])).toEqual([
-      ['coach 1', 1],
-      ['coach 2', 1],
-      ['coach 1', 2],
-    ]);
-    expect(manifest.readings.map((reading) => reading.coach)).toEqual(['coach 1', 'coach 2', 'coach 1', 'coach 2']);
+    expect(manifest.readings.map((reading) => [reading.reading, reading.clip, reading.coach, reading.pass])).toEqual([
+      [n(readingNo, 'set-1a'), n(clipNo, 'clip-1'), `coach ${n(coachNo, COACH_A)}`, 1],
+      [n(readingNo, 'set-1b'), n(clipNo, 'clip-1'), `coach ${n(coachNo, COACH_B)}`, 1],
+      [n(readingNo, 'set-1a2'), n(clipNo, 'clip-1'), `coach ${n(coachNo, COACH_A)}`, 2],
+      [n(readingNo, 'set-4'), n(clipNo, 'clip-4'), `coach ${n(coachNo, COACH_B)}`, 1],
+    ].sort((a, b) => (a[0] as number) - (b[0] as number)));
   });
 
   test('events carry export numbers, links and a per-reading combination number', () => {
-    const [first, second] = (manifest.readings[0].events as Array<Record<string, unknown>>);
-    expect(first).toMatchObject({ event: 1, actor: 'fighter_1', punch_type: 'lead_straight', combination: 1, counter_against: null });
-    expect(second).toMatchObject({ event: 2, combination: 1, counter_against: 1, start_ms: 1_500 });
+    const reading = manifest.readings.find((entry) => entry.reading === n(readingNo, 'set-1a'));
+    const [first, second] = (reading?.events as Array<Record<string, unknown>>);
+    expect(first).toMatchObject({ event: n(eventNo, 'ev-1a-1'), actor: 'fighter_1', punch_type: 'lead_straight', combination: 1, counter_against: null });
+    expect(second).toMatchObject({ event: n(eventNo, 'ev-1a-2'), combination: 1, counter_against: n(eventNo, 'ev-1a-1'), start_ms: 1_500 });
   });
 
   test('a placed point has x and y; a not_visible point has neither; a point with no row is left out', () => {
-    const [moment] = (manifest.readings[0].events as Array<{ moments: Array<{ points: unknown[] }> }>)[0].moments;
+    const reading = manifest.readings.find((entry) => entry.reading === n(readingNo, 'set-1a'));
+    const [moment] = (reading?.events as Array<{ moments: Array<{ points: unknown[] }> }>)[0].moments;
     expect(moment.points).toEqual([
       { code: 'nose', state: 'placed', x: 0.25, y: 0.5 },
       { code: 'chin', state: 'not_visible' },
@@ -314,7 +347,10 @@ describe('the manifest', () => {
 
   test('gold carries only settled values in their field\'s closed list, and only when both readings went out', () => {
     expect(manifest.gold).toEqual([
-      { clip: 1, eligibility: 'TRAINING_ELIGIBLE', resolution: 'accept_a', event_a: 1, event_b: 3, settled: { punch_type: 'lead_straight' }, body_points_from: 'a' },
+      {
+        clip: n(clipNo, 'clip-1'), eligibility: 'TRAINING_ELIGIBLE', resolution: 'accept_a', event_a: n(eventNo, 'ev-1a-1'),
+        event_b: n(eventNo, 'ev-1b-1'), settled: { punch_type: 'lead_straight' }, body_points_from: 'a',
+      },
     ]);
   });
 
@@ -355,7 +391,179 @@ describe('the manifest', () => {
     expect(ids.length).toBeGreaterThan(30);
     for (const value of ids) expect(text).not.toContain(value);
     expect(text).toContain(EXPORT_ID);
-    // No wall-clock time either.
-    expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+    // No wall-clock time either: ISO or Postgres text, or epoch seconds or milliseconds.
+    expect(text).not.toMatch(WALL_CLOCK);
+  });
+});
+
+describe('the wall-clock check', () => {
+  test('catches ISO and Postgres text times and epoch seconds and milliseconds, and not ms offsets or a UUID', () => {
+    for (const text of ['"2026-12-05T20:31:00Z"', '"2026-12-05 20:31:00+00"', '{"t":1764966660}', '{"t":1764966660000}']) expect(text).toMatch(WALL_CLOCK);
+    for (const text of ['{"start_ms":1764966}', '{"x":0.1234567890123}', `"${EXPORT_ID}"`]) expect(text).not.toMatch(WALL_CLOCK);
+  });
+});
+
+describe('numbers keyed on the export id', () => {
+  // Six takes, each with its own boxer, made in this order: the gym's own boxer letters would follow it.
+  const takes = [1, 2, 3, 4, 5, 6].map((index) => `take-n${index}`);
+  const built = (exportId: string) => {
+    const { admitted, leftOut } = admitTakes(takes.map((take) => fileRow(take, `vs-${take}`)));
+    return assembleExport({
+      exportId,
+      admitted,
+      leftOut,
+      readings: takes.flatMap((take) => [readingRow(`set-${take}-a`, `clip-${take}`, `vs-${take}`, COACH_A), readingRow(`set-${take}-b`, `clip-${take}`, `vs-${take}`, COACH_B)]),
+      events: takes.flatMap((take) => [eventRow(`set-${take}-a`, `ev-${take}-a`), eventRow(`set-${take}-b`, `ev-${take}-b`)]),
+      body: new Map(takes.flatMap((take) => [`set-${take}-a`, `set-${take}-b`].map((set) => [set, bodyFor(set, [])] as const))),
+      gold: [],
+    });
+  };
+  const boxerOfTake = (manifest: ReturnType<typeof built>['manifest']) =>
+    takes.map((_, index) => Number(manifest.takes.find((entry) => entry.take === rank(takes).get(takes[index]))?.fighter_1?.slice(6)));
+
+  test('boxers, takes, files, clips, readings, coaches and events are numbered by their hash with the export id, not in the order they were made', () => {
+    const { manifest, items } = built(EXPORT_ID);
+    const boxerNo = rank(takes.map((take) => `grp-${take}-1`));
+    expect(boxerOfTake(manifest)).toEqual(takes.map((take) => boxerNo.get(`grp-${take}-1`)));
+    expect(boxerOfTake(manifest)).not.toEqual([1, 2, 3, 4, 5, 6]);
+    expect(manifest.takes.map((entry) => entry.take)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(items.map((item) => [item.file_key, item.take_key])).toEqual(
+      takes.map((take) => [rank(takes.map((t) => `vs-${t}`)).get(`vs-${take}`) as number, rank(takes).get(take) as number]).sort((a, b) => a[0] - b[0]),
+    );
+    expect(manifest.clips.map((clip) => clip.clip)).toEqual([1, 2, 3, 4, 5, 6]);
+    const sets = takes.flatMap((take) => [`set-${take}-a`, `set-${take}-b`]);
+    expect(manifest.readings.map((reading) => reading.reading)).toEqual(sets.map((_, index) => index + 1));
+    const readingNo = rank(sets);
+    const eventNo = rank(takes.flatMap((take) => [`ev-${take}-a`, `ev-${take}-b`]));
+    const coachNo = rank([COACH_A, COACH_B]);
+    for (const set of sets) {
+      const reading = manifest.readings.find((entry) => entry.reading === readingNo.get(set));
+      expect(reading?.coach).toBe(`coach ${coachNo.get(set.endsWith('-a') ? COACH_A : COACH_B)}`);
+      expect((reading?.events as Array<{ event: number }>)[0].event).toBe(eventNo.get(set.replace('set-', 'ev-')));
+    }
+    const clipNo = rank(takes.map((take) => `clip-${take}`));
+    for (const take of takes) {
+      expect(manifest.readings.find((entry) => entry.reading === readingNo.get(`set-${take}-a`))?.clip).toBe(clipNo.get(`clip-${take}`));
+    }
+  });
+
+  test('another export of the same rows numbers them in another order', () => {
+    expect(boxerOfTake(built(OTHER_EXPORT_ID).manifest)).not.toEqual(boxerOfTake(built(EXPORT_ID).manifest));
+    expect(built(OTHER_EXPORT_ID).items.map((item) => item.capture_take_id)).not.toEqual(built(EXPORT_ID).items.map((item) => item.capture_take_id));
+  });
+});
+
+describe('Fighter 2, and settled values by version', () => {
+  const gold = (settled: ExportGoldRow['settled']): ExportGoldRow => ({
+    calibration_clip_id: 'clip-g', eligibility: 'TRAINING_ELIGIBLE', resolution_type: 'agreement', annotation_set_id_a: 'set-ga',
+    annotation_set_id_b: 'set-gb', source_event_id_a: 'ev-ga', source_event_id_b: 'ev-gb', body_points_from: null, settled,
+  });
+  const run = (options: { goldRows?: ExportGoldRow[]; event?: Partial<ExportEventRow>; fighter2?: string | null; version?: string } = {}) => {
+    const { admitted, leftOut } = admitTakes([fileRow('take-g', 'vs-g', { fighter_2: options.fighter2 ?? null })]);
+    return assembleExport({
+      exportId: EXPORT_ID,
+      admitted,
+      leftOut,
+      readings: [readingRow('set-ga', 'clip-g', 'vs-g', COACH_A, 1, options.version), readingRow('set-gb', 'clip-g', 'vs-g', COACH_B, 1, options.version)],
+      events: [eventRow('set-ga', 'ev-ga', options.event), eventRow('set-gb', 'ev-gb')],
+      body: new Map([['set-ga', bodyFor('set-ga', [])], ['set-gb', bodyFor('set-gb', [])]]),
+      gold: options.goldRows ?? [],
+    });
+  };
+
+  test.each(['actor_track', 'opponent_track'])('gold that settles %s as fighter_2 on a take with no Fighter 2 leaves the take out (8-Q2 A)', (field) => {
+    const built = run({ goldRows: [gold([{ field_name: field, resolved_value: 'fighter_2' }])] });
+    expect(built.items).toEqual([]);
+    expect(built.leftOut).toEqual({ [LEFT_OUT.noFighter2]: 1 });
+    expect(run({ goldRows: [gold([{ field_name: field, resolved_value: 'fighter_2' }])], fighter2: 'grp-take-g-2' }).items).toHaveLength(1);
+  });
+
+  test('an event whose opponent is Fighter 2 on a take with no Fighter 2 leaves the take out', () => {
+    const built = run({ event: { opponent_track: 'fighter_2' } });
+    expect(built.items).toEqual([]);
+    expect(built.leftOut).toEqual({ [LEFT_OUT.noFighter2]: 1 });
+  });
+
+  test('a settled track outside Fighter 1 and Fighter 2 drops that value only; the record goes out', () => {
+    const { manifest } = run({ goldRows: [gold([{ field_name: 'actor_track', resolved_value: 'fighter_3' }, { field_name: 'punch_type', resolved_value: 'lead_straight' }])] });
+    expect(manifest.gold.map((record) => record.settled)).toEqual([{ punch_type: 'lead_straight' }]);
+  });
+
+  test('a settled value is checked against its readings\' version: a received punch only at 0.5, and no stance on an event at either', () => {
+    const settled = [
+      { field_name: 'event_class', resolved_value: 'received_punch' },
+      { field_name: 'stance', resolved_value: 'orthodox' },
+      { field_name: 'hand_role', resolved_value: 'lead' },
+    ];
+    expect(run({ goldRows: [gold(settled)] }).manifest.gold.map((record) => record.settled)).toEqual([{ hand_role: 'lead' }]);
+    expect(run({ goldRows: [gold(settled)], version: 'boxing-ontology-0.5' }).manifest.gold.map((record) => record.settled)).toEqual([
+      { event_class: 'received_punch', hand_role: 'lead' },
+    ]);
+  });
+});
+
+describe('exportTrainingData on the caller\'s client', () => {
+  /** Answers the module's statements in order: the isolation level, then files, readings, events and gold, then the write. */
+  function stubClient(level: string, rows: { files: ExportFileRow[]; readings: ExportReadingRow[]; events: ExportEventRow[]; gold: ExportGoldRow[] }) {
+    const statements: string[] = [];
+    const answers: unknown[][] = [[{ transaction_isolation: level }], rows.files, rows.readings, rows.events, rows.gold];
+    const client = {
+      query: async (text: string, values: unknown[] = []) => {
+        statements.push(text);
+        const last = values[values.length - 1];
+        return { rows: answers[statements.length - 1] ?? [], rowCount: Array.isArray(last) ? last.length : 0 };
+      },
+    };
+    return { statements, client: client as unknown as Parameters<typeof exportTrainingData>[0] };
+  }
+  const empty = { files: [], readings: [], events: [], gold: [] };
+
+  test('READ COMMITTED is refused before anything else is read or written; REPEATABLE READ and SERIALIZABLE go on', async () => {
+    const stub = stubClient('read committed', empty);
+    await expect(exportTrainingData(stub.client, ORG)).rejects.toThrow(/^trainingExport needs a REPEATABLE READ or SERIALIZABLE transaction$/);
+    expect(stub.statements).toHaveLength(1);
+    for (const level of ['repeatable read', 'serializable']) {
+      await expect(exportTrainingData(stubClient(level, empty).client, ORG)).rejects.toMatchObject({ status: 409 });
+    }
+  });
+
+  test('an empty export is refused (409) and carries the left-out counts; its words name no id', async () => {
+    const stub = stubClient('repeatable read', { ...empty, files: [fileRow('take-e', 'vs-e', { adults_only: false })] });
+    const refused = await exportTrainingData(stub.client, ORG).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ status: 409, code: 'TEACH_TRAINING_EXPORT_EMPTY', leftOut: { [LEFT_OUT.notAdultsOnly]: 1 } });
+    expect((refused as Error).message).not.toMatch(/take-e|vs-e|org-/);
+    expect(stub.statements.some((text) => /insert/i.test(text))).toBe(false);
+  });
+
+  test('a reading deleted between the reads is left out, and gold over it with it; any other error is not swallowed', async () => {
+    listBody.mockImplementation(async (_org, setId) => {
+      if (setId === 'set-vb') throw new Error('Not found: no such annotation set in this organization');
+      return bodyFor(setId, []);
+    });
+    const rows = {
+      files: [fileRow('take-v', 'vs-v')],
+      readings: [readingRow('set-va', 'clip-v', 'vs-v', COACH_A), readingRow('set-vb', 'clip-v', 'vs-v', COACH_B)],
+      events: [eventRow('set-va', 'ev-va'), eventRow('set-vb', 'ev-vb')],
+      gold: [{
+        calibration_clip_id: 'clip-v', eligibility: 'TRAINING_ELIGIBLE', resolution_type: 'agreement', annotation_set_id_a: 'set-va',
+        annotation_set_id_b: 'set-vb', source_event_id_a: 'ev-va', source_event_id_b: 'ev-vb', body_points_from: null, settled: [],
+      }],
+    };
+    const result = await exportTrainingData(stubClient('repeatable read', rows).client, ORG);
+    expect(result.manifest.readings.map((reading) => reading.coach)).toEqual(['coach 1']);
+    expect(result.manifest.gold).toEqual([]);
+    expect(result.filesBySplit).toEqual({ train: 1, validation: 0, test: 0 });
+
+    listBody.mockRejectedValue(new Error('connection lost'));
+    await expect(exportTrainingData(stubClient('repeatable read', rows).client, ORG)).rejects.toThrow('connection lost');
+  });
+
+  test('the log row and its items are one statement, so a refused item leaves no log row', async () => {
+    listBody.mockImplementation(async (_org, setId) => bodyFor(setId, []));
+    const stub = stubClient('repeatable read', { ...empty, files: [fileRow('take-w', 'vs-w')], readings: [readingRow('set-w', 'clip-w', 'vs-w', COACH_A)], events: [eventRow('set-w', 'ev-w')] });
+    await exportTrainingData(stub.client, ORG);
+    const writes = stub.statements.filter((text) => /insert/i.test(text));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatch(/insert into pilot\.teach_training_exports[\s\S]*insert into pilot\.teach_training_export_items/);
   });
 });

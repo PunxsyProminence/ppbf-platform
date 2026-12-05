@@ -65,6 +65,9 @@ const PROJECT = 'proj-txpg-04';
 const V04 = 'boxing-ontology-0.4';
 const V01 = 'boxing-ontology-0.1';
 const EARLIER_EXPORT = '8b8b8b8b-0000-4000-8000-0000000000e1';
+const ISOLATION_REFUSAL = 'trainingExport needs a REPEATABLE READ or SERIALIZABLE transaction';
+/** A wall-clock time as ISO or Postgres text, or as epoch seconds or milliseconds (trainingExport.test.ts checks this pattern). */
+const WALL_CLOCK = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|(?<![\d.])\d{10}(?:\d{3})?(?!\d)/;
 // Text a person typed or named, none of which may leave.
 const TYPED = {
   athleteName: 'Synthetic Boxer Name',
@@ -77,6 +80,8 @@ const TYPED = {
   note: 'TYPED-GOLD-NOTE',
   adjudicationNote: 'TYPED-ADJUDICATION-NOTE',
   settled: 'TYPED-SETTLED-VALUE',
+  fileTitle: 'TYPED-FILE-TITLE',
+  fileNote: 'TYPED-FILE-NOTE',
 };
 // The unconfirmed take's own marks, so its absence can be seen in a manifest that carries no ids.
 const UNCONFIRMED_START_MS = 7_777;
@@ -87,6 +92,7 @@ let db: Client;
 let exportModule: typeof import('./teachShadow/trainingExport');
 const ids = new Set<string>(); // every database id the fixture makes
 const takes: Record<string, string> = {};
+const takeGroups: Record<string, Array<string | null>> = {};
 const heldOut: Record<string, string> = {};
 let boxerCount = 0;
 let lockedRecord: string;
@@ -143,6 +149,7 @@ async function take(
 ): Promise<string[]> {
   const fixture = await seedCaptureTake(db, { organizationId, createdByAccountId: COACH_A, suffix: name });
   takes[name] = fixture.captureTakeId;
+  takeGroups[name] = [f1, f2];
   ids.add(fixture.captureTakeId).add(fixture.recordingSessionId);
   await db.query(
     `update pilot.capture_takes set fighter_1_boxer_group_id = $2, fighter_2_boxer_group_id = $3,
@@ -158,7 +165,8 @@ async function take(
       organization_id: organizationId,
       uploaded_by_account_id: COACH_A,
       athlete_id: null,
-      title: 'Sparring',
+      title: TYPED.fileTitle,
+      notes: TYPED.fileNote,
       blob_path: `${TYPED.blobPath}/${videoId}`,
       file_name: TYPED.fileName,
       file_size_bytes: 2048,
@@ -364,9 +372,9 @@ async function goldRecord(
   return goldRecordId;
 }
 
-/** Runs one export on `db` inside a transaction the test holds, as the route will; commits unless told to roll back. */
+/** Runs one export on `db` inside a REPEATABLE READ transaction the test holds, as the route will; commits unless told to roll back. */
 async function runExport(organizationId = ORG, { rollback = false } = {}) {
-  await db.query('begin');
+  await db.query('begin isolation level repeatable read');
   try {
     const result = await exportModule.exportTrainingData(db, organizationId);
     await db.query(rollback ? 'rollback' : 'commit');
@@ -393,6 +401,17 @@ async function itemsOf(exportId: string) {
       where organization_id = $1 and training_export_id = $2 order by file_key`,
     [ORG, exportId],
   )).rows;
+}
+
+/** Each key's number: its rank by sha256(export id + ':' + key) among `keys`. */
+function rank(exportId: string, keys: Array<string | null>): Map<string | null, number> {
+  const hash = (key: string) => crypto.createHash('sha256').update(`${exportId}:${key}`).digest('hex');
+  const distinct = [...new Set(keys.filter((key): key is string => key !== null))];
+  return new Map(distinct.sort((a, b) => (hash(a) < hash(b) ? -1 : 1)).map((key, index) => [key, index + 1]));
+}
+
+async function exportCount(): Promise<number> {
+  return (await db.query<{ n: number }>('select count(*)::int as n from pilot.teach_training_exports where organization_id = $1', [ORG])).rows[0].n;
 }
 
 function splitsByTake(items: Array<{ capture_take_id: string; split: string }>): Record<string, string> {
@@ -514,8 +533,11 @@ beforeAll(async () => {
 
   // EARLIER: an earlier export carried it as test. Written as the module writes one (8a-Q2 A): the export row with
   // exported_at left to its default, then its item, in one transaction; the item names the file's own take, once.
+  // EARLIER GONE: the earlier export's file of this take is deleted since, so its item's file id is null.
   const [earlierFile] = await take('earlier', { f1: await boxer() });
   await reading(await clip(earlierFile), COACH_A);
+  const [earlierGoneFile, earlierGoneDeleted] = await take('earlierGone', { f1: await boxer(), statuses: ['ready', 'ready'] });
+  await reading(await clip(earlierGoneFile), COACH_B);
   await db.query('begin');
   await insertRow('pilot.teach_training_exports', {
     training_export_id: EARLIER_EXPORT,
@@ -532,7 +554,17 @@ beforeAll(async () => {
     video_session_id: earlierFile,
     split: 'test',
   });
+  await insertRow('pilot.teach_training_export_items', {
+    organization_id: ORG,
+    training_export_id: EARLIER_EXPORT,
+    file_key: 2,
+    take_key: 2,
+    capture_take_id: takes.earlierGone,
+    video_session_id: earlierGoneDeleted,
+    split: 'test',
+  });
   await db.query('commit');
+  await db.query('delete from pilot.video_sessions where organization_id = $1 and video_session_id = $2', [ORG, earlierGoneDeleted]);
 
   // LEFT OUT. Unconfirmed: two readings and an event-only gold record (no body points), TRAINING_ELIGIBLE.
   const [unconfirmedFile] = await take('unconfirmed', { adults: false, f1: await boxer() });
@@ -548,6 +580,14 @@ beforeAll(async () => {
   await reading(await clip(ungroupedFile), COACH_A);
   const [noFighter2File] = await take('noFighter2', { f1: await boxer() });
   await reading(await clip(noFighter2File), COACH_A, { actor: 'fighter_2' });
+  // Gold settles the actor as Fighter 2 on a take with no Fighter 2 group, its readings naming Fighter 1 only.
+  const [goldFighter2File] = await take('goldFighter2', { f1: await boxer() });
+  const goldFighter2Clip = await clip(goldFighter2File);
+  await goldRecord(goldFighter2Clip, goldFighter2File, await reading(goldFighter2Clip, COACH_A), await reading(goldFighter2Clip, COACH_B), {
+    state: 'gold',
+    eligibility: 'TRAINING_ELIGIBLE',
+    fields: [{ name: 'actor_track', value: 'fighter_2' }],
+  });
   const [archivedFile] = await take('archived', { f1: await boxer(), statuses: ['archived'] });
   await reading(await clip(archivedFile), COACH_A);
   const [processingFile] = await take('processing', { f1: await boxer(), statuses: ['processing'] });
@@ -561,7 +601,8 @@ beforeAll(async () => {
     video_session_id: filmStudy,
     organization_id: ORG,
     uploaded_by_account_id: COACH_A,
-    title: 'Film',
+    title: TYPED.fileTitle,
+    notes: TYPED.fileNote,
     blob_path: TYPED.blobPath,
     file_name: TYPED.fileName,
     file_size_bytes: 2048,
@@ -593,7 +634,9 @@ afterAll(async () => {
   await fs.rm(DATA_DIR, { recursive: true, force: true });
 });
 
-const EXPECTED_SPLITS = { train: 'train', validation: 'validation', locked: 'test', heldFighter1: 'test', heldFighter2: 'test', earlier: 'test' };
+const EXPECTED_SPLITS = {
+  train: 'train', validation: 'validation', locked: 'test', heldFighter1: 'test', heldFighter2: 'test', earlier: 'test', earlierGone: 'test',
+};
 
 describe('the governed export', () => {
   test('the log row and one item per file are written on the caller\'s transaction, with the manifest\'s hash', async () => {
@@ -616,7 +659,7 @@ describe('the governed export', () => {
     expect(items.map((item) => [item.file_key, item.take_key, item.split])).toEqual(
       result.manifest.files.map((file) => [file.file, file.take, result.manifest.takes.find((t) => t.take === file.take)?.split]),
     );
-    expect(result.filesBySplit).toEqual({ train: 1, validation: 1, test: 4 });
+    expect(result.filesBySplit).toEqual({ train: 1, validation: 1, test: 5 });
     // As 8a-Q2 A's insert guard will hold: each item names its file's own take, and each file once.
     const shape = await db.query(
       `select count(*)::int as items, count(distinct i.video_session_id)::int as files,
@@ -626,10 +669,13 @@ describe('the governed export', () => {
         where i.organization_id = $1 and i.training_export_id = $2`,
       [ORG, result.exportId],
     );
-    expect(shape.rows).toEqual([{ items: 6, files: 6, other_take: 0 }]);
+    expect(shape.rows).toEqual([{ items: 7, files: 7, other_take: 0 }]);
   });
 
   test('a held-out boxer\'s take never reaches train; a LOCKED_TEST record on any clip of it, or an earlier export\'s test, puts it in test; VALIDATION_ONLY gold, validation; else train', async () => {
+    // The earlier item whose file is gone still names its take, and carries it to test.
+    const gone = await db.query('select video_session_id from pilot.teach_training_export_items where training_export_id = $1 and capture_take_id = $2', [EARLIER_EXPORT, takes.earlierGone]);
+    expect(gone.rows).toEqual([{ video_session_id: null }]);
     const result = await runExport();
     expect(splitsByTake(await itemsOf(result.exportId))).toEqual(EXPECTED_SPLITS);
     expect(result.manifest.boxers.filter((entry) => entry.held_out)).toHaveLength(2);
@@ -657,7 +703,7 @@ describe('the governed export', () => {
     expect(result.leftOut).toEqual({
       [LEFT_OUT.notAdultsOnly]: 1,
       [LEFT_OUT.noFighter1]: 1,
-      [LEFT_OUT.noFighter2]: 1,
+      [LEFT_OUT.noFighter2]: 2,
       [LEFT_OUT.noReadyFile]: 2,
       [LEFT_OUT.otherFighter]: 1,
     });
@@ -672,27 +718,65 @@ describe('the governed export', () => {
     expect(JSON.stringify(manifest.gold)).not.toContain('rear_uppercut');
   });
 
+  /** The train clip: the one clip with a second pass. Its readings, and each coach's number in this export. */
+  function trainClipOf(manifest: Awaited<ReturnType<typeof runExport>>['manifest']) {
+    const clipNo = manifest.readings.find((entry) => entry.pass === 2)?.clip;
+    const coachNo = rank(manifest.export_id, [COACH_A, COACH_B]);
+    const onClip = manifest.readings.filter((entry) => entry.clip === clipNo);
+    const eventOf = (coach: string, pass: number) =>
+      (onClip.find((entry) => entry.coach === `coach ${coachNo.get(coach)}` && entry.pass === pass)?.events as Array<{ event: number }>)[0].event;
+    return { clipNo, coachNo, onClip, eventOf };
+  }
+
   test('only gold-state records go out, with settled values from their closed lists only and whose body points they took', async () => {
     const { manifest } = await runExport();
-    expect(manifest.gold).toEqual([
-      { clip: 1, eligibility: 'TRAINING_ELIGIBLE', resolution: 'accept_a', event_a: 1, event_b: 2, settled: { punch_type: 'lead_straight' }, body_points_from: 'a' },
-      { clip: 3, eligibility: 'VALIDATION_ONLY', resolution: 'accept_a', event_a: expect.any(Number), event_b: expect.any(Number), settled: {}, body_points_from: null },
-    ]);
+    const { clipNo, eventOf } = trainClipOf(manifest);
+    expect(manifest.gold).toHaveLength(2);
+    expect(manifest.gold).toEqual(expect.arrayContaining([
+      { clip: clipNo, eligibility: 'TRAINING_ELIGIBLE', resolution: 'accept_a', event_a: eventOf(COACH_A, 1), event_b: eventOf(COACH_B, 1), settled: { punch_type: 'lead_straight' }, body_points_from: 'a' },
+      { clip: expect.any(Number), eligibility: 'VALIDATION_ONLY', resolution: 'accept_a', event_a: expect.any(Number), event_b: expect.any(Number), settled: {}, body_points_from: null },
+    ]));
+    expect(manifest.gold.map((record) => record.clip)).toEqual(manifest.gold.map((record) => record.clip).sort((a, b) => a - b));
   });
 
   test('submitted 0.4 and 0.5 readings only, every pass; a reading naming another fighter is left out; a coach keeps one number', async () => {
     const { manifest } = await runExport();
-    expect(manifest.readings.filter((entry) => entry.clip === 1).map((entry) => [entry.coach, entry.pass, entry.ontology_version])).toEqual([
-      ['coach 1', 1, V04],
-      ['coach 2', 1, V04],
-      ['coach 1', 2, V04],
-    ]);
+    const { coachNo, onClip } = trainClipOf(manifest);
+    const [coachA, coachB] = [`coach ${coachNo.get(COACH_A)}`, `coach ${coachNo.get(COACH_B)}`];
+    expect(onClip.map((entry) => [entry.coach, entry.pass, entry.ontology_version])).toEqual(expect.arrayContaining([
+      [coachA, 1, V04],
+      [coachB, 1, V04],
+      [coachA, 2, V04],
+    ]));
+    expect(onClip).toHaveLength(3);
     expect(new Set(manifest.readings.map((entry) => entry.coach))).toEqual(new Set(['coach 1', 'coach 2']));
+  });
+
+  test('takes, files and boxers are numbered by sha256(export id:row id), not in the order they were made', async () => {
+    const result = await runExport();
+    const items = await itemsOf(result.exportId);
+    const takeNo = rank(result.exportId, items.map((item) => item.capture_take_id));
+    const fileNo = rank(result.exportId, items.map((item) => item.video_session_id));
+    expect(items.map((item) => [item.take_key, item.file_key])).toEqual(items.map((item) => [takeNo.get(item.capture_take_id), fileNo.get(item.video_session_id)]));
+    const byId = Object.fromEntries(Object.entries(takes).map(([name, id]) => [id, name]));
+    const groups = items.map((item) => takeGroups[byId[item.capture_take_id]]);
+    const boxerNo = rank(result.exportId, groups.flat());
+    expect(boxerNo.size).toBe(8);
+    for (const [index, item] of items.entries()) {
+      const [f1, f2] = groups[index].map((group) => (group === null ? null : `boxer ${boxerNo.get(group)}`));
+      expect(result.manifest.takes.find((entry) => entry.take === item.take_key)).toMatchObject({ fighter_1: f1, fighter_2: f2 });
+    }
+    expect(result.manifest.takes.map((entry) => entry.take)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(result.manifest.boxers.map((entry) => entry.boxer)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((number) => `boxer ${number}`));
   });
 
   test('a not_visible point is written as not_visible with no position; a placed point carries x and y; none is missing', async () => {
     const { manifest } = await runExport();
-    const [first] = manifest.readings[0].events as Array<{ moments: Array<{ slot: string; points: Array<Record<string, unknown>> }> }>;
+    type Moments = Array<{ moments: Array<{ slot: string; points: Array<Record<string, unknown>> }> }>;
+    const chinHidden = manifest.readings.filter((entry) =>
+      (entry.events as Moments).some((event) => event.moments.some((moment) => moment.points.some((p) => p.code === 'chin' && p.state === 'not_visible'))));
+    expect(chinHidden).toHaveLength(1);
+    const [first] = chinHidden[0].events as Moments;
     expect(first.moments.map((moment) => moment.slot)).toEqual(['start', 'middle', 'end']);
     for (const moment of first.moments) {
       expect(moment.points).toHaveLength(BODY_POINTS_BY_VERSION[V04].length);
@@ -726,22 +810,63 @@ describe('the governed export', () => {
     ]);
     expect([...keys].filter((key) => !allowed.has(key))).toEqual([]);
 
-    const scanned = [...ids, ...ACCOUNTS, ATHLETE, EARLIER_EXPORT, ...Object.values(TYPED)];
+    // The capture session's join code and training context, as stored.
+    const sessions = await db.query<{ join_code: string; training_context: string }>(
+      'select join_code, training_context from pilot.recording_sessions where organization_id = $1',
+      [ORG],
+    );
+    const sessionValues = sessions.rows.flatMap((row) => [row.join_code, row.training_context]);
+    expect(sessionValues).toContain('heavy_bag');
+    const scanned = [...ids, ...ACCOUNTS, ATHLETE, EARLIER_EXPORT, ...Object.values(TYPED), ...sessionValues];
     expect(scanned.length).toBeGreaterThan(150);
     for (const value of scanned) expect(manifestJson).not.toContain(value);
     // The gym's boxer letters, and any wall-clock time.
-    expect(manifestJson).not.toMatch(/Boxer [A-Z]|\d{4}-\d{2}-\d{2}T/);
+    expect(manifestJson).not.toMatch(/Boxer [A-Z]/);
+    expect(manifestJson).not.toMatch(WALL_CLOCK);
     expect(manifestJson).toContain(exportId);
   });
 
   test('a gym with nothing to export is refused and writes nothing', async () => {
     const refused = await errorOf(runExport(EMPTY_ORG));
-    expect(refused).toMatchObject({ status: 409, code: 'TEACH_TRAINING_EXPORT_EMPTY' });
+    expect(refused).toMatchObject({ status: 409, code: 'TEACH_TRAINING_EXPORT_EMPTY', leftOut: {} });
     expect((await db.query('select 1 from pilot.teach_training_exports where organization_id = $1', [EMPTY_ORG])).rows).toEqual([]);
   });
 
-  test('before the export tables exist, it refuses as not set up (503)', async () => {
+  test('a READ COMMITTED transaction is refused, with a plain error, before anything is written', async () => {
+    const before = await exportCount();
     await db.query('begin');
+    try {
+      const refused = await errorOf(exportModule.exportTrainingData(db, ORG));
+      expect(refused?.message).toBe(ISOLATION_REFUSAL);
+      expect(refused).not.toHaveProperty('status');
+    } finally {
+      await db.query('rollback');
+    }
+    expect(await exportCount()).toBe(before);
+  });
+
+  test('the log row and its items are one statement: with no BEGIN, a refused item leaves no log row, and an unrefused one is written whole', async () => {
+    const before = await exportCount();
+    await db.query(`create function public.txpg_refuse_item() returns trigger language plpgsql as $$ begin raise exception 'TXPG_ITEM_REFUSED'; end $$`);
+    await db.query('create trigger txpg_refuse_item before insert on pilot.teach_training_export_items for each row execute function public.txpg_refuse_item()');
+    // Each statement its own REPEATABLE READ transaction: what a caller that forgot BEGIN gets.
+    await db.query(`set default_transaction_isolation = 'repeatable read'`);
+    try {
+      expect((await errorOf(exportModule.exportTrainingData(db, ORG)))?.message).toBe('TXPG_ITEM_REFUSED');
+      expect(await exportCount()).toBe(before);
+      await db.query('drop trigger txpg_refuse_item on pilot.teach_training_export_items');
+      const result = await exportModule.exportTrainingData(db, ORG);
+      expect(await itemsOf(result.exportId)).toHaveLength(7);
+      expect(await exportCount()).toBe(before + 1);
+    } finally {
+      await db.query('reset default_transaction_isolation');
+      await db.query('drop trigger if exists txpg_refuse_item on pilot.teach_training_export_items');
+      await db.query('drop function public.txpg_refuse_item()');
+    }
+  });
+
+  test('before the export tables exist, it refuses as not set up (503)', async () => {
+    await db.query('begin isolation level repeatable read');
     try {
       await db.query('drop table pilot.teach_training_export_items');
       const refused = await errorOf(exportModule.exportTrainingData(db, ORG));
