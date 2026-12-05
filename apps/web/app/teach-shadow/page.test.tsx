@@ -32,6 +32,13 @@ jest.mock('@/components/LabellingPinPanel', () => ({
   default: () => <div data-testid="labelling-pin-panel" />,
 }));
 
+// Start labelling mode reads the session and its own route; it has its own
+// suite (components/StartLabellingModePanel.test.tsx).
+jest.mock('@/components/StartLabellingModePanel', () => ({
+  __esModule: true,
+  default: () => <div data-testid="start-labelling-mode-panel" />,
+}));
+
 jest.mock('next/link', () => ({
   __esModule: true,
   default: ({ children, href }: { readonly children: ReactNode; readonly href: string }) => (
