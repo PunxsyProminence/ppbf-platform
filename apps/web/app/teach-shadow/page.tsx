@@ -7,6 +7,7 @@ import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
 import LabellingPinPanel from '@/components/LabellingPinPanel';
+import StartLabellingModePanel from '@/components/StartLabellingModePanel';
 import { cameraViewWords } from '@/src/server/pilot/teachShadow/cameraFacts';
 
 /*
@@ -1046,6 +1047,10 @@ export default function TeachShadowHomePage() {
           {/* The member's own labelling PIN (lane OFF, OFF-3). Draws nothing
               for a session the labeller-pin route refuses. */}
           <LabellingPinPanel />
+
+          {/* Start labelling mode on this device (PUNCH-1 4b). Coaches and
+              organization admins only; draws nothing for anyone else. */}
+          <StartLabellingModePanel />
 
           <div className="mt-[var(--s6)] flex flex-wrap gap-[var(--s3)]">
             <BackHome />
