@@ -140,6 +140,15 @@ resource app 'Microsoft.App/containerApps@2026-01-01' = {
                     path: '/health'
                     port: appPort
                     scheme: 'HTTP'
+                    // The bridge's MCP host-header check runs before /health and
+                    // the probe's default Host is the pod IP, which MCP_ALLOWED_HOSTS
+                    // does not list (403, replica stopped; #2150).
+                    httpHeaders: [
+                      {
+                        name: 'Host'
+                        value: 'localhost'
+                      }
+                    ]
                   }
                   initialDelaySeconds: 10
                   periodSeconds: 30
