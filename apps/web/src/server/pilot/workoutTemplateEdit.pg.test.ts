@@ -469,6 +469,45 @@ describe('editing a workout template', () => {
     expect(await edit(org, { template_id: 'wtp_same', session_type: 'technical', coach_notes: '' })).toMatchObject({ changed: false });
   });
 
+  // Jason, 2026-12-04 (lane NOTSET): a coach may leave a template's difficulty and length "not set".
+  it('sets either field to not set (NULL) on its own as a new version, the old keeps its value; not set again is no edit; one set back is', async () => {
+    const org = await newGym();
+    await seedDrill(org, 'drl_jab', 'Jab');
+    await seedTemplate(org, 'wtp_notset', 'Not set', 'drl_jab');
+
+    // Difficulty alone: length untouched.
+    expect(await edit(org, { template_id: 'wtp_notset', difficulty: null }))
+      .toMatchObject({ changed: true, version: 2, edited: ['difficulty'] });
+    const [v1, v2] = await versionsOf(org, 'wtp_notset');
+    expect(v1).toMatchObject({ difficulty: 'intermediate', duration_minutes: 45, active: false });
+    expect(v2).toMatchObject({ difficulty: null, duration_minutes: 45, active: true, session_type: 'technical', intent: 'Old intent.' });
+    expect((await itemsOf(org, v2.template_id)).map((item) => item.block)).toEqual(['warmup', 'technical', 'cooldown']);
+
+    // Length alone: difficulty stays not set.
+    expect(await edit(org, { template_id: v2.template_id, duration_minutes: null }))
+      .toMatchObject({ changed: true, version: 3, edited: ['duration_minutes'] });
+    const v3 = (await versionsOf(org, 'wtp_notset'))[2];
+    // Each labelled as the coach's edit, not as the import's draft any more.
+    const labels = await labelsOf(org, 'wtp_notset', 3);
+    for (const field of ['difficulty', 'duration_minutes']) {
+      expect(labels.field_labels[field]).toMatchObject({ status: 'REPORTED', sources: ['In-app edit'] });
+      expect(labels.field_labels[field].draft).toBeUndefined();
+    }
+
+    // Not set sent again, as null or as a blank difficulty: no edit, nothing written.
+    expect(await edit(org, { template_id: v3.template_id, difficulty: '', duration_minutes: null })).toMatchObject({ changed: false, version: 3, edited: [] });
+    expect(await versionsOf(org, 'wtp_notset')).toHaveLength(3);
+
+    // One set back: the next version; the other stays not set.
+    expect(await edit(org, { template_id: v3.template_id, duration_minutes: 30 })).toMatchObject({ changed: true, version: 4, edited: ['duration_minutes'] });
+    expect((await versionsOf(org, 'wtp_notset')).map((row) => [row.version, row.difficulty, row.duration_minutes])).toEqual([
+      [1, 'intermediate', 45],
+      [2, null, 45],
+      [3, null, null],
+      [4, null, 30],
+    ]);
+  });
+
   it("refuses a version that is no longer current, and another gym's template", async () => {
     const orgA = await newGym();
     const orgB = await newGym();

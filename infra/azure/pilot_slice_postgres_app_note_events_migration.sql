@@ -6,7 +6,7 @@
 -- WHAT A ROW IS. One showing of one app note to one member of staff: which
 -- note (the nine keys of the Backbone spine's app_notes), which member it is
 -- about, the save it rode on (a sparring segment, a sparring incident, a bout,
--- a drill assignment or a workout issue), whether it showed in full or as a
+-- a drill assignment, a workout issue or a session's end), whether it showed in full or as a
 -- badge, when and to whom -- and, when someone taps "seen", who and when (no
 -- reason asked).
 --
@@ -69,8 +69,12 @@ alter table pilot.app_note_events
   -- place, because this file drops and re-adds every check on each run: a
   -- later file widening it would have this one put the narrow check back at
   -- the next release.
+  -- session_run (SP-14; lane SP14, PR SP14-1; plan PR #2410, OVERWATCH GO):
+  -- a session ended with a member at controlled or open sparring and no
+  -- sparring segment for that member that day; the source id is the run_id
+  -- (pilot.session_script_runs). Widened here, in place, for the same reason.
   add constraint pilot_app_note_events_source_kind_check check (
-    source_kind in ('sparring_exposure', 'sparring_incident', 'bout_record', 'drill_assignment', 'workout_issue')
+    source_kind in ('sparring_exposure', 'sparring_incident', 'bout_record', 'drill_assignment', 'workout_issue', 'session_run')
   ),
   add constraint pilot_app_note_events_source_id_check check (length(btrim(source_id)) between 1 and 200),
   add constraint pilot_app_note_events_display_check check (display in ('full', 'badge')),

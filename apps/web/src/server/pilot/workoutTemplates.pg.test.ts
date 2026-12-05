@@ -88,6 +88,7 @@ let drillLibraryMigrationSql: string;
 let vocabularyWideningSql: string;
 let migrationSql: string;
 let detailsMigrationSql: string;
+let notSetMigrationSql: string;
 let baseSchemaSql: string;
 let applyDrillLibraryMigrationTransaction: (client: Client, sql: string) => Promise<void>;
 let applyMigrationTransaction: (client: Client, sql: string) => Promise<void>;
@@ -234,6 +235,7 @@ beforeAll(async () => {
   );
   migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
   detailsMigrationSql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_workout_template_details_migration.sql'), 'utf8');
+  notSetMigrationSql = await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_workout_template_not_set_migration.sql'), 'utf8');
 
   const drillLibraryRunnerModule = await nativeDynamicImport(pathToFileURL(DRILL_LIBRARY_RUNNER_PATH).href);
   applyDrillLibraryMigrationTransaction = drillLibraryRunnerModule.applyMigrationTransaction as (
@@ -626,6 +628,43 @@ describe('workoutTemplates.ts read functions', () => {
       // distinguishing "this filter works" from "this filter matches
       // everything", which the positive cases alone cannot.
       expect(await listWorkoutTemplates(ORG_A, { sessionType: 'sparring' })).toEqual([]);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  // Jason, 2026-12-04 (lane NOTSET): a template's difficulty may be not set (NULL). It is no
+  // difficulty, so a difficulty filter leaves it out. The list's `order by session_type, difficulty,
+  // name` puts it after the set ones of its session type: an ascending order sorts NULL last.
+  test('a not-set difficulty: every difficulty filter leaves it out, and the list puts it after the set ones', async () => {
+    const client = await freshDatabase('ppbf_test_wtpl_not_set');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      await client.query(detailsMigrationSql);
+      await client.query(notSetMigrationSql);
+      // Named "A ..." so that, were NULL sorted first, it would lead its session type.
+      await client.query(
+        `insert into pilot.workout_templates
+           (organization_id, template_id, lineage_id, name, session_type, difficulty, age_band, active, duration_minutes, intent)
+         values ($1,'tpl-not-set','tpl-not-set','A not set','technical',null,'any',true,null,'Test intent')`,
+        [ORG_A],
+      );
+      await insertTemplate(client, 'tpl-elite', 'Elite technical', { difficulty: 'elite' });
+      await insertTemplate(client, 'tpl-beginner', 'Beginner technical', { difficulty: 'beginner' });
+      await insertTemplate(client, 'tpl-cond', 'Conditioning', { sessionType: 'conditioning' });
+
+      expect((await listWorkoutTemplates(ORG_A)).map((t) => [t.template_id, t.difficulty, t.duration_minutes])).toEqual([
+        ['tpl-cond', 'intermediate', 45],
+        ['tpl-beginner', 'beginner', 45],
+        ['tpl-elite', 'elite', 45],
+        ['tpl-not-set', null, null],
+      ]);
+      for (const difficulty of ['beginner', 'intermediate', 'advanced', 'elite'] as const) {
+        expect((await listWorkoutTemplates(ORG_A, { difficulty })).map((t) => t.template_id)).not.toContain('tpl-not-set');
+      }
+      // The filter still narrows: elite returns the elite template alone.
+      expect((await listWorkoutTemplates(ORG_A, { difficulty: 'elite' })).map((t) => t.template_id)).toEqual(['tpl-elite']);
     } finally {
       activeClient = null;
       await client.end();
