@@ -327,7 +327,8 @@ afterAll(async () => {
       resolve();
     };
     // If the helper has not exited by the deadline, kill it outright so the
-    // directory is not removed while Postgres is still writing into it.
+    // wait ends. This kills only the helper: its detached janitor reaps
+    // Postgres, and the retrying rm below covers the directory.
     const safetyTimer = setTimeout(() => {
       serverProcess.kill('SIGKILL');
       setTimeout(finish, 1_000).unref();
