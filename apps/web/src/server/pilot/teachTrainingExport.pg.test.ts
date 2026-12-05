@@ -970,10 +970,20 @@ describe('the export list', () => {
       export_id: result.exportId,
       exported_at: expect.any(Date),
       ontology_versions: [V04],
-      files_by_split: { train: 1, validation: 1, test: 5 },
+      // The list counts the stored items; the export counted what it wrote. Earlier tests'
+      // exports change which split a take lands in, so compare the two, not fixed numbers.
+      files_by_split: result.filesBySplit,
       footage_withdrawn_since: false,
       no_longer_confirmed_adults_only: false,
     });
+    const stored = await db.query<{ split: string; n: number }>(
+      'select split, count(*)::int as n from pilot.teach_training_export_items where organization_id = $1 and training_export_id = $2 group by split',
+      [ORG, result.exportId],
+    );
+    expect(Object.fromEntries(stored.rows.map((row) => [row.split, row.n]))).toEqual(
+      Object.fromEntries(Object.entries(result.filesBySplit).filter(([, n]) => n > 0)),
+    );
+    expect(Object.values(result.filesBySplit).reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
     expect(list.map((row) => row.exported_at.getTime())).toEqual(list.map((row) => row.exported_at.getTime()).sort((a, b) => b - a));
     // The earlier export's second file was deleted, so its item's file id is null.
     expect(await rowOf(EARLIER_EXPORT)).toMatchObject({ files_by_split: { train: 0, validation: 0, test: 2 }, footage_withdrawn_since: true, no_longer_confirmed_adults_only: false });
