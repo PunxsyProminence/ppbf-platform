@@ -181,7 +181,7 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 | OD-2026-11-17-004 | 2026-11-17 | Rule 6 proposals for a later app-side decision: a rest/away mark with a rated share, and no load ratio for under-18s and their parents; nothing changes now: "A: Rest/away mark + rated share (Recommended)"; "A: No ratio for under-18s; plain numbers (Recommended)" | RECONSTRUCTED |  | yes |
 | OD-2026-11-17-003 | 2026-11-17 | The D-PK19 finding is context only beside the live load-jump rule (Rule 6); one short follow-up finding on rest weeks and minors: "A: Context only (Recommended)"; "A: Yes, one short finding on both (Recommended)" | RECONSTRUCTED |  |  |
 | OD-2026-11-17-002 | 2026-11-17 | Sparring minutes in frozen templates load as labelled information; the no-preset-sparring-volume check stays | PRIMARY |  | yes |
-| OD-2026-11-17-001 | 2026-11-17 | Blank required fields on frozen session templates are AI-drafted, labelled and checked by the lane's two reviewers | PRIMARY |  | yes |
+| OD-2026-11-17-001 | 2026-11-17 | Blank required fields on frozen session templates are AI-drafted, labelled and checked by the lane's two reviewers | PRIMARY | partly replaced by OD-2026-12-04-004 (workout-template length and difficulty may be "not set" instead of AI-drafted) (2026-12-05) | yes |
 | OD-2026-11-16-006 | 2026-11-16 | A Claude Science research session defines the D-PK19 load metrics (ACWR, fitness-fatigue model, change-score error); one findings file, nothing built | RECONSTRUCTED |  |  |
 | OD-2026-11-16-005 | 2026-11-16 | Amateur + pro runs beside the catalog lane and loads when ready; at most two Claude Code build lanes, the research session the third stream: "B: Amateur + pro now; load when ready"; "A: No third build lane; research is the third (Recommended)" | RECONSTRUCTED | partly replaced by OD-2026-11-17-005 (lane order) (2026-11-17) |  |
 | OD-2026-11-16-004 | 2026-11-16 | Fight-week weigh-in sheets (DOC-154): the app shows the USA Boxing day-of weigh-in line, the ACSM minors line and the 'Sodium matters' line beside the sheet lines, nothing on the sheets edited: "A: Show rule line beside sheet line (Recommended)"; "A: Show all three lines beside the sheet (Recommended)" | RECONSTRUCTED |  | yes |
@@ -5922,6 +5922,8 @@ Both are proposals for a later app-side decision on Rule 6. Nothing changes in t
 **Not ruled here:** required fields other than these four; reach to later lanes (its plain principle reaches the amateur + pro lane's templates: apply, do not ask again).
 
 **Status:** recorded 2026-11-17 by PR; lane YR builds it.
+
+**Status, 2026-12-05:** partly replaced by OD-2026-12-04-004 (workout-template length and difficulty may be "not set" instead of AI-drafted). The newer entry's own words: "let get this in Workout templates showing "not set" for length and difficulty."
 
 ---
 
