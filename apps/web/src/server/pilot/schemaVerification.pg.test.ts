@@ -102,9 +102,13 @@ async function applyEverything(): Promise<void> {
   // Several increments depend on earlier ones, and a handful will fail on a
   // first pass because of it. Repeat until nothing new applies -- every
   // migration here is idempotent, which is the property the rebuild path
-  // already relies on.
+  // already relies on. A pass that applies nothing ends the loop, so the cap
+  // only bounds a runaway. It was 4 until calibration-gold-body-points (PR 7a):
+  // in name order that file comes before calibration-gold, which needs the
+  // adjudication migration, which itself only applies on the fourth pass, so
+  // it needs a fifth.
   let remaining = files.filter((name) => name !== 'pilot_slice_postgres.sql');
-  for (let pass = 0; pass < 4 && remaining.length > 0; pass += 1) {
+  for (let pass = 0; pass < 10 && remaining.length > 0; pass += 1) {
     const failed: string[] = [];
     for (const name of remaining) {
       try {

@@ -80,8 +80,11 @@
 -- THESE MARKS GATE NOTHING. "Filming for teaching the ml should never be
 -- restricted." (OD-2026-09-28-006 ruling 2.) Recording, attaching, cutting,
 -- labelling and agreement read none of these columns and work the same
--- whether a take is marked or not. Only the governed export (item 8, a later
--- PR) reads them, to keep unconfirmed takes out of training.
+-- whether a take is marked or not. The governed export (item 8, a later PR)
+-- reads them, to keep unconfirmed takes out of training. One more reader, by
+-- name (OVERWATCH 7412772776, 7-Q4 A): the gold body-reading guard
+-- (calibration-gold-body-points) refuses a gold record's body points from a
+-- take not confirmed adults-only.
 --
 -- EXISTING ROWS. Nothing is backfilled, for the reason the capture-sessions
 -- migration gives: "there is no honest value to backfill". Every existing take

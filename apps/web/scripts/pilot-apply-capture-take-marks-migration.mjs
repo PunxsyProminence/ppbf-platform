@@ -56,6 +56,9 @@ const DEFAULT_COLLATION = "(select oid from pg_collation where collname = 'defau
 // the members table would otherwise pass (create table if not exists leaves it as it is). Its exact
 // live columns, its exact constraints, and exactly the two take keys pointing at it. A later
 // migration that adds to this table changes this list by name, which is the point.
+// calibration-gold-body-points adds the held-out key, from pilot.teach_heldout_boxer_groups. It
+// runs after this migration in the `all` list, so a database holds the two take keys alone or
+// with that one: both are accepted, and each key only from its own table.
 const BOXER_GROUP_COLUMNS = ['boxer_group_id', 'created_at', 'group_number', 'organization_id'];
 const BOXER_GROUP_CONSTRAINTS = [
   'teach_boxer_groups_id_is_uuid',
@@ -64,7 +67,8 @@ const BOXER_GROUP_CONSTRAINTS = [
   'teach_boxer_groups_org_scoped_unique',
   'teach_boxer_groups_pkey',
 ];
-const BOXER_GROUP_KEYS_IN = ['capture_takes_fighter_1_boxer_group_fk', 'capture_takes_fighter_2_boxer_group_fk'];
+const HELDOUT_KEY = 'teach_heldout_boxer_groups_boxer_group_fk';
+const BOXER_GROUP_KEYS_IN = ['capture_takes_fighter_1_boxer_group_fk', 'capture_takes_fighter_2_boxer_group_fk', HELDOUT_KEY];
 
 const quote = (text) => `'${text.replace(/'/g, "''")}'`;
 const textArray = (values) => `array[${values.map(quote).join(', ')}]::text[]`;
@@ -167,9 +171,11 @@ const READINESS_QUERY = `
     ${GROUPS} is not null and ${TAKES} is not null
       and array(select c.conname::text from pg_constraint c
                  where c.confrelid = ${GROUPS} and c.contype = 'f' order by 1)
-          = ${textArray(BOXER_GROUP_KEYS_IN)}
+          in (${textArray(BOXER_GROUP_KEYS_IN)}, ${textArray(BOXER_GROUP_KEYS_IN.filter((key) => key !== HELDOUT_KEY))})
       and not exists (select 1 from pg_constraint c
-                       where c.confrelid = ${GROUPS} and c.contype = 'f' and c.conrelid <> ${TAKES})
+                       where c.confrelid = ${GROUPS} and c.contype = 'f'
+                         and c.conrelid is distinct from (case c.conname when ${quote(HELDOUT_KEY)}
+                           then to_regclass('pilot.teach_heldout_boxer_groups') else ${TAKES} end))
       as boxer_groups_links_ready,
     ${TAKES} is not null and ${columnsAre(TAKES, [
       ['fighter_1_boxer_group_id', 'text', false, null],

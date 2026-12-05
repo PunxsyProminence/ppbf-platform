@@ -7,8 +7,8 @@
 // and teaching footage is never used to "assess, coach or report on the person
 // in it" (OD-2026-09-28-006). So three lines:
 //
-// 1. No runtime file but takeMarks.ts names the boxer-group table or the
-//    columns that point at it (migrations, their runner and tests may). 8b's
+// 1. No runtime file but takeMarks.ts names the boxer-group tables or the
+//    columns that point at them (migrations, their runner and tests may). 8b's
 //    export module, which joins the groups by name, adds itself here by name.
 // 2. No runtime file that names them names a participant table or the
 //    athletes table.
@@ -26,11 +26,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const GROUP_NAMES = ['teach_boxer_groups', 'fighter_1_boxer_group_id', 'fighter_2_boxer_group_id', 'adults_only_confirmed_at'];
+// teach_heldout_boxer_groups (calibration-gold-body-points, 7a) holds a boxer out of training: it
+// is a boxer-group table too, and its name does not contain 'teach_boxer_groups'.
+const GROUP_NAMES = [
+  'teach_boxer_groups',
+  'teach_heldout_boxer_groups',
+  'fighter_1_boxer_group_id',
+  'fighter_2_boxer_group_id',
+  'adults_only_confirmed_at',
+];
 const MAY_NAME_GROUPS = new Set([
   'apps/web/src/server/pilot/teachShadow/takeMarks.ts',
   // Its readiness check reads the catalog for the table, columns and keys; it reads no rows.
   'apps/web/scripts/pilot-apply-capture-take-marks-migration.mjs',
+  // 7a: its readiness reads the catalog for the held-out table's key into the groups; it reads no rows.
+  'apps/web/scripts/pilot-apply-calibration-gold-body-points-migration.mjs',
 ]);
 const PERSON_TABLES = [
   /\bcapture_participants\b/i,
@@ -112,6 +122,7 @@ describe('only takeMarks.ts names the boxer groups, and it never names who a per
 
   test('the checks match the ways a name is written', () => {
     expect(namesGroups('select * from pilot.TEACH_BOXER_GROUPS')).toBe(true);
+    expect(namesGroups('join pilot.Teach_Heldout_Boxer_Groups h using (boxer_group_id)')).toBe(true);
     expect(namesPerson('JOIN pilot.Athletes a')).toBe(true);
     for (const line of [
       "import { readTakeMarks } from '@/src/server/pilot/teachShadow/takeMarks';",
