@@ -595,7 +595,10 @@ async function takeBodyPoints(client: PoolClient, record: GoldRecordRow, side: '
   }
   // 7b-1-Q1 A (OVERWATCH 7441235955): only the current answer to a disagreement gives body points. A record whose
   // adjudication was corrected still promotes without them; what a correction does to the record itself is an open
-  // owner question, and this does not answer it.
+  // owner question, and this does not answer it. KNOWN GAP: no lock is shared with recordAdjudication (the revisions
+  // migration takes none, by decision), so a revision committed during this transaction is not seen and the reading
+  // is kept. That ends where "promoted, then corrected a moment later" ends: the open owner question. Closing it
+  // needs a lock outside this file, and so a ruling.
   if (!decision.is_current) {
     throw new ValidationError(
       'Missing body_points_from: a later revision corrected this adjudication, so it gives no body points',
