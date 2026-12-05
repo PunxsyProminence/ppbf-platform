@@ -91,10 +91,10 @@ concurrency:
 jobs:
   migrations:
     runs-on: ubuntu-latest
-    # SHARDED (FIX-CI, 2026-12-05). Measured on run 47493690011: 483 suites
+    # SHARDED (FIX-CI, 2026-12-05). Measured on run 47493690011: 465 suites
     # ran serially in 83.6 min (mean 10 s, median 4 s) against the old 90 min
     # cap, and 5 of the last 8 runs hit the cap. The suite count had grown
-    # about 4.6x since this job was sized for 105 suites.
+    # about 4.6x since this job was sized for about 105 suites (467 on 2026-12-05).
     #
     # Six legs, each its own runner, each running every sixth suite
     # (selectShard, the same function ci.yml's pg matrix uses). The suites'
@@ -261,7 +261,7 @@ jobs:
           if-no-files-found: error
 
   # Fails the run unless all six legs reported, none failed, and together they
-  # ran every suite discovery found. This is the "483 in, 483 out" check: a
+  # ran every suite discovery found. This is the "every suite in, every suite out" check: a
   # shard that silently ran too few suites cannot read as a clean gate.
   gate:
     needs: migrations
