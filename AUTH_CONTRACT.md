@@ -103,14 +103,19 @@ Status codes:
   (`Forbidden: PIN change required before using this account`); the sign-out
   reader's callers are pinned to this route and `logout-all` by
   `signOutGate.convention.test.ts`.
+- `200` also for a labelling session (PUNCH-1 item 4, ruling 4a-1-Q A): when
+  the sign-out reader finds nobody, the route tries `requireLabellingPrincipal`.
 - `401` no authenticated session (no cookie, or a token that is unknown,
   revoked, expired, or belongs to a deleted or inactive account)
 - `500` unexpected server failure
 
 Behavior: revokes the token server-side, writes a `logout` audit event, and
-clears the session cookie. `/api/pilot/auth/logout-all` uses the same gate and
-the same status codes; it revokes every session the account holds in the
-session's organization.
+clears the session cookie. For a labelling session it revokes every live row of
+its labelling mode, and the audit's details are
+`{ action: 'labelling_mode_logout' }`. `/api/pilot/auth/logout-all` uses the
+sign-out reader alone, with the same status codes, so it answers `401` to a
+labelling session; it revokes every session the account holds in the session's
+organization.
 
 ### POST /api/pilot/auth/session
 
@@ -218,6 +223,11 @@ answering a method the route does not export.
 - Cookie: `httpOnly`, `sameSite=lax`, `secure` in production, `path=/`,
   `maxAge = SESSION_ABSOLUTE_LIFETIME_SECONDS` from
   [sessionPolicy.ts](apps/web/src/server/pilot/sessionPolicy.ts).
+- A labelling session (PUNCH-1 item 4) is the exception: its row's key is
+  `'labelling:'` followed by the hash, and its cookie lives at most until its
+  mode ends (`maxAge` 3600 at the start, then the seconds left after a switch).
+  Only `requireLabellingPrincipal` admits it; every other session lookup
+  refuses it.
 - Logout revokes the stored token row and sets the cookie to empty with
   `maxAge: 0`.
 - Session lookup resolves the principal from the cookie, then joins to the

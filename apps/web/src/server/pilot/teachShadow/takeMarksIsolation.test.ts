@@ -53,6 +53,10 @@ const MAY_IMPORT_TAKE_MARKS = new Set([
   'apps/web/app/api/pilot/teach-shadow/boxer-groups/route.ts',
   // 1c: the take and file marks on the capture screen.
   'apps/web/app/api/pilot/video/capture-session/route.ts',
+  // 2b: the marks and file facts on the released list (the cut screen and the
+  // Teach Shadow home), and the angle on the held list (2a-Q1 A).
+  'apps/web/app/api/pilot/teach-shadow/held/route.ts',
+  'apps/web/app/api/pilot/teach-shadow/released/route.ts',
 ]);
 const IMPORTS_TAKE_MARKS = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"][^'"]*\/takeMarks(?:\.[cm]?[jt]sx?)?['"]/;
 

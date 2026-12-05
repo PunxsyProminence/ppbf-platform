@@ -388,6 +388,19 @@ describe('the released teaching footage read', () => {
   beforeEach(async () => { client = await seededDatabase('video_archive_list'); });
   afterEach(async () => { await client.end(); });
 
+  test('a second recording session in the gym adds no row and lends no take its context (the join is on the take\'s own session)', async () => {
+    await client.query(
+      `insert into pilot.recording_sessions
+         (recording_session_id, organization_id, created_by_account_id, training_context, join_code, state)
+       values ('rs-second', $1, $2, 'sparring', 'JOIN2', 'closed')`,
+      [ORG, COACH],
+    );
+    const { items } = await readReleasedTeachingFootage(ORG, null, 50);
+    const ids = items.map((item) => item.video_session_id);
+    expect([...ids].sort()).toStrictEqual([BARE_VIDEO, TAUGHT_VIDEO].sort());
+    expect(items.map((item) => item.training_context)).toStrictEqual(['shadowboxing', 'shadowboxing']);
+  });
+
   test('lists released teaching footage, and counts its clips without multiplying them', async () => {
     const { items } = await readReleasedTeachingFootage(ORG, null, 50);
     const taught = items.find((item) => item.video_session_id === TAUGHT_VIDEO);
@@ -396,6 +409,18 @@ describe('the released teaching footage read', () => {
     // clips_cut as 3 here (two clips, one of which has a set) -- a number that
     // looks plausible and is wrong.
     expect(taught).toMatchObject({ clips_cut: 2, clips_labelled: 1, archived: false });
+  });
+
+  test('each file carries its take and what the take\'s session was filming, and that join adds no row (PUNCH-1, PR 2b)', async () => {
+    const { items } = await readReleasedTeachingFootage(ORG, null, 50);
+    const ids = items.map((item) => item.video_session_id);
+
+    // The cut screen hands the take to the marks panel and the session's
+    // context decides "No one else" or "Not marked" for an empty Fighter 2.
+    expect(items.find((item) => item.video_session_id === TAUGHT_VIDEO))
+      .toMatchObject({ capture_take_id: `take-${ORG}`, training_context: 'shadowboxing' });
+    expect(new Set(ids).size).toBe(ids.length);
+    expect([...ids].sort()).toStrictEqual([BARE_VIDEO, TAUGHT_VIDEO].sort());
   });
 
   test('held footage is not in it, and neither is Film Study', async () => {
