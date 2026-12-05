@@ -216,11 +216,11 @@ function coach() {
   return { accountId: 'acct-coach', role: 'coach', organizationId: ORG, athleteId: null } as never;
 }
 
-function decisionRequest(decision: string): NextRequest {
+function decisionRequest(decision: string, extra: Record<string, unknown> = {}): NextRequest {
   return new NextRequest('https://ppbf.example/api/pilot/profile/photo/review', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ account_id: SUBJECT, decision }),
+    body: JSON.stringify({ account_id: SUBJECT, decision, ...extra }),
   });
 }
 
@@ -456,6 +456,175 @@ describe('POST /api/pilot/profile/photo/review -- a release rests on a look at T
     views = [];
 
     const response = await POST(decisionRequest('block'));
+
+    expect(response.status).toBe(200);
+    expect(row.photo_review_state).toBe('blocked');
+  });
+});
+
+/* Lane FIX-PRIV item 1 (reopened Q1 A, OVERWATCH comment 7445894278 on
+   #2460): A CLICK MADE ON A PENDING PORTRAIT DECIDES ONLY A PORTRAIT THAT IS
+   STILL PENDING. The coach screen lists pending portraits and sends no
+   expected_state, but a list on screen can be minutes old. Compared against
+   the state the route had just read, a stale "block" on a portrait another
+   reviewer had already released deleted it, and a stale "release" re-recorded
+   the reviewer. The expected state on the write is now the one the reviewer
+   acted on, 'pending_review' unless a takedown says 'released' (see the
+   takedown tests below). */
+describe('POST /api/pilot/profile/photo/review -- a stale list cannot re-decide a portrait (FIX-PRIV item 1)', () => {
+  test('a block of a portrait already released elsewhere is refused, and nothing is deleted', async () => {
+    seedRow({ photo_review_state: 'released', photo_reviewed_by_account_id: 'acct-other-coach' });
+
+    const response = await POST(decisionRequest('block'));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('released');
+    expect(row.photo_blob_path).toBe('portrait/org-a/acct-athlete/portrait.jpg');
+    expect(row.photo_reviewed_by_account_id).toBe('acct-other-coach');
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a release of a portrait already released elsewhere is refused, and the reviewer on record stays', async () => {
+    // This coach looked while it was pending: the look names the same upload,
+    // so the attestation alone would not stop the second release.
+    seedRow({ photo_review_state: 'released', photo_reviewed_by_account_id: 'acct-other-coach' });
+
+    const response = await POST(decisionRequest('release'));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('released');
+    expect(row.photo_reviewed_by_account_id).toBe('acct-other-coach');
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('the expected state on the write is pending_review, whatever the read returned', async () => {
+    seedRow({ photo_review_state: 'released' });
+
+    await POST(decisionRequest('block'));
+
+    const [sql, params] = mockQuery.mock.calls
+      .find(([text]) => /update pilot\.account_profiles/.test(text as string)) as [string, unknown[]];
+    expect(sql).toMatch(/and photo_review_state = \$\d+/);
+    expect(params).toContain('pending_review');
+    expect(params).not.toContain('released');
+  });
+});
+
+/* The staff takedown stays (reopened Q1 A, OVERWATCH comment 7445894278 on
+   #2460). A guardian has no takedown route of their own; they ask staff to
+   block, and this route is that block (docs/capabilities/GATES.md:184-188).
+   The reviewer says they mean a released portrait with expected_state, and
+   the write is still guarded on that state and on the photograph. */
+describe('POST /api/pilot/profile/photo/review -- a deliberate takedown of a released portrait (FIX-PRIV item 1)', () => {
+  test('a released portrait blocked with expected_state "released" is taken down, bytes and all', async () => {
+    seedRow({ photo_review_state: 'released', photo_reviewed_by_account_id: 'acct-other-coach' });
+
+    const response = await POST(decisionRequest('block', { expected_state: 'released' }));
+
+    expect(response.status).toBe(200);
+    expect(row.photo_review_state).toBe('blocked');
+    expect(row.photo_blob_path).toBeNull();
+    expect(row.photo_reviewed_by_account_id).toBe('acct-coach');
+    expect(mockDeleteBlob).toHaveBeenCalledWith('portrait/org-a/acct-athlete/portrait.jpg');
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+      actor_account_id: 'acct-coach',
+      entity_id: SUBJECT,
+      details: expect.objectContaining({ action: 'photo_blocked' }),
+    }));
+  });
+
+  test('a takedown is bound to the photograph read: a later upload released in the gap is not deleted', async () => {
+    // The state alone cannot see this: the row is 'released' before and
+    // after, but it is a different photograph. Only the photo_uploaded_at
+    // half of the guard refuses it.
+    seedRow({ photo_review_state: 'released' });
+    onProfileRead = () => {
+      replacementUploadCommits();
+      row.photo_review_state = 'released';
+      row.photo_reviewed_by_account_id = 'acct-other-coach';
+    };
+
+    const response = await POST(decisionRequest('block', { expected_state: 'released' }));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('released');
+    expect(row.photo_uploaded_at).toBe(REPLACEMENT_UPLOAD_AT);
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a stale click on a portrait another reviewer already blocked writes nothing (the hidden 404: no photograph is left)', async () => {
+    seedRow({
+      photo_review_state: 'blocked',
+      photo_blob_path: null,
+      photo_content_type: null,
+      photo_uploaded_at: null,
+      photo_reviewed_by_account_id: 'acct-other-coach',
+    });
+
+    for (const decision of ['block', 'release']) {
+      const response = await POST(decisionRequest(decision));
+      expect(response.status).toBe(404);
+    }
+    expect(statements.some((sql) => /update pilot\.account_profiles/.test(sql))).toBe(false);
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a released portrait blocked with nothing sent answers 409 and stays', async () => {
+    seedRow({ photo_review_state: 'released' });
+
+    const response = await POST(decisionRequest('block'));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('released');
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+  });
+
+  test('a takedown cannot hit a replacement uploaded in the gap: nothing is deleted', async () => {
+    seedRow({ photo_review_state: 'released' });
+    onProfileRead = replacementUploadCommits;
+
+    const response = await POST(decisionRequest('block', { expected_state: 'released' }));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('pending_review');
+    expect(row.photo_blob_path).not.toBeNull();
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+  });
+
+  test('a takedown sent for a portrait that is still pending answers 409', async () => {
+    const response = await POST(decisionRequest('block', { expected_state: 'released' }));
+
+    expect(response.status).toBe(409);
+    expect(row.photo_review_state).toBe('pending_review');
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+  });
+
+  test('a release is made only from pending review', async () => {
+    seedRow({ photo_review_state: 'released', photo_reviewed_by_account_id: 'acct-other-coach' });
+
+    const response = await POST(decisionRequest('release', { expected_state: 'released' }));
+
+    expect(response.status).toBe(400);
+    expect(row.photo_reviewed_by_account_id).toBe('acct-other-coach');
+    expect(statements.some((sql) => /update pilot\.account_profiles/.test(sql))).toBe(false);
+  });
+
+  test.each(['blocked', 'removed', '', 7, null])('expected_state %p is refused before anything is read', async (value) => {
+    const response = await POST(decisionRequest('block', { expected_state: value }));
+
+    expect(response.status).toBe(400);
+    // Refused on the body alone, before any account is looked up: the 400
+    // says nothing about anybody.
+    expect(mockGetSubjectIdentity).not.toHaveBeenCalled();
+    expect(statements).toHaveLength(0);
+    expect(mockDeleteBlob).not.toHaveBeenCalled();
+  });
+
+  test('expected_state "pending_review" sent explicitly is the default, unchanged', async () => {
+    const response = await POST(decisionRequest('block', { expected_state: 'pending_review' }));
 
     expect(response.status).toBe(200);
     expect(row.photo_review_state).toBe('blocked');

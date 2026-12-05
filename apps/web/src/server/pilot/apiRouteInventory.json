@@ -11999,7 +11999,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Release or block a pending portrait; deletes the blob on block. Screen caller: /coach/portrait-review (lane PRIV; OD-2026-12-03-015, coach screen built); the admin console uses admin/portrait-review instead. Coach reach via assertViewerMayReachSubject (route.ts:85), then org admin or coach_of_subject or self (route.ts:96-98). A release by anyone but self requires this reviewer's portrait_review_image_viewed row for the current photo_uploaded_at (lane W7, FT-7); self is exempt per OD-2026-10-06-005 (CL-A20); block is ungated. Audited.",
+    "notes": "Release or block a pending portrait, or take down a released one by sending expected_state \"released\" with a block (lane FIX-PRIV item 1, reopened Q1 A on #2460); a release is made from pending_review only, and a decision on a portrait no longer in the expected state writes nothing (409). Deletes the blob on block. Screen caller: /coach/portrait-review (lane PRIV; OD-2026-12-03-015, coach screen built), which sends no expected_state; the admin console uses admin/portrait-review instead. Coach reach via assertViewerMayReachSubject (route.ts:108), then org admin or coach_of_subject or self (route.ts:119-121). A release by anyone but self requires this reviewer's portrait_review_image_viewed row for the current photo_uploaded_at (lane W7, FT-7); self is exempt per OD-2026-10-06-005 (CL-A20); block is ungated. Audited.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
