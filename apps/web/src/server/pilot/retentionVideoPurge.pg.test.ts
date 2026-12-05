@@ -397,13 +397,13 @@ describe("the retention purge removes a purged athlete's videos and files", () =
     expect(await videoIds()).toEqual([VIDEO_KEPT]);
   });
 
-  test('the blob stub is refused when ?host= would send the connection elsewhere', async () => {
+  test('the blob stub is refused when ?host= would send the connection elsewhere: the shared target guard refuses it first', async () => {
     const { code, event } = await runCleanup({
       PPBF_RETENTION_BLOB_STUB_DIR: BLOB_DIR,
       AZURE_POSTGRES_CONNECTION_STRING: `${connectionStringFor(TEST_DB_NAME)}?host=db.example.test`,
     });
     expect(code).not.toBe(0);
-    expect(event.reason).toBe('BLOB_STUB_NOT_LOCAL');
+    expect(event.reason).toBe('POSTGRES_TARGET_MISMATCH');
   });
 
   test('a storage account URL that is not an Azure blob endpoint is refused', async () => {
