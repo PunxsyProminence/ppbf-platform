@@ -267,9 +267,14 @@ describe('POST promote', () => {
 });
 
 test('there is no other action, and no PUT or DELETE', async () => {
-  expect((await POST(post({ action: 'exclude', gold_record_id: RECORD }))).status).toBe(400);
-  expect((await POST(post({ action: 'tighten', gold_record_id: RECORD }))).status).toBe(400);
+  // Each carries everything a promotion needs, so only the action itself can refuse it.
+  for (const action of ['exclude', 'tighten', 'Promote', undefined]) {
+    expect((await POST(post({ action, gold_record_id: RECORD, body_points_from: 'a' }))).status).toBe(400);
+  }
   expect((await POST(post(null))).status).toBe(400);
+  expect(mockPromote).not.toHaveBeenCalled();
+  expect(mockNominate).not.toHaveBeenCalled();
+  expect(mockAudit).not.toHaveBeenCalled();
   const route = await import('./route');
   expect(Object.keys(route).filter((key) => /^[A-Z]+$/.test(key)).sort()).toEqual(['GET', 'POST']);
 });
