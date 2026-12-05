@@ -11,10 +11,11 @@
 // calibration lab unusable and is the reason this page exists.
 
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import CutStudyClipPage from './page';
+import { formatMediaOffset } from '@/src/lib/clipTime';
 
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
@@ -32,6 +33,8 @@ const RELEASED_URL = '/api/pilot/teach-shadow/released';
 const PROJECTS_URL = '/api/pilot/calibration/projects';
 const CLIPS_URL = '/api/pilot/calibration/clips';
 const STREAM_URL = (id: string) => `/api/pilot/teach-shadow/footage/${id}/stream`;
+const CAPTURE_SESSION_URL = '/api/pilot/video/capture-session';
+const BOXER_GROUPS_URL = '/api/pilot/teach-shadow/boxer-groups';
 
 /*
  * A catch-all fetch mock that answers ok:true to anything is a known hazard in
@@ -79,6 +82,7 @@ function mockFetch(overrides: {
   projects?: () => Response;
   stream?: () => Response;
   clips?: () => Response;
+  captureSession?: (body: Record<string, unknown>) => Response;
 } = {}) {
   const mock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const requested = String(input);
@@ -97,13 +101,19 @@ function mockFetch(overrides: {
     if (requested === PROJECTS_URL) {
       return jsonResponse({ ok: true, project: { ...PROJECT, calibration_project_id: 'proj-new' } });
     }
-    if (requested === STREAM_URL('vs-live')) {
+    if (requested === STREAM_URL('vs-live') || requested === STREAM_URL('vs-side')) {
       return (overrides.stream ?? (() => jsonResponse({
         ok: true, stream_url: 'https://blob.example/take.webm?sas',
       })))();
     }
     if (requested === CLIPS_URL) {
       return (overrides.clips ?? (() => jsonResponse({ ok: true, clip: { clip_code: 'C-01' } })))();
+    }
+    if (requested === CAPTURE_SESSION_URL && init?.method === 'POST' && overrides.captureSession) {
+      return overrides.captureSession(JSON.parse(String(init.body)) as Record<string, unknown>);
+    }
+    if (requested === BOXER_GROUPS_URL && init?.method !== 'POST') {
+      return jsonResponse({ ok: true, available: true, boxers: [{ boxer_group_id: 'group-a', label: 'Boxer A', last_filmed_at: null }] });
     }
     unexpectedRequests.push(requested);
     throw new Error(`Unexpected fetch: ${requested}`);
@@ -364,4 +374,434 @@ test('no text sits on the wall after a cut, or when a cut is refused', async () 
   fireEvent.click(screen.getByRole('button', { name: 'Cut this clip' }));
   expect((await screen.findByRole('alert')).closest(MATERIAL)).toHaveClass('mat-leather');
   expect(textOnTheWall(again.container)).toEqual([]);
+});
+
+describe('take marks and the sync cue on the cut screen (PUNCH-1, PR 2b)', () => {
+  const MARKED = {
+    ...FOOTAGE_LIVE,
+    capture_take_id: 'take-2',
+    training_context: 'sparring',
+    marks: { fighter1: { boxerGroupId: 'group-a', label: 'Boxer A' }, fighter2: null, adultsOnlyConfirmedAt: null },
+    file_facts: { cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null },
+  };
+  const SAME_TAKE_OTHER_ANGLE = { ...MARKED, video_session_id: 'vs-side', file_name: 'take-2-side.webm' };
+  const withMarks = (items: unknown[] = [MARKED]) => () => jsonResponse({ ok: true, items, marks_available: true });
+
+  async function openTake() {
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Open this take' }))[0]!);
+    return screen.findByTestId('cutter-player');
+  }
+
+  test('the footage picker shows a file\'s picked angle in words, else its typed view, else "View not described" (2a-Q1 A)', async () => {
+    mockFetch({
+      released: withMarks([
+        { ...MARKED, camera_view: null, file_facts: { ...MARKED.file_facts, cameraAngle: 'rear_45' } },
+        { ...SAME_TAKE_OTHER_ANGLE, take_number: 3, camera_view: 'by the ring door' },
+        { ...SAME_TAKE_OTHER_ANGLE, video_session_id: 'vs-none', take_number: 4, camera_view: null },
+      ]),
+    });
+    render(<CutStudyClipPage />);
+    expect((await screen.findByText(/^Take 2 · /)).textContent).toBe('Take 2 · Rear 45°');
+    expect(screen.getByText(/^Take 3 · /).textContent).toBe('Take 3 · by the ring door');
+    expect(screen.getByText(/^Take 4 · /).textContent).toBe('Take 4 · View not described');
+  });
+
+  test('without marks the cut screen is today\'s: no cue, no panel, no boxer list read', async () => {
+    const fetchMock = mockFetch();
+    render(<CutStudyClipPage />);
+    await openTake();
+    expect(screen.queryByTestId('sync-cue')).toBeNull();
+    expect(screen.queryByTestId('take-marks')).toBeNull();
+    expect(requestedUrls(fetchMock)).not.toContain(BOXER_GROUPS_URL);
+  });
+
+  test('with marks, the opened file reads "Sync cue: Not marked", word and glyph, on the gym-floor surface', async () => {
+    mockFetch({ released: withMarks() });
+    render(<CutStudyClipPage />);
+    await openTake();
+    const cue = screen.getByTestId('sync-cue');
+    expect(cue).toHaveAttribute('data-surface', 'kiosk');
+    expect(cue).toHaveTextContent('○ Sync cue: Not marked');
+    expect(cue.querySelector('[aria-hidden="true"]')?.textContent).toBe('○ ');
+    expect(cue).not.toHaveTextContent(/\b0\.00\b|0:00/);
+  });
+
+  test('"The cue is here" waits for a moment to mark, then saves the player\'s time for this file only', async () => {
+    const posts: Array<Record<string, unknown>> = [];
+    mockFetch({
+      released: withMarks(),
+      captureSession: (body) => {
+        posts.push(body);
+        return jsonResponse({ ok: true, file: { videoSessionId: 'vs-live', syncCueMs: body.sync_cue_ms } });
+      },
+    });
+    render(<CutStudyClipPage />);
+    const player = await openTake();
+    const here = screen.getByRole('button', { name: /The cue is here/ });
+    expect(here).toBeDisabled();
+    fireEvent.timeUpdate(player, { target: { currentTime: 1.5 } });
+    fireEvent.click(here);
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent(`✓ Sync cue: ${formatMediaOffset(1500)}`));
+    expect(posts).toStrictEqual([{ action: 'set_file_marks', video_session_id: 'vs-live', sync_cue_ms: 1500 }]);
+  });
+
+  test('a marked cue can be cleared, which sends null, never 0', async () => {
+    const posts: Array<Record<string, unknown>> = [];
+    mockFetch({
+      released: withMarks([{ ...MARKED, file_facts: { ...MARKED.file_facts, syncCueMs: 2500 } }]),
+      captureSession: (body) => {
+        posts.push(body);
+        return jsonResponse({ ok: true, file: { videoSessionId: 'vs-live', syncCueMs: body.sync_cue_ms } });
+      },
+    });
+    render(<CutStudyClipPage />);
+    await openTake();
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent(`✓ Sync cue: ${formatMediaOffset(2500)}`);
+    fireEvent.click(screen.getByRole('button', { name: /Clear the cue/ }));
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent('○ Sync cue: Not marked'));
+    expect(posts).toStrictEqual([{ action: 'set_file_marks', video_session_id: 'vs-live', sync_cue_ms: null }]);
+  });
+
+  test('a refused cue says why and leaves the cue as it was', async () => {
+    mockFetch({
+      released: withMarks(),
+      captureSession: () => jsonResponse({ error: 'Take marks are not available until the database is updated' }, false),
+    });
+    render(<CutStudyClipPage />);
+    const player = await openTake();
+    fireEvent.timeUpdate(player, { target: { currentTime: 2 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent('Take marks are not available until the database is updated'));
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('○ Sync cue: Not marked');
+  });
+
+  test('the take\'s marks panel shows for the opened file, told the take\'s context, and a save marks every angle of the take', async () => {
+    const posts: Array<Record<string, unknown>> = [];
+    mockFetch({
+      released: withMarks([MARKED, SAME_TAKE_OTHER_ANGLE]),
+      captureSession: (body) => {
+        posts.push(body);
+        return jsonResponse({
+          ok: true,
+          marks: { fighter1: { boxerGroupId: 'group-a', label: 'Boxer A' }, fighter2: null, adultsOnlyConfirmedAt: '2026-12-04T10:00:00.000Z' },
+        });
+      },
+    });
+    render(<CutStudyClipPage />);
+    await openTake();
+    const panel = await screen.findByTestId('take-marks');
+    // Sparring: an empty Fighter 2 is "Not marked", not "No one else".
+    expect((screen.getByLabelText(/^Fighter 2/) as HTMLSelectElement).selectedOptions[0]!.textContent).toBe('Not marked');
+    fireEvent.click(await screen.findByRole('button', { name: /Yes/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Yes/ })).toHaveAttribute('aria-pressed', 'true'));
+    expect(posts).toStrictEqual([{
+      action: 'set_take_marks',
+      capture_take_id: 'take-2',
+      fighter_1: 'group-a',
+      fighter_2: null,
+      adults_only: true,
+      shown: { fighter_1: 'group-a', fighter_2: null, adults_only_confirmed: false },
+    }]);
+    expect(panel).not.toHaveTextContent(/minor|child|under 18/i);
+    // The other angle of the same take, opened next, shows the saved confirmation without a re-read.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
+    expect(await screen.findByRole('button', { name: /Yes/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  /** A response the test hands back when it chooses. */
+  function held() {
+    let release!: (response: Response) => void;
+    const promise = new Promise<Response>((resolve) => { release = resolve; });
+    return { promise, release };
+  }
+
+  test('a link that answers after the coach opened another file is dropped: the open file plays, and its cue is the one saved', async () => {
+    const posts: Array<Record<string, unknown>> = [];
+    const firstLink = held();
+    const base = mockFetch({
+      released: withMarks([MARKED, { ...SAME_TAKE_OTHER_ANGLE, take_number: 3 }]),
+      captureSession: (body) => {
+        posts.push(body);
+        return jsonResponse({ ok: true, file: { videoSessionId: body.video_session_id, syncCueMs: body.sync_cue_ms } });
+      },
+    });
+    global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === STREAM_URL('vs-live')) {
+        await base(input, init);
+        return firstLink.promise;
+      }
+      if (String(input) === STREAM_URL('vs-side')) {
+        await base(input, init);
+        return jsonResponse({ ok: true, stream_url: 'https://blob.example/side.webm?sas' });
+      }
+      return base(input, init);
+    }) as typeof fetch;
+    render(<CutStudyClipPage />);
+    const [openLive, openSide] = await screen.findAllByRole('button', { name: 'Open this take' });
+    fireEvent.click(openLive!);
+    fireEvent.click(openSide!);
+    const player = await screen.findByTestId('cutter-player');
+    await waitFor(() => expect(player).toHaveAttribute('src', 'https://blob.example/side.webm?sas'));
+    await act(async () => { firstLink.release(jsonResponse({ ok: true, stream_url: 'https://blob.example/live.webm?sas' })); });
+    expect(screen.getByTestId('cutter-player')).toHaveAttribute('src', 'https://blob.example/side.webm?sas');
+    fireEvent.timeUpdate(screen.getByTestId('cutter-player'), { target: { currentTime: 4 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ video_session_id: 'vs-side', sync_cue_ms: 4000 });
+  });
+
+  test('a cue save still running, or its refusal, shows on its own file only', async () => {
+    const save = held();
+    mockFetch({
+      released: withMarks([MARKED, { ...SAME_TAKE_OTHER_ANGLE, take_number: 3 }]),
+      captureSession: () => { throw new Error('replaced below'); },
+    });
+    const base = global.fetch;
+    global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === CAPTURE_SESSION_URL) return save.promise;
+      return base(input, init);
+    }) as typeof fetch;
+    render(<CutStudyClipPage />);
+    const player = await openTake();
+    fireEvent.timeUpdate(player, { target: { currentTime: 2 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Saving…');
+    // The coach moves to the other angle while the save is out (the open file's button reads "Open again").
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
+    await waitFor(() => expect(screen.getByText(/^Take 3 · /).textContent).toContain('· Open'));
+    expect(screen.getByTestId('sync-cue')).not.toHaveTextContent('Saving…');
+    await act(async () => { save.release(jsonResponse({ error: 'Not found' }, false)); });
+    expect(screen.getByTestId('sync-cue')).not.toHaveTextContent('Not found');
+    // Back on the first file, its refusal is there.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent('Not found'));
+  });
+
+  test('a cue save on another angle neither frees this angle\'s cue button nor drops its refusal (automated review 4807725444)', async () => {
+    const saves = [held(), held()];
+    let posted = 0;
+    mockFetch({
+      released: withMarks([MARKED, { ...SAME_TAKE_OTHER_ANGLE, take_number: 3 }]),
+      captureSession: () => { throw new Error('replaced below'); },
+    });
+    const base = global.fetch;
+    global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === CAPTURE_SESSION_URL) return saves[posted++]!.promise;
+      return base(input, init);
+    }) as typeof fetch;
+    render(<CutStudyClipPage />);
+    const firstPlayer = await openTake();
+    fireEvent.timeUpdate(firstPlayer, { target: { currentTime: 2 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Saving…');
+    // The other angle, while the first save is out: its own cue is saved too.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
+    await waitFor(() => expect(screen.getByText(/^Take 3 · /).textContent).toContain('· Open'));
+    fireEvent.timeUpdate(await screen.findByTestId('cutter-player'), { target: { currentTime: 3 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Saving…');
+    // Back on the first angle, its save is still out: it reads "Saving…" and its button stays locked.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
+    await waitFor(() => expect(screen.getByText(/^Take 2 · /).textContent).toContain('· Open'));
+    fireEvent.timeUpdate(await screen.findByTestId('cutter-player'), { target: { currentTime: 4 } });
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Saving…');
+    expect(screen.getByRole('button', { name: /The cue is here/ })).toBeDisabled();
+    expect(posted).toBe(2);
+    // Its refusal lands while it is open, and is shown; the other angle's success does not wipe it.
+    await act(async () => { saves[0]!.release(jsonResponse({ error: 'Not found' }, false)); });
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent('Not found'));
+    await act(async () => { saves[1]!.release(jsonResponse({ ok: true, file: { syncCueMs: 3000 } })); });
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Not found');
+  });
+
+  test('a list read that left before a cue save does not put the old cue back', async () => {
+    let releasedReads = 0;
+    const staleRead = held();
+    const cueAfterSave = { ...MARKED, file_facts: { ...MARKED.file_facts, syncCueMs: 1500 } };
+    mockFetch({
+      captureSession: (body) => body.action === 'set_take_marks'
+        ? ({ ok: false, status: 409, json: async () => ({ error: 'changed' }) } as Response)
+        : jsonResponse({ ok: true, file: { videoSessionId: 'vs-live', syncCueMs: 1500 } }),
+    });
+    const base = global.fetch;
+    global.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === RELEASED_URL) {
+        releasedReads += 1;
+        await base(input, init);
+        if (releasedReads === 1) return jsonResponse({ ok: true, items: [MARKED], marks_available: true });
+        if (releasedReads === 2) return staleRead.promise;
+        return jsonResponse({ ok: true, items: [cueAfterSave], marks_available: true });
+      }
+      return base(input, init);
+    }) as typeof fetch;
+    render(<CutStudyClipPage />);
+    const player = await openTake();
+    // A 409 on the panel starts a list read, which is held.
+    fireEvent.click(await screen.findByRole('button', { name: /Yes/ }));
+    await waitFor(() => expect(releasedReads).toBe(2));
+    fireEvent.timeUpdate(player, { target: { currentTime: 1.5 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    await waitFor(() => expect(releasedReads).toBe(3));
+    await act(async () => { staleRead.release(jsonResponse({ ok: true, items: [MARKED], marks_available: true })); });
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent(`✓ Sync cue: ${formatMediaOffset(1500)}`);
+  });
+
+  test('no footage, no panel: a refused link shows neither the cue button nor the adults-only question', async () => {
+    mockFetch({
+      released: withMarks(),
+      stream: () => jsonResponse({ error: 'That footage could not be opened.' }, false),
+    });
+    render(<CutStudyClipPage />);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Open this take' }))[0]!);
+    await screen.findByText('That footage could not be opened.');
+    expect(screen.queryByTestId('take-marks')).toBeNull();
+    expect(screen.getByRole('button', { name: /The cue is here/ })).toBeDisabled();
+  });
+
+  test('at the start of the footage the cue block says what to do, not only a disabled button', async () => {
+    mockFetch({ released: withMarks() });
+    render(<CutStudyClipPage />);
+    const player = await openTake();
+    await waitFor(() => expect(player).toHaveAttribute('src', 'https://blob.example/take.webm?sas'));
+    expect(screen.getByTestId('sync-cue')).toHaveTextContent('Play or step the footage to the cue, then mark it.');
+    fireEvent.timeUpdate(player, { target: { currentTime: 0.5 } });
+    expect(screen.getByTestId('sync-cue')).not.toHaveTextContent('Play or step the footage to the cue');
+  });
+
+  test('a panel save refused because another screen changed the take re-reads the list', async () => {
+    const fetchMock = mockFetch({
+      released: withMarks(),
+      captureSession: () => ({ ok: false, status: 409, json: async () => ({ error: 'changed' }) } as Response),
+    });
+    render(<CutStudyClipPage />);
+    await openTake();
+    await screen.findByTestId('take-marks');
+    const releasedReads = () => requestedUrls(fetchMock).filter((url) => url === RELEASED_URL).length;
+    const readsBefore = releasedReads();
+    fireEvent.click(await screen.findByRole('button', { name: /Yes/ }));
+    await waitFor(() => expect(releasedReads()).toBe(readsBefore + 1));
+  });
+});
+
+describe('what the marks and the cue touch, and what they leave alone (review B, PR 2b)', () => {
+  const PMARKED = {
+    ...FOOTAGE_LIVE,
+    capture_take_id: 'take-2',
+    training_context: 'sparring',
+    marks: { fighter1: { boxerGroupId: 'group-a', label: 'Boxer A' }, fighter2: null, adultsOnlyConfirmedAt: null },
+    file_facts: { cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null },
+  };
+  const PSIDE = { ...PMARKED, video_session_id: 'vs-side', file_name: 'take-2-side.webm' };
+  const POTHER = { ...PMARKED, video_session_id: 'vs-side', file_name: 'take-3-front.webm', take_number: 3, capture_take_id: 'take-3' };
+  const pWith = (items: unknown[]) => () => jsonResponse({ ok: true, items, marks_available: true });
+  const echo = (body: Record<string, unknown>) => jsonResponse({ ok: true, file: { videoSessionId: 'vs-live', syncCueMs: body.sync_cue_ms } });
+  async function pOpen() {
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Open this take' }))[0]!);
+    return screen.findByTestId('cutter-player');
+  }
+
+  test('a cue marked on one angle leaves the other angle "Not marked"', async () => {
+    const fetchMock = mockFetch({ released: pWith([PMARKED, PSIDE]), captureSession: echo });
+    render(<CutStudyClipPage />);
+    const player = await pOpen();
+    fireEvent.timeUpdate(player, { target: { currentTime: 1.5 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent('✓ Sync cue:'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
+    await waitFor(() => expect(requestedUrls(fetchMock)).toContain(STREAM_URL('vs-side')));
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent('○ Sync cue: Not marked'));
+  });
+
+  test('an adults-only confirmation saved on one take does not show on another take', async () => {
+    mockFetch({
+      released: pWith([PMARKED, POTHER]),
+      captureSession: () => jsonResponse({ ok: true, marks: { ...PMARKED.marks, adultsOnlyConfirmedAt: '2026-12-04T10:00:00.000Z' } }),
+    });
+    render(<CutStudyClipPage />);
+    await pOpen();
+    fireEvent.click(await screen.findByRole('button', { name: /Yes/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Yes/ })).toHaveAttribute('aria-pressed', 'true'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open this take' })[0]!);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Yes/ })).toHaveAttribute('aria-pressed', 'false'));
+  });
+
+  test('the take\'s own context reaches the panel: a solo take reads "No one else" for an empty Fighter 2', async () => {
+    mockFetch({ released: pWith([{ ...PMARKED, training_context: 'shadowboxing' }]) });
+    render(<CutStudyClipPage />);
+    await pOpen();
+    await screen.findByTestId('take-marks');
+    expect((screen.getByLabelText(/^Fighter 2/) as HTMLSelectElement).selectedOptions[0]!.textContent).toBe('No one else');
+  });
+
+  test('the marks gate nothing: with no fighters, no confirmation and no cue, a clip still cuts', async () => {
+    const fetchMock = mockFetch({ released: pWith([{ ...PMARKED, marks: { fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null } }]) });
+    render(<CutStudyClipPage />);
+    await prepareCut(fetchMock);
+    fireEvent.click(screen.getByRole('button', { name: 'Cut this clip' }));
+    await waitFor(() => expect(requestedUrls(fetchMock)).toContain(CLIPS_URL));
+  });
+
+  test('no Clear button while nothing is marked', async () => {
+    mockFetch({ released: pWith([PMARKED]) });
+    render(<CutStudyClipPage />);
+    await pOpen();
+    await screen.findByTestId('sync-cue');
+    expect(screen.queryByRole('button', { name: /Clear the cue/ })).toBeNull();
+  });
+
+  test('a take the marks read did not return shows the cue but no marks panel', async () => {
+    mockFetch({ released: pWith([{ ...PMARKED, marks: null }]) });
+    render(<CutStudyClipPage />);
+    await pOpen();
+    await screen.findByTestId('sync-cue');
+    expect(screen.queryByTestId('take-marks')).toBeNull();
+  });
+
+  test('the cue button is enabled from 1 ms', async () => {
+    mockFetch({ released: pWith([PMARKED]) });
+    render(<CutStudyClipPage />);
+    const player = await pOpen();
+    fireEvent.timeUpdate(player, { target: { currentTime: 0.001 } });
+    expect(screen.getByRole('button', { name: /The cue is here/ })).not.toBeDisabled();
+  });
+
+  test('the screen shows the cue the server stored, not the one it asked for', async () => {
+    mockFetch({ released: pWith([PMARKED]), captureSession: () => jsonResponse({ ok: true, file: { videoSessionId: 'vs-live', syncCueMs: 1499 } }) });
+    render(<CutStudyClipPage />);
+    const player = await pOpen();
+    fireEvent.timeUpdate(player, { target: { currentTime: 1.5 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent(`✓ Sync cue: ${formatMediaOffset(1499)}`));
+  });
+
+  test('an ok answer without the file is a refusal in words', async () => {
+    mockFetch({ released: pWith([PMARKED]), captureSession: () => jsonResponse({ ok: true }) });
+    render(<CutStudyClipPage />);
+    const player = await pOpen();
+    fireEvent.timeUpdate(player, { target: { currentTime: 1.5 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent('The sync cue could not be saved.'));
+  });
+
+  test('the cue buttons lock while a cue save is in flight', async () => {
+    mockFetch({
+      released: pWith([{ ...PMARKED, file_facts: { ...PMARKED.file_facts, syncCueMs: 2500 } }]),
+      captureSession: () => new Promise<Response>(() => {}) as unknown as Response,
+    });
+    render(<CutStudyClipPage />);
+    const player = await pOpen();
+    fireEvent.timeUpdate(player, { target: { currentTime: 1.5 } });
+    fireEvent.click(screen.getByRole('button', { name: /The cue is here/ }));
+    await waitFor(() => expect(screen.getByTestId('sync-cue')).toHaveTextContent('Saving…'));
+    expect(screen.getByRole('button', { name: /The cue is here/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Clear the cue/ })).toBeDisabled();
+  });
+
+  test('no minors wording anywhere on the cut screen with marks', async () => {
+    mockFetch({ released: pWith([PMARKED]) });
+    const { container } = render(<CutStudyClipPage />);
+    await pOpen();
+    await screen.findByTestId('take-marks');
+    expect(container).not.toHaveTextContent(/\bminors?\b|\bchild(ren)?\b|under 18/i);
+  });
 });

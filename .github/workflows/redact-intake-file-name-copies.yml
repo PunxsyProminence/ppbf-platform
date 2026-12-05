@@ -9,14 +9,16 @@ name: redact-intake-file-name-copies
 # tool also counts, and never changes, the July 2026 stored-file paths that
 # hold the name (Q4 A on #2398).
 #
-# REPORT ONLY in this version: there is no mode input, and nothing here sets
-# PPBF_INTAKE_COPIES_REDACT_APPLY, which the tool refuses anyway
-# (APPLY_NOT_AVAILABLE). The scope is always every organization, so nothing
-# about an organization is typed into or printed by this public run. The tool
-# prints counts per table and a plan fingerprint, never an id, an
-# organization, a date or a value. Apply arrives in a later PR, on the reviewed
-# fingerprint only. A production dispatch runs in the production environment,
-# so it waits for that environment's approval.
+# MODE: `report` (the first option) counts and writes nothing. `apply` also
+# needs the phrase REDACT INTAKE FILE NAME COPIES and the plan_fingerprint of
+# the report Jason reviewed; the tool re-plans with the rows locked and refuses
+# PLAN_FINGERPRINT_MISMATCH before its first write if anything changed. The
+# rows are kept: only the copied text is replaced, with the same fixed marker.
+# The scope is always every organization, so nothing about an organization is
+# typed into or printed by this public run. The tool prints counts per table
+# and a plan fingerprint, never an id, an organization, a date or a value. A
+# production dispatch, report or apply, runs in the production environment, so
+# it waits for that environment's approval.
 #
 # WHERE IT RUNS: on a single-use runner inside Azure when the repository
 # variable PPBF_AZURE_DB_RUNNER is 'true' and the run is from main (the
@@ -45,6 +47,21 @@ on:
         description: Retype the target exactly
         required: true
         type: string
+      mode:
+        description: report writes nothing; apply needs the two fields below
+        required: true
+        type: choice
+        options:
+          - report
+          - apply
+      confirm_phrase:
+        description: For apply only, type REDACT INTAKE FILE NAME COPIES
+        required: false
+        type: string
+      expected_fingerprint:
+        description: For apply only, the plan_fingerprint of the reviewed report
+        required: false
+        type: string
 
 permissions:
   id-token: write
@@ -55,6 +72,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Named `report` from its first version: infra/gh-runner/allowed-jobs.txt
+  # admits it by that name. It runs the apply too, when mode is apply.
   report:
     needs: launch
     environment: ${{ inputs.target }}
@@ -149,35 +168,50 @@ jobs:
       - name: Check The Database Is Reachable From This Runner
         uses: ./.github/actions/db-preflight
 
-      # One read-only, repeatable-read transaction, rolled back. The tool's
-      # target guard compares the connection with PPBF_EXPECTED_POSTGRES_*
-      # before it connects. It takes no argument: the scope is always every
-      # organization.
-      - name: Report The Intake File Name Copies
+      # A report: one read-only, repeatable-read transaction, rolled back. An
+      # apply: the tool refuses before it connects unless the phrase and a
+      # well-formed fingerprint are both given. The tool's target guard
+      # compares the connection with PPBF_EXPECTED_POSTGRES_* before it
+      # connects. It takes no argument: the scope is always every organization.
+      - name: Report Or Redact The Intake File Name Copies
         working-directory: apps/web
         # `shell: bash` for pipefail; GitHub's default `bash -e {0}` lacks it
         # and `tee` would discard a refused run's exit code.
         shell: bash
+        env:
+          PPBF_INTAKE_COPIES_REDACT_APPLY: ${{ inputs.mode == 'apply' && 'true' || 'false' }}
+          PPBF_INTAKE_COPIES_REDACT_CONFIRM: ${{ inputs.confirm_phrase }}
+          PPBF_INTAKE_COPIES_REDACT_EXPECT_FINGERPRINT: ${{ inputs.expected_fingerprint }}
         run: |
           npm run pilot:redact-intake-file-name-copies 2>&1 | tee -a "$RUNNER_TEMP/tool-output.txt"
 
       # Target, mode, the plan fingerprint and the result; the counts are in
-      # the log above. Only once the guard has passed, so a target the guard
-      # refused never reaches the summary.
+      # the log above. An apply's closing line (counts redacted, the
+      # fingerprint) is shown too. Only once the guard has passed, so a target
+      # the guard refused never reaches the summary.
       - name: Record The Report
         if: always() && steps.guard.outcome == 'success'
         env:
           TARGET: ${{ inputs.target }}
+          MODE: ${{ inputs.mode }}
           JOB_STATUS: ${{ job.status }}
         run: |
           OUTPUT="$RUNNER_TEMP/tool-output.txt"
           FINGERPRINT="$(sed -n -E 's/^ *"plan_fingerprint": "(sha256:[0-9a-f]{64})",?$/\1/p' "$OUTPUT" 2>/dev/null | head -n 1 || true)"
           REFUSED="$(grep -m1 -E '^\{"event":"intake\.file_name_copies_redaction\.(refused|failed)"' "$OUTPUT" 2>/dev/null || true)"
+          FINISHED="$(grep -m1 -E '^\{"event":"intake\.file_name_copies_redaction\.(completed|nothing-to-redact)"' "$OUTPUT" 2>/dev/null || true)"
           {
-            echo '### Intake file name copies (report)'
-            echo ''
-            echo "- target: \`$TARGET\`"
-            echo '- mode: `report` (nothing was written)'
+            if [ "$MODE" = "apply" ]; then
+              echo '### Intake file name copies (apply)'
+              echo ''
+              echo "- target: \`$TARGET\`"
+              echo '- mode: `apply`'
+            else
+              echo '### Intake file name copies (report)'
+              echo ''
+              echo "- target: \`$TARGET\`"
+              echo '- mode: `report` (nothing was written)'
+            fi
             echo "- plan fingerprint: \`${FINGERPRINT:-none}\`"
             echo "- result: \`$JOB_STATUS\`"
             echo ''
@@ -186,6 +220,12 @@ jobs:
               echo ''
               echo '```json'
               printf '%s\n' "$REFUSED"
+              echo '```'
+            elif [ -n "$FINISHED" ]; then
+              echo 'The tool finished:'
+              echo ''
+              echo '```json'
+              printf '%s\n' "$FINISHED"
               echo '```'
             elif [ -n "$FINGERPRINT" ]; then
               echo 'The counts per table are in the job log, in the report.'

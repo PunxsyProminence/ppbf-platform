@@ -505,6 +505,35 @@ export async function countHardOrOpenSparringDays(
   return row?.days ?? 0;
 }
 
+/**
+ * Which of these members have a sparring segment on `day`, the day sparred
+ * (session_date, else the linked activity's occurred_on, as
+ * countHardOrOpenSparringDays reads it). A segment at any stage counts. SP-14's
+ * notes on a session's finish (appNotes.ts sessionRunNotes) are for a member
+ * with none that day, since every segment save already shows them. An
+ * existence read: nothing is counted.
+ */
+export async function membersWithSparringOn(
+  organizationId: string,
+  athleteIds: readonly string[],
+  /** Gym day, YYYY-MM-DD. */
+  day: string,
+): Promise<Set<string>> {
+  if (!athleteIds.length) return new Set();
+  const rows = await query<{ athlete_id: string }>(
+    `select distinct e.athlete_id
+     from pilot.sparring_exposure e
+     left join pilot.activity_log linked
+       on linked.organization_id = e.organization_id and linked.activity_id = e.activity_id
+     where e.organization_id = $1
+       and e.athlete_id = any($2::text[])
+       and coalesce(e.session_date, linked.occurred_on) = $3::date
+       and ${athleteNotDeletedSql('e')}`,
+    [organizationId, [...athleteIds], day],
+  );
+  return new Set(rows.map((row) => row.athlete_id));
+}
+
 export interface RecordSessionLoadInput {
   organizationId: string;
   activityId: string;

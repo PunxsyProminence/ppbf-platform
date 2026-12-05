@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { POST } from './route';
-import { logoutWithToken, resolvePrincipal } from '@/src/server/pilot/auth';
+import { endLabellingMode, logoutWithToken, resolveLabellingPrincipal, resolvePrincipal } from '@/src/server/pilot/auth';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { PILOT_SESSION_COOKIE } from '@/src/server/pilot/env';
@@ -18,7 +18,13 @@ import {
 // unauthenticated does -- rather than a stub standing in for the gate.
 jest.mock('@/src/server/pilot/auth', () => {
   const actual = jest.requireActual('@/src/server/pilot/auth');
-  return { ...actual, resolvePrincipal: jest.fn(), logoutWithToken: jest.fn() };
+  return {
+    ...actual,
+    resolvePrincipal: jest.fn(),
+    resolveLabellingPrincipal: jest.fn(),
+    logoutWithToken: jest.fn(),
+    endLabellingMode: jest.fn(),
+  };
 });
 
 jest.mock('@/src/server/pilot/audit', () => ({
@@ -26,8 +32,14 @@ jest.mock('@/src/server/pilot/audit', () => ({
 }));
 
 const mockResolvePrincipal = resolvePrincipal as jest.Mock;
+const mockResolveLabelling = resolveLabellingPrincipal as jest.Mock;
 const mockLogoutWithToken = logoutWithToken as jest.Mock;
+const mockEndLabellingMode = endLabellingMode as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
+
+beforeEach(() => {
+  mockResolveLabelling.mockResolvedValue(null);
+});
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -102,6 +114,7 @@ describe('POST /api/pilot/auth/logout', () => {
         organization_id: 'org-1',
         entity_type: 'account',
         entity_id: 'acct-athlete-1',
+        details: {},
       }),
     );
     const cookie = response.cookies.get(PILOT_SESSION_COOKIE);
@@ -116,6 +129,49 @@ describe('POST /api/pilot/auth/logout', () => {
 
     expect(response.status).toBe(200);
     expect(mockLogoutWithToken).toHaveBeenCalledWith('tablet-token');
+  });
+
+  test('a labelling session signs out too, only when the full reader finds nobody (ruling 4a-1-Q A)', async () => {
+    mockResolvePrincipal.mockResolvedValue(null);
+    mockResolveLabelling.mockResolvedValueOnce({
+      ...bootstrapPinPrincipal({ accountId: 'acct-coach-1', role: 'coach', authProvider: 'microsoft', mustChangePin: false }),
+      signInMethod: 'labelling_pin',
+      labellingModeId: 'mode-1',
+      expiresAt: new Date('2026-12-05T12:00:00.000Z'),
+    });
+
+    const response = await POST(makeRequest());
+
+    expect(response.status).toBe(200);
+    // It ends the whole labelling mode, as DELETE labelling-mode does (review of 4a-1, A1).
+    expect(mockEndLabellingMode).toHaveBeenCalledWith(expect.objectContaining({ sessionToken: 'tablet-token', labellingModeId: 'mode-1' }));
+    expect(mockLogoutWithToken).not.toHaveBeenCalled();
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+      event_type: 'logout',
+      actor_account_id: 'acct-coach-1',
+      details: { action: 'labelling_mode_logout' },
+    }));
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)?.maxAge).toBe(0);
+
+    jest.clearAllMocks();
+    mockResolvePrincipal.mockResolvedValueOnce(bootstrapPinPrincipal());
+    await POST(makeRequest());
+    expect(mockResolveLabelling).not.toHaveBeenCalled();
+  });
+
+  // Review of 4a-1, B3: only Unauthorized falls through to the labelling reader.
+  test('an error other than Unauthorized surfaces as before, and the labelling reader is not asked', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockResolvePrincipal.mockRejectedValueOnce(new Error('the database went away'));
+
+    const response = await POST(makeRequest());
+
+    expect(response.status).toBe(500);
+    expect(mockResolveLabelling).not.toHaveBeenCalled();
+    expect(mockLogoutWithToken).not.toHaveBeenCalled();
+    expect(mockEndLabellingMode).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 
   test('401 when the cookie resolves to nobody (revoked, expired, deleted or unknown token)', async () => {

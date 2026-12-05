@@ -407,7 +407,9 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
       + 'for a role gate to decide. Its session gate is '
       + 'requirePrincipalForSignOut, so an athlete sent to /change-pin can '
       + 'still sign out of a shared gym tablet (signOutGate.convention.test.ts '
-      + 'pins who may call it).',
+      + 'pins who may call it). When that finds nobody it tries '
+      + 'requireLabellingPrincipal (ruling 4a-1-Q A): a labelling session signs '
+      + 'out too, ending its own labelling mode.',
   ],
   [
     'app/api/pilot/auth/session/route.ts#POST',
@@ -627,6 +629,18 @@ const NO_AUTHORIZATION_GATE_ALLOWLIST = new Map<string, string>([
       + 'their background-check band. The route emits a sha256 staff_key '
       + 'instead, following wallDisplay.ts\'s wallKey(). The DOCUMENT itself is '
       + 'a different route, and it is not open.',
+  ],
+  [
+    'app/api/pilot/teach-shadow/labelling-mode/route.ts#DELETE',
+    'SELF-SCOPED, the way logout is. It ends labelling mode on this device: '
+      + 'endLabellingMode finds the mode by the row of the caller\'s own cookie '
+      + '(its labelling: token key) and, under the mode\'s lock, revokes every '
+      + 'live row of that mode in that row\'s gym, so a hand-over that committed '
+      + 'a moment before ends too; then it clears the cookie. The request names no '
+      + 'account. It refuses a full session with 403, so it never signs '
+      + 'anybody out of the full app. No role gate, so a labeller whose role '
+      + 'has since changed can still end the session (design comment '
+      + '7411059591, PUNCH-1 item 4).',
   ],
   [
     'app/api/pilot/wall-of-names/route.ts#GET',

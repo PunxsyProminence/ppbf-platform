@@ -5,7 +5,7 @@ import {
   markBodyPoints,
   type MarkBodyPointsInput,
 } from '@/src/server/pilot/calibration/bodyPoints';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, requireLabellingPrincipal } from '@/src/server/pilot/http';
 
 import {
   assertSetInProgress,
@@ -56,7 +56,7 @@ async function readBody(request: NextRequest): Promise<{ body: PointsBody; annot
 /** Marks one or more points at a moment; each writes over its earlier mark. */
 export async function PUT(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
     const { body, annotationSetId, bodyMomentId } = await readBody(request);
     if (!Array.isArray(body.points)) {
@@ -109,7 +109,7 @@ export async function PUT(request: NextRequest) {
 /** Removes one point's mark so it can be marked afresh. */
 export async function DELETE(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
     const { body, annotationSetId, bodyMomentId } = await readBody(request);
     const pointCode = typeof body.point_code === 'string' ? body.point_code.trim() : '';

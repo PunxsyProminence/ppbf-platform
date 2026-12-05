@@ -5,7 +5,7 @@ import {
   setEventStanceType,
   type SetEventStanceTypeInput,
 } from '@/src/server/pilot/calibration/bodyPoints';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, requireLabellingPrincipal } from '@/src/server/pilot/http';
 
 import {
   assertSetInProgress,
@@ -46,7 +46,7 @@ async function readBody(request: NextRequest): Promise<{ body: StanceBody; annot
 
 export async function PUT(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
     const { body, annotationSetId, eventId } = await readBody(request);
 
@@ -78,7 +78,7 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
     const { annotationSetId, eventId } = await readBody(request);
 

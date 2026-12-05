@@ -97,7 +97,8 @@ function membershipRoleFitsSql(roles: readonly PilotRole[]): string {
   }).join(' or ')})`;
 }
 
-function eligibleLabellerSql(organizationParam: string): string {
+/** Account `a` may label in the organization: the PIN check's rule, and the switch's (auth.ts). */
+export function eligibleLabellerSql(organizationParam: string): string {
   return `a.active_flag = true
     and not ${accountDeletedSql('a')}
     and exists (

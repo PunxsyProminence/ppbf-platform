@@ -10,7 +10,7 @@ import {
   createCalibrationProject,
   listCalibrationProjects,
 } from '@/src/server/pilot/calibration/projects';
-import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { jsonError, requireLabellingPrincipal, requirePrincipal } from '@/src/server/pilot/http';
 
 import { requireAnnotator, writeCalibrationAuditEvent } from '../annotatorGate';
 
@@ -63,7 +63,7 @@ function isStudyNameTaken(error: unknown): boolean {
  */
 export async function GET(request: NextRequest) {
   try {
-    const principal = await requirePrincipal(request);
+    const principal = await requireLabellingPrincipal(request);
     requireAnnotator(principal);
 
     const projects = await listCalibrationProjects(principal.organizationId);
@@ -105,6 +105,8 @@ export async function GET(request: NextRequest) {
  */
 export async function POST(request: NextRequest) {
   try {
+    // Full session only: a labelling session (PUNCH-1 item 4) reads the list
+    // above but cannot make a study.
     const principal = await requirePrincipal(request);
     requireAnnotator(principal);
 

@@ -25,7 +25,7 @@ key that carried the name; `details.knowledge_gap` was a fixed sentence per clas
   `shadow_routing`) never held the name (`git show 40df6e742^`). The name also sits outside
   `pilot.audit_events` (the intake tables, `pilot.shadow_events` payloads,
   `pilot.shadow_authority_checks` metadata). App Overwatch applied this ruling's principle to the
-  copies there (OD-2026-12-03-017 item 7); `redact-intake-file-name-copies`, below, reports them.
+  copies there (OD-2026-12-03-017 item 7); `redact-intake-file-name-copies`, below, redacts them.
 - One `pilot.audit_events` row (`event_type = 'update'`, `entity_type = 'audit_details_redaction'`,
   `entity_id` = the organization, or `no-organization`) per affected organization, holding the
   fingerprint, counts, the redacted audit_ids and the ruling.
@@ -78,12 +78,23 @@ by it. Q2 A: every row that matches by structure, at any date, so the tool can b
 
 A jsonb that already holds `redacted_at` is counted as done.
 
-**Report only, for now.** The workflow has no mode input and the tool refuses an apply
-(`APPLY_NOT_AVAILABLE`). It prints the `plan_fingerprint`, then, per table, `to_redact` and
+**What it prints.** Both modes print the `plan_fingerprint`, then, per table, `to_redact` and
 `already_redacted` (with `holding_file_name` and `holding_research_requirement` for
 `shadow_events`, and `summary_other_form` for `intake_cases`), then
 `stored_paths_outside_quarantine`. The scope is always every organization. It never prints an id, an organization,
-a date or a value. Apply mode comes in a later PR, and it will act only on a reviewed fingerprint.
+a date or a value. An apply then prints the rows it redacted per table and the number of organizations.
+
+**What `mode` apply changes.** In each planned row, each copied key it holds becomes the marker above, and
+the jsonb gains `redacted_at` (ISO UTC) and `redacted_fields` (the keys replaced). An intake case
+whose summary was the copy gets `SHADOW upload: ` and the marker, and `"summary"` in `redacted_fields`.
+`shadow_intake.file_name` becomes the marker. Every other key and column stays; the apply checks that
+in the database before it commits. It adds one `pilot.audit_events` row (`event_type = 'update'`,
+`entity_type = 'intake_file_name_redaction'`, `entity_id` = the organization) per affected
+organization, with the fingerprint, the counts per table and the ruling, and no ids. It re-reads the
+plan with the rows locked and refuses (`PLAN_FINGERPRINT_MISMATCH`, before any write) unless that
+reading gives the fingerprint typed at dispatch. It also refuses before it commits if an update touches a
+different number of rows than planned (`UPDATE_COUNT_MISMATCH`) or the end state is wrong
+(`END_STATE_MISMATCH`). The CI suite `redactIntakeFileNameCopies.pg.test.ts` is the rehearsal.
 
 **Stored paths (Q4 A, #2398 comment 7398684036).** From 2026-07-13 to 2026-07-24 the route stored each upload under a path
 that held the file name. The report counts those rows by structure: `shadow_intake.file_path` and
@@ -102,8 +113,12 @@ The job runs on the Azure runner when `PPBF_AZURE_DB_RUNNER` is `'true'` and the
   ready. If the approval came too late, cancel the run and dispatch again. Re-run with "Re-run all
   jobs", never "Re-run failed jobs".
 
-1. `target` staging. A smoke test of the workflow.
-2. `target` production, on Jason's word. It runs in the `production` environment, so it waits for
-   that environment's GitHub approval. Report the counts and the fingerprint to Jason.
-3. It can be run again, production each time on Jason's word. A later report counts what is left,
-   including rows that uploads have written since.
+1. `target` staging, `mode` report. A smoke test of the workflow.
+2. `target` production, `mode` report, on Jason's word. It runs in the `production` environment, so
+   it waits for that environment's GitHub approval. Report the counts and the fingerprint to Jason.
+3. On Jason's word for that run: `target` production, `mode` apply, `confirm_phrase` =
+   `REDACT INTAKE FILE NAME COPIES`, `expected_fingerprint` = the fingerprint from step 2. It waits
+   for the same approval. If an upload has written a copy since step 2, it refuses
+   `PLAN_FINGERPRINT_MISMATCH` and writes nothing: go back to step 2.
+4. `target` production, `mode` report: every `to_redact` 0, unless uploads have written copies
+   since. It can be run again, production each time on Jason's word.
