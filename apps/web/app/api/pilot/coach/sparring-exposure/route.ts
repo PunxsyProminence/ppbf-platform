@@ -104,10 +104,13 @@ const ENTRY_FIELDS: ReadonlySet<string> = new Set([
   'stopped_early',
   'stop_rule_id',
   'stop_reason',
+  'request_key',
 ]);
 
 const NOTE_MAX = 2000;
 const STOP_REASON_MAX = 500;
+const REQUEST_KEY_MAX = 200;
+const NUL = String.fromCharCode(0);
 const DEFAULT_WINDOW_DAYS = 28;
 const MAX_WINDOW_DAYS = 365;
 const ENTRY_LIMIT = 100;
@@ -224,6 +227,19 @@ function parseSessionDate(value: unknown): string {
 
 type ParsedEntry = Omit<RecordSparringExposureInput, 'organizationId' | 'supervisingCoachAccountId'>;
 
+/**
+ * ONE ENTRY, ONE SEGMENT (P3, lane SAVEFAIL-P3; sparringExposure.ts says the
+ * rest). The request's key: absent or null is none; otherwise text, not blank,
+ * at most 200 characters, no NUL, used as sent.
+ */
+function readRequestKey(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string' || raw.trim() === '' || raw.length > REQUEST_KEY_MAX || raw.includes(NUL)) {
+    throw new ValidationError(`Unsupported request_key: must be text of 1 to ${REQUEST_KEY_MAX} characters`);
+  }
+  return raw;
+}
+
 function parseEntry(body: Record<string, unknown>): ParsedEntry {
   for (const key of Object.keys(body)) {
     if (!ENTRY_FIELDS.has(key)) throw new ValidationError(`Unsupported field: ${key}`);
@@ -298,6 +314,7 @@ function parseEntry(body: Record<string, unknown>): ParsedEntry {
     stoppedEarly,
     stopRuleId,
     stopReason,
+    requestKey: readRequestKey(body.request_key),
   };
 }
 
@@ -431,7 +448,9 @@ export async function POST(request: NextRequest) {
     });
 
     try {
-      const saved = await recordSparringExposure({
+      // A replay (the same entry sent again under its key) is answered as the
+      // first save was: the cap check, restriction note and notes are read again.
+      const { replayed, ...saved } = await recordSparringExposure({
         ...entry,
         organizationId: principal.organizationId,
         supervisingCoachAccountId: principal.accountId,
@@ -445,11 +464,13 @@ export async function POST(request: NextRequest) {
       // never block. app_notes is { notes, unchecked }: a client renders
       // unchecked too (could not be checked, never "no note"). null only when
       // the notes call itself failed. Judged on the entry's day, else today.
+      // A replay shows them again without recording a second showing (Q2 A).
       const appNotes = await sparringExposureNotes({
         organizationId: principal.organizationId,
         shownToAccountId: principal.accountId,
         exposure: saved,
         day: entryDay ?? gymToday(),
+        record: !replayed,
       }).catch(() => null);
       return NextResponse.json(
         {
@@ -457,6 +478,7 @@ export async function POST(request: NextRequest) {
           cap_check: check,
           ...(restrictionNote ? { medical_restriction_note: restrictionNote } : {}),
           app_notes: appNotes,
+          ...(replayed ? { replayed: true } : {}),
         },
         { status: 201 },
       );
