@@ -876,3 +876,69 @@ describe('the governed export', () => {
     }
   });
 });
+
+// 8b-2's list (GET): runs last, because it archives a file and clears a take's mark.
+describe('the export list', () => {
+  const OTHER_EXPORT = '8b8b8b8b-0000-4000-8000-0000000000e2';
+  const rowOf = async (exportId: string, organizationId = ORG) =>
+    (await exportModule.listTrainingExports(db, organizationId)).find((row) => row.export_id === exportId);
+
+  test('each export: date, versions, files per split and the two flags; no other id; newest first; this gym only', async () => {
+    const result = await runExport();
+    const list = await exportModule.listTrainingExports(db, ORG);
+    expect(list[0]).toEqual({
+      export_id: result.exportId,
+      exported_at: expect.any(Date),
+      ontology_versions: [V04],
+      files_by_split: { train: 1, validation: 1, test: 5 },
+      footage_withdrawn_since: false,
+      no_longer_confirmed_adults_only: false,
+    });
+    expect(list.map((row) => row.exported_at.getTime())).toEqual(list.map((row) => row.exported_at.getTime()).sort((a, b) => b - a));
+    // The earlier export's second file was deleted, so its item's file id is null.
+    expect(await rowOf(EARLIER_EXPORT)).toMatchObject({ files_by_split: { train: 0, validation: 0, test: 2 }, footage_withdrawn_since: true, no_longer_confirmed_adults_only: false });
+    const exportIds = new Set([...list.map((row) => row.export_id)]);
+    const text = JSON.stringify(list);
+    for (const value of [...ids, ...ACCOUNTS, ATHLETE].filter((id) => !exportIds.has(id))) expect(text).not.toContain(value);
+
+    // Another gym's export is not on this gym's list, and this gym's are not on its.
+    const [otherFile] = (await db.query<{ video_session_id: string }>(
+      'select video_session_id from pilot.video_sessions where organization_id = $1 and capture_take_id = $2', [OTHER_ORG, takes.otherGym],
+    )).rows.map((row) => row.video_session_id);
+    await db.query('begin');
+    await insertRow('pilot.teach_training_exports', { training_export_id: OTHER_EXPORT, organization_id: OTHER_ORG, manifest_sha256: 'f'.repeat(64), ontology_versions: [V04] });
+    await insertRow('pilot.teach_training_export_items', {
+      organization_id: OTHER_ORG, training_export_id: OTHER_EXPORT, file_key: 1, take_key: 1, capture_take_id: takes.otherGym, video_session_id: otherFile, split: 'train',
+    });
+    await db.query('commit');
+    expect((await exportModule.listTrainingExports(db, OTHER_ORG)).map((row) => row.export_id)).toEqual([OTHER_EXPORT]);
+    expect(await rowOf(OTHER_EXPORT)).toBeUndefined();
+    expect(await exportModule.listTrainingExports(db, EMPTY_ORG)).toEqual([]);
+  });
+
+  test('"footage withdrawn since" when a file is archived, and not once it is restored; "no longer confirmed adults-only" when a take loses its mark', async () => {
+    const result = await runExport();
+    const [trainItem] = (await itemsOf(result.exportId)).filter((item) => item.split === 'train');
+    const setStatus = (status: string) =>
+      db.query('update pilot.video_sessions set status = $3 where organization_id = $1 and video_session_id = $2', [ORG, trainItem.video_session_id, status]);
+    await setStatus('archived');
+    expect(await rowOf(result.exportId)).toMatchObject({ footage_withdrawn_since: true, no_longer_confirmed_adults_only: false });
+    await setStatus('ready');
+    expect(await rowOf(result.exportId)).toMatchObject({ footage_withdrawn_since: false, no_longer_confirmed_adults_only: false });
+
+    await db.query('update pilot.capture_takes set adults_only_confirmed_at = null where organization_id = $1 and capture_take_id = $2', [ORG, trainItem.capture_take_id]);
+    expect(await rowOf(result.exportId)).toMatchObject({ footage_withdrawn_since: false, no_longer_confirmed_adults_only: true });
+    // The earlier export did not carry that take.
+    expect(await rowOf(EARLIER_EXPORT)).toMatchObject({ no_longer_confirmed_adults_only: false });
+  });
+
+  test('before the export tables exist, the list refuses as not set up (503)', async () => {
+    await db.query('begin');
+    try {
+      await db.query('drop table pilot.teach_training_export_items');
+      expect(await errorOf(exportModule.listTrainingExports(db, ORG))).toMatchObject({ status: 503, code: 'TEACH_TRAINING_EXPORT_NOT_APPLIED' });
+    } finally {
+      await db.query('rollback');
+    }
+  });
+});
