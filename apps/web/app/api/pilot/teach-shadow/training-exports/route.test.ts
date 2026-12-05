@@ -207,7 +207,9 @@ describe('POST', () => {
       };
     });
     const first = POST(request('POST'));
-    while (mockExport.mock.calls.length === 0) await new Promise((resolve) => setImmediate(resolve));
+    // Bounded, so a guard left held by an earlier test fails here instead of hanging the run.
+    for (let turn = 0; turn < 100 && mockExport.mock.calls.length === 0; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(mockExport).toHaveBeenCalledTimes(1);
     const second = await POST(request('POST'));
     expect(second.status).toBe(409);
     expect(second.headers.get('Cache-Control')).toBe(NO_STORE);
