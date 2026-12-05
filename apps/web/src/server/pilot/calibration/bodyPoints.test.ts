@@ -141,18 +141,27 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
   walk(path.join(repoRoot, 'apps', 'web'), files);
   walk(path.join(repoRoot, 'packages'), files);
   const relative = (file: string) => path.relative(repoRoot, file).replaceAll('\\', '/');
+  // In lower case anywhere, or in any letter case as a word (PostgreSQL folds an unquoted name to lower case). The
+  // word bound keeps out an error code that contains a name, such as CALIBRATION_BODY_POINTS_INCOMPLETE.
+  const TABLE_WORDS = TABLES.map((table) => new RegExp(`\\b${table}\\b`, 'i'));
+  const namesTable = (text: string) => TABLES.some((table) => text.includes(table)) || TABLE_WORDS.some((word) => word.test(text));
 
   test('the walk covers the app', () => {
     expect(files.length).toBeGreaterThan(500);
     expect(files.map(relative)).toContain('apps/web/src/server/pilot/calibration/gold.ts');
   });
 
+  test('the table check matches the ways a name is written, and not an error code that contains one', () => {
+    expect(namesTable('select count(*) from pilot.calibration_body_points')).toBe(true);
+    expect(namesTable('select count(*) from pilot.Calibration_Body_Points')).toBe(true);
+    expect(namesTable('JOIN PILOT.CALIBRATION_EVENT_STANCE_LABELS s')).toBe(true);
+    expect(namesTable("if (dbError.message === 'CALIBRATION_BODY_POINTS_INCOMPLETE') {")).toBe(false);
+    expect(namesTable("if (refusal.code === 'CALIBRATION_BODY_POINTS_WRITE_RACE') {")).toBe(false);
+  });
+
   test('no other runtime file names the tables', () => {
     const offenders = files
-      .filter((file) => {
-        const text = fs.readFileSync(file, 'utf8');
-        return TABLES.some((table) => text.includes(table));
-      })
+      .filter((file) => namesTable(fs.readFileSync(file, 'utf8')))
       .map(relative)
       .filter((file) => !MAY_NAME_TABLES.has(file));
     expect(offenders).toEqual([]);
@@ -162,7 +171,8 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
   // only its migration's runner and gold.ts, which writes it at promotion (PR
   // 7b-1), name the table. gold.ts still names none of the three tables above
   // and does not import this module (the lines above and below hold that, for
-  // a name in lower case and any from, import() or require of the module). A
+  // a name in lower case, or in any case as a word, and any from, import() or
+  // require of the module; not for a name built from pieces). A
   // later PR that reads it adds its file here by name. This line has its own,
   // wider walk, as takeMarksIsolation.test.ts does: all of apps/ (an export or
   // a bridge outside apps/web) and packages/, JSON too, matched in any letter

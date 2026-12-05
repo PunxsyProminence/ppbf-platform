@@ -2071,6 +2071,39 @@ describe('held-out boxers and gold body points (item 7)', () => {
     expect(await storedRecord(goldRecordId)).toBeUndefined();
   });
 
+  test("an upload to a take a hold-out has locked does not wait for it (video_sessions_capture_take_fk's key share)", async () => {
+    const boxer = await newBoxer();
+    const videoId = await footage({ fighter1: boxer });
+    const take = await withClient(async (client) => (await client.query(
+      'select capture_take_id, recording_session_id from pilot.video_sessions where organization_id = $1 and video_session_id = $2',
+      [ORG_ID, videoId],
+    )).rows[0]);
+    const [held, uploaded] = await withPause(
+      // Paused in its tighten, so after its take lock.
+      { timing: 'before update', table: 'pilot.calibration_gold_records', level: 'statement' },
+      async () => {
+        const holding = started(gold.holdOutBoxerGroup({ organizationId: ORG_ID, boxerGroupId: boxer }));
+        await untilPaused();
+        // A second file of the take. Its foreign-key check takes FOR KEY SHARE on the take; the short lock_timeout
+        // makes a lock it would wait on fail in half a second, not hang until the hold-out commits.
+        const upload = withClient(async (client) => {
+          await client.query("set lock_timeout = '500ms'");
+          await client.query(
+            `insert into pilot.video_sessions
+               (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title,
+                blob_path, file_name, file_size_bytes, mime_type, status, recording_session_id, capture_take_id)
+             values ($1, $2, $3, null, 'Sparring', $4, 'g2.mp4', 2048, 'video/mp4', 'ready', $5, $6)`,
+            [`${videoId}-2`, ORG_ID, ANNOTATOR_A, `p/${videoId}-2.mp4`, take.recording_session_id, take.capture_take_id],
+          );
+          return 'committed';
+        });
+        return Promise.all([holding, upload.catch((error: { code?: string }) => `refused ${error.code}`)]);
+      },
+    );
+    expect(uploaded).toBe('committed');
+    expect(held).toEqual({ goldRecordsTightened: 0 });
+  });
+
   test.each([
     ['the hold-out pauses after its insert', { timing: 'after insert', table: 'pilot.teach_heldout_boxer_groups' }, 'holdOut'],
     [

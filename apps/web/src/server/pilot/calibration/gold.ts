@@ -39,11 +39,13 @@ import { isInVocabulary } from './ontology';
 // HELD-OUT BOXERS (PR 7b-1, item 7) are held out by take, as Fighter 1 or
 // Fighter 2, by three rules the database does not hold: nomination refuses an
 // eligibility looser than LOCKED_TEST, and promotion and holdOutBoxerGroup
-// tighten to it. Each locks the take rows first, then writes gold rows, so a
-// hold-out and a nomination or promotion of the same take cannot miss each
-// other. Eligibility can still lag a re-marked take, and the export's check at
-// use is the authority (item 7 design, "Known limits"). A missing held-out
-// table refuses; it is never read as "nobody is held out".
+// tighten to it. Each locks the take rows first (nominate and promote FOR SHARE,
+// a hold-out FOR NO KEY UPDATE), then writes gold rows, so a hold-out and a
+// nomination or promotion of the same take cannot miss each other, while an
+// upload to the take does not wait on the hold-out. Eligibility can still lag a
+// re-marked take, and the export's check at use is the authority (item 7
+// design, "Known limits"). A missing held-out table refuses; it is never read
+// as "nobody is held out".
 //
 // NOTHING HERE TRAINS ANYTHING. This module records what MAY be used. It reads
 // no model, writes no corpus, emits no SHADOW event, exports nothing, and has
@@ -760,11 +762,14 @@ export async function holdOutBoxerGroup(input: HoldOutBoxerGroupInput): Promise<
     // Takes first, then gold rows, as nominate and promote: lock this boxer's
     // takes in one order (so two hold-outs cannot deadlock) and in their own
     // statement, so the tighten below, a new snapshot, sees a nomination or a
-    // promotion that held one of them. A missing take column refuses here too.
+    // promotion that held one of them (FOR NO KEY UPDATE waits on their FOR
+    // SHARE). Not FOR UPDATE: that would also block the FOR KEY SHARE an upload
+    // takes through video_sessions_capture_take_fk (capture-sessions migration
+    // :194-198). A missing take column refuses here too.
     await client
       .query(
         `select 1 from pilot.capture_takes where organization_id = $1 and $2 in (fighter_1_boxer_group_id, fighter_2_boxer_group_id)
-          order by capture_take_id for update`,
+          order by capture_take_id for no key update`,
         [organizationId, boxerGroupId],
       )
       .catch(translateHeldOutError);
