@@ -683,7 +683,9 @@ export default function CoachSparringExposurePage() {
         const windowStart = gymToday
           ? new Date(Date.parse(`${gymToday}T00:00:00Z`) - (windowDays - 2) * 86_400_000).toISOString().slice(0, 10)
           : null;
-        const inWindow = windowStart !== null && kept.sent.every((s) => String(s.day) >= windowStart);
+        // Nor can a day before the days the list from before the entry's first Save covered.
+        const inWindow = windowStart !== null
+          && kept.sent.every((s) => String(s.day) >= windowStart && !(kept.since && String(s.day) < kept.since));
         const ours = (e: Entry) => kept.sent.some((s) => sameSegment(s, listedSegment(e)));
         const added = addedSince(kept, data.entries);
         landed = landedOf(kept, data.entries);

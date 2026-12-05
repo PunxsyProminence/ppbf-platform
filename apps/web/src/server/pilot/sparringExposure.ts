@@ -174,7 +174,7 @@ async function exposureOfRequestKey(
             (e.athlete_id = $3 and e.supervising_coach_account_id = $4
              and e.activity_id is not distinct from $5 and e.session_date is not distinct from $6::date
              and e.sparring_type = $7 and e.contact_stage is not distinct from $8
-             and e.time_under_impact_sec = $9 and e.round_equivalent is not distinct from $10::numeric
+             and e.time_under_impact_sec = $9 and e.round_equivalent is not distinct from $10::numeric(4,2)
              and e.partner_athlete_id is not distinct from $11 and e.headgear_worn is not distinct from $12::boolean
              and e.glove_oz is not distinct from $13::integer and e.coach_observed_intensity = $14
              and e.coach_observed_head_contact = $15 and e.athlete_presentation is not distinct from $16
@@ -247,7 +247,6 @@ export async function recordSparringExposure(input: RecordSparringExposureInput)
       if (requestKey !== null && (keyTaken || segmentTaken)) {
         const landed = await exposureOfRequestKey(input, requestKey);
         if (landed) return landed;
-        if (keyTaken) throw error;
       }
       const retry = auto && attempt < AUTO_SEGMENT_ATTEMPTS && segmentTaken;
       if (!retry) throw error;
