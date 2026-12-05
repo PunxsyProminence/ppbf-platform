@@ -74,6 +74,7 @@ function fileRow(take: string, video: string, overrides: Partial<ExportFileRow> 
       locked_test: false,
       earlier_test: false,
       validation_only: false,
+      earlier_validation: false,
       has_reading: true,
       camera_angle: 'front',
       camera_height: 'chest',
@@ -216,13 +217,16 @@ describe('the split, by whole take', () => {
     ['Fighter 2 held out', { fighter_2_held_out: true }],
     ['a LOCKED_TEST record on any clip of it', { locked_test: true }],
     ['an earlier export carried it as test', { earlier_test: true }],
-  ])('test when %s, even with VALIDATION_ONLY gold', (_, overrides) => {
+  ])('test when %s, even with a VALIDATION_ONLY record or an earlier export\'s validation', (_, overrides) => {
     expect(splitOf({ ...base, ...overrides })).toBe('test');
     expect(splitOf({ ...base, ...overrides, validation_only: true })).toBe('test');
+    expect(splitOf({ ...base, ...overrides, earlier_validation: true })).toBe('test');
   });
 
-  test('validation with VALIDATION_ONLY gold, train otherwise', () => {
+  test('validation with a VALIDATION_ONLY record in any state, or when an earlier export carried it as validation; train otherwise', () => {
     expect(splitOf({ ...base, validation_only: true })).toBe('validation');
+    expect(splitOf({ ...base, earlier_validation: true })).toBe('validation');
+    expect(splitOf({ ...base, validation_only: true, earlier_validation: true })).toBe('validation');
     expect(splitOf(base)).toBe('train');
   });
 });

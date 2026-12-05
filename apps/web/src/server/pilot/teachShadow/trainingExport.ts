@@ -55,6 +55,7 @@ export interface ExportFileRow {
   capture_take_id: string; video_session_id: string; status: string;
   fighter_1: string | null; fighter_2: string | null; adults_only: boolean;
   fighter_1_held_out: boolean; fighter_2_held_out: boolean; locked_test: boolean; earlier_test: boolean; validation_only: boolean;
+  earlier_validation: boolean;
   /** The file has a clip with a submitted 0.4 or 0.5 reading. */
   has_reading: boolean;
   camera_angle: string | null; camera_height: string | null;
@@ -131,10 +132,14 @@ export function admitTakes(rows: readonly ExportFileRow[]): { admitted: Admitted
   return { admitted, leftOut };
 }
 
-/** By whole take: test, then validation, then train (design 8b-1 "Split"). */
+/**
+ * By whole take: test, then validation, then train (design 8b-1 "Split"). A
+ * VALIDATION_ONLY record in any state, or an earlier export's validation, keeps
+ * a take out of train for good, as LOCKED_TEST does (8b-1-Q1 A).
+ */
 export function splitOf(take: ExportFileRow): Split {
   if (take.fighter_1_held_out || take.fighter_2_held_out || take.locked_test || take.earlier_test) return 'test';
-  return take.validation_only ? 'validation' : 'train';
+  return take.validation_only || take.earlier_validation ? 'validation' : 'train';
 }
 
 const namesOnlyFighters = (event: ExportEventRow) =>
@@ -327,6 +332,10 @@ const GOLD_ON_TAKE = (condition: string) => `exists (
     join pilot.video_sessions gv on gv.organization_id = g.organization_id and gv.video_session_id = g.video_session_id
    where g.organization_id = t.organization_id and gv.capture_take_id = t.capture_take_id and ${condition})`;
 
+/** An earlier export of this gym carried the take `t` in `split`. */
+const EARLIER = (split: Split) => `exists (select 1 from pilot.teach_training_export_items i
+  where i.organization_id = t.organization_id and i.capture_take_id = t.capture_take_id and i.split = '${split}')`;
+
 const HELD_OUT = (column: string) => `exists (
   select 1 from pilot.teach_heldout_boxer_groups h where h.organization_id = t.organization_id and h.boxer_group_id = t.${column})`;
 
@@ -349,9 +358,9 @@ export async function exportTrainingData(client: Pick<PoolClient, 'query'>, orga
               ${HELD_OUT('fighter_1_boxer_group_id')} as fighter_1_held_out,
               ${HELD_OUT('fighter_2_boxer_group_id')} as fighter_2_held_out,
               ${GOLD_ON_TAKE(`g.eligibility = 'LOCKED_TEST'`)} as locked_test,
-              exists (select 1 from pilot.teach_training_export_items i
-                       where i.organization_id = t.organization_id and i.capture_take_id = t.capture_take_id and i.split = 'test') as earlier_test,
-              ${GOLD_ON_TAKE(`g.governance_state = 'gold' and g.eligibility = 'VALIDATION_ONLY'`)} as validation_only,
+              ${EARLIER('test')} as earlier_test,
+              ${GOLD_ON_TAKE(`g.eligibility = 'VALIDATION_ONLY'`)} as validation_only,
+              ${EARLIER('validation')} as earlier_validation,
               exists (select 1 from pilot.calibration_clips c
                         join pilot.calibration_annotation_sets s on s.organization_id = c.organization_id and s.calibration_clip_id = c.calibration_clip_id
                        where c.organization_id = v.organization_id and c.video_session_id = v.video_session_id and ${EXPORTED_SET('s')}) as has_reading,
