@@ -9,8 +9,9 @@
 //
 // 1. No runtime file but takeMarks.ts names the boxer-group tables or the
 //    columns that point at them (migrations, their runner and tests may, and
-//    calibration/gold.ts for the held-out boxers, PR 7b-1). 8b's export
-//    module, which joins the groups by name, adds itself here by name.
+//    calibration/gold.ts the held-out table and the two fighter columns only,
+//    writing no take, PR 7b-1). 8b's export module, which joins the groups by
+//    name, adds itself here by name.
 // 2. No runtime file that names them names a participant table or the
 //    athletes table.
 // 3. Only the routes that read or write marks import takeMarks.ts, and none
@@ -42,9 +43,11 @@ const MAY_NAME_GROUPS = new Set([
   'apps/web/scripts/pilot-apply-capture-take-marks-migration.mjs',
   // 7a: its readiness reads the catalog for the held-out table's key into the groups; it reads no rows.
   'apps/web/scripts/pilot-apply-calibration-gold-body-points-migration.mjs',
-  // 7b-1: writes the held-out table and reads a take's two fighter columns, to hold a boxer's takes out of training.
-  'apps/web/src/server/pilot/calibration/gold.ts',
 ]);
+// Files that may name some of the names, and only these. 7b-1: gold.ts writes the held-out table and reads a
+// take's two fighter columns, to hold a boxer's takes out of training; never the group table or the adults-only mark.
+const GOLD = 'apps/web/src/server/pilot/calibration/gold.ts';
+const MAY_NAME_SOME_GROUPS = new Map([[GOLD, ['teach_heldout_boxer_groups', 'fighter_1_boxer_group_id', 'fighter_2_boxer_group_id']]]);
 const PERSON_TABLES = [
   /\bcapture_participants\b/i,
   /\bvideo_capture_participants\b/i,
@@ -73,9 +76,9 @@ const files: string[] = [];
 walk(path.join(repoRoot, 'apps'), files);
 walk(path.join(repoRoot, 'packages'), files);
 const relative = (file: string) => path.relative(repoRoot, file).replaceAll('\\', '/');
-const namesGroups = (text: string) => {
+const namesGroups = (text: string, allowed: string[] = []) => {
   const lower = text.toLowerCase();
-  return GROUP_NAMES.some((name) => lower.includes(name));
+  return GROUP_NAMES.some((name) => !allowed.includes(name) && lower.includes(name));
 };
 const namesPerson = (text: string) => PERSON_TABLES.some((table) => table.test(text));
 
@@ -93,10 +96,14 @@ describe('only takeMarks.ts names the boxer groups, and it never names who a per
 
   test('no other runtime file names the boxer-group table or its columns', () => {
     const offenders = files
-      .filter((file) => namesGroups(fs.readFileSync(file, 'utf8')))
+      .filter((file) => namesGroups(fs.readFileSync(file, 'utf8'), MAY_NAME_SOME_GROUPS.get(relative(file))))
       .map(relative)
       .filter((file) => !MAY_NAME_GROUPS.has(file));
     expect(offenders).toEqual([]);
+    // gold.ts names each of its three, so its allowance cannot go stale, and writes no take or group.
+    const gold = fs.readFileSync(path.join(repoRoot, GOLD), 'utf8').toLowerCase();
+    for (const name of MAY_NAME_SOME_GROUPS.get(GOLD) ?? []) expect(gold).toContain(name);
+    expect(gold).not.toMatch(/\b(?:update|insert\s+into|delete\s+from)\s+pilot\.(?:capture_takes|teach_boxer_groups)\b/);
   });
 
   test('no runtime file that names them names a participant table or the athletes table', () => {

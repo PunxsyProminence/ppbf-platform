@@ -12,12 +12,15 @@ import { isInVocabulary } from './ontology';
 // WHY THERE IS A MODULE HERE AT ALL, AND WHY IT IS NOT THE SAFETY. The four
 // slices beneath this one produce readings and decisions; none of them
 // produces a DATASET. This module is the narrow door between the two. It is
-// NOT where the rules live. Every rule that matters is in the database --
+// NOT where the governance rules live. Born candidate, attributed promotion, the
+// eligibility ratchet and frozen provenance are in the database --
 // pilot_slice_postgres_calibration_gold_migration.sql -- because a backfill, a
 // cleanup script, a future feeder's migration and a psql session all have
-// write access and none of them come through this file. The checks below exist
-// to produce a clear 400 naming the field, one layer above a constraint
-// violation naming a constraint.
+// write access and none of them come through this file. The checks below on
+// those rules exist to produce a clear 400 naming the field, one layer above a
+// constraint violation naming a constraint. NOT EVERY RULE IS THERE: the source
+// checks (superseded, teaching footage, archived) and the three held-out rules
+// below are this file's alone, with no constraint underneath.
 //
 // NOTHING IS PROMOTED AUTOMATICALLY, AND THERE IS NO BULK PATH. There is no
 // function in this module that promotes more than one record, and there is
@@ -34,10 +37,13 @@ import { isInVocabulary } from './ontology';
 // clip belongs in the held-out set after all" (the calibration-gold migration).
 //
 // HELD-OUT BOXERS (PR 7b-1, item 7) are held out by take, as Fighter 1 or
-// Fighter 2. The one rule here the database does not hold (item 7 design,
-// "Known limits"): eligibility can lag a later hold-out or a re-marked take,
-// and the export's split at use is the authority. A missing held-out table
-// refuses; it is never read as "nobody is held out".
+// Fighter 2, by three rules the database does not hold: nomination refuses an
+// eligibility looser than LOCKED_TEST, and promotion and holdOutBoxerGroup
+// tighten to it. Each locks the take rows first, then writes gold rows, so a
+// hold-out and a nomination or promotion of the same take cannot miss each
+// other. Eligibility can still lag a re-marked take, and the export's check at
+// use is the authority (item 7 design, "Known limits"). A missing held-out
+// table refuses; it is never read as "nobody is held out".
 //
 // NOTHING HERE TRAINS ANYTHING. This module records what MAY be used. It reads
 // no model, writes no corpus, emits no SHADOW event, exports nothing, and has
@@ -364,8 +370,14 @@ export async function nominateGoldCandidate(
       );
     }
 
-    // HELD OUT BY TAKE (item 7): LOCKED_TEST and nothing looser. Read at every
-    // eligibility, so a database without the held-out table refuses.
+    // HELD OUT BY TAKE (item 7): LOCKED_TEST and nothing looser. The take is
+    // locked first, in its own statement, so a hold-out of its boxer either waits
+    // for this nomination or has committed before the read below (a new
+    // snapshot). Read at every eligibility, so a database without the held-out table refuses.
+    await client.query('select 1 from pilot.capture_takes where organization_id = $1 and capture_take_id = $2 for share', [
+      organizationId,
+      source.capture_take_id,
+    ]);
     const heldOut = await client
       .query<{ held_out: boolean }>(`select ${takeOf('$2', NAMES_A_HELD_OUT_BOXER)} as held_out`, [organizationId, source.video_session_id])
       .catch(translateHeldOutError);
@@ -438,9 +450,10 @@ export interface PromoteGoldRecordInput {
  * the take names a held-out boxer. Body points, when named, are recorded in the
  * same transaction as a pointer to that side's frozen event (7-Q1 A, 7-Q2 A);
  * the reading trigger also refuses a set without body points and a take not
- * confirmed adults-only (7-Q4 A).
+ * confirmed adults-only (7-Q4 A). Returns the record and heldOutTightened:
+ * whether this promotion tightened it, decided inside its transaction.
  */
-export async function promoteGoldRecord(input: PromoteGoldRecordInput): Promise<GoldRecordRow> {
+export async function promoteGoldRecord(input: PromoteGoldRecordInput): Promise<GoldRecordRow & { heldOutTightened: boolean }> {
   const organizationId = requireNonEmpty(input.organizationId, 'organization_id');
   const goldRecordId = requireNonEmpty(input.goldRecordId, 'gold_record_id');
   const promotedByAccountId = requireNonEmpty(input.promotedByAccountId, 'promoted_by_account_id');
@@ -450,6 +463,17 @@ export async function promoteGoldRecord(input: PromoteGoldRecordInput): Promise<
   }
 
   return withTransaction(async (client) => {
+    // Takes first, then gold rows, as holdOutBoxerGroup: lock this record's take
+    // (if it has one) in its own statement, so the tighten below, a new
+    // snapshot, cannot miss a hold-out of its boxer that commits meanwhile.
+    await client.query(
+      `select 1 from pilot.capture_takes t
+         join pilot.video_sessions v on v.organization_id = t.organization_id and v.capture_take_id = t.capture_take_id
+         join pilot.calibration_gold_records g on g.organization_id = v.organization_id and g.video_session_id = v.video_session_id
+        where g.organization_id = $1 and g.gold_record_id = $2
+          for share of t`,
+      [organizationId, goldRecordId],
+    );
     const promoted = await client.query<GoldRecordRow>(
       `update pilot.calibration_gold_records
           set governance_state = 'gold',
@@ -490,7 +514,8 @@ export async function promoteGoldRecord(input: PromoteGoldRecordInput): Promise<
       if (bodyPointsFrom !== null) {
         await takeBodyPoints(client, row, bodyPointsFrom);
       }
-      return tightened.rows[0] ?? row;
+      const tight = tightened.rows[0];
+      return { ...(tight ?? row), heldOutTightened: tight !== undefined };
     }
 
     /*
@@ -558,6 +583,7 @@ async function takeBodyPoints(client: PoolClient, record: GoldRecordRow, side: '
   if (decision.resolution_type !== 'agreement' && decision.resolution_type !== `accept_${side}`) {
     throw new Error(`Missing body_points_from: this adjudication's resolution (${decision.resolution_type}) does not accept side ${side}`);
   }
+  // Unreachable while pilot_calibration_adjudications_verdict_supported holds (adjudication migration :138-144).
   if (decision.event_id === null) {
     throw new Error(`Missing body_points_from: side ${side} names no event in this adjudication`);
   }
@@ -731,12 +757,25 @@ export async function holdOutBoxerGroup(input: HoldOutBoxerGroupInput): Promise<
     if (inserted.rowCount !== 1) {
       throw new Error('CALIBRATION_GOLD_WRITE_FAILED');
     }
-    const tightened = await client.query(
-      `update pilot.calibration_gold_records g set eligibility = 'LOCKED_TEST'
-        where g.organization_id = $1 and g.eligibility <> 'LOCKED_TEST'
-          and ${takeOf('g.video_session_id', '$2 in (t.fighter_1_boxer_group_id, t.fighter_2_boxer_group_id)')}`,
-      [organizationId, boxerGroupId],
-    );
+    // Takes first, then gold rows, as nominate and promote: lock this boxer's
+    // takes in one order (so two hold-outs cannot deadlock) and in their own
+    // statement, so the tighten below, a new snapshot, sees a nomination or a
+    // promotion that held one of them. A missing take column refuses here too.
+    await client
+      .query(
+        `select 1 from pilot.capture_takes where organization_id = $1 and $2 in (fighter_1_boxer_group_id, fighter_2_boxer_group_id)
+          order by capture_take_id for update`,
+        [organizationId, boxerGroupId],
+      )
+      .catch(translateHeldOutError);
+    const tightened = await client
+      .query(
+        `update pilot.calibration_gold_records g set eligibility = 'LOCKED_TEST'
+          where g.organization_id = $1 and g.eligibility <> 'LOCKED_TEST'
+            and ${takeOf('g.video_session_id', '$2 in (t.fighter_1_boxer_group_id, t.fighter_2_boxer_group_id)')}`,
+        [organizationId, boxerGroupId],
+      )
+      .catch(translateHeldOutError);
     return { goldRecordsTightened: tightened.rowCount ?? 0 };
   });
 }

@@ -124,7 +124,8 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
   ]);
   const MAY_IMPORT_MODULE = /^apps\/web\/app\/api\/pilot\/calibration\/body-points\//;
   const EVENTS_ROUTE = 'apps/web/app/api/pilot/calibration/events/route.ts';
-  const IMPORTS_MODULE = /from\s+['"](?:@\/src\/server\/pilot\/calibration\/bodyPoints|\.{1,2}\/(?:calibration\/)?bodyPoints)['"]/;
+  // As wide as takeMarksIsolation.test.ts's: from, import(), require, with or without a suffix.
+  const IMPORTS_MODULE = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"][^'"]*\/bodyPoints(?:\.[cm]?[jt]sx?)?['"]/;
 
   function walk(dir: string, out: string[]): void {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -160,7 +161,8 @@ describe('only bodyPoints.ts reads the body-point tables, and only its routes re
   // Whose body points a gold record took (calibration-gold-body-points, PR 7a):
   // only its migration's runner and gold.ts, which writes it at promotion (PR
   // 7b-1), name the table. gold.ts still names none of the three tables above
-  // and does not import this module (the lines above and below hold that). A
+  // and does not import this module (the lines above and below hold that, for
+  // a name in lower case and any from, import() or require of the module). A
   // later PR that reads it adds its file here by name. This line has its own,
   // wider walk, as takeMarksIsolation.test.ts does: all of apps/ (an export or
   // a bridge outside apps/web) and packages/, JSON too, matched in any letter
