@@ -3,10 +3,15 @@
  */
 
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import TeachShadowCapturePage from './page';
+import { readVideoFrameSize } from '@/src/lib/videoFrameSize';
+
+// jsdom decodes no video; the read itself runs in Chromium (e2e/coach-capture-frame-size.spec.ts).
+jest.mock('@/src/lib/videoFrameSize', () => ({ readVideoFrameSize: jest.fn(async () => null) }));
+const mockReadFrameSize = jest.mocked(readVideoFrameSize);
 
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
@@ -77,7 +82,13 @@ const sessionPosts: Array<Record<string, unknown>> = [];
 // coach has nothing open, so the page offers to start one.
 let resumableSession: typeof SESSION | null = null;
 // How the next uploads answer, front first; empty means success.
-let uploadAnswers: Array<{ ok: boolean; status: number; error?: string }> = [];
+let uploadAnswers: Array<{ ok: boolean; status: number; error?: string; body?: Record<string, unknown> }> = [];
+// When set, each re-read of the session waits here for its release, answering
+// with the session as it was when the read began (a slow read on gym wifi).
+let heldReads: Array<() => void> | null = null;
+// How a take-marks save answers (200 echoes the marks sent), and the session reads made.
+let takeMarksStatus = 200;
+let sessionReads = 0;
 
 function mockFetch() {
   return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -90,11 +101,39 @@ function mockFetch() {
      * rather than a silently passing one.
      */
     if (url.includes('/api/pilot/video/capture-session')) {
-      if (init?.method === 'POST') sessionPosts.push(JSON.parse(String(init.body)));
-      if (url.includes('mine=1')) {
-        return { ok: true, status: 200, json: async () => ({ session: resumableSession }) } as Response;
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        sessionPosts.push(body);
+        if (body.action === 'set_take_marks') {
+          if (takeMarksStatus !== 200) {
+            const refused = { error: 'These marks were changed on another screen. Reload them and try again.' };
+            return { ok: false, status: takeMarksStatus, json: async () => refused } as Response;
+          }
+          const boxer = (id: unknown) => (typeof id === 'string' ? { boxerGroupId: id, label: 'Boxer A' } : null);
+          const marks = {
+            fighter1: boxer(body.fighter_1),
+            fighter2: boxer(body.fighter_2),
+            adultsOnlyConfirmedAt: body.adults_only ? '2026-12-04T10:00:00.000Z' : null,
+          };
+          return { ok: true, status: 200, json: async () => ({ ok: true, marks }) } as Response;
+        }
       }
-      return { ok: true, status: 200, json: async () => ({ session: SESSION }) } as Response;
+      if (url.includes('mine=1')) {
+        const answered = resumableSession ? (JSON.parse(JSON.stringify(resumableSession)) as typeof SESSION) : null;
+        return { ok: true, status: 200, json: async () => ({ session: answered }) } as Response;
+      }
+      if (init?.method !== 'POST') sessionReads += 1;
+      if (init?.method !== 'POST' && heldReads) {
+        const asItWas = JSON.parse(JSON.stringify(SESSION)) as typeof SESSION;
+        const gate = heldReads;
+        await new Promise<void>((release) => gate.push(release));
+        return { ok: true, status: 200, json: async () => ({ session: asItWas }) } as Response;
+      }
+      /* A COPY PER ANSWER, as a server sends. Handing the page this object
+         itself let a test change the page's state in place, so a test could
+         pass without the read it describes (review B, finding 5). */
+      const answered = JSON.parse(JSON.stringify(SESSION)) as typeof SESSION;
+      return { ok: true, status: 200, json: async () => ({ session: answered }) } as Response;
     }
     if (url.includes('/api/pilot/video/upload')) {
       uploads.push(init!.body as FormData);
@@ -102,7 +141,12 @@ function mockFetch() {
       if (answer && !answer.ok) {
         return { ok: false, status: answer.status, json: async () => ({ error: answer.error }) } as Response;
       }
-      return { ok: true, status: 202, json: async () => ({ ok: true }) } as Response;
+      return { ok: true, status: 202, json: async () => answer?.body ?? { ok: true } } as Response;
+    }
+    // Read only by the take-marks panel, which shows only when the payload has marks.
+    if (url.includes('/api/pilot/teach-shadow/boxer-groups')) {
+      const boxers = [{ boxer_group_id: 'g-a', label: 'Boxer A', last_filmed_at: null }];
+      return { ok: true, status: 200, json: async () => ({ ok: true, available: true, boxers }) } as Response;
     }
     // Any other URL is a failure, not a default -- see the note in the Film
     // Study suite. A catch-all would let a fetch added later go unexercised.
@@ -116,6 +160,9 @@ beforeEach(() => {
   sessionPosts.length = 0;
   resumableSession = null;
   uploadAnswers = [];
+  heldReads = null;
+  takeMarksStatus = 200;
+  sessionReads = 0;
   (global as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
   Object.defineProperty(global.navigator, 'mediaDevices', {
     configurable: true,
@@ -679,5 +726,327 @@ describe('what a coach reads for their own angle (TEACH-10)', () => {
 
     expect(await screen.findByText(`side · ${label}`)).toBeInTheDocument();
     expect(document.body.textContent ?? '').not.toMatch(/quarantined/i);
+  });
+});
+
+/*
+ * WITH TAKE MARKS (lane PUNCH-1, PR 2a; plan #2390 item 2). Only when the
+ * payload says marks_available. Without it the page is exactly today's, which
+ * every test above holds.
+ */
+describe('with take marks available', () => {
+  const MARKED = { fighter1: { boxerGroupId: 'g-a', label: 'Boxer A' }, fighter2: null, adultsOnlyConfirmedAt: null };
+  const session = SESSION as unknown as Record<string, unknown> & { current_take: Record<string, unknown> };
+
+  beforeEach(() => {
+    session.marks_available = true;
+    SESSION.current_take = { capture_take_id: 'take-1', take_number: 1, state: 'open', files: [] };
+    session.current_take.marks = { fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null };
+    mockReadFrameSize.mockReset();
+    mockReadFrameSize.mockResolvedValue(null);
+  });
+  afterEach(() => {
+    delete session.marks_available;
+    SESSION.recording_session_id = 'rs-1';
+    SESSION.training_context = 'heavy_bag';
+    SESSION.current_take = { capture_take_id: 'take-1', take_number: 1, state: 'open', files: [] };
+  });
+
+  async function recordOnce() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record Example for Shadow' }));
+    });
+    await act(async () => {
+      recorderInstances[recorderInstances.length - 1]!.ondataavailable?.({ data: new Blob(['x']) });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    });
+  }
+
+  test('the marks panel shows, and the angle and height lists replace the typed view', async () => {
+    await openSession();
+    expect(screen.getByTestId('take-marks')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/This camera.s view/)).toBeNull();
+    const angle = screen.getByLabelText(/This phone.s angle/) as HTMLSelectElement;
+    const height = screen.getByLabelText(/This phone.s height/) as HTMLSelectElement;
+    expect(within(angle).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Angle not picked', 'Front', 'Front 45°', 'Side', 'Rear 45°', 'Rear', 'Overhead',
+    ]);
+    expect(within(height).getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'Height not recorded', 'Floor', 'Waist', 'Chest', 'Head', 'Above head',
+    ]);
+  });
+
+  test('a recording carries the picked angle and height and the frame size read from the file, and no typed view', async () => {
+    mockReadFrameSize.mockResolvedValue({ widthPx: 1280, heightPx: 720 });
+    await openSession();
+    fireEvent.change(screen.getByLabelText(/This phone.s angle/), { target: { value: 'side' } });
+    fireEvent.change(screen.getByLabelText(/This phone.s height/), { target: { value: 'chest' } });
+    await recordOnce();
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    const form = uploads[0]!;
+    expect(form.get('camera_angle')).toBe('side');
+    expect(form.get('camera_height')).toBe('chest');
+    expect(form.get('frame_width_px')).toBe('1280');
+    expect(form.get('frame_height_px')).toBe('720');
+    expect(form.get('camera_view')).toBeNull();
+    expect(form.get('capture_take_id')).toBe('take-1');
+    // The size is read from the very file the upload carries.
+    expect(mockReadFrameSize).toHaveBeenCalledTimes(1);
+    expect(mockReadFrameSize.mock.calls[0]![0]).toBe(form.get('file'));
+  });
+
+  test('nothing picked and a size that cannot be read: none of them is sent, never a 0, and the file still uploads', async () => {
+    await openSession();
+    await recordOnce();
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    const form = uploads[0]!;
+    for (const field of ['camera_angle', 'camera_height', 'frame_width_px', 'frame_height_px', 'camera_view']) {
+      expect(form.get(field)).toBeNull();
+    }
+  });
+
+  test('a chosen file carries the same facts', async () => {
+    mockReadFrameSize.mockResolvedValue({ widthPx: 720, heightPx: 1280 });
+    await openSession();
+    fireEvent.change(screen.getByLabelText(/This phone.s angle/), { target: { value: 'rear_45' } });
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File(['x'], 'angle.mp4', { type: 'video/mp4' })] } });
+    });
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(uploads[0]!.get('capture_source')).toBe('file_upload');
+    expect(uploads[0]!.get('camera_angle')).toBe('rear_45');
+    expect(uploads[0]!.get('frame_width_px')).toBe('720');
+    expect(uploads[0]!.get('frame_height_px')).toBe('1280');
+  });
+
+  test('each file on the take reads its facts as a word and a glyph: never blank, never 0', async () => {
+    session.current_take.files = [
+      {
+        videoSessionId: 'vid-1', cameraView: null, uploadedByAccountId: 'acct', status: 'ready',
+        cameraAngle: 'side', cameraHeight: 'chest', frameWidthPx: 1280, frameHeightPx: 720, syncCueMs: 1500,
+      },
+      {
+        videoSessionId: 'vid-2', cameraView: null, uploadedByAccountId: 'acct', status: 'quarantined',
+        cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null,
+      },
+      {
+        videoSessionId: 'vid-3', cameraView: 'by the ropes', uploadedByAccountId: 'acct', status: 'ready',
+        cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null,
+      },
+    ];
+    await openSession();
+    const lines = screen.getAllByTestId('take-file').map((line) => line.textContent);
+    expect(lines).toEqual([
+      '✓ Side · ✓ Height: Chest · ✓ Frame: 1280 × 720 · ✓ Sync cue: 0:01.500 · Ready',
+      '○ Angle not picked · ○ Height: Not recorded · ○ Frame: Not recorded · ○ Sync cue: Not marked · Uploaded, being checked',
+      '✓ by the ropes · ○ Height: Not recorded · ○ Frame: Not recorded · ○ Sync cue: Not marked · Ready',
+    ]);
+  });
+
+  test('a file whose angle the server did not save reads "Angle not saved" on the phone that sent it', async () => {
+    uploadAnswers = [{ ok: true, status: 202, body: { video_session_id: 'vid-9', file_marks: { camera_angle: 'not_saved' } } }];
+    await openSession();
+    fireEvent.change(screen.getByLabelText(/This phone.s angle/), { target: { value: 'front' } });
+    session.current_take.files = [
+      {
+        videoSessionId: 'vid-9', cameraView: null, uploadedByAccountId: 'acct', status: 'quarantined',
+        cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null,
+      },
+    ];
+    await recordOnce();
+    await waitFor(() => expect(screen.getAllByTestId('take-file')[0]).toHaveTextContent('○ Angle not saved'));
+  });
+
+  test('after Next take, "Same as last take" offers the marks this page saw on the take before', async () => {
+    session.current_take.marks = MARKED;
+    await openSession();
+    expect(screen.queryByRole('button', { name: /Same as last take/ })).toBeNull();
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    session.current_take.marks = { fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null };
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next take' }));
+    });
+    await screen.findByRole('button', { name: /Same as last take/ });
+    expect(sessionPosts.filter((post) => post.action === 'set_take_marks')).toEqual([]);
+  });
+
+  test('a new session offers nothing from the last session: "Same as last take" is this session\'s takes only', async () => {
+    session.current_take.marks = MARKED;
+    await openSession();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Finish session' }));
+    });
+    SESSION.recording_session_id = 'rs-2';
+    SESSION.current_take = { capture_take_id: 'take-9', take_number: 1, state: 'open', files: [] };
+    session.current_take.marks = { fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null };
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start recording session' }));
+    });
+    await screen.findByTestId('take-marks');
+    expect(screen.queryByRole('button', { name: /Same as last take/ })).toBeNull();
+  });
+
+  test('the panel is told the take\'s context: on sparring an empty Fighter 2 reads "Not marked", on heavy bag "No one else"', async () => {
+    session.current_take.marks = MARKED;
+    SESSION.training_context = 'sparring';
+    await openSession();
+    expect((screen.getByLabelText(/^Fighter 2/) as HTMLSelectElement).selectedOptions[0].textContent).toBe('Not marked');
+  });
+
+  test('a re-read that comes back without marks leaves the pickers up, and the picked angle is still sent', async () => {
+    await openSession();
+    fireEvent.change(screen.getByLabelText(/This phone.s angle/), { target: { value: 'side' } });
+    // The next read of the take fails (the payload then carries no marks).
+    delete session.marks_available;
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next take' }));
+    });
+    expect(screen.queryByLabelText(/This camera.s view/)).toBeNull();
+    expect((screen.getByLabelText(/This phone.s angle/) as HTMLSelectElement).value).toBe('side');
+    await recordOnce();
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(uploads[0]!.get('camera_angle')).toBe('side');
+    expect(uploads[0]!.get('camera_view')).toBeNull();
+  });
+
+  test('a re-read that began before a save does not put the old marks back on screen', async () => {
+    await openSession();
+    heldReads = [];
+    const held = heldReads;
+    await recordOnce();
+    // The upload's re-read is out, holding the take as it was: nobody marked.
+    await waitFor(() => expect(held).toHaveLength(1));
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Fighter 1/), { target: { value: 'g-a' } });
+    });
+    const fighter1 = () => screen.getByLabelText(/^Fighter 1/) as HTMLSelectElement;
+    expect(fighter1().value).toBe('g-a');
+    await act(async () => {
+      held[0]!();
+    });
+    expect(fighter1().value).toBe('g-a');
+  });
+
+  test('"Same as last take" offers the marks saved on this screen during the take before', async () => {
+    await openSession();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Fighter 1/), { target: { value: 'g-a' } });
+    });
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    session.current_take.marks = { fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null };
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next take' }));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: /Same as last take/ }));
+    });
+    const saves = sessionPosts.filter((post) => post.action === 'set_take_marks');
+    expect(saves).toHaveLength(2);
+    expect(saves[1]).toMatchObject({ capture_take_id: 'take-2', fighter_1: 'g-a', fighter_2: null, adults_only: false });
+  });
+
+  test('a save refused because another phone changed the marks re-reads the take', async () => {
+    takeMarksStatus = 409;
+    await openSession();
+    const readsBefore = sessionReads;
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Fighter 1/), { target: { value: 'g-a' } });
+    });
+    await waitFor(() => expect(sessionReads).toBe(readsBefore + 1));
+    expect((screen.getByLabelText(/^Fighter 1/) as HTMLSelectElement).value).toBe('');
+  });
+
+  test('while recording, who is in the take cannot be changed', async () => {
+    await openSession();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record Example for Shadow' }));
+    });
+    expect(screen.getByLabelText(/^Fighter 1/)).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    });
+  });
+
+  test('a recording held after a failed upload keeps its angle when it is sent again', async () => {
+    uploadAnswers = [{ ok: false, status: 503, error: 'Service unavailable' }];
+    await openSession();
+    fireEvent.change(screen.getByLabelText(/This phone.s angle/), { target: { value: 'rear' } });
+    await recordOnce();
+    await screen.findByTestId('held-recording');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    expect(uploads[1]!.get('camera_angle')).toBe('rear');
+  });
+
+  test('a chosen file whose angle was not saved reads "Angle not saved"; a saved one does not', async () => {
+    uploadAnswers = [
+      { ok: true, status: 202, body: { video_session_id: 'vid-7', file_marks: { camera_angle: 'not_saved' } } },
+      { ok: true, status: 202, body: { video_session_id: 'vid-8', file_marks: { camera_angle: 'saved' } } },
+    ];
+    await openSession();
+    fireEvent.change(screen.getByLabelText(/This phone.s angle/), { target: { value: 'front' } });
+    const unsaved = {
+      uploadedByAccountId: 'acct', status: 'quarantined', cameraView: null,
+      cameraAngle: null, cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null,
+    };
+    session.current_take.files = [{ videoSessionId: 'vid-7', ...unsaved }, { videoSessionId: 'vid-8', ...unsaved }];
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    for (const name of ['one.mp4', 'two.mp4']) {
+      await act(async () => {
+        fireEvent.change(input, { target: { files: [new File(['x'], name, { type: 'video/mp4' })] } });
+      });
+    }
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    const lines = screen.getAllByTestId('take-file').map((line) => line.textContent);
+    expect(lines[0]).toContain('○ Angle not saved');
+    expect(lines[1]).toContain('○ Angle not picked');
+  });
+
+  test('the angle and height pickers are a gym-floor surface, and nothing on the page speaks of minors', async () => {
+    await openSession();
+    expect(screen.getByLabelText(/This phone.s angle/).closest('[data-surface]')).toHaveAttribute('data-surface', 'kiosk');
+    expect(document.body).not.toHaveTextContent(/minor|child|under 18|under-18/i);
+  });
+
+  test('with marks, the list of files is a gym-floor surface and its glyphs are not read aloud', async () => {
+    session.current_take.files = [
+      {
+        videoSessionId: 'vid-1', cameraView: null, uploadedByAccountId: 'acct', status: 'ready',
+        cameraAngle: 'side', cameraHeight: null, frameWidthPx: null, frameHeightPx: null, syncCueMs: null,
+      },
+    ];
+    await openSession();
+    const line = screen.getByTestId('take-file');
+    expect(line.closest('ul')).toHaveAttribute('data-surface', 'kiosk');
+    const glyphs = Array.from(line.querySelectorAll('[aria-hidden="true"]')).map((glyph) => glyph.textContent);
+    expect(glyphs).toEqual(['✓ ', '○ ', '○ ', '○ ']);
+  });
+
+  test('without marks no frame size is read or sent, even one the file would give', async () => {
+    delete session.marks_available;
+    mockReadFrameSize.mockResolvedValue({ widthPx: 1280, heightPx: 720 });
+    await openSession();
+    await recordOnce();
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(mockReadFrameSize).not.toHaveBeenCalled();
+    expect(uploads[0]!.get('frame_width_px')).toBeNull();
+    expect(uploads[0]!.get('frame_height_px')).toBeNull();
+  });
+
+  test('without marks the list of files is today\'s: no surface attribute and no glyphs', async () => {
+    delete session.marks_available;
+    session.current_take.files = [
+      { videoSessionId: 'vid-1', cameraView: 'side on', uploadedByAccountId: 'acct', status: 'ready' },
+    ];
+    await openSession();
+    const line = screen.getByText(/side on · Ready/);
+    expect(line.closest('ul')).not.toHaveAttribute('data-surface');
+    expect(line.textContent).toBe('side on · Ready');
   });
 });

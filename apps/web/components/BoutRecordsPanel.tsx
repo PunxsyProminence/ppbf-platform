@@ -8,6 +8,7 @@ import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleS
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { apiBase } from '@/src/lib/apiBase';
 import { gymDayIso } from '@/src/lib/gymTime';
+import { MEDICAL_RESTRICTION_SOURCE_WORDS } from '@/src/lib/medicalRestrictionWords';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 
 // Bout records, the staff record (Backbone P8; lane BB-2), under Bout History
@@ -44,11 +45,8 @@ export const RESULT_WORDS: ReadonlyArray<readonly [string, string]> = [
 export const PRESENTATION_WORDS: ReadonlyArray<readonly [string, string]> = [
   ['normal', 'Normal'], ['slowed', 'Slowed'], ['unsteady', 'Unsteady'], ['withdrawn', 'Withdrawn'], ['other_concern', 'Other concern'],
 ];
-/** The P22 sources, in the medical restrictions panel's words. */
-export const SOURCE_WORDS: ReadonlyArray<readonly [string, string]> = [
-  ['ringside_affidavit', 'Ringside Restriction Affidavit'], ['training_knockout_or_concussion', 'Training knockout or concussion'],
-  ['other', 'Other'],
-];
+/** The P22 sources, in the medical restrictions panel's words: one shared list (lane BB2-FU, FU-4). */
+export const SOURCE_WORDS: ReadonlyArray<readonly [string, string]> = MEDICAL_RESTRICTION_SOURCE_WORDS;
 const ASKED = ['ko', 'rsc', 'rsc_i'];
 const ANSWER_WORDS: Readonly<Record<string, string>> = { yes: 'yes', no: 'no', unknown: 'not known' };
 const question = (method: string) =>

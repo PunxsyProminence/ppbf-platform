@@ -330,6 +330,14 @@ export const BUILDING: readonly Door[] = [
   { href: '/staff-credentials', label: 'Certified & Cleared', room: 'office', roles: ['athlete', 'coach', 'parent', 'admin', 'platform_owner', 'staff', 'volunteer', 'board'],
     keywords: 'safesport certification background check cpr first aid credential status staff trained certified',
     hint: 'The training and clearance status this gym’s coaches and staff hold — status only, never the documents.' },
+  /* Lane FLOORCARD, FC-3b: an adult's own earned page (plan section 4, "a door in the Office
+     corridor"). Label and path are ADULT_EARNED_PAGE_NAME and EARNED_PAGE_SLUG
+     (components/EarnedItemsCard.tsx); app/earned/page.test.tsx holds them equal, and these
+     roles equal to the page's gate. */
+  { href: '/earned', label: 'What You Have Earned', room: 'office',
+    roles: ['coach', 'parent', 'admin', 'staff', 'volunteer', 'board'],
+    keywords: 'earned my own sessions coached drills floor tested development goals certifications family goals met',
+    hint: 'What you have earned here yourself, each with what earned it.' },
   /* OPERATIONS_ROLES, not OPEN (owner decision, 2026-08-26). The hub stopped
      being a cross-role launcher: it is administration, and only an admin or
      the platform owner may open it. OPEN here advertised it to every role and
@@ -374,6 +382,10 @@ export const BUILDING: readonly Door[] = [
   { href: '/parent/mental-skills', label: 'Mental Skills', room: 'office', roles: ['parent'],
     keywords: 'mental skills self-talk cue imagery visualisation visualization child log',
     hint: 'Your child’s self-talk cue and imagery sessions, in their words. Read-only.' },
+  /* Lane FLOORCARD, FC-1c: the guardian's view of their child's Locker (plan section 2). */
+  { href: '/parent/locker', label: 'Locker', room: 'office', roles: ['parent'],
+    keywords: 'locker earned seals milestones recognitions goals reached 1% club one percent child what they earned',
+    hint: 'What your child has earned here, each with what earned it. Read-only.' },
   { href: '/', label: 'Public Page', room: 'office', roles: OPEN,
     keywords: 'enrollment join intake public onboarding' },
   { href: '/help', label: 'Help', room: 'office', roles: SIGNED_IN_GATE, keywords: 'support docs how-to faq' },
@@ -584,6 +596,11 @@ export const BUILDING: readonly Door[] = [
   { href: '/coach/mental-skills', label: 'Mental Skills', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'mental skills self-talk cue imagery visualisation visualization athlete log',
     hint: 'An athlete’s self-talk cue and imagery sessions, in their words. Read-only.' },
+  /* Lane FLOORCARD, FC-1c: the coach's earned page. Coach only: App Overwatch
+     Q1 A puts no gym-admin line on it, and the page admits the coach alone. */
+  { href: '/coach/locker', label: 'Locker', room: 'floor', roles: ['coach'],
+    keywords: 'locker earned seals milestones recognitions goals reached 1% club one percent athlete what they earned',
+    hint: 'What one athlete has earned here, each with what earned it. Read-only.' },
   { href: '/coach/development', label: 'Your Coaching Growth', room: 'floor',
     roles: ['coach', 'admin', 'staff', 'volunteer'],
     keywords: 'coach development goal own growth course clinic workshop training record education topic mentorship professional learning',

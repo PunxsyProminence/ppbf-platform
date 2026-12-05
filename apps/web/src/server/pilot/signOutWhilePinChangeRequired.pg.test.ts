@@ -81,6 +81,9 @@ const MIGRATIONS = [
   'pilot_slice_postgres_board_seats_migration.sql',
   // pilot.accounts.deleted_at: resolvePrincipal's deleted-account refusal.
   'pilot_slice_postgres_data_retention_deletion_migration.sql',
+  // pilot.session_tokens.labelling_mode_id: when no full session is found,
+  // auth/logout tries the labelling reader, which reads it (4a-1).
+  'pilot_slice_postgres_labelling_mode_sessions_migration.sql',
 ];
 
 const ORG_ID = 'org-sopc';
