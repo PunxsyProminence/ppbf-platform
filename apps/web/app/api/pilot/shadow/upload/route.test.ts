@@ -114,11 +114,11 @@ function pdfUpload(documentType?: string) {
   return uploadRequest(documentType ? { file, document_type: documentType } : { file });
 }
 
-/** Every string anywhere in a value, so a name hidden in nested metadata is found too. */
+/** Every string anywhere in a value, keys included, so a name hidden in nested metadata is found too. */
 function strings(value: unknown): string[] {
   if (typeof value === 'string') return [value];
   if (Array.isArray(value)) return value.flatMap(strings);
-  if (value && typeof value === 'object') return Object.values(value).flatMap(strings);
+  if (value && typeof value === 'object') return Object.entries(value).flatMap(([key, item]) => [key, ...strings(item)]);
   return [];
 }
 
@@ -214,7 +214,8 @@ describe('POST /api/pilot/shadow/upload', () => {
       expect.objectContaining({ summary: `SHADOW upload: ${FILE_NAME}`, payload: expect.objectContaining({ file_name: FILE_NAME }) }),
     );
     const shadowIntakeInsert = mockQuery.mock.calls.find(([sql]) => String(sql).includes('insert into pilot.shadow_intake'));
-    expect(shadowIntakeInsert?.[1]).toContain(FILE_NAME);
+    // $3 is the file_name column.
+    expect(shadowIntakeInsert?.[1]?.[2]).toBe(FILE_NAME);
     expect(mockEmit).toHaveBeenCalledWith(
       expect.objectContaining({ eventName: 'SHADOW_UPLOAD_CLASSIFIED_AND_ROUTED' }),
     );
@@ -225,22 +226,33 @@ describe('POST /api/pilot/shadow/upload', () => {
   // SHADOW event payload and the authority-check metadata. Staff read the
   // payload whole, and /research showed its research_requirement ("Review
   // <type> (<file name>) and validate routing to ...").
-  test('the SHADOW event and the authority check carry no file name', async () => {
-    await POST(pdfUpload('medical_form'));
+  // The scan is over the whole call, keys included, and matches any casing of
+  // the fixture name's first word, so a part of the name is caught too.
+  const namesTheFile = (value: unknown) => strings(value).some((text) => text.toLowerCase().includes('jane'));
+  const PENDING_CASE_ID = '11111111-1111-4111-8111-111111111111';
+  test.each([
+    ['that opens its own case', () => pdfUpload('medical_form'), 'case-1'],
+    [
+      'attached to a pending case',
+      () => uploadRequest({ file: new File([pdfBytes()], FILE_NAME, { type: 'application/pdf' }), document_type: 'medical_form', intake_case_id: PENDING_CASE_ID }),
+      PENDING_CASE_ID,
+    ],
+  ] as const)('the SHADOW event and the authority check carry no file name, for an upload %s', async (_path, upload, caseId) => {
+    expect((await POST(upload())).status).toBe(202);
 
     expect(mockEmit).toHaveBeenCalledTimes(1);
     const [event] = mockEmit.mock.calls[0];
     expect(event.payload).not.toHaveProperty('file_name');
     expect(event.payload).not.toHaveProperty('research_requirement');
-    expect(event.payload).toMatchObject({ document_type: 'medical_form', intake_case_id: 'case-1', intake_document_id: 'doc-1' });
-    expect(strings(event.payload).some((text) => text.includes('Jane Doe'))).toBe(false);
+    expect(event.payload).toMatchObject({ document_type: 'medical_form', intake_case_id: caseId, intake_document_id: 'doc-1' });
+    expect(namesTheFile(event)).toBe(false);
 
     expect(mockAuthority).toHaveBeenCalledTimes(1);
     const [check] = mockAuthority.mock.calls[0];
     expect(check.action).toBe('intake.shadow_upload');
     expect(check.metadata).not.toHaveProperty('file_name');
     expect(check.metadata).toMatchObject({ document_type: 'medical_form' });
-    expect(strings(check.metadata).some((text) => text.includes('Jane Doe'))).toBe(false);
+    expect(namesTheFile(check)).toBe(false);
   });
 
   // CL-A9 / CL-C18: a caller-supplied intake_case_id used to be inserted as
