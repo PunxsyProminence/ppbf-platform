@@ -829,7 +829,7 @@
     "@types/node": "^22",
     "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.23.1",
-    "@types/react": "^19",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "async-exit-hook": "^2.0.1",
     "csv-parse": "^7.0.3",
