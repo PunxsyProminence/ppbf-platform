@@ -132,6 +132,54 @@ describe('reading who is here', () => {
   });
 });
 
+// SP-14 (lane SP14): End session's contact levels are rows for who this list has marked here, handed
+// over as it changes, never a list read once when the levels panel opens (reviewer on SP14-3).
+describe('who is marked here, for the finish\'s contact levels (lane SP14)', () => {
+  async function showMarked(get: () => Response | Promise<Response>, post?: (call: Call) => Response | Promise<Response>) {
+    const onMarkedForFinish = jest.fn();
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    // The first read waits until released, so what is handed over before it answers is seen.
+    serve(async () => { reads += 1; if (reads === 1) await held; return get(); }, post);
+    await act(async () => {
+      render(<SessionRunPresence runId="ssrun 1" onMarkedForFinish={onMarkedForFinish} />);
+    });
+    return { onMarkedForFinish, answer: async () => { await act(async () => { release?.(); }); } };
+  }
+
+  test('"reading" until the list is read, then who is marked, named, in this list\'s order and nothing more', async () => {
+    const { onMarkedForFinish, answer } = await showMarked(() => read([CY, ADA]));
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith('reading');
+    await answer();
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith([ADA, CY]);
+    expect(Object.keys(onMarkedForFinish.mock.calls.at(-1)?.[0][0])).toEqual(['athlete_id', 'full_name']);
+  });
+
+  test('a list that could not be read is "unreadable", never nobody', async () => {
+    const { onMarkedForFinish, answer } = await showMarked(() => respond({ error: 'boom' }, 500));
+    await answer();
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith('unreadable');
+    expect(onMarkedForFinish).not.toHaveBeenCalledWith([]);
+  });
+
+  test('nobody marked is an empty list', async () => {
+    const { onMarkedForFinish, answer } = await showMarked(() => read([]));
+    await answer();
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith([]);
+  });
+
+  test('a tap that lands moves the list: a mark adds the member, a take-back removes them', async () => {
+    const { onMarkedForFinish, answer } = await showMarked(() => read([ADA]));
+    await answer();
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith([ADA]);
+    await tap('Mark here Ben Ortiz');
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith([ADA, BEN]);
+    await tap('Here Ada Reyes');
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith([BEN]);
+  });
+});
+
 describe('marking', () => {
   test('Mark here sends this athlete and present: true to this run, and the server yes shows them here', async () => {
     serve(() => read([]));
@@ -773,7 +821,7 @@ describe('here taps kept on a flaky connection (W4 item 7, OQ-4)', () => {
     }) as unknown as typeof fetch;
   }
 
-  async function showKept(props: { onRunNotLive?: jest.Mock; finishWaiting?: boolean; tied?: boolean; onPresentCount?: jest.Mock; onCountForFinish?: jest.Mock } = {}) {
+  async function showKept(props: { onRunNotLive?: jest.Mock; finishWaiting?: boolean; tied?: boolean; onPresentCount?: jest.Mock; onCountForFinish?: jest.Mock; onMarkedForFinish?: jest.Mock } = {}) {
     const isFinishWaiting = () => props.finishWaiting === true;
     prepareSaveQueue();
     let view: ReturnType<typeof render> | undefined;
@@ -788,6 +836,7 @@ describe('here taps kept on a flaky connection (W4 item 7, OQ-4)', () => {
             isFinishWaiting={isFinishWaiting}
             onPresentCount={props.onPresentCount}
             onCountForFinish={props.onCountForFinish}
+            onMarkedForFinish={props.onMarkedForFinish}
           />
           <SaveQueueNotice />
         </>,
@@ -1801,6 +1850,38 @@ describe('here taps kept on a flaky connection (W4 item 7, OQ-4)', () => {
     expect(onCountForFinish).toHaveBeenLastCalledWith(2);
     // Neither count dipped as the queue emptied before the landed tap was painted (round 21, reviewer A).
     expect(onCountForFinish.mock.calls.map(([count]) => count)).not.toContain(0);
+  });
+
+  // SP-14 (lane SP14): the members handed over for the finish's contact levels are the same marks the
+  // count above counts, a tap still waiting included (reviewer on SP14-3).
+  test('who is marked for the finish includes the taps still waiting, as the count does', async () => {
+    jest.useFakeTimers();
+    let present: Array<typeof ADA> = [BEN];
+    serveKept({
+      tap: (send) => {
+        if (send <= 2) return 'lost';
+        if (send === 3) {
+          present = [ADA, BEN];
+          return answer({ outcome: 'marked' });
+        }
+        // Ben's take-back is refused.
+        return answer({ error: 'x', code: 'SESSION_RUN_ATHLETE_NOT_PERMITTED' }, 403);
+      },
+      present: () => present,
+    });
+    const onCountForFinish = jest.fn();
+    const onMarkedForFinish = jest.fn();
+    await showKept({ onCountForFinish, onMarkedForFinish });
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith([BEN]);
+    await tapKept('Mark here Ada Reyes');
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith([ADA, BEN]);
+    await tapKept('Here Ben Ortiz');
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith([ADA]);
+    expect(onCountForFinish).toHaveBeenLastCalledWith(1);
+    await wait(RESEND_MS);
+    await wait(RESEND_MS);
+    expect(onMarkedForFinish).toHaveBeenLastCalledWith([ADA, BEN]);
+    expect(onCountForFinish).toHaveBeenLastCalledWith(2);
   });
 
   /**

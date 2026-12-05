@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
+import { sessionRunNotes } from '@/src/server/pilot/appNotes';
 import { jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 import {
   SESSION_CLASS_MESSAGES,
@@ -9,6 +10,7 @@ import {
 } from '@/src/server/pilot/sessionRunClass';
 import {
   type AskedContactLevels,
+  type ContactLevelsAnswer,
   contactLevelsOnFinish,
   isContactLevel,
   type MemberContactLevel,
@@ -23,12 +25,43 @@ import {
   resumeSessionScriptRun,
   setSessionScriptRunShowOnWall,
   type RunActionAsked,
+  type SessionScriptRunRow,
 } from '@/src/server/pilot/sessionScriptRuns';
 
 export const runtime = 'nodejs';
 
 interface RouteContext {
   params: Promise<{ runId: string }>;
+}
+
+/**
+ * The P14 notes on a finish that sent levels (SP14-2b; appNotes.ts sessionRunNotes), evaluated after
+ * the finish committed, for the members it saved at a sparring level. They never fail the finish: no
+ * field when nobody saved at a sparring level, `app_notes: null` when they could not be checked. A
+ * resend (`replay`) writes no showing. sessionRunNotes never throws; the catch here keeps it so if it
+ * ever did, since the finish has already committed and a 500 would send the screen into resending.
+ */
+async function notesOnFinish(
+  organizationId: string,
+  accountId: string,
+  run: SessionScriptRunRow,
+  levels: ContactLevelsAnswer,
+  replay: boolean,
+): Promise<{ app_notes?: Awaited<ReturnType<typeof sessionRunNotes>> }> {
+  try {
+    const notes = await sessionRunNotes({
+      organizationId,
+      shownToAccountId: accountId,
+      runId: run.run_id,
+      startedAt: run.started_at,
+      saved: levels.contact_levels.saved,
+      replay,
+    });
+    return notes === undefined ? {} : { app_notes: notes };
+  } catch (error) {
+    console.error({ event: 'app-notes-session-run-failed', name: error instanceof Error ? error.name : 'unknown' });
+    return { app_notes: null };
+  }
 }
 
 // Moving a live run: cursor, pause, resume, finish, the coach's "Show on TV" switch, and the class
@@ -152,8 +185,11 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       const answer = levels
         ? await keyedSessionScriptRunAction(actor, runId, requestKey as string, asked, contactLevelsOnFinish({ ...actor, athleteId: principal.athleteId }, levels))
         : await keyedSessionScriptRunAction(actor, runId, requestKey as string, asked);
+      const notes = levels && answer.run
+        ? await notesOnFinish(organizationId, accountId, answer.run, answer.extra as ContactLevelsAnswer, answer.replayed)
+        : {};
       // run last, so nothing the levels answer carries can stand in for it.
-      return NextResponse.json({ ...answer.extra, run: answer.run, ...(answer.replayed ? { replayed: true } : {}) });
+      return NextResponse.json({ ...answer.extra, ...notes, run: answer.run, ...(answer.replayed ? { replayed: true } : {}) });
     };
 
     switch (action as RunAction) {
@@ -315,7 +351,8 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         if (levels) {
           const actor = { organizationId, accountId, role: principal.role, athleteId: principal.athleteId };
           const finished = await finishSessionScriptRunWith(organizationId, accountId, runId, input, contactLevelsOnFinish(actor, levels));
-          return NextResponse.json({ ...finished.extra, run: finished.run });
+          const notes = await notesOnFinish(organizationId, accountId, finished.run, finished.extra, false);
+          return NextResponse.json({ ...finished.extra, ...notes, run: finished.run });
         }
         const run = await finishSessionScriptRun(organizationId, accountId, runId, input);
         return NextResponse.json({ run });

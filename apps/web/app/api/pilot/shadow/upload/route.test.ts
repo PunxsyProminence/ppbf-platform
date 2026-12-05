@@ -31,6 +31,7 @@ import { uploadPilotShadowFile } from '@/src/server/pilot/blob';
 import { query, queryOne } from '@/src/server/pilot/db';
 import { assertActorCanAccessIntakeCase, createIntakeCase, createIntakeDocument } from '@/src/server/pilot/intake';
 import { emitShadowEvent } from '@/src/server/pilot/shadowEvents';
+import { assertShadowAuthority } from '@/src/server/pilot/shadowAuthority';
 import { createShadowResearchRequirement } from '@/src/server/pilot/shadowResearch';
 import { writeShadowTelemetryEvent } from '@/src/server/pilot/shadowTelemetry';
 import { SHADOW_INTAKE_DOCUMENT_TYPES } from '@/src/server/pilot/shadowUploadPolicy';
@@ -75,6 +76,7 @@ const mockEmit = emitShadowEvent as jest.MockedFunction<typeof emitShadowEvent>;
 const mockAudit = writePilotAuditEvent as jest.MockedFunction<typeof writePilotAuditEvent>;
 const mockTelemetry = writeShadowTelemetryEvent as jest.MockedFunction<typeof writeShadowTelemetryEvent>;
 const mockRequirement = createShadowResearchRequirement as jest.MockedFunction<typeof createShadowResearchRequirement>;
+const mockAuthority = assertShadowAuthority as jest.MockedFunction<typeof assertShadowAuthority>;
 
 // A file name of the kind an admin saves a scanned form under.
 const FILE_NAME = 'Jane Doe medical form.pdf';
@@ -112,11 +114,11 @@ function pdfUpload(documentType?: string) {
   return uploadRequest(documentType ? { file, document_type: documentType } : { file });
 }
 
-/** Every string anywhere in a value, so a name hidden in nested metadata is found too. */
+/** Every string anywhere in a value, keys included, so a name hidden in nested metadata is found too. */
 function strings(value: unknown): string[] {
   if (typeof value === 'string') return [value];
   if (Array.isArray(value)) return value.flatMap(strings);
-  if (value && typeof value === 'object') return Object.values(value).flatMap(strings);
+  if (value && typeof value === 'object') return Object.entries(value).flatMap(([key, item]) => [key, ...strings(item)]);
   return [];
 }
 
@@ -204,13 +206,61 @@ describe('POST /api/pilot/shadow/upload', () => {
     expect(strings(event.dimensions).some((text) => text.includes('Jane Doe'))).toBe(false);
   });
 
-  test('the file name still reaches the intake record and the SHADOW event, which are intake surfaces', async () => {
+  test('the file name still reaches the intake records, which are intake surfaces; the SHADOW event is still emitted', async () => {
     await POST(pdfUpload('general_intake'));
 
     expect(mockCreateDocument).toHaveBeenCalledWith(expect.objectContaining({ fileName: FILE_NAME }));
+    expect(mockCreateCase).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: `SHADOW upload: ${FILE_NAME}`, payload: expect.objectContaining({ file_name: FILE_NAME }) }),
+    );
+    const shadowIntakeInsert = mockQuery.mock.calls.find(([sql]) => String(sql).includes('insert into pilot.shadow_intake'));
+    // $3 is the file_name column.
+    expect(shadowIntakeInsert?.[1]?.[2]).toBe(FILE_NAME);
     expect(mockEmit).toHaveBeenCalledWith(
       expect.objectContaining({ eventName: 'SHADOW_UPLOAD_CLASSIFIED_AND_ROUTED' }),
     );
+  });
+
+  // Q3 A on #2398 (comment 7397014839), the same principle as OD-2026-11-09-003
+  // and OD-2026-10-02-015 D4: the upload stops copying the file name into the
+  // SHADOW event payload and the authority-check metadata. Staff read the
+  // payload whole, and /research showed its research_requirement ("Review
+  // <type> (<file name>) and validate routing to ...").
+  // The scan is over the whole call, keys included, and matches either word of
+  // the fixture's name in any casing, so the given name or the surname alone
+  // is caught too. No fixed string in either call holds "jane" or "doe" today;
+  // one that did would fail this test, not pass it.
+  const namesTheFile = (value: unknown) =>
+    strings(value).some((text) => ['jane', 'doe'].some((word) => text.toLowerCase().includes(word)));
+  const PENDING_CASE_ID = '11111111-1111-4111-8111-111111111111';
+  test.each([
+    ['that opens its own case', () => pdfUpload('medical_form'), 'case-1'],
+    [
+      'attached to a pending case',
+      () => uploadRequest({ file: new File([pdfBytes()], FILE_NAME, { type: 'application/pdf' }), document_type: 'medical_form', intake_case_id: PENDING_CASE_ID }),
+      PENDING_CASE_ID,
+    ],
+  ] as const)('the SHADOW event and the authority check carry no file name, for an upload %s', async (_path, upload, caseId) => {
+    expect((await POST(upload())).status).toBe(202);
+
+    // The intake copies stay on this path too (the plan: "The intake-table writes are unchanged").
+    expect(mockCreateDocument).toHaveBeenCalledWith(expect.objectContaining({ intakeCaseId: caseId, fileName: FILE_NAME }));
+    const shadowIntakeInsert = mockQuery.mock.calls.find(([sql]) => String(sql).includes('insert into pilot.shadow_intake'));
+    expect(shadowIntakeInsert?.[1]?.[2]).toBe(FILE_NAME);
+
+    expect(mockEmit).toHaveBeenCalledTimes(1);
+    const [event] = mockEmit.mock.calls[0];
+    expect(event.payload).not.toHaveProperty('file_name');
+    expect(event.payload).not.toHaveProperty('research_requirement');
+    expect(event.payload).toMatchObject({ document_type: 'medical_form', intake_case_id: caseId, intake_document_id: 'doc-1' });
+    expect(namesTheFile(event)).toBe(false);
+
+    expect(mockAuthority).toHaveBeenCalledTimes(1);
+    const [check] = mockAuthority.mock.calls[0];
+    expect(check.action).toBe('intake.shadow_upload');
+    expect(check.metadata).not.toHaveProperty('file_name');
+    expect(check.metadata).toMatchObject({ document_type: 'medical_form' });
+    expect(namesTheFile(check)).toBe(false);
   });
 
   // CL-A9 / CL-C18: a caller-supplied intake_case_id used to be inserted as
