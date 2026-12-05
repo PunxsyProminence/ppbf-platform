@@ -407,7 +407,7 @@ and v1.5).
 | D-X02 | Pick-list editable and versioned; original reason kept; 3-month review (schema P21) | Section 5 (override reason sets) |
 | D-X03 | USA Boxing incident-report note on H2-H4 and medical-restriction note with records (schema P22) | Section 5 (app note events, hard incidents, medical restrictions) |
 | D-X04 | USA Boxing 2026: membership is Rule 1.2; physicals stored as details, not documents | Section 5 (membership, physicals) |
-| D-SP14 | activity_log.logged_contact_level, accepted narrowed | Section 7 (contact work for notes) |
+| D-SP14 | `pilot.session_script_runs.contact_level_reached` and `pilot.session_run_athletes.contact_level` (as built; first named `activity_log.logged_contact_level`; see `infra/azure/pilot_slice_postgres_session_run_contact_level_migration.sql`), accepted narrowed | Section 7 (contact work for notes) |
 | D-RV06 | Data model approved (DATA_MODEL.md, entities.schema.json) | Opening paragraph |
 | D-PK16 | Evidence item carries the six SP-10 provenance fields; inference class stays out | Section 5 entity 9 |
 | D-PK12 | Evidence item adds inference_class, reopening D-PK16 on that point (recorded here 2026-11-10) | Section 5 entity 9 |

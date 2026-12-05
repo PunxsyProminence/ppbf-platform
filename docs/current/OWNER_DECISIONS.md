@@ -20,6 +20,11 @@ Cost: every PR that adds an entry, or a fixed-form Status line, must run `node s
 
 | Id | Date | Topic | Provenance | Status | Not ruled here |
 | --- | --- | --- | --- | --- | --- |
+| OD-2026-12-05-004 | 2026-12-05 | Overwatch's application, NOT a new ruling of Jason's: App Overwatch's technical and scope calls from 2026-12-05 UTC (SP14 and SAVEFAIL-P3 collision, CAPDEL conflict, PUNCH-1 4b, 7b-1, 7b-2 and 8a, lanes closed, plan PRs closed) | App |  |  |
+| OD-2026-12-05-003 | 2026-12-05 | neeko@ cloud finishes the work admin@ left: "neeko@ is loged in", "are we redoing the work that admin@ did", "no finish adm@ work" | PRIMARY |  | yes |
+| OD-2026-12-05-002 | 2026-12-05 | Release of main `7c848e02` to production: "is there anything left to deploy", "A, add them" (#2446 and three library updates join), "Checked, release it" | PRIMARY |  | yes |
+| OD-2026-12-05-001 | 2026-12-05 | "Wait for Dec 10": the admin@ cloud lanes pause until admin@'s weekly reset (chosen against the recommended A) | PRIMARY | partly replaced by OD-2026-12-05-003 (the PUNCH-1 lane runs on neeko@ in cloud, not paused until Dec 10) (2026-12-05) | yes |
+| OD-2026-12-04-003 | 2026-12-04 | Two production gates approved on Jason's word: "pull it front or i athorize you to make the clicks" (cleanup-test-logins apply 47367775919, seed-reference-data training-tracks 47368801642) | PRIMARY |  | yes |
 | OD-2026-12-04-002 | 2026-12-04 | Overwatch's application, NOT a new ruling of Jason's: App Overwatch's technical and scope calls from 2026-12-04 UTC (OFF-1, REDACT-2, SP-14, FLOORCARD, TRK-1, SAVEFAIL-P3, PUNCH-1 items 1 to 8, CF-33, D16-WIDEN, R-D, SP14-1, the pre-release timeout) | App |  |  |
 | OD-2026-12-04-001 | 2026-12-04 | Floor Card names, finish ladder and adult records; D16 test-login cleanup apply; the grant mailbox login stays; the six startable training tracks are loaded without the check | PRIMARY |  | yes |
 | OD-2026-12-03-020 | 2026-12-03 | Release of main `1443048b` to production | PRIMARY |  | yes |
@@ -741,6 +746,166 @@ written to fix in two other files.
 What this file can shorten is only the first shape: a session about to assert a
 policy can now check whether one has been ruled. It cannot prevent the second,
 and should not try to.
+
+---
+
+## OD-2026-12-05-004 -- Overwatch's application, NOT a new ruling of Jason's: App Overwatch's technical and scope calls from 2026-12-05 UTC (SP14 and SAVEFAIL-P3 collision, CAPDEL conflict, PUNCH-1 4b, 7b-1, 7b-2 and 8a, lanes closed, plan PRs closed)
+
+**Provenance: App Overwatch's own calls**, not Jason's words. They are the technical and scope calls App Overwatch makes as lead of the lanes. Sources: App Overwatch's own PR comments, each starting "OVERWATCH:", read back with `gh api` on 2026-12-05 (comment ids and UTC times below). Merge notices ("merged as ...") are not recorded here. The CAPDEL conflict answer is dated 2026-12-04 19:17Z, after OD-2026-12-04-002 was drafted, and is recorded here for that reason.
+
+**Calls:**
+1. **SP14 and SAVEFAIL-P3 collision (#2427 comment 7428150757, #2432 comment 7428151138, #2446 comment 7428151519, 00:20:58Z to 00:21:01Z; follow-up #2446 comment 7431820684, 04:25:08Z).** SP14 merges first: SP14-2b #2427 then SP14-3 #2432 back to back (its GO order and finished reviews). Then #2446 (SAVEFAIL-P3 PR-c) merges `origin/main` in and keeps both switches, SP14's `membersWithSparringOn` (`sparringExposure.ts`) and its own `memberSparringNotes` (`appNotes.ts`): a replay reads back recorded showings; its `record: false` shows in full and records nothing; a test that the two stay apart. SP14-2b's main carry (`3af1abb`) may be pushed at once, because it changes neither shared file. #2446's migration runner sets `lock_timeout` right after BEGIN. Outcome: #2427 merged `3ca960dd`, #2432 merged `107af9b7` (2026-12-05 04:23Z, 04:24Z).
+2. **CAPDEL CONFLICT, A (#2438 comment 7421660737, 2026-12-04T19:17:35Z).** The lane found that rows 1-2 (`video_sessions_recording_session_fk`, `video_sessions_capture_take_fk`) would turn a deleted take's teaching footage into Film Study media (a null `capture_take_id` is what marks Film Study media). Rows 1-2 come out of the build PR; rows 3-7 ship. No new question to Jason, because existing rulings settle the outcome: OD-2026-09-28-006 ruling 1 (Teach Shadow and Film Study never mix) and OD-2026-09-30-002 (teaching footage is withdrawn, never deleted). The fix is a Teach Shadow marker on `video_sessions` that survives the delete, built by a later lane; it is the ACTIVE_WORK row "CAPDEL rows 1-2". #2440 merged `0333c9d9`.
+3. **PUNCH-1 4b-Q1, A (#2390 comment 7431777214, 04:21:36Z).** Build 4b as designed. The annotation page's gate admits a labelling session, approved by name together with the rest of 4b as listed (`app/teach-shadow/labelling/page.tsx`, `components/LabellerPinPad.tsx`, the annotation page gate and its "Switch labeller" link, "Start labelling mode" for coaches and organization admins only, "Forgot your PIN?" per 4-Q1 A). Why: OD-2026-10-03-001 H4 says the PIN opens labelling mode, and a gate that refused the session the PIN creates would leave the tablet unusable; every request the page makes is already checked on the server by the 18 handlers of 4a-2. Conditions: (1) only the annotation page and the new labelling page admit a labelling session, pinned by a convention test; `pageGuard.ts`, `/auth/session` and every other page gate stay as they are; (2) two adversarial reviewers (sign-in and permissions); (3) no new route, role, gate on a route or migration in 4b, or CONFLICT and stop; (4) Jason checks 4b signed in on staging before a release carries it.
+4. **PUNCH-1 4b-size, A (#2450 comment 7441236437, 16:21:17Z).** One PR as built (+663 -11 non-test, about 500 without comments): the gate, the pad, the hand-over screen and the start button only work together. 4b-Q1 A's conditions hold.
+5. **PUNCH-1 7b-1-Q1 A and 7b-1-Q2 A (#2390 comment 7441235955, 16:21:15Z).** Both questions had been posted at 01:05Z and were missed by App Overwatch's scans; it said so. Q1 A: refuse body points with a plain 400 when the record's adjudication is no longer the current revision of its disagreement (`currentAdjudicationPredicate`, in `gold.ts` only); promotion without body points is unchanged; what a correction does to an existing candidate or gold record (`gold.ts:286-298`) stays open. Q2 A: in `gold.ts`, refuse body points when `missed_event_verdict` is `neither_valid` or names the other side's event as the real one; not C, because `gold.ts` is the only writer of body points. The adjudicate page lets those contradictory pairs be recorded at all (`adjudication.ts:233-251` does not cross-check); that is a backlog row (ACTIVE_WORK), not part of 7b-1. 7a #2444 merged as `378c25fc`.
+6. **PUNCH-1 8a-Q1, A (#2390 comment 7441640787, 16:50:36Z).** 8a's migration adds `check (frame_preparation_version is null)`, with readiness pinning it and a test that fails first; when frame preparation is approved (PUNCH-0 section 2.4 items 4 and 5), that PR's own migration drops the check under its own GO. Also sat unanswered from 04:19Z; App Overwatch now checks each question by its id.
+7. **PUNCH-1 7b-2-size, A (#2451 comment 7441641303, 16:50:38Z).** One PR: 338 code lines plus 112 lines of route-inventory registration rows; the two routes share their tests and their audit seam. Two adversarial reviewers; READY after 7b-1 merges and this PR is retargeted to main.
+8. **#2446 rides the release (#2446 comment 7439585536, 14:27:32Z).** Applies Jason's "A, add them" (OD-2026-12-05-002): App Overwatch merged `origin/main` in as `8ee3db98` (a merge commit; nothing rewritten); only the registration files `apply-migrations.yml` and `package.json` conflicted and keep both sides.
+9. **Lanes closed.** SP14 (#2410 comment 7431847667, 04:27:17Z; SP14-1 #2412, SP14-2a #2422, SP14-2b #2427, SP14-3 #2432 merged). CAPDEL (#2438 comment 7432606530, 05:24:52Z; #2440 merged). REDACT-2 (#2448 comment 7440679512, 15:43:23Z; PR 1 #2398, PR 2 #2429, the guard #2443, PR 3 #2447, PR 4 #2448; do not resume Dec 10; the production report and apply runs stay App Overwatch's, each on Jason's word). SAVEFAIL-P3 (#2446 comment 7440679878, 15:43:24Z; PR-a #2378, PR-b #2400, PR-d #2433, PR-c #2446; do not resume Dec 10; the injury page and `SessionStaffNotesPanel` REUSED-after-change case stays on the backlog).
+10. **Plan PRs closed under OD-2026-11-22-002** (Jason: "Yes, do both"; close finished lanes' plan PRs), 16:53Z: #2395 OFF (comment 7441674691; OFF-1 #2404, OFF-2 #2405, OFF-3 #2406 merged), #2394 REC (7441675854; REC-1 #2401, REC-2 #2411), #2309 BB-2 (7441677027; all 13 rows, 27 build PRs, STATUS scope complete 2026-12-03), #2350 RPUNCH (7441678189; RP-1a #2352, RP-1b #2355, RP-2 #2357, RP-3 #2359, RP-4 #2360, RP-5 #2361, RP-6 #2362).
+
+**Ruling:** none by Jason. He is told about each call in one line and may correct it.
+
+**Status:** recorded 2026-12-05 by PR.
+
+---
+
+## OD-2026-12-05-003 -- neeko@ cloud finishes the work admin@ left: "neeko@ is loged in", "are we redoing the work that admin@ did", "no finish adm@ work"
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab), three typed messages:
+- "neeko@ is loged in" at line 14898 (2026-12-05 15:37:11 UTC); no question card preceded it. App Overwatch had said at line 14183 (11:41:49Z) that the cloud lanes stay paused until admin@ resets and had asked what work he wanted on neeko@;
+- "are we redoing the work that admin@ did" at line 14949 (2026-12-05 15:40:04 UTC; it reached App Overwatch mid-turn, so the transcript holds it as a queued message at that line);
+- "no finish adm@ work" at line 14977 (2026-12-05 15:40:37 UTC), typed after App Overwatch's reply at line 14972 (15:40:15Z).
+
+**Jason (2026-12-05 15:37:11 UTC):** *"neeko@ is loged in"*
+
+**App Overwatch's question card (AskUserQuestion at line 14948, 2026-12-05 15:38:02 UTC; Jason answered it with the next message instead of picking an option; copied by script):**
+
+> Which build work should run on neeko@ in cloud claude.ai/code now? (neeko@ is also the Claude Science account and shares its usage: 7% of the 5-hour limit, 25% of the weekly, resets Dec 10 20:00Z.) Plain English: the admin@ lanes are paused until Dec 10. neeko@ is signed in now, so I can restart that work there as new sessions, picking up from each lane's PR and brief.
+> - Ready lanes now (Recommended): Official: start a fresh neeko@ cloud session for each paused lane whose next step does not wait on you (PUNCH-1 first: rebase #2444, then #2449), one at a time as usage allows; those lanes are not resumed on admin@ Dec 10. Plain: work restarts today on the free account, nothing is doubled up later.
+> - PUNCH-1 only: Official: move only the PUNCH-1 lane to neeko@; every other lane waits for admin@'s Dec 10 reset. Plain: one lane moves now, the rest wait as you decided.
+> - Keep neeko@ for Science: Official: no lanes on neeko@; it stays Claude Science only and all lanes wait for Dec 10. Plain: nothing changes.
+
+**Jason (2026-12-05 15:40:04 UTC):** *"are we redoing the work that admin@ did"*
+
+**App Overwatch's reply (line 14972, copied by script):**
+
+> No, nothing admin@ built gets redone. A neeko@ session would pick up each lane from its PR and do the next step. The release is still running.
+>
+> Start the ready lanes on neeko@ now, beginning with PUNCH-1? Answer "Yes, ready lanes" (recommended) or "PUNCH-1 only".
+
+**Jason (2026-12-05 15:40:37 UTC):** *"no finish adm@ work"*
+
+**Ruling, as applied by App Overwatch (his words govern):** neeko@ cloud finishes the work admin@ left; nothing admin@ built is redone. App Overwatch applied it to the one lane with build work left, PUNCH-1: it continues on neeko@ in cloud session `session_01F4CxUMBsyAtWd6VzRrNEj3` (OVERWATCH comment 7440675354 on #2390, 2026-12-05T15:43:06Z). The admin@ session for PUNCH-1 is retired and does not resume when admin@ resets on Dec 10. State at the handover (REPORTED, that comment): 7a #2444 conflicting with main (merge main in, no rebase), 7b-1 #2449 stacked on it, 4b never pushed and built fresh under 4b-Q1 A. The other lanes were finished and closed by App Overwatch (SP14, CAPDEL, REDACT-2, SAVEFAIL-P3; OD-2026-12-05-004).
+
+**Cost, stated once (REPORTED, the question card):** neeko@ is also the Claude Science account and shares its usage (7% of the 5-hour limit, 25% of the week, resets Dec 10 20:00Z at that time).
+
+**This narrows OD-2026-12-05-001 and the 2026-12-03 ruling "b"** (all lanes on admin@ cloud; OD-2026-12-03-003): for this work the lane runs on neeko@, not admin@. "Wait for Dec 10" now applies to nothing that is still open.
+
+**Not ruled here:** any other lane starting on neeko@.
+
+**Status:** recorded 2026-12-05 by PR.
+
+---
+
+## OD-2026-12-05-002 -- Release of main `7c848e02` to production: "is there anything left to deploy", "A, add them" (#2446 and three library updates join), "Checked, release it"
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab). Jason's typed messages, each copied by script:
+- "is there anything left to deploy, we can do other work on neeko@" at line 14113 (2026-12-05 11:40:24 UTC; it reached App Overwatch mid-turn, so the transcript holds it as a queued message at that line and as an attachment at line 14121);
+- "anything to add to staging" at line 14332 (2026-12-05 14:08:23 UTC);
+- "A, add them" at line 14377 (2026-12-05 14:24:33 UTC), answering App Overwatch's question at line 14351 (2026-12-05 14:08:59Z);
+- "Checked, release it" at line 14727 (2026-12-05 15:30:07 UTC), answering App Overwatch's question at line 14722 (15:22:27Z).
+
+**Jason (2026-12-05 11:40:24 UTC):** *"is there anything left to deploy, we can do other work on neeko@"*
+
+App Overwatch answered (line 14183, 11:41:49Z, REPORTED from the transcript) that main `0646b3f3` was 25 commits ahead of production with five migrations, and staged it under "Overwatch deploys staging without asking" (L2). The neeko@ half of the message is in OD-2026-12-05-003.
+
+**Jason (2026-12-05 14:08:23 UTC):** *"anything to add to staging"*
+
+**App Overwatch's question (line 14351, copied by script):**
+
+> **QUESTION FOR Jason: add these to staging before the release?**
+> - **A (recommended): add #2446 and the three library updates.** I fix #2446's conflict, wait for CI, check and merge it with the three updates, then re-stage once: about 1 to 1.5 hours. Your staging checks gain one screen: the coach's sparring-exposure page.
+> - **B: release as staged.** 0646b3f3 goes out now, and #2446 waits for its lane after Dec 10.
+>
+> *Plain English:* one more finished fix (it stops a sparring round from being counted twice) and three routine library updates could ride along. Adding them costs about an hour and one extra screen for you to look at. Otherwise, release what's on staging now.
+>
+> Add them (**A**) or release as staged (**B**)?
+
+**Jason (2026-12-05 14:24:33 UTC):** *"A, add them"*
+
+**Jason (2026-12-05 15:30:07 UTC):** *"Checked, release it"*
+
+**App Overwatch's question (line 14722, copied by script):**
+
+> **Official:** Release main 7c848e02 to production after your staging checks: "Checked, release it" (recommended) or "Not yet".
+> **Plain:** once those four screens look right to you, say the word and I put this build live on the gym's site; otherwise it waits on staging.
+>
+> Release 7c848e02 after your checks: "Checked, release it" or "Not yet"?
+
+**What was done.** Runs read with `gh run view` on 2026-12-05 (OBSERVED) unless marked REPORTED:
+- Added to the release after "A, add them": #2446 SAVEFAIL-P3 PR-c (merged `ba21f145`, 14:57:37Z; its main merge `8ee3db98` was done by App Overwatch because its lane was stopped, comment 7439585536), and the dependabot updates #2388 sharp (`1d2a6a2b`), #2386 jose (`edc97cb3`) and #2385 @types/react (`7c848e02`). Staging was then re-staged.
+- Staging: deploy-staging **47534614633**, success on `7c848e02eae03d5ecefdedbd536b3b540fdffa69`. Staging digest `sha256:693d94ca817aef2c13f6bab47d2489f22027d9f6d00317766208ce15b54c7515` (REPORTED, App Overwatch; not re-read).
+- Production migrations, apply-migrations on `7c848e02`, in order: app-note-events **47537170111** (the first try, 47536819185, failed at the database pre-check because GitHub put the runner on AWS and the production firewall allows only Azure runners; nothing was applied; the release script re-dispatched it), workout-template-not-set **47537424839**, session-run-contact-level **47537695864**, labelling-mode-sessions **47537981891**, composite-set-null-scope **47538272170**, sparring-exposure-request-key **47538545530**. All success.
+- deploy-production **47538783487**, success on `7c848e02` (created 15:53:16Z, last update 15:57:25Z). Revision `app-ppbf-production--0000238`, Healthy, 100% traffic, image = the staging digest (REPORTED, App Overwatch; not re-read).
+- Every production gate was approved by App Overwatch as PunxsyProminence under the 60-second rule (Jason 2026-11-24, L2 rule; first used on run 45470829927), after checking the gate is environment production, the run is on main and the commit is `7c848e02`; the approval comments quote "Checked, release it" (approvals API read for 47536819185, 47537170111 and 47538783487, OBSERVED; the other four REPORTED).
+
+**Ruling:** release main `7c848e02` to production. Done.
+
+**Not ruled here:** the next release.
+
+**Status:** recorded 2026-12-05 by PR.
+
+---
+
+## OD-2026-12-05-001 -- "Wait for Dec 10": the admin@ cloud lanes pause until admin@'s weekly reset (chosen against the recommended A)
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): Jason's typed message at line 14104 (2026-12-05 11:39:57 UTC), answering App Overwatch's question first put at line 13719 (2026-12-05 05:21:52Z) and re-put at line 14099 (11:39:42Z), the second time after his "check" at line 14054 (11:39:02Z).
+
+**App Overwatch's question (line 13719, copied by script):**
+
+> **QUESTION FOR Jason: how should lane work continue until admin@ resets?**
+> - **A (recommended): finish the open PRs here.** I start local sessions on this account for PUNCH-1 and SAVEFAIL-P3, each continuing from its own PR. They finish what is already open (#2444, #2446, #2449, PUNCH-1's 8a and 4b) and start nothing new. I stop them at about 85% of this account's week so Overwatch keeps room to merge and release. Cost: this changes your Dec 3 ruling "b" (all lanes on admin@ cloud) for these two lanes until the reset. If this account runs out anyway, Overwatch also stops until Mon Dec 8.
+> - **B: wait for Dec 10.** No cost and nothing is lost. Lane work pauses about 5 days, while Overwatch still merges CAPDEL and anything already finished. Releases still go on your word.
+> - **C: buy usage credits for admin@.** You do this yourself in admin@'s usage settings, for an amount you choose. Lanes resume at once.
+>
+> *Plain English:* the second Claude account that runs the build lanes is out of its weekly allowance. A moves the two half-finished jobs onto this account, which still has about a third of its week left. B pauses them for 5 days. C pays to keep the cloud account running.
+
+Re-put at line 14099, last line: *Continue lane work with **A** (finish the open PRs on this account) or **B** (wait for Dec 10)?*
+
+**Jason (2026-12-05 11:39:57 UTC):** *"Wait for Dec 10"*
+
+**Ruling:** option B. No lane work continues on this desktop account while admin@ is out of usage; the admin@ cloud lanes stay paused until admin@'s weekly reset, Thu Dec 10 6:00 PM ET (23:00Z; REPORTED by App Overwatch from the usage page). He chose B against App Overwatch's recommended A (finish the open PRs on the desktop account). Cost stated once, in the question: lane work pauses about five days; App Overwatch still merges what is finished; releases still go on his word. Applied by App Overwatch at line 14183 (11:41:49Z): the cloud lanes stay paused.
+
+**Superseded in part:** about four hours later he asked for neeko@ work to continue (OD-2026-12-05-003), which moved the one lane with build work left, PUNCH-1, to neeko@.
+
+**Not ruled here:** nothing else.
+
+**Status, 2026-12-05:** partly replaced by OD-2026-12-05-003 (the PUNCH-1 lane runs on neeko@ in cloud, not paused until Dec 10). The newer entry's own words: "no finish adm@ work"
+
+**Status:** recorded 2026-12-05 by PR.
+
+---
+
+## OD-2026-12-04-003 -- Two production gates approved on Jason's word: "pull it front or i athorize you to make the clicks" (cleanup-test-logins apply 47367775919, seed-reference-data training-tracks 47368801642)
+
+**Provenance: PRIMARY.** Read by script from the App Overwatch session transcript `~/.claude/projects/C--Dev/9a1b09f5-2e5e-48ac-b06a-79f876b8c625.jsonl` (session local_803a59ab): Jason's typed message at line 9967 (2026-12-04 17:58:50 UTC), typed after App Overwatch's message at line 9807 (2026-12-04 17:37:20 UTC, the reply to his "open that in chrome browser" at line 9789, 17:37:12 UTC), which said it had opened both run pages in Chrome and told him to click Review deployments, tick production and click Approve and deploy on each. No question card preceded it.
+
+**Jason (2026-12-04 17:58:50 UTC):** *"pull it front or i athorize you to make the clicks"*
+
+**Reading (App Overwatch's, INFERRED):** "pull it front" asks App Overwatch to bring the approval pages forward for him; "or i athorize you to make the clicks" is his per-run authorization for App Overwatch to click the production approval on the two runs he had already said to run (OD-2026-12-04-001 items 5 and 8). App Overwatch took it as covering those two runs only, not as a standing approval.
+
+**What was done (OBSERVED, `gh api .../approvals` and `gh run view`, read 2026-12-05):**
+- cleanup-test-logins production apply, run **47367775919** (dispatched 2026-12-04 15:42:25Z on `d420f61d`): approved by PunxsyProminence; the approval comment quotes "pull it front or i athorize you to make the clicks"; run finished success (last update 18:02:03Z).
+- seed-reference-data training-tracks apply, run **47368801642** (dispatched 15:48:00Z on `d420f61d`): approved the same way, same comment wording; run finished success (last update 18:08:47Z).
+- Before each approval App Overwatch checked the gate is the production environment, the run is on main at `d420f61d`, and the inputs are the ones he agreed to (App Overwatch's message at line 10019, 17:59:42Z; REPORTED).
+
+**Ruling:** App Overwatch may click the production approval for those two runs. Done.
+
+**Not ruled here:** any other production gate. The 60-second rule (L2) is a separate standing rule and was not used for these two.
+
+**Status:** recorded 2026-12-05 by PR.
 
 ---
 
