@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { NextRequest } from 'next/server';
 
 import { GET } from './route';
@@ -43,6 +45,12 @@ const mockDownload = jest.mocked(downloadPilotProfilePhoto);
 const mockAudit = jest.mocked(writePilotAuditEvent);
 
 const PORTRAIT_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+// Computed for real, the way the upload route computes it, so the route's own
+// hash check is exercised rather than mocked.
+const PORTRAIT_SHA256 = createHash('sha256').update(PORTRAIT_BYTES).digest('hex');
+// Different bytes under the same account-stable blob path: a newer upload
+// that overwrote the blob before the row moved to it (FIX-PRIV item 2).
+const OVERWRITTEN_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x11]);
 
 function principal(role: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -78,6 +86,7 @@ function profile(overrides: Record<string, unknown> = {}) {
     photoContentType: 'image/jpeg',
     photoReviewState: 'pending_review',
     photoUploadedAt: '2026-08-10 09:00:00.123456+00',
+    photoSha256: PORTRAIT_SHA256,
     ...overrides,
   } as never;
 }
@@ -148,10 +157,58 @@ describe('GET /api/pilot/admin/portrait-review/photo/[accountId]', () => {
           // of the row whose blob path was served. The approve gate matches
           // this by equality; an event without it can authorise nothing.
           photo_uploaded_at: '2026-08-10 09:00:00.123456+00',
+          // And WHICH BYTES (FIX-PRIV item 2): the hash the served bytes were
+          // checked against. Both release doors match it by equality.
+          photo_sha256: PORTRAIT_SHA256,
           source: 'admin_portrait_review_console',
         }),
       }),
     );
+  });
+
+  describe('a look is at the bytes the record names (FIX-PRIV item 2)', () => {
+    test('bytes that do not hash to the row are not served, and no look is recorded', async () => {
+      // The upload overwrote the blob; the row still names the old photograph.
+      mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+      mockDownload.mockResolvedValueOnce(OVERWRITTEN_BYTES);
+
+      const response = await GET(request(), routeParams());
+
+      expect(response.status).toBe(404);
+      expect(response.headers.get('Content-Type')).not.toBe('image/jpeg');
+      expect(mockAudit).not.toHaveBeenCalled();
+    });
+
+    test('the same for a coach on the coach screen', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach' }));
+      mockRelationship.mockResolvedValueOnce('coach_of_subject');
+      mockDownload.mockResolvedValueOnce(OVERWRITTEN_BYTES);
+
+      const response = await GET(request(), routeParams());
+
+      expect(response.status).toBe(404);
+      expect(mockAudit).not.toHaveBeenCalled();
+    });
+
+    test('a row with no hash is refused before any bytes are read (Q2 A)', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+      mockGetProfile.mockResolvedValueOnce(profile({ photoSha256: null }));
+
+      const response = await GET(request(), routeParams());
+
+      expect(response.status).toBe(404);
+      expect(mockDownload).not.toHaveBeenCalled();
+      expect(mockAudit).not.toHaveBeenCalled();
+    });
+
+    test('a hash recorded in upper case still matches its bytes', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+      mockGetProfile.mockResolvedValueOnce(profile({ photoSha256: PORTRAIT_SHA256.toUpperCase() }));
+
+      const response = await GET(request(), routeParams());
+
+      expect(response.status).toBe(200);
+    });
   });
 
   test('an audit failure costs the reviewer the image, not the record the entry', async () => {
@@ -260,6 +317,7 @@ describe('GET /api/pilot/admin/portrait-review/photo/[accountId]', () => {
           details: expect.objectContaining({
             action: 'portrait_review_image_viewed',
             photo_uploaded_at: '2026-08-10 09:00:00.123456+00',
+            photo_sha256: PORTRAIT_SHA256,
             source: 'coach_portrait_review',
           }),
         }),

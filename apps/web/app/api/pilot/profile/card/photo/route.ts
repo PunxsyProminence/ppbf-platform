@@ -9,6 +9,7 @@ import {
   resolveRelationship,
   toProfileSubject,
 } from '@/src/server/pilot/profileDb';
+import { photoBytesMatchRecord } from '@/src/server/pilot/profilePhotoIdentity';
 import { portraitBytesResponse, resolveCardSubjectAccountId } from '@/src/server/pilot/profileCardSubject';
 import { decidePortrait } from '@/src/server/pilot/profileVisibility';
 
@@ -53,6 +54,22 @@ export async function GET(request: NextRequest) {
     if (decision.show !== 'photo' || !profile.photoBlobPath) return hiddenNotFound();
 
     const bytes = await downloadPilotProfilePhoto(profile.photoBlobPath);
+    // NOT THE BYTES THE RELEASE WAS ABOUT (lane FIX-PRIV item 2). This is a
+    // released read too: a guardian's or a coach's card points here. The
+    // upload overwrites the account-stable blob before the row leaves
+    // 'released', so these bytes can be a newer upload nobody reviewed:
+    // mid-upload, or for good if the row write failed. Bytes that do not hash
+    // to the row's photo_sha256 are not served; the card shows the plate. A
+    // row with no hash is served as today (Q2 A, OVERWATCH comment 7445501925
+    // on #2458), and a viewer's own portrait is not checked: a person's own
+    // upload is theirs to see. The same rule as profile/photo/[accountId].
+    if (
+      relationship !== 'self'
+      && profile.photoSha256 !== null
+      && !photoBytesMatchRecord(bytes, profile.photoSha256)
+    ) {
+      return hiddenNotFound();
+    }
     return portraitBytesResponse(bytes, profile.photoContentType);
   } catch (error) {
     return jsonError(error);

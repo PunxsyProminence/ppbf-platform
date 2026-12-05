@@ -107,8 +107,15 @@ export async function POST(request: NextRequest) {
       // event written before identities were recorded, matches nothing:
       // fail closed, look again. Reject is deliberately ungated: refusing
       // is never slowed.
+      //
+      // The look must also name WHICH BYTES it served (lane FIX-PRIV item 2;
+      // Q2 A, OVERWATCH comment 7445501925 on #2458): the photo route records
+      // the photo_sha256 the served bytes hashed to, and only serves bytes
+      // that match the row's. A row with no hash, and a look recorded before
+      // hashes were, match nothing: fail closed, and the member uploads again.
       const attestedUploadedAt = profile.photoUploadedAt;
-      const viewed = attestedUploadedAt === null
+      const attestedSha256 = profile.photoSha256;
+      const viewed = attestedUploadedAt === null || attestedSha256 === null
         ? []
         : await query<{ audit_id: string }>(
             `select audit_id
@@ -119,17 +126,25 @@ export async function POST(request: NextRequest) {
                and entity_id = $3
                and details->>'action' = 'portrait_review_image_viewed'
                and details->>'photo_uploaded_at' = $4
+               and details->>'photo_sha256' = $5
              limit 1`,
-            [principal.organizationId, principal.accountId, accountId, attestedUploadedAt],
+            [principal.organizationId, principal.accountId, accountId, attestedUploadedAt, attestedSha256],
           );
-      if (attestedUploadedAt === null || viewed.length === 0) {
+      if (attestedUploadedAt === null || attestedSha256 === null || viewed.length === 0) {
         throw new ForbiddenError('Forbidden: approve requires viewing the current photo first');
       }
       // The attested identity rides into the CAS: releasePhoto's UPDATE also
       // requires photo_uploaded_at to still equal it, so a replacement
       // landing between the probe above and this write matches zero rows and
       // refuses -- the same shape as losing the pending_review race.
-      const applied = await releasePhoto(principal.organizationId, accountId, principal.accountId, 'pending_review', attestedUploadedAt);
+      const applied = await releasePhoto(
+        principal.organizationId,
+        accountId,
+        principal.accountId,
+        'pending_review',
+        attestedUploadedAt,
+        attestedSha256,
+      );
       if (!applied) {
         throw new Error('Unsupported: portrait was already decided by another reviewer');
       }
