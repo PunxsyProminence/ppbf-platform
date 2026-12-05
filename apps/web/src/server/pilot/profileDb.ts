@@ -50,6 +50,7 @@ export interface AccountProfileRow {
   photo_content_type: string | null;
   photo_review_state: string;
   photo_uploaded_at: string | null;
+  photo_sha256: string | null;
 }
 
 export interface AccountProfile {
@@ -63,6 +64,14 @@ export interface AccountProfile {
   readonly photoContentType: string | null;
   readonly photoReviewState: PhotoReviewState;
   readonly photoUploadedAt: string | null;
+  /**
+   * SHA-256 (hex) of the stored bytes, written by the upload with the row.
+   * photoUploadedAt names the upload; this names the BYTES. The blob path is
+   * account-stable and the upload overwrites it before the row moves, so a
+   * look, a release or a released read checks the bytes against this
+   * (lane FIX-PRIV item 2). Null on a row stored before it was kept.
+   */
+  readonly photoSha256: string | null;
 }
 
 /**
@@ -83,6 +92,7 @@ export function emptyProfile(organizationId: string, accountId: string): Account
     photoContentType: null,
     photoReviewState: 'pending_review',
     photoUploadedAt: null,
+    photoSha256: null,
   };
 }
 
@@ -98,6 +108,7 @@ function toProfile(row: AccountProfileRow): AccountProfile {
     photoContentType: row.photo_content_type,
     photoReviewState: normalizePhotoReviewState(row.photo_review_state),
     photoUploadedAt: row.photo_uploaded_at,
+    photoSha256: row.photo_sha256 ?? null,
   };
 }
 
@@ -107,7 +118,8 @@ function toProfile(row: AccountProfileRow): AccountProfile {
 // attests views and gates release by string EQUALITY on this value; through
 // a JS Date it would round to milliseconds and never compare equal again.
 const PROFILE_COLUMNS = `organization_id, account_id, display_nickname, nickname_cleared_at,
-    corner, program, photo_blob_path, photo_content_type, photo_review_state, photo_uploaded_at::text`;
+    corner, program, photo_blob_path, photo_content_type, photo_review_state, photo_uploaded_at::text,
+    photo_sha256`;
 
 export async function getAccountProfile(
   organizationId: string,
@@ -579,6 +591,9 @@ export async function clearPhoto(
   // container with nothing referencing them and no path left that can ever
   // remove them.
   expectedPhotoUploadedAt?: string,
+  // The BYTES half (lane FIX-PRIV item 2): photo_sha256 as read. Omitted means
+  // unguarded, the same convention as the two guards above.
+  expectedPhotoSha256?: string,
 ): Promise<boolean> {
   const params: unknown[] = [organizationId, accountId, reviewState, reviewedByAccountId];
   const guards: string[] = [];
@@ -589,6 +604,10 @@ export async function clearPhoto(
   if (expectedPhotoUploadedAt !== undefined) {
     params.push(expectedPhotoUploadedAt);
     guards.push(`and photo_uploaded_at = $${params.length}`);
+  }
+  if (expectedPhotoSha256 !== undefined) {
+    params.push(expectedPhotoSha256);
+    guards.push(`and photo_sha256 = $${params.length}`);
   }
   const rows = await query<{ account_id: string }>(
     `update pilot.account_profiles
@@ -625,6 +644,10 @@ export async function releasePhoto(
   // the UPDATE matches zero rows and the caller refuses, exactly like a
   // lost state race.
   expectedPhotoUploadedAt?: string,
+  // The BYTES half (lane FIX-PRIV item 2): the photo_sha256 the attested look
+  // checked the served bytes against. A row that moved to other bytes under
+  // the same upload time matches zero rows, and the caller refuses.
+  expectedPhotoSha256?: string,
 ): Promise<boolean> {
   const params: unknown[] = [organizationId, accountId, reviewedByAccountId];
   const guards: string[] = [];
@@ -635,6 +658,10 @@ export async function releasePhoto(
   if (expectedPhotoUploadedAt !== undefined) {
     params.push(expectedPhotoUploadedAt);
     guards.push(`and photo_uploaded_at = $${params.length}`);
+  }
+  if (expectedPhotoSha256 !== undefined) {
+    params.push(expectedPhotoSha256);
+    guards.push(`and photo_sha256 = $${params.length}`);
   }
   const rows = await query<{ account_id: string }>(
     `update pilot.account_profiles

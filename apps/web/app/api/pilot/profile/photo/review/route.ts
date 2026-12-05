@@ -153,6 +153,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // A RELEASE NEEDS THE PHOTOGRAPH'S CONTENT HASH (lane FIX-PRIV item 2; Q2 A,
+    // OVERWATCH comment 7445501925 on #2458). photo_uploaded_at says WHEN the
+    // record moved to a photograph; photo_sha256 says WHICH BYTES it is. The
+    // look route serves, and attests, only bytes that hash to it, and the CAS
+    // below binds the release to it. A row without one cannot be bound to the
+    // bytes anybody saw, so it is not released from here: the member uploads it
+    // again. Block is not refused for it, because refusing is never slowed.
+    if (decision === 'release' && profile.photoSha256 === null) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: 'This portrait cannot be released: the record does not say which photograph it is. Block it, or ask the member to upload it again.',
+        },
+        { status: 409 },
+      );
+    }
+
     // A RELEASE BY ANYONE BUT THE PORTRAIT'S OWNER IS ATTESTED (lane W7, FT-7).
     //
     // Releasing a portrait of somebody else -- a coach releasing their own
@@ -164,7 +181,9 @@ export async function POST(request: NextRequest) {
     // console's own (admin/portrait-review/route.ts): same actor, same
     // subject, EQUALITY on the photograph's identity, so a look at a
     // replaced photo attests nothing. photo_uploaded_at then rides into
-    // releasePhoto's CAS below, closing the gap after the probe.
+    // releasePhoto's CAS below, closing the gap after the probe. The look must
+    // also name the bytes it served (photo_sha256, FIX-PRIV item 2): a look
+    // recorded before that existed, or at other bytes, attests nothing.
     //
     // 'self' is exempt: a staff member releasing their OWN portrait has
     // already seen it, and OD-2026-10-06-005 (CL-A20, "Leave as is") keeps
@@ -182,8 +201,15 @@ export async function POST(request: NextRequest) {
            and entity_id = $3
            and details->>'action' = 'portrait_review_image_viewed'
            and details->>'photo_uploaded_at' = $4
+           and details->>'photo_sha256' = $5
          limit 1`,
-        [principal.organizationId, principal.accountId, accountId, profile.photoUploadedAt],
+        [
+          principal.organizationId,
+          principal.accountId,
+          accountId,
+          profile.photoUploadedAt,
+          profile.photoSha256,
+        ],
       );
       if (viewed.length === 0) {
         throw new ForbiddenError('Forbidden: release requires viewing the current photo first');
@@ -197,6 +223,7 @@ export async function POST(request: NextRequest) {
           principal.accountId,
           'pending_review',
           profile.photoUploadedAt,
+          profile.photoSha256 ?? undefined,
         )
       : await clearPhoto(
           principal.organizationId,
@@ -205,6 +232,7 @@ export async function POST(request: NextRequest) {
           principal.accountId,
           'pending_review',
           profile.photoUploadedAt,
+          profile.photoSha256 ?? undefined,
         );
 
     if (!applied) {
