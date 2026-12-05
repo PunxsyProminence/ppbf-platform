@@ -72,7 +72,7 @@ const STYLE_PREFERENCE: Record<string, string> = {
 /**
  * Quick Round context: Minimal, fast-track
  * - User role (decision-making authority) — always
- * - Recent topics (avoid repetition, show continuity) — always
+ * - Recent topics (avoid repetition, show continuity) — ONLY when personalization is unlocked
  * - Communication preference — ONLY when personalization is unlocked
  * - No athlete-specific data, no research context
  *

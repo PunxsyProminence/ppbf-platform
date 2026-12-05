@@ -16,8 +16,10 @@
 // it the builder does not compile.
 //
 // WHAT IS AND IS NOT PERSONALIZATION. Gated: anything INFERRED about a person
-// -- communication style, remembered facts. Not gated: the authenticated role,
-// the organization, the evidence boundary, the safety and authority sections.
+// -- communication style, remembered facts, and the recent chat topics recorded
+// from what they ask (FIX-PRIV item 3, Q3 A on #2458). Not gated: the
+// authenticated role, the organization, the evidence boundary, the safety and
+// authority sections.
 // Those are authorization facts the request cannot be served without, they are
 // not derived from watching someone, and withholding them would make SHADOW
 // less safe rather than more private.
