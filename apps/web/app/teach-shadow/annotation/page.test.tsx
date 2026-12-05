@@ -2061,6 +2061,95 @@ describe('a received punch (boxing-ontology-0.5; plan #2350, RP-4)', () => {
     });
     expect(optionsOf('Counter against')).toEqual(['', 'evt-jab']);
   });
+
+  describe('deleting a punch a received punch names (F6, OD-2026-12-02-015 item 8; FIX-CAL-Q1 A)', () => {
+    const SENTENCE = 'The received punch linked to it stays, and will show as not linked.';
+    /** The jab's row: the received punch's own row reads "took". */
+    const jabRow = () => screen.getAllByTestId('annotation-event')
+      .find((item) => !(item.textContent ?? '').includes('took')) as HTMLElement;
+    /** One moment with points on the jab. */
+    const JAB_MARKED = {
+      ...BODY_DATA,
+      set: RECEIVED_SET,
+      moments: [{ ...BODY_DATA.moments[0], event_id: 'evt-jab' }],
+      missing: [],
+    };
+    const pressDelete = async () => {
+      await act(async () => {
+        fireEvent.click(within(jabRow()).getByRole('button', { name: 'Delete' }));
+      });
+    };
+
+    test('with no marks, the existing confirm opens with the one sentence; nothing is sent until the second press', async () => {
+      global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB, HIT], bodyData: NO_MARKS });
+      await openClip();
+      await pressDelete();
+
+      const warning = screen.getByTestId('event-marks-warning');
+      expect(warning.textContent).toContain(SENTENCE);
+      // No marks are on it, so the confirm names none.
+      expect(warning.textContent).not.toMatch(/mark/i);
+      expect(within(warning).queryByRole('button', { name: 'Keep the marks' })).toBeNull();
+      expect(eventWrites()).toEqual([]);
+
+      await act(async () => {
+        fireEvent.click(within(warning).getByRole('button', { name: 'Delete it anyway' }));
+      });
+      expect(eventWrites().map((write) => [write.method, write.body])).toEqual([
+        ['DELETE', { annotation_set_id: RECEIVED_SET.annotation_set_id, event_id: 'evt-jab' }],
+      ]);
+    });
+
+    test('"Keep it" closes the confirm and sends nothing', async () => {
+      global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB, HIT], bodyData: NO_MARKS });
+      await openClip();
+      await pressDelete();
+      await act(async () => {
+        fireEvent.click(within(screen.getByTestId('event-marks-warning')).getByRole('button', { name: 'Keep it' }));
+      });
+      expect(screen.queryByTestId('event-marks-warning')).toBeNull();
+      expect(eventWrites()).toEqual([]);
+    });
+
+    test('with marks, the confirm carries the marks text and the sentence', async () => {
+      global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB, HIT], bodyData: JAB_MARKED });
+      await openClip();
+      await pressDelete();
+
+      const warning = screen.getByTestId('event-marks-warning');
+      expect(warning.textContent).toContain('Deleting the event removes all of them.');
+      expect(warning.textContent).toContain(SENTENCE);
+      expect(within(warning).getByRole('button', { name: 'Keep the marks' })).toBeTruthy();
+    });
+
+    test('a punch nobody names: no marks deletes at one press, and marks get no sentence', async () => {
+      global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB], bodyData: NO_MARKS });
+      await openClip();
+      await pressDelete();
+      expect(screen.queryByTestId('event-marks-warning')).toBeNull();
+      expect(eventWrites().map((write) => write.method)).toEqual(['DELETE']);
+      cleanup();
+      calls.length = 0;
+
+      global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB], bodyData: JAB_MARKED });
+      await openClip();
+      await pressDelete();
+      expect(screen.getByTestId('event-marks-warning').textContent).not.toContain(SENTENCE);
+    });
+
+    test('deleting the received punch itself is unchanged: no sentence', async () => {
+      global.fetch = mockFetch({ set: RECEIVED_SET, events: [JAB, HIT], bodyData: NO_MARKS });
+      await openClip();
+      const hitRow = screen.getAllByTestId('annotation-event').find((item) => (item.textContent ?? '').includes('took'));
+      await act(async () => {
+        fireEvent.click(within(hitRow as HTMLElement).getByRole('button', { name: 'Delete' }));
+      });
+      expect(screen.queryByTestId('event-marks-warning')).toBeNull();
+      expect(eventWrites().map((write) => write.body)).toEqual([
+        { annotation_set_id: RECEIVED_SET.annotation_set_id, event_id: 'evt-hit' },
+      ]);
+    });
+  });
 });
 
 describe('re-marking a clip blind (PUNCH-1, item 3)', () => {
