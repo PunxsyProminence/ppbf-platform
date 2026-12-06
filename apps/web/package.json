@@ -370,6 +370,7 @@
     "test:migrations:labelling-mode-auth": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/labellingMode.pg.test.ts --testTimeout=240000",
     "test:migrations:calibration-gold-body-points": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/calibrationGoldBodyPointsMigration.pg.test.ts --testTimeout=240000",
     "test:migrations:teach-training-exports": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/teachTrainingExportsMigration.pg.test.ts --testTimeout=240000",
+    "test:migrations:teach-training-export": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/teachTrainingExport.pg.test.ts --testTimeout=240000",
     "test:migrations:assessment-catalog": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentCatalog.pg.test.ts --testTimeout=300000",
     "test:migrations:assessment-catalog-dataset": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentCatalogDataset.pg.test.ts --testTimeout=300000",
     "test:migrations:assessment-catalog-seed": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentCatalogSeed.pg.test.ts --testTimeout=300000",

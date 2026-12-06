@@ -10,8 +10,9 @@
 // 1. No runtime file but takeMarks.ts names the boxer-group tables or the
 //    columns that point at them (migrations, their runner and tests may, and
 //    calibration/gold.ts the held-out table and the two fighter columns only,
-//    writing no take, PR 7b-1). 8b's export module, which joins the groups by
-//    name, adds itself here by name.
+//    writing no take, PR 7b-1). 8b's export module, trainingExport.ts, joins
+//    the groups by name and is allowed here by name (PR 8b-1); it writes no
+//    take or group either.
 // 2. No runtime file that names them names a participant table or the
 //    athletes table.
 // 3. Only the routes that read or write marks import takeMarks.ts, and none
@@ -43,6 +44,8 @@ const MAY_NAME_GROUPS = new Set([
   'apps/web/scripts/pilot-apply-capture-take-marks-migration.mjs',
   // 7a: its readiness reads the catalog for the held-out table's key into the groups; it reads no rows.
   'apps/web/scripts/pilot-apply-calibration-gold-body-points-migration.mjs',
+  // 8b-1: the governed export reads a take's marks and the held-out table to choose and split takes; it writes neither.
+  'apps/web/src/server/pilot/teachShadow/trainingExport.ts',
 ]);
 // Files that may name some of the names, and only these. 7b-1: gold.ts writes the held-out table and reads a
 // take's two fighter columns, to hold a boxer's takes out of training; never the group table or the adults-only mark.
@@ -110,6 +113,8 @@ describe('only takeMarks.ts names the boxer groups, and it never names who a per
     const gold = fs.readFileSync(path.join(repoRoot, GOLD), 'utf8').toLowerCase();
     for (const name of MAY_NAME_SOME_GROUPS.get(GOLD) ?? []) expect(gold).toContain(name);
     expect(gold).not.toMatch(/\b(?:update|insert\s+into|delete\s+from)\s+pilot\.(?:capture_takes|teach_boxer_groups)\b/);
+    const trainingExport = fs.readFileSync(path.join(repoRoot, 'apps/web/src/server/pilot/teachShadow/trainingExport.ts'), 'utf8').toLowerCase();
+    expect(trainingExport).not.toMatch(/\b(?:update|insert\s+into|delete\s+from)\s+pilot\.(?:capture_takes|teach_boxer_groups|teach_heldout_boxer_groups)\b/);
   });
 
   test('no runtime file that names them names a participant table or the athletes table', () => {
