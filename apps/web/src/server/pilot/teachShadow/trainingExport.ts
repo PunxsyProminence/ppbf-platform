@@ -457,3 +457,34 @@ export async function exportTrainingData(client: Pick<PoolClient, 'query'>, orga
   for (const item of built.items) filesBySplit[item.split] += 1;
   return { exportId, manifest: built.manifest, manifestJson, manifestSha256, ontologyVersions, filesBySplit, leftOut: built.leftOut };
 }
+
+/** One export as the list shows it (8b-2 GET): no id but export_id, which the manifest also carries. */
+export interface TrainingExportListRow {
+  export_id: string; exported_at: Date; ontology_versions: string[]; files_by_split: Record<Split, number>;
+  /** An item's file is gone (its id went null) or archived. */
+  footage_withdrawn_since: boolean;
+  /** An item's take is still here and no longer confirmed adults-only. */
+  no_longer_confirmed_adults_only: boolean;
+}
+
+/** This gym's exports, newest first, with the two flags read now (design 8b-2). Reads only; opens nothing. */
+export async function listTrainingExports(client: Pick<PoolClient, 'query'>, organizationId: string): Promise<TrainingExportListRow[]> {
+  const result = await client
+    .query<TrainingExportListRow>(
+      `select e.training_export_id as export_id, e.exported_at, e.ontology_versions,
+              json_build_object('train', count(*) filter (where i.split = 'train'), 'validation', count(*) filter (where i.split = 'validation'),
+                                'test', count(*) filter (where i.split = 'test')) as files_by_split,
+              bool_or(i.video_session_id is null or v.status = 'archived') as footage_withdrawn_since,
+              bool_or(t.capture_take_id is not null and t.adults_only_confirmed_at is null) as no_longer_confirmed_adults_only
+         from pilot.teach_training_exports e
+         join pilot.teach_training_export_items i on i.organization_id = e.organization_id and i.training_export_id = e.training_export_id
+         left join pilot.video_sessions v on v.organization_id = i.organization_id and v.video_session_id = i.video_session_id
+         left join pilot.capture_takes t on t.organization_id = i.organization_id and t.capture_take_id = i.capture_take_id
+        where e.organization_id = $1
+        group by e.training_export_id, e.exported_at, e.ontology_versions
+        order by e.exported_at desc, e.training_export_id`,
+      [organizationId],
+    )
+    .catch(notApplied);
+  return result.rows;
+}

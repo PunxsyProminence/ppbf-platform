@@ -11,6 +11,8 @@
 // - an unconfirmed, ungrouped, archived or not-ready file is not exported;
 // - the manifest has no account id, athlete id, name or free text, checked by
 //   key list and by a value scan for every id in the fixture.
+// 8b-2's route over this database: a gym whose export lock another process
+// holds is refused (409) and nothing is written, while another gym is not.
 // And the design's own: the split rules, the reading filters, coach numbering
 // across re-marks, not_visible kept apart from missing, the left-out counts by
 // reason, the log and items on the caller's transaction with the manifest's
@@ -34,10 +36,15 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
+import { NextRequest } from 'next/server';
 import { Client } from 'pg';
 
 import { seedCaptureTake } from '../../testing/captureFixture';
+import type { PilotPrincipal } from './auth';
 import { BODY_POINTS_BY_VERSION } from './calibration/ontology';
+import { requirePrincipal } from './http';
+
+jest.mock('./http', () => ({ ...jest.requireActual('./http'), requirePrincipal: jest.fn() }));
 
 const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as (
   specifier: string,
@@ -842,6 +849,28 @@ describe('the governed export', () => {
     expect((await db.query('select 1 from pilot.teach_training_exports where organization_id = $1', [EMPTY_ORG])).rows).toEqual([]);
   });
 
+  test('the route: while another process holds this gym\'s export lock, POST is a 409 and writes nothing; another gym is not blocked', async () => {
+    const { POST } = await import('@/app/api/pilot/teach-shadow/training-exports/route');
+    const post = async (organizationId: string) => {
+      jest.mocked(requirePrincipal).mockResolvedValue({ accountId: 'acct-txpg-admin', role: 'organization_admin', organizationId, athleteId: null } as unknown as PilotPrincipal);
+      const response = await POST(new NextRequest('http://localhost/api/pilot/teach-shadow/training-exports', { method: 'POST' }));
+      return { status: response.status, body: await response.json() };
+    };
+    const before = await exportCount();
+    await db.query('begin');
+    try {
+      // The lock another process's POST holds (route.ts: its namespace, then the organization id).
+      const held = await db.query(`select pg_try_advisory_xact_lock(hashtext('pilot.teach_training_export'), hashtext($1)) as locked`, [ORG]);
+      expect(held.rows[0].locked).toBe(true);
+      expect(await post(ORG)).toEqual({ status: 409, body: { error: 'An export is already running. Try again when it finishes.', code: 'TEACH_TRAINING_EXPORT_BUSY' } });
+      // Another gym takes its own lock and reaches the module, whose isolation check passes: its refusal is "nothing to export", not a 500.
+      expect(await post(EMPTY_ORG)).toMatchObject({ status: 409, body: { code: 'TEACH_TRAINING_EXPORT_EMPTY' } });
+    } finally {
+      await db.query('rollback');
+    }
+    expect(await exportCount()).toBe(before);
+  });
+
   test('a READ COMMITTED transaction is refused, with a plain error, before anything is written', async () => {
     const before = await exportCount();
     await db.query('begin');
@@ -925,5 +954,81 @@ describe('the governed export', () => {
     await db.query('delete from pilot.calibration_gold_records where organization_id = $1 and gold_record_id = $2', [ORG, record]);
     await insertRow('pilot.teach_heldout_boxer_groups', { organization_id: ORG, boxer_group_id: group });
     expect(await splitOfTake('validationHeld')).toBe('test');
+  });
+});
+
+// 8b-2's list (GET): runs last, because it archives a file and clears a take's mark.
+describe('the export list', () => {
+  const OTHER_EXPORT = '8b8b8b8b-0000-4000-8000-0000000000e2';
+  const rowOf = async (exportId: string, organizationId = ORG) =>
+    (await exportModule.listTrainingExports(db, organizationId)).find((row) => row.export_id === exportId);
+
+  test('each export: date, versions, files per split and the two flags; no other id; newest first; this gym only', async () => {
+    const result = await runExport();
+    const list = await exportModule.listTrainingExports(db, ORG);
+    expect(list[0]).toEqual({
+      export_id: result.exportId,
+      exported_at: expect.any(Date),
+      ontology_versions: [V04],
+      // The list counts the stored items; the export counted what it wrote. Earlier tests'
+      // exports change which split a take lands in, so compare the two, not fixed numbers.
+      files_by_split: result.filesBySplit,
+      footage_withdrawn_since: false,
+      no_longer_confirmed_adults_only: false,
+    });
+    const stored = await db.query<{ split: string; n: number }>(
+      'select split, count(*)::int as n from pilot.teach_training_export_items where organization_id = $1 and training_export_id = $2 group by split',
+      [ORG, result.exportId],
+    );
+    expect(Object.fromEntries(stored.rows.map((row) => [row.split, row.n]))).toEqual(
+      Object.fromEntries(Object.entries(result.filesBySplit).filter(([, n]) => n > 0)),
+    );
+    expect(Object.values(result.filesBySplit).reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
+    expect(list.map((row) => row.exported_at.getTime())).toEqual(list.map((row) => row.exported_at.getTime()).sort((a, b) => b - a));
+    // The earlier export's second file was deleted, so its item's file id is null.
+    expect(await rowOf(EARLIER_EXPORT)).toMatchObject({ files_by_split: { train: 0, validation: 0, test: 2 }, footage_withdrawn_since: true, no_longer_confirmed_adults_only: false });
+    const exportIds = new Set([...list.map((row) => row.export_id)]);
+    const text = JSON.stringify(list);
+    for (const value of [...ids, ...ACCOUNTS, ATHLETE].filter((id) => !exportIds.has(id))) expect(text).not.toContain(value);
+
+    // Another gym's export is not on this gym's list, and this gym's are not on its.
+    const [otherFile] = (await db.query<{ video_session_id: string }>(
+      'select video_session_id from pilot.video_sessions where organization_id = $1 and capture_take_id = $2', [OTHER_ORG, takes.otherGym],
+    )).rows.map((row) => row.video_session_id);
+    await db.query('begin');
+    await insertRow('pilot.teach_training_exports', { training_export_id: OTHER_EXPORT, organization_id: OTHER_ORG, manifest_sha256: 'f'.repeat(64), ontology_versions: [V04] });
+    await insertRow('pilot.teach_training_export_items', {
+      organization_id: OTHER_ORG, training_export_id: OTHER_EXPORT, file_key: 1, take_key: 1, capture_take_id: takes.otherGym, video_session_id: otherFile, split: 'train',
+    });
+    await db.query('commit');
+    expect((await exportModule.listTrainingExports(db, OTHER_ORG)).map((row) => row.export_id)).toEqual([OTHER_EXPORT]);
+    expect(await rowOf(OTHER_EXPORT)).toBeUndefined();
+    expect(await exportModule.listTrainingExports(db, EMPTY_ORG)).toEqual([]);
+  });
+
+  test('"footage withdrawn since" when a file is archived, and not once it is restored; "no longer confirmed adults-only" when a take loses its mark', async () => {
+    const result = await runExport();
+    const [trainItem] = (await itemsOf(result.exportId)).filter((item) => item.split === 'train');
+    const setStatus = (status: string) =>
+      db.query('update pilot.video_sessions set status = $3 where organization_id = $1 and video_session_id = $2', [ORG, trainItem.video_session_id, status]);
+    await setStatus('archived');
+    expect(await rowOf(result.exportId)).toMatchObject({ footage_withdrawn_since: true, no_longer_confirmed_adults_only: false });
+    await setStatus('ready');
+    expect(await rowOf(result.exportId)).toMatchObject({ footage_withdrawn_since: false, no_longer_confirmed_adults_only: false });
+
+    await db.query('update pilot.capture_takes set adults_only_confirmed_at = null where organization_id = $1 and capture_take_id = $2', [ORG, trainItem.capture_take_id]);
+    expect(await rowOf(result.exportId)).toMatchObject({ footage_withdrawn_since: false, no_longer_confirmed_adults_only: true });
+    // The earlier export did not carry that take.
+    expect(await rowOf(EARLIER_EXPORT)).toMatchObject({ no_longer_confirmed_adults_only: false });
+  });
+
+  test('before the export tables exist, the list refuses as not set up (503)', async () => {
+    await db.query('begin');
+    try {
+      await db.query('drop table pilot.teach_training_export_items');
+      expect(await errorOf(exportModule.listTrainingExports(db, ORG))).toMatchObject({ status: 503, code: 'TEACH_TRAINING_EXPORT_NOT_APPLIED' });
+    } finally {
+      await db.query('rollback');
+    }
   });
 });

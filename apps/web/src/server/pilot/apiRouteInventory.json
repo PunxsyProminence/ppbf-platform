@@ -16170,6 +16170,62 @@
     }
   },
   {
+    "id": "app/api/pilot/teach-shadow/training-exports/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/teach-shadow/training-exports",
+    "gate": "requirePrincipal + requireRole(['organization_admin'])",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "PUNCH-1 8b-2 (GO 7412772776 on #2390). Org-admin-only list of this gym's governed training exports through trainingExport.ts listTrainingExports: date, ontology versions, files per split, and two flags read now (footage withdrawn since; a take no longer confirmed adults-only). export_id is the only id returned; no account id. No audit. Coach and platform_owner not admitted.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/teach-shadow/training-exports/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/teach-shadow/training-exports",
+    "gate": "requirePrincipal + requireRole(['organization_admin'])",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "PUNCH-1 8b-2 (GO 7412772776 on #2390). Org-admin-only governed export (OD-2026-12-03-016, Q6 A): trainingExport.ts builds the manifest and writes the log and items, and the route writes audit create teach_training_export { ontology_versions, files_by_split }, shadow_mirror false, in the same REPEATABLE READ transaction. Returns the manifest text whose hash was logged and the takes left out by reason; nothing to export is a 409 with those counts. No media bytes, no account id.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/training-attempts/review/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/training-attempts/review",
