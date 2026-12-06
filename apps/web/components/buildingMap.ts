@@ -503,6 +503,11 @@ export const BUILDING: readonly Door[] = [
   { href: '/teach-shadow/agreement', label: 'Label Agreement', room: 'teach',
     roles: ['coach', 'admin'], keywords: 'agreement disagreement measure compare labels calibration study two coaches quality',
     hint: 'See where two coaches labelled the same clip differently. It measures the labelling, not a coach or an athlete.' },
+  /* roles is ['admin'] (8c-Q1 A, OVERWATCH 7447370272): the page and both of
+     its routes admit the organization admin only, so coaches never see it. */
+  { href: '/teach-shadow/export', label: 'Training Export', room: 'teach',
+    roles: ['admin'], keywords: 'training export manifest labels points download held out boxer test split teaching shadow',
+    hint: 'Save the labels and points for training, see past exports, and hold a boxer out of training.' },
   { href: '/coach/video-publications', label: 'Video Publications', room: 'floor',
     roles: ['coach'], keywords: 'publish film share video' },
   { href: '/coach/video-publications/library', label: 'Video Library', room: 'floor',

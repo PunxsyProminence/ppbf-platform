@@ -143,6 +143,7 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
   ],
   'teach-shadow': [
     '/teach-shadow', '/teach-shadow/capture', '/teach-shadow/cut', '/teach-shadow/annotation', '/teach-shadow/agreement',
+    '/teach-shadow/export',
   ],
   'after-hours': ['/shadow', '/shadow/scout', '/admin/shadow'],
   operations: ['/operations', '/operations/external-competition', '/operations/wrestling-league'],
