@@ -104,6 +104,26 @@ describe('the strong_personalization gate decides what reaches a prompt', () => 
       expect(context).not.toMatch(/example/i);
     });
 
+    // Lane FIX-PRIV item 3 (Q3 A, OVERWATCH comment 7445501925 on #2458).
+    // Recent chat topics are recorded from watching what a person asks, so
+    // they are withheld while personalization is locked, like the style and
+    // the facts. They are still recorded; only the prompt goes without them.
+    test('LOCKED: no recent chat topics', () => {
+      const context = contextFor(false, { tier });
+
+      expect(context).not.toMatch(/discussion topics/i);
+      expect(context).not.toContain('recovery');
+      expect(context).not.toMatch(/footwork,/);
+      expect(PROFILE.recent_topics).toEqual(['footwork', 'recovery']);
+    });
+
+    test('ENABLED: the recent chat topics are present', () => {
+      const context = contextFor(true, { tier });
+
+      expect(context).toMatch(/discussion topics/i);
+      expect(context).toContain('footwork, recovery');
+    });
+
     test('LOCKED: the authorization facts are still present', () => {
       // The gate withholds what was INFERRED about a person, not what the
       // request cannot be served without. A gate that also dropped the

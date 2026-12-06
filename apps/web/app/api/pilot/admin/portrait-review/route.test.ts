@@ -84,6 +84,10 @@ function malformedJsonRequest(): NextRequest {
 // In the exact ::text shape PROFILE_COLUMNS returns -- the identity is an
 // opaque string compared by equality, microseconds and all.
 const UPLOADED_AT = '2026-08-10 09:00:00.123456+00';
+// The content hash the upload stored for this photograph (FIX-PRIV item 2).
+// The look route records the hash of the bytes it served; approve matches it.
+const PHOTO_SHA256 = 'a'.repeat(64);
+const OTHER_SHA256 = 'b'.repeat(64);
 
 function profile(overrides: Record<string, unknown> = {}) {
   return {
@@ -97,6 +101,7 @@ function profile(overrides: Record<string, unknown> = {}) {
     photoContentType: 'image/jpeg',
     photoReviewState: 'pending_review',
     photoUploadedAt: UPLOADED_AT,
+    photoSha256: PHOTO_SHA256,
     ...overrides,
   } as never;
 }
@@ -118,6 +123,8 @@ interface SeededViewEvent {
   actor_account_id: string;
   entity_id: string;
   photo_uploaded_at: string;
+  /** Absent on a look recorded before hashes were (FIX-PRIV item 2). */
+  photo_sha256?: string;
 }
 
 function seedViewProbe(events: SeededViewEvent[]) {
@@ -125,15 +132,19 @@ function seedViewProbe(events: SeededViewEvent[]) {
     if (!/from pilot\.audit_events/.test(sql)) {
       throw new Error(`Unexpected SQL through db.query in this route: ${sql}`);
     }
-    const [organizationId, actorAccountId, entityId, uploadedAt] = params as [
-      string, string, string, string,
+    const [organizationId, actorAccountId, entityId, uploadedAt, sha256] = params as [
+      string, string, string, string, string | undefined,
     ];
+    // The hash condition applies only if the route sent it; the tests below
+    // pin that it does.
+    const shaChecked = /details->>'photo_sha256' = \$5/.test(sql);
     return events
       .filter((event) =>
         event.organization_id === organizationId
         && event.actor_account_id === actorAccountId
         && event.entity_id === entityId
-        && event.photo_uploaded_at === uploadedAt)
+        && event.photo_uploaded_at === uploadedAt
+        && (!shaChecked || event.photo_sha256 === sha256))
       .map(() => ({ audit_id: 'evt-1' }));
   });
 }
@@ -148,7 +159,13 @@ beforeEach(() => {
   // view event exists), so the pre-existing approve tests exercise the
   // paths they always did; the view-attestation tests re-seed.
   seedViewProbe([
-    { organization_id: 'org-a', actor_account_id: 'acct-admin', entity_id: 'acct-athlete', photo_uploaded_at: UPLOADED_AT },
+    {
+      organization_id: 'org-a',
+      actor_account_id: 'acct-admin',
+      entity_id: 'acct-athlete',
+      photo_uploaded_at: UPLOADED_AT,
+      photo_sha256: PHOTO_SHA256,
+    },
   ]);
 });
 
@@ -200,7 +217,7 @@ describe('POST /api/pilot/admin/portrait-review', () => {
     const response = await POST(jsonRequest({ account_id: 'acct-athlete', decision: 'approve' }));
 
     expect(response.status).toBe(200);
-    expect(mockRelease).toHaveBeenCalledWith('org-a', 'acct-athlete', 'acct-admin', 'pending_review', UPLOADED_AT);
+    expect(mockRelease).toHaveBeenCalledWith('org-a', 'acct-athlete', 'acct-admin', 'pending_review', UPLOADED_AT, PHOTO_SHA256);
     expect(mockClear).not.toHaveBeenCalled();
     expect(mockDeleteBlob).not.toHaveBeenCalled();
     await expect(response.json()).resolves.toEqual({ ok: true, review_state: 'released' });
@@ -311,7 +328,7 @@ describe('POST /api/pilot/admin/portrait-review', () => {
     const response = await POST(jsonRequest({ account_id: 'acct-athlete', decision: 'approve' }));
 
     expect(response.status).toBe(400);
-    expect(mockRelease).toHaveBeenCalledWith('org-a', 'acct-athlete', 'acct-admin', 'pending_review', UPLOADED_AT);
+    expect(mockRelease).toHaveBeenCalledWith('org-a', 'acct-athlete', 'acct-admin', 'pending_review', UPLOADED_AT, PHOTO_SHA256);
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
@@ -372,7 +389,7 @@ describe('POST approve requires a server-verifiable view of the current photo', 
     expect(sql).toContain("details->>'action' = 'portrait_review_image_viewed'");
     expect(sql).toContain("details->>'photo_uploaded_at' = $4");
     expect(sql).not.toContain('created_at >=');
-    expect(params).toEqual(['org-a', 'acct-admin', 'acct-athlete', '2026-08-15 08:00:00.654321+00']);
+    expect(params).toEqual(['org-a', 'acct-admin', 'acct-athlete', '2026-08-15 08:00:00.654321+00', PHOTO_SHA256]);
   });
 
   // The race the probe alone cannot close: the swap lands AFTER the probe
@@ -391,7 +408,7 @@ describe('POST approve requires a server-verifiable view of the current photo', 
 
     expect(response.status).toBe(400);
     // The identity the probe attested is the SAME value the CAS was handed.
-    expect(mockRelease).toHaveBeenCalledWith('org-a', 'acct-athlete', 'acct-admin', 'pending_review', UPLOADED_AT);
+    expect(mockRelease).toHaveBeenCalledWith('org-a', 'acct-athlete', 'acct-admin', 'pending_review', UPLOADED_AT, PHOTO_SHA256);
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
@@ -399,13 +416,19 @@ describe('POST approve requires a server-verifiable view of the current photo', 
     mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
     mockGetProfile.mockResolvedValueOnce(profile());
     seedViewProbe([
-      { organization_id: 'org-a', actor_account_id: 'acct-admin', entity_id: 'acct-athlete', photo_uploaded_at: UPLOADED_AT },
+      {
+        organization_id: 'org-a',
+        actor_account_id: 'acct-admin',
+        entity_id: 'acct-athlete',
+        photo_uploaded_at: UPLOADED_AT,
+        photo_sha256: PHOTO_SHA256,
+      },
     ]);
 
     const response = await POST(jsonRequest({ account_id: 'acct-athlete', decision: 'approve' }));
 
     expect(response.status).toBe(200);
-    expect(mockRelease).toHaveBeenCalledWith('org-a', 'acct-athlete', 'acct-admin', 'pending_review', UPLOADED_AT);
+    expect(mockRelease).toHaveBeenCalledWith('org-a', 'acct-athlete', 'acct-admin', 'pending_review', UPLOADED_AT, PHOTO_SHA256);
     await expect(response.json()).resolves.toEqual({ ok: true, review_state: 'released' });
   });
 
@@ -418,6 +441,66 @@ describe('POST approve requires a server-verifiable view of the current photo', 
     expect(response.status).toBe(403);
     expect(mockDbQuery).not.toHaveBeenCalled();
     expect(mockRelease).not.toHaveBeenCalled();
+  });
+
+  describe('the look must name the bytes (FIX-PRIV item 2)', () => {
+    test('a look whose recorded hash differs from the row is refused 403, and nothing is released', async () => {
+      // Same upload time, different bytes: the look route served bytes that
+      // were not the ones the row now names.
+      mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+      mockGetProfile.mockResolvedValueOnce(profile());
+      seedViewProbe([
+        {
+          organization_id: 'org-a',
+          actor_account_id: 'acct-admin',
+          entity_id: 'acct-athlete',
+          photo_uploaded_at: UPLOADED_AT,
+          photo_sha256: OTHER_SHA256,
+        },
+      ]);
+
+      const response = await POST(jsonRequest({ account_id: 'acct-athlete', decision: 'approve' }));
+
+      expect(response.status).toBe(403);
+      expect(mockRelease).not.toHaveBeenCalled();
+      const [sql, params] = mockDbQuery.mock.calls[0] as [string, unknown[]];
+      expect(sql).toContain("details->>'photo_sha256' = $5");
+      expect(params[4]).toBe(PHOTO_SHA256);
+    });
+
+    test('a look recorded before hashes were attests nothing', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+      mockGetProfile.mockResolvedValueOnce(profile());
+      seedViewProbe([
+        { organization_id: 'org-a', actor_account_id: 'acct-admin', entity_id: 'acct-athlete', photo_uploaded_at: UPLOADED_AT },
+      ]);
+
+      const response = await POST(jsonRequest({ account_id: 'acct-athlete', decision: 'approve' }));
+
+      expect(response.status).toBe(403);
+      expect(mockRelease).not.toHaveBeenCalled();
+    });
+
+    test('a row with no hash fails closed without probing (Q2 A)', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+      mockGetProfile.mockResolvedValueOnce(profile({ photoSha256: null }));
+
+      const response = await POST(jsonRequest({ account_id: 'acct-athlete', decision: 'approve' }));
+
+      expect(response.status).toBe(403);
+      expect(mockDbQuery).not.toHaveBeenCalled();
+      expect(mockRelease).not.toHaveBeenCalled();
+    });
+
+    test('a row with no hash can still be rejected: refusing is never slowed', async () => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+      mockGetProfile.mockResolvedValueOnce(profile({ photoSha256: null }));
+
+      const response = await POST(jsonRequest({ account_id: 'acct-athlete', decision: 'reject' }));
+
+      expect(response.status).toBe(200);
+      expect(mockClear).toHaveBeenCalled();
+    });
   });
 
   test('reject stays ungated: no view event, no probe -- refusing is never slowed', async () => {

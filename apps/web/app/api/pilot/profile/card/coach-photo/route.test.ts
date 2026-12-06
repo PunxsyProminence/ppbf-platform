@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { NextRequest } from 'next/server';
 
 import { GET } from './route';
@@ -48,6 +50,11 @@ const COACH = 'acct-coach-7f3a';
 const ATHLETE = 'acct-athlete';
 const PARENT = 'acct-parent';
 const COACH_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x43]);
+// The hash the upload stored for the released photograph, computed for real.
+const COACH_SHA256 = createHash('sha256').update(COACH_BYTES).digest('hex');
+// A newer upload that overwrote the account-stable blob while the row still
+// names the released photograph (FIX-PRIV item 2).
+const UNREVIEWED_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x44]);
 
 const IDENTITIES: Record<string, unknown> = {
   [ATHLETE]: {
@@ -70,6 +77,7 @@ function profileFor(accountId: string, overrides: Record<string, unknown> = {}) 
     corner: 'none', program: 'unstated',
     photoBlobPath: `profile/${accountId}.jpg`, photoContentType: 'image/jpeg',
     photoReviewState: 'released', photoUploadedAt: '2026-08-10 09:00:00+00',
+    photoSha256: COACH_SHA256,
     ...overrides,
   } as never;
 }
@@ -225,5 +233,35 @@ describe('GET /api/pilot/profile/card/coach-photo', () => {
   test('a request that does not say which coach it shows gets the plate', async () => {
     mockPrincipal.mockResolvedValue(principal('athlete', ATHLETE, 'ath-1'));
     await expectHidden(await GET(new NextRequest('https://ppbf.example/api/pilot/profile/card/coach-photo')));
+  });
+
+  describe('only the released bytes are served (FIX-PRIV item 2)', () => {
+    test('bytes that do not hash to the released row are not served: the family sees the plate', async () => {
+      mockPrincipal.mockResolvedValue(principal('parent', PARENT));
+      mockDownload.mockResolvedValue(UNREVIEWED_BYTES);
+
+      const response = await GET(request(`?account_id=${ATHLETE}`));
+
+      expect(response.status).toBe(404);
+      expect(response.headers.get('Content-Type')).not.toBe('image/jpeg');
+      const body = JSON.stringify(await response.json());
+      expect(body).not.toContain(COACH);
+    });
+
+    test('a released row with no hash is served as today (Q2 A)', async () => {
+      mockPrincipal.mockResolvedValue(principal('parent', PARENT));
+      mockProfile.mockImplementation(async (_org, accountId) => profileFor(accountId, { photoSha256: null }));
+
+      await expectCoachBytes(await GET(request(`?account_id=${ATHLETE}`)));
+    });
+
+    test('the coach still sees their own upload on the card: a person\'s own upload is theirs to see', async () => {
+      mockPrincipal.mockResolvedValue(principal('coach', COACH));
+      mockDownload.mockResolvedValue(UNREVIEWED_BYTES);
+
+      const response = await GET(request(`?account_id=${ATHLETE}`));
+
+      expect(response.status).toBe(200);
+    });
   });
 });

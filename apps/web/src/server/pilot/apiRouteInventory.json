@@ -1777,7 +1777,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Streams a pending_review profile portrait of one account (route.ts:83-105); writes a portrait_review_image_viewed audit row before returning bytes (route.ts:107). Role gate route.ts:84; assertViewerMayReachSubject route.ts:93 (admits org admin for any athlete). Coach admitted only as coach_of_subject or self (resolveRelationship), the same subjects profile/photo/review lets them decide; any other coach is a hidden 404 (lane W7). Audit source names who looked: admin_portrait_review_console or coach_portrait_review.",
+    "notes": "Streams a pending_review profile portrait of one account (route.ts:88-188); serves only bytes whose SHA-256 matches the row's photo_sha256 and refuses a row with no hash, both as the hidden 404 (route.ts:133-136; lane FIX-PRIV item 2, Q2 A on #2458); writes a portrait_review_image_viewed audit row carrying photo_uploaded_at and photo_sha256 before returning bytes (route.ts:138-160). Role gate route.ts:94; assertViewerMayReachSubject route.ts:103 (admits org admin for any athlete). Coach admitted only as coach_of_subject or self (resolveRelationship), the same subjects profile/photo/review lets them decide; any other coach is a hidden 404 (lane W7). Audit source names who looked: admin_portrait_review_console or coach_portrait_review.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -1834,7 +1834,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Approve/reject a pending portrait; approve requires a prior audited view of the same photo (route.ts:110-127); reject deletes the blob. Gate at route.ts:66-67; audited at route.ts:144. No athlete-reach helper, but only org admins admitted.",
+    "notes": "Approve/reject a pending portrait; approve requires a prior audited view of the same photo, matched on photo_uploaded_at and photo_sha256, and a row with no hash is refused (route.ts:118-134; lane FIX-PRIV item 2); the release CAS carries both (route.ts:140-147); reject deletes the blob. Gate at route.ts:66-67; audited at route.ts:159. No athlete-reach helper, but only org admins admitted.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -11845,7 +11845,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Streams the portrait of the coach of record on a fight card, addressed by the card's subject (account_id or athlete_id, as /profile/card) so a family's card needs no coach account id (OD-2026-10-06-025 ruling 2). The card subject is gated exactly as /profile/card (assertViewerMayReachSubject; relationship none -> 404); the coach is resolved on the server and gated from the viewer's standpoint by resolveRelationship + decidePortrait, as profile/photo/[accountId]. All refusals hiddenNotFound.",
+    "notes": "Streams the portrait of the coach of record on a fight card, addressed by the card's subject (account_id or athlete_id, as /profile/card) so a family's card needs no coach account id (OD-2026-10-06-025 ruling 2). The card subject is gated exactly as /profile/card (assertViewerMayReachSubject; relationship none -> 404); the coach is resolved on the server and gated from the viewer's standpoint by resolveRelationship + decidePortrait, as profile/photo/[accountId]. All refusals hiddenNotFound. Bytes that do not hash to the row's photo_sha256 are not served to anyone but the subject; a row with no hash is served as today (lane FIX-PRIV item 2, Q2 A on #2458; route.ts:110-116).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -11870,7 +11870,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Streams the portrait of a fight card's own subject, addressed by the card's handle (account_id or athlete_id, or none for the caller's own card; resolveCardSubjectAccountId), so a family's card needs no account id (F-119). Calls the same gates as profile/photo/[accountId] in the same order (assertViewerMayReachSubject, resolveRelationship, decidePortrait), plus the card's relationship none -> 404. All refusals hiddenNotFound.",
+    "notes": "Streams the portrait of a fight card's own subject, addressed by the card's handle (account_id or athlete_id, or none for the caller's own card; resolveCardSubjectAccountId), so a family's card needs no account id (F-119). Calls the same gates as profile/photo/[accountId] in the same order (assertViewerMayReachSubject, resolveRelationship, decidePortrait), plus the card's relationship none -> 404. All refusals hiddenNotFound. Bytes that do not hash to the row's photo_sha256 are not served to anyone but the subject; a row with no hash is served as today (lane FIX-PRIV item 2, Q2 A on #2458; route.ts:66-72).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -11972,7 +11972,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Streams a member portrait blob after a relationship-based visibility decision (route.ts:76-99). Coach reach applied through assertViewerMayReachSubject at route.ts:84; platform_owner/board refused for athlete subjects by assertActorCanAccessAthlete; all refusals 404.",
+    "notes": "Streams a member portrait blob after a relationship-based visibility decision (route.ts:73-122). Bytes that do not hash to the row's photo_sha256 are not served to anyone but the subject; a row with no hash is served as today (lane FIX-PRIV item 2, Q2 A on #2458; route.ts:110-116). Coach reach applied through assertViewerMayReachSubject at route.ts:86; platform_owner/board refused for athlete subjects by assertActorCanAccessAthlete; all refusals 404.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -11999,7 +11999,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Release or block a pending portrait; deletes the blob on block. Screen caller: /coach/portrait-review (lane PRIV; OD-2026-12-03-015, coach screen built); the admin console uses admin/portrait-review instead. Coach reach via assertViewerMayReachSubject (route.ts:85), then org admin or coach_of_subject or self (route.ts:96-98). A release by anyone but self requires this reviewer's portrait_review_image_viewed row for the current photo_uploaded_at (lane W7, FT-7); self is exempt per OD-2026-10-06-005 (CL-A20); block is ungated. Audited.",
+    "notes": "Release or block a pending portrait, or take down a released one by sending expected_state \"released\" with a block (lane FIX-PRIV item 1, reopened Q1 A on #2460); a release is made from pending_review only, and a decision on a portrait no longer in the expected state writes nothing (409). Deletes the blob on block. Screen caller: /coach/portrait-review (lane PRIV; OD-2026-12-03-015, coach screen built), which sends no expected_state; the admin console uses admin/portrait-review instead. Coach reach via assertViewerMayReachSubject (route.ts:108), then org admin or coach_of_subject or self (route.ts:119-121). A release by anyone but self requires this reviewer's portrait_review_image_viewed row for the current photo_uploaded_at (lane W7, FT-7) and photo_sha256 (route.ts:233; lane FIX-PRIV item 2), and a release of a row with no hash answers 409 (route.ts:190); both writes carry photo_sha256 on the CAS; self is exempt per OD-2026-10-06-005 (CL-A20); block is ungated. Audited.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14803,8 +14803,9 @@
     "id": "app/api/pilot/shadow/memory/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/shadow/memory",
-    "gate": "requirePrincipal only (no role gate); self-scoped by principal.accountId",
+    "gate": "requirePrincipal only (no role gate); self-scoped by principal.accountId and organizationId",
     "rolesAdmitted": [
+      "platform_owner",
       "organization_admin",
       "admin",
       "coach",
@@ -14819,7 +14820,7 @@
     "missingGate": false,
     "looksWrong": "No role gate by design: any signed-in role (platform_owner included; board refused inside submitMemoryCorrection) may edit its OWN SHADOW memory; confirm that is intended.",
     "confidence": "medium",
-    "notes": "memory/route.ts:8 requirePrincipal; shadowConversations.ts:1070-1118 submitMemoryCorrection updates/deletes only remembered_facts for input.actor.accountId and inserts a correction row; board refused at :1077. It touches only the caller's own SHADOW profile, so no coach-reach helper needed; rolesAdmitted derived (all but board).",
+    "notes": "memory/route.ts:25 requirePrincipal; shadowConversations.ts:1226-1275 submitMemoryCorrection updates only remembered_facts of input.actor.accountId in input.actor.organizationId and inserts a correction row; board refused at :1233. It touches only the caller's own SHADOW profile, so no coach-reach helper needed; rolesAdmitted derived (all but board).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

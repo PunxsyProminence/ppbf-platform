@@ -562,10 +562,11 @@ export default function CoachCalibrationPage() {
   const [activePointCode, setActivePointCode] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<Placement[]>([]);
 
-  /* An edit or delete of an event that holds marks, waiting for the coach to
-     say so twice: replacing or removing the event takes every moment, point
-     and stance type on it with it (the body-point tables cascade from the
-     event), and that is up to 69 taps. */
+  /* A delete of an event that holds marks, or that a received punch names,
+     waiting for the coach to say so twice: removing the event takes every
+     moment, point and stance type on it with it (the body-point tables cascade
+     from the event), and that is up to 69 taps; a received punch naming it
+     loses its link (F6). */
   const [confirmingEventAction, setConfirmingEventAction] = useState<{ eventId: string; action: 'delete' } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -1967,7 +1968,18 @@ export default function CoachCalibrationPage() {
                         // not zero marks: Edit and Delete wait for the read.
                         const marksUnread = isBodyPointSet && marks === null;
                         const holdsMarks = marks !== null && (marks.moments > 0 || marks.stance);
+                        // F6 (OD-2026-12-02-015 item 8; FIX-CAL-Q1 A): a received
+                        // punch that names this one loses its link when this goes
+                        // (the key clears it). The confirm says so; it blocks
+                        // nothing, and the received punch itself stays.
+                        const namedByReceived = events.some((row) => row.event_class === RECEIVED_PUNCH_EVENT_CLASS
+                          && row.received_from_event_id === event.event_id);
+                        // Drawn only while it still has something true to say: a
+                        // confirm left open after its marks were removed, or after
+                        // the received punch naming this one went, closes rather
+                        // than name a mark or a link that is not there.
                         const confirming = confirmingEventAction?.eventId === event.event_id
+                          && (holdsMarks || namedByReceived)
                           ? confirmingEventAction
                           : null;
                         return (
@@ -1988,7 +2000,7 @@ export default function CoachCalibrationPage() {
                                 className="btn btn--ghost"
                                 disabled={busy || marksUnread}
                                 onClick={() => {
-                                  if (holdsMarks) setConfirmingEventAction({ eventId: event.event_id, action: 'delete' });
+                                  if (holdsMarks || namedByReceived) setConfirmingEventAction({ eventId: event.event_id, action: 'delete' });
                                   else void removeEvent(event.event_id);
                                 }}
                               >
@@ -1996,19 +2008,30 @@ export default function CoachCalibrationPage() {
                               </button>
                             </div>
                             {confirming ? (
-                              /* THE WARNING BEFORE A DELETE WIPES THE MARKS.
-                                 The body-point tables cascade from the event,
-                                 so every moment, point and stance type on it
-                                 goes too. An edit is in place and keeps them. */
+                              /* THE WARNING BEFORE A DELETE WIPES THE MARKS OR
+                                 UNLINKS A RECEIVED PUNCH. The body-point tables
+                                 cascade from the event, so every moment, point
+                                 and stance type on it goes too; an edit is in
+                                 place and keeps them. A received punch naming
+                                 it stays, with its link cleared. The text names
+                                 only what this delete actually does. */
                               <div className="alert alert--warning mt-[var(--s2)]" role="alertdialog" data-testid="event-marks-warning">
                                 <div className="alert-body">
                                   <p className="alert-title">
-                                    This {label(event.event_class)} holds body-point marks
+                                    {holdsMarks
+                                      ? `This ${label(event.event_class)} holds body-point marks`
+                                      : `This ${label(event.event_class)} is linked to a received punch`}
                                   </p>
                                   <p className="t-body">
-                                    {marks?.points ?? 0} point{marks?.points === 1 ? '' : 's'} on {marks?.moments ?? 0} moment{marks?.moments === 1 ? '' : 's'}
-                                    {marks?.stance ? ', and its stance type' : ''}.{' '}
-                                    Deleting the event removes all of them.
+                                    {holdsMarks ? (
+                                      <>
+                                        {marks?.points ?? 0} point{marks?.points === 1 ? '' : 's'} on {marks?.moments ?? 0} moment{marks?.moments === 1 ? '' : 's'}
+                                        {marks?.stance ? ', and its stance type' : ''}.{' '}
+                                        Deleting the event removes all of them.
+                                      </>
+                                    ) : null}
+                                    {holdsMarks && namedByReceived ? ' ' : null}
+                                    {namedByReceived ? 'The received punch linked to it stays, and will show as not linked.' : null}
                                   </p>
                                   <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
                                     <button
@@ -2023,7 +2046,7 @@ export default function CoachCalibrationPage() {
                                       Delete it anyway
                                     </button>
                                     <button type="button" className="btn btn--ghost" onClick={() => setConfirmingEventAction(null)}>
-                                      Keep the marks
+                                      {holdsMarks ? 'Keep the marks' : `Keep this ${label(event.event_class)}`}
                                     </button>
                                   </div>
                                 </div>
