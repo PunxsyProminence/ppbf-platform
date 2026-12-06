@@ -98,6 +98,8 @@ export async function POST(request: NextRequest) {
         action,
         conversations_cleared: outcome.conversationsCleared,
         conversations_held: outcome.conversationsHeld,
+        // How many typed correction texts were cleared; never the text or the keys.
+        correction_texts_cleared: outcome.correctionTextsCleared,
       },
       shadow_mirror: false,
     });

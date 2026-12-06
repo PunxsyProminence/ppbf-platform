@@ -62,6 +62,8 @@ function installTransaction(answers: {
   ownedConversationIds?: readonly string[];
   cleared?: number;
   held?: number;
+  /** Rows whose typed correction text the completion clears. */
+  typedCleared?: number;
 }): void {
   mockClear.mockResolvedValue({ cleared: answers.cleared ?? 0, held: answers.held ?? 0 });
   transactionCalls = [];
@@ -80,6 +82,9 @@ function installTransaction(answers: {
           return {
             rows: (answers.ownedConversationIds ?? []).map((id) => ({ conversation_id: id })),
           };
+        }
+        if (sql.includes('update pilot.shadow_chat_memory_corrections')) {
+          return { rows: [], rowCount: answers.typedCleared ?? 0 };
         }
         throw new Error(`Unexpected transaction query: ${sql}`);
       },
@@ -182,6 +187,7 @@ describe('completing a request deletes, and then records that it deleted', () =>
       status: 'completed',
       conversationsCleared: 3,
       conversationsHeld: 1,
+      correctionTextsCleared: 0,
     });
   });
 
@@ -255,18 +261,68 @@ describe('completing a request deletes, and then records that it deleted', () =>
     expect(outcome.status).toBe('completed');
   });
 
-  it('does not clear memory corrections, and does not pretend to', async () => {
-    // Scope is conversation history. Corrections are a person's submitted
-    // "SHADOW has this wrong about me" records with their own review workflow,
-    // and folding them into a bulk clear would destroy the record of a
-    // correction somebody asked for. What matters is that nothing here calls
-    // itself a complete erasure -- the count returned is of conversations.
+  /* LANE FIX-PRIV ITEM 5, Q4 A (Jason, "q4 A"; OVERWATCH comment 7449066210
+     on #2458). What a person typed into a memory "replace" is their own
+     words, and a request to clear their SHADOW history clears it. The
+     correction record stays -- key, action, status and dates -- because it is
+     what keeps a forgotten fact from being learned again (ruling D1,
+     shadowUserProfile.ts). */
+  it('clears the text the person typed into their memory corrections, and says how many', async () => {
+    installTransaction({ claimedAccountId: 'acct-child', ownedConversationIds: ['c1'], cleared: 1, typedCleared: 2 });
+
+    const outcome = await completeShadowDataDeletionRequest(admin, 'req-1');
+
+    expect(outcome.correctionTextsCleared).toBe(2);
+    const typed = transactionCalls.filter((call) => call.sql.includes('shadow_chat_memory_corrections'));
+    expect(typed).toHaveLength(1);
+    expect(typed[0].sql).toMatch(/update pilot\.shadow_chat_memory_corrections\s+set corrected_value = null\s/);
+    expect(typed[0].sql).toContain('corrected_value is not null');
+    // Scoped to the account the CLAIMED ROW named, in the admin's own gym.
+    // The whole WHERE: no status or action filter, so a correction written
+    // 'pending' before CL-C10 loses its typed text too.
+    const where = typed[0].sql.match(/where ([\s\S]*)$/)?.[1].replace(/\s+/g, ' ').trim();
+    expect(where).toBe('organization_id = $1 and account_id = $2 and corrected_value is not null');
+    expect(typed[0].params).toEqual(['org-a', 'acct-child']);
+  });
+
+  it('keeps the correction record: nothing is deleted, and only the typed text is written', async () => {
+    installTransaction({ claimedAccountId: 'acct-child', ownedConversationIds: [], typedCleared: 1 });
+
+    await completeShadowDataDeletionRequest(admin, 'req-1');
+
+    const typed = transactionCalls.find((call) => call.sql.includes('shadow_chat_memory_corrections'));
+    expect(typed?.sql).not.toMatch(/delete\s+from/i);
+    // Only corrected_value is set: key, action, status, reviewer and dates stay.
+    const assignments = typed?.sql.match(/set ([\s\S]*?)\swhere/)?.[1] ?? '';
+    expect(assignments.trim()).toBe('corrected_value = null');
+  });
+
+  it('clears the typed text in the same transaction as the claim, after it', async () => {
     installTransaction({ claimedAccountId: 'acct-child', ownedConversationIds: ['c1'], cleared: 1 });
 
     await completeShadowDataDeletionRequest(admin, 'req-1');
 
-    expect(transactionCalls.some((call) =>
-      call.sql.includes('shadow_chat_memory_corrections'))).toBe(false);
+    const claimAt = transactionCalls.findIndex((call) => call.sql.includes('update pilot.shadow_data_deletion_requests'));
+    const typedAt = transactionCalls.findIndex((call) => call.sql.includes('shadow_chat_memory_corrections'));
+    expect(claimAt).toBe(0);
+    expect(typedAt).toBeGreaterThan(claimAt);
+  });
+
+  it('touches no correction when the request is not open', async () => {
+    installTransaction({ claimedAccountId: null, typedCleared: 5 });
+
+    await expect(completeShadowDataDeletionRequest(admin, 'req-1')).rejects.toThrow(
+      'SHADOW_DELETION_REQUEST_NOT_ACTIONABLE',
+    );
+    expect(transactionCalls.some((call) => call.sql.includes('shadow_chat_memory_corrections'))).toBe(false);
+  });
+
+  it('reports zero typed texts cleared as zero', async () => {
+    installTransaction({ claimedAccountId: 'acct-child', ownedConversationIds: [] });
+
+    const outcome = await completeShadowDataDeletionRequest(admin, 'req-1');
+
+    expect(outcome.correctionTextsCleared).toBe(0);
   });
 });
 
@@ -276,7 +332,9 @@ describe('denying a request', () => {
 
     const outcome = await denyShadowDataDeletionRequest(admin, 'req-1');
 
-    expect(outcome).toEqual({ requestId: 'req-1', status: 'denied', conversationsCleared: 0, conversationsHeld: 0 });
+    expect(outcome).toEqual({
+      requestId: 'req-1', status: 'denied', conversationsCleared: 0, conversationsHeld: 0, correctionTextsCleared: 0,
+    });
     const [sql, params] = mockQuery.mock.calls[0];
     // "Nobody ever looked at it" and "an admin considered it and said no" are
     // different facts about a child's data request. processed_by is what keeps
