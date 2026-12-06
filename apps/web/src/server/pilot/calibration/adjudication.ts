@@ -221,6 +221,9 @@ function requireNonEmpty(value: unknown, field: string): string {
  *   * a missed-event verdict on a decision that has both source events. That
  *     vocabulary answers "did this happen at all", which is not the question
  *     when both annotators recorded it.
+ *   * an accepted side with a verdict that its event was not real
+ *     (accept_a with neither_valid or b_event_real, accept_b with neither_valid
+ *     or a_event_real).
  *   * any value outside a controlled vocabulary -- rejected, never coerced.
  */
 export async function recordAdjudication(
@@ -247,6 +250,26 @@ export async function recordAdjudication(
   if (missedEventVerdict !== null && sourceEventIdA !== null && sourceEventIdB !== null) {
     throw new Error(
       'Missing missed_event_verdict: only applies where one annotator recorded no event',
+    );
+  }
+
+  // Accepting a side's reading says that side's event stands. A verdict that
+  // no event was valid, or that the OTHER side's was the real one, says it
+  // does not, and a row carrying both cannot be read back honestly. gold.ts
+  // refuses body points on such a record (the same pairs, gold.ts
+  // otherSideReal); this refuses the record itself (lane FIX-CAL, FIXCAL-4).
+  // Every other pair is unchanged, and rows already stored are not re-checked.
+  const contradicts: Partial<Record<AdjudicationResolutionType, readonly MissedEventVerdict[]>> = {
+    accept_a: ['neither_valid', 'b_event_real'],
+    accept_b: ['neither_valid', 'a_event_real'],
+  };
+  if (
+    missedEventVerdict !== null
+    && contradicts[input.resolutionType]?.includes(missedEventVerdict as MissedEventVerdict)
+  ) {
+    throw new Error(
+      `Missing missed_event_verdict: ${input.resolutionType} accepts that side's event, `
+      + `so the verdict cannot be ${missedEventVerdict}`,
     );
   }
 

@@ -228,6 +228,11 @@ after deletion (Recommended)"), applied to a member's own deletion under OD-2026
   "AI chat" beside retention words) found no ruling that holds an unflagged SHADOW chat for an
   athlete's retention window; Overwatch accepted reviewer A's S2 on #2062 as reasoned. The
   script, which acts without a request, leaves such a chat to the athlete's purge.
+- **Completing the request also clears what the person typed into their memory corrections**
+  (`corrected_value` set to null on their corrections in that gym, in the same transaction).
+  Each correction's record is kept: key, action, status and dates. That record is what stops a
+  forgotten fact being learned again (ruling D1). The completion, its audit row and the admin's
+  notice count them (`correction_texts_cleared`). Jason, Q4 A on #2458; lane FIX-PRIV item 5.
 - **Not reached by a member's delete**, so the screens do not claim it: the research row an
   unanswered question was filed as (keyed by account and text, not by chat), the member's own
   feedback comments and memory corrections, SHADOW's remembered facts about them, evidence
@@ -521,7 +526,8 @@ marked deleted if it was not already (*Safety screens*, above). The SHADOW memor
 that account typed (`pilot.shadow_chat_memory_corrections`, whose `corrected_value` is the
 person's own words) are deleted in the same transaction (in the cleanup job, the same
 per-person savepoint), as are a purged guardian's; the purge counts them as
-`shadow_memory_corrections_deleted`. Until the purge they stay behind the account, read only on
+`shadow_memory_corrections_deleted`. Until the purge they stay behind the account (a completed
+SHADOW history deletion request clears the typed `corrected_value` sooner and keeps the record), read only on
 that account's own behalf (its export), so unreadable once the account is marked deleted. Pinned by
 `shadowMemoryCorrectionPurge.pg.test.ts`. The rest of the person's SHADOW data follows the
 owner's ruling (Jason 2026-10-06: "delete any thing that personally Identifys the person but we

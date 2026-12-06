@@ -67,7 +67,7 @@ export async function POST(request: NextRequest) {
     requireRole(principal, ['organization_admin', 'admin', 'coach']);
 
     const body = (await request.json().catch(() => null)) as
-      | { account_id?: unknown; decision?: unknown }
+      | { account_id?: unknown; decision?: unknown; expected_state?: unknown }
       | null;
     const accountId = typeof body?.account_id === 'string' ? body.account_id.trim() : '';
     const decision = body?.decision;
@@ -76,6 +76,29 @@ export async function POST(request: NextRequest) {
     }
     if (decision !== 'release' && decision !== 'block') {
       return NextResponse.json({ ok: false, error: 'decision must be "release" or "block".' }, { status: 400 });
+    }
+
+    // WHICH STATE THE REVIEWER ACTED ON (lane FIX-PRIV item 1; reopened Q1 A,
+    // OVERWATCH comment 7445894278 on #2460). Absent, it is 'pending_review':
+    // the coach screen sends nothing, and a list that is minutes old cannot
+    // decide a portrait somebody else already decided. 'released' is sent only
+    // to take down a portrait already released -- the documented route for a
+    // guardian's request (docs/capabilities/GATES.md:184-188) -- and is
+    // accepted for a block only. A release is made from 'pending_review' and
+    // nowhere else.
+    const rawExpectedState = body?.expected_state;
+    const expectedState = rawExpectedState === undefined ? 'pending_review' : rawExpectedState;
+    if (expectedState !== 'pending_review' && expectedState !== 'released') {
+      return NextResponse.json(
+        { ok: false, error: 'expected_state must be "pending_review" or "released".' },
+        { status: 400 },
+      );
+    }
+    if (decision === 'release' && expectedState !== 'pending_review') {
+      return NextResponse.json(
+        { ok: false, error: 'A portrait is released only from pending review.' },
+        { status: 400 },
+      );
     }
 
     const identity = await getSubjectIdentity(principal.organizationId, accountId);
@@ -119,13 +142,25 @@ export async function POST(request: NextRequest) {
     //     against this route's own promise that a block takes the bytes with
     //     it.
     //
-    // Both halves of the CAS ride on the UPDATE: the state as read, and
+    // Both halves of the CAS ride on the UPDATE: the state, and
     // photo_uploaded_at, which is the photograph's identity (the blob path is
     // deliberately account-stable, so it does NOT move on a replacement --
-    // see setPhoto). Zero rows matched is the denial. This is the same guard
-    // the sibling admin console (admin/portrait-review) already carries, and
-    // the same shape as video/[videoId]/release repeating its state predicate
-    // on the write.
+    // see setPhoto). Zero rows matched is the denial. The sibling admin
+    // console (admin/portrait-review) guards its approve on both halves and
+    // its reject on the state half only; this route guards both decisions on
+    // both. The shape is the one video/[videoId]/release uses, repeating its
+    // state predicate on the write.
+    //
+    // The state half is the state the reviewer said they acted on
+    // (expectedState above), never the state this read returned (lane
+    // FIX-PRIV item 1; reopened Q1 A, OVERWATCH comment 7445894278 on #2460).
+    // A reviewer's list can be minutes old. Matched against the state as
+    // read, a stale "block" on a portrait another reviewer had already
+    // released deleted it, and a stale "release" re-recorded the reviewer.
+    // Now a click made on a pending portrait that another reviewer has since
+    // released gets the 409 below; one they have since blocked holds no
+    // photograph and already got the hidden 404 above. Either way nothing is
+    // written. A takedown says it means a released portrait.
     //
     // Block CASes FIRST and deletes only after it has won, so a reviewer who
     // loses the race never destroys bytes another decision is still using.
@@ -145,6 +180,25 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // A RELEASE NEEDS THE PHOTOGRAPH'S CONTENT HASH (lane FIX-PRIV item 2; Q2 A,
+    // OVERWATCH comment 7445501925 on #2458). photo_uploaded_at says WHEN the
+    // record moved to a photograph; photo_sha256 says WHICH BYTES it is. The
+    // look route serves, and attests, only bytes that hash to it, and the CAS
+    // below binds the release to it. A row without one cannot be bound to the
+    // bytes anybody saw, so it is not released from here: the member uploads it
+    // again. Block is not refused for it, because refusing is never slowed.
+    if (decision === 'release' && profile.photoSha256 === null) {
+      return NextResponse.json(
+        {
+          ok: false,
+          // The same words as the null photo_uploaded_at refusal above: no
+          // new text reaches a reviewer (lane rule: no new warnings).
+          error: 'This portrait cannot be decided on: the record does not say which photograph it is.',
+        },
+        { status: 409 },
+      );
+    }
+
     // A RELEASE BY ANYONE BUT THE PORTRAIT'S OWNER IS ATTESTED (lane W7, FT-7).
     //
     // Releasing a portrait of somebody else -- a coach releasing their own
@@ -156,7 +210,9 @@ export async function POST(request: NextRequest) {
     // console's own (admin/portrait-review/route.ts): same actor, same
     // subject, EQUALITY on the photograph's identity, so a look at a
     // replaced photo attests nothing. photo_uploaded_at then rides into
-    // releasePhoto's CAS below, closing the gap after the probe.
+    // releasePhoto's CAS below, closing the gap after the probe. The look must
+    // also name the bytes it served (photo_sha256, FIX-PRIV item 2): a look
+    // recorded before that existed, or at other bytes, attests nothing.
     //
     // 'self' is exempt: a staff member releasing their OWN portrait has
     // already seen it, and OD-2026-10-06-005 (CL-A20, "Leave as is") keeps
@@ -174,8 +230,15 @@ export async function POST(request: NextRequest) {
            and entity_id = $3
            and details->>'action' = 'portrait_review_image_viewed'
            and details->>'photo_uploaded_at' = $4
+           and details->>'photo_sha256' = $5
          limit 1`,
-        [principal.organizationId, principal.accountId, accountId, profile.photoUploadedAt],
+        [
+          principal.organizationId,
+          principal.accountId,
+          accountId,
+          profile.photoUploadedAt,
+          profile.photoSha256,
+        ],
       );
       if (viewed.length === 0) {
         throw new ForbiddenError('Forbidden: release requires viewing the current photo first');
@@ -187,16 +250,18 @@ export async function POST(request: NextRequest) {
           principal.organizationId,
           accountId,
           principal.accountId,
-          profile.photoReviewState,
+          'pending_review',
           profile.photoUploadedAt,
+          profile.photoSha256 ?? undefined,
         )
       : await clearPhoto(
           principal.organizationId,
           accountId,
           'blocked',
           principal.accountId,
-          profile.photoReviewState,
+          expectedState,
           profile.photoUploadedAt,
+          profile.photoSha256 ?? undefined,
         );
 
     if (!applied) {

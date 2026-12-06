@@ -326,12 +326,25 @@ afterAll(async () => {
       clearTimeout(safetyTimer);
       resolve();
     };
-    const safetyTimer = setTimeout(finish, 15_000);
+    // If the helper has not exited by the deadline, kill it outright so the
+    // wait ends. This kills only the helper: its detached janitor reaps
+    // Postgres, and the retrying rm below covers the directory.
+    const safetyTimer = setTimeout(() => {
+      serverProcess.kill('SIGKILL');
+      setTimeout(finish, 1_000).unref();
+    }, 15_000);
     safetyTimer.unref();
     serverProcess.once('exit', finish);
     serverProcess.kill('SIGTERM');
   });
-  await fs.rm(DATA_DIR, { recursive: true, force: true });
+  // The helper and its detached janitor also remove DATA_DIR on shutdown, so
+  // this can meet a directory another remover is emptying: a plain recursive
+  // rm then fails with ENOTEMPTY (shard 6 flake, #2398). Retry, and treat a
+  // directory that is still there afterwards as a leftover temp dir, not a
+  // test failure -- the helper's own cleanup does the same
+  // (scripts/test-embedded-pg-server.mjs). Cause UNVERIFIED (not reproduced
+  // against the real helper); the mechanism is a concurrent remover.
+  await fs.rm(DATA_DIR, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
 });
 
 let openClient: Client | null = null;

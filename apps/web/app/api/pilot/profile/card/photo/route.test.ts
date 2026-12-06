@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { NextRequest } from 'next/server';
 
 import { GET } from './route';
@@ -45,6 +47,11 @@ const ATHLETE = 'acct-athlete';
 const PARENT = 'dana.vance@example.test';
 const COACH = 'acct-coach-7f3a';
 const BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a]);
+// The hash the upload stored for the released photograph, computed for real.
+const BYTES_SHA256 = createHash('sha256').update(BYTES).digest('hex');
+// A newer upload that overwrote the account-stable blob while the row still
+// names the released photograph (FIX-PRIV item 2).
+const UNREVIEWED_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4b]);
 
 const IDENTITIES: Record<string, unknown> = {
   [ATHLETE]: {
@@ -70,6 +77,7 @@ function profileFor(accountId: string, overrides: Record<string, unknown> = {}) 
     corner: 'none', program: 'unstated',
     photoBlobPath: `profile/${accountId}.jpg`, photoContentType: 'image/jpeg',
     photoReviewState: 'released', photoUploadedAt: '2026-08-10 09:00:00+00',
+    photoSha256: BYTES_SHA256,
     ...overrides,
   } as never;
 }
@@ -203,5 +211,44 @@ describe('GET /api/pilot/profile/card/photo: refusals, all the same 404', () => 
     await GET(request('?athlete_id=ath-1'));
     for (const call of mockIdentity.mock.calls) expect(call[0]).toBe(ORG);
     for (const call of mockProfile.mock.calls) expect(call[0]).toBe(ORG);
+  });
+});
+
+describe('GET /api/pilot/profile/card/photo: only the released bytes (FIX-PRIV item 2)', () => {
+  test('bytes that do not hash to the released row are not served to a guardian: the card shows the plate', async () => {
+    as('parent', PARENT);
+    mockDownload.mockResolvedValue(UNREVIEWED_BYTES);
+
+    const response = await GET(request('?athlete_id=ath-1'));
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get('Content-Type')).not.toBe('image/jpeg');
+    expect(JSON.stringify(await response.json())).not.toContain(ATHLETE);
+  });
+
+  test('nor to the athlete\'s coach', async () => {
+    as('coach', COACH);
+    mockDownload.mockResolvedValue(UNREVIEWED_BYTES);
+
+    const response = await GET(request('?athlete_id=ath-1'));
+
+    expect(response.status).toBe(404);
+  });
+
+  test('a released row with no hash is served as today (Q2 A)', async () => {
+    as('parent', PARENT);
+    mockProfile.mockImplementation(async (_org, accountId) => profileFor(accountId, { photoSha256: null }));
+
+    await expectBytesOf(await GET(request('?athlete_id=ath-1')), ATHLETE);
+  });
+
+  test('a person\'s own card still shows their own upload', async () => {
+    as('athlete', ATHLETE, 'ath-1');
+    mockDownload.mockResolvedValue(UNREVIEWED_BYTES);
+
+    const response = await GET(request());
+
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer()).equals(UNREVIEWED_BYTES)).toBe(true);
   });
 });

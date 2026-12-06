@@ -138,10 +138,11 @@ describe('working a request', () => {
     expect(notice.textContent).not.toContain('11');
   });
 
-  it('says what a completion does NOT cover', async () => {
-    // Scope is conversation history. A "completed" that implied full erasure
-    // would be the same class of lie as the dead letter it replaces.
-    await renderQueue();
+  it('says how many typed correction texts the SERVER cleared, and that the records are kept', async () => {
+    // FIX-PRIV item 5, Q4 A: the completion says what it cleared.
+    await renderQueue({
+      act: () => jsonResponse({ ok: true, status: 'completed', conversationsCleared: 3, correctionTextsCleared: 2 }),
+    });
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /^Review/ }));
@@ -151,7 +152,50 @@ describe('working a request', () => {
     });
 
     const notice = await screen.findByRole('status');
-    expect(notice.textContent).toContain('memory corrections are kept');
+    expect(notice.textContent).toBe(
+      'Cleared 3 conversations. Cleared what they typed into 2 memory corrections; '
+      + 'the record of each correction is kept.',
+    );
+  });
+
+  it.each([
+    ['with counts', () => jsonResponse({ ok: true, status: 'completed', conversationsCleared: 3 })],
+    ['with no counts', () => jsonResponse({ ok: true, status: 'completed' })],
+  ])('never says corrections were kept untouched (%s)', async (_label, answer) => {
+    // Scope is conversation history and the words typed into corrections. A
+    // notice still saying "memory corrections are kept" would tell the admin
+    // the typed text survived when it did not.
+    await renderQueue({ act: answer });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Review/ }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Clear the history' }));
+    });
+
+    const notice = await screen.findByRole('status');
+    expect(notice.textContent).not.toContain('memory corrections are kept');
+    // With no count from the server, no number is made up for one.
+    expect(notice.textContent).not.toMatch(/memory correction/);
+  });
+
+  it('says "1 memory correction" for one', async () => {
+    await renderQueue({
+      act: () => jsonResponse({ ok: true, status: 'completed', conversationsCleared: 1, correctionTextsCleared: 1 }),
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Review/ }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Clear the history' }));
+    });
+
+    const notice = await screen.findByRole('status');
+    expect(notice.textContent).toBe(
+      'Cleared 1 conversation. Cleared what they typed into 1 memory correction; '
+      + 'the record of each correction is kept.',
+    );
   });
 
   it('reports zero cleared as zero rather than hiding it', async () => {
@@ -288,8 +332,8 @@ describe('the words say what clearing does', () => {
     expect(screen.getByText(
       'A member asked for their SHADOW conversation history to be cleared. Completing a request '
       + 'clears it now, except a conversation flagged for review, which is kept for two years. '
-      + 'Chat history only; memory corrections are kept, and nothing here touches their account, '
-      + 'sessions or records.',
+      + 'It also clears what they typed into a memory correction; the record of each correction is '
+      + 'kept. Nothing here touches their account, sessions or records.',
     )).not.toBeNull();
 
     await act(async () => {
@@ -298,7 +342,8 @@ describe('the words say what clearing does', () => {
     expect(screen.getByText(
       "This clears their SHADOW conversation history now: what they typed is deleted, and SHADOW's "
       + 'replies are kept with their account and the names on record for them taken off. A conversation '
-      + 'flagged for review is kept as it is for two years, then cleared the same way. It '
+      + 'flagged for review is kept as it is for two years, then cleared the same way. What they '
+      + 'typed into a memory correction is cleared too; the record of each correction is kept. It '
       + 'cannot be undone from here.',
     )).not.toBeNull();
   });
@@ -321,7 +366,9 @@ describe('the words say what clearing does', () => {
 
   it('reports the held count the server gives back', async () => {
     await renderQueue({
-      act: () => jsonResponse({ ok: true, status: 'completed', conversationsCleared: 3, conversationsHeld: 1 }),
+      act: () => jsonResponse({
+        ok: true, status: 'completed', conversationsCleared: 3, conversationsHeld: 1, correctionTextsCleared: 0,
+      }),
     });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /^Review/ }));
@@ -333,7 +380,7 @@ describe('the words say what clearing does', () => {
     const notice = await screen.findByRole('status');
     expect(notice.textContent).toBe(
       'Cleared 3 conversations. Kept 1 flagged for review for two years. '
-      + 'SHADOW chat history only — memory corrections are kept.',
+      + 'Cleared what they typed into 0 memory corrections; the record of each correction is kept.',
     );
   });
 });

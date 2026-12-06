@@ -108,6 +108,7 @@ export default function ShadowDataDeletionQueue() {
         error?: string;
         conversationsCleared?: number;
         conversationsHeld?: number;
+        correctionTextsCleared?: number;
       };
       if (!response.ok || payload.ok !== true) {
         setRowErrors((prev) => ({
@@ -123,14 +124,21 @@ export default function ShadowDataDeletionQueue() {
          eleven were cleared when three were. */
       const cleared = payload.conversationsCleared;
       const held = payload.conversationsHeld ?? 0;
+      /* The typed correction texts, also counted by the SERVER (FIX-PRIV
+         item 5). Absent, nothing is said about them rather than a number
+         this screen does not have. */
+      const typed = payload.correctionTextsCleared;
       setNotice(
         action === 'deny'
           ? 'Request denied. Nothing was deleted, and the denial is on the record with your name against it.'
           : typeof cleared === 'number'
-            ? `Cleared ${cleared} ${cleared === 1 ? 'conversation' : 'conversations'}. `
-              + (held > 0 ? `Kept ${held} flagged for review for two years. ` : '')
-              + 'SHADOW chat history only — memory corrections are kept.'
-            : 'Request completed. SHADOW chat history only — memory corrections are kept.',
+            ? `Cleared ${cleared} ${cleared === 1 ? 'conversation' : 'conversations'}.`
+              + (held > 0 ? ` Kept ${held} flagged for review for two years.` : '')
+              + (typeof typed === 'number'
+                ? ` Cleared what they typed into ${typed} ${typed === 1 ? 'memory correction' : 'memory corrections'};`
+                  + ' the record of each correction is kept.'
+                : '')
+            : 'Request completed.',
       );
       setArmedId(null);
       await load();
@@ -155,9 +163,9 @@ export default function ShadowDataDeletionQueue() {
           #2062). The member's words are Jason's (Q1, "A for both"). */}
       <p className="t-muted mt-[var(--s2)]">
         A member asked for their SHADOW conversation history to be cleared. Completing a request
-        clears it now, except a conversation flagged for review, which is kept for two years. Chat
-        history only; memory corrections are kept, and nothing here touches their account,
-        sessions or records.
+        clears it now, except a conversation flagged for review, which is kept for two years. It
+        also clears what they typed into a memory correction; the record of each correction is
+        kept. Nothing here touches their account, sessions or records.
       </p>
 
       {state === 'loading' && <p className="t-muted mt-[var(--s3)]">Loading requests...</p>}
@@ -216,7 +224,9 @@ export default function ShadowDataDeletionQueue() {
                       This clears their SHADOW conversation history now: what they typed is
                       deleted, and SHADOW&apos;s replies are kept with their account and the names on
                       record for them taken off. A conversation flagged for review is kept as it is
-                      for two years, then cleared the same way. It cannot be undone from here.
+                      for two years, then cleared the same way. What they typed into a memory
+                      correction is cleared too; the record of each correction is kept. It cannot be
+                      undone from here.
                     </p>
                     <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
                       <button

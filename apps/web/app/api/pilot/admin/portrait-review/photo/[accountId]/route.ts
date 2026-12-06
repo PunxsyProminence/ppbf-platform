@@ -10,6 +10,7 @@ import {
   getSubjectIdentity,
   resolveRelationship,
 } from '@/src/server/pilot/profileDb';
+import { photoBytesMatchRecord } from '@/src/server/pilot/profilePhotoIdentity';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -117,7 +118,22 @@ export async function GET(
     // seconds old and another admin may already have decided this portrait.
     if (profile.photoReviewState !== 'pending_review') return hiddenNotFound();
 
+    // A LOOK IS AT THE BYTES THE RECORD NAMES (lane FIX-PRIV item 2; Q2 A,
+    // OVERWATCH comment 7445501925 on #2458). The upload overwrites the
+    // account-stable blob before the row moves to the new photograph, so the
+    // bytes in the container can be ones the row does not describe: mid-upload,
+    // or for good if the row write failed. Serving them under this row's
+    // photo_uploaded_at would attest a photograph nobody saw. So the bytes are
+    // served, and the look recorded, only when they hash to the row's
+    // photo_sha256. A row with no hash cannot be checked, and is refused
+    // rather than attested: the member uploads it again to have it reviewed.
+    // Both refusals are the hidden 404, which both review screens already show
+    // as "Portrait unavailable" with Release (Approve) locked.
+    const recordedSha256 = profile.photoSha256;
+    if (recordedSha256 === null) return hiddenNotFound();
+
     const bytes = await downloadPilotProfilePhoto(profile.photoBlobPath);
+    if (!photoBytesMatchRecord(bytes, recordedSha256)) return hiddenNotFound();
 
     await writePilotAuditEvent({
       event_type: 'update',
@@ -138,6 +154,10 @@ export async function GET(
         // current value, so a view of a photograph that has since been
         // replaced attests nothing.
         photo_uploaded_at: profile.photoUploadedAt,
+        // And WHICH BYTES: the hash the served bytes were just checked
+        // against. Both release doors require it to equal the row's
+        // photo_sha256 at decision time (FIX-PRIV item 2).
+        photo_sha256: recordedSha256,
         source: isAdmin ? 'admin_portrait_review_console' : 'coach_portrait_review',
       },
       shadow_mirror: false,
