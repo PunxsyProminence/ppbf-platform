@@ -1124,6 +1124,16 @@ describe('T3b: completing a request clears the words typed into memory correctio
       [OTHER_ORG, PARENT],
     )).rows[0].correction_id as string;
 
+    // A correction written 'pending' before corrections were applied (CL-C10):
+    // its typed text is the person's words too.
+    const legacyPending = (await mainDb.query(
+      `insert into pilot.shadow_chat_memory_corrections
+         (correction_id, organization_id, account_id, fact_key, corrected_value, action, status)
+       values (gen_random_uuid(), $1, $2, 'weight_class_t3b', 'Dana typed this long ago', 'replace', 'pending')
+       returning correction_id`,
+      [ORG, PARENT],
+    )).rows[0].correction_id as string;
+
     const rowOf = async (correctionId: string) => (await mainDb.query(
       `select fact_key, corrected_value, action, status, reviewed_by_account_id,
               reviewed_at, created_at, organization_id, account_id
@@ -1134,6 +1144,7 @@ describe('T3b: completing a request clears the words typed into memory correctio
     const forgottenBefore = await rowOf(forgotten.correctionId);
     const someoneElsesBefore = await rowOf(someoneElses.correctionId);
     const otherGymBefore = await rowOf(otherGym);
+    const legacyPendingBefore = await rowOf(legacyPending);
     expect(replacedBefore?.corrected_value).toBe('Dana trains on Tuesdays');
 
     const requestId = (await mainDb.query(
@@ -1143,10 +1154,11 @@ describe('T3b: completing a request clears the words typed into memory correctio
     )).rows[0].request_id as string;
 
     const outcome = await completeShadowDataDeletionRequest(adminActor, requestId);
-    expect(outcome).toMatchObject({ requestId, status: 'completed', correctionTextsCleared: 1 });
+    expect(outcome).toMatchObject({ requestId, status: 'completed', correctionTextsCleared: 2 });
 
     // The typed text is gone; everything else on the record is as it was.
     expect(await rowOf(replaced.correctionId)).toEqual({ ...replacedBefore, corrected_value: null });
+    expect(await rowOf(legacyPending)).toEqual({ ...legacyPendingBefore, corrected_value: null });
     expect(await rowOf(forgotten.correctionId)).toEqual(forgottenBefore);
     // Another member's words, and this login's words in another gym, stay.
     expect(await rowOf(someoneElses.correctionId)).toEqual(someoneElsesBefore);

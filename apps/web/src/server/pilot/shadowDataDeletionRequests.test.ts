@@ -278,7 +278,10 @@ describe('completing a request deletes, and then records that it deleted', () =>
     expect(typed[0].sql).toMatch(/update pilot\.shadow_chat_memory_corrections\s+set corrected_value = null\s/);
     expect(typed[0].sql).toContain('corrected_value is not null');
     // Scoped to the account the CLAIMED ROW named, in the admin's own gym.
-    expect(typed[0].sql).toMatch(/where organization_id = \$1\s+and account_id = \$2/);
+    // The whole WHERE: no status or action filter, so a correction written
+    // 'pending' before CL-C10 loses its typed text too.
+    const where = typed[0].sql.match(/where ([\s\S]*)$/)?.[1].replace(/\s+/g, ' ').trim();
+    expect(where).toBe('organization_id = $1 and account_id = $2 and corrected_value is not null');
     expect(typed[0].params).toEqual(['org-a', 'acct-child']);
   });
 

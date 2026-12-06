@@ -176,6 +176,26 @@ describe('working a request', () => {
 
     const notice = await screen.findByRole('status');
     expect(notice.textContent).not.toContain('memory corrections are kept');
+    // With no count from the server, no number is made up for one.
+    expect(notice.textContent).not.toMatch(/memory correction/);
+  });
+
+  it('says "1 memory correction" for one', async () => {
+    await renderQueue({
+      act: () => jsonResponse({ ok: true, status: 'completed', conversationsCleared: 1, correctionTextsCleared: 1 }),
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Review/ }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Clear the history' }));
+    });
+
+    const notice = await screen.findByRole('status');
+    expect(notice.textContent).toBe(
+      'Cleared 1 conversation. Cleared what they typed into 1 memory correction; '
+      + 'the record of each correction is kept.',
+    );
   });
 
   it('reports zero cleared as zero rather than hiding it', async () => {

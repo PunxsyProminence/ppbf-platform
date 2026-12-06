@@ -2145,7 +2145,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Lists SHADOW conversation-history deletion requests (a person's chat data requests). Gate at route.ts:39-40; second gate at shadowConversations.ts:860.",
+    "notes": "Lists SHADOW conversation-history deletion requests (a person's chat data requests). Gate at route.ts:39-40; second gate at shadowConversations.ts:987.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -13500,7 +13500,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "deletion-request/route.ts:30-31 getOwnShadowDataDeletionRequest(principal) reads shadow_data_deletion_requests where organization_id and account_id equal the caller (shadowConversations.ts:1014+). Own request status only; processed_by withheld. Session gate only is by design (self-scope).",
+    "notes": "deletion-request/route.ts:30-31 getOwnShadowDataDeletionRequest(principal) reads shadow_data_deletion_requests where organization_id and account_id equal the caller (shadowConversations.ts:1187+). Own request status only; processed_by withheld. Session gate only is by design (self-scope).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14820,7 +14820,7 @@
     "missingGate": false,
     "looksWrong": "No role gate by design: any signed-in role (platform_owner included; board refused inside submitMemoryCorrection) may edit its OWN SHADOW memory; confirm that is intended.",
     "confidence": "medium",
-    "notes": "memory/route.ts:25 requirePrincipal; shadowConversations.ts:1226-1275 submitMemoryCorrection updates only remembered_facts of input.actor.accountId in input.actor.organizationId and inserts a correction row; board refused at :1233. It touches only the caller's own SHADOW profile, so no coach-reach helper needed; rolesAdmitted derived (all but board).",
+    "notes": "memory/route.ts:25 requirePrincipal; shadowConversations.ts:1244-1293 submitMemoryCorrection updates only remembered_facts of input.actor.accountId in input.actor.organizationId and inserts a correction row; board refused at :1251. It touches only the caller's own SHADOW profile, so no coach-reach helper needed; rolesAdmitted derived (all but board).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
