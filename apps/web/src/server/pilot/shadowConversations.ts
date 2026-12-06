@@ -957,13 +957,16 @@ export async function requestOwnShadowDataDeletion(
  * shadowConversationDeidentify.ts). The count of each comes back, so neither
  * the admin nor the member is told more was cleared than was.
  *
- * SCOPE IS CONVERSATION HISTORY, AND IT SAYS SO. Memory corrections
- * (pilot.shadow_chat_memory_corrections) are NOT cleared. They are a person's
- * submitted "SHADOW has this wrong about me" records, they carry their own
- * review workflow, and folding them into a bulk clear would destroy the record
- * of a correction somebody asked for. What matters is that nothing calls this
- * a complete erasure: the request is named for conversation history, the admin
- * is told the same, and the count returned is of conversations.
+ * AND THE WORDS TYPED INTO A MEMORY CORRECTION. A "replace" keeps what the
+ * person typed on its row (corrected_value). Those are their own words, so
+ * completing the request clears them: corrected_value is set to null on every
+ * correction of theirs in this gym (lane FIX-PRIV item 5, Q4 A: Jason, "q4 A";
+ * OVERWATCH comment 7449066210 on #2458). The correction RECORD is kept --
+ * key, action, status and dates -- because it is what keeps a forgotten fact
+ * from being learned again (ruling D1, upsertRememberedFact in
+ * shadowUserProfile.ts reads only key, action and status). Nothing calls this
+ * a complete erasure: the request is named for conversation history, the
+ * admin is told what was cleared, and both counts come back.
  * ------------------------------------------------------------------------- */
 
 export type ShadowDataDeletionRequestStatus = 'pending' | 'approved' | 'completed' | 'denied';
@@ -1072,6 +1075,8 @@ export interface ShadowDataDeletionOutcome {
   conversationsCleared: number;
   /** Conversations this call kept, flagged for review. */
   conversationsHeld: number;
+  /** Memory corrections whose typed text this call cleared; the records are kept. */
+  correctionTextsCleared: number;
 }
 
 /**
@@ -1122,11 +1127,24 @@ export async function completeShadowDataDeletionRequest(
       conversationIds: owned.rows.map((row) => row.conversation_id),
     });
 
+    // The words they typed into a memory correction, in this gym. Only the
+    // text: the record stays, so a forgotten fact is still not learned again
+    // (ruling D1). Same account, same gym, same transaction as the claim.
+    const typed = await client.query(
+      `update pilot.shadow_chat_memory_corrections
+          set corrected_value = null
+        where organization_id = $1
+          and account_id = $2
+          and corrected_value is not null`,
+      [actor.organizationId, accountId],
+    );
+
     return {
       requestId,
       status: 'completed' as const,
       conversationsCleared: outcome.cleared,
       conversationsHeld: outcome.held,
+      correctionTextsCleared: typed.rowCount ?? 0,
     };
   });
 }
@@ -1156,7 +1174,7 @@ export async function denyShadowDataDeletionRequest(
     [requestId, actor.organizationId, actor.accountId],
   );
   if (!rows[0]) throw new Error('SHADOW_DELETION_REQUEST_NOT_ACTIONABLE');
-  return { requestId, status: 'denied', conversationsCleared: 0, conversationsHeld: 0 };
+  return { requestId, status: 'denied', conversationsCleared: 0, conversationsHeld: 0, correctionTextsCleared: 0 };
 }
 
 /**

@@ -2173,7 +2173,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Completes or denies a deletion request, clearing shadow conversations on complete; audited with counts only. Gate at route.ts:62-63; second gate at shadowConversations.ts:860 (used by complete/deny).",
+    "notes": "Completes or denies a deletion request. On complete it clears shadow conversations and the text typed into the member's memory corrections in this gym (corrected_value set to null; the correction records are kept, ruling D1; FIX-PRIV item 5). Audited with counts only. Gate at route.ts:62-63; second gate at shadowConversations.ts:987 (used by complete/deny).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

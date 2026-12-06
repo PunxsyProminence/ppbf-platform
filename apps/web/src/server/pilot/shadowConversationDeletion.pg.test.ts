@@ -74,6 +74,7 @@ jest.mock('./db', () => ({
 import type { ActorIdentity } from './access';
 import { completeJob } from './shadowJobQueue';
 import * as conversations from './shadowConversations';
+import { upsertRememberedFact } from './shadowUserProfile';
 
 const {
   appendAssistantMessage,
@@ -83,6 +84,7 @@ const {
   listShadowDataDeletionRequests,
   loadHumanReviewExchange,
   queueHumanReview,
+  submitMemoryCorrection,
 } = conversations;
 // Looked up by name so this suite runs (and fails by assertion) against a
 // build that does not have it yet.
@@ -1089,6 +1091,74 @@ describe('T3: the office completes a member\'s request', () => {
     await expect(completeShadowDataDeletionRequest(adminActor, requestId))
       .rejects.toThrow('SHADOW_DELETION_REQUEST_NOT_ACTIONABLE');
     expect((await listConversations(parentActor, 100)).map((row) => row.conversationId)).toEqual([]);
+  });
+});
+
+/* LANE FIX-PRIV ITEM 5, Q4 A (Jason, "q4 A"; OVERWATCH comment 7449066210 on
+   #2458). The text a person typed into a memory "replace" is their own words,
+   and completing their request clears it. The correction record stays -- key,
+   action, status and dates -- because it is what keeps a forgotten fact from
+   being learned again (ruling D1, shadowUserProfile.ts). */
+describe('T3b: completing a request clears the words typed into memory corrections', () => {
+  test('the typed text goes, the record stays, D1 still holds, and nobody else is touched', async () => {
+    const athleteActor: ActorIdentity = { accountId: OTHER_MEMBER, role: 'athlete', organizationId: ORG, athleteId: null };
+    await mainDb.query(
+      `insert into pilot.shadow_user_profiles (account_id, organization_id, role, remembered_facts)
+       values ($1, $2, 'parent', '[]'::jsonb)
+       on conflict (account_id, organization_id) do update set remembered_facts = '[]'::jsonb`,
+      [PARENT, ORG],
+    );
+    const replaced = await submitMemoryCorrection({
+      actor: parentActor, factKey: 'home_gym_t3b', correctedValue: 'Dana trains on Tuesdays', action: 'replace',
+    });
+    const forgotten = await submitMemoryCorrection({ actor: parentActor, factKey: 'stance_t3b', action: 'forget' });
+    const someoneElses = await submitMemoryCorrection({
+      actor: athleteActor, factKey: 'home_gym_t3b', correctedValue: 'Not theirs to clear', action: 'replace',
+    });
+    // The same login's correction in another gym: this request is for this gym.
+    const otherGym = (await mainDb.query(
+      `insert into pilot.shadow_chat_memory_corrections
+         (correction_id, organization_id, account_id, fact_key, corrected_value, action, status)
+       values (gen_random_uuid(), $1, $2, 'home_gym_t3b', 'Other gym words', 'replace', 'applied')
+       returning correction_id`,
+      [OTHER_ORG, PARENT],
+    )).rows[0].correction_id as string;
+
+    const rowOf = async (correctionId: string) => (await mainDb.query(
+      `select fact_key, corrected_value, action, status, reviewed_by_account_id,
+              reviewed_at, created_at, organization_id, account_id
+         from pilot.shadow_chat_memory_corrections where correction_id = $1`,
+      [correctionId],
+    )).rows[0] as Record<string, unknown> | undefined;
+    const replacedBefore = await rowOf(replaced.correctionId);
+    const forgottenBefore = await rowOf(forgotten.correctionId);
+    const someoneElsesBefore = await rowOf(someoneElses.correctionId);
+    const otherGymBefore = await rowOf(otherGym);
+    expect(replacedBefore?.corrected_value).toBe('Dana trains on Tuesdays');
+
+    const requestId = (await mainDb.query(
+      `insert into pilot.shadow_data_deletion_requests (request_id, organization_id, account_id)
+       values (gen_random_uuid(), $1, $2) returning request_id`,
+      [ORG, PARENT],
+    )).rows[0].request_id as string;
+
+    const outcome = await completeShadowDataDeletionRequest(adminActor, requestId);
+    expect(outcome).toMatchObject({ requestId, status: 'completed', correctionTextsCleared: 1 });
+
+    // The typed text is gone; everything else on the record is as it was.
+    expect(await rowOf(replaced.correctionId)).toEqual({ ...replacedBefore, corrected_value: null });
+    expect(await rowOf(forgotten.correctionId)).toEqual(forgottenBefore);
+    // Another member's words, and this login's words in another gym, stay.
+    expect(await rowOf(someoneElses.correctionId)).toEqual(someoneElsesBefore);
+    expect(await rowOf(otherGym)).toEqual(otherGymBefore);
+
+    // D1 still holds: the replaced key is not learned again.
+    await upsertRememberedFact(PARENT, ORG, { key: 'home_gym_t3b', value: 'learned again', confidence: 0.6 });
+    const facts = (await mainDb.query(
+      `select remembered_facts from pilot.shadow_user_profiles where account_id = $1 and organization_id = $2`,
+      [PARENT, ORG],
+    )).rows[0].remembered_facts as Array<{ key: string }>;
+    expect(facts.map((fact) => fact.key)).not.toContain('home_gym_t3b');
   });
 });
 
