@@ -7,6 +7,7 @@
 | Code | `apps/web/app/api/pilot/shadow/chat/route.ts`, `apps/web/src/server/pilot/shadowDisclosure.ts`, `apps/web/src/server/pilot/escalationLadder.ts` |
 | Tests | `apps/web/src/server/pilot/shadowDisclosure.test.ts`, `apps/web/app/api/pilot/shadow/chat/route.test.ts` |
 | Active | false |
+| ManualVerification | PENDING_SIGN_OFF |
 | Promotion required | true |
 | Category | AI / Automation Support (`aiAutomationSupport`) |
 | Source | `2.0.0-draft-merged` |

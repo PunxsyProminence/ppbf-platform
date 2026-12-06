@@ -7,6 +7,7 @@
 | Code | `apps/web/app/api/pilot/coach/transfer-check/route.ts`, `apps/web/src/server/pilot/falseProgress.ts` |
 | Tests | `apps/web/app/api/pilot/coach/transfer-check/route.test.ts`, `apps/web/src/server/pilot/falseProgress.test.ts` |
 | Active | false |
+| ManualVerification | PENDING_SIGN_OFF |
 | Promotion required | true |
 | Category | Transfer System (`transferSystem`) |
 | Source | `2.0.0-draft-merged` |
