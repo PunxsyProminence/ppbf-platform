@@ -715,6 +715,48 @@ describe('unbinding a Microsoft identity so the next sign-in re-binds', () => {
     }
   });
 
+  // OFF-1 leftover (OVERWATCH A on #2404; OD-2026-12-04-002 call 1). Moving a login to another gym
+  // sets its home gym and leaves the old gym's membership row active (auth.ts
+  // upsertOrganizationMembership). The old gym's admin no longer reaches it; the new gym's admin
+  // and the platform owner still do.
+  test('a login moved to another gym is out of its old gym admin\'s reach, and in its new gym admin\'s', async () => {
+    const oldGymAdmin = await seedMember({ role: 'organization_admin' });
+    const newGymAdmin = await seedMember({ role: 'organization_admin', organizationId: OTHER_ORG_ID });
+    const owner = await seedMember({ role: 'platform_owner', platformOwner: true });
+    // Home gym OTHER_ORG_ID, with the old gym's membership still active: the state the move leaves.
+    const moved = await seedMember({ organizationId: OTHER_ORG_ID });
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+       values ($1, $2, 'coach', true)`,
+      [moved.accountId, ORG_ID],
+    );
+    await seedSession(moved.accountId, OTHER_ORG_ID);
+
+    expect(await unbind({ accountId: oldGymAdmin.accountId, role: 'organization_admin', organizationId: ORG_ID }, moved.accountId))
+      .toBe('THREW:Not found: account');
+    expect(await storedIdentity(moved.accountId)).toEqual({ microsoft_oid: moved.oid, microsoft_tid: TENANT });
+    expect(await liveSessions(moved.accountId)).toBe(1);
+    expect(await unbindAuditRows(moved.accountId)).toHaveLength(0);
+
+    expect(await unbind({ accountId: newGymAdmin.accountId, role: 'organization_admin', organizationId: OTHER_ORG_ID }, moved.accountId))
+      .toBe('cleared');
+    expect(await storedIdentity(moved.accountId)).toEqual({ microsoft_oid: null, microsoft_tid: null });
+    expect(await liveSessions(moved.accountId)).toBe(0);
+    expect(await unbindAuditRows(moved.accountId)).toEqual([
+      expect.objectContaining({ actor_account_id: newGymAdmin.accountId, actor_role: 'organization_admin', organization_id: OTHER_ORG_ID }),
+    ]);
+
+    // The platform owner is not bound by either gym.
+    const movedAgain = await seedMember({ organizationId: OTHER_ORG_ID });
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+       values ($1, $2, 'coach', true)`,
+      [movedAgain.accountId, ORG_ID],
+    );
+    expect(await unbind({ accountId: owner.accountId, role: 'platform_owner', organizationId: ORG_ID }, movedAgain.accountId))
+      .toBe('cleared');
+  });
+
   test('a coach cannot unbind anyone', async () => {
     const coach = await seedMember();
     const other = await seedMember();

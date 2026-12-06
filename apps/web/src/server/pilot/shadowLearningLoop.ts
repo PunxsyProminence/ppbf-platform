@@ -102,7 +102,7 @@ export async function processLearningSignal(
     actions,
     unlockState,
   );
-  const styleOk = await maybeUpdateCommunicationStyle(signal, actions);
+  const styleOk = await maybeUpdateCommunicationStyle(signal, actions, unlockState);
   const logged = await safeLogLearningEvent(signal, effectivenessScore, actions);
 
   // Which effects apply depends on the unlock state, so an unreadable one is
@@ -653,8 +653,21 @@ async function withdrawFlagLocked(
   return true;
 }
 
-async function maybeUpdateCommunicationStyle(signal: LearningSignal, actions: string[]): Promise<boolean> {
+async function maybeUpdateCommunicationStyle(
+  signal: LearningSignal,
+  actions: string[],
+  unlockState: ShadowUnlockState | null,
+): Promise<boolean> {
   if (signal.outcome !== 'thumbs_up') {
+    return true;
+  }
+
+  // The style is inferred from what this person liked, so it is written only
+  // while strong_personalization is unlocked: the same test, and the same
+  // result, as the fact write in handlePositiveOutcome (lane FIX-PRIV item 4,
+  // OVERWATCH comment 7445501925 on #2458). A null state is retried through
+  // everyEffectDone, so skipping here loses nothing.
+  if (!unlockState || !isFeatureEnabled(unlockState, 'strong_personalization')) {
     return true;
   }
 

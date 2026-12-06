@@ -379,6 +379,40 @@ describe('SHADOW learning-loop trust gates', () => {
       expect(result.profileUpdated).toBe(true);
     });
 
+    // Lane FIX-PRIV item 4 (OVERWATCH comment 7445501925 on #2458): the style
+    // is inferred from what this person liked, so it is written only while
+    // strong_personalization is unlocked, the same as the facts beside it.
+    test('strong_personalization locked: a thumbs-up writes no style', async () => {
+      mockQueryOne.mockResolvedValue({ content: 'Keep your guard up between combinations.' });
+      // Every other feature unlocked, so the refusal is pinned to this one.
+      mockFeatureEnabled.mockImplementation((_state, feature) => feature !== 'strong_personalization');
+
+      const result = await runLoop({
+        ...baseSignal,
+        verificationState: 'human_reviewed',
+      });
+
+      expect(mockQuery.mock.calls.some(([sql]) =>
+        typeof sql === 'string' && sql.includes('SET communication_style'))).toBe(false);
+      expect(result.actions.join(' ')).not.toContain('Communication preference updated');
+      // Locked is a decision, not a failure: the approval still completes.
+      expect(result.complete).toBe(true);
+    });
+
+    test('an unreadable unlock state writes no style either', async () => {
+      mockQueryOne.mockResolvedValue({ content: 'Keep your guard up between combinations.' });
+      mockEvaluateUnlocks.mockRejectedValue(new Error('unlock read failed'));
+
+      const result = await runLoop({
+        ...baseSignal,
+        verificationState: 'human_reviewed',
+      });
+
+      expect(mockQuery.mock.calls.some(([sql]) =>
+        typeof sql === 'string' && sql.includes('SET communication_style'))).toBe(false);
+      expect(result.complete).toBe(false);
+    });
+
     test('durable-client feedback never touches the durable message text', async () => {
       await runLoop({
         ...baseSignal,

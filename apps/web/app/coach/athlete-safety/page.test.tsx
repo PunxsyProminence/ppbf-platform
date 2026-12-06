@@ -477,6 +477,19 @@ test('recording sends the full record with empty fields as null, then reloads', 
   expect(await screen.findByText('Injury recorded.')).toBeTruthy();
 });
 
+/** The line for an entry whose earlier press saved, after the form was changed (OVERWATCH: GO on #2457). */
+const SAVED_NOT_CHANGE = 'The connection dropped, and the screen checked again: the injury record saved as an earlier Record injury press sent it. The change made after that was not saved.';
+
+/** A newly listed injury holding exactly what the Record injury form sends for 2026-10-01 with defaults. */
+function newRow(over: Record<string, unknown>) {
+  return {
+    injury_id: 'inj-new', injury_date: '2026-10-01', body_area: 'knee', injury_type: 'other', context: 'training',
+    reported_by: 'athlete', staff_note: '', expected_return_date: null, returned_on: null, linked_rtt_plan_id: null,
+    linked_hold_id: null, linked_clearance_status_id: null, linked_pain_report_id: null, plan_earliest_return_date: null,
+    ...over,
+  };
+}
+
 describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
   /** Every record POST the page sends, the dropped ones too; `drop` decides which get no answer. */
   function watchRecords(drop: (n: number) => boolean, reply?: (n: number) => { status: number; body: unknown } | null) {
@@ -503,6 +516,36 @@ describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record injury' }));
     });
   }
+
+  /** The next read of the injury list fails (the screen cannot check); later reads answer. */
+  function failNextInjuryRead() {
+    const state = { armed: false };
+    const watched = global.fetch as jest.Mock;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (state.armed && String(url).includes('/api/pilot/coach/injuries?athlete_id=ath-1')) {
+        state.armed = false;
+        throw new TypeError('Failed to fetch');
+      }
+      return watched(url, init);
+    }) as unknown as typeof fetch;
+    return state;
+  }
+
+  /** Start a return plan on the wrist; the plan route answers `reply`, and the list read after it is `injuries`. */
+  async function startPlanOnWrist(list: HTMLElement, injuries: unknown[], reply: { status: number; body: unknown } = {
+    status: 200, body: { ok: true, plan: NEW_PLAN, injury: { injury_id: 'inj-2', linked_rtt_plan_id: 'plan-2' } },
+  }) {
+    planPostReply = { ...reply, injuries };
+    const block = within(list).getAllByRole('region', { name: 'Return plan' })[1];
+    fireEvent.click(within(block).getByRole('button', { name: 'Start a return plan' }));
+    const form = within(block).getByRole('form', { name: 'Start a return plan' });
+    fireEvent.change(within(form).getByLabelText('Triggering event'), { target: { value: 'injury' } });
+    fireEvent.change(within(form).getByLabelText('Medical clearance on file'), { target: { value: 'no' } });
+    fireEvent.change(within(form).getByLabelText('Who set the rest period (rulebook, physician)'), { target: { value: 'Dr. Reyes' } });
+    await act(async () => { fireEvent.click(within(form).getByRole('button', { name: 'Save plan' })); });
+  }
+
+  const WRIST_PLANNED = { ...WRIST, linked_rtt_plan_id: 'plan-2', expected_return_date: null };
 
   test('a press after a lost answer sends the same key, also with a field changed; the next entry gets a new key', async () => {
     await openAthlete();
@@ -552,7 +595,7 @@ describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent[1].request_key).not.toBe(sent[0].request_key);
   });
 
-  test("the server says this entry's own key already recorded an injury: the earlier press landed, so it is said as saved, the entry ends and the list is read again", async () => {
+  test("the server says this entry's own key already recorded an injury, and the form was changed since: the earlier press is what saved, and the change is said not saved; the entry ends and the list is read again", async () => {
     await openAthlete();
     const reused = { status: 409, body: { error: 'This request was already used to record a different injury.', code: 'ATHLETE_INJURY_REQUEST_KEY_REUSED' } };
     const sent = watchRecords((n) => n === 1, (n) => (n === 2 ? reused : null));
@@ -563,7 +606,8 @@ describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
     const readsBefore = readsOf();
     // The first press had landed; the coach changed a field and pressed again.
     await fillAndRecord('2026-10-01', 'wrist');
-    expect(await screen.findByText(/the injury record saved\./)).toBeTruthy();
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+    expect(screen.queryByText(/the injury record saved\./)).toBeNull();
     expect(screen.queryByText('This request was already used to record a different injury.')).toBeNull();
     await waitFor(() => expect(readsOf()).toBe(readsBefore + 1));
     // The entry ended: the form is empty, so that entry is never sent again under a new key.
@@ -573,6 +617,282 @@ describe('one Record injury entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(sent[1].request_key).toBe(sent[0].request_key);
     expect(sent[2].request_key).not.toBe(sent[0].request_key);
     expect(sent[2].injury_date).toBe('2026-10-02');
+  });
+
+  test("the server says this entry's own key already recorded an injury, with the form unchanged: it is said as saved, plainly", async () => {
+    await openAthlete();
+    const reused = { status: 409, body: { error: 'This request was already used to record a different injury.', code: 'ATHLETE_INJURY_REQUEST_KEY_REUSED' } };
+    watchRecords((n) => n === 1, (n) => (n === 2 ? reused : null));
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText('The connection dropped, and the screen checked again: the injury record saved.')).toBeTruthy();
+    expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
+  });
+
+  test('two lost presses, the form changed between them: a re-read listing the FIRST press is a confirmed save, with the change said not saved', async () => {
+    await openAthlete();
+    const sent = watchRecords((n) => {
+      // The first press landed, though its answer was lost and the list was not read yet.
+      if (n === 2) injuriesReply = [...injuriesReply, newRow({ body_area: 'knee' })];
+      return n <= 2;
+    });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    await fillAndRecord('2026-10-01', 'wrist');
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
+    // The entry ended: the next record is a new entry with a new key.
+    await fillAndRecord('2026-10-02');
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[1].request_key).toBe(sent[0].request_key);
+    expect(sent[2].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('two lost presses, the form changed between them: a re-read listing the press just made says saved, plainly', async () => {
+    await openAthlete();
+    watchRecords((n) => {
+      if (n === 2) injuriesReply = [...injuriesReply, newRow({ body_area: 'wrist' })];
+      return n <= 2;
+    });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    await fillAndRecord('2026-10-01', 'wrist');
+    expect(await screen.findByText('The connection dropped, and the screen checked again: the injury record saved.')).toBeTruthy();
+    expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+  });
+
+  test('a new injury the entry cannot account for stays "not known" on every later press: it is never read as "did not save"', async () => {
+    await openAthlete();
+    const readsOf = () => (global.fetch as jest.Mock).mock.calls
+      .filter(([url]) => String(url).includes('/api/pilot/coach/injuries?athlete_id=ath-1')).length;
+    const sent = watchRecords((n) => {
+      // Something new is listed that is not this entry's press as sent (another device, or a changed word).
+      if (n === 1) injuriesReply = [...injuriesReply, newRow({ body_area: 'knee', staff_note: 'Written elsewhere.' })];
+      return true;
+    });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/It is not known whether the injury record saved/)).toBeTruthy();
+    const readsBefore = readsOf();
+    await fillAndRecord('2026-10-01');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    // The second press's own re-read has landed before the line is judged.
+    await waitFor(() => expect(readsOf()).toBe(readsBefore + 1));
+    await waitFor(() => expect(screen.getAllByText(/It is not known whether the injury record saved/)).toHaveLength(1));
+    expect(screen.queryByText(/the injury record did not save/)).toBeNull();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-10-01');
+  });
+
+  test('a lost press the screen could not check, then a Return plan save whose re-read lists it: the entry ends there, said as saved', async () => {
+    const list = await openAthlete();
+    const sent = watchRecords((n) => n === 1);
+    failNextInjuryRead().armed = true;
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/It is not known whether the injury record saved, and the screen could not check\./)).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-10-01');
+    // A Return plan save on the wrist; the list read after it shows the knee entry recorded.
+    await startPlanOnWrist(list, [PLAN_INJURY, WRIST_PLANNED, newRow({ body_area: 'knee' })]);
+    expect(await screen.findByText('The connection dropped, and the screen checked again: the injury record saved.')).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
+    await fillAndRecord('2026-10-02');
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].request_key).not.toBe(sent[0].request_key);
+  });
+
+  test('a lost press the screen could not check, the form changed after it, then a Return plan re-read lists the press: the change is said not saved', async () => {
+    const list = await openAthlete();
+    watchRecords((n) => n === 1);
+    failNextInjuryRead().armed = true;
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/It is not known whether the injury record saved, and the screen could not check\./)).toBeTruthy();
+    // Changed, not pressed again.
+    fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'wrist' } });
+    await startPlanOnWrist(list, [PLAN_INJURY, WRIST_PLANNED, newRow({ body_area: 'knee' })]);
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
+  });
+
+  test('a later read does not take an injury listed before the first press as the entry, even one with the same fields', async () => {
+    // Already on the list before the press: the same day, area and words as the press will send.
+    injuriesReply = [PLAN_INJURY, WRIST, newRow({ injury_id: 'inj-old', body_area: 'knee' })];
+    const list = await openAthlete();
+    watchRecords((n) => n === 1);
+    failNextInjuryRead().armed = true;
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/It is not known whether the injury record saved, and the screen could not check\./)).toBeTruthy();
+    const readsOf = () => (global.fetch as jest.Mock).mock.calls
+      .filter(([url]) => String(url).includes('/api/pilot/coach/injuries?athlete_id=ath-1')).length;
+    const readsBefore = readsOf();
+    await startPlanOnWrist(list, [PLAN_INJURY, WRIST_PLANNED, newRow({ injury_id: 'inj-old', body_area: 'knee' })]);
+    await waitFor(() => expect(planPosts).toHaveLength(1));
+    // The read after the plan save has landed, and the page has settled on it.
+    await waitFor(() => expect(readsOf()).toBe(readsBefore + 1));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Record injury' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText('The connection dropped, and the screen checked again: the injury record saved.')).toBeNull();
+    expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('2026-10-01');
+  });
+
+  test("a Return plan block's own refusal and the entry's confirmed save, from one read, are both said", async () => {
+    const list = await openAthlete();
+    watchRecords((n) => n === 1);
+    failNextInjuryRead().armed = true;
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/It is not known whether the injury record saved, and the screen could not check\./)).toBeTruthy();
+    await startPlanOnWrist(
+      list,
+      [PLAN_INJURY, { ...WRIST, linked_rtt_plan_id: 'plan-9', expected_return_date: null }, newRow({ body_area: 'knee' })],
+      { status: 409, body: { error: 'This injury already has a return-to-training plan.', code: 'RTT_PLAN_ALREADY_LINKED' } },
+    );
+    // The page's own line carries both: the block's refusal, then the entry's save.
+    await waitFor(() => expect(screen.getAllByRole('alert').some((a) => (a.textContent ?? '').includes('This injury already has a return-to-training plan.')
+      && (a.textContent ?? '').includes('The connection dropped, and the screen checked again: the injury record saved.'))).toBe(true));
+    expect((screen.getByLabelText('Date of injury') as HTMLInputElement).value).toBe('');
+  });
+
+  test('presses that differ only outside the six listed fields still count as a change: REUSED says the change was not saved', async () => {
+    await openAthlete();
+    const reused = { status: 409, body: { error: 'This request was already used to record a different injury.', code: 'ATHLETE_INJURY_REQUEST_KEY_REUSED' } };
+    watchRecords((n) => n === 1, (n) => (n === 2 ? reused : null));
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Expected back'), { target: { value: '2026-10-20' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record injury' }));
+    });
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+  });
+
+  test('two lost presses that differ only in Expected back: a re-read listing the first says the change was not saved', async () => {
+    await openAthlete();
+    watchRecords((n) => {
+      if (n === 2) injuriesReply = [...injuriesReply, newRow({ body_area: 'knee' })];
+      return n <= 2;
+    });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Expected back'), { target: { value: '2026-10-20' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record injury' }));
+    });
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+  });
+
+  test('a staff note that differs only in spaces around it is not a change (the route trims it): REUSED is said as saved, plainly', async () => {
+    await openAthlete();
+    const reused = { status: 409, body: { error: 'This request was already used to record a different injury.', code: 'ATHLETE_INJURY_REQUEST_KEY_REUSED' } };
+    watchRecords((n) => n === 1, (n) => (n === 2 ? reused : null));
+    fireEvent.change(screen.getByLabelText('Staff note (what was reported or stated; staff only)'), { target: { value: 'Fell on it.' } });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Staff note (what was reported or stated; staff only)'), { target: { value: '  Fell on it.  ' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record injury' }));
+    });
+    expect(await screen.findByText('The connection dropped, and the screen checked again: the injury record saved.')).toBeTruthy();
+    expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+  });
+
+  test('with no request key (no randomUUID), each press can record its own injury: only the press just made is looked for, and it is said as saved, plainly', async () => {
+    const realUuid = globalThis.crypto.randomUUID;
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      await openAthlete();
+      const sent = watchRecords((n) => {
+        // Without a key both presses recorded their own injury.
+        if (n === 2) injuriesReply = [...injuriesReply, newRow({ injury_id: 'inj-a', body_area: 'knee' }), newRow({ injury_id: 'inj-b', body_area: 'wrist' })];
+        return true;
+      });
+      failNextInjuryRead().armed = true;
+      await fillAndRecord('2026-10-01');
+      expect(await screen.findByText(/It is not known whether the injury record saved, and the screen could not check\./)).toBeTruthy();
+      await fillAndRecord('2026-10-01', 'wrist');
+      expect(await screen.findByText('The connection dropped, and the screen checked again: the injury record saved.')).toBeTruthy();
+      expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+      expect(sent[0]).not.toHaveProperty('request_key');
+    } finally {
+      Object.defineProperty(globalThis.crypto, 'randomUUID', { value: realUuid, configurable: true });
+    }
+  });
+
+  test('with no request key, a re-read that lists only an earlier, different press is "not known": the press just made may not have saved', async () => {
+    const realUuid = globalThis.crypto.randomUUID;
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      await openAthlete();
+      watchRecords((n) => {
+        // Only the first press (knee) recorded an injury; the second (wrist) is not on the list.
+        if (n === 2) injuriesReply = [...injuriesReply, newRow({ injury_id: 'inj-a', body_area: 'knee' })];
+        return true;
+      });
+      failNextInjuryRead().armed = true;
+      await fillAndRecord('2026-10-01');
+      expect(await screen.findByText(/It is not known whether the injury record saved, and the screen could not check\./)).toBeTruthy();
+      await fillAndRecord('2026-10-01', 'wrist');
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Record injury' }) as HTMLButtonElement).disabled).toBe(false));
+      expect(screen.getByText(/It is not known whether the injury record saved/)).toBeTruthy();
+      expect(screen.queryByText('The connection dropped, and the screen checked again: the injury record saved.')).toBeNull();
+      expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+      expect((screen.getByLabelText('Body area') as HTMLSelectElement).value).toBe('wrist');
+    } finally {
+      Object.defineProperty(globalThis.crypto, 'randomUUID', { value: realUuid, configurable: true });
+    }
+  });
+
+  test('a field typed while a press is out is judged too: REUSED then says the change was not saved', async () => {
+    await openAthlete();
+    const reused = { status: 409, body: { error: 'This request was already used to record a different injury.', code: 'ATHLETE_INJURY_REQUEST_KEY_REUSED' } };
+    watchRecords((n) => n === 1, (n) => {
+      if (n !== 2) return null;
+      // The fields stay open while the press is out: the coach changes one before the answer.
+      fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'wrist' } });
+      return reused;
+    });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(/the injury record did not save\. Try again\./)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record injury' }));
+    });
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+  });
+
+  test('a field typed while a press is out is judged too: a re-read listing the press says the change was not saved', async () => {
+    await openAthlete();
+    watchRecords((n) => {
+      if (n === 1) {
+        injuriesReply = [...injuriesReply, newRow({ body_area: 'knee' })];
+        fireEvent.change(screen.getByLabelText('Body area'), { target: { value: 'wrist' } });
+      }
+      return n === 1;
+    });
+    await fillAndRecord('2026-10-01');
+    expect(await screen.findByText(SAVED_NOT_CHANGE)).toBeTruthy();
+  });
+
+  test('with no request key, a later read listing two presses that each recorded an injury does not say the change was not saved', async () => {
+    const realUuid = globalThis.crypto.randomUUID;
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      const list = await openAthlete();
+      watchRecords(() => true);
+      const reads = failNextInjuryRead();
+      reads.armed = true;
+      await fillAndRecord('2026-10-01');
+      expect(await screen.findByText(/It is not known whether the injury record saved, and the screen could not check\./)).toBeTruthy();
+      reads.armed = true;
+      await fillAndRecord('2026-10-01', 'wrist');
+      await waitFor(() => expect(reads.armed).toBe(false));
+      // Both presses recorded their own injury, and a Return plan save's read lists them.
+      await startPlanOnWrist(list, [
+        PLAN_INJURY, WRIST_PLANNED, newRow({ injury_id: 'inj-a', body_area: 'knee' }), newRow({ injury_id: 'inj-b', body_area: 'wrist' }),
+      ]);
+      await waitFor(() => expect(planPosts).toHaveLength(1));
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Record injury' }) as HTMLButtonElement).disabled).toBe(false));
+      expect(screen.queryByText(SAVED_NOT_CHANGE)).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis.crypto, 'randomUUID', { value: realUuid, configurable: true });
+    }
   });
 
   test('a save that empties the form ends the entry: after Entered in error, the next record gets a new key', async () => {

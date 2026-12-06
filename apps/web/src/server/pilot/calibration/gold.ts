@@ -617,7 +617,7 @@ async function takeBodyPoints(client: PoolClient, record: GoldRecordRow, side: '
     );
   }
   // 7b-1-Q2 A: never body points from an event the adjudicator recorded as not real -- neither was, or the other
-  // side's was. (adjudication.ts lets those pairs be recorded; Overwatch files that separately.)
+  // side's was. (recordAdjudication refuses these pairs at write since FIXCAL-4; this still guards older rows.)
   const otherSideReal = side === 'a' ? 'b_event_real' : 'a_event_real';
   if (decision.missed_event_verdict === 'neither_valid' || decision.missed_event_verdict === otherSideReal) {
     throw new ValidationError(

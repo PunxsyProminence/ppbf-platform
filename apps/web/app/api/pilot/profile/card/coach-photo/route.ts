@@ -14,6 +14,7 @@ import {
   resolveRelationship,
   toProfileSubject,
 } from '@/src/server/pilot/profileDb';
+import { photoBytesMatchRecord } from '@/src/server/pilot/profilePhotoIdentity';
 import { decidePortrait } from '@/src/server/pilot/profileVisibility';
 
 export const runtime = 'nodejs';
@@ -98,6 +99,21 @@ export async function GET(request: NextRequest) {
     if (decision.show !== 'photo' || !coachProfile.photoBlobPath) return hiddenNotFound();
 
     const bytes = await downloadPilotProfilePhoto(coachProfile.photoBlobPath);
+    // NOT THE BYTES THE RELEASE WAS ABOUT (lane FIX-PRIV item 2). The upload
+    // overwrites the account-stable blob before the row leaves 'released', so
+    // these bytes can be a newer upload nobody reviewed: mid-upload, or for
+    // good if the row write failed. Bytes that do not hash to the row's
+    // photo_sha256 are not served; the caller shows the plate. A row with no
+    // hash is served as today (Q2 A, OVERWATCH comment 7445501925 on #2458),
+    // and a viewer's own portrait is not checked: a person's own upload is
+    // theirs to see (lane FIX-PRIV plan, PR #2458, item 2).
+    if (
+      coachRelationship !== 'self'
+      && coachProfile.photoSha256 !== null
+      && !photoBytesMatchRecord(bytes, coachProfile.photoSha256)
+    ) {
+      return hiddenNotFound();
+    }
     return portraitBytesResponse(bytes, coachProfile.photoContentType);
   } catch (error) {
     return jsonError(error);

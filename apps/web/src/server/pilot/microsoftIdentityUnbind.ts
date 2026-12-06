@@ -14,8 +14,8 @@ import { roleEquals } from './roleAlias';
  * lets the next sign-in bind again.
  *
  * Who may clear it (owner ruling 2026-10-06, relayed by overwatch, option A):
- *   - an organization admin, for an ACTIVE member of their own organization,
- *     never the platform owner;
+ *   - an organization admin, for an ACTIVE member of their own organization
+ *     whose home organization is theirs too, never the platform owner;
  *   - the platform owner, for any account;
  *   - neither for their own account: if you can sign in you are bound, and
  *     clearing your own pair only opens a window for someone else to bind it;
@@ -110,12 +110,17 @@ export async function unbindMicrosoftIdentity(
       : await client.query<UnbindTarget>(
         // The owner is recognised the way sign-in recognises it (flag, home
         // role, or membership role): the schema does not tie the three together.
+        // The account's home gym must be the admin's too (OVERWATCH A on #2404;
+        // OD-2026-12-04-002 call 1): moving a login to another gym leaves the old
+        // gym's membership row active (auth.ts upsertOrganizationMembership), so
+        // an active membership alone does not make it this gym's own.
         `select a.account_id, a.organization_id,
                 (a.is_platform_owner or a.role = 'platform_owner' or om.role = 'platform_owner') as is_platform_owner,
                 a.microsoft_oid, a.microsoft_tid
            from pilot.accounts a
            join pilot.organization_memberships om on om.account_id = a.account_id
           where a.account_id = $1 and om.organization_id = $2 and om.active_flag = true
+            and a.organization_id = $2
           for update of a`,
         [accountId, actor.organizationId],
       );
