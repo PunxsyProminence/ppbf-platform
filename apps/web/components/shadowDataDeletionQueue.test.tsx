@@ -158,11 +158,14 @@ describe('working a request', () => {
     );
   });
 
-  it('never says corrections were kept untouched', async () => {
+  it.each([
+    ['with counts', () => jsonResponse({ ok: true, status: 'completed', conversationsCleared: 3 })],
+    ['with no counts', () => jsonResponse({ ok: true, status: 'completed' })],
+  ])('never says corrections were kept untouched (%s)', async (_label, answer) => {
     // Scope is conversation history and the words typed into corrections. A
     // notice still saying "memory corrections are kept" would tell the admin
     // the typed text survived when it did not.
-    await renderQueue();
+    await renderQueue({ act: answer });
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /^Review/ }));
