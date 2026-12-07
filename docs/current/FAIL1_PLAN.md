@@ -86,7 +86,7 @@ route, then `made`/`_made` inside them; plus open PR #2494's `independentExecuti
 | `apps/web/package.json` | `pilot:apply-training-attempt-partials`, `test:migrations:training-attempt-partials` (registration file) | +2 |
 | `.github/workflows/apply-migrations.yml` | the slug in its three lists (registration file) | +3 |
 | `apps/web/src/server/pilot/trainingAttempts.ts` | `recordAttempt` takes optional `partial: {held, didNotHold}`; when given, attempt + mark insert in one `withTransaction`; when not, the existing path unchanged. `FIELDS`/`FROM` add the left join and two fields | ~+55 |
-| `apps/web/app/api/pilot/training-attempts/route.ts` | POST accepts optional `partial: {held, did_not_hold}`; validated; refused 403 unless the caller's role is `coach` (Q1). GET unchanged except the two fields in its rows | ~+25 |
+| `apps/web/app/api/pilot/training-attempts/route.ts` | POST accepts optional `partial: {held, did_not_hold}`; validated; refused 403 unless the caller's role is `coach`, `organization_admin` or `admin` (Q1 B; never the athlete). GET unchanged except the two fields in its rows | ~+25 |
 | `apps/web/src/server/pilot/falseProgress.ts` | `and not exists (partial mark)` in the readout's where clause, comment citing the dispute rule (Q2) | ~+6 |
 | `apps/web/src/server/pilot/privacyTiers.ts` | add `pilot.training_attempt_partials` to the staff-only sensitivity list beside `pilot.behaviour_observations` | +2 |
 | tests: new `trainingAttemptPartials.pg.test.ts`; `migrationDispatchCoverage.test.ts`; `privacyTiers.test.ts`; `app/api/pilot/training-attempts/route.test.ts` | | (tests) |
@@ -116,8 +116,8 @@ to it, INFERRED from its `create or replace view` at `:141`).
 
 - **New route:** none. The existing POST/GET `/api/pilot/training-attempts` carry the new field.
 - **Roles:** reading is unchanged: the same callers who read an attempt today read its partial mark
-  (staff, and an athlete for their own attempts; no parent). Writing a partial mark: `coach` only
-  (Q1). No change to `requireRole` sets, `allowedRoles`, `RoleSessionGate` or any page gate.
+  (staff, and an athlete for their own attempts; no parent). Writing a partial mark: `coach`, `organization_admin`, `admin`;
+  never the athlete (Q1 B, OVERWATCH on #2495). No change to `requireRole` sets, `allowedRoles`, `RoleSessionGate` or any page gate.
 - **No warning, gate or block added.** An attempt without a partial mark saves exactly as today.
 - **Migration:** none in this plan PR. The build names one, `training-attempt-partials` (FAIL-1a). Overwatch applies it; this lane never does.
   It must be applied before FAIL-1a's code deploys, because the attempt read joins the new table
@@ -132,7 +132,7 @@ to it, INFERRED from its `create or replace view` at `:141`).
 2. an attempt recorded without a mark reads byte-identical to the same select without the join;
 3. the transfer readout: counts for unmarked attempts unchanged; a marked attempt is in neither side;
 4. UPDATE on a mark is refused; deleting the athlete cascades the attempt and the mark;
-5. through the real route: `organization_admin`, `admin` and `athlete` sending a mark get 403 and no
+5. through the real route: `coach`, `organization_admin` and `admin` may mark (Q1 B); `athlete` sending a mark gets 403 and no
    row is written; a coach of another organization gets the hidden not-found; an athlete reading
    their own attempts sees the two fields and no account id;
 6. the migration runs twice cleanly.
@@ -148,6 +148,8 @@ Reviewers per PR: two fresh-context subagents, one on who can read and write wha
 organizations and roles, one on whether every reader in section 2 still means what it meant.
 
 ## 8. Questions (recommended option first)
+
+**Rulings (OVERWATCH: GO comment on #2495): Q1 B, Q2 A, Q3 A.** The questions as asked are kept below.
 
 **QUESTION FOR App Overwatch: Q1. Who may mark an attempt "partly done"?**
 - **A (recommended): the coach role only.** The brief says "the coach decides", and the attempts
