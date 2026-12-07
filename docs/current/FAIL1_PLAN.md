@@ -1,4 +1,4 @@
-STATUS: WAITING-FOR-OVERWATCH
+STATUS: BUILDING
 
 # FAIL-1 plan: partial outcomes on training attempts (CAP-G-002)
 
