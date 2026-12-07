@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 
 import { GET, POST } from './route';
-import { readsFullCompletions } from '@/src/server/pilot/progression';
+import { guardianMayMarkDone, readsFullCompletions } from '@/src/server/pilot/progression';
+import { ForbiddenError } from '@/src/server/pilot/errors';
 import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -466,5 +467,158 @@ describe('POST /api/pilot/progression/completions -- no new logs on cancelled wo
     const everySql = [...mockQuery.mock.calls, ...mockQueryOne.mock.calls].map(([sql]) => String(sql));
     expect(everySql.some((sql) => sql.includes('update pilot.drill_assignments'))).toBe(false);
     expect(inserts()).toHaveLength(0);
+  });
+});
+
+// RECOVERY HOMEWORK: A LINKED GUARDIAN MARKS IT DONE (lane REC-1, CAP-L-008;
+// Overwatch GO on PR #2485). The one write a guardian has here: recovery work
+// only, for their own linked child, the tick and nothing more, pending until a
+// coach checks it, answered with the family projection.
+describe('POST /api/pilot/progression/completions: a guardian marks recovery homework done', () => {
+  const guardian = () => principal({ role: 'parent', athleteId: null, accountId: 'acct-guardian-1' });
+  const recoveryRow = (overrides: Record<string, unknown> = {}) => assignmentRow({ is_recovery: true, ...overrides });
+  const insertedEntry = {
+    completion_id: 'c1',
+    assignment_id: 'asg-1',
+    completed_at: '2026-12-07T15:00:00.000Z',
+    reps_completed: null,
+    notes: '',
+    verification_status: 'pending',
+    verified_at: null,
+  };
+
+  function recordCompletionWrites() {
+    mockQuery
+      .mockResolvedValueOnce([{ status: 'assigned', drill_id: null }]) // lock + status check
+      .mockResolvedValueOnce([insertedEntry]) // insert
+      .mockResolvedValueOnce([{ frequency_per_week: 1, status: 'assigned' }]) // lock assignment
+      .mockResolvedValueOnce([{ n: '1' }]) // count
+      .mockResolvedValueOnce([]); // update percentage
+  }
+
+  test('a linked guardian marks recovery work done: written pending, no reps or notes, answered without notes', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(guardian());
+    mockQueryOne
+      .mockResolvedValueOnce({ athlete_id: 'ath-1' }) // guardian link found
+      .mockResolvedValueOnce(recoveryRow()); // getDrillAssignmentById
+    recordCompletionWrites();
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+    expect(res.status).toBe(201);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({
+      completion_id: 'c1',
+      assignment_id: 'asg-1',
+      completed_at: '2026-12-07T15:00:00.000Z',
+      reps_completed: null,
+      verification_status: 'pending',
+      verified_at: null,
+    });
+    expect(text).not.toContain('notes');
+    expect(text).not.toContain('medical');
+    // The guardian link was checked as this guardian, for this child, in the
+    // session's organization, before the work was read.
+    expect(mockQueryOne.mock.calls[0][1]).toEqual(expect.arrayContaining(['org-1', 'acct-guardian-1', 'ath-1']));
+    expect(mockQueryOne.mock.calls[1][1]).toEqual(['org-1', 'asg-1']);
+    // The insert: pending, no reps, no notes, for this child in this gym.
+    const insert = mockQuery.mock.calls.find(([sql]) => String(sql).includes('insert into pilot.assignment_completions'));
+    expect(insert).toBeDefined();
+    expect(String(insert![0])).toContain("'pending'");
+    expect(insert![1].slice(1, 4)).toEqual(['org-1', 'asg-1', 'ath-1']);
+    expect(insert![1].slice(5)).toEqual([null, '']);
+    // Nothing was verified.
+    expect(mockQuery.mock.calls.some(([sql]) => String(sql).includes('verified_by_account_id'))).toBe(false);
+  });
+
+  test('work that is not recovery work stays read-only for a guardian: refused, nothing written', async () => {
+    for (const row of [assignmentRow({ is_recovery: false }), assignmentRow()]) {
+      mockRequirePrincipal.mockResolvedValueOnce(guardian());
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(row);
+      const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe('GUARDIAN_MARKS_RECOVERY_ONLY');
+    }
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('a guardian not linked to the child is refused before the work is read', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(guardian());
+    mockQueryOne.mockResolvedValueOnce(null); // no guardian link (another family, another gym, or the child is 18)
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-other' }));
+    expect(res.status).toBe(403);
+    expect(mockQueryOne).toHaveBeenCalledTimes(1);
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
+
+  test("another child's recovery work, or an id this gym does not hold, reads as not found and writes nothing", async () => {
+    // Linked to ath-1, sending ath-1, but the assignment is a sibling's or another family's.
+    mockRequirePrincipal.mockResolvedValueOnce(guardian());
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(recoveryRow({ athlete_id: 'ath-2' }));
+    const sibling = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+    expect(sibling.status).toBe(404);
+    // Another gym's id: the read is scoped to the session's organization and finds nothing.
+    mockRequirePrincipal.mockResolvedValueOnce(guardian());
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(null);
+    const elsewhere = await POST(postRequest({ assignment_id: 'asg-other-gym', athlete_id: 'ath-1' }));
+    expect(elsewhere.status).toBe(404);
+    expect(mockQueryOne.mock.calls[3][1]).toEqual(['org-1', 'asg-other-gym']);
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
+
+  test('a guardian sends the tick and nothing more: reps, notes and verification are refused before anything is read', async () => {
+    const extras: Record<string, unknown>[] = [
+      { reps_completed: 10 },
+      { notes: 'done twice' },
+      { verify: true, verified: true },
+      { verified: false },
+      { completion_id: 'c9', verify: true },
+    ];
+    for (const extra of extras) {
+      mockRequirePrincipal.mockResolvedValueOnce(guardian());
+      const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1', ...extra }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).code).toBe('GUARDIAN_TICK_ONLY');
+    }
+    expect(mockQueryOne).not.toHaveBeenCalled();
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
+
+  test('closed recovery work (completed or closed not completed) takes no new tick from a guardian', async () => {
+    for (const status of ['completed', 'incomplete']) {
+      mockRequirePrincipal.mockResolvedValueOnce(guardian());
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(recoveryRow({ status }));
+      const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe('GUARDIAN_TICK_CLOSED_WORK');
+    }
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
+
+  test('cancelled recovery work takes no new tick', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(guardian());
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(recoveryRow({ status: 'cancelled' }));
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+    expect(res.status).toBe(409);
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
+
+  test("a restriction refusal from the writer reaches a guardian as a plain sentence, with no medical wording", async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(guardian());
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(recoveryRow());
+    mockWithTransaction.mockRejectedValueOnce(
+      new ForbiddenError('Not saved: A USA Boxing medical restriction is on file for this member.', 'MEDICAL_RESTRICTION'),
+    );
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+    expect(res.status).toBe(403);
+    const text = await res.text();
+    expect(text).not.toMatch(/medical|USA Boxing|restriction/i);
+    expect(JSON.parse(text).code).toBe('GUARDIAN_TICK_NOT_SAVED');
+  });
+
+  test('guardianMayMarkDone is strictly true: anything that does not say recovery is not', () => {
+    expect(guardianMayMarkDone({ is_recovery: true })).toBe(true);
+    for (const value of [false, undefined, null, 'true', 1]) {
+      expect(guardianMayMarkDone({ is_recovery: value as unknown as boolean })).toBe(false);
+    }
   });
 });

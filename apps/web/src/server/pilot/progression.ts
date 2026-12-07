@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg';
 
 import { query, queryOne, withTransaction } from './db';
 import { assertDrillMeetsCueRule } from './drills';
-import { ConflictError, ValidationError } from './errors';
+import { ConflictError, ForbiddenError, ValidationError } from './errors';
 import { assertDrillClearOfMedicalRestriction } from './medicalRestrictions';
 import { randomUUID } from 'node:crypto';
 
@@ -64,6 +64,9 @@ export interface DrillAssignment {
   assigned_by_account_id: string;
   assigned_at: string;
   created_at: string;
+  // Recovery homework: the gap behind it is a Recovery need. See
+  // ASSIGNMENT_FIELDS.
+  is_recovery: boolean;
 }
 
 // One projection for every assignment read, so the display fields cannot exist
@@ -87,7 +90,14 @@ export interface DrillAssignment {
 // cannot exist without that migration, so only the card reads require it.
 //
 // assigned_by_account_id and assigned_at are safe here: both are NOT NULL
-// columns of the original progression migration.
+// columns of the original progression migration. So is is_recovery: it reads
+// pilot.progression_gaps, which the same migration creates.
+//
+// is_recovery (lane REC-1, CAP-L-008): the work answers a need the coach
+// recorded as Recovery, in this organization. A yes or no and nothing more:
+// the need's own text never travels with it, because a recovery suggestion's
+// text can carry the load ratio OD-2026-11-17-004 keeps from under-18s and
+// their parents. A Coach Card has no gap and is never recovery work.
 export const ASSIGNMENT_FIELDS = `a.assignment_id, a.gap_id, a.athlete_id, a.drill_id,
            a.drill_name, a.drill_description,
            coalesce(d.name, a.drill_name) as drill_display_name,
@@ -95,7 +105,12 @@ export const ASSIGNMENT_FIELDS = `a.assignment_id, a.gap_id, a.athlete_id, a.dri
            d.category as drill_category, d.cues as drill_cues,
            a.drill_difficulty, a.rep_count, a.duration_minutes, a.frequency_per_week,
            a.due_date, a.status, a.completion_percentage,
-           a.assigned_by_account_id, a.assigned_at, a.created_at`;
+           a.assigned_by_account_id, a.assigned_at, a.created_at,
+           exists (
+             select 1 from pilot.progression_gaps g
+             where g.organization_id = a.organization_id and g.gap_id = a.gap_id
+               and g.gap_type = 'recovery'
+           ) as is_recovery`;
 
 export const ASSIGNMENT_DRILL_JOIN = `left join pilot.drills d
       on d.organization_id = a.organization_id and d.drill_id = a.drill_id`;
@@ -157,6 +172,7 @@ export async function toFamilyAssignments(
     assigned_by_name: names.get(row.assigned_by_account_id) ?? FAMILY_ASSIGNED_BY_FLOOR,
     assigned_at: row.assigned_at,
     created_at: row.created_at,
+    is_recovery: row.is_recovery,
   }));
 }
 
@@ -189,6 +205,22 @@ export type FamilyAssignmentCompletion = Omit<AssignmentCompletion, 'notes'>;
    a widened gate fails toward the projection. */
 export function readsFullCompletions(role: string): boolean {
   return role === 'athlete' || role === 'coach' || role === 'admin' || role === 'organization_admin';
+}
+
+/* RECOVERY HOMEWORK IS THE ONE THING A FAMILY TICKS OFF (lane REC-1,
+   CAP-L-008; Overwatch GO on PR #2485). A linked guardian may mark recovery
+   work done; every other assignment stays read-only for a guardian (WO-PH-03,
+   Q1 = B). Strictly true, so a row that does not say it is recovery work is
+   not. */
+export function guardianMayMarkDone(assignment: Pick<DrillAssignment, 'is_recovery'>): boolean {
+  return assignment.is_recovery === true;
+}
+
+export function guardianMayNotMarkDone(): ForbiddenError {
+  return new ForbiddenError(
+    'Only recovery homework can be marked done from home. The athlete logs other work.',
+    'GUARDIAN_MARKS_RECOVERY_ONLY',
+  );
 }
 
 export function toFamilyCompletion(row: AssignmentCompletion): FamilyAssignmentCompletion {

@@ -16,13 +16,14 @@
  *   coach's order;
  *
  *   the guardian reads and does not complete (Q1 = B): no completion control,
- *   no percentage, no account id;
+ *   no percentage, no account id -- except recovery homework (lane REC-1),
+ *   which says so and has one Mark done button while it is open;
  *
  *   a read that failed is not an empty list.
  */
 
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import ParentHub from './ParentHub';
 
@@ -355,6 +356,214 @@ describe('the child on screen', () => {
     });
     expect(screen.queryByText('Shadowboxing rounds')).toBeNull();
     expect(screen.getByText('Sibling drill')).toBeInTheDocument();
+  });
+});
+
+// RECOVERY HOMEWORK (lane REC-1, CAP-L-008; Overwatch GO on PR #2485). Work
+// the coach set against a Recovery need says so, and while it is open the
+// family can mark it done: one POST with the assignment and the child, nothing
+// else, then the list is read again so the status shown is the server's.
+describe('recovery homework: the family sees it and marks it done', () => {
+  const RECOVERY = {
+    items: [
+      assignment('a_breathe', 'Breathing walk', 'assigned', { is_recovery: true, frequency_per_week: 2 }),
+      assignment('a_stretch', 'Easy stretch', 'completed', { is_recovery: true }),
+      assignment('a_jab', 'Jab on the line', 'assigned', { is_recovery: false }),
+      assignment('a_plain', 'Plain drill', 'in_progress'),
+    ],
+    workouts: [],
+  };
+
+  function installRecoveryFetch(post: (init?: RequestInit) => Promise<Response>, reads: unknown[] = [RECOVERY]): jest.Mock {
+    let read = 0;
+    const base = installFetch(async () => jsonResponse(reads[Math.min(read++, reads.length - 1)]));
+    const fetchMock = jest.fn(async (input: unknown, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/progression/completions')) return post(init);
+      return base(input, init);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  function card(name: string): HTMLElement {
+    return screen.getByText(name).closest('[data-testid="assignment"]') as HTMLElement;
+  }
+
+  test('recovery work says so; Mark done is drawn only on open recovery work', async () => {
+    installRecoveryFetch(async () => jsonResponse({}, false));
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+
+    expect(within(card('Breathing walk')).getByText('Recovery homework')).toBeInTheDocument();
+    expect(within(card('Breathing walk')).getByRole('button', { name: 'Mark done: Breathing walk' })).toBeInTheDocument();
+    // Done recovery work still says what it was, and has nothing to press.
+    expect(within(card('Easy stretch')).getByText('Recovery homework')).toBeInTheDocument();
+    expect(within(card('Easy stretch')).queryByRole('button')).toBeNull();
+    // Other work, said not to be recovery or saying nothing, stays read-only.
+    for (const name of ['Jab on the line', 'Plain drill']) {
+      expect(within(card(name)).queryByText('Recovery homework')).toBeNull();
+      expect(within(card(name)).queryByRole('button')).toBeNull();
+    }
+    expect(screen.getAllByRole('button', { name: /^Mark done/ })).toHaveLength(1);
+  });
+
+  test('Mark done sends the assignment and the child and nothing else, then reads the list again', async () => {
+    const posted: unknown[] = [];
+    const fetchMock = installRecoveryFetch(
+      async (init) => {
+        posted.push(JSON.parse(String(init?.body)));
+        expect(init?.method).toBe('POST');
+        expect(init?.credentials).toBe('include');
+        return jsonResponse({ completion_id: 'c1', verification_status: 'pending' });
+      },
+      [RECOVERY, { ...RECOVERY, items: RECOVERY.items.map((item) => (item.assignment_id === 'a_breathe' ? { ...item, status: 'in_progress' } : item)) }],
+    );
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+    const readsBefore = fetchMock.mock.calls.filter(([url]) => String(url).includes('/progression/assignments')).length;
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
+    });
+
+    await screen.findByText('Marked done once. Your coach will see it.');
+    expect(posted).toEqual([{ assignment_id: 'a_breathe', athlete_id: 'ath_1' }]);
+    await waitFor(() => {
+      const readsAfter = fetchMock.mock.calls.filter(([url]) => String(url).includes('/progression/assignments')).length;
+      expect(readsAfter).toBe(readsBefore + 1);
+    });
+    expect(within(card('Breathing walk')).getByText('In progress')).toBeInTheDocument();
+  });
+
+  const reads = (fetchMock: jest.Mock) => fetchMock.mock.calls.filter(([url]) => String(url).includes('/progression/assignments')).length;
+  const answer = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body } as unknown as Response);
+
+  test("a refusal shows the server's own sentence, never \"try again\", and the list is read again", async () => {
+    const withdrawn = { ...RECOVERY, items: RECOVERY.items.map((item) => (item.assignment_id === 'a_breathe' ? { ...item, status: 'cancelled' } : item)) };
+    const fetchMock = installRecoveryFetch(
+      async () => answer(409, { error: 'This work was cancelled, so a new completion cannot be logged against it.', code: 'ASSIGNMENT_CANCELLED' }),
+      [RECOVERY, withdrawn],
+    );
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+    const before = reads(fetchMock);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
+    });
+
+    await waitFor(() => expect(reads(fetchMock)).toBe(before + 1));
+    // The withdrawn work is gone from the list, and with it the button.
+    await waitFor(() => expect(screen.queryByText('Breathing walk')).toBeNull());
+    expect(screen.queryByRole('button', { name: /^Mark done/ })).toBeNull();
+    expect(screen.queryByText(/Try again/)).toBeNull();
+    expect(screen.queryByText('Marked done once. Your coach will see it.')).toBeNull();
+  });
+
+  test('a refusal with no readable sentence says to ask the coach, on the card that was ticked', async () => {
+    installRecoveryFetch(async () => answer(403, null));
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
+    });
+    expect(await within(card('Breathing walk')).findByText('Not saved. Ask the coach about this one.')).toBeInTheDocument();
+  });
+
+  test('a tick that got no answer, or a server fault, says to try again and changes nothing on screen', async () => {
+    for (const post of [async () => answer(500, { error: 'Internal server error' }), async () => { throw new TypeError('offline'); }]) {
+      const fetchMock = installRecoveryFetch(post as () => Promise<Response>);
+      const view = await (async () => { await renderAssignments(); return screen; })();
+      await view.findByText('Breathing walk');
+      const before = reads(fetchMock);
+      await act(async () => {
+        fireEvent.click(view.getByRole('button', { name: 'Mark done: Breathing walk' }));
+      });
+      await view.findByText('Could not mark this done. Try again.');
+      expect(view.queryByText('Marked done once. Your coach will see it.')).toBeNull();
+      expect(within(card('Breathing walk')).getByText('Assigned')).toBeInTheDocument();
+      expect(reads(fetchMock)).toBe(before);
+      cleanup();
+    }
+  });
+
+  test('a second tap while the first is saving sends nothing, and two cards keep their own answers', async () => {
+    const TWO = {
+      items: [
+        assignment('a_breathe', 'Breathing walk', 'assigned', { is_recovery: true, frequency_per_week: 3 }),
+        assignment('a_roll', 'Foam roll', 'assigned', { is_recovery: true, frequency_per_week: 3 }),
+      ],
+      workouts: [],
+    };
+    const pending: Array<{ id: string; resolve: (response: Response) => void }> = [];
+    installRecoveryFetch(
+      (init) => new Promise<Response>((resolve) => {
+        pending.push({ id: (JSON.parse(String(init?.body)) as { assignment_id: string }).assignment_id, resolve });
+      }),
+      [TWO],
+    );
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
+    });
+    const first = screen.getByRole('button', { name: 'Mark done: Breathing walk' });
+    expect(first).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(first);
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Foam roll' }));
+    });
+    expect(pending.map((entry) => entry.id)).toEqual(['a_breathe', 'a_roll']);
+
+    // Foam roll answers first and is refused; Breathing walk is still saving.
+    await act(async () => {
+      pending[1].resolve(answer(403, { error: 'Only recovery homework can be marked done from home.' }));
+    });
+    expect(await within(card('Foam roll')).findByText('Only recovery homework can be marked done from home.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark done: Breathing walk' })).toBeDisabled();
+
+    await act(async () => {
+      pending[0].resolve(answer(201, { completion_id: 'c1' }));
+    });
+    expect(await within(card('Breathing walk')).findByText('Marked done once. Your coach will see it.')).toBeInTheDocument();
+    expect(within(card('Foam roll')).getByText('Only recovery homework can be marked done from home.')).toBeInTheDocument();
+  });
+
+  test("an answer that arrives after the family switched child is not drawn under the other child", async () => {
+    const SIBLING = { items: [{ ...assignment('b_breathe', 'Sibling breathing', 'assigned', { is_recovery: true }), athlete_id: 'ath_2' }], workouts: [] };
+    const releases: Array<(response: Response) => void> = [];
+    const base = installFetch(async (athleteId) => jsonResponse(athleteId === 'ath_1' ? RECOVERY : SIBLING));
+    global.fetch = jest.fn(async (input: unknown, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/progression/completions')) {
+        return new Promise<Response>((resolve) => { releases.push(resolve); });
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Second Child' }));
+    });
+    await screen.findByText('Sibling breathing');
+    // The second child's own tick is saving when the first child's answer lands.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Sibling breathing' }));
+    });
+    expect(screen.getByRole('button', { name: 'Mark done: Sibling breathing' })).toBeDisabled();
+    await act(async () => {
+      releases[0](answer(201, { completion_id: 'c1' }));
+    });
+    // The late answer neither shows here nor clears this child's saving state.
+    expect(screen.queryByText('Marked done once. Your coach will see it.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Mark done: Sibling breathing' })).toBeDisabled();
+    await act(async () => {
+      releases[1](answer(201, { completion_id: 'c2' }));
+    });
+    expect(await within(card('Sibling breathing')).findByText('Marked done once. Your coach will see it.')).toBeInTheDocument();
   });
 });
 
