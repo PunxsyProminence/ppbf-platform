@@ -50,16 +50,16 @@ export const EXPECTED_COLUMNS = [
  */
 export const EXPECTED_CONSTRAINTS = [
   'pilot_independent_executions_athlete_fk FOREIGN KEY (organization_id, athlete_id) REFERENCES pilot.athletes(organization_id, athlete_id) ON DELETE CASCADE',
-  'pilot_independent_executions_attempt_fk FOREIGN KEY (organization_id, attempt_id) REFERENCES pilot.training_attempts(organization_id, attempt_id)',
+  'pilot_independent_executions_attempt_fk FOREIGN KEY (organization_id, attempt_id) REFERENCES pilot.training_attempts(organization_id, attempt_id) ON DELETE CASCADE',
   'pilot_independent_executions_drill_fk FOREIGN KEY (organization_id, drill_id) REFERENCES pilot.drills(organization_id, drill_id)',
-  "pilot_independent_executions_evidence_check CHECK ((((evidence_kind = 'session'::text) AND (session_id IS NOT NULL) AND (attempt_id IS NULL)) OR ((evidence_kind = 'attempt'::text) AND (attempt_id IS NOT NULL) AND (session_id IS NULL)) OR ((evidence_kind = 'note'::text) AND (session_id IS NULL) AND (attempt_id IS NULL) AND (btrim(note) <> ''::text))))",
+  "pilot_independent_executions_evidence_check CHECK ((((evidence_kind = 'session'::text) AND (session_id IS NOT NULL) AND (attempt_id IS NULL)) OR ((evidence_kind = 'attempt'::text) AND (attempt_id IS NOT NULL) AND (session_id IS NULL)) OR ((evidence_kind = 'note'::text) AND (session_id IS NULL) AND (attempt_id IS NULL) AND (btrim(note, ' \t\r\n'::text) <> ''::text))))",
   'pilot_independent_executions_marked_by_fk FOREIGN KEY (marked_by_account_id) REFERENCES pilot.accounts(account_id) ON DELETE SET NULL',
   'pilot_independent_executions_note_check CHECK ((char_length(note) <= 140))',
   'pilot_independent_executions_org_fk FOREIGN KEY (organization_id) REFERENCES pilot.organizations(organization_id) ON DELETE CASCADE',
   'pilot_independent_executions_pkey PRIMARY KEY (organization_id, mark_id)',
-  'pilot_independent_executions_session_fk FOREIGN KEY (organization_id, session_id) REFERENCES pilot.sessions(organization_id, session_id)',
+  'pilot_independent_executions_session_fk FOREIGN KEY (organization_id, session_id) REFERENCES pilot.sessions(organization_id, session_id) ON DELETE CASCADE',
   'pilot_independent_executions_withdrawn_by_fk FOREIGN KEY (withdrawn_by_account_id) REFERENCES pilot.accounts(account_id) ON DELETE SET NULL',
-  "pilot_independent_executions_withdrawn_check CHECK ((((withdrawn_at IS NULL) AND (withdrawn_reason IS NULL) AND (withdrawn_by_account_id IS NULL)) OR ((withdrawn_at IS NOT NULL) AND (withdrawn_reason IS NOT NULL) AND (btrim(withdrawn_reason) <> ''::text) AND (char_length(withdrawn_reason) <= 140))))",
+  "pilot_independent_executions_withdrawn_check CHECK ((((withdrawn_at IS NULL) AND (withdrawn_reason IS NULL) AND (withdrawn_by_account_id IS NULL)) OR ((withdrawn_at IS NOT NULL) AND (withdrawn_reason IS NOT NULL) AND (btrim(withdrawn_reason, ' \t\r\n'::text) <> ''::text) AND (char_length(withdrawn_reason) <= 140))))",
 ];
 
 /** Every index on the table, the primary key's included, as pg_indexes prints it. */

@@ -18,9 +18,17 @@
 -- the coach can mark the drill again. Nothing is ever deleted by hand.
 --
 -- STAFF ACCOUNT REFERENCES follow pilot.goal_links (GOAL-1a): nullable, with
--- ON DELETE SET NULL, so the retention purge's account delete
--- (scripts/pilot-cleanup-deleted-data.mjs) is never blocked. The guard admits
--- that set-null and nothing else from a cascade.
+-- ON DELETE SET NULL, so no account delete is ever blocked by a mark (the
+-- retention purge hard-deletes guardian accounts today; any later staff purge
+-- is covered too). The guard admits that set-null and nothing else from a
+-- cascade.
+--
+-- THE EVIDENCE CASCADES. A session can be moved to another athlete
+-- (entities.ts upsertSession sets athlete_id). A mark citing it must not then
+-- block the retention purge of the session's new owner -- a child's data kept
+-- past its window (SKILL-1a review). So a mark goes with the session or
+-- attempt it rests on, as session_staff_notes and training_attempt_reviews
+-- do. The reader re-checks that the evidence is still the athlete's.
 --
 -- DEPENDS ON pilot.organizations, pilot.accounts, pilot.organization_memberships,
 -- pilot.athletes, pilot.drills (with lineage_id: drill-versioning),
@@ -65,25 +73,26 @@ create table if not exists pilot.independent_executions (
   constraint pilot_independent_executions_drill_fk
     foreign key (organization_id, drill_id) references pilot.drills(organization_id, drill_id),
   constraint pilot_independent_executions_session_fk
-    foreign key (organization_id, session_id) references pilot.sessions(organization_id, session_id),
+    foreign key (organization_id, session_id) references pilot.sessions(organization_id, session_id) on delete cascade,
   constraint pilot_independent_executions_attempt_fk
-    foreign key (organization_id, attempt_id) references pilot.training_attempts(organization_id, attempt_id),
+    foreign key (organization_id, attempt_id) references pilot.training_attempts(organization_id, attempt_id) on delete cascade,
   constraint pilot_independent_executions_marked_by_fk
     foreign key (marked_by_account_id) references pilot.accounts(account_id) on delete set null,
   constraint pilot_independent_executions_withdrawn_by_fk
     foreign key (withdrawn_by_account_id) references pilot.accounts(account_id) on delete set null,
-  -- The evidence names exactly what its kind says; a note alone is not empty.
+  -- The evidence names exactly what its kind says; a note alone is not empty
+  -- (nor only spaces, tabs or line breaks).
   constraint pilot_independent_executions_evidence_check
     check ((evidence_kind = 'session' and session_id is not null and attempt_id is null)
         or (evidence_kind = 'attempt' and attempt_id is not null and session_id is null)
-        or (evidence_kind = 'note' and session_id is null and attempt_id is null and btrim(note) <> '')),
+        or (evidence_kind = 'note' and session_id is null and attempt_id is null and btrim(note, E' \t\r\n') <> '')),
   -- The recognitions cap: a sentence, never a report.
   constraint pilot_independent_executions_note_check
     check (char_length(note) <= 140),
   -- A withdrawal carries its time and a short reason; a live mark carries neither.
   constraint pilot_independent_executions_withdrawn_check
     check ((withdrawn_at is null and withdrawn_reason is null and withdrawn_by_account_id is null)
-        or (withdrawn_at is not null and withdrawn_reason is not null and btrim(withdrawn_reason) <> '' and char_length(withdrawn_reason) <= 140))
+        or (withdrawn_at is not null and withdrawn_reason is not null and btrim(withdrawn_reason, E' \t\r\n') <> '' and char_length(withdrawn_reason) <= 140))
 );
 
 -- One live mark per athlete per drill; it also serves the per-athlete read.
@@ -149,8 +158,9 @@ begin
       raise exception 'INDEPENDENT_EXECUTION_EVIDENCE_OF_THIS_ATHLETE'
         using errcode = '23514', constraint = 'pilot_independent_executions_evidence_of_athlete';
     end if;
-    -- Not a day that has not happened yet (UTC is never behind the gym's day here).
-    if new.performed_on > (now() at time zone 'utc')::date then
+    -- Not a day that has not happened yet: the gym's today (America/New_York,
+    -- as family_support_records and athlete_physicals).
+    if new.performed_on > (now() at time zone 'America/New_York')::date then
       raise exception 'INDEPENDENT_EXECUTION_NOT_IN_FUTURE'
         using errcode = '23514', constraint = 'pilot_independent_executions_not_future';
     end if;

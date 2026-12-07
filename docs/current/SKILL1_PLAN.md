@@ -69,12 +69,12 @@ Nothing rules on an independent-execution mark. No conflict found.
   | `withdrawn_at`, `withdrawn_by_account_id` (FK on delete set null), `withdrawn_reason` | null on a live mark; a withdrawal sets all three, the reason required and at most 140 characters (Q3 B) |
 
   - **One live mark per athlete per drill:** a unique partial index on `(organization_id, athlete_id, lineage_id) where withdrawn_at is null`. After a withdrawal the coach can mark the drill again.
-  - A CHECK ties the kind to its columns: `session` has `session_id` only, `attempt` has `attempt_id` only, `note` has neither and a non-empty note.
+  - A CHECK ties the kind to its columns: `session` has `session_id` only, `attempt` has `attempt_id` only, `note` has neither and a note that is not empty or only spaces, tabs and line breaks.
   - **A guard trigger** (the GOAL-1a pattern) refuses:
     - a hand DELETE (a cascade from the athlete or the gym still takes the row);
     - a drill that is not this gym's, or a `lineage_id` that is not that drill's;
     - a session or attempt that is not **this athlete's in this gym**;
-    - a `performed_on` after today's UTC date;
+    - a `performed_on` after the gym's today (`America/New_York`, as `family_support_records` and `athlete_physicals`; SKILL-1a review);
     - a row born withdrawn;
     - a writer without an active coach, organization_admin or admin seat in this gym, on the mark and on the withdrawal.
     - After insert, the only change is the withdrawal. It is final: no un-withdraw, and nothing else on the row changes. From a cascade, only an account removal's set-null is admitted.
@@ -91,7 +91,7 @@ Nothing rules on an independent-execution mark. No conflict found.
 - `markIndependentExecution`, in one transaction:
   - The writer role must be coach, organization_admin or admin.
   - One read finds the drill, the live athlete and the evidence by `(organization_id, ...)`, and checks that the session or attempt belongs to **this athlete in this gym**. Otherwise it is a 404, one answer for every case.
-  - `performed_on` must be a real date, not after the server's UTC date.
+  - `performed_on` must be a real date, not after the gym's today (`America/New_York`), as the guard.
   - An existing live mark for that athlete and drill lineage is a 409 that names the date already held. Marks are serialized per athlete and lineage.
   - The audit event `create` is written on the same transaction.
 - `withdrawIndependentExecution` (Q3 B): a live mark of this athlete in this gym, with a required reason; otherwise 404. Audit event `update`.
@@ -185,7 +185,7 @@ Measured 2026-12-07 in this container: `milestoneUndo.pg.test.ts` passed 10 of 1
 
 | PR | Size | Migration |
 |---|---|---|
-| SKILL-1a | 384 measured (migration 198, runner 177, registrations and the list 9) | `independent-executions` |
+| SKILL-1a | 392 measured (migration 208, runner 177, registrations and the list 7) | `independent-executions` |
 | SKILL-1a2 | ~270 (module) | none |
 | SKILL-1b | ~360 (route ~120, panel ~220, page and inventory ~20) | none |
 | SKILL-1c | ~110 | none |

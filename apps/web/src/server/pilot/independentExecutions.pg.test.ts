@@ -63,7 +63,8 @@ const KID = 'ath-ind-kid';
 const SIBLING = 'ath-ind-sibling';
 const GONE = 'ath-ind-gone';
 
-const TODAY = new Date().toISOString().slice(0, 10);
+// The gym's today, as the guard reads it.
+const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
 
 let PG_PORT: number;
 let serverProcess: ChildProcessByStdio<null, Readable, Readable>;
@@ -247,7 +248,9 @@ beforeEach(async () => {
 
 describe('the table', () => {
   test('evidence shape, note and reason caps', async () => {
-    await expect(rawInsert({ evidence_kind: 'note', session_id: null, note: '  ' })).rejects.toThrow(/evidence_check/);
+    for (const blank of ['  ', '\t\n', ' \r\n ']) {
+      await expect(rawInsert({ evidence_kind: 'note', session_id: null, note: blank })).rejects.toThrow(/evidence_check/);
+    }
     await expect(rawInsert({ evidence_kind: 'session', session_id: null })).rejects.toThrow(/evidence_check/);
     await expect(rawInsert({ evidence_kind: 'attempt', attempt_id: 'att-kid' })).rejects.toThrow(/evidence_check/);
     await expect(rawInsert({ evidence_kind: 'video' })).rejects.toThrow(/evidence_check/);
@@ -262,6 +265,9 @@ describe('the table', () => {
     await expect(rawInsert({ evidence_kind: 'attempt', session_id: null, attempt_id: 'att-sib' }))
       .rejects.toThrow(/INDEPENDENT_EXECUTION_EVIDENCE_OF_THIS_ATHLETE/);
     await expect(rawInsert({ performed_on: '2999-01-01' })).rejects.toThrow(/INDEPENDENT_EXECUTION_NOT_IN_FUTURE/);
+    // The gym's tomorrow is refused even when UTC has already reached it.
+    const gymTomorrow = (await client.query(`select ((now() at time zone 'America/New_York')::date + 1)::text as d`)).rows[0].d;
+    await expect(rawInsert({ performed_on: gymTomorrow })).rejects.toThrow(/INDEPENDENT_EXECUTION_NOT_IN_FUTURE/);
     await expect(rawInsert({ withdrawn_at: new Date().toISOString(), withdrawn_by_account_id: COACH_A, withdrawn_reason: 'x' }))
       .rejects.toThrow(/INDEPENDENT_EXECUTION_IS_BORN_LIVE/);
     for (const writer of [GUARDIAN_A, COACH_B, null]) {
@@ -296,8 +302,12 @@ describe('the table', () => {
     await expect(client.query(`update ${T} set note = 'changed' where mark_id = $1`, [id])).rejects.toThrow(/INDEPENDENT_EXECUTION_IS_FIXED/);
     await expect(client.query(`update ${T} set performed_on = '2026-01-01', withdrawn_at = now(), withdrawn_by_account_id = $2, withdrawn_reason = 'x' where mark_id = $1`, [id, COACH_A]))
       .rejects.toThrow(/INDEPENDENT_EXECUTION_IS_FIXED/);
-    await expect(client.query(`update ${T} set withdrawn_at = now(), withdrawn_by_account_id = $2, withdrawn_reason = 'x' where mark_id = $1`, [id, GUARDIAN_A]))
-      .rejects.toThrow(/INDEPENDENT_EXECUTION_WRITER_OF_THIS_GYM/);
+    for (const outsider of [GUARDIAN_A, COACH_B]) {
+      await expect(client.query(`update ${T} set withdrawn_at = now(), withdrawn_by_account_id = $2, withdrawn_reason = 'x' where mark_id = $1`, [id, outsider]))
+        .rejects.toThrow(/INDEPENDENT_EXECUTION_WRITER_OF_THIS_GYM/);
+    }
+    await expect(client.query(`update ${T} set withdrawn_at = now(), withdrawn_by_account_id = $2, withdrawn_reason = E'\\t\\n' where mark_id = $1`, [id, COACH_A]))
+      .rejects.toThrow(/withdrawn_check/);
     await expect(client.query(`update ${T} set withdrawn_at = now(), withdrawn_by_account_id = $2 where mark_id = $1`, [id, COACH_A]))
       .rejects.toThrow(/withdrawn_check/);
     await expect(client.query(`update ${T} set withdrawn_at = now(), withdrawn_by_account_id = $2, withdrawn_reason = $3 where mark_id = $1`, [id, COACH_A, 'x'.repeat(141)]))
@@ -322,6 +332,39 @@ describe('the table', () => {
     await rawInsert({ athlete_id: GONE, session_id: 's-gone' });
     await client.query(`delete from pilot.athletes where organization_id = $1 and athlete_id = $2`, [GYM_A, GONE]);
     expect(Number((await client.query(`select count(*)::int as n from ${T} where athlete_id = $1`, [GONE])).rows[0].n)).toBe(0);
+
+    // A session moved to another athlete (entities.ts upsertSession sets athlete_id) must not let a
+    // mark that cites it block the purge of its new owner: the mark goes with its evidence.
+    await client.query(
+      `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+         emergency_contact, active_flag, coach_id, created_at, updated_at, deleted_at)
+       values ($1, 'ath-ind-new-owner', 'New Owner', '2014-01-01', 'fly', 'active', 'contact', true, $2, now(), now(), null)`,
+      [GYM_A, COACH_A],
+    );
+    await client.query(
+      `insert into pilot.sessions (organization_id, session_id, athlete_id, date, rpe, rpe_method, notes,
+         completed_flag, created_at, updated_at, duration_minutes)
+       values ($1, 's-moved', $2, current_date, 5, 'athlete_post_session_self_report', '', true, now(), now(), 60)`,
+      [GYM_A, KID],
+    );
+    const cited = await rawInsert({ session_id: 's-moved' });
+    await client.query(`update pilot.sessions set athlete_id = 'ath-ind-new-owner' where organization_id = $1 and session_id = 's-moved'`, [GYM_A]);
+    await client.query(`delete from pilot.athletes where organization_id = $1 and athlete_id = 'ath-ind-new-owner'`, [GYM_A]);
+    expect((await client.query(`select 1 from ${T} where mark_id = $1`, [cited])).rows).toEqual([]);
+  });
+
+  test('5b. from inside another trigger, only a detach is admitted', async () => {
+    const id = await rawInsert();
+    await client.query(`create function pg_temp.ie_rewrite() returns trigger language plpgsql as $f$
+      begin update pilot.independent_executions set note = 'rewritten' where athlete_id = new.athlete_id; return new; end $f$`);
+    await client.query(`create trigger ie_rewrite_test after update on pilot.athletes for each row execute function pg_temp.ie_rewrite()`);
+    try {
+      await expect(client.query(`update pilot.athletes set updated_at = now() where organization_id = $1 and athlete_id = $2`, [GYM_A, KID]))
+        .rejects.toThrow(/INDEPENDENT_EXECUTION_CASCADE_ONLY_DETACHES/);
+    } finally {
+      await client.query(`drop trigger ie_rewrite_test on pilot.athletes`);
+    }
+    expect((await client.query(`select note from ${T} where mark_id = $1`, [id])).rows).toEqual([{ note: '' }]);
   });
 });
 
@@ -330,7 +373,12 @@ describe('6. the runner', () => {
   const runner = async () => (await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href)) as unknown as Runner;
 
   test('applies again as a no-op on the full schema, under a caller search_path too', async () => {
-    const before = (await client.query(`select count(*)::int as n from ${T}`)).rows[0].n;
+    const live = await rawInsert();
+    const withdrawn = await rawInsert({ lineage_id: 'd-jab', drill_id: 'd-jab', evidence_kind: 'attempt', session_id: null, attempt_id: 'att-kid' });
+    await client.query(`update ${T} set withdrawn_at = now(), withdrawn_by_account_id = $2, withdrawn_reason = 'Wrong drill.' where mark_id = $1`, [withdrawn, COACH_A]);
+    const rows = async () => (await client.query(`select * from ${T} order by mark_id`)).rows;
+    const before = await rows();
+    expect(before.map((r) => r.mark_id).sort()).toEqual([live, withdrawn].sort());
     await client.query('set search_path = pilot, public');
     try {
       await (await runner()).applyMigrationTransaction(client, migrationSql);
@@ -338,7 +386,7 @@ describe('6. the runner', () => {
     } finally {
       await client.query('reset search_path');
     }
-    expect((await client.query(`select count(*)::int as n from ${T}`)).rows[0].n).toBe(before);
+    expect(await rows()).toEqual(before);
   });
 
   test('refuses a database where it never ran, or a table made another way', async () => {
@@ -350,6 +398,13 @@ describe('6. the runner', () => {
       await bare.query(`drop trigger trg_independent_executions_guard on ${T}`);
       await bare.query('reset session_replication_role');
       await expect((await runner()).applyMigrationTransaction(bare, 'select 1')).rejects.toThrow(/INDEPENDENT_EXECUTIONS_NOT_READY:.*trigger_ready/);
+      await bare.query(`alter table ${T} enable trigger trg_independent_executions_guard`).catch(() => {});
+      await (await runner()).applyMigrationTransaction(bare, migrationSql);
+      await bare.query(`alter table ${T} disable trigger trg_independent_executions_guard`);
+      await expect((await runner()).applyMigrationTransaction(bare, 'select 1')).rejects.toThrow(/INDEPENDENT_EXECUTIONS_NOT_READY:.*trigger_ready/);
+      await bare.query(`alter table ${T} enable trigger trg_independent_executions_guard`);
+      await bare.query(`drop index pilot.uq_independent_executions_live`);
+      await expect((await runner()).applyMigrationTransaction(bare, 'select 1')).rejects.toThrow(/INDEPENDENT_EXECUTIONS_NOT_READY:.*indexes_ready/);
       await bare.query(`drop table ${T}`);
       await expect((await runner()).applyMigrationTransaction(bare, 'select 1')).rejects.toThrow(/INDEPENDENT_EXECUTIONS_NOT_READY/);
       await (await runner()).applyMigrationTransaction(bare, migrationSql);
