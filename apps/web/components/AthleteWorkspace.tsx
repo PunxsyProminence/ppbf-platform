@@ -5,6 +5,7 @@ import React, { type FormEvent, type ReactNode, useCallback, useEffect, useId, u
 import { createPortal } from 'react-dom';
 import AnnouncementBanner from './AnnouncementBanner';
 import AthleteAchievements from './AthleteAchievements';
+import IndependentSkills from './IndependentSkills';
 import AthleteAttemptLog from './AthleteAttemptLog';
 import AthleteCheckInPanel, { type AthleteCheckInDraft, type AthleteCheckInRecord } from './AthleteCheckInPanel';
 import AthleteCyclePanel from './AthleteCyclePanel';
@@ -4769,6 +4770,7 @@ export default function AthleteWorkspace() {
             who mentors whom. Complete for every programme: what somebody's
             programme does not include is absent, never greyed out. */}
         <AthleteAchievements athleteId={backendAthleteId} />
+        <IndependentSkills key={backendAthleteId ?? ''} athleteId={backendAthleteId} />
 
         {/* Two things that leave the screen. A route nobody can reach is a dead
             feature, and neither of these has a home anywhere else. */}
