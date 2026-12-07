@@ -3,28 +3,24 @@ import { randomUUID } from 'node:crypto';
 import { query, queryOne } from './db';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
 
-// MOBILITY TESTS FOR ONE ATHLETE (lane PHYS-1a; CAP-D-019; plan
-// docs/current/PHYS1_PLAN.md, OVERWATCH GO 2026-12-07, Q1 = A).
+// MOBILITY TESTS FOR ONE ATHLETE (lane PHYS-1a; CAP-D-019; docs/current/PHYS1_PLAN.md,
+// OVERWATCH GO 2026-12-07, Q1 = A).
 //
-// NO NEW TABLE. A test is a pilot.assessment_protocols row of the gym whose
-// protocol_id starts with MOBILITY_PREFIX; a reading is a pilot.assessments
-// row against it, exactly as the jump test is (assessmentResults.ts). The
-// athlete and a linked guardian see a reading's result through the athlete-
-// record route as they see a jump today; the note is conditions_note, which
-// that route keeps staff-only (intake.ts assessmentColumnsForReader). So the
-// result holds only fixed choices -- value, unit, side, method -- and never
-// free text.
+// NO NEW TABLE. A test is a pilot.assessment_protocols row of the gym whose protocol_id
+// starts with MOBILITY_PREFIX; a reading is a pilot.assessments row against it, as the
+// jump test is (assessmentResults.ts). The athlete and a linked guardian see a reading's
+// result through the athlete-record route as they see a jump; the note is conditions_note,
+// which that route keeps staff-only (intake.ts assessmentColumnsForReader). So the result
+// holds only fixed choices (value, unit, side, method), never free text.
 //
-// THE LIST IS THE GYM'S DATA. The six starters (Long Road LR-026, catalog
-// rows PP-T03..PP-T08, signed off as batch CRB-03, D-OQ181) are inserted the
-// first time a coach saves anything mobility, and never updated or revived
-// afterwards; a coach adds tests and takes them off (active false) or puts
-// them back. The catalog's cut-offs are not carried: nothing here calls a
-// reading good or bad, and nothing reads a reading to stop or change training.
+// THE LIST IS THE GYM'S DATA. Six starters (Long Road LR-026, catalog rows PP-T03..PP-T08,
+// batch CRB-03, D-OQ181) are written the first time a coach saves anything mobility and
+// never updated or revived; a coach adds tests, takes them off (active false) and puts them
+// back. The catalog's cut-offs are not carried: nothing calls a reading good or bad, and
+// nothing reads one to stop or change training.
 //
-// AUTHORIZATION IS THE CALLER'S, as in assessmentResults.ts: the route has
-// passed the athlete through assertActorCanAccessAthlete. Every statement is
-// bound to the caller's organization and to the mobility prefix.
+// AUTHORIZATION IS THE CALLER'S (assertActorCanAccessAthlete in the route). Every statement
+// is bound to the caller's organization and to the mobility prefix.
 
 export const MOBILITY_PREFIX = 'ppbf-mobility-';
 const VERSION = 1;
@@ -272,9 +268,7 @@ export async function recordMobilityReadings(writer: MobilityWriter, input: Reco
     sides.push(side);
     values.push(value);
   }
-  if (sides.includes('none') && sides.length > 1) {
-    throw new ValidationError('A reading with no side is saved on its own.', 'MOBILITY_SIDE_INVALID');
-  }
+  if (sides.includes('none') && sides.length > 1) throw new ValidationError('A reading with no side is saved on its own.', 'MOBILITY_SIDE_INVALID');
   const administeredOn = parseDate(input.administeredOn, input.today);
   if (input.note !== undefined && input.note !== null && typeof input.note !== 'string') {
     throw new ValidationError('The note must be text.', 'ASSESSMENT_NOTE_INVALID');

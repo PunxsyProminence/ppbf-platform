@@ -21,9 +21,6 @@ jest.mock('@/components/RoleStandaloneView', () => ({
   default: ({ children }: { readonly children: ReactNode }) => <div>{children}</div>,
 }));
 
-// The mobility panel fetches on its own and has its own suite (MobilityTestsPanel.test.tsx).
-jest.mock('@/components/MobilityTestsPanel', () => ({ __esModule: true, default: () => null }));
-
 const PAYLOAD = {
   ok: true,
   jump_protocols: [

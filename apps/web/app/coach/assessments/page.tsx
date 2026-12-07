@@ -8,7 +8,6 @@ import { apiBase } from '@/lib/apiBase';
 import { NOT_WRITTEN_YET, equipmentLabel } from '@/src/lib/drillPresentation';
 import { formatGymDay } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
-import MobilityTestsPanel from '@/components/MobilityTestsPanel';
 import { ASSESSMENTS_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 
@@ -589,8 +588,6 @@ export default function CoachAssessmentsPage() {
             </section>
           </>
         )}
-
-        {athleteId && <MobilityTestsPanel key={athleteId} athleteId={athleteId} athleteName={athleteName} />}
       </div>
     </RoleStandaloneView>
   );
