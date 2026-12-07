@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
+import CoachIndependentMarker from '@/components/CoachIndependentMarker';
 import CoachMentorshipPairing from '@/components/CoachMentorshipPairing';
 import CoachMilestoneMarker from '@/components/CoachMilestoneMarker';
 import CoachRecognitionPad, { type RosterAthlete } from '@/components/CoachRecognitionPad';
@@ -78,6 +79,7 @@ function CoachRecognitionRoom() {
           <CoachRecognitionPad onSent={() => setSentCount((count) => count + 1)} />
           <SentRecognitions roster={roster} rosterState={rosterState} reloadKey={sentCount} />
           <CoachMilestoneMarker roster={roster} />
+          <CoachIndependentMarker roster={roster} />
           <CoachMentorshipPairing roster={roster} />
         </div>
       </div>

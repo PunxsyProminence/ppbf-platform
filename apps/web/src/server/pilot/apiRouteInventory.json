@@ -272,6 +272,68 @@
     }
   },
   {
+    "id": "app/api/pilot/achievements/independent/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/achievements/independent",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin",
+      "athlete",
+      "parent"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane SKILL-1 (CAP-F-013). requireRole independent/route.ts:56 (the milestones reader set); assertActorCanAccessAthlete :58. Lists one athlete's independent-execution marks. Staff (coach, admin) read ids; athlete and parent read the family shape with no account, mark, session or attempt id.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,athlete,coach,organization_admin,parent"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/achievements/independent/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/achievements/independent",
+    "gate": "requirePrincipal + requireRole + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane SKILL-1 (CAP-F-013). requireRole :73 (INDEPENDENT_EXECUTION_WRITER_ROLES: coach, organization_admin, admin; athlete and parent refused); assertActorCanAccessAthlete :77; writer taken from the session. Marks a drill as first done on their own (markIndependentExecution) or, with withdraw: true and a required reason, withdraws a mark (withdrawIndependentExecution, never deleted, Q3 B). Audit event in the same transaction; the table's guard trigger re-checks the writer is staff of the athlete's gym.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "<[...INDEPENDENT_EXECUTION_WRITER_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/achievements/recognition/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/achievements/recognition",
