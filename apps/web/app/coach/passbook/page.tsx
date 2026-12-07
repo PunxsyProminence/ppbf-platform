@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import AthleteRecordLinks from '@/components/AthleteRecordLinks';
+import BehaviourPatternReview from '@/components/BehaviourPatternReview';
 import BehaviourReportsList from '@/components/BehaviourReportsList';
 import { GoalDetail, SessionDetail } from '@/components/RecordDetails';
 import { PASSBOOK_PAGE } from '@/components/athleteRecordPages';
@@ -368,6 +369,10 @@ export default function CoachPassbookPage() {
             {/* What coaches reported this athlete did, read only and staff only
                 (lane REC, REC-2; OD-2026-10-17-022 ruling 2). One read per book. */}
             <BehaviourReportsList key={book.athlete.athlete_id} athleteId={book.athlete.athlete_id} />
+
+            {/* Those reports' recurring patterns at a dated review point, read only and staff only
+                (lane FPR-1, CAP-O-018; OD-2026-11-21-004 LL-Q2 A). */}
+            <BehaviourPatternReview key={`patterns-${book.athlete.athlete_id}`} athleteId={book.athlete.athlete_id} />
           </>
         )}
       </div>

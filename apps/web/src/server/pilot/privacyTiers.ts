@@ -621,6 +621,7 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     tier: 'organization',
     enforcedBy: [
       '../../../app/api/pilot/coach/behaviour-keys/route.ts#GET',
+      '../../../app/api/pilot/coach/behaviour-patterns/route.ts#GET',
       'behaviourObservations.ts#listBehaviourKeys',
     ],
     note:

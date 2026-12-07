@@ -17452,6 +17452,36 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/behaviour-patterns/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/behaviour-patterns",
+    "gate": "requirePrincipal + requireRole(PATTERN_REVIEW_ROLES) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane FPR-1 (CAP-O-018). One athlete's recurring behaviour patterns at a dated review point (a gym day that has ended; LL-Q2 A), through the tier engine as it is. Staff only (OD-2026-10-17-022 ruling 2); a refused athlete is a hidden 404. Returns a whitelist: no report ids, coach account ids, coach-pair figures, policy ids or notes.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/behaviour-windows/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/behaviour-windows",
