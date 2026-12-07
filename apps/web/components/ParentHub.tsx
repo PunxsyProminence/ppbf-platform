@@ -1914,6 +1914,7 @@ export default function ParentHub() {
                 usage={[
                   'Review what is being worked on now and when it is due',
                   'Make time and space for the practice at home',
+                  'Recovery homework: press Mark done when it has been done at home, and the coach sees it',
                   'Open Progress Visibility for the logged work'
                 ]}
                 mistakes={[
