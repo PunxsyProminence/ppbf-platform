@@ -1,21 +1,12 @@
 /*
- * GOAL OVERLAP (CAP-C-012, lane GOAL-1; plan docs/current/GOAL1_PLAN.md
- * section 2, accepted in the OVERWATCH GO on #2486).
- *
- * Which of one athlete's open goals overlap, and why. Fixed rules on fields the
- * goals already hold: the title, and the category of a SMART goal. No AI, no
- * stemming, no synonyms, no weights, no scores. Pure: no I/O, client-safe.
- *
- *   OV-1 same words    the titles are equal once lower-cased, stripped of
- *                      punctuation and with spaces collapsed
- *   OV-2 shared words  the titles share two or more key words, or share every
- *                      key word of the shorter one (at least one)
- *   OV-3 same area     both are SMART athlete goals with the same category
- *
- * Overlapping pairs join into groups. Goals the coach has already linked are
- * shown as their link and are not suggested to each other again; a goal outside
- * every link that overlaps a linked goal is suggested with it, and linking that
- * suggestion adds it to the link (goalLinks.ts). Nothing here changes a goal.
+ * GOAL OVERLAP (CAP-C-012, lane GOAL-1; docs/current/GOAL1_PLAN.md section 2).
+ * Which of one athlete's open goals overlap, and why, by fixed rules on fields
+ * the goals already hold. No AI, stemming, synonyms, weights or scores. Pure.
+ *   OV-1 same words    titles equal once lower-cased, punctuation gone, spaces collapsed
+ *   OV-2 shared words  two or more key words shared, or every key word of the shorter title
+ *   OV-3 same area     both SMART athlete goals with the same category
+ * Overlapping pairs join into groups. Goals already in one link are not
+ * suggested to each other again. Nothing here changes a goal.
  */
 
 export type GoalSource = 'athlete' | 'family';
@@ -24,14 +15,10 @@ export interface OverlapGoal {
   source: GoalSource;
   goal_id: string;
   title: string;
-  /** A SMART athlete goal's category; null for every other goal. */
-  category: string | null;
-  /** True only for an athlete's SMART goal (OV-3 compares only these). */
-  smart: boolean;
-  /** Who set it, as the coach's reader already names them. */
+  category: string | null; // an athlete's SMART goal only
+  smart: boolean; // OV-3 compares only these
   set_by: string;
-  /** Still being worked on: only open goals are compared. */
-  open: boolean;
+  open: boolean; // only open goals are compared
 }
 
 export type OverlapReason =
@@ -58,15 +45,11 @@ export interface LinkMemberInput {
 
 export interface LinkedGroup {
   link_id: string;
-  /** Lead first, then in the order the readers listed them. A member whose
-   *  goal no reader returns (a family goal since retired) has no title. */
+  /** Lead first. `goal` is null when no reader returns it (a family goal since retired). */
   members: Array<{ source: GoalSource; goal_id: string; is_lead: boolean; goal: OverlapGoal | null }>;
 }
 
-/**
- * Plain English function words, never key words. Exported so the test and the
- * coach can see exactly which words are ignored; nothing else is.
- */
+/** Plain English function words, never key words; nothing else is ignored. */
 export const IGNORED_WORDS: readonly string[] = [
   'about', 'after', 'all', 'also', 'and', 'any', 'are', 'before', 'but', 'can', 'each', 'every',
   'for', 'from', 'get', 'got', 'had', 'has', 'have', 'her', 'him', 'his', 'how', 'into', 'its',
@@ -110,10 +93,7 @@ export function overlapReasons(a: OverlapGoal, b: OverlapGoal): OverlapReason[] 
   return reasons;
 }
 
-/**
- * The suggested groups and the coach's links for one athlete. `goals` is every
- * goal the coach's readers returned, open or not; `links` is the live links.
- */
+/** `goals`: every goal the coach's readers returned, open or not; `links`: the live links. */
 export function findGoalOverlaps(
   goals: OverlapGoal[],
   links: Array<{ link_id: string; members: LinkMemberInput[] }>,

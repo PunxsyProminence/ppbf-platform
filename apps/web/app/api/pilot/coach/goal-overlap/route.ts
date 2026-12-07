@@ -1,23 +1,14 @@
-// /api/pilot/coach/goal-overlap -- which of one athlete's open goals overlap,
-// and the coach's links between them (CAP-C-012, lane GOAL-1, PR GOAL-1b; plan
-// docs/current/GOAL1_PLAN.md sections 2-4, OVERWATCH GO on #2486).
-//
-// GET ?athlete_id=: the athlete's goals and the child's family goals, read with
-// the readers the coach already has (getGoalsByAthlete, as goals/list sends a
-// coach; listFamilyGoalsForStaff, as coach/family-goals does), run through the
-// fixed rules in src/lib/goalOverlap.ts, plus the live links. Each goal goes out
-// as named fields only: source, goal_id, title, category (an athlete's SMART
-// goal only), set_by, open. No why_it_matters, own_words, support_action,
-// metric, progress or account id.
-// POST { athlete_id, action: 'link', goals: [{ source, goal_id }, ...], lead? }
-//      { athlete_id, action: 'lead', link_id, goal }
-//      { athlete_id, action: 'unlink', link_id }
-// writes pilot.goal_links only, through goalLinks.ts. No goal is written: not a
-// title, status, progress, date or a family's words.
-//
-// Coach only (plan section 4). The athlete gate is assertActorCanAccessAthlete.
-// The gym and the writer come from the session, never the body. Nothing is sent
-// to anyone; no warning, gate or block is added anywhere.
+// /api/pilot/coach/goal-overlap: one athlete's overlapping goals, and the coach's
+// links between them (CAP-C-012, lane GOAL-1b; docs/current/GOAL1_PLAN.md 2-4).
+// GET ?athlete_id=: the goals the coach already reads (getGoalsByAthlete as
+//   goals/list sends a coach; listFamilyGoalsForStaff), the fixed rules in
+//   src/lib/goalOverlap.ts and the live links. Named fields only: no
+//   why_it_matters, own_words, support_action, metric, progress or account id.
+// POST { athlete_id, action: 'link', goals, lead? } | { ..., action: 'lead',
+//   link_id, goal } | { ..., action: 'unlink', link_id }: pilot.goal_links only,
+//   through goalLinks.ts. No goal is ever written.
+// Coach only; athlete gate assertActorCanAccessAthlete; gym and writer from the
+// session, never the body. No warning, gate or block is added anywhere.
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { findGoalOverlaps, type OverlapGoal } from '@/src/lib/goalOverlap';
@@ -30,7 +21,7 @@ import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
 
-/** As many of the athlete's goals as goals/list sends a coach by default. */
+// goals/list's default for a coach.
 const ATHLETE_GOAL_LIMIT = 200;
 
 function athleteIdFrom(value: unknown): string {
@@ -45,8 +36,7 @@ async function readPool(organizationId: string, athleteId: string): Promise<Over
     listFamilyGoalsForStaff(organizationId, athleteId),
   ]);
   return [
-    // Only the athlete writes these (goals, goals/update, goals/personal admit
-    // the athlete alone), so every one was set by the athlete.
+    // Only the athlete writes these (goals, goals/update, goals/personal).
     ...athleteGoals.map((g): OverlapGoal => {
       const smart = g.goal_kind !== 'own_words';
       return {
@@ -59,8 +49,7 @@ async function readPool(organizationId: string, athleteId: string): Promise<Over
         open: g.status !== 'completed',
       };
     }),
-    // Retired goals are already left out by the reader; set_by is the reader's
-    // own ("A guardian", or the staff member's name).
+    // The reader leaves retired goals out and names who set each.
     ...familyGoals.map((f): OverlapGoal => ({
       source: 'family',
       goal_id: f.goal_id,
