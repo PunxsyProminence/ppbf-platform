@@ -118,7 +118,7 @@ export const JOB_BARS: Partial<Record<ClubRole, JobBar>> = {
         label: 'Plan',
         items: pages(
           '/coach/class-plans', '/coach/workout-templates', '/coach/session-scripts', '/coach/drills',
-          '/coach/cue-library', '/coach/library', '/admin/program-phases',
+          '/coach/cue-library', '/coach/doctrine', '/coach/library', '/admin/program-phases',
         ),
       },
       // "roster with clearance and holds > Athlete safety page": Clearance Board, then Athlete Safety (the
