@@ -930,6 +930,27 @@ const ATHLETE_PROMOTED_AND_LIVE = `
        )`;
 
 /**
+ * "This gym marked its drill for this reference safe to do at home" (lane
+ * HOME-1, CAP-L-014; drillHomeSafeMarks.ts). Correlated on `d` like
+ * ATHLETE_PROMOTED_AND_LIVE and only ever added beside it, so it can narrow
+ * that set and never widen it. The mark is kept on the gym's drill LINEAGE,
+ * and the drill must be the live one pinning this exact version. Both
+ * organization terms are the tenant boundary: lineage ids are per-gym strings
+ * and another gym may hold the same one.
+ */
+const HOME_SAFE_MARKED = `
+       exists (
+         select 1
+         from pilot.drills od
+         join pilot.drill_home_safe_marks m
+           on m.organization_id = od.organization_id
+          and m.lineage_id = od.lineage_id
+         where od.organization_id = d.organization_id
+           and od.reference_drill_id = d.drill_id
+           and od.active
+       )`;
+
+/**
  * The athlete select list, written out rather than derived from DRILL_FIELDS.
  *
  * Nothing forbidden is even FETCHED. The projection functions below are the
@@ -1187,13 +1208,21 @@ export function toAthleteUniversalStopRule(row: UniversalStopRuleRow): AthleteUn
  * can never see. The promoted set is small by construction: it is what one gym
  * adopted, not the 119-drill corpus.
  */
-export async function listAthleteDrillLibrary(organizationId: string): Promise<AthleteDrillSummary[]> {
+export async function listAthleteDrillLibrary(
+  organizationId: string,
+  options: { homeSafeOnly?: boolean } = {},
+): Promise<AthleteDrillSummary[]> {
+  // `homeSafeOnly` (lane HOME-1): only the drills this gym marked safe to do at
+  // home -- the parent's home list. It narrows which drills; what each drill
+  // carries is the same projection (OD-2026-10-08-008 D9).
+  const homeSafe = options.homeSafeOnly === true ? `
+       and${HOME_SAFE_MARKED}` : '';
   const drills = await query<AthleteDrillScalarRow>(
     `select ${ATHLETE_DRILL_FIELDS}
      from pilot.drill_library d
      where d.organization_id = $1
        and d.active
-       and${ATHLETE_PROMOTED_AND_LIVE}
+       and${ATHLETE_PROMOTED_AND_LIVE}${homeSafe}
      order by d.name`,
     [organizationId],
   );
@@ -1213,7 +1242,7 @@ export async function listAthleteDrillLibrary(organizationId: string): Promise<A
        on d.organization_id = c.organization_id and d.drill_id = c.drill_id
      where c.organization_id = $1
        and d.active
-       and${ATHLETE_PROMOTED_AND_LIVE}
+       and${ATHLETE_PROMOTED_AND_LIVE}${homeSafe}
      order by c.cue_family asc, c.cue_text asc`,
     [organizationId],
   );

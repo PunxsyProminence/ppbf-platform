@@ -988,3 +988,61 @@ describe('PATCH /api/pilot/drill-library (edit a library drill)', () => {
     expect(mockEdit).not.toHaveBeenCalled();
   });
 });
+
+// Lane HOME-1b (CAP-L-014): home_safe=1 narrows the non-author list to the
+// drills the gym marked safe to do at home -- the Parent Hub's home list. The
+// same projection, read in the session's organization; any other value is
+// refused, and the role gate still answers first.
+describe('home_safe=1 narrows the non-author list (lane HOME-1b)', () => {
+  it.each<PilotRole>(['parent', 'athlete', 'volunteer', 'staff', 'platform_owner'])(
+    'a %s list with home_safe=1 asks for the marked drills only, in the session organization',
+    async (role) => {
+      mockRequirePrincipal.mockResolvedValue(principal(role));
+      mockAthleteList.mockResolvedValue([{ drill_id: 'drl-9', name: 'Catch and Return' }]);
+
+      const response = await GET(getRequest('home_safe=1&organization_id=org-other'));
+
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(Object.keys(body)).toEqual(['drills']);
+      expect(body.drills).toEqual([{ drill_id: 'drl-9', name: 'Catch and Return' }]);
+      expect(mockAthleteList.mock.calls).toEqual([['org-1', { homeSafeOnly: true }]]);
+      expect(mockList).not.toHaveBeenCalled();
+      expect(mockHomeSafe).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    'home_safe=0', 'home_safe=true', 'home_safe=', 'home_safe=yes',
+    // A second value is refused too, whichever comes first.
+    'home_safe=1&home_safe=0', 'home_safe=0&home_safe=1', 'home_safe=1&home_safe=1',
+  ])('refuses %s with 400 and reads nothing', async (query) => {
+    mockRequirePrincipal.mockResolvedValue(principal('parent'));
+
+    const response = await GET(getRequest(query));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Unsupported home_safe: send home_safe=1 or leave it out' });
+    expect(mockAthleteList).not.toHaveBeenCalled();
+  });
+
+  it('answers the board 403 before the parameter is read', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('board'));
+
+    const response = await GET(getRequest('home_safe=nonsense'));
+
+    expect(response.status).toBe(403);
+    expect(mockAthleteList).not.toHaveBeenCalled();
+  });
+
+  it('leaves an author list as it was: the coach shape, unfiltered by the mark', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    mockList.mockResolvedValue([]);
+
+    const response = await GET(getRequest('home_safe=1'));
+
+    expect(response.status).toBe(200);
+    expect(mockList).toHaveBeenCalledTimes(1);
+    expect(mockAthleteList).not.toHaveBeenCalled();
+  });
+});
