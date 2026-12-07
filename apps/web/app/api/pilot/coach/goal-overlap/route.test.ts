@@ -235,6 +235,15 @@ describe('GET: what leaves the server', () => {
     expect(Object.keys(goal).sort()).toEqual(['category', 'goal_id', 'set_by', 'source', 'title']);
   });
 
+  test('category goes out only for an athlete\'s SMART goal', async () => {
+    mockAthleteGoals.mockResolvedValue([
+      athleteGoal('g1', 'Make weight', { category: 'Boxing' }),
+      athleteGoal('g2', 'Make weight', { goal_kind: 'own_words', category: 'Boxing' }),
+    ]);
+    const body = (await readOverlaps()) as unknown as { suggested: Array<{ goals: Array<{ goal_id: string; category: string | null }> }> };
+    expect(Object.fromEntries(body.suggested[0].goals.map((g) => [g.goal_id, g.category]))).toEqual({ g1: 'Boxing', g2: null });
+  });
+
   test('who set each goal: the athlete, or the family reader\'s own label', async () => {
     mockAthleteGoals.mockResolvedValue([athleteGoal('g1', 'Make weight')]);
     mockFamilyGoals.mockResolvedValue([familyGoal(FAM_1, 'Make weight'), familyGoal(FAM_2, 'Make weight', { set_by: 'Coach Pat' })]);
