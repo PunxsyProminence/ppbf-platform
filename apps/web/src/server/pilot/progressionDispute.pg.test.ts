@@ -65,6 +65,8 @@ jest.mock('./db', () => ({
 
 import {
   assignDrill,
+  getAthleteAssignments,
+  getDrillAssignmentById,
   recordCompletion,
   verifyCompletion,
 } from './progression';
@@ -169,13 +171,13 @@ async function seededDatabase(): Promise<Client> {
  * `key` names the case, so a fixture row is traceable to the test that made
  * it -- every test seeds its own, and none reads another's.
  */
-async function seedOpenAssignment(key: string, frequencyPerWeek?: number): Promise<string> {
+async function seedOpenAssignment(key: string, frequencyPerWeek?: number, gapType = 'technique'): Promise<string> {
   const gapId = `gap-dispute-${key}`;
   await seededClient.query(
     `insert into pilot.progression_gaps
        (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description, detected_from)
-     values ($1, $2, $3, $4, 'technique', 'Drops the right hand', 'coach_observation')`,
-    [gapId, ORG_ID, ATHLETE_ID, COACH_ID],
+     values ($1, $2, $3, $4, $5, 'Drops the right hand', 'coach_observation')`,
+    [gapId, ORG_ID, ATHLETE_ID, COACH_ID, gapType],
   );
   const assignment = await assignDrill({
     organizationId: ORG_ID,
@@ -301,5 +303,45 @@ describe('disputed completions (real database)', () => {
 
     expect(verified?.verification_status).toBe('verified');
     expect(await progress(assignmentId)).toEqual({ completion_percentage: 100, status: 'completed' });
+  });
+});
+
+// RECOVERY HOMEWORK (lane REC-1, CAP-L-008). is_recovery is computed in SQL
+// from the gap behind the work, so only a real database proves it: every read
+// path that uses ASSIGNMENT_FIELDS (the list, the by-id read the completions
+// route checks, and the writer's own answer, which selects from a CTE) says
+// yes for work set against a Recovery need and no for any other.
+describe('recovery homework is known from the gap behind it (real database)', () => {
+  test('work against a Recovery need reads is_recovery true; other work false, on every read path', async () => {
+    const recoveryId = await seedOpenAssignment('recovery-homework', 1, 'recovery');
+    const techniqueId = await seedOpenAssignment('technique-work', 1, 'technique');
+
+    expect((await getDrillAssignmentById(ORG_ID, recoveryId))?.is_recovery).toBe(true);
+    expect((await getDrillAssignmentById(ORG_ID, techniqueId))?.is_recovery).toBe(false);
+
+    const listed = await getAthleteAssignments(ORG_ID, ATHLETE_ID);
+    expect(listed.find((row) => row.assignment_id === recoveryId)?.is_recovery).toBe(true);
+    expect(listed.find((row) => row.assignment_id === techniqueId)?.is_recovery).toBe(false);
+
+    // The writer answers through the same field list, from its CTE.
+    await seededClient.query(
+      `insert into pilot.progression_gaps
+         (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description, detected_from)
+       values ('gap-dispute-writer-answer', $1, $2, $3, 'recovery', 'Easier week', 'coach_observation')`,
+      [ORG_ID, ATHLETE_ID, COACH_ID],
+    );
+    const written = await assignDrill({
+      organizationId: ORG_ID,
+      gapId: 'gap-dispute-writer-answer',
+      athleteId: ATHLETE_ID,
+      assignedByAccountId: COACH_ID,
+      drillId: DRILL_ID,
+    });
+    expect(written.is_recovery).toBe(true);
+  });
+
+  test('another organization reading the same id finds nothing, recovery or not', async () => {
+    const recoveryId = await seedOpenAssignment('recovery-other-org', 1, 'recovery');
+    expect(await getDrillAssignmentById('org-somewhere-else', recoveryId)).toBeNull();
   });
 });

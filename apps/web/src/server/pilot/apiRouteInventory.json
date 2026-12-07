@@ -12217,12 +12217,13 @@
     "id": "app/api/pilot/progression/completions/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/progression/completions",
-    "gate": "requirePrincipal + requireRole([athlete,coach,admin,organization_admin]) + assertActorCanAccessAthlete; verify branch adds requireRole([coach,admin,organization_admin])",
+    "gate": "requirePrincipal + requireRole([athlete,coach,admin,organization_admin,parent]) + assertActorCanAccessAthlete; parent branch: recovery work only (guardianMayMarkDone), no reps/notes/verify, family projection; verify branch adds requireRole([coach,admin,organization_admin])",
     "rolesAdmitted": [
       "athlete",
       "coach",
       "organization_admin",
-      "admin"
+      "admin",
+      "parent"
     ],
     "athleteData": true,
     "writes": true,
@@ -12230,7 +12231,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Records a drill completion for athlete_id (route.ts:93-110) or verifies a completion (route.ts:62-86). Both branches call assertActorCanAccessAthlete (route.ts:69, 93), restricting athlete to self and coach to assigned/covered. Parent cannot log completions. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
+    "notes": "Records a drill completion for athlete_id (route.ts:93-110) or verifies a completion (route.ts:62-86). Both branches call assertActorCanAccessAthlete (route.ts:69, 93), restricting athlete to self and coach to assigned/covered. A linked parent may mark recovery homework done (lane REC-1, CAP-L-008; guardianMarksDone): assertActorCanAccessAthlete, then the assignment must be recovery work, no reps/notes/verify, answered with toFamilyCompletion; every other assignment stays read-only for a parent. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -12240,7 +12241,7 @@
         "assertActorCanAccessAthlete"
       ],
       "roleLiterals": [
-        "admin,athlete,coach,organization_admin",
+        "admin,athlete,coach,organization_admin,parent",
         "admin,coach,organization_admin"
       ]
     }

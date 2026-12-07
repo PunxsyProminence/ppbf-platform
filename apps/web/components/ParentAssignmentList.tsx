@@ -24,7 +24,14 @@ import {
    completion is logged by the athlete and verified by a coach; the
    completions route refuses a guardian's write (its read sends a guardian
    each entry without its notes). A family supports the practice and
-   reads the record. */
+   reads the record.
+
+   ONE EXCEPTION, RECOVERY HOMEWORK (lane REC-1, CAP-L-008; Overwatch GO on
+   PR #2485). Work the coach set against a Recovery need says so, and while it
+   is open the family can mark it done: one tick, no reps or notes, which the
+   coach sees and checks like an athlete's log. The server holds the same rule
+   (guardianMayMarkDone); this screen draws the button only where it would be
+   accepted. */
 
 type AssignmentStatus = 'assigned' | 'in_progress' | 'completed' | 'incomplete' | 'cancelled';
 
@@ -40,7 +47,14 @@ interface FamilyAssignment {
   due_date?: string | null;
   status: AssignmentStatus;
   assigned_by_name?: string;
+  is_recovery?: boolean;
 }
+
+/* The family's tick on one piece of recovery homework, for the child it was
+   made for. Kept here rather than in the card, so the answer survives the
+   re-read that may move the card from "Working on now" to "Done or closed". */
+type Tick = { athleteId: string; assignmentId: string; state: 'saving' | 'done' | 'failed' };
+type MarkDone = { tick: Tick | null; onMarkDone: (assignmentId: string) => void };
 
 const STATUSES: readonly AssignmentStatus[] = ['assigned', 'in_progress', 'completed', 'incomplete', 'cancelled'];
 const ACTIVE: readonly AssignmentStatus[] = ['assigned', 'in_progress'];
@@ -68,13 +82,21 @@ function isFamilyAssignment(value: unknown): value is FamilyAssignment {
     && STATUSES.includes(row.status as AssignmentStatus);
 }
 
-function AssignmentCard({ assignment, step }: { assignment: FamilyAssignment; step: IssuedWorkoutStepView | null }) {
+function AssignmentCard({ assignment, step, markDone }: {
+  assignment: FamilyAssignment;
+  step: IssuedWorkoutStepView | null;
+  markDone: MarkDone;
+}) {
   const mark = STATUS_MARK[assignment.status as Exclude<AssignmentStatus, 'cancelled'>];
   const Heading = step ? 'h6' : 'h4';
+  const recovery = assignment.is_recovery === true;
+  const tick = markDone.tick?.assignmentId === assignment.assignment_id ? markDone.tick : null;
+  const name = assignment.drill_display_name || assignment.drill_name;
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
         <div>
+          {recovery ? <p className="t-eyebrow" data-testid="recovery-homework">Recovery homework</p> : null}
           {step ? <p className="t-label">Step {step.ordinal}</p> : null}
           <Heading className="t-body font-semibold">
             {assignment.drill_display_name || assignment.drill_name}
@@ -118,13 +140,32 @@ function AssignmentCard({ assignment, step }: { assignment: FamilyAssignment; st
           </div>
         ) : null}
       </dl>
+      {recovery && ACTIVE.includes(assignment.status) ? (
+        <button
+          type="button"
+          className="btn mt-[var(--s4)]"
+          disabled={tick?.state === 'saving'}
+          aria-label={`Mark done: ${name}`}
+          onClick={() => markDone.onMarkDone(assignment.assignment_id)}
+        >
+          {tick?.state === 'saving' ? 'Marking…' : 'Mark done'}
+        </button>
+      ) : null}
+      {/* Always present on recovery work, so a screen reader is listening
+          before the answer is written into it. */}
+      {recovery ? (
+        <p role="status" aria-live="polite" className="t-body mt-[var(--s2)]">
+          {tick?.state === 'done' ? 'Marked done. Your coach will see it.' : null}
+          {tick?.state === 'failed' ? 'Could not mark this done. Try again.' : null}
+        </p>
+      ) : null}
     </>
   );
 }
 
 type Section = AssignedWorkSection<FamilyAssignment, DatedIssuedWorkout>;
 
-function AssignmentGroup({ heading, sections }: { heading: string; sections: Section[] }) {
+function AssignmentGroup({ heading, sections, markDone }: { heading: string; sections: Section[]; markDone: MarkDone }) {
   const headingId = useId();
   if (sections.length === 0) return null;
   return (
@@ -134,7 +175,7 @@ function AssignmentGroup({ heading, sections }: { heading: string; sections: Sec
         if (section.kind === 'assignment') {
           return (
             <article key={section.key} className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)]" data-testid="assignment">
-              <AssignmentCard assignment={section.assignment} step={null} />
+              <AssignmentCard assignment={section.assignment} step={null} markDone={markDone} />
             </article>
           );
         }
@@ -159,7 +200,7 @@ function AssignmentGroup({ heading, sections }: { heading: string; sections: Sec
                 <h5 key={part.key} className="t-label">{part.block.replace(/_/g, ' ')}</h5>
               ) : (
                 <div key={part.key} className="border-l-4 border-[color:var(--brass-700)] pl-[var(--s4)]" data-testid="issued-workout-step">
-                  <AssignmentCard assignment={part.assignment} step={part.step} />
+                  <AssignmentCard assignment={part.assignment} step={part.step} markDone={markDone} />
                 </div>
               )))}
             </div>
@@ -172,6 +213,10 @@ function AssignmentGroup({ heading, sections }: { heading: string; sections: Sec
 
 export default function ParentAssignmentList({ athleteId }: { readonly athleteId: string }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [tick, setTick] = useState<Tick | null>(null);
+  // Bumped after a tick is saved, so the list is read again and shows the
+  // status the server now holds, never one this screen guessed.
+  const [readCount, setReadCount] = useState(0);
 
   /* One read per child, keyed by athlete. Switching child aborts the read for
      the child left behind, and the aborted checks below stop an answer that
@@ -207,9 +252,33 @@ export default function ParentAssignmentList({ athleteId }: { readonly athleteId
       }
     })();
     return () => controller.abort();
-  }, [athleteId]);
+  }, [athleteId, readCount]);
 
   const shown = loaded?.athleteId === athleteId ? loaded : null;
+
+  const onMarkDone = (assignmentId: string) => {
+    const forAthlete = athleteId;
+    setTick({ athleteId: forAthlete, assignmentId, state: 'saving' });
+    void (async () => {
+      let saved = false;
+      try {
+        const response = await fetch(`${apiBase()}/api/pilot/progression/completions`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ assignment_id: assignmentId, athlete_id: forAthlete }),
+        });
+        saved = response.ok;
+      } catch {
+        saved = false;
+      }
+      // An answer for a child no longer on screen is not drawn: the keyed
+      // match below drops it.
+      setTick({ athleteId: forAthlete, assignmentId, state: saved ? 'done' : 'failed' });
+      if (saved) setReadCount((count) => count + 1);
+    })();
+  };
+  const markDone: MarkDone = { tick: tick?.athleteId === athleteId ? tick : null, onMarkDone };
 
   return (
     <div className="space-y-[var(--s5)]">
@@ -234,8 +303,8 @@ export default function ParentAssignmentList({ athleteId }: { readonly athleteId
           : section.parts.some((part) => part.kind === 'step' && ACTIVE.includes(part.assignment.status)));
         return (
           <>
-            <AssignmentGroup heading="Working on now" sections={sections.filter(isOpen)} />
-            <AssignmentGroup heading="Done or closed" sections={sections.filter((section) => !isOpen(section))} />
+            <AssignmentGroup heading="Working on now" sections={sections.filter(isOpen)} markDone={markDone} />
+            <AssignmentGroup heading="Done or closed" sections={sections.filter((section) => !isOpen(section))} markDone={markDone} />
           </>
         );
       })()}

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
+import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import {
   completionOnCancelledWork,
   recordCompletion,
@@ -8,11 +9,14 @@ import {
   getAssignmentCompletions,
   getCompletionById,
   getDrillAssignmentById,
+  guardianMayMarkDone,
+  guardianMayNotMarkDone,
   readsFullCompletions,
   toFamilyCompletion,
 } from '@/src/server/pilot/progression';
+import { ForbiddenError, PilotError, ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, requirePrincipal, requireRole, jsonError } from '@/src/server/pilot/http';
-import { medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
+import { MEDICAL_RESTRICTION_REFUSAL_CODE, medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 
 export const runtime = 'nodejs';
 
@@ -59,7 +63,11 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
-    requireRole(principal, ['athlete', 'coach', 'admin', 'organization_admin']);
+    // 'parent' is admitted for one thing only: marking recovery homework done
+    // (lane REC-1, CAP-L-008; Overwatch GO on PR #2485). That branch is the
+    // first thing below and it returns; a guardian never reaches the athlete's
+    // or the coach's paths.
+    requireRole(principal, ['athlete', 'coach', 'admin', 'organization_admin', 'parent']);
 
     const body = (await request.json()) as {
       assignment_id?: string;
@@ -70,6 +78,10 @@ export async function POST(request: NextRequest) {
       verify?: boolean;
       verified?: boolean;
     };
+
+    if (principal.role === 'parent') {
+      return await guardianMarksDone(principal, body);
+    }
 
     // Coach/admin verifying an existing athlete-logged completion. No new
     // completion row is written; only the verification_status flips.
@@ -167,5 +179,72 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(withNote(completion), { status: 201 });
   } catch (error) {
     return jsonError(error);
+  }
+}
+
+/* A LINKED GUARDIAN MARKS RECOVERY HOMEWORK DONE.
+
+   - Who: a guardian linked to this child. assertActorCanAccessAthlete is the
+     same check the family's read of the assignments makes, so a guardian of
+     another family, of another gym's child, or whose link went dormant at 18
+     is refused before anything is read about the work.
+   - What: recovery work only (guardianMayMarkDone). Every other assignment
+     stays read-only for a guardian (WO-PH-03, Q1 = B).
+   - How much: the tick and nothing else. Reps, notes and verification are the
+     athlete's and the coach's, so a request carrying any of them is refused,
+     not silently trimmed.
+   - The entry is 'pending' until a coach checks it, exactly like an
+     athlete's log, and the answer is the family projection: no notes.
+   - A restriction refusal from the writer reaches a guardian as a plain
+     "not saved" sentence; the coach sees the restriction where they always do. */
+async function guardianMarksDone(
+  principal: PilotPrincipal,
+  body: {
+    assignment_id?: string;
+    athlete_id?: string;
+    completion_id?: string;
+    reps_completed?: number;
+    notes?: string;
+    verify?: boolean;
+    verified?: boolean;
+  },
+) {
+  const offered = (['completion_id', 'reps_completed', 'notes', 'verify', 'verified'] as const)
+    .filter((field) => body[field] !== undefined && body[field] !== null);
+  if (offered.length > 0) {
+    throw new ValidationError(
+      `A parent or guardian marks recovery homework done and nothing more: ${offered.join(', ')} not accepted.`,
+      'GUARDIAN_TICK_ONLY',
+    );
+  }
+  if (typeof body.assignment_id !== 'string' || typeof body.athlete_id !== 'string') {
+    throw new Error('Missing assignment_id or athlete_id');
+  }
+
+  await assertActorCanAccessAthlete(principal, body.athlete_id);
+
+  const assignment = await getDrillAssignmentById(principal.organizationId, body.assignment_id);
+  if (!assignment || assignment.athlete_id !== body.athlete_id) {
+    return hiddenNotFound();
+  }
+  if (assignment.status === 'cancelled') {
+    throw completionOnCancelledWork();
+  }
+  if (!guardianMayMarkDone(assignment)) {
+    throw guardianMayNotMarkDone();
+  }
+
+  try {
+    const completion = await recordCompletion({
+      organizationId: principal.organizationId,
+      assignmentId: body.assignment_id,
+      athleteId: body.athlete_id,
+    });
+    return NextResponse.json(toFamilyCompletion(completion), { status: 201 });
+  } catch (error) {
+    if (error instanceof PilotError && error.code === MEDICAL_RESTRICTION_REFUSAL_CODE) {
+      throw new ForbiddenError('Not saved: this one cannot be marked done today. Ask the coach.', 'GUARDIAN_TICK_NOT_SAVED');
+    }
+    throw error;
   }
 }

@@ -1108,6 +1108,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
     assigned_by_account_id: 'acct-coach-1',
     assigned_at: '2026-09-18T12:00:00.000Z',
     created_at: '2026-09-18T12:00:00.000Z',
+    is_recovery: false,
   };
 
   const LINKED: DrillAssignment = {
@@ -2031,6 +2032,7 @@ describe('A-FIN-06: a coach cancels open assigned work', () => {
     assigned_by_account_id: 'acct-coach-1',
     assigned_at: '2026-09-18T12:00:00.000Z',
     created_at: '2026-09-18T12:00:00.000Z',
+    is_recovery: false,
   };
 
   const work = (
@@ -2926,5 +2928,92 @@ describe('"Why?" on a gap card (staff shape of gap-justification)', () => {
     const why = await screen.findByTestId('gap-why-gap-1');
     expect(within(why).getByText(/could not be read/)).toBeTruthy();
     expect(within(why).queryByText(/by observation/)).toBeNull();
+  });
+});
+
+// RECOVERY HOMEWORK (lane REC-1, CAP-L-008; Overwatch GO on PR #2485). The
+// coach sees which assignments are recovery homework, which need in the picker
+// is a Recovery one, and the family's tick as a completion to check.
+describe('recovery homework on the coach page', () => {
+  const RECOVERY_GAP = { ...GAP, gap_id: 'gap-rec', gap_type: 'recovery', gap_description: 'Needs an easier week.', severity: 'medium' };
+  const assignmentRow = (id: string, name: string, overrides: Record<string, unknown> = {}) => ({
+    assignment_id: id,
+    gap_id: 'gap-rec',
+    athlete_id: 'athlete-001',
+    drill_id: null,
+    drill_name: name,
+    drill_description: `${name} at home`,
+    drill_display_name: name,
+    drill_display_description: `${name} at home`,
+    drill_difficulty: 'beginner',
+    due_date: null,
+    status: 'in_progress',
+    completion_percentage: 50,
+    frequency_per_week: 2,
+    ...overrides,
+  });
+
+  function recoveryFetch() {
+    return jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/pilot/drills')) {
+        return { ok: true, json: async () => ({ items: [{ drill_id: 'drill-walk', name: 'Walk', focus: 'Easy pace.', difficulty: 'beginner', active: true }] }) } as Response;
+      }
+      if (url.includes('/progression/gaps')) {
+        return { ok: true, json: async () => ({ items: [GAP, RECOVERY_GAP] }) } as Response;
+      }
+      if (url.includes('/progression/completions')) {
+        const id = new URL(url, 'http://localhost').searchParams.get('assignment_id');
+        const items = id === 'asg-rec'
+          ? [{ completion_id: 'c1', assignment_id: 'asg-rec', completed_at: '2026-12-06T18:00:00.000Z', reps_completed: null, notes: '', verification_status: 'pending', verified_at: null }]
+          : [];
+        return { ok: true, json: async () => ({ items }) } as Response;
+      }
+      if (url.includes('/progression/assignments')) {
+        return {
+          ok: true,
+          json: async () => ({
+            items: [
+              assignmentRow('asg-rec', 'Breathing walk', { is_recovery: true }),
+              assignmentRow('asg-tech', 'Pivot drill', { gap_id: 'gap-1', is_recovery: false }),
+            ],
+          }),
+        } as Response;
+      }
+      if (url.includes('/api/pilot/training-holds')) {
+        return { ok: true, json: async () => ({ ok: true, holds: [] }) } as Response;
+      }
+      if (url.includes('/rabbit-holes/get')) {
+        return { ok: true, json: async () => ({ ok: true, rabbit_holes: [] }) } as Response;
+      }
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    });
+  }
+
+  test('a recovery assignment carries its tag and the family tick shows under Completions; other work does not', async () => {
+    await renderWithAthlete(recoveryFetch());
+    await screen.findByText('Breathing walk');
+
+    const tags = screen.getAllByTestId('coach-recovery-homework');
+    expect(tags).toHaveLength(1);
+    expect(tags[0].textContent).toBe('Recovery homework · the family can mark it done');
+    const recoveryCard = tags[0].closest('.mat-leather') as HTMLElement;
+    expect(within(recoveryCard).getByText('Breathing walk')).toBeTruthy();
+    await waitFor(() => expect(within(recoveryCard).getByText('Completions')).toBeTruthy());
+
+    const otherCard = screen.getByText('Pivot drill').closest('.mat-leather') as HTMLElement;
+    expect(within(otherCard).queryByTestId('coach-recovery-homework')).toBeNull();
+  });
+
+  test('the gap picker names each need by its type, so a Recovery need is plain', async () => {
+    await renderWithAthlete(recoveryFetch());
+    await screen.findByText('Needs an easier week.');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Assign drill' }));
+    });
+    const picker = screen.getByLabelText('Gap') as HTMLSelectElement;
+    const labels = Array.from(picker.options).map((option) => option.textContent);
+    expect(labels).toContain('[recovery, medium] Needs an easier week.');
+    expect(labels).toContain('[technique, high] Rear foot stays flat through the cross.');
   });
 });

@@ -49,6 +49,10 @@ interface DrillAssignment {
   status: string;
   completion_percentage: number;
   frequency_per_week: number | null;
+  // Set against a Recovery need: recovery homework, which the family can mark
+  // done from home (lane REC-1, CAP-L-008). Their tick arrives as a pending
+  // completion below, checked like the athlete's own.
+  is_recovery?: boolean;
 }
 
 interface AssignmentCompletion {
@@ -1197,7 +1201,7 @@ export default function CoachProgressionIntelligencePage() {
                       <option value="">Select gap…</option>
                       {openGaps.map((g) => (
                         <option key={g.gap_id} value={g.gap_id}>
-                          [{g.severity}] {g.gap_description.slice(0, 80)}
+                          [{g.gap_type}, {g.severity}] {g.gap_description.slice(0, 80)}
                         </option>
                       ))}
                     </select>
@@ -1399,6 +1403,11 @@ export default function CoachProgressionIntelligencePage() {
                       <div key={assignment.assignment_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
                         <div className="flex items-start justify-between gap-[var(--s3)]">
                           <div className="flex-1">
+                            {assignment.is_recovery === true && (
+                              <p className="t-eyebrow" data-testid="coach-recovery-homework">
+                                Recovery homework · the family can mark it done
+                              </p>
+                            )}
                             <p className="font-semibold text-[color:var(--bone-100)]">
                               {assignment.drill_display_name || assignment.drill_name}
                             </p>

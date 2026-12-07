@@ -16,7 +16,8 @@
  *   coach's order;
  *
  *   the guardian reads and does not complete (Q1 = B): no completion control,
- *   no percentage, no account id;
+ *   no percentage, no account id -- except recovery homework (lane REC-1),
+ *   which says so and has one Mark done button while it is open;
  *
  *   a read that failed is not an empty list.
  */
@@ -355,6 +356,99 @@ describe('the child on screen', () => {
     });
     expect(screen.queryByText('Shadowboxing rounds')).toBeNull();
     expect(screen.getByText('Sibling drill')).toBeInTheDocument();
+  });
+});
+
+// RECOVERY HOMEWORK (lane REC-1, CAP-L-008; Overwatch GO on PR #2485). Work
+// the coach set against a Recovery need says so, and while it is open the
+// family can mark it done: one POST with the assignment and the child, nothing
+// else, then the list is read again so the status shown is the server's.
+describe('recovery homework: the family sees it and marks it done', () => {
+  const RECOVERY = {
+    items: [
+      assignment('a_breathe', 'Breathing walk', 'assigned', { is_recovery: true, frequency_per_week: 2 }),
+      assignment('a_stretch', 'Easy stretch', 'completed', { is_recovery: true }),
+      assignment('a_jab', 'Jab on the line', 'assigned', { is_recovery: false }),
+      assignment('a_plain', 'Plain drill', 'in_progress'),
+    ],
+    workouts: [],
+  };
+
+  function installRecoveryFetch(post: (init?: RequestInit) => Promise<Response>, reads: unknown[] = [RECOVERY]): jest.Mock {
+    let read = 0;
+    const base = installFetch(async () => jsonResponse(reads[Math.min(read++, reads.length - 1)]));
+    const fetchMock = jest.fn(async (input: unknown, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/progression/completions')) return post(init);
+      return base(input, init);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  function card(name: string): HTMLElement {
+    return screen.getByText(name).closest('[data-testid="assignment"]') as HTMLElement;
+  }
+
+  test('recovery work says so; Mark done is drawn only on open recovery work', async () => {
+    installRecoveryFetch(async () => jsonResponse({}, false));
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+
+    expect(within(card('Breathing walk')).getByText('Recovery homework')).toBeInTheDocument();
+    expect(within(card('Breathing walk')).getByRole('button', { name: 'Mark done: Breathing walk' })).toBeInTheDocument();
+    // Done recovery work still says what it was, and has nothing to press.
+    expect(within(card('Easy stretch')).getByText('Recovery homework')).toBeInTheDocument();
+    expect(within(card('Easy stretch')).queryByRole('button')).toBeNull();
+    // Other work, said not to be recovery or saying nothing, stays read-only.
+    for (const name of ['Jab on the line', 'Plain drill']) {
+      expect(within(card(name)).queryByText('Recovery homework')).toBeNull();
+      expect(within(card(name)).queryByRole('button')).toBeNull();
+    }
+    expect(screen.getAllByRole('button', { name: /^Mark done/ })).toHaveLength(1);
+  });
+
+  test('Mark done sends the assignment and the child and nothing else, then reads the list again', async () => {
+    const posted: unknown[] = [];
+    const fetchMock = installRecoveryFetch(
+      async (init) => {
+        posted.push(JSON.parse(String(init?.body)));
+        expect(init?.method).toBe('POST');
+        expect(init?.credentials).toBe('include');
+        return jsonResponse({ completion_id: 'c1', verification_status: 'pending' });
+      },
+      [RECOVERY, { ...RECOVERY, items: RECOVERY.items.map((item) => (item.assignment_id === 'a_breathe' ? { ...item, status: 'in_progress' } : item)) }],
+    );
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+    const readsBefore = fetchMock.mock.calls.filter(([url]) => String(url).includes('/progression/assignments')).length;
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
+    });
+
+    await screen.findByText('Marked done. Your coach will see it.');
+    expect(posted).toEqual([{ assignment_id: 'a_breathe', athlete_id: 'ath_1' }]);
+    await waitFor(() => {
+      const readsAfter = fetchMock.mock.calls.filter(([url]) => String(url).includes('/progression/assignments')).length;
+      expect(readsAfter).toBe(readsBefore + 1);
+    });
+    expect(within(card('Breathing walk')).getByText('In progress')).toBeInTheDocument();
+  });
+
+  test('a refused tick says so and changes nothing on screen', async () => {
+    const fetchMock = installRecoveryFetch(async () => jsonResponse({ error: 'Forbidden' }, false));
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+    const readsBefore = fetchMock.mock.calls.filter(([url]) => String(url).includes('/progression/assignments')).length;
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
+    });
+
+    await screen.findByText('Could not mark this done. Try again.');
+    expect(screen.queryByText('Marked done. Your coach will see it.')).toBeNull();
+    expect(within(card('Breathing walk')).getByText('Assigned')).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/progression/assignments')).length).toBe(readsBefore);
   });
 });
 
