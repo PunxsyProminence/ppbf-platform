@@ -51,8 +51,9 @@ import {
 //     is already on the coach's board.
 //
 // gap_type must land inside the schema's check constraint
-// ('technique','strength','endurance','skill','mental','tactical','recovery';
-// 'recovery' added by pilot_slice_postgres_progression_gap_recovery_migration.sql), so each
+// ('technique','strength','endurance','skill','mental','tactical','recovery','life_skill';
+// 'recovery' and 'life_skill' added by pilot_slice_postgres_progression_gap_recovery_migration.sql;
+// no rule here writes 'life_skill', which only a coach records), so each
 // rule maps to the nearest honest bucket and the evidence carries the detail.
 
 export const READINESS_DROP_POINTS = 1.0;

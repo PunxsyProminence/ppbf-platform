@@ -606,8 +606,9 @@ describe('rabbit holes migration against real Postgres', () => {
         (row: { rule_id: string }) => row.rule_id.split(`_${ORG_A}_`)[1],
       );
 
-      expect(gapTypes).toHaveLength(7);
+      expect(gapTypes).toHaveLength(8);
       expect(gapTypes).toContain('recovery');
+      expect(gapTypes).toContain('life_skill');
       expect(severities).toHaveLength(4);
       expect(FORMULA_IDS).toHaveLength(39);
       expect(boardSeats).toHaveLength(8);

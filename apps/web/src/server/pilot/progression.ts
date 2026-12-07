@@ -21,7 +21,7 @@ const SEVERITY_RANK_SQL = `case severity
 export interface ProgressionGap {
   gap_id: string;
   athlete_id: string;
-  gap_type: 'technique' | 'strength' | 'endurance' | 'skill' | 'mental' | 'tactical' | 'recovery';
+  gap_type: 'technique' | 'strength' | 'endurance' | 'skill' | 'mental' | 'tactical' | 'recovery' | 'life_skill';
   gap_description: string;
   severity: 'critical' | 'high' | 'medium' | 'low';
   status: 'identified' | 'assigned' | 'in_progress' | 'completed' | 'deferred';
@@ -67,6 +67,9 @@ export interface DrillAssignment {
   // Recovery homework: the gap behind it is a Recovery need. See
   // ASSIGNMENT_FIELDS.
   is_recovery: boolean;
+  // Life-skill homework: the gap behind it is a Life skill need. See
+  // ASSIGNMENT_FIELDS.
+  is_life_skill: boolean;
 }
 
 // One projection for every assignment read, so the display fields cannot exist
@@ -90,14 +93,21 @@ export interface DrillAssignment {
 // cannot exist without that migration, so only the card reads require it.
 //
 // assigned_by_account_id and assigned_at are safe here: both are NOT NULL
-// columns of the original progression migration. So is is_recovery: it reads
-// pilot.progression_gaps, which the same migration creates.
+// columns of the original progression migration. So are is_recovery and
+// is_life_skill: they read pilot.progression_gaps, which the same migration
+// creates.
 //
 // is_recovery (lane REC-1, CAP-L-008): the work answers a need the coach
 // recorded as Recovery, in this organization. A yes or no and nothing more:
 // the need's own text never travels with it, because a recovery suggestion's
 // text can carry the load ratio OD-2026-11-17-004 keeps from under-18s and
 // their parents. A Coach Card has no gap and is never recovery work.
+//
+// is_life_skill (lane LIFE-1, CAP-L-009): the same, for a need the coach
+// recorded as Life skill -- a short task that carries a boxing habit into home
+// or school life. Also a yes or no only; the family reads the need's own
+// wording where it always has (the gaps route's family projection), never
+// through an assignment.
 export const ASSIGNMENT_FIELDS = `a.assignment_id, a.gap_id, a.athlete_id, a.drill_id,
            a.drill_name, a.drill_description,
            coalesce(d.name, a.drill_name) as drill_display_name,
@@ -110,7 +120,12 @@ export const ASSIGNMENT_FIELDS = `a.assignment_id, a.gap_id, a.athlete_id, a.dri
              select 1 from pilot.progression_gaps g
              where g.organization_id = a.organization_id and g.gap_id = a.gap_id
                and g.gap_type = 'recovery'
-           ) as is_recovery`;
+           ) as is_recovery,
+           exists (
+             select 1 from pilot.progression_gaps g
+             where g.organization_id = a.organization_id and g.gap_id = a.gap_id
+               and g.gap_type = 'life_skill'
+           ) as is_life_skill`;
 
 export const ASSIGNMENT_DRILL_JOIN = `left join pilot.drills d
       on d.organization_id = a.organization_id and d.drill_id = a.drill_id`;
@@ -173,6 +188,7 @@ export async function toFamilyAssignments(
     assigned_at: row.assigned_at,
     created_at: row.created_at,
     is_recovery: row.is_recovery,
+    is_life_skill: row.is_life_skill,
   }));
 }
 
@@ -207,18 +223,20 @@ export function readsFullCompletions(role: string): boolean {
   return role === 'athlete' || role === 'coach' || role === 'admin' || role === 'organization_admin';
 }
 
-/* RECOVERY HOMEWORK IS THE ONE THING A FAMILY TICKS OFF (lane REC-1,
-   CAP-L-008; Overwatch GO on PR #2485). A linked guardian may mark recovery
-   work done; every other assignment stays read-only for a guardian (WO-PH-03,
-   Q1 = B). Strictly true, so a row that does not say it is recovery work is
-   not. */
-export function guardianMayMarkDone(assignment: Pick<DrillAssignment, 'is_recovery'>): boolean {
-  return assignment.is_recovery === true;
+/* RECOVERY AND LIFE-SKILL HOMEWORK ARE THE TWO THINGS A FAMILY TICKS OFF
+   (lane REC-1, CAP-L-008, Overwatch GO on PR #2485; lane LIFE-1, CAP-L-009,
+   Overwatch GO on PR #2487). A linked guardian may mark that work done; every
+   other assignment stays read-only for a guardian (WO-PH-03, Q1 = B). Strictly
+   true, so a row that does not say it is that work is not. */
+export function guardianMayMarkDone(assignment: Pick<DrillAssignment, 'is_recovery' | 'is_life_skill'>): boolean {
+  return assignment.is_recovery === true || assignment.is_life_skill === true;
 }
 
 export function guardianMayNotMarkDone(): ForbiddenError {
   return new ForbiddenError(
-    'Only recovery homework can be marked done from home. The athlete logs other work.',
+    'Only recovery and life-skill homework can be marked done from home. The athlete logs other work.',
+    // The code is kept from REC-1 (Overwatch, PR #2487 Q2 = A): callers read
+    // it; only the sentence names the second kind of work.
     'GUARDIAN_MARKS_RECOVERY_ONLY',
   );
 }

@@ -203,6 +203,18 @@ describe('GET /api/pilot/progression/assignments', () => {
       expect(item).not.toHaveProperty('gap_description');
     });
 
+    // LIFE-SKILL HOMEWORK (lane LIFE-1, CAP-L-009). The same: a yes or no,
+    // nothing about the need behind it on the assignment.
+    test('a linked parent is told the work is life-skill work, as a boolean, and nothing about the need behind it', async () => {
+      const lifeSkill = { ...ROW, is_recovery: false, is_life_skill: true, gap_description: 'Private coach wording' };
+      const [item, other] = await itemsFor('parent', [lifeSkill, { ...SECOND_ROW, is_recovery: false, is_life_skill: false }]);
+      expect(item.is_life_skill).toBe(true);
+      expect(item.is_recovery).toBe(false);
+      expect(other.is_life_skill).toBe(false);
+      expect(JSON.stringify(item)).not.toContain('Private coach wording');
+      expect(item).not.toHaveProperty('gap_description');
+    });
+
     test('no family item carries any account id, under any key', async () => {
       // The projection is field by field; this is the check that a spread
       // (or a renamed column) cannot sneak the id back under another name.

@@ -82,6 +82,7 @@ function assignmentRow(overrides: Partial<DrillAssignment> = {}): DrillAssignmen
     assigned_at: '2026-09-18T12:00:00.000Z',
     created_at: '2026-09-18T12:00:00.000Z',
     is_recovery: false,
+    is_life_skill: false,
     ...overrides,
   };
 }

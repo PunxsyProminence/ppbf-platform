@@ -616,9 +616,138 @@ describe('POST /api/pilot/progression/completions: a guardian marks recovery hom
   });
 
   test('guardianMayMarkDone is strictly true: anything that does not say recovery is not', () => {
-    expect(guardianMayMarkDone({ is_recovery: true })).toBe(true);
+    expect(guardianMayMarkDone({ is_recovery: true, is_life_skill: false })).toBe(true);
     for (const value of [false, undefined, null, 'true', 1]) {
-      expect(guardianMayMarkDone({ is_recovery: value as unknown as boolean })).toBe(false);
+      expect(guardianMayMarkDone({ is_recovery: value as unknown as boolean, is_life_skill: false })).toBe(false);
+    }
+  });
+});
+
+// LIFE-SKILL HOMEWORK: A LINKED GUARDIAN MARKS IT DONE (lane LIFE-1,
+// CAP-L-009; Overwatch GO on PR #2487). REC-1's rule extended to one more kind
+// of work: the same branch, the same checks in the same order, pending until a
+// coach checks it, answered with the family projection.
+describe('POST /api/pilot/progression/completions: a guardian marks life-skill homework done', () => {
+  const guardian = () => principal({ role: 'parent', athleteId: null, accountId: 'acct-guardian-1' });
+  const lifeSkillRow = (overrides: Record<string, unknown> = {}) =>
+    assignmentRow({ is_recovery: false, is_life_skill: true, ...overrides });
+  const insertedEntry = {
+    completion_id: 'c2',
+    assignment_id: 'asg-1',
+    completed_at: '2026-12-07T16:00:00.000Z',
+    reps_completed: null,
+    notes: '',
+    verification_status: 'pending',
+    verified_at: null,
+  };
+
+  function recordCompletionWrites() {
+    mockQuery
+      .mockResolvedValueOnce([{ status: 'in_progress', drill_id: null }]) // lock + status check
+      .mockResolvedValueOnce([insertedEntry]) // insert
+      .mockResolvedValueOnce([{ frequency_per_week: 3, status: 'in_progress' }]) // lock assignment
+      .mockResolvedValueOnce([{ n: '1' }]) // count
+      .mockResolvedValueOnce([]); // update percentage
+  }
+
+  // THE LANE'S NAMED PASS/FAIL TEST (PR #2487).
+  test('a linked guardian marks open life-skill homework done (pending); non-recovery, non-life-skill work is still refused', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(guardian());
+    mockQueryOne
+      .mockResolvedValueOnce({ athlete_id: 'ath-1' }) // guardian link found
+      .mockResolvedValueOnce(lifeSkillRow({ status: 'in_progress' })); // getDrillAssignmentById
+    recordCompletionWrites();
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+    expect(res.status).toBe(201);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({
+      completion_id: 'c2',
+      assignment_id: 'asg-1',
+      completed_at: '2026-12-07T16:00:00.000Z',
+      reps_completed: null,
+      verification_status: 'pending',
+      verified_at: null,
+    });
+    expect(text).not.toContain('notes');
+    // The link was checked as this guardian, for this child, in the session's
+    // organization, before the work was read in that organization.
+    expect(mockQueryOne.mock.calls[0][1]).toEqual(expect.arrayContaining(['org-1', 'acct-guardian-1', 'ath-1']));
+    expect(mockQueryOne.mock.calls[1][1]).toEqual(['org-1', 'asg-1']);
+    const insert = mockQuery.mock.calls.find(([sql]) => String(sql).includes('insert into pilot.assignment_completions'));
+    expect(insert).toBeDefined();
+    expect(String(insert![0])).toContain("'pending'");
+    expect(insert![1].slice(1, 4)).toEqual(['org-1', 'asg-1', 'ath-1']);
+    expect(insert![1].slice(5)).toEqual([null, '']);
+    expect(mockQuery.mock.calls.some(([sql]) => String(sql).includes('verified_by_account_id'))).toBe(false);
+
+    // Every other kind of work stays read-only to a guardian.
+    mockQuery.mockClear();
+    mockWithTransaction.mockClear();
+    for (const row of [
+      assignmentRow({ is_recovery: false, is_life_skill: false }),
+      assignmentRow(),
+      assignmentRow({ is_life_skill: 'true' }),
+    ]) {
+      mockRequirePrincipal.mockResolvedValueOnce(guardian());
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(row);
+      const refused = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+      expect(refused.status).toBe(403);
+      const answer = await refused.json();
+      expect(answer.code).toBe('GUARDIAN_MARKS_RECOVERY_ONLY');
+      expect(answer.error).toBe('Only recovery and life-skill homework can be marked done from home. The athlete logs other work.');
+    }
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('a guardian not linked to the child is refused before the life-skill work is read', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(guardian());
+    mockQueryOne.mockResolvedValueOnce(null); // another family, another gym, or the child is 18
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-other' }));
+    expect(res.status).toBe(403);
+    expect(mockQueryOne).toHaveBeenCalledTimes(1);
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
+
+  test("another child's life-skill work reads as not found and writes nothing", async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(guardian());
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(lifeSkillRow({ athlete_id: 'ath-2' }));
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+    expect(res.status).toBe(404);
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
+
+  test('a guardian sends the tick and nothing more on life-skill work too', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(guardian());
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1', reps_completed: 5, notes: 'did it at school' }));
+    expect(res.status).toBe(400);
+    const answer = await res.json();
+    expect(answer.code).toBe('GUARDIAN_TICK_ONLY');
+    expect(answer.error).toBe('A parent or guardian marks recovery or life-skill homework done and nothing more: reps_completed, notes not accepted.');
+    expect(mockQueryOne).not.toHaveBeenCalled();
+  });
+
+  test('closed or cancelled life-skill work takes no new tick', async () => {
+    for (const status of ['completed', 'incomplete']) {
+      mockRequirePrincipal.mockResolvedValueOnce(guardian());
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(lifeSkillRow({ status }));
+      const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+      expect(res.status).toBe(409);
+      const answer = await res.json();
+      expect(answer.code).toBe('GUARDIAN_TICK_CLOSED_WORK');
+      expect(answer.error).toBe('This homework is already closed, so it cannot be marked done again.');
+    }
+    mockRequirePrincipal.mockResolvedValueOnce(guardian());
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(lifeSkillRow({ status: 'cancelled' }));
+    const cancelled = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+    expect(cancelled.status).toBe(409);
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
+
+  test('guardianMayMarkDone is strictly true for life-skill work: anything that does not say so is not', () => {
+    expect(guardianMayMarkDone({ is_recovery: false, is_life_skill: true })).toBe(true);
+    for (const value of [false, undefined, null, 'true', 1]) {
+      expect(guardianMayMarkDone({ is_recovery: false, is_life_skill: value as unknown as boolean })).toBe(false);
     }
   });
 });
