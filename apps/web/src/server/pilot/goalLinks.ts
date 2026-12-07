@@ -52,6 +52,19 @@ const NOT_A_LINK = 'Not found: that link is not one you can change.';
 
 type Db = Pick<PoolClient, 'query'>;
 
+/**
+ * Every writer of one athlete's links takes this lock first, inside its
+ * transaction, so a link, a lead change and an unlink of the same child run one
+ * after another. Without it an unlink and a join of the same link could each
+ * miss the other's row under READ COMMITTED and leave a live goal in an ended
+ * link (review on #2486, reproduced). Exported so the pg suite holds the same key.
+ */
+export const GOAL_LINK_LOCK_SQL = `select pg_advisory_xact_lock(hashtextextended('goal_links:' || $1::text || ':' || $2::text, 0))`;
+
+async function lockAthlete(db: Db, organizationId: string, athleteId: string): Promise<void> {
+  await db.query(GOAL_LINK_LOCK_SQL, [organizationId, athleteId]);
+}
+
 function assertCoach(writer: GoalLinkWriter): void {
   if (writer.role !== 'coach') throw new ForbiddenError('Forbidden: role not allowed');
 }
@@ -76,7 +89,8 @@ function mapWriteError(error: unknown): unknown {
     return new ForbiddenError('Forbidden: your coach seat in this gym is not active.');
   }
   if (e.code === '23514' && e.constraint === 'pilot_goal_links_goal_of_athlete') return new NotFoundError(NOT_LINKABLE);
-  if (e.code === '23505' || (e.code === '23514' && e.constraint === 'pilot_goal_links_one_live_link')) {
+  if (e.code === '23505' || e.code === '40P01' || e.code === '40001'
+      || (e.code === '23514' && e.constraint === 'pilot_goal_links_one_live_link')) {
     return new ConflictError('These goals changed while you were linking them. Reload and try again.');
   }
   return error;
@@ -181,7 +195,9 @@ export async function linkGoals(input: {
   if (!Array.isArray(input.goals) || input.goals.length > GOAL_LINK_MAX_GOALS) {
     throw new ValidationError(`Name between 2 and ${GOAL_LINK_MAX_GOALS} goals to link.`);
   }
-  const refs = [...new Map(input.goals.map(cleanRef).map((r) => [keyOf(r), r])).values()];
+  // Distinct, in one fixed order, so two writers never take row locks crosswise.
+  const refs = [...new Map(input.goals.map(cleanRef).map((r) => [keyOf(r), r])).values()]
+    .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0));
   if (refs.length < 2) throw new ValidationError(`Name between 2 and ${GOAL_LINK_MAX_GOALS} goals to link.`);
   const lead = input.lead === undefined || input.lead === null ? null : cleanRef(input.lead);
   if (lead && !refs.some((r) => keyOf(r) === keyOf(lead))) throw new ValidationError('The lead goal must be one of the goals linked.');
@@ -189,6 +205,7 @@ export async function linkGoals(input: {
 
   try {
     return await withTransaction(async (db) => {
+      await lockAthlete(db, organizationId, input.athleteId);
       await assertOpenGoals(db, organizationId, input.athleteId, refs);
       const { rows: touched } = await db.query(
         `select distinct link_id::text as link_id from pilot.goal_links
@@ -240,6 +257,7 @@ export async function setGoalLinkLead(input: {
   const goal = cleanRef(input.goal);
   try {
     return await withTransaction(async (db) => {
+      await lockAthlete(db, input.writer.organizationId, input.athleteId);
       const current = await readLink(db, input.writer.organizationId, input.athleteId, linkId);
       if (!current) throw new NotFoundError(NOT_A_LINK);
       if (!current.members.some((m) => keyOf(m) === keyOf(goal))) throw new NotFoundError(NOT_LINKABLE);
@@ -259,13 +277,17 @@ export async function unlinkGoalLink(input: { writer: GoalLinkWriter; athleteId:
   const linkId = typeof input.linkId === 'string' ? input.linkId.trim() : '';
   if (!UUID.test(linkId)) throw new NotFoundError(NOT_A_LINK);
   try {
-    const rows = await query(
-      `update pilot.goal_links set unlinked_at = now(), updated_by_account_id = $4
-        where organization_id = $1 and athlete_id = $2 and link_id = $3::uuid and unlinked_at is null
-        returning member_id`,
-      [input.writer.organizationId, input.athleteId, linkId, input.writer.accountId],
-    );
-    if (rows.length === 0) throw new NotFoundError(NOT_A_LINK);
+    await withTransaction(async (db) => {
+      // The lock first, so the UPDATE's snapshot sees every row a join committed.
+      await lockAthlete(db, input.writer.organizationId, input.athleteId);
+      const { rows } = await db.query(
+        `update pilot.goal_links set unlinked_at = now(), updated_by_account_id = $4
+          where organization_id = $1 and athlete_id = $2 and link_id = $3::uuid and unlinked_at is null
+          returning member_id`,
+        [input.writer.organizationId, input.athleteId, linkId, input.writer.accountId],
+      );
+      if (rows.length === 0) throw new NotFoundError(NOT_A_LINK);
+    });
   } catch (error) {
     throw mapWriteError(error);
   }

@@ -57,7 +57,7 @@ jest.mock('./db', () => ({
   }),
 }));
 
-import { type GoalLinkWriter, linkGoals, listGoalLinks, setGoalLinkLead, unlinkGoalLink } from './goalLinks';
+import { GOAL_LINK_LOCK_SQL, type GoalLinkWriter, linkGoals, listGoalLinks, setGoalLinkLead, unlinkGoalLink } from './goalLinks';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors';
 
 jest.setTimeout(240_000);
@@ -267,9 +267,17 @@ afterAll(async () => {
 // Each test starts from no links. A direct DELETE is refused by the guard (that
 // is tested below), so the cleanup runs it from inside a trigger-free session.
 beforeEach(async () => {
-  await client.query(`set session_replication_role = replica`);
-  await client.query(`delete from ${T}`);
-  await client.query(`set session_replication_role = origin`);
+  // set local: the replica role (triggers off) cannot outlive this cleanup,
+  // even if the delete fails, so no later test runs with the guard switched off.
+  await client.query('BEGIN');
+  try {
+    await client.query(`set local session_replication_role = replica`);
+    await client.query(`delete from ${T}`);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  }
 });
 
 describe('the goal-links table', () => {
@@ -355,13 +363,18 @@ describe('the goal-links table', () => {
     await athleteGoal(GYM_A, KID, 'g-gone');
 
     const kept = await rawInsert({ created_by_account_id: COACH_A2 });
-    await client.query(`delete from pilot.organization_memberships where account_id = $1`, [COACH_A2]);
-    await client.query(`delete from pilot.accounts where account_id = $1`, [COACH_A2]);
-    const row = (await client.query(`select created_by_account_id, athlete_goal_id from ${T} where member_id = $1`, [kept])).rows[0];
-    expect(row).toEqual({ created_by_account_id: null, athlete_goal_id: 'g-a1' });
-    await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider, login_email) values ($1, 'coach', $2, 'microsoft', $3)`,
-      [COACH_A2, GYM_A, `${COACH_A2}@example.test`]);
-    await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role) values ($1, $2, 'coach')`, [COACH_A2, GYM_A]);
+    await client.query(`update ${T} set is_lead = true, updated_by_account_id = $1 where member_id = $2`, [COACH_A2, kept]);
+    try {
+      await client.query(`delete from pilot.organization_memberships where account_id = $1`, [COACH_A2]);
+      await client.query(`delete from pilot.accounts where account_id = $1`, [COACH_A2]);
+      const row = (await client.query(`select created_by_account_id, updated_by_account_id, athlete_goal_id, is_lead from ${T} where member_id = $1`, [kept])).rows[0];
+      expect(row).toEqual({ created_by_account_id: null, updated_by_account_id: null, athlete_goal_id: 'g-a1', is_lead: true });
+    } finally {
+      await client.query(`insert into pilot.accounts (account_id, role, organization_id, auth_provider, login_email) values ($1, 'coach', $2, 'microsoft', $3)
+        on conflict (account_id) do nothing`, [COACH_A2, GYM_A, `${COACH_A2}@example.test`]);
+      await client.query(`insert into pilot.organization_memberships (account_id, organization_id, role)
+        select $1, $2, 'coach' where not exists (select 1 from pilot.organization_memberships where account_id = $1)`, [COACH_A2, GYM_A]);
+    }
   });
 
   test('one live link per goal, one live lead per link', async () => {
@@ -404,6 +417,7 @@ describe('the goal-links table', () => {
     ['a lead index that does not look at the lead', (sql: string) => sql.replace('where unlinked_at is null and is_lead;', 'where unlinked_at is null;'), 'indexes_ready'],
     ['a guard that never refuses', (sql: string) => sql.replace(/as \$goal_links_guard\$[\s\S]*\$goal_links_guard\$;/,
       `as $goal_links_guard$ begin if tg_op = 'DELETE' then return old; end if; return new; end; $goal_links_guard$;`), 'guard_ready'],
+    ['the guard switched to replica-only', (sql: string) => `${sql}\nalter table pilot.goal_links enable replica trigger trg_goal_links_guard;\n`, 'trigger_ready'],
   ])("the real runner's readiness refuses a database made with %s", async (_label, sabotage, failing) => {
     const sabotaged = sabotage(migrationSql);
     expect(sabotaged).not.toBe(migrationSql);
@@ -412,9 +426,10 @@ describe('the goal-links table', () => {
     const bare = await recreateDatabase(`${DATABASE_NAME}_sabotaged`);
     try {
       await (fullSchemaApply())(bare, sabotaged);
-      // The real migration's guard is create-or-replace, so only the table and
-      // index sabotages survive applying it; the guard sabotage is checked as made.
-      const real = failing === 'guard_ready' ? 'select 1' : migrationSql;
+      // The real migration replaces the guard and re-creates the trigger, so
+      // only the table and index sabotages survive applying it; the guard and
+      // trigger sabotages are checked as made.
+      const real = failing === 'guard_ready' || failing === 'trigger_ready' ? 'select 1' : migrationSql;
       await expect(apply(bare, real)).rejects.toThrow(new RegExp(`^GOAL_LINKS_NOT_READY:.*${failing}`));
     } finally {
       await bare.end();
@@ -462,6 +477,32 @@ describe('goalLinks.ts', () => {
     // The same goals can be linked again once unlinked.
     await linkGoals({ writer: coachA, athleteId: KID, goals: [ref('athlete', 'g-a1'), ref('athlete', 'g-a2')] });
     expect(await goalSnapshot()).toBe(before);
+  });
+
+  test('an unlink waits for a join of the same child in flight, so no goal is left live in an ended link', async () => {
+    const link = await linkGoals({ writer: coachA, athleteId: KID, goals: [ref('athlete', 'g-a1'), ref('athlete', 'g-a2')] });
+    const other = new Client({ connectionString: connectionStringFor(DATABASE_NAME) });
+    await other.connect();
+    try {
+      // A second writer, holding the child's lock as linkGoals does, joins g-a3 to the link.
+      await other.query('BEGIN');
+      await other.query(GOAL_LINK_LOCK_SQL, [GYM_A, KID]);
+      await other.query(
+        `insert into ${T} (organization_id, link_id, athlete_id, athlete_goal_id, created_by_account_id, created_by_role)
+         values ($1, $2::uuid, $3, 'g-a3', $4, 'coach')`, [GYM_A, link.link_id, KID, COACH_A2]);
+      let settled = false;
+      const unlink = unlinkGoalLink({ writer: coachA, athleteId: KID, linkId: link.link_id }).finally(() => { settled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(settled).toBe(false);
+      await other.query('COMMIT');
+      await unlink;
+    } finally {
+      await other.query('ROLLBACK').catch(() => {});
+      await other.end();
+    }
+    const left = (await client.query(`select count(*)::int as n from ${T} where link_id = $1 and unlinked_at is null`, [link.link_id])).rows[0].n;
+    expect(left).toBe(0);
+    expect(await listGoalLinks(GYM_A, KID)).toEqual([]);
   });
 
   test('goals already in one link join it; goals in two links are refused with 409', async () => {

@@ -73,7 +73,8 @@ export const EXPECTED_TRIGGER =
 
 // Readiness asserts the result, not the attempt: each piece is read back from
 // the catalog and compared whole, so a missing, loosened or retyped piece reads
-// false (or null) and the transaction rolls back. The guard's body is checked
+// false (or null) and the transaction rolls back. The trigger must fire in
+// ordinary sessions ('O'): one switched to replica-only or off fails. The guard's body is checked
 // for the refusals it must name, so a stub function of the same name fails.
 export const GUARD_MARKERS = [
   'GOAL_LINK_IS_NOT_DELETED',
@@ -104,7 +105,7 @@ export const READINESS_QUERY = `
       where schemaname = 'pilot' and tablename = 'goal_links')
       = ${textArray(EXPECTED_INDEXES)} as indexes_ready,
     (select array_agg(pg_get_triggerdef(t.oid)) from pg_trigger t
-      where t.tgrelid = ${TABLE} and not t.tgisinternal and t.tgenabled <> 'D')
+      where t.tgrelid = ${TABLE} and not t.tgisinternal and t.tgenabled = 'O')
       = ${textArray([EXPECTED_TRIGGER])} as trigger_ready,
     (select bool_and(position(marker in p.prosrc) > 0)
        from pg_proc p
