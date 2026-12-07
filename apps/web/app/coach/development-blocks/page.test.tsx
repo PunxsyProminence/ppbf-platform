@@ -2514,6 +2514,54 @@ describe('proposed route changes (ROUTE-1)', () => {
     expect(screen.queryByText('Loading plans...')).toBeNull();
   });
 
+  test('ROUTE-1b: a date Apply while the edit form is open keeps the form in step, so Save does not undo it', async () => {
+    await renderPage({ blocks: [activeBlock({ target: plannedTarget('2026-10-20') })] });
+    await pickAthlete('ath-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit block' }));
+    fireEvent.change(screen.getByLabelText('Title', { selector: '#edit-title-blk-1' }), {
+      target: { value: 'Typed before the proposal' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply: change end date' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    });
+
+    expect(writes.map((write) => write.body)).toEqual([
+      { block_id: 'blk-1', ends_on: '2026-10-20' },
+      expect.objectContaining({ block_id: 'blk-1', title: 'Typed before the proposal', ends_on: '2026-10-20' }),
+    ]);
+  });
+
+  test('ROUTE-1b: while an Apply saves and re-reads, no edit form can be opened or saved', async () => {
+    let release: () => void = () => undefined;
+    await renderPage({
+      blocks: [
+        activeBlock({ target: plannedTarget('2026-10-20') }),
+        blockRow({ block_id: 'blk-2', title: 'Spring block', ends_on: '2026-11-30' }),
+      ],
+      holdWrite: () => new Promise<void>((resolve) => { release = resolve; }),
+    });
+    await pickAthlete('ath-1');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit block' })[0]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply: change end date' }));
+    });
+
+    expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    for (const button of screen.getAllByRole('button', { name: 'Edit block' })) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+    await act(async () => {
+      release();
+    });
+    for (const button of screen.getAllByRole('button', { name: 'Edit block' })) {
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+    }
+  });
+
   test('a refused apply shows the server words and keeps the proposal', async () => {
     await renderPage({
       blocks: [activeBlock({ target: plannedTarget('2026-10-20') })],
