@@ -7,6 +7,7 @@
 | Code | `apps/web/app/api/pilot/coach/development-blocks/route.ts`, `apps/web/app/coach/development-blocks/page.tsx`, `apps/web/src/server/pilot/athleteDevelopmentBlocks.ts` |
 | Tests | `apps/web/app/api/pilot/coach/development-blocks/route.test.ts`, `apps/web/app/coach/development-blocks/page.test.tsx`, `apps/web/src/server/pilot/athleteDevelopmentBlocks.pg.test.ts` |
 | Active | false |
+| ManualVerification | PENDING_SIGN_OFF |
 | Promotion required | true |
 | Category | Physical Training System (`physicalTrainingSystem`) |
 | Source | `2.0.0-draft-merged` |

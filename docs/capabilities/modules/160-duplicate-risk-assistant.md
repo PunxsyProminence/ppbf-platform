@@ -7,6 +7,7 @@
 | Code | `apps/web/app/api/pilot/admin/data-quality/duplicate-guardians/route.ts`, `apps/web/src/server/pilot/duplicateGuardians.ts`, `apps/web/app/admin/data-quality/page.tsx` |
 | Tests | `apps/web/app/api/pilot/admin/data-quality/duplicate-guardians/route.test.ts`, `apps/web/src/server/pilot/duplicateGuardians.test.ts` |
 | Active | false |
+| ManualVerification | PENDING_SIGN_OFF |
 | Promotion required | true |
 | Category | AI / Automation Support (`aiAutomationSupport`) |
 | Source | `2.0.0-draft-merged` |

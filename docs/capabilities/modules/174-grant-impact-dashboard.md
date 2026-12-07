@@ -7,6 +7,7 @@
 | Code | `apps/web/app/admin/grants/page.tsx`, `apps/web/app/api/pilot/admin/grant-obligations/route.ts`, `apps/web/src/server/pilot/grantObligations.ts` |
 | Tests | `apps/web/app/admin/grants/page.test.tsx`, `apps/web/app/api/pilot/admin/grant-obligations/route.test.ts`, `apps/web/src/server/pilot/grantObligations.pg.test.ts` |
 | Active | false |
+| ManualVerification | PENDING_SIGN_OFF |
 | Promotion required | true |
 | Category | Dashboards / Reporting (`dashboardsReporting`) |
 | Source | `2.0.0-draft-merged` |

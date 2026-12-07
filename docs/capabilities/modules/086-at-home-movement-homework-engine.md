@@ -7,6 +7,7 @@
 | Code | `apps/web/app/api/pilot/progression/assignments/route.ts`, `apps/web/components/ParentAssignmentList.tsx`, `apps/web/app/parent/dashboard/page.tsx` |
 | Tests | `apps/web/app/api/pilot/progression/assignments/route.test.ts`, `apps/web/components/parentAssignmentList.test.tsx` |
 | Active | false |
+| ManualVerification | PENDING_SIGN_OFF |
 | Promotion required | true |
 | Category | At-Home / Parent / Guardian (`atHomeParentGuardian`) |
 | Source | `2.0.0-draft-merged` |

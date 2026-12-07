@@ -7,6 +7,7 @@
 | Code | `apps/web/src/server/pilot/patterns/index.ts`, `apps/web/src/server/pilot/patterns/promotion.ts`, `apps/web/src/server/pilot/patterns/lessons.ts` |
 | Tests | `apps/web/src/server/pilot/patterns/promotion.test.ts`, `apps/web/src/server/pilot/patterns/lessons.test.ts`, `apps/web/src/server/pilot/patterns/evidence.test.ts` |
 | Active | false |
+| ManualVerification | PENDING_SIGN_OFF |
 | Promotion required | true |
 | Category | Mental / Emotional / Behavioral (`mentalEmotionalBehavioral`) |
 | Source | `2.0.0-draft-merged` |

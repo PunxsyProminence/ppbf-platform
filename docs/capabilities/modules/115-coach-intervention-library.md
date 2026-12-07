@@ -7,6 +7,7 @@
 | Code | `apps/web/app/api/pilot/coach/intervention-protocols/route.ts`, `apps/web/app/coach/intervention-protocols/page.tsx`, `apps/web/src/server/pilot/interventionProtocols.ts` |
 | Tests | `apps/web/app/api/pilot/coach/intervention-protocols/route.test.ts`, `apps/web/app/coach/intervention-protocols/page.test.tsx` |
 | Active | false |
+| ManualVerification | PENDING_SIGN_OFF |
 | Promotion required | true |
 | Category | Coach System (`coachSystem`) |
 | Source | `2.0.0-draft-merged` |
