@@ -174,3 +174,47 @@ test.each([
   await act(async () => { fireEvent.click(screen.getByText('Add test')); });
   expect(screen.getByRole('alert').textContent).toBe(shown);
 });
+
+// PHYS-1b: left beside right, as information.
+const SIDED = {
+  ...PAYLOAD,
+  mobility_readings: [
+    { assessment_id: 's1', protocol_id: 'ppbf-mobility-hip-ir', test_name: 'Hip internal rotation (lying face down)', test_active: true,
+      administered_on: '2026-12-02', side: 'left', value: 38, unit: 'deg', method: 'goniometer', assessor_role: 'coach', note: '', recorded_at: '2026-12-02T17:00:00.000Z' },
+    { assessment_id: 's2', protocol_id: 'ppbf-mobility-hip-ir', test_name: 'Hip internal rotation (lying face down)', test_active: true,
+      administered_on: '2026-12-02', side: 'right', value: 32, unit: 'deg', method: 'goniometer', assessor_role: 'coach', note: '', recorded_at: '2026-12-02T17:00:00.000Z' },
+    { assessment_id: 's3', protocol_id: 'ppbf-mobility-hip-ir', test_name: 'Hip internal rotation (lying face down)', test_active: true,
+      administered_on: '2026-11-02', side: 'left', value: 35, unit: 'deg', method: 'goniometer', assessor_role: 'coach', note: '', recorded_at: '2026-11-02T17:00:00.000Z' },
+    { assessment_id: 's4', protocol_id: 'ppbf-mobility-hip-ir', test_name: 'Hip internal rotation (lying face down)', test_active: true,
+      administered_on: '2026-11-02', side: 'right', value: 35, unit: 'deg', method: 'goniometer', assessor_role: 'coach', note: '', recorded_at: '2026-11-02T17:00:00.000Z' },
+    { assessment_id: 's5', protocol_id: 'ppbf-mobility-knee-to-wall', test_name: 'Knee-to-wall (ankle)', test_active: true,
+      administered_on: '2026-12-02', side: 'left', value: 9, unit: 'cm', method: 'tape_measure', assessor_role: 'coach', note: '', recorded_at: '2026-12-02T17:00:00.000Z' },
+    { assessment_id: 's6', protocol_id: 'ppbf-mobility-knee-to-wall', test_name: 'Knee-to-wall (ankle)', test_active: true,
+      administered_on: '2026-12-02', side: 'right', value: 40, unit: 'deg', method: 'phone_angle_app', assessor_role: 'coach', note: '', recorded_at: '2026-12-02T17:00:00.000Z' },
+  ],
+};
+
+test('left and right: one line per test and date, the difference as information, the fixed wording, nothing highlighted', async () => {
+  fetchMock.mockImplementation(async () => respond(200, SIDED));
+  await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="Sam" />); });
+  const section = screen.getByRole('heading', { name: 'Left and right for Sam' }).closest('section')!;
+  expect([...section.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Hip internal rotation (lying face down)', 'Knee-to-wall (ankle)']);
+  expect([...section.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+    'December 2, 2026: left 38 degrees, right 32 degrees; left reads 6 degrees more.',
+    'November 2, 2026: left 35 degrees, right 35 degrees; both sides read the same.',
+    'December 2, 2026: left 9 cm, right 40 degrees. Not compared: different units.',
+  ]);
+  expect(section.textContent).toContain(
+    "A difference between sides is information to look into, not a verdict. Some difference can be normal or useful: a boxer's lead and rear side do different work.",
+  );
+  expect(section.textContent).not.toMatch(/%|percent|asymmetr|imbalance|risk|flag|good|bad|poor|warning|abnormal|needs work/i);
+  // Same neutral styling as every other line: no colour, alert or emphasis on a difference.
+  expect(section.querySelector('[role="alert"], strong, mark, .font-semibold, [class*="restricted"], [class*="danger"], [class*="warn"]')).toBeNull();
+  for (const li of section.querySelectorAll('li')) expect(li.getAttribute('class')).toBeNull();
+});
+
+test('left and right is not shown when no test has both sides on one date', async () => {
+  await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="Sam" />); });
+  expect(screen.queryByRole('heading', { name: 'Left and right for Sam' })).toBeNull();
+  expect(document.body.textContent).not.toContain('information to look into');
+});
