@@ -5,6 +5,7 @@ import { writePilotAuditEvent } from './audit';
 import type { PilotRole } from './contracts';
 import { query, withTransaction } from './db';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors';
+import { roleEquals } from './roleAlias';
 
 /**
  * INDEPENDENT EXECUTION MARKS (lane SKILL-1, PR SKILL-1a2, CAP-F-013; plan
@@ -70,7 +71,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const EARLIEST_DAY = '1900-01-01';
 
 function assertWriter(writer: IndependentExecutionWriter): void {
-  if (!INDEPENDENT_EXECUTION_WRITER_ROLES.includes(writer.role)) {
+  // roleEquals: the one role rule, with the legacy 'admin' alias (requireRoleAlias.test.ts).
+  if (!INDEPENDENT_EXECUTION_WRITER_ROLES.some((role) => roleEquals(writer.role, role))) {
     throw new ForbiddenError('Only a coach or gym admin can mark or withdraw this.');
   }
 }
