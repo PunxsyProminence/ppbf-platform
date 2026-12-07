@@ -125,6 +125,13 @@ export async function applyMigrationTransaction(client, sql) {
   try {
     await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
+    // Read readiness with search_path pinned to pg_catalog, as
+    // pilot-apply-coach-doctrine-entries-migration.mjs does on main: under a
+    // search_path holding pilot, the catalog prints the definitions above
+    // without `pilot.`, and a correct table would read as not ready (OVERWATCH
+    // merge check on #2486; DOC-1a's first staging apply). set local ends with
+    // the transaction.
+    await client.query('set local search_path to pg_catalog');
     const readiness = await client.query(READINESS_QUERY);
     assertReadiness(readiness.rows[0]);
     await client.query('COMMIT');

@@ -410,6 +410,25 @@ describe('the goal-links table', () => {
     }
   });
 
+  // OVERWATCH merge check on #2486: on the deployed databases pilot is on the
+  // connection's search_path, where the catalog prints `REFERENCES athletes(...)`,
+  // `ON goal_links` and `EXECUTE FUNCTION goal_links_guard()` without `pilot.`.
+  test("the real runner applies and re-applies when the connection's search_path holds pilot", async () => {
+    const runner = await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href);
+    const apply = runner.applyMigrationTransaction as (c: Client, sql: string) => Promise<void>;
+    const scoped = await recreateDatabase(`${DATABASE_NAME}_search_path`);
+    try {
+      await (fullSchemaApply())(scoped, 'select 1');
+      await scoped.query('set search_path = pilot, public');
+      await expect(apply(scoped, migrationSql)).resolves.toBeUndefined();
+      await expect(apply(scoped, migrationSql)).resolves.toBeUndefined();
+      // set local ends with the transaction: the caller's search_path is left as it was.
+      expect((await scoped.query('show search_path')).rows[0].search_path).toBe('pilot, public');
+    } finally {
+      await scoped.end();
+    }
+  });
+
   // A table or guard of this name made some other way survives `if not exists`
   // and `create or replace`; readiness must refuse it rather than report it migrated.
   test.each([
