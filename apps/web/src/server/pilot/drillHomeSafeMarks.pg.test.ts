@@ -1,6 +1,10 @@
 // The named pass/fail test of lane HOME-1 (CAP-L-014 "Parent-safe exercise
 // library"; docs/current/HOME1_PLAN.md section 5), on a REAL database.
 //
+// HOME-1b, the parent read: listAthleteDrillLibrary(org, { homeSafeOnly }),
+// which GET /api/pilot/drill-library?home_safe=1 answers parents with -- only
+// the drills the gym marked and still runs, in the unchanged athlete projection.
+//
 // HOME-1a, the write side: the drill-home-safe-marks migration and its runner,
 // and drillHomeSafeMarks.ts -- a coach or admin of a gym marks one of the gym's
 // drills safe to do at home, and the coach's view reads it back.
@@ -82,6 +86,7 @@ jest.mock('./db', () => ({
 jest.mock('./audit', () => ({ writePilotAuditEvent: jest.fn(async () => undefined) }));
 
 import { HOME_SAFE_NEEDS_LIBRARY_DRILL, readReferenceHomeSafe, setDrillHomeSafe } from './drillHomeSafeMarks';
+import { listAthleteDrillLibrary } from './drillLibraryV3';
 import { promoteReferenceDrill } from './drills';
 import { reinstateDrillVersion } from './drillVersioning';
 import { ConflictError, NotFoundError } from './errors';
@@ -447,5 +452,83 @@ describe('setDrillHomeSafe and readReferenceHomeSafe (real database)', () => {
     await setDrillHomeSafe({ organizationId: gym, drillId: reinstated.drill_id, homeSafe: true });
     expect(await marksOf(gym)).toEqual([drillId]);
     expect(await readReferenceHomeSafe(gym, referenceId)).toBe(true);
+  });
+});
+
+/** The athlete projection's keys, and no others (OD-2026-10-08-008 D9). */
+const PROJECTION_KEYS = ['contact_level', 'cues', 'drill_id', 'execution', 'name', 'purpose', 'requires_coach_authorization', 'setup'];
+
+async function homeList(organizationId: string): Promise<string[]> {
+  return (await listAthleteDrillLibrary(organizationId, { homeSafeOnly: true })).map((drill) => drill.drill_id);
+}
+
+describe('the parent home list: listAthleteDrillLibrary(org, { homeSafeOnly: true }) (real database)', () => {
+  test('returns only the marked drills the gym runs, in the athlete projection, and the full list is unchanged', async () => {
+    const { gym, referenceId, drillId } = await gymRunning('home-list');
+    await insertReference(gym, 'ref-slip', 'Slip line');
+    const slip = await promoteReferenceDrill({
+      organizationId: gym, referenceDrillId: 'ref-slip', name: 'Slip line', category: 'footwork', focus: 'Slip focus.',
+    });
+    await insertOperationalDrill(gym, { drillId: 'own-drill', name: 'Own drill', referenceDrillId: null });
+    await client.query(
+      `insert into pilot.drill_cues (organization_id, cue_id, drill_id, cue_text, cue_family, focus_type)
+       values ($1, 'cue-jab', $2, 'Hand home first', 'guard', 'external'),
+              ($1, 'cue-slip', 'ref-slip', 'Eyes up', 'defence', 'external')`,
+      [gym, referenceId],
+    );
+
+    expect(await homeList(gym)).toEqual([]);
+    await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: true });
+
+    const list = await listAthleteDrillLibrary(gym, { homeSafeOnly: true });
+    expect(list.map((drill) => drill.drill_id)).toEqual([referenceId]);
+    expect(Object.keys(list[0]!).sort()).toEqual(PROJECTION_KEYS);
+    expect(list[0]!.cues).toEqual(['Hand home first']);
+
+    // Without the option the list is the gym's whole adopted set, as before.
+    expect((await listAthleteDrillLibrary(gym)).map((drill) => drill.drill_id)).toEqual([referenceId, 'ref-slip']);
+
+    // Marking the second adds it; clearing the first takes it off.
+    await setDrillHomeSafe({ organizationId: gym, drillId: slip.drill_id, homeSafe: true });
+    expect(await homeList(gym)).toEqual([referenceId, 'ref-slip']);
+    await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: false });
+    expect(await homeList(gym)).toEqual(['ref-slip']);
+  });
+
+  test('a retired drill leaves the list while its mark is kept, and comes back on restore', async () => {
+    const { gym, referenceId, drillId } = await gymRunning('home-retired');
+    await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: true });
+
+    await client.query(`update pilot.drills set active = false where organization_id = $1 and drill_id = $2`, [gym, drillId]);
+    expect(await homeList(gym)).toEqual([]);
+    expect(await marksOf(gym)).toEqual([drillId]);
+
+    await client.query(`update pilot.drills set active = true where organization_id = $1 and drill_id = $2`, [gym, drillId]);
+    expect(await homeList(gym)).toEqual([referenceId]);
+  });
+
+  test('stays on the list through a new version of the gym\'s drill', async () => {
+    const { gym, referenceId, drillId } = await gymRunning('home-versions');
+    await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: true });
+
+    await refine(gym, drillId, 'jab-v2');
+
+    expect(await homeList(gym)).toEqual([referenceId]);
+  });
+
+  test('one gym at a time: the same ids marked in one gym put nothing on the other\'s list', async () => {
+    const { gym: gymA, referenceId, drillId } = await gymRunning('home-isolation-a');
+    const gymB = await newGym('home-isolation-b');
+    await insertReference(gymB, referenceId, 'Jab return');
+    await insertOperationalDrill(gymB, { drillId, name: 'Jab return', referenceDrillId: referenceId });
+
+    await setDrillHomeSafe({ organizationId: gymA, drillId, homeSafe: true });
+    expect(await homeList(gymA)).toEqual([referenceId]);
+    expect(await homeList(gymB)).toEqual([]);
+
+    await setDrillHomeSafe({ organizationId: gymA, drillId, homeSafe: false });
+    await setDrillHomeSafe({ organizationId: gymB, drillId, homeSafe: true });
+    expect(await homeList(gymA)).toEqual([]);
+    expect(await homeList(gymB)).toEqual([referenceId]);
   });
 });
