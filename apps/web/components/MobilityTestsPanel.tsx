@@ -1,0 +1,354 @@
+'use client';
+
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+
+import { apiBase } from '@/lib/apiBase';
+import { formatGymDay } from '@/src/lib/gymTime';
+
+/*
+ * Mobility tests for ONE athlete (lane PHYS-1a, CAP-D-019): a coach records a
+ * reading with its context -- date, side, number and unit, how it was
+ * measured, a note -- and reads that athlete's own readings back by date. The
+ * gym's test list is data the coach changes here (add, take off, put back).
+ * Nothing is added up, ranked, compared with anyone else or labelled good or
+ * bad. Mounted by app/coach/assessments/page.tsx, keyed by athlete, so a
+ * switch of athlete starts from nothing.
+ */
+
+interface MobilityTest {
+  protocol_id: string;
+  name: string;
+  how: string;
+  equipment: string;
+  active: boolean;
+  usual_unit: string | null;
+}
+
+interface MobilityReading {
+  assessment_id: string;
+  protocol_id: string;
+  test_name: string;
+  test_active: boolean;
+  administered_on: string;
+  side: 'left' | 'right' | 'none';
+  value: number;
+  unit: string;
+  method: string;
+  assessor_role: string | null;
+  note: string;
+}
+
+interface Choice {
+  id: string;
+  label: string;
+}
+
+interface MobilityPayload {
+  mobility_tests: MobilityTest[];
+  mobility_methods: Choice[];
+  mobility_units: Choice[];
+  mobility_readings: MobilityReading[];
+  mobility_readings_truncated: boolean;
+}
+
+/** One athlete's mobility payload, or null when the read failed or came back without the mobility fields. */
+async function fetchMobility(athleteId: string): Promise<MobilityPayload | null> {
+  try {
+    const response = await fetch(
+      `${apiBase()}/api/pilot/coach/assessments?athlete_id=${encodeURIComponent(athleteId)}`,
+      { method: 'GET', credentials: 'include' },
+    );
+    if (!response.ok) return null;
+    const payload = (await response.json()) as Partial<MobilityPayload>;
+    if (!Array.isArray(payload.mobility_tests) || !Array.isArray(payload.mobility_readings)
+      || !Array.isArray(payload.mobility_methods) || !Array.isArray(payload.mobility_units)) {
+      return null;
+    }
+    return payload as MobilityPayload;
+  } catch {
+    return null;
+  }
+}
+
+/** The module's own wording for a refused entry (400, 404, 409); plain words for the rest. */
+function errorText(status: number, serverText: string | undefined): string {
+  if (status === 401) return 'Not saved: your sign-in has ended. Sign in again.';
+  if (status === 403) return 'Not saved: this account cannot change this athlete\'s record.';
+  if (status >= 500 || !serverText) return 'Not saved: something went wrong. Try again.';
+  return serverText;
+}
+
+const SIDE_LABEL = { left: 'Left', right: 'Right', none: 'No side' } as const;
+const ROLE_LABEL: Record<string, string> = { coach: 'coach', organization_admin: 'gym admin', admin: 'gym admin' };
+
+export default function MobilityTestsPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
+  const [data, setData] = useState<MobilityPayload | null>(null);
+  const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
+  const [testId, setTestId] = useState('');
+  const [date, setDate] = useState('');
+  const [method, setMethod] = useState('');
+  const [unit, setUnit] = useState('deg');
+  const [noSide, setNoSide] = useState(false);
+  const [left, setLeft] = useState('');
+  const [right, setRight] = useState('');
+  const [single, setSingle] = useState('');
+  const [note, setNote] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newHow, setNewHow] = useState('');
+  const [newEquipment, setNewEquipment] = useState('');
+  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // A reload after a save: a failed reload keeps what is on screen (and the save's message)
+  // rather than replacing the panel with "unavailable" after a reading was written.
+  const reload = useCallback(async (): Promise<boolean> => {
+    const payload = await fetchMobility(athleteId);
+    if (!payload) return false;
+    setData(payload);
+    setLoadState('loaded');
+    return true;
+  }, [athleteId]);
+
+  useEffect(() => {
+    let live = true;
+    void fetchMobility(athleteId).then((payload) => {
+      if (!live) return;
+      setData(payload);
+      setLoadState(payload ? 'loaded' : 'unavailable');
+    });
+    return () => {
+      live = false;
+    };
+  }, [athleteId]);
+
+  async function post(body: Record<string, unknown>, done: string): Promise<boolean> {
+    setSaving(true);
+    setMessage(null);
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/coach/assessments`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...body, athlete_id: athleteId }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setMessage({ tone: 'error', text: errorText(response.status, payload.error) });
+        return false;
+      }
+      const reloaded = await reload();
+      setMessage({ tone: 'ok', text: reloaded ? done : `${done} The list could not be reloaded; refresh to see it.` });
+      return true;
+    } catch {
+      setMessage({ tone: 'error', text: 'Not saved: the server could not be reached.' });
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function chooseTest(id: string) {
+    setTestId(id);
+    const usual = data?.mobility_tests.find((t) => t.protocol_id === id)?.usual_unit;
+    if (usual) setUnit(usual);
+  }
+
+  async function submitReading(event: FormEvent) {
+    event.preventDefault();
+    // An empty box is no reading (Number('') is 0, and a saved reading cannot be corrected).
+    const entries = (noSide
+      ? [{ side: 'none', text: single }]
+      : [{ side: 'left', text: left }, { side: 'right', text: right }]).filter((e) => e.text.trim() !== '');
+    const readings = entries.map((e) => ({ side: e.side, value: Number(e.text) }));
+    const activeTestId = data?.mobility_tests.some((t) => t.active && t.protocol_id === testId) ? testId : '';
+    if (!activeTestId || !method || readings.length === 0 || readings.some((r) => !Number.isFinite(r.value))) {
+      setMessage({ tone: 'error', text: 'Choose a test and how it was measured, and enter at least one reading.' });
+      return;
+    }
+    const ok = await post(
+      { kind: 'mobility_readings', protocol_id: activeTestId, administered_on: date || undefined, method, unit, readings, note },
+      'Mobility reading saved.',
+    );
+    if (ok) {
+      setLeft('');
+      setRight('');
+      setSingle('');
+      setNote('');
+    }
+  }
+
+  async function submitNewTest(event: FormEvent) {
+    event.preventDefault();
+    const ok = await post({ kind: 'mobility_test_add', name: newName, how: newHow, equipment: newEquipment }, 'Test added to the list.');
+    if (ok) {
+      setNewName('');
+      setNewHow('');
+      setNewEquipment('');
+    }
+  }
+
+  const heading = (text: string) => `${text}${athleteName ? ` for ${athleteName}` : ''}`;
+  const day = (iso: string) => formatGymDay(iso) ?? iso;
+  const box = 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]';
+  const muted = 'text-[color:var(--bone-300)]';
+
+  if (loadState !== 'loaded' || !data) {
+    return (
+      <section className={box}>
+        <h2 className="t-eyebrow">{heading('Mobility tests')}</h2>
+        {loadState === 'loading'
+          ? <p className="t-body">Loading mobility tests...</p>
+          : <p role="alert" className="t-body text-[color:var(--restricted-ink)]">Mobility readings unavailable. Refresh to try again.</p>}
+      </section>
+    );
+  }
+
+  const activeTests = data.mobility_tests.filter((t) => t.active);
+  const chosen = activeTests.find((t) => t.protocol_id === testId);
+  const unitLabel = (id: string) => data.mobility_units.find((u) => u.id === id)?.label ?? id;
+  const methodLabel = (id: string) => data.mobility_methods.find((m) => m.id === id)?.label ?? id;
+  const testsWithReadings = [...new Set(data.mobility_readings.map((r) => r.protocol_id))];
+
+  return (
+    <>
+      <section className={box}>
+        <h2 className="t-eyebrow">{heading('Mobility tests')}</h2>
+        {message && (
+          <p role={message.tone === 'error' ? 'alert' : 'status'} className={`t-body ${message.tone === 'error' ? 'text-[color:var(--restricted-ink)]' : ''}`}>
+            {message.text}
+          </p>
+        )}
+        <form onSubmit={submitReading} className="space-y-[var(--s4)]">
+          <div className="field">
+            <label htmlFor="mobilityTest" className="t-label">Test</label>
+            <select id="mobilityTest" className="input input--kiosk" value={testId} onChange={(e) => chooseTest(e.target.value)}>
+              <option value="">Choose a test</option>
+              {activeTests.map((t) => <option key={t.protocol_id} value={t.protocol_id}>{t.name}</option>)}
+            </select>
+            {chosen && (
+              <p className={`t-body mt-[var(--s1)] ${muted}`}>
+                {chosen.how}{chosen.equipment ? ` Needs: ${chosen.equipment}.` : ''}
+              </p>
+            )}
+          </div>
+          <div className="grid gap-[var(--s4)] sm:grid-cols-3">
+            <div className="field">
+              <label htmlFor="mobilityMethod" className="t-label">How it was measured</label>
+              <select id="mobilityMethod" className="input input--kiosk" value={method} onChange={(e) => setMethod(e.target.value)}>
+                <option value="">Choose</option>
+                {data.mobility_methods.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="mobilityUnit" className="t-label">Unit</label>
+              <select id="mobilityUnit" className="input input--kiosk" value={unit} onChange={(e) => setUnit(e.target.value)}>
+                {data.mobility_units.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="mobilityDate" className="t-label">Test date (blank = today)</label>
+              <input id="mobilityDate" type="date" className="input input--kiosk" value={date} onChange={(e) => setDate(e.target.value)} />
+            </div>
+          </div>
+          <label className="flex min-h-[var(--tap)] items-center gap-[var(--s2)]">
+            <input type="checkbox" checked={noSide} onChange={(e) => setNoSide(e.target.checked)} />
+            <span>This test has no left and right</span>
+          </label>
+          {noSide ? (
+            <div className="field">
+              <label htmlFor="mobilitySingle" className="t-label">Reading ({unitLabel(unit)})</label>
+              <input id="mobilitySingle" type="number" inputMode="decimal" step="0.1" min="0" className="input input--kiosk" value={single} onChange={(e) => setSingle(e.target.value)} />
+            </div>
+          ) : (
+            <div className="grid gap-[var(--s4)] sm:grid-cols-2">
+              <div className="field">
+                <label htmlFor="mobilityLeft" className="t-label">Left ({unitLabel(unit)})</label>
+                <input id="mobilityLeft" type="number" inputMode="decimal" step="0.1" min="0" className="input input--kiosk" value={left} onChange={(e) => setLeft(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="mobilityRight" className="t-label">Right ({unitLabel(unit)})</label>
+                <input id="mobilityRight" type="number" inputMode="decimal" step="0.1" min="0" className="input input--kiosk" value={right} onChange={(e) => setRight(e.target.value)} />
+              </div>
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor="mobilityNote" className="t-label">Note (optional, staff only)</label>
+            <input id="mobilityNote" className="input input--kiosk" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Conditions, warm-up, set-up" />
+          </div>
+          <button type="submit" className="btn" disabled={saving}>Save mobility reading</button>
+        </form>
+      </section>
+
+      <section className={box}>
+        <h2 className="t-eyebrow">{heading('Mobility readings')}</h2>
+        {data.mobility_readings_truncated && (
+          <p className={`t-body ${muted}`}>
+            Showing the newest {data.mobility_readings.length} readings. Older readings exist and are not shown here.
+          </p>
+        )}
+        {data.mobility_readings.length === 0 ? (
+          <p className={`t-body ${muted}`}>No mobility readings recorded yet.</p>
+        ) : testsWithReadings.map((id) => {
+          const rows = data.mobility_readings.filter((r) => r.protocol_id === id);
+          return (
+            <div key={id}>
+              <h3 className="t-label">{rows[0].test_name}{rows[0].test_active ? '' : ' (test taken off the list)'}</h3>
+              <ul className="mt-[var(--s1)] space-y-[var(--s1)]">
+                {rows.map((r) => (
+                  <li key={r.assessment_id}>
+                    {day(r.administered_on)}, {SIDE_LABEL[r.side]}: <span className="font-semibold">{r.value} {unitLabel(r.unit)}</span>
+                    <span className={muted}>
+                      {' '}({methodLabel(r.method)}{r.assessor_role ? `, ${ROLE_LABEL[r.assessor_role] ?? r.assessor_role}` : ''}){r.note ? ` — ${r.note}` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </section>
+
+      <section className={box}>
+        <h2 className="t-eyebrow">The gym&apos;s mobility tests</h2>
+        <ul className="space-y-[var(--s2)]">
+          {data.mobility_tests.map((t) => (
+            <li key={t.protocol_id} className="flex flex-wrap items-center justify-between gap-[var(--s2)]">
+              <span>
+                <span className="font-semibold">{t.name}</span>
+                {t.active ? '' : <span className={muted}> (off the list)</span>}
+              </span>
+              <button
+                type="button"
+                className="btn"
+                disabled={saving}
+                aria-label={`${t.active ? 'Take off the list' : 'Put it back'}: ${t.name}`}
+                onClick={() => void post(
+                  { kind: 'mobility_test_active', protocol_id: t.protocol_id, active: !t.active },
+                  t.active ? 'Test taken off the list.' : 'Test put back on the list.',
+                )}
+              >
+                {t.active ? 'Take off the list' : 'Put it back'}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <form onSubmit={submitNewTest} className="space-y-[var(--s3)]">
+          <h3 className="t-label">Add a test</h3>
+          <div className="field">
+            <label htmlFor="mobilityNewName" className="t-label">Name</label>
+            <input id="mobilityNewName" className="input input--kiosk" maxLength={80} value={newName} onChange={(e) => setNewName(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="mobilityNewHow" className="t-label">How it is done</label>
+            <input id="mobilityNewHow" className="input input--kiosk" maxLength={500} value={newHow} onChange={(e) => setNewHow(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="mobilityNewEquipment" className="t-label">Equipment (optional)</label>
+            <input id="mobilityNewEquipment" className="input input--kiosk" maxLength={200} value={newEquipment} onChange={(e) => setNewEquipment(e.target.value)} />
+          </div>
+          <button type="submit" className="btn" disabled={saving}>Add test</button>
+        </form>
+      </section>
+    </>
+  );
+}

@@ -32,8 +32,12 @@ const keyOf = (g: { source: Source; goal_id: string }) => `${g.source}:${g.goal_
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
 const isGoal = (v: unknown): v is Goal => isObj(v) && (v.source === 'athlete' || v.source === 'family')
   && typeof v.goal_id === 'string' && typeof v.title === 'string' && typeof v.set_by === 'string';
+// Each reason carries what sayReason reads (Codex on #2493).
+const isReason = (v: unknown): v is Reason => isObj(v) && (v.rule === 'same_words'
+  || (v.rule === 'shared_words' && Array.isArray(v.words) && v.words.every((w) => typeof w === 'string'))
+  || (v.rule === 'same_area' && typeof v.category === 'string'));
 const isGroup = (v: unknown): v is Group => isObj(v) && Array.isArray(v.goals) && v.goals.every(isGoal)
-  && Array.isArray(v.pairs) && v.pairs.every((p) => isObj(p) && Array.isArray(p.reasons) && p.reasons.every(isObj));
+  && Array.isArray(v.pairs) && v.pairs.every((p) => isObj(p) && Array.isArray(p.reasons) && p.reasons.every(isReason));
 const isLink = (v: unknown): v is Link => isObj(v) && typeof v.link_id === 'string' && Array.isArray(v.members)
   && v.members.every((m) => isObj(m) && (m.source === 'athlete' || m.source === 'family')
     && typeof m.goal_id === 'string' && typeof m.is_lead === 'boolean' && (m.goal === null || isGoal(m.goal)));
