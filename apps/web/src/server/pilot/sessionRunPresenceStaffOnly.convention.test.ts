@@ -173,6 +173,7 @@ const WRITER_IMPORT = /\bbehaviour(Observations|SampleWindows)(\.[cm]?[jt]sx?)?[
 const WRITER_ROUTES = [
   'app/api/pilot/coach/behaviour-keys/route.ts',
   'app/api/pilot/coach/behaviour-observations/route.ts',
+  'app/api/pilot/coach/behaviour-patterns/route.ts',
   'app/api/pilot/coach/behaviour-windows/[windowId]/route.ts',
   'app/api/pilot/coach/behaviour-windows/route.ts',
 ];

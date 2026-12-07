@@ -7,6 +7,7 @@
 | Code | none |
 | Tests | none |
 | Active | false |
+| ManualVerification | PENDING_SIGN_OFF |
 | Promotion required | true |
 | Category | Coach System (`coachSystem`) |
 | Source | `2.0.0-draft-merged` |

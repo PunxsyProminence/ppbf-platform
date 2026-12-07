@@ -7,6 +7,7 @@
 | Code | `apps/web/app/api/pilot/coach/development/route.ts`, `apps/web/app/coach/development/page.tsx`, `apps/web/src/server/pilot/coachDevelopment.ts` |
 | Tests | `apps/web/app/api/pilot/coach/development/route.test.ts`, `apps/web/app/coach/development/page.test.tsx` |
 | Active | false |
+| ManualVerification | PENDING_SIGN_OFF |
 | Promotion required | true |
 | Category | Coach System (`coachSystem`) |
 | Source | `2.0.0-draft-merged` |

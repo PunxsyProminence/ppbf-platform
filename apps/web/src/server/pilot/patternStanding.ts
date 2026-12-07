@@ -5,8 +5,8 @@ import { evaluateStoredPatternStanding, standingBars, type StoredPatternStanding
 // PATTERN-1b (PunxsyProminence/ppbf-platform#2082): one athlete's standing on
 // one behaviour, from the stored reports and the gym's bars in force, through
 // the tier engine (patterns/tiers.ts). Read only: it writes nothing and decides
-// nothing. No route or screen calls it yet (Q6 A; labels at a dated review
-// point are a later build). It does not check who is asking: a caller must be
+// nothing. Its one caller is GET /api/pilot/coach/behaviour-patterns (lane
+// FPR-1), at a dated review point (LL-Q2 A). It does not check who is asking: a caller must be
 // staff of this gym with access to the athlete, as for the reports themselves
 // (privacyTiers.ts, behaviour_observations).
 //

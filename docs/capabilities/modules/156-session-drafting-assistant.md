@@ -7,6 +7,7 @@
 | Code | `apps/web/app/api/pilot/admin/content-import/route.ts`, `apps/web/src/server/pilot/contentImport/aiPrompt.ts`, `apps/web/app/admin/content-import/page.tsx` |
 | Tests | `apps/web/src/server/pilot/contentImport/aiPrompt.test.ts`, `apps/web/app/api/pilot/admin/content-import/route.test.ts` |
 | Active | false |
+| ManualVerification | PENDING_SIGN_OFF |
 | Promotion required | true |
 | Category | AI / Automation Support (`aiAutomationSupport`) |
 | Source | `2.0.0-draft-merged` |
