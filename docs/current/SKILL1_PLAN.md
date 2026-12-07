@@ -167,7 +167,7 @@ Measured 2026-12-07 in this container: `milestoneUndo.pg.test.ts` passed 10 of 1
 
 ## 8. Migration, routes, roles
 
-- `MIGRATIONS: independent-executions` (SKILL-1a), runner `pilot:apply-independent-executions`. I never apply it. Before it is applied, the SKILL-1b route returns a 500 on that table. So it is applied before SKILL-1b ships.
+- Migration `independent-executions` (SKILL-1a), runner `pilot:apply-independent-executions`. I never apply it. Before it is applied, the SKILL-1b route returns a 500 on that table. So it is applied before SKILL-1b ships.
 - One new route, `/api/pilot/achievements/independent`:
   - GET: coach, organization_admin, admin, athlete, parent
   - POST: coach, organization_admin, admin
