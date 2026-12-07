@@ -9,6 +9,14 @@ import {
   recordSkillRatings,
 } from '@/src/server/pilot/assessmentResults';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import {
+  addMobilityTest,
+  ensureMobilityStarterTests,
+  listMobilityReadings,
+  listMobilityTests,
+  recordMobilityReadings,
+  setMobilityTestActive,
+} from '@/src/server/pilot/mobilityTests';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -31,6 +39,27 @@ jest.mock('@/src/server/pilot/assessmentResults', () => {
     recordSkillRatings: jest.fn(),
   };
 });
+
+jest.mock('@/src/server/pilot/mobilityTests', () => {
+  const actual = jest.requireActual('@/src/server/pilot/mobilityTests');
+  return {
+    ...actual,
+    addMobilityTest: jest.fn(),
+    ensureMobilityStarterTests: jest.fn(),
+    listMobilityReadings: jest.fn(),
+    listMobilityTests: jest.fn(),
+    recordMobilityReadings: jest.fn(),
+    setMobilityTestActive: jest.fn(),
+  };
+});
+
+const mobilityAddMock = addMobilityTest as jest.MockedFunction<typeof addMobilityTest>;
+const mobilityEnsureMock = ensureMobilityStarterTests as jest.MockedFunction<typeof ensureMobilityStarterTests>;
+const mobilityReadingsMock = listMobilityReadings as jest.MockedFunction<typeof listMobilityReadings>;
+const mobilityTestsMock = listMobilityTests as jest.MockedFunction<typeof listMobilityTests>;
+const mobilityRecordMock = recordMobilityReadings as jest.MockedFunction<typeof recordMobilityReadings>;
+const mobilityActiveMock = setMobilityTestActive as jest.MockedFunction<typeof setMobilityTestActive>;
+const mobilityWrites = () => [mobilityEnsureMock, mobilityRecordMock, mobilityAddMock, mobilityActiveMock];
 
 const principalMock = requirePrincipal as jest.MockedFunction<typeof requirePrincipal>;
 const accessMock = assertActorCanAccessAthlete as jest.MockedFunction<typeof assertActorCanAccessAthlete>;
@@ -68,6 +97,9 @@ beforeEach(() => {
   accessMock.mockResolvedValue(undefined);
   ensureMock.mockResolvedValue(undefined);
   historyMock.mockResolvedValue({ entries: [], truncated: false });
+  mobilityTestsMock.mockResolvedValue([]);
+  mobilityReadingsMock.mockResolvedValue({ readings: [], truncated: false });
+  mobilityEnsureMock.mockResolvedValue(undefined);
 });
 
 describe('GET /api/pilot/coach/assessments', () => {
@@ -146,5 +178,91 @@ describe('POST /api/pilot/coach/assessments', () => {
     expect(response.status).toBe(400);
     expect(jumpMock).not.toHaveBeenCalled();
     expect(ratingsMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('mobility tests (PHYS-1a)', () => {
+  test('GET returns the gym\'s mobility tests and the one athlete\'s readings, for the session\'s gym', async () => {
+    const response = await GET(getRequest('?athlete_id=ath-1&organization_id=org-other'));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(mobilityTestsMock).toHaveBeenCalledWith('org-1');
+    expect(mobilityReadingsMock).toHaveBeenCalledWith('org-1', 'ath-1');
+    expect(mobilityEnsureMock).not.toHaveBeenCalled();
+    expect(body.mobility_readings).toEqual([]);
+    expect(body.mobility_methods.map((m: { id: string }) => m.id)).toEqual([
+      'goniometer', 'phone_angle_app', 'tape_measure', 'by_eye', 'other',
+    ]);
+    expect(body.mobility_units).toEqual([{ id: 'deg', label: 'degrees' }, { id: 'cm', label: 'cm' }]);
+  });
+
+  test('GET refuses an unreachable athlete before reading any mobility data', async () => {
+    accessMock.mockRejectedValue(new Error('Forbidden: coach is not assigned to athlete'));
+    const response = await GET(getRequest('?athlete_id=ath-other'));
+    expect(response.status).toBe(403);
+    expect(mobilityTestsMock).not.toHaveBeenCalled();
+    expect(mobilityReadingsMock).not.toHaveBeenCalled();
+  });
+
+  test('POST mobility_readings writes through the module after the gate, with the session\'s gym and role', async () => {
+    mobilityRecordMock.mockResolvedValue([]);
+    const readings = [{ side: 'left', value: 38 }, { side: 'right', value: 32 }];
+    const response = await POST(postRequest({
+      athlete_id: 'ath-1', organization_id: 'org-other', kind: 'mobility_readings',
+      protocol_id: 'ppbf-mobility-hip-ir', method: 'goniometer', unit: 'deg', readings, note: 'after warm-up',
+    }));
+    expect(response.status).toBe(201);
+    expect(accessMock).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }), 'ath-1');
+    expect(mobilityEnsureMock).toHaveBeenCalledWith('org-1');
+    expect(ensureMock).not.toHaveBeenCalled();
+    expect(mobilityRecordMock).toHaveBeenCalledWith(
+      { organizationId: 'org-1', accountId: 'acct-coach', role: 'coach' },
+      expect.objectContaining({ athleteId: 'ath-1', protocolId: 'ppbf-mobility-hip-ir', method: 'goniometer', unit: 'deg', readings }),
+    );
+  });
+
+  test('POST mobility_test_add and mobility_test_active change only the session\'s gym', async () => {
+    mobilityAddMock.mockResolvedValue({} as never);
+    mobilityActiveMock.mockResolvedValue({} as never);
+    const added = await POST(postRequest({
+      athlete_id: 'ath-1', organization_id: 'org-other', kind: 'mobility_test_add', name: 'Wrist extension', how: 'Palm flat',
+    }));
+    expect(added.status).toBe(201);
+    expect(mobilityAddMock).toHaveBeenCalledWith('org-1', { name: 'Wrist extension', how: 'Palm flat', equipment: undefined });
+    const off = await POST(postRequest({
+      athlete_id: 'ath-1', organization_id: 'org-other', kind: 'mobility_test_active', protocol_id: 'ppbf-mobility-hip-ir', active: false,
+    }));
+    expect(off.status).toBe(200);
+    expect(mobilityActiveMock).toHaveBeenCalledWith('org-1', 'ppbf-mobility-hip-ir', false);
+  });
+
+  test.each(['athlete', 'parent', 'board', 'platform_owner'] as const)(
+    'a %s is refused every mobility kind before the gate and before any write',
+    async (role) => {
+      principalMock.mockResolvedValue(principal(role));
+      for (const body of [
+        { kind: 'mobility_readings', protocol_id: 'ppbf-mobility-hip-ir', method: 'goniometer', unit: 'deg', readings: [] },
+        { kind: 'mobility_test_add', name: 'X', how: 'Y' },
+        { kind: 'mobility_test_active', protocol_id: 'ppbf-mobility-hip-ir', active: false },
+      ]) {
+        const response = await POST(postRequest({ athlete_id: 'ath-1', ...body }));
+        expect(response.status).toBe(403);
+      }
+      const read = await GET(getRequest('?athlete_id=ath-1'));
+      expect(read.status).toBe(403);
+      expect(accessMock).not.toHaveBeenCalled();
+      for (const write of mobilityWrites()) expect(write).not.toHaveBeenCalled();
+      expect(mobilityTestsMock).not.toHaveBeenCalled();
+      expect(mobilityReadingsMock).not.toHaveBeenCalled();
+    },
+  );
+
+  test('an unreachable athlete is refused before any mobility write', async () => {
+    accessMock.mockRejectedValue(new Error('Forbidden: coach is not assigned to athlete'));
+    const response = await POST(postRequest({
+      athlete_id: 'ath-other', kind: 'mobility_test_active', protocol_id: 'ppbf-mobility-hip-ir', active: false,
+    }));
+    expect(response.status).toBe(403);
+    for (const write of mobilityWrites()) expect(write).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,6 @@
 # PHYS-1 plan: mobility tests and the left/right difference (CAP-D-019, CAP-D-020)
 
-Lane PHYS-1, started by App Overwatch 2026-12-07 under Jason's finish plan ("Q1 A, Q2 A": M3 = coaching depth, physical first) and OD-2026-12-03-011 ("i want to get everything started that missing"). This file is the plan only. Nothing is built before "OVERWATCH: GO".
+Lane PHYS-1, started by App Overwatch 2026-12-07 under Jason's finish plan ("Q1 A, Q2 A": M3 = coaching depth, physical first) and OD-2026-12-03-011 ("i want to get everything started that missing"). This file is the plan. OVERWATCH: GO 2026-12-07T14:40Z for PHYS-1a then PHYS-1b; Q1 = A.
 
 Base: `origin/main` at `fb1772d1` (after #2486). Paths are under `apps/web/` unless shown. Labels: OBSERVED = read in the file at that line; INFERRED = my reading; UNVERIFIED = not checked.
 
@@ -59,7 +59,7 @@ Base: `origin/main` at `fb1772d1` (after #2486). Paths are under `apps/web/` unl
   - "Mobility tests for <athlete>": pick a test (its "how it is done" shown), date, how measured, unit, Left / Right boxes (or one "No side" box), note; Save.
   - "Mobility readings": per test, newest first: date, side, number and unit, how measured, recorded by (role), note.
   - "The gym's mobility tests": the list with Add, Take off the list, Put it back.
-  - Copy: "A test reading describes this test on this day. It is not a measure of boxing." (owner requirement "Test performance is not automatically sport performance"). No totals, averages, ranking, other athletes, norms, colours for good/bad, or `--locked`. A failed read says "Mobility readings unavailable", never "none". Floor minimums kept (55px tap, 19.1px text, design-system classes).
+  - No disclaimer line (OVERWATCH GO, 2026-12-07: the planned "It is not a measure of boxing." line is dropped under the L1 rule; "Test performance is not automatically sport performance" is met by nothing feeding a reading into any boxing score). No totals, averages, ranking, other athletes, norms, colours for good/bad, or `--locked`. A failed read says "Mobility readings unavailable", never "none". Floor minimums kept (55px tap, 19.1px text, design-system classes).
 - `package.json`: one `test:migrations:mobility-tests` line (registration file; `pgTestCoverage.test.ts` requires it).
 
 **PHYS-1b: the left/right difference.**
