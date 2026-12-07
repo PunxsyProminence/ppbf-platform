@@ -826,4 +826,6 @@ export const PUBLIC_RANKING_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.athlete_milestones',
   // A per-athlete practice log: a count of entries per child ranks them.
   'pilot.athlete_mental_skill_entries',
+  // A per-athlete count of skills done on their own ranks children (SKILL-1).
+  'pilot.independent_executions',
 ];
