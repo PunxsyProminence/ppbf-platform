@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import StepNotes from './IssuedWorkoutStepNotes';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -24,7 +24,14 @@ import {
    completion is logged by the athlete and verified by a coach; the
    completions route refuses a guardian's write (its read sends a guardian
    each entry without its notes). A family supports the practice and
-   reads the record. */
+   reads the record.
+
+   ONE EXCEPTION, RECOVERY HOMEWORK (lane REC-1, CAP-L-008; Overwatch GO on
+   PR #2485). Work the coach set against a Recovery need says so, and while it
+   is open the family can mark it done: one tick, no reps or notes, which the
+   coach sees and checks like an athlete's log. The server holds the same rule
+   (guardianMayMarkDone); this screen draws the button only where it would be
+   accepted. */
 
 type AssignmentStatus = 'assigned' | 'in_progress' | 'completed' | 'incomplete' | 'cancelled';
 
@@ -40,7 +47,32 @@ interface FamilyAssignment {
   due_date?: string | null;
   status: AssignmentStatus;
   assigned_by_name?: string;
+  is_recovery?: boolean;
 }
+
+/* The family's ticks on recovery homework, one entry per piece of work, for
+   the child they were made for. Kept here rather than in the card, so an
+   answer survives the re-read that may move the card from "Working on now" to
+   "Done or closed", and one card's answer never overwrites another's.
+
+   One tick is ONE time the work was done: the server logs one completion, and
+   work the coach set for several times a week stays open until it has them
+   all. So the sentence says "once", and the button stays while the work is
+   open.
+
+   A refusal carries the server's own sentence (a PilotError is written for the
+   caller to read, src/server/pilot/errors.ts) and will say the same thing if
+   pressed again, so it is shown as it is and never as "try again"; only a
+   tick that got no answer, or a server fault, says to try again. */
+type TickState =
+  | { state: 'saving' }
+  | { state: 'done' }
+  | { state: 'refused'; message: string }
+  | { state: 'failed' };
+type Ticks = { athleteId: string; byAssignment: Record<string, TickState> };
+type MarkDone = { ticks: Record<string, TickState>; onMarkDone: (assignmentId: string) => void };
+
+const TICK_REFUSED_FLOOR = 'Not saved. Ask the coach about this one.';
 
 const STATUSES: readonly AssignmentStatus[] = ['assigned', 'in_progress', 'completed', 'incomplete', 'cancelled'];
 const ACTIVE: readonly AssignmentStatus[] = ['assigned', 'in_progress'];
@@ -68,13 +100,21 @@ function isFamilyAssignment(value: unknown): value is FamilyAssignment {
     && STATUSES.includes(row.status as AssignmentStatus);
 }
 
-function AssignmentCard({ assignment, step }: { assignment: FamilyAssignment; step: IssuedWorkoutStepView | null }) {
+function AssignmentCard({ assignment, step, markDone }: {
+  assignment: FamilyAssignment;
+  step: IssuedWorkoutStepView | null;
+  markDone: MarkDone;
+}) {
   const mark = STATUS_MARK[assignment.status as Exclude<AssignmentStatus, 'cancelled'>];
   const Heading = step ? 'h6' : 'h4';
+  const recovery = assignment.is_recovery === true;
+  const tick = markDone.ticks[assignment.assignment_id] ?? null;
+  const name = assignment.drill_display_name || assignment.drill_name;
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
         <div>
+          {recovery ? <p className="t-eyebrow" data-testid="recovery-homework">Recovery homework</p> : null}
           {step ? <p className="t-label">Step {step.ordinal}</p> : null}
           <Heading className="t-body font-semibold">
             {assignment.drill_display_name || assignment.drill_name}
@@ -118,13 +158,33 @@ function AssignmentCard({ assignment, step }: { assignment: FamilyAssignment; st
           </div>
         ) : null}
       </dl>
+      {recovery && ACTIVE.includes(assignment.status) ? (
+        <button
+          type="button"
+          className="btn mt-[var(--s4)]"
+          disabled={tick?.state === 'saving'}
+          aria-label={`Mark done: ${name}`}
+          onClick={() => markDone.onMarkDone(assignment.assignment_id)}
+        >
+          {tick?.state === 'saving' ? 'Marking…' : 'Mark done'}
+        </button>
+      ) : null}
+      {/* Always present on recovery work, so a screen reader is listening
+          before the answer is written into it. */}
+      {recovery ? (
+        <p role="status" aria-live="polite" className="t-body mt-[var(--s2)]">
+          {tick?.state === 'done' ? 'Marked done once. Your coach will see it.' : null}
+          {tick?.state === 'refused' ? tick.message : null}
+          {tick?.state === 'failed' ? 'Could not mark this done. Try again.' : null}
+        </p>
+      ) : null}
     </>
   );
 }
 
 type Section = AssignedWorkSection<FamilyAssignment, DatedIssuedWorkout>;
 
-function AssignmentGroup({ heading, sections }: { heading: string; sections: Section[] }) {
+function AssignmentGroup({ heading, sections, markDone }: { heading: string; sections: Section[]; markDone: MarkDone }) {
   const headingId = useId();
   if (sections.length === 0) return null;
   return (
@@ -134,7 +194,7 @@ function AssignmentGroup({ heading, sections }: { heading: string; sections: Sec
         if (section.kind === 'assignment') {
           return (
             <article key={section.key} className="mat-paper rounded-[var(--r-lg)] p-[var(--s5)]" data-testid="assignment">
-              <AssignmentCard assignment={section.assignment} step={null} />
+              <AssignmentCard assignment={section.assignment} step={null} markDone={markDone} />
             </article>
           );
         }
@@ -159,7 +219,7 @@ function AssignmentGroup({ heading, sections }: { heading: string; sections: Sec
                 <h5 key={part.key} className="t-label">{part.block.replace(/_/g, ' ')}</h5>
               ) : (
                 <div key={part.key} className="border-l-4 border-[color:var(--brass-700)] pl-[var(--s4)]" data-testid="issued-workout-step">
-                  <AssignmentCard assignment={part.assignment} step={part.step} />
+                  <AssignmentCard assignment={part.assignment} step={part.step} markDone={markDone} />
                 </div>
               )))}
             </div>
@@ -172,6 +232,15 @@ function AssignmentGroup({ heading, sections }: { heading: string; sections: Sec
 
 export default function ParentAssignmentList({ athleteId }: { readonly athleteId: string }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [ticks, setTicks] = useState<Ticks>({ athleteId, byAssignment: {} });
+  // Bumped after a tick is answered, so the list is read again and shows the
+  // status the server now holds, never one this screen guessed.
+  const [readCount, setReadCount] = useState(0);
+  // The child on screen now, for an answer that arrives after a switch.
+  const onScreen = useRef(athleteId);
+  useEffect(() => {
+    onScreen.current = athleteId;
+  }, [athleteId]);
 
   /* One read per child, keyed by athlete. Switching child aborts the read for
      the child left behind, and the aborted checks below stop an answer that
@@ -207,9 +276,53 @@ export default function ParentAssignmentList({ athleteId }: { readonly athleteId
       }
     })();
     return () => controller.abort();
-  }, [athleteId]);
+  }, [athleteId, readCount]);
 
   const shown = loaded?.athleteId === athleteId ? loaded : null;
+
+  /* Writes one card's state for one child. Ticks for a child no longer on
+     screen are dropped, and a new child starts with none. */
+  const setTick = (forAthlete: string, assignmentId: string, next: TickState) => {
+    setTicks((previous) => {
+      if (previous.athleteId !== forAthlete) {
+        return forAthlete === onScreen.current ? { athleteId: forAthlete, byAssignment: { [assignmentId]: next } } : previous;
+      }
+      return { athleteId: forAthlete, byAssignment: { ...previous.byAssignment, [assignmentId]: next } };
+    });
+  };
+
+  const onMarkDone = (assignmentId: string) => {
+    const forAthlete = athleteId;
+    if (ticks.athleteId === forAthlete && ticks.byAssignment[assignmentId]?.state === 'saving') return;
+    setTick(forAthlete, assignmentId, { state: 'saving' });
+    void (async () => {
+      let next: TickState;
+      try {
+        const response = await fetch(`${apiBase()}/api/pilot/progression/completions`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ assignment_id: assignmentId, athlete_id: forAthlete }),
+        });
+        if (response.ok) {
+          next = { state: 'done' };
+        } else if (response.status >= 400 && response.status < 500) {
+          const answer = (await response.json().catch(() => null)) as { error?: unknown } | null;
+          const message = typeof answer?.error === 'string' && answer.error.trim() ? answer.error : TICK_REFUSED_FLOOR;
+          next = { state: 'refused', message };
+        } else {
+          next = { state: 'failed' };
+        }
+      } catch {
+        next = { state: 'failed' };
+      }
+      setTick(forAthlete, assignmentId, next);
+      // Read again after any answer: a refusal can mean the work changed
+      // (withdrawn by the coach, say), and the button must not outlive it.
+      if (next.state !== 'failed' && onScreen.current === forAthlete) setReadCount((count) => count + 1);
+    })();
+  };
+  const markDone: MarkDone = { ticks: ticks.athleteId === athleteId ? ticks.byAssignment : {}, onMarkDone };
 
   return (
     <div className="space-y-[var(--s5)]">
@@ -234,8 +347,8 @@ export default function ParentAssignmentList({ athleteId }: { readonly athleteId
           : section.parts.some((part) => part.kind === 'step' && ACTIVE.includes(part.assignment.status)));
         return (
           <>
-            <AssignmentGroup heading="Working on now" sections={sections.filter(isOpen)} />
-            <AssignmentGroup heading="Done or closed" sections={sections.filter((section) => !isOpen(section))} />
+            <AssignmentGroup heading="Working on now" sections={sections.filter(isOpen)} markDone={markDone} />
+            <AssignmentGroup heading="Done or closed" sections={sections.filter((section) => !isOpen(section))} markDone={markDone} />
           </>
         );
       })()}
