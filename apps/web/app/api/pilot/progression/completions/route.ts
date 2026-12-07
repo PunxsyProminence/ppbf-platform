@@ -14,7 +14,7 @@ import {
   readsFullCompletions,
   toFamilyCompletion,
 } from '@/src/server/pilot/progression';
-import { ForbiddenError, PilotError, ValidationError } from '@/src/server/pilot/errors';
+import { ConflictError, ForbiddenError, PilotError, ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, requirePrincipal, requireRole, jsonError } from '@/src/server/pilot/http';
 import { MEDICAL_RESTRICTION_REFUSAL_CODE, medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 
@@ -184,6 +184,7 @@ export async function POST(request: NextRequest) {
 
 /* A LINKED GUARDIAN MARKS RECOVERY HOMEWORK DONE.
 
+   - Which work: open (assigned or in progress) recovery work.
    - Who: a guardian linked to this child. assertActorCanAccessAthlete is the
      same check the family's read of the assignments makes, so a guardian of
      another family, of another gym's child, or whose link went dormant at 18
@@ -229,6 +230,11 @@ async function guardianMarksDone(
   }
   if (assignment.status === 'cancelled') {
     throw completionOnCancelledWork();
+  }
+  // Only open work, as the screen draws the button only on open work. The
+  // athlete's own path is unchanged.
+  if (assignment.status !== 'assigned' && assignment.status !== 'in_progress') {
+    throw new ConflictError('This recovery homework is already closed, so it cannot be marked done again.', 'GUARDIAN_TICK_CLOSED_WORK');
   }
   if (!guardianMayMarkDone(assignment)) {
     throw guardianMayNotMarkDone();

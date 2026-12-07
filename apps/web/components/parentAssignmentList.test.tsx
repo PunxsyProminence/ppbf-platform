@@ -23,7 +23,7 @@
  */
 
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import ParentHub from './ParentHub';
 
@@ -426,7 +426,7 @@ describe('recovery homework: the family sees it and marks it done', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
     });
 
-    await screen.findByText('Marked done. Your coach will see it.');
+    await screen.findByText('Marked done once. Your coach will see it.');
     expect(posted).toEqual([{ assignment_id: 'a_breathe', athlete_id: 'ath_1' }]);
     await waitFor(() => {
       const readsAfter = fetchMock.mock.calls.filter(([url]) => String(url).includes('/progression/assignments')).length;
@@ -435,20 +435,125 @@ describe('recovery homework: the family sees it and marks it done', () => {
     expect(within(card('Breathing walk')).getByText('In progress')).toBeInTheDocument();
   });
 
-  test('a refused tick says so and changes nothing on screen', async () => {
-    const fetchMock = installRecoveryFetch(async () => jsonResponse({ error: 'Forbidden' }, false));
+  const reads = (fetchMock: jest.Mock) => fetchMock.mock.calls.filter(([url]) => String(url).includes('/progression/assignments')).length;
+  const answer = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body } as unknown as Response);
+
+  test("a refusal shows the server's own sentence, never \"try again\", and the list is read again", async () => {
+    const withdrawn = { ...RECOVERY, items: RECOVERY.items.map((item) => (item.assignment_id === 'a_breathe' ? { ...item, status: 'cancelled' } : item)) };
+    const fetchMock = installRecoveryFetch(
+      async () => answer(409, { error: 'This work was cancelled, so a new completion cannot be logged against it.', code: 'ASSIGNMENT_CANCELLED' }),
+      [RECOVERY, withdrawn],
+    );
     await renderAssignments();
     await screen.findByText('Breathing walk');
-    const readsBefore = fetchMock.mock.calls.filter(([url]) => String(url).includes('/progression/assignments')).length;
+    const before = reads(fetchMock);
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
     });
 
-    await screen.findByText('Could not mark this done. Try again.');
-    expect(screen.queryByText('Marked done. Your coach will see it.')).toBeNull();
-    expect(within(card('Breathing walk')).getByText('Assigned')).toBeInTheDocument();
-    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/progression/assignments')).length).toBe(readsBefore);
+    await waitFor(() => expect(reads(fetchMock)).toBe(before + 1));
+    // The withdrawn work is gone from the list, and with it the button.
+    await waitFor(() => expect(screen.queryByText('Breathing walk')).toBeNull());
+    expect(screen.queryByRole('button', { name: /^Mark done/ })).toBeNull();
+    expect(screen.queryByText(/Try again/)).toBeNull();
+    expect(screen.queryByText('Marked done once. Your coach will see it.')).toBeNull();
+  });
+
+  test('a refusal with no readable sentence says to ask the coach, on the card that was ticked', async () => {
+    installRecoveryFetch(async () => answer(403, null));
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
+    });
+    expect(await within(card('Breathing walk')).findByText('Not saved. Ask the coach about this one.')).toBeInTheDocument();
+  });
+
+  test('a tick that got no answer, or a server fault, says to try again and changes nothing on screen', async () => {
+    for (const post of [async () => answer(500, { error: 'Internal server error' }), async () => { throw new TypeError('offline'); }]) {
+      const fetchMock = installRecoveryFetch(post as () => Promise<Response>);
+      const view = await (async () => { await renderAssignments(); return screen; })();
+      await view.findByText('Breathing walk');
+      const before = reads(fetchMock);
+      await act(async () => {
+        fireEvent.click(view.getByRole('button', { name: 'Mark done: Breathing walk' }));
+      });
+      await view.findByText('Could not mark this done. Try again.');
+      expect(view.queryByText('Marked done once. Your coach will see it.')).toBeNull();
+      expect(within(card('Breathing walk')).getByText('Assigned')).toBeInTheDocument();
+      expect(reads(fetchMock)).toBe(before);
+      cleanup();
+    }
+  });
+
+  test('a second tap while the first is saving sends nothing, and two cards keep their own answers', async () => {
+    const TWO = {
+      items: [
+        assignment('a_breathe', 'Breathing walk', 'assigned', { is_recovery: true, frequency_per_week: 3 }),
+        assignment('a_roll', 'Foam roll', 'assigned', { is_recovery: true, frequency_per_week: 3 }),
+      ],
+      workouts: [],
+    };
+    const pending: Array<{ id: string; resolve: (response: Response) => void }> = [];
+    installRecoveryFetch(
+      (init) => new Promise<Response>((resolve) => {
+        pending.push({ id: (JSON.parse(String(init?.body)) as { assignment_id: string }).assignment_id, resolve });
+      }),
+      [TWO],
+    );
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
+    });
+    const first = screen.getByRole('button', { name: 'Mark done: Breathing walk' });
+    expect(first).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(first);
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Foam roll' }));
+    });
+    expect(pending.map((entry) => entry.id)).toEqual(['a_breathe', 'a_roll']);
+
+    // Foam roll answers first and is refused; Breathing walk is still saving.
+    await act(async () => {
+      pending[1].resolve(answer(403, { error: 'Only recovery homework can be marked done from home.' }));
+    });
+    expect(await within(card('Foam roll')).findByText('Only recovery homework can be marked done from home.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark done: Breathing walk' })).toBeDisabled();
+
+    await act(async () => {
+      pending[0].resolve(answer(201, { completion_id: 'c1' }));
+    });
+    expect(await within(card('Breathing walk')).findByText('Marked done once. Your coach will see it.')).toBeInTheDocument();
+    expect(within(card('Foam roll')).getByText('Only recovery homework can be marked done from home.')).toBeInTheDocument();
+  });
+
+  test("an answer that arrives after the family switched child is not drawn under the other child", async () => {
+    const SIBLING = { items: [{ ...assignment('b_breathe', 'Sibling breathing', 'assigned', { is_recovery: true }), athlete_id: 'ath_2' }], workouts: [] };
+    let release: (response: Response) => void = () => {};
+    const base = installFetch(async (athleteId) => jsonResponse(athleteId === 'ath_1' ? RECOVERY : SIBLING));
+    global.fetch = jest.fn(async (input: unknown, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/progression/completions')) {
+        return new Promise<Response>((resolve) => { release = resolve; });
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await renderAssignments();
+    await screen.findByText('Breathing walk');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Breathing walk' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Second Child' }));
+    });
+    await screen.findByText('Sibling breathing');
+    await act(async () => {
+      release(answer(201, { completion_id: 'c1' }));
+    });
+    expect(screen.queryByText('Marked done once. Your coach will see it.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Mark done: Sibling breathing' })).toBeEnabled();
   });
 });
 

@@ -65,6 +65,7 @@ jest.mock('./db', () => ({
 
 import {
   assignDrill,
+  cancelDrillAssignment,
   getAthleteAssignments,
   getDrillAssignmentById,
   recordCompletion,
@@ -338,6 +339,11 @@ describe('recovery homework is known from the gap behind it (real database)', ()
       drillId: DRILL_ID,
     });
     expect(written.is_recovery).toBe(true);
+
+    // And the cancel writer's answer, from its own CTE.
+    const cancelled = await cancelDrillAssignment({ organizationId: ORG_ID, assignmentId: written.assignment_id, athleteId: ATHLETE_ID });
+    expect(cancelled?.assignment.status).toBe('cancelled');
+    expect(cancelled?.assignment.is_recovery).toBe(true);
   });
 
   test('another organization reading the same id finds nothing, recovery or not', async () => {

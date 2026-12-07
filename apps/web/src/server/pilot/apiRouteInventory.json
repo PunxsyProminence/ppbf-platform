@@ -12231,7 +12231,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Records a drill completion for athlete_id (route.ts:93-110) or verifies a completion (route.ts:62-86). Both branches call assertActorCanAccessAthlete (route.ts:69, 93), restricting athlete to self and coach to assigned/covered. A linked parent may mark recovery homework done (lane REC-1, CAP-L-008; guardianMarksDone): assertActorCanAccessAthlete, then the assignment must be recovery work, no reps/notes/verify, answered with toFamilyCompletion; every other assignment stays read-only for a parent. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
+    "notes": "Records a drill completion for athlete_id (route.ts:119-179) or verifies a completion (route.ts:88-117). Both branches call assertActorCanAccessAthlete (route.ts:95, 123), restricting athlete to self. A linked parent may mark recovery homework done (lane REC-1, CAP-L-008; guardianMarksDone, route.ts:201-256): assertActorCanAccessAthlete (route.ts:225), then the assignment must be open recovery work, no reps/notes/verify, answered with toFamilyCompletion; every other assignment stays read-only for a parent. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

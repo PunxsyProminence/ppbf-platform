@@ -2996,7 +2996,9 @@ describe('recovery homework on the coach page', () => {
 
     const tags = screen.getAllByTestId('coach-recovery-homework');
     expect(tags).toHaveLength(1);
-    expect(tags[0].textContent).toBe('Recovery homework · the family can mark it done');
+    // It names the work and promises no one: an adult's guardian link has
+    // ended, and some athletes have no linked guardian.
+    expect(tags[0].textContent).toBe('Recovery homework');
     const recoveryCard = tags[0].closest('.mat-leather') as HTMLElement;
     expect(within(recoveryCard).getByText('Breathing walk')).toBeTruthy();
     await waitFor(() => expect(within(recoveryCard).getByText('Completions')).toBeTruthy());

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import StepNotes from './IssuedWorkoutStepNotes';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -50,11 +50,29 @@ interface FamilyAssignment {
   is_recovery?: boolean;
 }
 
-/* The family's tick on one piece of recovery homework, for the child it was
-   made for. Kept here rather than in the card, so the answer survives the
-   re-read that may move the card from "Working on now" to "Done or closed". */
-type Tick = { athleteId: string; assignmentId: string; state: 'saving' | 'done' | 'failed' };
-type MarkDone = { tick: Tick | null; onMarkDone: (assignmentId: string) => void };
+/* The family's ticks on recovery homework, one entry per piece of work, for
+   the child they were made for. Kept here rather than in the card, so an
+   answer survives the re-read that may move the card from "Working on now" to
+   "Done or closed", and one card's answer never overwrites another's.
+
+   One tick is ONE time the work was done: the server logs one completion, and
+   work the coach set for several times a week stays open until it has them
+   all. So the sentence says "once", and the button stays while the work is
+   open.
+
+   A refusal carries the server's own sentence (a PilotError is written for the
+   caller to read, src/server/pilot/errors.ts) and will say the same thing if
+   pressed again, so it is shown as it is and never as "try again"; only a
+   tick that got no answer, or a server fault, says to try again. */
+type TickState =
+  | { state: 'saving' }
+  | { state: 'done' }
+  | { state: 'refused'; message: string }
+  | { state: 'failed' };
+type Ticks = { athleteId: string; byAssignment: Record<string, TickState> };
+type MarkDone = { ticks: Record<string, TickState>; onMarkDone: (assignmentId: string) => void };
+
+const TICK_REFUSED_FLOOR = 'Not saved. Ask the coach about this one.';
 
 const STATUSES: readonly AssignmentStatus[] = ['assigned', 'in_progress', 'completed', 'incomplete', 'cancelled'];
 const ACTIVE: readonly AssignmentStatus[] = ['assigned', 'in_progress'];
@@ -90,7 +108,7 @@ function AssignmentCard({ assignment, step, markDone }: {
   const mark = STATUS_MARK[assignment.status as Exclude<AssignmentStatus, 'cancelled'>];
   const Heading = step ? 'h6' : 'h4';
   const recovery = assignment.is_recovery === true;
-  const tick = markDone.tick?.assignmentId === assignment.assignment_id ? markDone.tick : null;
+  const tick = markDone.ticks[assignment.assignment_id] ?? null;
   const name = assignment.drill_display_name || assignment.drill_name;
   return (
     <>
@@ -155,7 +173,8 @@ function AssignmentCard({ assignment, step, markDone }: {
           before the answer is written into it. */}
       {recovery ? (
         <p role="status" aria-live="polite" className="t-body mt-[var(--s2)]">
-          {tick?.state === 'done' ? 'Marked done. Your coach will see it.' : null}
+          {tick?.state === 'done' ? 'Marked done once. Your coach will see it.' : null}
+          {tick?.state === 'refused' ? tick.message : null}
           {tick?.state === 'failed' ? 'Could not mark this done. Try again.' : null}
         </p>
       ) : null}
@@ -213,10 +232,15 @@ function AssignmentGroup({ heading, sections, markDone }: { heading: string; sec
 
 export default function ParentAssignmentList({ athleteId }: { readonly athleteId: string }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [tick, setTick] = useState<Tick | null>(null);
-  // Bumped after a tick is saved, so the list is read again and shows the
+  const [ticks, setTicks] = useState<Ticks>({ athleteId, byAssignment: {} });
+  // Bumped after a tick is answered, so the list is read again and shows the
   // status the server now holds, never one this screen guessed.
   const [readCount, setReadCount] = useState(0);
+  // The child on screen now, for an answer that arrives after a switch.
+  const onScreen = useRef(athleteId);
+  useEffect(() => {
+    onScreen.current = athleteId;
+  }, [athleteId]);
 
   /* One read per child, keyed by athlete. Switching child aborts the read for
      the child left behind, and the aborted checks below stop an answer that
@@ -256,11 +280,23 @@ export default function ParentAssignmentList({ athleteId }: { readonly athleteId
 
   const shown = loaded?.athleteId === athleteId ? loaded : null;
 
+  /* Writes one card's state for one child. Ticks for a child no longer on
+     screen are dropped, and a new child starts with none. */
+  const setTick = (forAthlete: string, assignmentId: string, next: TickState) => {
+    setTicks((previous) => {
+      if (previous.athleteId !== forAthlete) {
+        return forAthlete === onScreen.current ? { athleteId: forAthlete, byAssignment: { [assignmentId]: next } } : previous;
+      }
+      return { athleteId: forAthlete, byAssignment: { ...previous.byAssignment, [assignmentId]: next } };
+    });
+  };
+
   const onMarkDone = (assignmentId: string) => {
     const forAthlete = athleteId;
-    setTick({ athleteId: forAthlete, assignmentId, state: 'saving' });
+    if (ticks.athleteId === forAthlete && ticks.byAssignment[assignmentId]?.state === 'saving') return;
+    setTick(forAthlete, assignmentId, { state: 'saving' });
     void (async () => {
-      let saved = false;
+      let next: TickState;
       try {
         const response = await fetch(`${apiBase()}/api/pilot/progression/completions`, {
           method: 'POST',
@@ -268,17 +304,25 @@ export default function ParentAssignmentList({ athleteId }: { readonly athleteId
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ assignment_id: assignmentId, athlete_id: forAthlete }),
         });
-        saved = response.ok;
+        if (response.ok) {
+          next = { state: 'done' };
+        } else if (response.status >= 400 && response.status < 500) {
+          const answer = (await response.json().catch(() => null)) as { error?: unknown } | null;
+          const message = typeof answer?.error === 'string' && answer.error.trim() ? answer.error : TICK_REFUSED_FLOOR;
+          next = { state: 'refused', message };
+        } else {
+          next = { state: 'failed' };
+        }
       } catch {
-        saved = false;
+        next = { state: 'failed' };
       }
-      // An answer for a child no longer on screen is not drawn: the keyed
-      // match below drops it.
-      setTick({ athleteId: forAthlete, assignmentId, state: saved ? 'done' : 'failed' });
-      if (saved) setReadCount((count) => count + 1);
+      setTick(forAthlete, assignmentId, next);
+      // Read again after any answer: a refusal can mean the work changed
+      // (withdrawn by the coach, say), and the button must not outlive it.
+      if (next.state !== 'failed' && onScreen.current === forAthlete) setReadCount((count) => count + 1);
     })();
   };
-  const markDone: MarkDone = { tick: tick?.athleteId === athleteId ? tick : null, onMarkDone };
+  const markDone: MarkDone = { ticks: ticks.athleteId === athleteId ? ticks.byAssignment : {}, onMarkDone };
 
   return (
     <div className="space-y-[var(--s5)]">

@@ -583,6 +583,17 @@ describe('POST /api/pilot/progression/completions: a guardian marks recovery hom
     expect(mockWithTransaction).not.toHaveBeenCalled();
   });
 
+  test('closed recovery work (completed or closed not completed) takes no new tick from a guardian', async () => {
+    for (const status of ['completed', 'incomplete']) {
+      mockRequirePrincipal.mockResolvedValueOnce(guardian());
+      mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(recoveryRow({ status }));
+      const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1' }));
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe('GUARDIAN_TICK_CLOSED_WORK');
+    }
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+  });
+
   test('cancelled recovery work takes no new tick', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(guardian());
     mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' }).mockResolvedValueOnce(recoveryRow({ status: 'cancelled' }));

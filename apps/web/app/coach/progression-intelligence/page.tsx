@@ -49,9 +49,11 @@ interface DrillAssignment {
   status: string;
   completion_percentage: number;
   frequency_per_week: number | null;
-  // Set against a Recovery need: recovery homework, which the family can mark
-  // done from home (lane REC-1, CAP-L-008). Their tick arrives as a pending
-  // completion below, checked like the athlete's own.
+  // Set against a Recovery need: recovery homework (lane REC-1, CAP-L-008).
+  // A linked guardian of the athlete may mark it done from home; the tag does
+  // not promise one, because an adult's guardian link has ended and some
+  // athletes have none. A tick arrives as a pending completion below, checked
+  // like the athlete's own.
   is_recovery?: boolean;
 }
 
@@ -1405,7 +1407,7 @@ export default function CoachProgressionIntelligencePage() {
                           <div className="flex-1">
                             {assignment.is_recovery === true && (
                               <p className="t-eyebrow" data-testid="coach-recovery-homework">
-                                Recovery homework · the family can mark it done
+                                Recovery homework
                               </p>
                             )}
                             <p className="font-semibold text-[color:var(--bone-100)]">
