@@ -116,11 +116,9 @@ export function findGoalOverlaps(
   for (let i = 0; i < open.length; i += 1) {
     for (let j = i + 1; j < open.length; j += 1) {
       const [a, b] = [open[i], open[j]];
-      const la = linkOf.get(keyOf(a));
-      // Already together in one link: nothing to suggest between them.
-      if (la !== undefined && la === linkOf.get(keyOf(b))) continue;
-      // In two different links: linking them would be refused (unlink one first).
-      if (la !== undefined && linkOf.get(keyOf(b)) !== undefined) continue;
+      // Both already linked: together (nothing to suggest), or in two links,
+      // which linking would refuse (unlink one first).
+      if (linkOf.has(keyOf(a)) && linkOf.has(keyOf(b))) continue;
       const reasons = overlapReasons(a, b);
       if (reasons.length === 0) continue;
       pairs.push({ a: keyOf(a), b: keyOf(b), reasons });
