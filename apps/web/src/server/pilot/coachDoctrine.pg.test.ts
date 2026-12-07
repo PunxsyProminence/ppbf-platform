@@ -372,7 +372,9 @@ describe('coachDoctrine.ts', () => {
   });
 
   test('a caller with any role but coach or admin writes nothing', async () => {
-    for (const role of ['parent', 'athlete', 'board', 'guardian']) {
+    // Every PilotRole outside the three (contracts.ts), plus one that is no role
+    // at all (reviewer finding on #2488: a partial list let a widened guard pass).
+    for (const role of ['platform_owner', 'board', 'athlete', 'parent', 'volunteer', 'staff', 'guardian']) {
       const writer = { ...coachA, role };
       await expect(createDoctrineEntry(writer, { title: 'T', body: 'B' })).rejects.toThrow(ForbiddenError);
       await expect(editDoctrineEntry(writer, 'x', { title: 'T', body: 'B' })).rejects.toThrow(ForbiddenError);

@@ -88,10 +88,18 @@ describe('role matrix over all nine roles', () => {
     expect(mockAudit).toHaveBeenCalledTimes(allowed ? 3 : 0);
   });
 
-  test('a refused role is refused before its request is read: a malformed body still answers 403', async () => {
+  test('a refused role is refused before its request is read: a malformed or odd request still answers 403', async () => {
     mockPrincipal.mockResolvedValue(principal('athlete'));
-    const malformed = new NextRequest(URL_BASE, { method: 'POST', body: '{not json' });
-    expect((await POST(malformed)).status).toBe(403);
+    const raw = (method: 'POST' | 'PATCH', body: string) => new NextRequest(URL_BASE, { method, body });
+    expect((await POST(raw('POST', '{not json'))).status).toBe(403);
+    // PATCH: malformed JSON, an unknown action, and no entry_id would each be a
+    // 400 if the gate ran after the body (reviewer finding on #2488).
+    expect((await PATCH(raw('PATCH', '{not json'))).status).toBe(403);
+    expect((await PATCH(send('PATCH', { action: 'delete', entry_id: 'entry-1' }))).status).toBe(403);
+    expect((await PATCH(send('PATCH', {}))).status).toBe(403);
+    expect((await GET(get('?include_retired=%%%'))).status).toBe(403);
+    expect(dataLayerCalls()).toBe(0);
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 });
 

@@ -12,9 +12,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 
 import CoachDoctrinePage from './page';
 
+// The gate is a pass-through here, but it records the roles the page asks it
+// to admit, so a widened gate cannot pass unseen (reviewer finding on #2488).
+const mockGateRoles: string[][] = [];
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  default: ({ children, allowedRoles }: { children: React.ReactNode; allowedRoles: string[] }) => {
+    mockGateRoles.push(allowedRoles);
+    return <>{children}</>;
+  },
 }));
 jest.mock('@/components/BackHome', () => ({ __esModule: true, default: () => null }));
 
@@ -44,6 +50,13 @@ async function renderPage() {
 
 afterEach(() => {
   jest.restoreAllMocks();
+});
+
+test('the page admits exactly the roles the route admits: coach and admin (organization_admin is admin to the gate)', async () => {
+  mockFetch([]);
+  await renderPage();
+  expect(mockGateRoles.length).toBeGreaterThan(0);
+  for (const roles of mockGateRoles) expect([...roles].sort()).toEqual(['admin', 'coach']);
 });
 
 test('entries render grouped by area with who wrote and who last changed them', async () => {
