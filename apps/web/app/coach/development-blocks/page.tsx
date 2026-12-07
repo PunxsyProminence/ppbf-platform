@@ -1247,6 +1247,11 @@ export default function CoachDevelopmentBlocksPage() {
       if (change.kind === 'add_objective' && openObjectivesId === proposal.block_id) {
         void loadObjectives(proposal.block_id);
       }
+      // ROUTE-1b: keep an open edit form in step, or its next Save would put the
+      // old end date back. Only the date moves; unsaved typing is kept.
+      if (change.kind === 'set_ends_on' && editingId === proposal.block_id) {
+        setEditForm((prior) => ({ ...prior, ends_on: change.to }));
+      }
       // Re-read, so a rule that no longer holds stops proposing.
       await loadBlocks(forAthleteId);
     } catch {
