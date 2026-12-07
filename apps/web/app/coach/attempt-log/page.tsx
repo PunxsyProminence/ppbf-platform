@@ -21,6 +21,11 @@ import BackHome from '@/components/BackHome';
 // source numbers stay on the row exactly as recorded; a review is shown
 // beside them, never over them. The corrected verdict is the server's, and a
 // dispute shows the disagreement rather than flipping the result.
+//
+// FAIL-1 (CAP-G-002): staff may record an attempt as PARTLY DONE -- neither a
+// clean make nor a clean miss -- saying what held and what did not. The card
+// then says "partly done" in place of made/missed/measured; the numbers stay.
+// The server stores the mark beside the attempt and never changes its made.
 
 interface AttemptRow {
   attempt_id: string;
@@ -39,6 +44,9 @@ interface AttemptRow {
   corrected_achieved_value: string | null;
   corrected_made: boolean | null;
   review_reason: string | null;
+  // FAIL-1: both null unless the attempt was recorded as partly done.
+  partial_held?: string | null;
+  partial_did_not_hold?: string | null;
 }
 
 interface ReviewRow {
@@ -86,6 +94,14 @@ const unitFor = (kind: string) => METRICS.find((m) => m.kind === kind)?.unit ?? 
 // against it ("92s", "20kg"). The kind line below leaves out a kind the unit
 // already says, so "reps" is not printed twice.
 const spokenUnit = (unit: string) => (unit.length > 2 ? ` ${unit}` : unit);
+
+// The server's limit on each of "what held" / "what did not hold".
+const MAX_PARTIAL_TEXT_LENGTH = 500;
+
+// FAIL-1: the staff roles the attempts route lets mark an attempt partly done
+// (OVERWATCH on #2495, Q1 B). The route is the boundary; this only decides
+// whether the choice is offered.
+const PARTIAL_MARK_ROLES: ReadonlySet<string> = new Set(['coach', 'organization_admin', 'admin']);
 
 function verdictLabel(made: boolean | null): string {
   if (made === null) return 'measurement';
@@ -198,7 +214,9 @@ function AttemptCard({ attempt, canReview, onReviewed }: { attempt: AttemptRow; 
     <li className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
       {/* ATHLETE SOURCE — the athlete's own numbers, never overwritten. */}
       <div className="flex flex-wrap items-center gap-[var(--s3)]">
-        {attempt.made === null ? (
+        {attempt.partial_held ? (
+          <span className="badge badge--monitor"><i aria-hidden="true">◐</i>partly done</span>
+        ) : attempt.made === null ? (
           <span className="badge badge--monitor"><i aria-hidden="true">◉</i>measured</span>
         ) : attempt.made ? (
           <span className="badge badge--cleared"><i aria-hidden="true">✓</i>made</span>
@@ -214,6 +232,11 @@ function AttemptCard({ attempt, canReview, onReviewed }: { attempt: AttemptRow; 
         </span>
         <span className="t-muted" style={{ fontSize: 'var(--t-xs)' }}>{recorderLabel(attempt.recorded_by_role)}</span>
       </div>
+      {attempt.partial_held ? (
+        <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
+          Held: {attempt.partial_held} · Did not hold: {attempt.partial_did_not_hold}
+        </p>
+      ) : null}
       {attempt.note ? (
         <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>{attempt.note}</p>
       ) : null}
@@ -323,6 +346,10 @@ export default function AttemptLogPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ metric_kind: 'reps', context_type: 'open_floor', target_value: '', achieved_value: '', note: '' });
+  // FAIL-1: "partly done" and its two parts. Cleared with the form after a save.
+  const [partly, setPartly] = useState(false);
+  const [held, setHeld] = useState('');
+  const [didNotHold, setDidNotHold] = useState('');
 
   // The authoritative normalized role for the signed-in actor, from the same
   // session store the admin pages read. BASE-06 authorizes the review mutation
@@ -330,6 +357,7 @@ export default function AttemptLogPage() {
   // admin keeps read-only access to attempts and review state.
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
   const canReview = session?.role === 'coach';
+  const canMarkPartial = PARTIAL_MARK_ROLES.has(session?.role ?? '');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -419,6 +447,20 @@ export default function AttemptLogPage() {
         return;
       }
     }
+    let partial: { held: string; did_not_hold: string } | null = null;
+    if (partly && canMarkPartial) {
+      const heldText = held.trim();
+      const didNotHoldText = didNotHold.trim();
+      if (!heldText || !didNotHoldText) {
+        setErrorMessage('A partly-done attempt needs what held and what did not hold.');
+        return;
+      }
+      if (heldText.length > MAX_PARTIAL_TEXT_LENGTH || didNotHoldText.length > MAX_PARTIAL_TEXT_LENGTH) {
+        setErrorMessage(`What held and what did not hold are each at most ${MAX_PARTIAL_TEXT_LENGTH} characters.`);
+        return;
+      }
+      partial = { held: heldText, did_not_hold: didNotHoldText };
+    }
     setBusy(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/training-attempts`, {
@@ -432,6 +474,7 @@ export default function AttemptLogPage() {
           target_value: target,
           achieved_value: achieved,
           note: form.note,
+          ...(partial ? { partial } : {}),
         }),
       });
       if (!response.ok) {
@@ -439,6 +482,9 @@ export default function AttemptLogPage() {
         throw new Error(refusalWords({ error: err.error, status: response.status }, {}, 'The attempt was not recorded. Try again.'));
       }
       setForm((f) => ({ ...f, target_value: '', achieved_value: '', note: '' }));
+      setPartly(false);
+      setHeld('');
+      setDidNotHold('');
       await reloadAttempts(athleteId);
       setErrorMessage(null);
     } catch (error) {
@@ -521,6 +567,31 @@ export default function AttemptLogPage() {
                   onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />
               </div>
             </div>
+            {/* FAIL-1: offered to the staff roles that may mark; the route
+                refuses anyone else. Off by default, so an attempt is recorded
+                exactly as before unless this is chosen. */}
+            {canMarkPartial && (
+              <div className="mt-[var(--s4)] space-y-[var(--s3)]">
+                <button type="button" className={partly ? 'btn' : 'btn btn--ghost'} aria-pressed={partly}
+                  disabled={busy} onClick={() => setPartly((value) => !value)}>
+                  Partly done
+                </button>
+                {partly && (
+                  <div className="grid gap-[var(--s3)] md:grid-cols-2">
+                    <div className="field">
+                      <label className="t-label" htmlFor="attempt-held">What held</label>
+                      <input id="attempt-held" className="input" value={held} maxLength={MAX_PARTIAL_TEXT_LENGTH}
+                        onChange={(e) => setHeld(e.target.value)} />
+                    </div>
+                    <div className="field">
+                      <label className="t-label" htmlFor="attempt-did-not-hold">What did not hold</label>
+                      <input id="attempt-did-not-hold" className="input" value={didNotHold} maxLength={MAX_PARTIAL_TEXT_LENGTH}
+                        onChange={(e) => setDidNotHold(e.target.value)} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="mt-[var(--s4)]">
               <button type="button" className="btn" disabled={busy} onClick={() => void handleRecord()}>
                 {busy ? 'Recording…' : 'Record attempt'}

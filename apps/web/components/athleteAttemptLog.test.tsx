@@ -261,6 +261,33 @@ describe('AthleteAttemptLog', () => {
     expect(screen.queryByRole('button', { name: /confirm|correct|dispute/i })).toBeNull();
   });
 
+  // FAIL-1b (CAP-G-002; OVERWATCH on #2495, Q3 A): the athlete sees a staff
+  // member's partly-done mark on their own attempt, read-only.
+  test('a partly-done attempt reads Partly done with what held and what did not, and offers no marking', async () => {
+    storedAttempts = [
+      attempt({ attempt_id: 'att-2', made: true, achieved_value: '12', partial_held: 'Feet held', partial_did_not_hold: 'Hands dropped' }),
+      attempt(),
+    ];
+
+    render(<AthleteAttemptLog athleteId="ath_test" />);
+
+    await screen.findByText('Partly done');
+    expect(screen.getByText('Held: Feet held · Did not hold: Hands dropped')).toBeTruthy();
+    // Not shown as a clean make; the unmarked attempt keeps its miss.
+    expect(screen.queryByText('Made')).toBeNull();
+    expect(screen.getByText('Missed')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /partly done/i })).toBeNull();
+    expect(screen.queryByLabelText(/what held/i)).toBeNull();
+  });
+
+  test('the athlete\'s own record never sends a partly-done mark', async () => {
+    render(<AthleteAttemptLog athleteId="ath_test" />);
+    await screen.findByText(/No attempts recorded yet/);
+    await recordOne({ achieved: '9', target: '10' });
+    expect(postCalls()).toHaveLength(1);
+    expect(postCalls()[0].body).not.toHaveProperty('partial');
+  });
+
   test('a coach dispute is shown to the athlete as a dispute, not a verdict', async () => {
     storedAttempts = [attempt({ review_state: 'disputed', review_reason: 'logged against the wrong athlete' })];
 

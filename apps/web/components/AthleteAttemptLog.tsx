@@ -56,6 +56,12 @@ export interface AthleteAttemptRecord {
   corrected_achieved_value?: string | null;
   corrected_made?: boolean | null;
   review_reason?: string | null;
+  // FAIL-1 (CAP-G-002): a staff member recorded this attempt as partly done --
+  // what held and what did not. Read-only here: the athlete never marks one
+  // (OVERWATCH on #2495, Q1 B), and sees the two lines on their own attempt
+  // (Q3 A). Both null when the attempt is not marked.
+  partial_held?: string | null;
+  partial_did_not_hold?: string | null;
 }
 
 interface Props {
@@ -333,8 +339,13 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
                     {item.achieved_value}{item.target_value !== null ? ` / ${item.target_value}` : ''} {metricUnit(item.metric_kind)}
                   </span>
                   <span className="t-label">{metricLabel(item.metric_kind)}</span>
-                  <span className="t-label">{resultLabel(item.made)}</span>
+                  <span className="t-label">{item.partial_held ? 'Partly done' : resultLabel(item.made)}</span>
                 </div>
+                {item.partial_held && (
+                  <p className="t-muted text-[length:var(--t-sm)]">
+                    Held: {item.partial_held} · Did not hold: {item.partial_did_not_hold}
+                  </p>
+                )}
                 <div className="t-muted text-[length:var(--t-xs)]">
                   <span>{formatWhen(item.attempted_at)}</span>
                   {item.note !== '' && <span> · {item.note}</span>}

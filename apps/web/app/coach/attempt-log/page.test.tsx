@@ -595,3 +595,101 @@ describe('the record form sends a target only when it is a real one', () => {
     expect(posts[0]).not.toHaveProperty('made');
   });
 });
+
+// FAIL-1b (CAP-G-002): partly done. The staff roles the route lets mark
+// (OVERWATCH on #2495, Q1 B) are offered the choice; the attempt is posted with
+// its raw facts and the two parts, never a verdict; a marked attempt reads
+// "partly done" in place of made/missed, with what held and what did not.
+describe('partly done', () => {
+  const PARTLY_DONE_ATTEMPT = {
+    ...MISSED_ATTEMPT,
+    attempt_id: 'att-partly',
+    made: true,
+    note: '',
+    partial_held: 'Feet held the whole round',
+    partial_did_not_hold: 'Right hand dropped late',
+  };
+
+  async function openForm(): Promise<Array<Record<string, unknown>>> {
+    const posts: Array<Record<string, unknown>> = [];
+    global.fetch = mockRosterFetch({ listFor: () => okJson({ items: [] }), posts });
+    await act(async () => { render(<AttemptLogPage />); });
+    await pick('ath-1');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Target/), { target: { value: '10' } });
+      fireEvent.change(screen.getByLabelText('Achieved'), { target: { value: '12' } });
+    });
+    return posts;
+  }
+
+  test('a marked attempt reads partly done with both parts; an unmarked one beside it still reads missed', async () => {
+    global.fetch = mockRosterFetch({
+      listFor: () => okJson({ items: [PARTLY_DONE_ATTEMPT, { ...MISSED_ATTEMPT, review_state: null }] }),
+    });
+    await act(async () => { render(<AttemptLogPage />); });
+    await pick('ath-1');
+
+    expect(await screen.findByText('partly done')).toBeTruthy();
+    expect(screen.getByText('Held: Feet held the whole round · Did not hold: Right hand dropped late')).toBeTruthy();
+    // Its made (true) is not shown as a clean make; the unmarked row keeps its miss.
+    expect(screen.queryByText('made')).toBeNull();
+    expect(screen.getByText('missed')).toBeTruthy();
+    expect(screen.getAllByText(/92s \/ target 90s/)).toHaveLength(2);
+  });
+
+  test('left off, the attempt posts exactly as before, with no partial field', async () => {
+    const posts = await openForm();
+    expect(screen.getByRole('button', { name: 'Partly done' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByLabelText('What held')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); });
+
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).not.toHaveProperty('partial');
+    expect(posts[0]).not.toHaveProperty('made');
+  });
+
+  test('chosen, it posts the raw facts and both parts, trimmed, and never a verdict', async () => {
+    const posts = await openForm();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Partly done' })); });
+    expect(screen.getByRole('button', { name: 'Partly done' }).getAttribute('aria-pressed')).toBe('true');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('What held'), { target: { value: '  Feet held  ' } });
+      fireEvent.change(screen.getByLabelText('What did not hold'), { target: { value: 'Right hand dropped' } });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); });
+
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({
+      athlete_id: 'ath-1', target_value: 10, achieved_value: 12,
+      partial: { held: 'Feet held', did_not_hold: 'Right hand dropped' },
+    });
+    expect(posts[0]).not.toHaveProperty('made');
+    // The form is cleared for the next attempt, the choice included.
+    expect(screen.getByRole('button', { name: 'Partly done' }).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  test('chosen with a part left blank, nothing leaves the page', async () => {
+    const posts = await openForm();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Partly done' })); });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('What held'), { target: { value: 'Feet held' } });
+      fireEvent.change(screen.getByLabelText('What did not hold'), { target: { value: '   ' } });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); });
+
+    expect(posts).toHaveLength(0);
+    expect(screen.getByText('A partly-done attempt needs what held and what did not hold.')).toBeTruthy();
+  });
+
+  test.each(['coach', 'organization_admin', 'admin'])('%s is offered the choice', async (role) => {
+    setMockedRole(role);
+    await openForm();
+    expect(screen.getByRole('button', { name: 'Partly done' })).toBeTruthy();
+  });
+
+  test('with no known role the choice is not offered', async () => {
+    setMockedRole(null);
+    await openForm();
+    expect(screen.queryByRole('button', { name: 'Partly done' })).toBeNull();
+  });
+});
