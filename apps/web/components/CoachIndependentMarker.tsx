@@ -22,7 +22,9 @@ import { gymDayIso } from '@/src/lib/gymTime';
 
 interface Drill { drill_id: string; name: string }
 interface SessionRow { session_id: string; date: string }
-interface AttemptRow { attempt_id: string; metric_kind: string; achieved_value: string; attempted_at: string }
+interface AttemptRow {
+  attempt_id: string; metric_kind: string; achieved_value: string; effective_achieved_value?: string | null; attempted_at: string;
+}
 interface Mark { mark_id: string; drill_name: string; performed_on: string; evidence_kind: string; note: string }
 
 type Evidence = 'session' | 'attempt' | 'note';
@@ -71,10 +73,8 @@ export default function CoachIndependentMarker({ roster }: { roster: readonly Ro
     })();
   }, []);
 
+  // Lists are emptied when the athlete changes (choose), never by a late load.
   const load = useCallback(async (id: string) => {
-    setSessions([]);
-    setAttempts([]);
-    setMarks([]);
     if (!id) return;
     const query = `athlete_id=${encodeURIComponent(id)}`;
     try {
@@ -99,7 +99,21 @@ export default function CoachIndependentMarker({ roster }: { roster: readonly Ro
     })();
   }, [athleteId, load]);
 
+  // Somebody else picked: everything typed for the last athlete goes with them.
+  const choose = (id: string) => {
+    setAthleteId(id);
+    setSessions([]);
+    setAttempts([]);
+    setMarks([]);
+    setEvidenceId('');
+    setNote('');
+    setWithdrawing('');
+    setReason('');
+    setMessage('');
+  };
+
   const post = useCallback(async (payload: Record<string, unknown>, done: string) => {
+    const id = athleteId;
     setBusy(true);
     setMessage('');
     try {
@@ -107,18 +121,20 @@ export default function CoachIndependentMarker({ roster }: { roster: readonly Ro
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ athlete_id: athleteId, ...payload }),
+        body: JSON.stringify({ athlete_id: id, ...payload }),
       });
+      // The coach has moved on to somebody else: say nothing over their screen.
+      if (shown.current !== id) return false;
       if (!response.ok) {
         const body = (await response.json().catch(() => ({}))) as { error?: string };
         setMessage(body.error || 'That did not save.');
         return false;
       }
       setMessage(done);
-      await load(athleteId);
+      await load(id);
       return true;
     } catch {
-      setMessage('That did not save.');
+      if (shown.current === id) setMessage('That did not save.');
       return false;
     } finally {
       setBusy(false);
@@ -163,8 +179,8 @@ export default function CoachIndependentMarker({ roster }: { roster: readonly Ro
       <div className="mt-[var(--s4)] grid gap-[var(--s4)] md:grid-cols-2">
         <div className="field">
           <label htmlFor="independent-athlete" className="t-label">Who</label>
-          <select id="independent-athlete" value={athleteId} className="select input--kiosk"
-            onChange={(event) => { setAthleteId(event.target.value); setEvidenceId(''); }}>
+          <select id="independent-athlete" value={athleteId} className="select input--kiosk" disabled={busy}
+            onChange={(event) => choose(event.target.value)}>
             <option value="">Pick somebody</option>
             {named.map((athlete) => (
               <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name || athlete.athlete_id}</option>
@@ -203,7 +219,7 @@ export default function CoachIndependentMarker({ roster }: { roster: readonly Ro
                 ? sessions.map((row) => <option key={row.session_id} value={row.session_id}>{row.date}</option>)
                 : attempts.map((row) => (
                   <option key={row.attempt_id} value={row.attempt_id}>
-                    {`${gymDayIso(row.attempted_at) ?? ''} · ${row.metric_kind} ${row.achieved_value}`}
+                    {`${gymDayIso(row.attempted_at) ?? ''} · ${row.metric_kind} ${row.effective_achieved_value ?? row.achieved_value}`}
                   </option>
                 ))}
             </select>
@@ -243,6 +259,7 @@ export default function CoachIndependentMarker({ roster }: { roster: readonly Ro
                 </span>
               ) : (
                 <button type="button" className="btn btn--kiosk btn--ghost ml-[var(--s3)]"
+                  aria-label={`Withdraw ${row.drill_name}, ${row.performed_on}`}
                   onClick={() => { setWithdrawing(row.mark_id); setReason(''); }}>
                   Withdraw
                 </button>

@@ -31,6 +31,8 @@ let marks: Record<string, Array<Record<string, string>>> = {};
 let postAnswer: { ok: boolean; body: unknown } = { ok: true, body: { ok: true } };
 let holdMarksFor: string | null = null;
 let releaseHeld: (() => void) | null = null;
+let holdPost = false;
+let releasePost: (() => void) | null = null;
 
 beforeEach(() => {
   calls = [];
@@ -41,6 +43,8 @@ beforeEach(() => {
   postAnswer = { ok: true, body: { ok: true } };
   holdMarksFor = null;
   releaseHeld = null;
+  holdPost = false;
+  releasePost = null;
 
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -56,10 +60,15 @@ beforeEach(() => {
       return jsonResponse({ items: [{ session_id: `sess-${athlete}`, date: '2026-12-01' }] });
     }
     if (url.includes('/training-attempts')) {
-      return jsonResponse({ items: [{ attempt_id: `att-${athlete}`, metric_kind: 'rounds', achieved_value: '3', attempted_at: '2026-12-02T15:00:00Z' }] });
+      return jsonResponse({ items: [{
+        attempt_id: `att-${athlete}`, metric_kind: 'rounds', achieved_value: '3', effective_achieved_value: '4', attempted_at: '2026-12-02T15:00:00Z',
+      }] });
     }
     if (url.includes('/achievements/independent')) {
-      if (method === 'POST') return jsonResponse(postAnswer.body, postAnswer.ok);
+      if (method === 'POST') {
+        if (holdPost) await new Promise<void>((resolve) => { releasePost = resolve; });
+        return jsonResponse(postAnswer.body, postAnswer.ok);
+      }
       if (athlete === holdMarksFor) {
         await new Promise<void>((resolve) => { releaseHeld = resolve; });
       }
@@ -167,7 +176,7 @@ describe('CoachIndependentMarker', () => {
   it('withdraws a mark only with a reason', async () => {
     await renderAndPick('ath_1');
     const list = screen.getByRole('list', { name: 'Already marked' });
-    fireEvent.click(within(list).getByRole('button', { name: 'Withdraw' }));
+    fireEvent.click(within(list).getByRole('button', { name: 'Withdraw Jab-cross, 2026-11-30' }));
     const confirm = within(list).getByRole('button', { name: 'Withdraw this mark' }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
     fireEvent.change(within(list).getByLabelText('Why it is withdrawn'), { target: { value: 'Wrong drill picked.' } });
@@ -196,5 +205,51 @@ describe('CoachIndependentMarker', () => {
     expect(screen.queryByRole('option', { name: '2026-12-01' })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Which session'), { target: { value: 'sess-ath_1' } });
     expect((screen.getByLabelText('Which session') as HTMLSelectElement).value).not.toBe('sess-ath_1');
+  });
+
+  it('labels an attempt with its corrected value', async () => {
+    await renderAndPick('ath_1');
+    fireEvent.change(screen.getByLabelText('Seen in'), { target: { value: 'attempt' } });
+    expect(screen.getByRole('option', { name: /rounds 4$/ })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /rounds 3$/ })).toBeNull();
+  });
+
+  it('picking somebody else clears the note, the message and the withdrawal typed for the last athlete', async () => {
+    postAnswer = { ok: false, body: { error: 'Refused.' } };
+    await renderAndPick('ath_1');
+    fireEvent.change(screen.getByLabelText('Drill'), { target: { value: 'drill-1' } });
+    fireEvent.change(screen.getByLabelText('Seen in'), { target: { value: 'note' } });
+    fireEvent.change(screen.getByLabelText(/^Note/), { target: { value: 'About athlete one.' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Did it on their own' }));
+    });
+    expect(screen.getByRole('status').textContent).toBe('Refused.');
+
+    await pick('ath_2');
+    expect((screen.getByLabelText(/^Note/) as HTMLTextAreaElement).value).toBe('');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('a save still running cannot land on the athlete picked next', async () => {
+    holdPost = true;
+    await renderAndPick('ath_1');
+    fireEvent.change(screen.getByLabelText('Drill'), { target: { value: 'drill-1' } });
+    fireEvent.change(screen.getByLabelText('Which session'), { target: { value: 'sess-ath_1' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Did it on their own' }));
+    });
+    await waitFor(() => expect(releasePost).not.toBeNull());
+    expect((screen.getByLabelText('Who') as HTMLSelectElement).disabled).toBe(true);
+
+    // Forced past the disabled select, as a slow re-render could let through.
+    await pick('ath_2');
+    await waitFor(() => expect(screen.getByText(/Slip line · 2026-11-02/)).toBeTruthy());
+    await act(async () => {
+      releasePost!();
+    });
+    expect(screen.queryByText('Marked. It is on their record.')).toBeNull();
+    expect(screen.getByText(/Slip line · 2026-11-02/)).toBeTruthy();
+    expect(screen.getByRole('option', { name: '2026-12-01' })).toBeTruthy();
+    expect(calls.filter((call) => call.method === 'GET' && call.url.includes('independent?athlete_id=ath_1'))).toHaveLength(1);
   });
 });
