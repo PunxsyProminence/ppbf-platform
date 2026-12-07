@@ -22,10 +22,21 @@ interface Link { link_id: string; members: Member[] }
 type Reading =
   | { state: 'closed' }
   | { state: 'loading' }
-  | { state: 'unavailable' }
+  | { state: 'unavailable'; why: string | null }
   | { state: 'loaded'; suggested: Group[]; linked: Link[] };
 
 const keyOf = (g: { source: Source; goal_id: string }) => `${g.source}:${g.goal_id}`;
+
+// Every element is checked, as CapacityNotesPanel does: one malformed entry
+// must land on "unavailable", not throw during render and take the page down.
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
+const isGoal = (v: unknown): v is Goal => isObj(v) && (v.source === 'athlete' || v.source === 'family')
+  && typeof v.goal_id === 'string' && typeof v.title === 'string' && typeof v.set_by === 'string';
+const isGroup = (v: unknown): v is Group => isObj(v) && Array.isArray(v.goals) && v.goals.every(isGoal)
+  && Array.isArray(v.pairs) && v.pairs.every((p) => isObj(p) && Array.isArray(p.reasons) && p.reasons.every(isObj));
+const isLink = (v: unknown): v is Link => isObj(v) && typeof v.link_id === 'string' && Array.isArray(v.members)
+  && v.members.every((m) => isObj(m) && (m.source === 'athlete' || m.source === 'family')
+    && typeof m.goal_id === 'string' && typeof m.is_lead === 'boolean' && (m.goal === null || isGoal(m.goal)));
 
 function sayReason(reason: Reason): string {
   if (reason.rule === 'same_words') return 'Same words';
@@ -56,12 +67,18 @@ export default function GoalOverlapPanel({ athleteId, athleteName }: { athleteId
         { method: 'GET', credentials: 'include' },
       );
       const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-      if (!response.ok || payload?.ok !== true || !Array.isArray(payload.suggested) || !Array.isArray(payload.linked)) {
+      // Refused (not signed in as a coach, or not this gym's athlete): say so, not "just now".
+      if ([401, 403, 404].includes(response.status)) {
+        if (landed()) setReading({ state: 'unavailable', why: typeof payload?.error === 'string' ? payload.error : `Refused (${response.status}).` });
+        return;
+      }
+      if (!response.ok || payload?.ok !== true || !Array.isArray(payload.suggested) || !payload.suggested.every(isGroup)
+        || !Array.isArray(payload.linked) || !payload.linked.every(isLink)) {
         throw new Error('unreadable');
       }
-      if (landed()) setReading({ state: 'loaded', suggested: payload.suggested as Group[], linked: payload.linked as Link[] });
+      if (landed()) setReading({ state: 'loaded', suggested: payload.suggested, linked: payload.linked });
     } catch {
-      if (landed()) setReading({ state: 'unavailable' });
+      if (landed()) setReading({ state: 'unavailable', why: null });
     }
   }, [athleteId]);
 
@@ -75,7 +92,7 @@ export default function GoalOverlapPanel({ athleteId, athleteName }: { athleteId
     }
   }, [read]);
 
-  const send = useCallback(async (body: Record<string, unknown>) => {
+  const send = useCallback(async (body: Record<string, unknown>, failed: string) => {
     setRefusal(null);
     setBusy(true);
     try {
@@ -87,13 +104,14 @@ export default function GoalOverlapPanel({ athleteId, athleteName }: { athleteId
       });
       const payload = (await response.json().catch(() => null)) as { ok?: unknown; error?: unknown } | null;
       if (!response.ok || payload?.ok !== true) {
-        setRefusal(typeof payload?.error === 'string' && payload.error ? payload.error : `Not saved (${response.status}). Nothing changed.`);
+        setRefusal(typeof payload?.error === 'string' && payload.error ? payload.error : `${failed} (${response.status}).`);
       }
+    } catch {
+      // The request may have landed before the connection dropped: the list below is the answer.
+      setRefusal(`${failed}: the connection failed. Check the list below.`);
+    } finally {
       // Read again either way: a refusal usually means the list is out of date.
       if (isOpen.current) await read();
-    } catch {
-      setRefusal('Not saved: the connection failed. Nothing changed.');
-    } finally {
       setBusy(false);
     }
   }, [athleteId, read]);
@@ -115,8 +133,11 @@ export default function GoalOverlapPanel({ athleteId, athleteName }: { athleteId
 
           {reading.state === 'unavailable' ? (
             <div className="mt-[var(--s2)]" role="alert">
-              <p className="t-body">Overlaps unavailable just now. Unknown is not “no overlaps” — check again.</p>
-              <button type="button" className="btn btn--ghost mt-[var(--s2)]" onClick={() => void read()}>Check again</button>
+              <p className="t-body">
+                {reading.why ? `Overlaps unavailable: ${reading.why}` : 'Overlaps unavailable just now. Unknown is not “no overlaps” — check again.'}
+              </p>
+              {/* Actions on paper are solid .btn: ghost ink on this panel reads below contrast. */}
+              {reading.why ? null : <button type="button" className="btn mt-[var(--s2)]" onClick={() => void read()}>Check again</button>}
             </div>
           ) : null}
 
@@ -128,7 +149,9 @@ export default function GoalOverlapPanel({ athleteId, athleteName }: { athleteId
             <>
               <section className="mt-[var(--s3)]" aria-label="Goals that overlap">
                 {reading.suggested.length === 0 ? (
-                  <p className="t-body">No open goals of {athleteName} overlap right now.</p>
+                  <p className="t-body">
+                    {reading.linked.length > 0 ? 'No new overlaps to link right now.' : `No open goals of ${athleteName} overlap right now.`}
+                  </p>
                 ) : (
                   <ul className="space-y-[var(--s3)]">
                     {reading.suggested.map((group) => (
@@ -141,7 +164,8 @@ export default function GoalOverlapPanel({ athleteId, athleteName }: { athleteId
                           type="button"
                           className="btn mt-[var(--s2)]"
                           disabled={busy}
-                          onClick={() => void send({ action: 'link', goals: group.goals.map((g) => ({ source: g.source, goal_id: g.goal_id })) })}
+                          aria-label={`Link these: ${group.goals.map((g) => g.title).join(', ')}`}
+                          onClick={() => void send({ action: 'link', goals: group.goals.map((g) => ({ source: g.source, goal_id: g.goal_id })) }, 'Not linked')}
                         >
                           Link these
                         </button>
@@ -165,10 +189,10 @@ export default function GoalOverlapPanel({ athleteId, athleteName }: { athleteId
                               {m.is_lead ? <strong> · Lead goal</strong> : m.goal ? (
                                 <button
                                   type="button"
-                                  className="btn btn--ghost ml-[var(--s2)]"
+                                  className="btn ml-[var(--s2)]"
                                   disabled={busy}
-                                  aria-label={`Make “${m.goal.title}” the lead goal`}
-                                  onClick={() => void send({ action: 'lead', link_id: link.link_id, goal: { source: m.source, goal_id: m.goal_id } })}
+                                  aria-label={`Make lead: “${m.goal.title}”`}
+                                  onClick={() => void send({ action: 'lead', link_id: link.link_id, goal: { source: m.source, goal_id: m.goal_id } }, 'Lead not changed')}
                                 >
                                   Make lead
                                 </button>
@@ -178,9 +202,10 @@ export default function GoalOverlapPanel({ athleteId, athleteName }: { athleteId
                         </ul>
                         <button
                           type="button"
-                          className="btn btn--ghost mt-[var(--s2)]"
+                          className="btn mt-[var(--s2)]"
                           disabled={busy}
-                          onClick={() => void send({ action: 'unlink', link_id: link.link_id })}
+                          aria-label={`Unlink: ${link.members.map((m) => m.goal?.title ?? 'a goal no longer listed').join(', ')}`}
+                          onClick={() => void send({ action: 'unlink', link_id: link.link_id }, 'Not unlinked')}
                         >
                           Unlink
                         </button>

@@ -77,7 +77,7 @@ describe('GoalOverlapPanel', () => {
   test('Link these sends that group, then reads again', async () => {
     serve(() => respond(OVERLAPS));
     await openPanel();
-    fireEvent.click(await screen.findByRole('button', { name: 'Link these' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Link these/ }));
     await waitFor(() => expect(gets).toHaveLength(2));
     expect(posts).toEqual([{
       athlete_id: 'ath-1', action: 'link',
@@ -93,15 +93,15 @@ describe('GoalOverlapPanel', () => {
     expect(screen.getByText('· The athlete · done')).toBeTruthy();
     expect(screen.getByText('A goal no longer listed')).toBeTruthy();
     // One Make lead: not on the lead, not on a goal no longer listed.
-    expect(screen.getAllByRole('button', { name: /lead goal/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^Make lead/ })).toHaveLength(1);
     expect(posts).toEqual([]);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Make “Cut sugar” the lead goal' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Make lead: “Cut sugar”' }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toEqual({ athlete_id: 'ath-1', action: 'lead', link_id: LINK, goal: { source: 'athlete', goal_id: 'g3' } });
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Unlink' }).hasAttribute('disabled')).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Unlink' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Unlink/ }).hasAttribute('disabled')).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: /^Unlink/ }));
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]).toEqual({ athlete_id: 'ath-1', action: 'unlink', link_id: LINK });
   });
@@ -111,7 +111,7 @@ describe('GoalOverlapPanel', () => {
     await openPanel();
     expect(await screen.findByText(/Overlaps unavailable/)).toBeTruthy();
     expect(screen.queryByText(/overlap right now/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Link these' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Link these/ })).toBeNull();
   });
 
   test('an unreadable answer is unavailable too', async () => {
@@ -126,10 +126,92 @@ describe('GoalOverlapPanel', () => {
     expect(await screen.findByText('No open goals of Sam overlap right now.')).toBeTruthy();
   });
 
+  test('one malformed element is unavailable, not a crash', async () => {
+    serve(() => respond({ ok: true, suggested: [{}], linked: [] }));
+    await openPanel();
+    expect(await screen.findByText(/Overlaps unavailable just now/)).toBeTruthy();
+    serve(() => respond({ ok: true, suggested: [], linked: [{ link_id: LINK, members: [{ source: 'athlete', goal_id: 'g1', is_lead: 'yes', goal: null }] }] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByText(/Overlaps unavailable just now/)).toBeTruthy();
+  });
+
+  test('a refused read says why, and does not invite a retry', async () => {
+    serve(() => respond({ error: 'Forbidden: role not allowed' }, 403));
+    await openPanel();
+    expect(await screen.findByText('Overlaps unavailable: Forbidden: role not allowed')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+  });
+
+  test('fields the plan does not name are never shown, even if sent', async () => {
+    const leaky = JSON.parse(JSON.stringify(OVERLAPS));
+    Object.assign(leaky.suggested[0].goals[0], { why_it_matters: 'SECRET-WHY', support_action: 'SECRET-SUPPORT', created_by_account_id: 'acct-9' });
+    serve(() => respond(leaky));
+    await openPanel();
+    await screen.findByText('Faster jab and footwork');
+    expect(document.body.textContent).not.toMatch(/SECRET|acct-9/);
+  });
+
+  test('a double tap sends one link', async () => {
+    let release: () => void = () => {};
+    serve(() => respond(OVERLAPS), () => respond({ ok: true }));
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)));
+        await new Promise<void>((resolve) => { release = resolve; });
+        return respond({ ok: true });
+      }
+      gets.push(String(input));
+      return respond(OVERLAPS);
+    }) as typeof fetch;
+    await openPanel();
+    const button = await screen.findByRole('button', { name: /^Link these/ });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    release();
+    await waitFor(() => expect(gets).toHaveLength(2));
+    expect(posts).toHaveLength(1);
+  });
+
+  test('closing the panel while a link is in flight keeps it closed', async () => {
+    let release: () => void = () => {};
+    serve(() => respond(OVERLAPS));
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)));
+        await new Promise<void>((resolve) => { release = resolve; });
+        return respond({ ok: true });
+      }
+      gets.push(String(input));
+      return respond(OVERLAPS);
+    }) as typeof fetch;
+    await openPanel();
+    fireEvent.click(await screen.findByRole('button', { name: /^Link these/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hide goals that overlap' }));
+    release();
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(gets).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Goals that overlap' })).toBeTruthy();
+  });
+
+  test('a dropped connection does not claim nothing changed, and reads the list again', async () => {
+    serve(() => respond(OVERLAPS), () => { throw new Error('network'); });
+    await openPanel();
+    fireEvent.click(await screen.findByRole('button', { name: /^Link these/ }));
+    expect(await screen.findByText('Not linked: the connection failed. Check the list below.')).toBeTruthy();
+    await waitFor(() => expect(gets).toHaveLength(2));
+  });
+
+  test('with links but nothing new to suggest, it says no new overlaps', async () => {
+    serve(() => respond({ ...OVERLAPS, suggested: [] }));
+    await openPanel();
+    expect(await screen.findByText('No new overlaps to link right now.')).toBeTruthy();
+  });
+
   test('a refusal shows the server\'s words', async () => {
     serve(() => respond(OVERLAPS), () => respond({ error: 'Some of these goals are already in two different links. Unlink one first.' }, 409));
     await openPanel();
-    fireEvent.click(await screen.findByRole('button', { name: 'Link these' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Link these/ }));
     expect(await screen.findByText('Some of these goals are already in two different links. Unlink one first.')).toBeTruthy();
   });
 });
