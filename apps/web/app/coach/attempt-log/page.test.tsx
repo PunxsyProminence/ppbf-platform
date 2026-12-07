@@ -681,14 +681,16 @@ describe('partly done', () => {
     expect(screen.getByText('A partly-done attempt needs what held and what did not hold.')).toBeTruthy();
   });
 
-  test.each(['coach', 'organization_admin', 'admin'])('%s is offered the choice', async (role) => {
+  // Client role names: an organization_admin's session reads 'admin'
+  // (mapPilotRoleToClubRole), so 'admin' covers both staff admin roles.
+  test.each(['coach', 'admin'])('%s is offered the choice', async (role) => {
     setMockedRole(role);
     await openForm();
     expect(screen.getByRole('button', { name: 'Partly done' })).toBeTruthy();
   });
 
-  test('with no known role the choice is not offered', async () => {
-    setMockedRole(null);
+  test.each([null, 'athlete', 'parent', 'platform_owner'])('%s is not offered the choice', async (role) => {
+    setMockedRole(role);
     await openForm();
     expect(screen.queryByRole('button', { name: 'Partly done' })).toBeNull();
   });

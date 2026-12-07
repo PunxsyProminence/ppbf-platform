@@ -98,10 +98,12 @@ const spokenUnit = (unit: string) => (unit.length > 2 ? ` ${unit}` : unit);
 // The server's limit on each of "what held" / "what did not hold".
 const MAX_PARTIAL_TEXT_LENGTH = 500;
 
-// FAIL-1: the staff roles the attempts route lets mark an attempt partly done
-// (OVERWATCH on #2495, Q1 B). The route is the boundary; this only decides
-// whether the choice is offered.
-const PARTIAL_MARK_ROLES: ReadonlySet<string> = new Set(['coach', 'organization_admin', 'admin']);
+// FAIL-1: the staff the attempts route lets mark an attempt partly done
+// (coach, organization_admin, admin; OVERWATCH on #2495, Q1 B), in the
+// client's role names: the session maps both organization_admin and admin to
+// 'admin' (components/roleSession.ts, mapPilotRoleToClubRole). The route is
+// the boundary; this only decides whether the choice is offered.
+const PARTIAL_MARK_ROLES: ReadonlySet<string> = new Set(['coach', 'admin']);
 
 function verdictLabel(made: boolean | null): string {
   if (made === null) return 'measurement';
