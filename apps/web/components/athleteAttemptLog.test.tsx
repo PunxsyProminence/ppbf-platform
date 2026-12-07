@@ -280,6 +280,16 @@ describe('AthleteAttemptLog', () => {
     expect(screen.queryByLabelText(/what held/i)).toBeNull();
   });
 
+  test('an unmarked attempt with null partial fields reads exactly as before', async () => {
+    storedAttempts = [attempt({ made: true, achieved_value: '12', partial_held: null, partial_did_not_hold: null })];
+
+    render(<AthleteAttemptLog athleteId="ath_test" />);
+
+    await screen.findByText('Made');
+    expect(screen.queryByText('Partly done')).toBeNull();
+    expect(screen.queryByText(/^Held: /)).toBeNull();
+  });
+
   test('the athlete\'s own record never sends a partly-done mark', async () => {
     render(<AthleteAttemptLog athleteId="ath_test" />);
     await screen.findByText(/No attempts recorded yet/);

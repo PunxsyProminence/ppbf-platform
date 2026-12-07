@@ -694,4 +694,48 @@ describe('partly done', () => {
     await openForm();
     expect(screen.queryByRole('button', { name: 'Partly done' })).toBeNull();
   });
+
+  // Reviewer (readers' meaning), #2500: the rows as the server sends them --
+  // both partial fields null when unmarked -- read exactly as before, on every
+  // badge, with no "Held" line.
+  test('unmarked rows with null partial fields keep their made, missed and measured badges', async () => {
+    const unmarked = { partial_held: null, partial_did_not_hold: null };
+    global.fetch = mockRosterFetch({
+      listFor: () => okJson({ items: [
+        { ...MISSED_ATTEMPT, ...unmarked, attempt_id: 'att-made', made: true, achieved_value: '88' },
+        { ...MISSED_ATTEMPT, ...unmarked },
+        { ...MISSED_ATTEMPT, ...unmarked, attempt_id: 'att-measured', made: null, target_value: null, achieved_value: '95' },
+      ] }),
+    });
+    await act(async () => { render(<AttemptLogPage />); });
+    await pick('ath-1');
+
+    expect(await screen.findByText('made')).toBeTruthy();
+    expect(screen.getByText('missed')).toBeTruthy();
+    expect(screen.getByText('measured')).toBeTruthy();
+    expect(screen.queryByText('partly done')).toBeNull();
+    expect(screen.queryByText(/^Held: /)).toBeNull();
+  });
+
+  // Reviewer (readers' meaning), #2500: a coach review on a marked attempt is
+  // shown beside it exactly as on any attempt -- the correction line still
+  // gives the server's verdict on the corrected numbers -- while the badge says
+  // partly done. Nothing here re-decides either.
+  test('a marked attempt that was also corrected shows the mark and the correction, each as recorded', async () => {
+    global.fetch = mockRosterFetch({
+      listFor: () => okJson({ items: [{
+        ...REVIEWED_ATTEMPT,
+        partial_held: 'Feet held',
+        partial_did_not_hold: 'Hands dropped',
+      }] }),
+    });
+    await act(async () => { render(<AttemptLogPage />); });
+    await pick('ath-1');
+
+    expect(await screen.findByText('partly done')).toBeTruthy();
+    expect(screen.queryByText('missed')).toBeNull();
+    expect(screen.getByText('Held: Feet held · Did not hold: Hands dropped')).toBeTruthy();
+    expect(screen.getByText(/8 reps \/ target 10 reps/)).toBeTruthy();
+    expect(screen.getByText(/Coach correction: 10 reps \/ target 10 reps — made — miscount confirmed on film/)).toBeTruthy();
+  });
 });
