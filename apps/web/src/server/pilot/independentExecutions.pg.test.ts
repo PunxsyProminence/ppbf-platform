@@ -26,7 +26,8 @@
 //   M2. another athlete's or gym's evidence, athlete or drill is a 404, and
 //       no row is written; a deleted athlete is not found;
 //   M3. only a coach or gym admin writes; input is checked; a day after the
-//       gym's today is refused;
+//       gym's today is refused; a seat ended since sign-in is a 403; a failed
+//       audit write leaves no mark and no withdrawal;
 //   M4. a second live mark of the lineage (a new version too) is a 409 that
 //       keeps the first date; a withdrawal is final, every read leaves it out,
 //       and the drill can be marked again;
@@ -379,10 +380,41 @@ describe('the module (SKILL-1a2)', () => {
       { performedOn: 'yesterday' }, { performedOn: '2999-01-01' }, { drillId: '' },
       { evidenceKind: 'session', sessionId: '' }, { evidenceKind: 'attempt' },
       { performedOn: (await client.query(`select ((now() at time zone 'America/New_York')::date + 1)::text as d`)).rows[0].d },
+      { performedOn: '0000-01-01' }, { performedOn: '1899-12-31' }, { note: 'ok\u0000' }, { drillId: 'd-jab\u0000' },
     ]) {
       await expect(markIndependentExecution(coachA, { ...base, ...bad })).rejects.toBeInstanceOf(ValidationError);
     }
+    await expect(withdrawIndependentExecution(coachA, { athleteId: KID, markId: 'x', reason: 'why\u0000' })).rejects.toBeInstanceOf(ValidationError);
     expect(await count()).toBe(0);
+    // The cap counts characters as the table does: 140 emoji fit.
+    const wide = await markIndependentExecution(coachA, { ...base, note: '\u{1F94A}'.repeat(140) });
+    expect([...wide.note]).toHaveLength(140);
+  });
+
+  test('M3. a seat ended since sign-in is a 403, not a database error; a failed audit write leaves no mark', async () => {
+    const coachA2: IndependentExecutionWriter = { organizationId: GYM_A, accountId: COACH_A2, role: 'coach' };
+    const held = await markIndependentExecution(coachA, { athleteId: KID, drillId: 'd-slip', performedOn: TODAY, evidenceKind: 'note', note: 'Seen.' });
+    await client.query(`update pilot.organization_memberships set active_flag = false where account_id = $1`, [COACH_A2]);
+    try {
+      await expect(markIndependentExecution(coachA2, { athleteId: KID, drillId: 'd-jab', performedOn: TODAY, evidenceKind: 'note', note: 'x' }))
+        .rejects.toBeInstanceOf(ForbiddenError);
+      await expect(withdrawIndependentExecution(coachA2, { athleteId: KID, markId: held.mark_id, reason: 'x' }))
+        .rejects.toBeInstanceOf(ForbiddenError);
+    } finally {
+      await client.query(`update pilot.organization_memberships set active_flag = true where account_id = $1`, [COACH_A2]);
+    }
+    expect(await count()).toBe(1);
+    // The audit event is written with the mark: when it cannot be, the mark is not kept either.
+    await client.query(`alter table pilot.audit_events add constraint ie_test_no_audit check (entity_type <> 'independent_execution') not valid`);
+    try {
+      await expect(markIndependentExecution(coachA, { athleteId: KID, drillId: 'd-jab', performedOn: TODAY, evidenceKind: 'note', note: 'x' }))
+        .rejects.toThrow(/ie_test_no_audit/);
+      await expect(withdrawIndependentExecution(coachA, { athleteId: KID, markId: held.mark_id, reason: 'x' }))
+        .rejects.toThrow(/ie_test_no_audit/);
+    } finally {
+      await client.query(`alter table pilot.audit_events drop constraint ie_test_no_audit`);
+    }
+    expect((await listIndependentExecutions(GYM_A, KID, 'staff')).map((m) => m.mark_id)).toEqual([held.mark_id]);
   });
 
   test('M4. one live mark per drill lineage: a second (a new version too) is a 409 keeping the first date; a withdrawal is final and the drill can be marked again', async () => {
@@ -403,7 +435,18 @@ describe('the module (SKILL-1a2)', () => {
     await expect(withdrawIndependentExecution(coachB, { athleteId: KID, markId: first.mark_id, reason: 'wrong kid' }))
       .rejects.toBeInstanceOf(NotFoundError);
 
-    await withdrawIndependentExecution(coachA, { athleteId: KID, markId: first.mark_id, reason: 'Marked the wrong athlete.' });
+    await expect(withdrawIndependentExecution(coachA, { athleteId: KID, markId: 'not-a-mark', reason: 'x' }))
+      .rejects.toBeInstanceOf(NotFoundError);
+    // Not while the athlete is deleted.
+    await client.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [GYM_A, KID]);
+    try {
+      await expect(withdrawIndependentExecution(coachA, { athleteId: KID, markId: first.mark_id, reason: 'x' }))
+        .rejects.toBeInstanceOf(NotFoundError);
+    } finally {
+      await client.query(`update pilot.athletes set deleted_at = null where organization_id = $1 and athlete_id = $2`, [GYM_A, KID]);
+    }
+    // The id is a uuid in any case.
+    await withdrawIndependentExecution(coachA, { athleteId: KID, markId: ` ${first.mark_id.toUpperCase()} `, reason: 'Marked the wrong athlete.' });
     expect(await listIndependentExecutions(GYM_A, KID, 'staff')).toEqual([]);
     expect(await listIndependentExecutions(GYM_A, KID, 'family')).toEqual([]);
     await expect(withdrawIndependentExecution(coachA, { athleteId: KID, markId: first.mark_id, reason: 'again' }))

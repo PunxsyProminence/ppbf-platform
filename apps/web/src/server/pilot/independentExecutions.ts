@@ -1,6 +1,5 @@
 import type { PoolClient } from 'pg';
 
-import { gymDayIso } from '../../lib/gymTime';
 import { getStaffAuthorName } from './achievements';
 import { writePilotAuditEvent } from './audit';
 import type { PilotRole } from './contracts';
@@ -65,6 +64,10 @@ export interface StaffIndependentExecution extends FamilyIndependentExecution {
 }
 
 const NOT_FOUND = 'That athlete, drill, session or attempt was not found in this gym.';
+const MARK_NOT_FOUND = 'That mark was not found, or it was already withdrawn.';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The earliest day a mark may name: a guard against typos (and Postgres has no year 0). */
+const EARLIEST_DAY = '1900-01-01';
 
 function assertWriter(writer: IndependentExecutionWriter): void {
   if (!INDEPENDENT_EXECUTION_WRITER_ROLES.includes(writer.role)) {
@@ -72,26 +75,42 @@ function assertWriter(writer: IndependentExecutionWriter): void {
   }
 }
 
+/**
+ * The writer's seat is checked by the table's guard, in the write's own
+ * statement. A seat ended since the request was signed in reaches it as a
+ * refusal: answer that as a 403, not a database error.
+ */
+function mapGuardRefusal(error: unknown): never {
+  const refusal = error as { code?: string; constraint?: string } | null;
+  if (refusal?.code === '23514' && refusal.constraint === 'pilot_independent_executions_writer_of_gym') {
+    throw new ForbiddenError('Only a coach or gym admin of this gym can mark or withdraw this.');
+  }
+  throw error;
+}
+
 function shortText(value: unknown, field: string, required: boolean): string {
   const text = typeof value === 'string' ? value.trim() : '';
+  if (text.includes('\u0000')) throw new ValidationError(`${field} contains a character that cannot be stored.`);
   if (required && !text) throw new ValidationError(`${field} is required.`);
-  if (text.length > INDEPENDENT_NOTE_MAX) {
+  // Characters as the table's char_length counts them (code points), not UTF-16 units.
+  if ([...text].length > INDEPENDENT_NOTE_MAX) {
     throw new ValidationError(`${field} must be ${INDEPENDENT_NOTE_MAX} characters or fewer.`);
   }
   return text;
 }
 
-/** A real calendar day, YYYY-MM-DD, not after the gym's today (America/New_York, as the table's guard). */
+/**
+ * A real calendar day, YYYY-MM-DD, from 1900. "Not after the gym's today" is
+ * checked inside the write's transaction on the database's clock, the same
+ * day the table's guard reads (America/New_York), so the two cannot disagree.
+ */
 function performedOn(value: unknown): string {
   const text = typeof value === 'string' ? value.trim() : '';
   const day = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T00:00:00Z`) : null;
   if (!day || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== text) {
     throw new ValidationError('performed_on must be a date (YYYY-MM-DD).');
   }
-  const gymToday = gymDayIso(new Date());
-  if (!gymToday || text > gymToday) {
-    throw new ValidationError('performed_on cannot be in the future.');
-  }
+  if (text < EARLIEST_DAY) throw new ValidationError(`performed_on must be ${EARLIEST_DAY} or later.`);
   return text;
 }
 
@@ -136,6 +155,11 @@ export async function markIndependentExecution(
   const org = writer.organizationId;
 
   const markId = await withTransaction(async (client) => {
+    const today = await client.query<{ day: string }>(
+      `select to_char((now() at time zone 'America/New_York')::date, 'YYYY-MM-DD') as day`,
+    );
+    if (day > today.rows[0].day) throw new ValidationError('performed_on cannot be in the future.');
+
     // One read answers every "not this gym's, not this athlete's" with one 404.
     const found = await client.query<{ lineage_id: string }>(
       `select d.lineage_id
@@ -175,11 +199,10 @@ export async function markIndependentExecution(
     await auditMark(client, writer, id, { athlete_id: input.athleteId, lineage_id: lineageId, drill_id: drillId,
       performed_on: day, evidence_kind: kind }, 'create');
     return id;
-  });
+  }).catch(mapGuardRefusal);
 
-  const rows = await listIndependentExecutions(org, input.athleteId, 'staff');
-  const mark = rows.find((row) => row.mark_id === markId);
-  if (!mark) throw new Error('Independent execution mark was not written');
+  const [mark] = (await readMarks(org, input.athleteId, 'staff', markId)) as StaffIndependentExecution[];
+  if (!mark) throw new NotFoundError(MARK_NOT_FOUND);
   return mark;
 }
 
@@ -189,20 +212,23 @@ export async function withdrawIndependentExecution(
   input: { athleteId: string; markId: unknown; reason: unknown },
 ): Promise<void> {
   assertWriter(writer);
-  const markId = typeof input.markId === 'string' ? input.markId.trim() : '';
+  const markId = typeof input.markId === 'string' ? input.markId.trim().toLowerCase() : '';
   const reason = shortText(input.reason, 'reason', true);
+  if (!UUID.test(markId)) throw new NotFoundError(MARK_NOT_FOUND);
   await withTransaction(async (client) => {
     const updated = await client.query<{ lineage_id: string }>(
-      `update pilot.independent_executions
+      `update pilot.independent_executions m
           set withdrawn_at = now(), withdrawn_by_account_id = $4, withdrawn_reason = $5
-        where organization_id = $1 and athlete_id = $2 and mark_id::text = $3 and withdrawn_at is null
-        returning lineage_id`,
+        where m.organization_id = $1 and m.athlete_id = $2 and m.mark_id = $3::uuid and m.withdrawn_at is null
+          and exists (select 1 from pilot.athletes a
+                       where a.organization_id = $1 and a.athlete_id = $2 and a.deleted_at is null)
+        returning m.lineage_id`,
       [writer.organizationId, input.athleteId, markId, writer.accountId, reason],
     );
-    if (!updated.rows[0]) throw new NotFoundError('That mark was not found, or it was already withdrawn.');
+    if (!updated.rows[0]) throw new NotFoundError(MARK_NOT_FOUND);
     await auditMark(client, writer, markId, { athlete_id: input.athleteId, lineage_id: updated.rows[0].lineage_id,
       withdrawn: true, reason }, 'update');
-  });
+  }).catch(mapGuardRefusal);
 }
 
 interface MarkRow {
@@ -240,6 +266,16 @@ export async function listIndependentExecutions(
   athleteId: string,
   audience: 'staff' | 'family',
 ): Promise<StaffIndependentExecution[] | FamilyIndependentExecution[]> {
+  return readMarks(organizationId, athleteId, audience);
+}
+
+/** The athlete's live marks, or the one named by markId. */
+async function readMarks(
+  organizationId: string,
+  athleteId: string,
+  audience: 'staff' | 'family',
+  markId?: string,
+): Promise<StaffIndependentExecution[] | FamilyIndependentExecution[]> {
   const rows = await query<MarkRow>(
     `select m.mark_id::text as mark_id, m.drill_id, m.lineage_id, d.name as drill_name,
             to_char(m.performed_on, 'YYYY-MM-DD') as performed_on, m.evidence_kind,
@@ -258,8 +294,9 @@ export async function listIndependentExecutions(
        left join pilot.training_attempts t on t.organization_id = m.organization_id and t.attempt_id = m.attempt_id
         and t.athlete_id = m.athlete_id
       where m.organization_id = $1 and m.athlete_id = $2 and m.withdrawn_at is null
-      order by m.performed_on, m.marked_at`,
-    [organizationId, athleteId],
+        and ($3::uuid is null or m.mark_id = $3::uuid)
+      order by m.performed_on, m.marked_at, m.mark_id`,
+    [organizationId, athleteId, markId ?? null],
   );
   // Signed as staff notes are (getStaffAuthorName): "Coach <name>" for a coach,
   // the name without that title for a gym admin -- or when the role is unknown.
