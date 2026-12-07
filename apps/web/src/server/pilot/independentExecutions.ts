@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 
 import { gymDayIso } from '../../lib/gymTime';
-import { getCoachDisplayName } from './achievements';
+import { getStaffAuthorName } from './achievements';
 import { writePilotAuditEvent } from './audit';
 import type { PilotRole } from './contracts';
 import { query, withTransaction } from './db';
@@ -216,6 +216,7 @@ interface MarkRow {
   attempt_id: string | null;
   note: string;
   marked_by_account_id: string | null;
+  marked_by_role: string | null;
   marked_at: string;
 }
 
@@ -242,7 +243,13 @@ export async function listIndependentExecutions(
   const rows = await query<MarkRow>(
     `select m.mark_id::text as mark_id, m.drill_id, m.lineage_id, d.name as drill_name,
             to_char(m.performed_on, 'YYYY-MM-DD') as performed_on, m.evidence_kind,
-            s.session_id, t.attempt_id, m.note, m.marked_by_account_id, m.marked_at
+            s.session_id, t.attempt_id, m.note, m.marked_by_account_id, m.marked_at,
+            -- The role the mark was made in, from its create event (written in the
+            -- mark's own transaction): an admin is not signed "Coach" (F-058).
+            (select ae.actor_role from pilot.audit_events ae
+              where ae.organization_id = m.organization_id and ae.entity_type = 'independent_execution'
+                and ae.entity_id = m.mark_id::text and ae.event_type = 'create'
+              order by ae.audit_id limit 1) as marked_by_role
        from pilot.independent_executions m
        join pilot.drills d on d.organization_id = m.organization_id and d.drill_id = m.drill_id
        -- Evidence counts only while it is still this athlete's (a session can be moved).
@@ -254,11 +261,14 @@ export async function listIndependentExecutions(
       order by m.performed_on, m.marked_at`,
     [organizationId, athleteId],
   );
+  // Signed as staff notes are (getStaffAuthorName): "Coach <name>" for a coach,
+  // the name without that title for a gym admin -- or when the role is unknown.
   const names = new Map<string, Promise<string>>();
-  const nameOf = (accountId: string | null): Promise<string | null> => {
+  const nameOf = (accountId: string | null, role: string | null): Promise<string | null> => {
     if (!accountId) return Promise.resolve(null);
-    if (!names.has(accountId)) names.set(accountId, getCoachDisplayName(organizationId, accountId));
-    return names.get(accountId) as Promise<string>;
+    const key = `${accountId}\u0000${role ?? ''}`;
+    if (!names.has(key)) names.set(key, getStaffAuthorName(organizationId, accountId, role ?? 'unknown'));
+    return names.get(key) as Promise<string>;
   };
   return Promise.all(rows.map(async (row) => {
     const family: FamilyIndependentExecution = {
@@ -266,7 +276,7 @@ export async function listIndependentExecutions(
       performed_on: row.performed_on,
       evidence_kind: row.evidence_kind,
       note: row.note,
-      marked_by_name: await nameOf(row.marked_by_account_id),
+      marked_by_name: await nameOf(row.marked_by_account_id, row.marked_by_role),
     };
     if (audience === 'family') return family;
     return {

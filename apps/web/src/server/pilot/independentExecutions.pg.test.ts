@@ -155,13 +155,14 @@ async function seedGym(c: Client): Promise<void> {
   for (const org of [GYM_A, GYM_B]) {
     await c.query(`insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [org]);
   }
-  for (const [accountId, role, org] of [
-    [COACH_A, 'coach', GYM_A], [COACH_A2, 'coach', GYM_A], [ADMIN_A, 'organization_admin', GYM_A],
-    [GUARDIAN_A, 'parent', GYM_A], [COACH_B, 'coach', GYM_B], [LEAVER, 'coach', GYM_A],
+  // Login emails share no word with the account ids, so a leaked id cannot hide inside a derived display name.
+  for (const [accountId, role, org, login] of [
+    [COACH_A, 'coach', GYM_A, 'oak'], [COACH_A2, 'coach', GYM_A, 'birch'], [ADMIN_A, 'organization_admin', GYM_A, 'maple'],
+    [GUARDIAN_A, 'parent', GYM_A, 'family1'], [COACH_B, 'coach', GYM_B, 'cedar'], [LEAVER, 'coach', GYM_A, 'elm'],
   ] as const) {
     await c.query(
       `insert into pilot.accounts (account_id, role, organization_id, auth_provider, login_email) values ($1, $2, $3, 'microsoft', $4)`,
-      [accountId, role, org, `${accountId}@example.test`],
+      [accountId, role, org, `${login}@example.test`],
     );
     await c.query(`insert into pilot.organization_memberships (account_id, organization_id, role) values ($1, $2, $3)`, [accountId, org, role]);
   }
@@ -191,7 +192,7 @@ async function seedGym(c: Client): Promise<void> {
   );
   await c.query(`update pilot.drills set superseded_by_drill_id = 'd-jab-v2' where organization_id = $1 and drill_id = 'd-jab'`, [GYM_A]);
   for (const [org, sessionId, athleteId] of [
-    [GYM_A, 's-kid', KID], [GYM_A, 's-sib', SIBLING], [GYM_B, 's-kid', KID], [GYM_A, 's-gone', GONE],
+    [GYM_A, 's-kid', KID], [GYM_A, 's-sib', SIBLING], [GYM_B, 's-kid', KID], [GYM_A, 's-gone', GONE], [GYM_B, 's-only-b', KID],
   ] as const) {
     await c.query(
       `insert into pilot.sessions (organization_id, session_id, athlete_id, date, rpe, rpe_method, notes,
@@ -201,7 +202,7 @@ async function seedGym(c: Client): Promise<void> {
     );
   }
   for (const [org, attemptId, athleteId, by] of [
-    [GYM_A, 'att-kid', KID, COACH_A], [GYM_A, 'att-sib', SIBLING, COACH_A], [GYM_B, 'att-kid', KID, COACH_B],
+    [GYM_A, 'att-kid', KID, COACH_A], [GYM_A, 'att-sib', SIBLING, COACH_A], [GYM_B, 'att-kid', KID, COACH_B], [GYM_B, 'att-only-b', KID, COACH_B],
   ] as const) {
     await c.query(
       `insert into pilot.training_attempts (organization_id, attempt_id, athlete_id, metric_kind, achieved_value, recorded_by_account_id)
@@ -308,14 +309,14 @@ describe('the module (SKILL-1a2)', () => {
       drill_id: 'd-jab', lineage_id: 'd-jab', drill_name: 'Jab, hands home', performed_on: '2026-11-30',
       evidence_kind: 'session', session_id: 's-kid', attempt_id: null, note: 'No cue on the return.',
     });
-    expect(mark.marked_by_name).toEqual(expect.any(String));
+    expect(mark.marked_by_name).toBe('Coach Oak');
     const family = await listIndependentExecutions(GYM_A, KID, 'family');
     expect(family).toHaveLength(1);
     expect(Object.keys(family[0]).sort()).toEqual(['drill_name', 'evidence_kind', 'marked_by_name', 'note', 'performed_on']);
-    expect(JSON.stringify(family)).not.toMatch(/acct-|s-kid|d-jab"|mark_id/);
+    expect(JSON.stringify(family)).not.toMatch(/acct|ind.coach|s-kid|d-jab"|mark_id/i);
     // The same athlete id in gym B reads nothing of gym A's.
     expect(await listIndependentExecutions(GYM_B, KID, 'family')).toEqual([]);
-    // One audit row, in the write's transaction, naming the athlete in details.
+    // One audit row, naming the athlete in details (written on the mark's transaction client).
     const audit = await client.query(`select entity_id, details from pilot.audit_events where entity_type = 'independent_execution'`);
     expect(audit.rows).toEqual([expect.objectContaining({ entity_id: mark.mark_id, details: expect.objectContaining({ athlete_id: KID }) })]);
   });
@@ -327,6 +328,8 @@ describe('the module (SKILL-1a2)', () => {
     expect(staff.map((m) => [m.drill_id, m.evidence_kind, m.attempt_id])).toEqual([
       ['d-jab', 'attempt', 'att-kid'], ['d-slip', 'note', null],
     ]);
+    // A coach is signed "Coach ..."; a gym admin by name without that title (F-058).
+    expect(staff.map((m) => m.marked_by_name)).toEqual(['Coach Oak', 'Maple']);
   });
 
   test("M2. another athlete's or another gym's session or attempt is refused, and no row is written", async () => {
@@ -334,6 +337,9 @@ describe('the module (SKILL-1a2)', () => {
       { evidenceKind: 'session', sessionId: 's-sib' },
       { evidenceKind: 'attempt', attemptId: 'att-sib' },
       { evidenceKind: 'session', sessionId: 'no-such' },
+      // Evidence that exists only in gym B.
+      { evidenceKind: 'session', sessionId: 's-only-b' },
+      { evidenceKind: 'attempt', attemptId: 'att-only-b' },
     ]) {
       await expect(markIndependentExecution(coachA, { athleteId: KID, drillId: 'd-jab', performedOn: TODAY, ...evidence }))
         .rejects.toBeInstanceOf(NotFoundError);
