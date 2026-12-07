@@ -16,6 +16,7 @@ import PainReportsPanel, {
 } from './PainReportsPanel';
 import { PAIN_READ_FAILED, usePainReports } from './usePainReports';
 import AthleteGoalsReadOnly from './AthleteGoalsReadOnly';
+import GoalOverlapPanel from './GoalOverlapPanel';
 import CapacityNotesPanel from './CapacityNotesPanel';
 import GymTvPanel from './GymTvPanel';
 import ProfilePortrait from './ProfilePortrait';
@@ -4042,6 +4043,13 @@ export default function CoachWorkspace() {
                       key={`goals-${selectedAthleteId}`}
                       athleteId={selectedAthleteId}
                       audience="coach"
+                      athleteName={athletes.find((athlete) => athlete.id === selectedAthleteId)?.name ?? 'this athlete'}
+                    />
+                    {/* CAP-C-012 (lane GOAL-1c): which of these goals overlap, and
+                        the coach's links between them. Reads nothing until opened. */}
+                    <GoalOverlapPanel
+                      key={`goal-overlap-${selectedAthleteId}`}
+                      athleteId={selectedAthleteId}
                       athleteName={athletes.find((athlete) => athlete.id === selectedAthleteId)?.name ?? 'this athlete'}
                     />
                   </div>
