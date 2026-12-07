@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { getStaffAuthorName } from './achievements';
 import { query, queryOne } from './db';
-import { ValidationError } from './errors';
+import { ForbiddenError, ValidationError } from './errors';
 
 // Coach doctrine (core capability CAP-O-002; lane DOC-1, plan
 // docs/current/DOC1_COACH_DOCTRINE_PLAN.md). The gym's own written coaching
@@ -30,6 +30,20 @@ export type CoachDoctrineArea = (typeof COACH_DOCTRINE_AREAS)[number];
 export const COACH_DOCTRINE_TITLE_MAX = 200;
 export const COACH_DOCTRINE_BODY_MAX = 8000;
 
+/**
+ * The roles that may write an entry: the drill-author roles, as the route's
+ * DOCTRINE_WRITER_ROLES (the GO on #2480). The route decides who may call; this
+ * refuses any other caller that passes some other role, so a stored role is
+ * always one that names its writer as staff (reviewer finding on #2480).
+ */
+export const COACH_DOCTRINE_WRITER_ROLES = ['coach', 'organization_admin', 'admin'] as const;
+
+function assertWriter(writer: DoctrineWriter): void {
+  if (!(COACH_DOCTRINE_WRITER_ROLES as readonly string[]).includes(writer.role)) {
+    throw new ForbiddenError('Only coaches and admins write the doctrine.');
+  }
+}
+
 export function isCoachDoctrineArea(value: unknown): value is CoachDoctrineArea {
   return typeof value === 'string' && (COACH_DOCTRINE_AREAS as readonly string[]).includes(value);
 }
@@ -40,16 +54,23 @@ export interface CoachDoctrineContent {
   area: CoachDoctrineArea | null;
 }
 
+/** Characters as PostgreSQL's length() counts them (code points, not UTF-16 units). */
+const characters = (text: string) => Array.from(text).length;
+
 /** Trims and checks an entry's content; the table's CHECKs hold the same lengths. */
 export function normalizeDoctrineContent(input: { title?: unknown; body?: unknown; area?: unknown }): CoachDoctrineContent {
   const title = typeof input.title === 'string' ? input.title.trim() : '';
   const body = typeof input.body === 'string' ? input.body.trim() : '';
+  // PostgreSQL text cannot hold a NUL; refuse it here as a 400, not a 500.
+  if (title.includes('\u0000') || body.includes('\u0000')) {
+    throw new ValidationError('The title or text holds a character that cannot be saved.');
+  }
   if (!title) throw new ValidationError('An entry needs a title.');
-  if (title.length > COACH_DOCTRINE_TITLE_MAX) {
+  if (characters(title) > COACH_DOCTRINE_TITLE_MAX) {
     throw new ValidationError(`A title is at most ${COACH_DOCTRINE_TITLE_MAX} characters.`);
   }
   if (!body) throw new ValidationError('An entry needs its text.');
-  if (body.length > COACH_DOCTRINE_BODY_MAX) {
+  if (characters(body) > COACH_DOCTRINE_BODY_MAX) {
     throw new ValidationError(`The text is at most ${COACH_DOCTRINE_BODY_MAX} characters.`);
   }
   const area = input.area === undefined || input.area === null || input.area === '' ? null : input.area;
@@ -59,12 +80,16 @@ export function normalizeDoctrineContent(input: { title?: unknown; body?: unknow
   return { title, body, area };
 }
 
-/** What a reader gets: no account ids, the writers by name only. */
+/**
+ * What a reader gets: no account ids, the writers by name only. area is the
+ * stored value as it is: one outside today's list (written before an area was
+ * taken off it, or by hand) is shown, not turned into "no area".
+ */
 export interface CoachDoctrineEntry {
   entry_id: string;
   title: string;
   body: string;
-  area: CoachDoctrineArea | null;
+  area: string | null;
   active: boolean;
   created_at: string;
   created_by_name: string;
@@ -106,7 +131,7 @@ async function present(organizationId: string, rows: StoredRow[]): Promise<Coach
     entry_id: row.entry_id,
     title: row.title,
     body: row.body,
-    area: isCoachDoctrineArea(row.area) ? row.area : null,
+    area: row.area,
     active: row.active,
     created_at: row.created_at,
     created_by_name: await nameOf(row.created_by_account_id, row.created_by_role),
@@ -137,6 +162,7 @@ export async function createDoctrineEntry(
   writer: DoctrineWriter,
   input: { title?: unknown; body?: unknown; area?: unknown },
 ): Promise<CoachDoctrineEntry | null> {
+  assertWriter(writer);
   const content = normalizeDoctrineContent(input);
   const row = await queryOne<StoredRow>(
     `insert into pilot.coach_doctrine_entries
@@ -154,6 +180,7 @@ export async function editDoctrineEntry(
   entryId: string,
   input: { title?: unknown; body?: unknown; area?: unknown },
 ): Promise<CoachDoctrineEntry | null> {
+  assertWriter(writer);
   const content = normalizeDoctrineContent(input);
   const row = await queryOne<StoredRow>(
     `update pilot.coach_doctrine_entries
@@ -168,6 +195,7 @@ export async function editDoctrineEntry(
 
 /** Retires an active entry of this organization; null if there is none to retire. Nothing is deleted. */
 export async function retireDoctrineEntry(writer: DoctrineWriter, entryId: string): Promise<CoachDoctrineEntry | null> {
+  assertWriter(writer);
   const row = await queryOne<StoredRow>(
     `update pilot.coach_doctrine_entries
         set active = false,

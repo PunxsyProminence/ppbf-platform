@@ -28,23 +28,32 @@
 -- any existing table.
 
 create table if not exists pilot.coach_doctrine_entries (
-  organization_id       text not null references pilot.organizations(organization_id) on delete cascade,
+  organization_id       text not null,
   entry_id              text not null,
   title                 text not null,
   body                  text not null,
   area                  text null,
   active                boolean not null default true,
-  created_by_account_id text not null references pilot.accounts(account_id),
+  created_by_account_id text not null,
   created_by_role       text not null,
   created_at            timestamptz not null default now(),
-  updated_by_account_id text null references pilot.accounts(account_id),
+  updated_by_account_id text null,
   updated_by_role       text null,
   updated_at            timestamptz null,
   primary key (organization_id, entry_id),
+  -- Named, so the runner's readiness can read each one back exactly.
+  constraint coach_doctrine_entries_org_fk
+    foreign key (organization_id) references pilot.organizations(organization_id) on delete cascade,
+  constraint coach_doctrine_entries_created_by_fk
+    foreign key (created_by_account_id) references pilot.accounts(account_id),
+  constraint coach_doctrine_entries_updated_by_fk
+    foreign key (updated_by_account_id) references pilot.accounts(account_id),
+  -- Not blank (a tab or a newline alone is blank too) and within length. The
+  -- data layer stores the text trimmed, so length here is the stored length.
   constraint coach_doctrine_entries_title_check
-    check (length(btrim(title)) between 1 and 200),
+    check (title ~ '[^[:space:]]' and length(title) <= 200),
   constraint coach_doctrine_entries_body_check
-    check (length(btrim(body)) between 1 and 8000),
+    check (body ~ '[^[:space:]]' and length(body) <= 8000),
   -- The three "last changed" columns are set together or not at all.
   constraint coach_doctrine_entries_updated_together_check
     check (

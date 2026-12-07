@@ -14,11 +14,9 @@ const RUNNER = pathToFileURL(path.resolve(__dirname, 'pilot-apply-coach-doctrine
 
 const READY_ROW = {
   table_ready: true,
-  org_scoped_key_ready: true,
-  check_0_ready: true,
-  check_1_ready: true,
-  check_2_ready: true,
-  check_3_ready: true,
+  columns_ready: true,
+  constraints_ready: true,
+  constraints_validated: true,
   index_ready: true,
 };
 
@@ -30,14 +28,14 @@ function runStub(failOnMigrationSql: boolean, readiness: Readiness): { statement
     const statements = [];
     const ready = ${JSON.stringify(READY_ROW)};
     const client = { async query(t) {
-      const isReadiness = t.includes('org_scoped_key_ready');
+      const isReadiness = t.includes('constraints_ready');
       statements.push(isReadiness ? 'READINESS' : t);
       if (${failOnMigrationSql} && t === 'MIGRATION_SQL') {
         throw Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' });
       }
       if (isReadiness && ${JSON.stringify(readiness)} === 'ready') return { rows: [ready] };
       if (isReadiness && ${JSON.stringify(readiness)} === 'not_ready') {
-        return { rows: [{ ...ready, org_scoped_key_ready: false, check_3_ready: null }] };
+        return { rows: [{ ...ready, constraints_ready: false, index_ready: null }] };
       }
       return { rows: [] };
     } };
@@ -68,7 +66,7 @@ describe('pilot-apply-coach-doctrine-entries-migration transaction', () => {
 
   test('a failed readiness names every piece that failed (a null counts as failed), rolls back and never commits', () => {
     const r = runStub(false, 'not_ready');
-    expect(r.message).toBe('COACH_DOCTRINE_ENTRIES_NOT_READY:org_scoped_key_ready,check_3_ready');
+    expect(r.message).toBe('COACH_DOCTRINE_ENTRIES_NOT_READY:constraints_ready,index_ready');
     expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'READINESS', 'ROLLBACK']);
   });
 

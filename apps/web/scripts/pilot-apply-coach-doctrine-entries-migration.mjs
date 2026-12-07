@@ -22,35 +22,66 @@ function sslConfig() {
 
 const TABLE = `to_regclass('pilot.coach_doctrine_entries')`;
 
-/** The constraints the data layer relies on, each read back validated from the catalog. */
-export const REQUIRED_CHECKS = [
-  'coach_doctrine_entries_title_check',
-  'coach_doctrine_entries_body_check',
-  'coach_doctrine_entries_updated_together_check',
-  'coach_doctrine_entries_retired_recorded_check',
+const quote = (text) => `'${text.replace(/'/g, "''")}'`;
+const textArray = (items) => `array[${items.map(quote).join(', ')}]::text[]`;
+
+/**
+ * Every column as the catalog prints it: name, type, nullable, default. A table
+ * of this name created any other way (by hand, or by an earlier draft) differs
+ * here and is refused, not reported as migrated (reviewer finding on #2480).
+ */
+export const EXPECTED_COLUMNS = [
+  'organization_id:text:NO:',
+  'entry_id:text:NO:',
+  'title:text:NO:',
+  'body:text:NO:',
+  'area:text:YES:',
+  'active:boolean:NO:true',
+  'created_by_account_id:text:NO:',
+  'created_by_role:text:NO:',
+  'created_at:timestamp with time zone:NO:now()',
+  'updated_by_account_id:text:YES:',
+  'updated_by_role:text:YES:',
+  'updated_at:timestamp with time zone:YES:',
 ];
 
-const checkExists = (name) => `exists (
-      select 1 from pg_constraint c
-       where c.conrelid = ${TABLE} and c.conname = '${name}' and c.contype = 'c' and c.convalidated
-    )`;
+/**
+ * Every key, foreign key and check, by name and definition as
+ * pg_get_constraintdef prints them, and nothing else. NOT NULL is read from the
+ * columns above, because only newer servers also list it as a constraint.
+ */
+export const EXPECTED_CONSTRAINTS = [
+  "coach_doctrine_entries_body_check CHECK (((body ~ '[^[:space:]]'::text) AND (length(body) <= 8000)))",
+  'coach_doctrine_entries_created_by_fk FOREIGN KEY (created_by_account_id) REFERENCES pilot.accounts(account_id)',
+  'coach_doctrine_entries_org_fk FOREIGN KEY (organization_id) REFERENCES pilot.organizations(organization_id) ON DELETE CASCADE',
+  'coach_doctrine_entries_pkey PRIMARY KEY (organization_id, entry_id)',
+  'coach_doctrine_entries_retired_recorded_check CHECK ((active OR (updated_at IS NOT NULL)))',
+  "coach_doctrine_entries_title_check CHECK (((title ~ '[^[:space:]]'::text) AND (length(title) <= 200)))",
+  'coach_doctrine_entries_updated_by_fk FOREIGN KEY (updated_by_account_id) REFERENCES pilot.accounts(account_id)',
+  'coach_doctrine_entries_updated_together_check CHECK ((((updated_by_account_id IS NULL) = (updated_at IS NULL)) AND ((updated_by_role IS NULL) = (updated_at IS NULL))))',
+];
 
-// Readiness asserts the result, not the attempt: a database where the table,
-// its organization-first primary key, a check or the index is missing reads
-// false, and the transaction rolls back.
+export const EXPECTED_INDEX =
+  'CREATE INDEX idx_coach_doctrine_entries_active ON pilot.coach_doctrine_entries USING btree (organization_id, active)';
+
+// Readiness asserts the result, not the attempt: each piece is read back from
+// the catalog and compared whole, so a missing, loosened or retyped piece reads
+// false (or null) and the transaction rolls back.
 export const READINESS_QUERY = `
   select
     ${TABLE} is not null as table_ready,
-    exists (
-      select 1 from pg_constraint c
-       where c.conrelid = ${TABLE} and c.contype = 'p'
-         and (select array_agg(a.attname::text order by k.ord)
-                from unnest(c.conkey) with ordinality as k(attnum, ord)
-                join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.attnum)
-             = array['organization_id', 'entry_id']
-    ) as org_scoped_key_ready,
-${REQUIRED_CHECKS.map((name, i) => `    ${checkExists(name)} as check_${i}_ready`).join(',\n')},
-    to_regclass('pilot.idx_coach_doctrine_entries_active') is not null as index_ready
+    (select array_agg(column_name || ':' || data_type || ':' || is_nullable || ':' || coalesce(column_default, '')
+                      order by ordinal_position)
+       from information_schema.columns
+      where table_schema = 'pilot' and table_name = 'coach_doctrine_entries')
+      = ${textArray(EXPECTED_COLUMNS)} as columns_ready,
+    (select array_agg(c.conname || ' ' || pg_get_constraintdef(c.oid) order by c.conname)
+       from pg_constraint c
+      where c.conrelid = ${TABLE} and c.contype <> 'n')
+      = ${textArray(EXPECTED_CONSTRAINTS)} as constraints_ready,
+    (select bool_and(c.convalidated) from pg_constraint c where c.conrelid = ${TABLE} and c.contype in ('c', 'f'))
+      as constraints_validated,
+    pg_get_indexdef(to_regclass('pilot.idx_coach_doctrine_entries_active')) = ${quote(EXPECTED_INDEX)} as index_ready
 `;
 
 function assertReadiness(row) {
