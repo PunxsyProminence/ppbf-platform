@@ -1,6 +1,6 @@
 # SKILL-1 plan: independent execution milestone (CAP-F-013)
 
-Lane SKILL-1, started by App Overwatch on 2026-12-07 under Jason's finish plan ("Q1 A, Q2 A": finish line = the 464 core capabilities; M3 = coaching depth, physical then skill) and OD-2026-12-03-011 ("i want to get everything started that missing"). This is the plan, written before any build. It waits for "OVERWATCH: GO".
+Lane SKILL-1, started by App Overwatch on 2026-12-07 under Jason's finish plan ("Q1 A, Q2 A": finish line = the 464 core capabilities; M3 = coaching depth, physical then skill) and OD-2026-12-03-011 ("i want to get everything started that missing"). This is the plan, written before any build. **OVERWATCH: GO on #2491 (2026-12-07T14:40Z)** for SKILL-1a, then SKILL-1b, then SKILL-1c, each its own PR, with Q1 = A, Q2 = A and **Q3 = B** (a coach can withdraw a mark made in error; section 9). Sections 3 and 5 to 8 below are updated to the GO. At Overwatch's size rule ("If 1a passes about 420, split the module from the migration and runner") SKILL-1a is split: SKILL-1a is the migration and runner, SKILL-1a2 the server module.
 
 Base: `origin/main` at `fb1772d1`. Paths are under `apps/web/` unless shown. Labels: OBSERVED = read in the file at that line; INFERRED = my reading; UNVERIFIED = not checked.
 
@@ -49,40 +49,56 @@ Nothing rules on an independent-execution mark. No conflict found.
 
 ## 3. What I will build (after GO): three PRs in order
 
-**SKILL-1a: storage and server module (migration `independent-executions`).**
+**SKILL-1a: storage (migration `independent-executions`) and its runner.** As built in #2491.
 - New table `pilot.independent_executions`:
 
   | column | rule |
   |---|---|
   | `organization_id` | text, not null, references `pilot.organizations` on delete cascade |
+  | `mark_id` | uuid, default `gen_random_uuid()`; primary key `(organization_id, mark_id)` (Q3 B) |
   | `athlete_id` | text, not null; composite FK to `pilot.athletes`, on delete cascade |
   | `lineage_id` | text, not null; the gym's drill across versions (as HOME-1) |
   | `drill_id` | text, not null; the version the coach picked; composite FK to `pilot.drills` |
   | `performed_on` | date, not null |
-  | `evidence_kind` | text, CHECK in `session`, `attempt`, `note` |
+  | `evidence_kind` | text: `session`, `attempt` or `note` |
   | `session_id` | text, null; composite FK to `pilot.sessions` |
   | `attempt_id` | text, null; composite FK to `pilot.training_attempts` |
   | `note` | text, not null, default `''`, CHECK at most 140 characters |
-  | `marked_by_account_id` | text, not null, references `pilot.accounts` |
-  | `marked_at` | timestamptz, default now() |
+  | `marked_by_account_id` | text, null; FK to `pilot.accounts` **on delete set null** |
+  | `marked_at` | timestamptz, set by the guard to the database's clock |
+  | `withdrawn_at`, `withdrawn_by_account_id` (FK on delete set null), `withdrawn_reason` | null on a live mark; a withdrawal sets all three, the reason required and at most 140 characters (Q3 B) |
 
-  - Primary key `(organization_id, athlete_id, lineage_id)`.
+  - **One live mark per athlete per drill:** a unique partial index on `(organization_id, athlete_id, lineage_id) where withdrawn_at is null`. After a withdrawal the coach can mark the drill again.
   - A CHECK ties the kind to its columns: `session` has `session_id` only, `attempt` has `attempt_id` only, `note` has neither and a non-empty note.
+  - **A guard trigger** (the GOAL-1a pattern) refuses:
+    - a hand DELETE (a cascade from the athlete or the gym still takes the row);
+    - a drill that is not this gym's, or a `lineage_id` that is not that drill's;
+    - a session or attempt that is not **this athlete's in this gym**;
+    - a `performed_on` after today's UTC date;
+    - a row born withdrawn;
+    - a writer without an active coach, organization_admin or admin seat in this gym, on the mark and on the withdrawal.
+    - After insert, the only change is the withdrawal. It is final: no un-withdraw, and nothing else on the row changes. From a cascade, only an account removal's set-null is admitted.
+  - **Staff account references** follow GOAL-1a: nullable, `ON DELETE SET NULL`.
+    - The retention purge hard-deletes accounts (`scripts/pilot-cleanup-deleted-data.mjs:2218`), so a plain FK would block it.
+    - `pilot.athlete_milestones.awarded_by_account_id` is a nullable text with no FK at all (`achievements_migration.sql:235`). That keeps a dangling id; set-null does not.
   - A readiness guard refuses to run without `pilot.drills.lineage_id` and the attempts table.
-  - Idempotent; no `begin;`/`commit;`. The runner pins `search_path` to `pg_catalog` (`fd656a24`).
-  - No column for a score, count, rank or expiry, and no undo column (Q3).
-- New `src/server/pilot/independentExecutions.ts`:
-  - `markIndependentExecution`, one statement in a transaction:
-    - The drill is read by `(organization_id, drill_id)`; not found is 404.
-    - The session or attempt must belong to **this athlete in this gym**; otherwise 404, one answer for both cases.
-    - `performed_on` must be a real date, not after the server's UTC date.
-    - An existing mark for that athlete and drill lineage is a 409 that names the date already held. There is no overwrite.
-  - `listIndependentExecutions(orgId, athleteId, audience)`:
-    - Staff get the ids.
-    - Athlete and family get drill name, date, evidence kind, note and the coach's display name. They get no account id (OD-2026-10-06-025) and no session or attempt id. Parents cannot open those records today.
-  - The audit event: `entity_type 'independent_execution'`, entity_id `${athleteId}:${lineage_id}`.
-- `src/server/pilot/auditEntityOwners.ts`: a resolver for that type, so the audit read scopes it to the athlete.
+  - Idempotent; no `begin;`/`commit;`. The runner checks every column, constraint, index, the trigger (enabled) and the guard's refusals against the catalog, with `search_path` pinned to `pg_catalog` (`fd656a24`).
+  - No column for a score, count, rank or expiry.
 - `src/server/pilot/privacyTiers.ts`: the table joins `PUBLIC_RANKING_FORBIDDEN_TABLES`, because a per-athlete count of marks ranks children.
+- Audit: no resolver is added to `auditEntityOwners.ts`, and `independent_execution` is not added to the coach audit allow-list (`src/server/pilot/auditReadAllowlist.ts`). The audit read therefore shows these rows to the gym admin and refuses them to a coach (`app/api/pilot/audit/get/route.ts:108-109`, `:128`), so nobody reads them who does not today. A resolver would also have needed `auditEntityOwners.pg.test.ts`, which is not on the allowlist. The audit events themselves are SKILL-1a2's, with `athlete_id` in `details`.
+
+**SKILL-1a2: the server module (split from SKILL-1a).** New `src/server/pilot/independentExecutions.ts`:
+- `markIndependentExecution`, in one transaction:
+  - The writer role must be coach, organization_admin or admin.
+  - One read finds the drill, the live athlete and the evidence by `(organization_id, ...)`, and checks that the session or attempt belongs to **this athlete in this gym**. Otherwise it is a 404, one answer for every case.
+  - `performed_on` must be a real date, not after the server's UTC date.
+  - An existing live mark for that athlete and drill lineage is a 409 that names the date already held. Marks are serialized per athlete and lineage.
+  - The audit event `create` is written on the same transaction.
+- `withdrawIndependentExecution` (Q3 B): a live mark of this athlete in this gym, with a required reason; otherwise 404. Audit event `update`.
+- `listIndependentExecutions(orgId, athleteId, audience)`: live marks only, oldest first.
+  - Staff get the ids.
+  - Athlete and family get drill name, date, evidence kind, note and the coach's display name. They get no account, mark, session or attempt id (OD-2026-10-06-025); parents cannot open those records today.
+- Tests: the module cases are added to `independentExecutions.pg.test.ts`.
 
 **SKILL-1b: route and the coach's panel.**
 - New `app/api/pilot/achievements/independent/route.ts`:
@@ -93,7 +109,7 @@ Nothing rules on an independent-execution mark. No conflict found.
   2. set the day;
   3. pick the evidence: a session from that athlete's list, an attempt from their attempts, or a note only (existing readers);
   4. press "Did it on their own".
-  - The athlete's marks are listed beneath, with no unmark control (Q3 A).
+  - The athlete's live marks are listed beneath, each with **Withdraw** and a required short reason (Q3 B). POST with `withdraw` uses the same writer roles.
   - The panel says that the athlete and their family see the note. That is a label, not a warning.
 
 **SKILL-1c: the athlete's and family's read.**
@@ -116,11 +132,14 @@ Nothing rules on an independent-execution mark. No conflict found.
 ## 5. File allowlist
 
 - **SKILL-1a:**
-  - new: `infra/azure/pilot_slice_postgres_independent_executions_migration.sql`, `scripts/pilot-apply-independent-executions-migration.mjs`, `src/server/pilot/independentExecutions.ts`
-  - changed: `src/server/pilot/auditEntityOwners.ts`, `src/server/pilot/privacyTiers.ts`
+  - new: `infra/azure/pilot_slice_postgres_independent_executions_migration.sql`, `scripts/pilot-apply-independent-executions-migration.mjs`
+  - changed: `src/server/pilot/privacyTiers.ts`
   - registration: `package.json`, `.github/workflows/apply-migrations.yml`, `src/server/pilot/migrationDispatchCoverage.test.ts`
   - this plan: `docs/current/SKILL1_PLAN.md`
-  - tests: new `src/server/pilot/independentExecutions.pg.test.ts`; `auditEntityOwners.test.ts` and `privacyTiers.test.ts`, if they pin the lists
+  - tests: new `src/server/pilot/independentExecutions.pg.test.ts`; `privacyTiers.test.ts` (it pins the list)
+- **SKILL-1a2:**
+  - new: `src/server/pilot/independentExecutions.ts`
+  - tests: `src/server/pilot/independentExecutions.pg.test.ts` (module cases added)
 - **SKILL-1b:**
   - new: `app/api/pilot/achievements/independent/route.ts`, `components/CoachIndependentMarker.tsx`
   - changed: `app/coach/recognition/page.tsx`
@@ -135,22 +154,27 @@ Not touched: #2408's files (`earnedItems.ts`, `EarnedItemsCard.tsx`, the earned 
 
 ## 6. The named pass/fail test
 
-**SKILL-1a:** `src/server/pilot/independentExecutions.pg.test.ts`, run on the embedded Postgres:
+**SKILL-1a:** `src/server/pilot/independentExecutions.pg.test.ts`, run on the embedded Postgres (`npm run test:migrations:independent-executions` from `apps/web`):
 
 ```bash
-node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/independentExecutions.pg.test.ts --testTimeout=180000
+node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/independentExecutions.pg.test.ts --testTimeout=240000
 ```
 
 It passes only if, on a real database:
-1. A coach of gym A marks an athlete's drill with a session of that athlete. The athlete reads it without ids, and so does a linked parent.
-2. A session or attempt of **another athlete**, or of gym B, is refused, and no row is written.
-3. A gym B actor marking gym A's athlete or drill gets not-found.
-4. A second mark for the same drill lineage is a 409 and keeps the first date. A new drill version does not open a second mark.
-5. The CHECKs refuse a `note` mark with an empty note and a kind whose columns do not match.
-6. Deleting the athlete cascades.
-7. The runner applies, re-applies as a no-op, and refuses an unready database.
+1. A mark names this gym's drill and that drill's lineage, and evidence of **this athlete in this gym**. Another athlete's or gym's session or attempt is refused, and no row is written.
+2. The writer holds an active coach or gym-admin seat in this gym.
+3. There is one live mark per athlete per drill lineage, a new version included. Another athlete's mark of the same drill is theirs. After a withdrawal the drill can be marked again.
+4. There is no hand delete. The only change is the withdrawal: once, with a reason, by a writer of this gym, and final.
+5. Deleting a staff account detaches it; deleting the athlete takes their marks.
+6. The runner applies and re-applies as a no-op, under a caller `search_path` too, and refuses an unready database.
 
-I will watch it fail under mutation (the athlete term dropped from the evidence check; the organization term dropped from the drill read) before calling it a guard.
+**SKILL-1a2:** the same file, with the module cases added:
+- a mark by a coach and by a gym admin with each kind of evidence;
+- the 404s for another athlete's or gym's evidence, athlete or drill;
+- the 409 that keeps the first date;
+- withdraw and re-mark;
+- the family shape with no ids;
+- the writer roles and input checks.
 
 - **SKILL-1b:** `app/api/pilot/achievements/independent/route.test.ts`. It carries the role matrix: POST 403 for athlete, parent, volunteer, staff, board, platform_owner; GET admitted only through `assertActorCanAccessAthlete`; the family projection has no account, session or attempt id.
 - **SKILL-1c:** `components/independentSkills.test.tsx`.
@@ -161,7 +185,8 @@ Measured 2026-12-07 in this container: `milestoneUndo.pg.test.ts` passed 10 of 1
 
 | PR | Size | Migration |
 |---|---|---|
-| SKILL-1a | ~380 (migration ~90, runner ~130, module ~150, registrations and lists ~10) | `independent-executions` |
+| SKILL-1a | 384 measured (migration 198, runner 177, registrations and the list 9) | `independent-executions` |
+| SKILL-1a2 | ~270 (module) | none |
 | SKILL-1b | ~360 (route ~120, panel ~220, page and inventory ~20) | none |
 | SKILL-1c | ~110 | none |
 
@@ -174,6 +199,8 @@ Measured 2026-12-07 in this container: `milestoneUndo.pg.test.ts` passed 10 of 1
 - No existing role, gate or `requireRole` line changes.
 
 ## 9. Questions (recommended option first)
+
+**ANSWERED by Overwatch on #2491 (2026-12-07T14:40Z): Q1 A, Q2 A, Q3 B.** The questions as asked:
 
 **Q1. QUESTION FOR App Overwatch: store the mark in a new table, or extend `pilot.athlete_milestones`?**
 - **A (recommended): new table `pilot.independent_executions`.** The milestone table's key is a closed static catalogue, while a skill here is a gym drill row. It has no evidence or "day it happened" column, so it needs a migration either way. Every milestone reader would receive the new rows, the FLOORCARD earned read among them (section 1), and that is out of scope.
