@@ -74,7 +74,16 @@ export async function GET(request: NextRequest) {
       listGoalLinks(principal.organizationId, athleteId),
     ]);
     const { suggested, linked } = findGoalOverlaps(goals, links);
-    return NextResponse.json({ ok: true, suggested, linked });
+    // The plan's fields only; a linked goal also says whether it is still open.
+    const named = (g: OverlapGoal) => ({ source: g.source, goal_id: g.goal_id, title: g.title, category: g.category, set_by: g.set_by });
+    return NextResponse.json({
+      ok: true,
+      suggested: suggested.map((group) => ({ goals: group.goals.map(named), pairs: group.pairs })),
+      linked: linked.map((link) => ({
+        link_id: link.link_id,
+        members: link.members.map((m) => ({ ...m, goal: m.goal && { ...named(m.goal), open: m.goal.open } })),
+      })),
+    });
   } catch (error) {
     return jsonError(error);
   }

@@ -180,7 +180,7 @@ describe('GET: the rules group goals and say why', () => {
   });
 
   test('one shared key word out of three each does not group', async () => {
-    mockAthleteGoals.mockResolvedValue([athleteGoal('g1', 'Faster jab combinations daily'), athleteGoal('g2', 'Stronger jab defence weekly')]);
+    mockAthleteGoals.mockResolvedValue([athleteGoal('g1', 'Faster jab combinations'), athleteGoal('g2', 'Stronger jab defence')]);
     expect((await readOverlaps()).suggested).toEqual([]);
   });
 
@@ -214,6 +214,8 @@ describe('GET: the rules group goals and say why', () => {
     const body = (await readOverlaps()) as Body & { linked: Array<{ link_id: string; members: Array<{ goal_id: string; is_lead: boolean }> }> };
     expect(body.linked).toHaveLength(1);
     expect(body.linked[0].members.map((m) => [m.goal_id, m.is_lead])).toEqual([['g2', true], ['g1', false]]);
+    expect(Object.keys((body.linked[0].members[0] as unknown as { goal: object }).goal).sort())
+      .toEqual(['category', 'goal_id', 'open', 'set_by', 'source', 'title']);
     // The family goal still overlaps the linked ones; g1 and g2 are not paired again.
     expect(body.suggested[0].pairs.every((p) => JSON.stringify(p).includes(FAM_1))).toBe(true);
   });
@@ -230,7 +232,7 @@ describe('GET: what leaves the server', () => {
       expect(text).not.toContain(secret);
     }
     const goal = JSON.parse(text).suggested[0].goals[0];
-    expect(Object.keys(goal).sort()).toEqual(['category', 'goal_id', 'open', 'set_by', 'smart', 'source', 'title']);
+    expect(Object.keys(goal).sort()).toEqual(['category', 'goal_id', 'set_by', 'source', 'title']);
   });
 
   test('who set each goal: the athlete, or the family reader\'s own label', async () => {
@@ -356,6 +358,13 @@ describe('POST: a coach links, leads and unlinks', () => {
   test('unlink of a link that is not this athlete\'s live link is a 404', async () => {
     const response = await post({ athlete_id: 'ath-1', action: 'unlink', link_id: LINK });
     expect(response.status).toBe(404);
+  });
+
+  test('a body that is not JSON is a 400 and writes nothing', async () => {
+    const response = await POST(new NextRequest(URL_BASE, { method: 'POST', body: '{not json', headers: { 'content-type': 'application/json' } }));
+    expect(response.status).toBe(400);
+    expect(mockAccess).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
   });
 
   test('an unknown action is a 400 and writes nothing', async () => {

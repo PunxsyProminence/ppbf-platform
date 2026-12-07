@@ -26,9 +26,29 @@ describe('normalizeTitle and keyWords', () => {
     expect(overlapReasons(goal('a', 'jab'), goal('b', 'jabs'))).toEqual([]);
   });
 
-  test('the ignored list is lower-case, three letters or more, and has no repeats', () => {
-    for (const word of IGNORED_WORDS) expect(word).toMatch(/^[a-z]{3,}$/);
-    expect(new Set(IGNORED_WORDS).size).toBe(IGNORED_WORDS.length);
+  test('the ignored list, in full: plain function words and nothing else', () => {
+    expect(IGNORED_WORDS).toEqual([
+      'about', 'after', 'all', 'also', 'and', 'any', 'are', 'before', 'but', 'can', 'each', 'every',
+      'for', 'from', 'get', 'got', 'had', 'has', 'have', 'her', 'him', 'his', 'how', 'into', 'its',
+      'more', 'most', 'not', 'off', 'our', 'out', 'over', 'she', 'than', 'that', 'the', 'their',
+      'them', 'then', 'they', 'this', 'too', 'until', 'very', 'was', 'were', 'what', 'when', 'who',
+      'will', 'with', 'you', 'your',
+    ]);
+  });
+
+  test('digits are not letters: numbers are never key words', () => {
+    expect(keyWords('Deadlift 100 kg by 2027')).toEqual(['deadlift']);
+    expect(overlapReasons(goal('a', 'Deadlift 100 kg by 2027'), goal('b', 'Squat 100 kg by 2027'))).toEqual([]);
+    expect(keyWords('Run a 10k3 race')).toEqual(['run', 'race']);
+  });
+
+  test('the same text in either Unicode form is the same words', () => {
+    const composed = 'Caf\u00e9 visits';
+    const decomposed = 'Cafe\u0301 visits';
+    expect(overlapReasons(goal('a', composed), goal('b', decomposed))).toEqual([
+      { rule: 'same_words' },
+      { rule: 'shared_words', words: ['caf\u00e9', 'visits'] },
+    ]);
   });
 });
 
@@ -62,6 +82,7 @@ describe('overlapReasons', () => {
     const fit = { category: 'Fitness' };
     expect(overlapReasons(goal('a', 'Run', fit), goal('b', 'Swim', fit))).toEqual([{ rule: 'same_area', category: 'Fitness' }]);
     expect(overlapReasons(goal('a', 'Run', fit), goal('b', 'Swim', { ...fit, smart: false }))).toEqual([]);
+    expect(overlapReasons(goal('a', 'Run', { ...fit, smart: false }), goal('b', 'Swim', fit))).toEqual([]);
     expect(overlapReasons(goal('a', 'Run', fit), goal('b', 'Swim', { category: 'Boxing' }))).toEqual([]);
     expect(overlapReasons(goal('a', 'Run'), goal('b', 'Swim'))).toEqual([]);
   });
@@ -97,6 +118,16 @@ describe('findGoalOverlaps', () => {
     const { suggested, linked } = findGoalOverlaps([goal('a', 'Jab'), goal('b', 'Jab'), goal('c', 'Jab')], links);
     expect(suggested[0].pairs.map((p) => [p.a, p.b])).toEqual([['athlete:a', 'athlete:c'], ['athlete:b', 'athlete:c']]);
     expect(linked[0].members.map((m) => [m.goal_id, m.is_lead])).toEqual([['b', true], ['a', false]]);
+  });
+
+  test('a group never bridges two links through an unlinked goal (linking it could only be refused)', () => {
+    const member = (goalId: string) => ({ source: 'athlete' as const, goal_id: goalId, is_lead: false });
+    const links = [{ link_id: 'L1', members: [member('a'), member('b')] }, { link_id: 'L2', members: [member('c'), member('d')] }];
+    const goals = [goal('a', 'Jab speed'), goal('b', 'Sleep'), goal('c', 'Footwork drills'), goal('d', 'Diet'), goal('e', 'Jab speed footwork drills')];
+    const { suggested } = findGoalOverlaps(goals, links);
+    // e overlaps a (L1) and c (L2); it is suggested with the first, never both.
+    expect(suggested.map((g) => g.goals.map((x) => x.goal_id))).toEqual([['a', 'e']]);
+    expect(suggested[0].pairs.map((p) => [p.a, p.b])).toEqual([['athlete:a', 'athlete:e']]);
   });
 
   test('goals in two different links are not suggested together', () => {

@@ -60,14 +60,16 @@ export const IGNORED_WORDS: readonly string[] = [
 
 const IGNORED = new Set(IGNORED_WORDS);
 
-/** Lower-cased, punctuation removed, spaces collapsed. */
+/** One Unicode form, lower-cased, punctuation removed, spaces collapsed. */
 export function normalizeTitle(title: string): string {
-  return title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return title.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
 }
 
-/** Title words of three or more letters that are not ignored, once each, in title order. */
+const letters = (word: string) => (word.match(/\p{L}/gu) ?? []).length;
+
+/** Title words of three or more letters (digits are not letters) that are not ignored, once each, in order. */
 export function keyWords(title: string): string[] {
-  const words = normalizeTitle(title).split(' ').filter((w) => w.length >= 3 && !IGNORED.has(w));
+  const words = normalizeTitle(title).split(' ').filter((w) => letters(w) >= 3 && !IGNORED.has(w));
   return [...new Set(words)];
 }
 
@@ -112,6 +114,9 @@ export function findGoalOverlaps(
     return r;
   };
 
+  // Each group carries the one link its goals already sit in, if any: a group
+  // spanning two links could only be refused (unlink one first).
+  const linkOfRoot = new Map(open.map((g) => [keyOf(g), linkOf.get(keyOf(g))]));
   const pairs: OverlapPair[] = [];
   for (let i = 0; i < open.length; i += 1) {
     for (let j = i + 1; j < open.length; j += 1) {
@@ -121,8 +126,12 @@ export function findGoalOverlaps(
       if (linkOf.has(keyOf(a)) && linkOf.has(keyOf(b))) continue;
       const reasons = overlapReasons(a, b);
       if (reasons.length === 0) continue;
+      const [ra, rb] = [root(keyOf(a)), root(keyOf(b))];
+      const [la, lb] = [linkOfRoot.get(ra), linkOfRoot.get(rb)];
+      if (la !== undefined && lb !== undefined && la !== lb) continue;
       pairs.push({ a: keyOf(a), b: keyOf(b), reasons });
-      parent.set(root(keyOf(a)), root(keyOf(b)));
+      parent.set(ra, rb);
+      linkOfRoot.set(rb, la ?? lb);
     }
   }
 
