@@ -14,8 +14,11 @@ import { addGymDays, formatGymDay, gymDayIso } from '@/src/lib/gymTime';
  * three, Emerging / Pattern / Established (OD-2026-10-17-027 ruling 1), and
  * show only at a review point, dated (OD-2026-11-21-004 LL-Q2 A): the coach
  * picks a gym day that has ended, never today, and every level is shown with
- * that date and its counts. Nothing here updates live, writes, or names a bar
- * number.
+ * that date and its counts. Nothing here updates live or writes; it names the
+ * bars' versions, never their threshold numbers. It is worked out from the
+ * reports as recorded when it is opened, and says so: a report filed later for
+ * an earlier day, or the taps of a window that closes later, can change a past
+ * day's review.
  *
  * Unverified readings are shown and said not to count (OD-2026-10-17-027
  * ruling 3). Readings set aside for a person are said, never hidden. A failed
@@ -42,7 +45,7 @@ const SHORTFALL_WORDS: Readonly<Record<string, string>> = {
   share: 'showing in more of its chances',
   contexts: 'more settings',
   span: 'a longer span of days',
-  observers: 'a second coach',
+  observers: 'more calibrated coaches who agree',
   lapsed: 'it to show again (not shown lately)',
 };
 const NOT_EVALUATED_WORDS: Readonly<Record<string, string>> = {
@@ -60,9 +63,10 @@ export function lastClosedGymDay(now = new Date()): string {
   return gymDayIso(addGymDays(now, -1)) ?? '';
 }
 
+/** What the level after the one met still needs (the first level when none is met). */
 function nextNeeds(row: Row): string | null {
   const standings = isObject(row.standings) ? row.standings : {};
-  const next = TIER_ORDER.find((tier) => !(isObject(standings[tier]) && standings[tier].met === true));
+  const next = TIER_ORDER[TIER_ORDER.findIndex((tier) => tier === row.tier) + 1];
   if (!next) return null;
   const shortfalls = isObject(standings[next]) && Array.isArray(standings[next].shortfalls) ? standings[next].shortfalls : [];
   if (shortfalls.length === 0) return `${TIER_WORDS[next]} is not given yet: see below.`;
@@ -72,7 +76,8 @@ function nextNeeds(row: Row): string | null {
 function Behaviour({ row }: { row: Row }) {
   const counts = isObject(row.counts) ? row.counts : {};
   const unverified = isObject(row.unverifiedCounts) ? row.unverifiedCounts : {};
-  const share = typeof counts.share === 'number' ? `, ${Math.round(counts.share * 100)}% of chances` : '';
+  // Rounded down, so a share just under a bar never reads as meeting it.
+  const share = typeof counts.share === 'number' ? `, ${Math.floor(counts.share * 100)}% of chances` : '';
   const span = typeof counts.spanDays === 'number' ? `, over ${plural(counts.spanDays, 'day', 'days')}` : '';
   const withheld = Array.isArray(row.withheld) ? row.withheld : [];
   const needs = nextNeeds(row);
@@ -82,7 +87,7 @@ function Behaviour({ row }: { row: Row }) {
   if (num(row.heldForRulingConflictAttempts) > 0) notes.push(`${plural(num(row.heldForRulingConflictAttempts), 'attempt is', 'attempts are')} held for a ruling: no level is given until it is settled.`);
   if (num(row.disputedAttempts) > 0) notes.push(`${plural(num(row.disputedAttempts), 'attempt was', 'attempts were')} read both ways by the coaches: left out of the counts.`);
   if (num(row.uncountedDissentAttempts) > 0) notes.push(`${plural(num(row.uncountedDissentAttempts), 'other attempt was', 'other attempts were')} read both ways: for a person to look at.`);
-  if (num(unverified.codedChances) > 0) notes.push(`${plural(num(unverified.codedChances), 'chance', 'chances')} from coaches not yet calibrated (shown in ${num(unverified.occurrences)}): shown, not counted.`);
+  if (num(unverified.codedChances) > 0) notes.push(`Unverified: ${plural(num(unverified.codedChances), 'chance', 'chances')} from readings by coaches not yet calibrated together, or naming no coach (shown in ${num(unverified.occurrences)}): shown, not counted.`);
   if (row.calibrationBarInForce === false) notes.push('No calibration bar is in force, so no coach is calibrated and nothing counts yet.');
   if (row.singleObserver === true) notes.push('Only one coach has seen it.');
   if (num(counts.trailingMisses) > 0) notes.push(`Not shown in the last ${plural(num(counts.trailingMisses), 'chance', 'chances')}.`);
@@ -150,7 +155,7 @@ export default function BehaviourPatternReview({ athleteId }: { athleteId: strin
     const bars = isObject(read.payload.bars) ? read.payload.bars : {};
     const version = (bar: unknown) => (isObject(bar) && typeof bar.version === 'number' ? `version ${bar.version}` : 'none in force');
     body = rows.length === 0
-      ? <p className="t-body text-[color:var(--bone-300)]">No behaviour reports of this athlete up to this day.</p>
+      ? <p className="t-body text-[color:var(--bone-300)]">No current behaviour reports of this athlete at this review day. Older reports are history and count toward no level.</p>
       : (
         <>
           <ul className="space-y-[var(--s3)]">
@@ -158,6 +163,7 @@ export default function BehaviourPatternReview({ athleteId }: { athleteId: strin
           </ul>
           <p className="t-body text-[color:var(--bone-300)]">
             Worked out with the bars in force now: pattern bar {version(bars.pattern)}, calibration bar {version(bars.calibration)}.
+            {' '}From the reports as recorded now: a report filed later for an earlier day, or a window that closes later, can change this review.
           </p>
         </>
       );

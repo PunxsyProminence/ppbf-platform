@@ -73,13 +73,34 @@ test('one GET for this athlete and yesterday; the level is shown with the date a
   expect(screen.getByText('Drops lead hand after jab')).toBeTruthy();
   expect(screen.getByText('Level: Emerging')).toBeTruthy();
   expect(screen.getByText(/Shown in 6 of 8 counted chances, 75% of chances,\s+3 sessions, 2 settings,\s+1 coach, over 9 days\./)).toBeTruthy();
-  expect(screen.getByText('For Pattern it still needs more sessions, a second coach.')).toBeTruthy();
-  expect(screen.getByText('4 chances from coaches not yet calibrated (shown in 3): shown, not counted.')).toBeTruthy();
+  expect(screen.getByText('For Pattern it still needs more sessions, more calibrated coaches who agree.')).toBeTruthy();
+  expect(screen.getByText('Unverified: 4 chances from readings by coaches not yet calibrated together, or naming no coach (shown in 3): shown, not counted.')).toBeTruthy();
   expect(screen.getByText('1 attempt was read both ways by the coaches: left out of the counts.')).toBeTruthy();
   expect(screen.getByText('Only one coach has seen it.')).toBeTruthy();
   expect(screen.getByText(/pattern bar version 2, calibration bar version 1/)).toBeTruthy();
+  expect(screen.getByText(/From the reports as recorded now/)).toBeTruthy();
   const date = screen.getByLabelText('Review day (a day that has ended)') as HTMLInputElement;
   expect(date.max).toBe(YESTERDAY);
+});
+
+test('a share just under a bar is rounded down, never up to the bar', async () => {
+  answer = () => ({ status: 200, body: payload({ counts: { sessions: 3, codedChances: 44, occurrences: 35, share: 35 / 44, contexts: 2, spanDays: 9, coaches: 1, trailingMisses: 0 } }) });
+  await show();
+  expect(screen.getByText(/Shown in 35 of 44 counted chances, 79% of chances/)).toBeTruthy();
+});
+
+test('what is still needed is for the level after the one met, even if a lower level is not met', async () => {
+  answer = () => ({ status: 200, body: payload({
+    tier: 'pattern',
+    standings: {
+      emerging: { met: false, shortfalls: ['lapsed'] },
+      pattern: { met: true, shortfalls: [] },
+      established: { met: false, shortfalls: ['sessions'] },
+    },
+  }) });
+  await show();
+  expect(screen.getByText('For Established it still needs more sessions.')).toBeTruthy();
+  expect(screen.queryByText(/For Emerging/)).toBeNull();
 });
 
 test('film against a coach and a held ruling are said, and no level is shown', async () => {
@@ -131,5 +152,5 @@ test('a failed read and a refused athlete each say so; neither reads as no patte
 test('an athlete with no reports up to the day reads as none up to that day', async () => {
   answer = () => ({ status: 200, body: { ...payload(), behaviours: [] } });
   await show();
-  expect(screen.getByText('No behaviour reports of this athlete up to this day.')).toBeTruthy();
+  expect(screen.getByText('No current behaviour reports of this athlete at this review day. Older reports are history and count toward no level.')).toBeTruthy();
 });

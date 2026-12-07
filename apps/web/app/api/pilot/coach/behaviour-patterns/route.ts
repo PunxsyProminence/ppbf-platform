@@ -17,9 +17,12 @@ export const runtime = 'nodejs';
 // A REVIEW POINT, DATED (OD-2026-11-21-004 LL-Q2, "A: At a review point,
 // dated (Recommended)"; Overwatch on #2478: a coach choosing a closed past gym
 // day is the card's "a coach taps Review" case). The standing is worked out as
-// of the end of a gym day that has ended, never today, so it is not live and
-// never moves while a window is being tapped. The bars are the ones in force
-// now (patterns/fromStore.ts); the answer names their versions.
+// of the end of a gym day that has ended, never today, so it is not live.
+// It is not a stored snapshot either: it is read from the reports as recorded
+// when asked, so a report filed later for an earlier day, or the taps of a
+// window that closes later, can change a past day's answer (the screen says
+// so). The bars are the ones in force now (patterns/fromStore.ts); the answer
+// names their versions.
 //
 // STAFF ONLY (Jason 2026-10-18, "A: Staff only"; OD-2026-10-17-022 ruling 2),
 // the same roles and athlete check as the reports it reads

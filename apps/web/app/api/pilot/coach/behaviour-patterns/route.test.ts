@@ -160,9 +160,11 @@ test('the review point is the end of a gym day that has ended; today, a future d
   expect(mockStanding).not.toHaveBeenCalled();
 });
 
-test('the gym day follows the gym clock across a clock change', async () => {
-  const body = await (await get('?athleteId=ath-1&reviewDate=2026-06-30')).json();
-  expect(body.asOf).toBe('2026-07-01T03:59:59.999Z'); // EDT
+test('the gym day follows the gym clock on the days the clocks change', async () => {
+  // 8 March 2026 starts in EST and ends in EDT (a 23-hour day); 1 November the other way (25 hours).
+  expect((await (await get('?athleteId=ath-1&reviewDate=2026-03-08')).json()).asOf).toBe('2026-03-09T03:59:59.999Z');
+  expect((await (await get('?athleteId=ath-1&reviewDate=2026-11-01')).json()).asOf).toBe('2026-11-02T04:59:59.999Z');
+  expect((await (await get('?athleteId=ath-1&reviewDate=2026-06-30')).json()).asOf).toBe('2026-07-01T03:59:59.999Z');
 });
 
 test('with no pattern bar in force it says so once, lists nothing and reads no further behaviour', async () => {
