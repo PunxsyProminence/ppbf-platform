@@ -459,8 +459,12 @@ describe('goalLinks.ts', () => {
     expect(joined.link_id).toBe(first.link_id);
     expect(joined.members.map((m) => m.goal_id).sort()).toEqual(['g-a1', 'g-a2', familyStaffGoal].sort());
     await linkGoals({ writer: coachA, athleteId: KID, goals: [ref('athlete', 'g-a3'), ref('athlete', 'g-a4')] });
-    await expect(linkGoals({ writer: coachA, athleteId: KID, goals: [ref('athlete', 'g-a1'), ref('athlete', 'g-a3')] }))
-      .rejects.toThrow(ConflictError);
+    const before = JSON.stringify(await listGoalLinks(GYM_A, KID));
+    // The app's own answer (not only the unique index behind it), and nothing moved.
+    const refused = linkGoals({ writer: coachA, athleteId: KID, goals: [ref('athlete', 'g-a1'), ref('athlete', 'g-a3')] });
+    await expect(refused).rejects.toThrow(ConflictError);
+    await expect(refused).rejects.toThrow(/two different links\. Unlink one first/);
+    expect(JSON.stringify(await listGoalLinks(GYM_A, KID))).toBe(before);
   });
 
   test("one 404 for a closed goal, another child's, another gym's, a forged id, or a link that is not this child's", async () => {
@@ -479,6 +483,8 @@ describe('goalLinks.ts', () => {
     await expect(setGoalLinkLead({ writer: coachB, athleteId: KID, linkId: link.link_id, goal: ref('athlete', 'g-a1') })).rejects.toThrow(NotFoundError);
     await expect(setGoalLinkLead({ writer: coachA, athleteId: KID, linkId: link.link_id, goal: ref('athlete', 'g-a3') })).rejects.toThrow(NotFoundError);
     await expect(unlinkGoalLink({ writer: coachB, athleteId: KID, linkId: link.link_id })).rejects.toThrow(NotFoundError);
+    // The same gym, the wrong child: the link is KID's, so naming SIBLING ends nothing.
+    await expect(unlinkGoalLink({ writer: coachA, athleteId: SIBLING, linkId: link.link_id })).rejects.toThrow(NotFoundError);
     await expect(unlinkGoalLink({ writer: coachA, athleteId: KID, linkId: 'nope' })).rejects.toThrow(NotFoundError);
     expect((await listGoalLinks(GYM_A, KID))[0].members).toHaveLength(2);
     expect(await goalSnapshot()).toBe(before);
