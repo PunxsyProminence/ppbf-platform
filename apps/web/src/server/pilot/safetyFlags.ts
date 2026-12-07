@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { query, queryOne } from './db';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
+import { hasUnsafeBehaviorPrefix, isUnsafeBehaviorFlagCode } from './unsafeBehaviorFlags';
 
 // pilot.safety_flags, pilot.v_flag_calibration, pilot.return_to_training_plans
 // and pilot.return_to_training_steps are owned by
@@ -131,6 +132,24 @@ export async function raiseSafetyFlag(input: RaiseSafetyFlagInput): Promise<Safe
       `${input.flagCode} may not be raised by SHADOW; it requires human entry.`,
       'SAFETY_FLAG_MEDICAL_CODE_REQUIRES_HUMAN_ENTRY',
     );
+  }
+  // Unsafe-behaviour types (unsafeBehaviorFlags.ts): a code under the
+  // reserved prefix must be one of the listed types, and is raised by a
+  // person, never by SHADOW (lane SAFE-1, Overwatch GO on #2481). There is no
+  // database constraint behind this; this function is the only writer.
+  if (hasUnsafeBehaviorPrefix(input.flagCode)) {
+    if (!isUnsafeBehaviorFlagCode(input.flagCode)) {
+      throw new ValidationError(
+        `${input.flagCode} is not a listed unsafe-behaviour type.`,
+        'SAFETY_FLAG_UNKNOWN_UNSAFE_BEHAVIOR_TYPE',
+      );
+    }
+    if (input.triggeredBy !== 'human_entry') {
+      throw new ValidationError(
+        `${input.flagCode} may not be raised by SHADOW; it requires human entry.`,
+        'SAFETY_FLAG_UNSAFE_BEHAVIOR_REQUIRES_HUMAN_ENTRY',
+      );
+    }
   }
 
   const flagId = randomUUID();
