@@ -147,6 +147,11 @@ beforeEach(() => {
       const r = behaviourAnswers[id] ?? { status: 200, body: { ok: true, observations: [] } };
       return respond(r.status, r.body);
     }
+    // The pattern review under the reports (lane FPR-1): none to show by default.
+    const patterns = /\/api\/pilot\/coach\/behaviour-patterns\?athleteId=[^&]+&reviewDate=([0-9-]+)$/.exec(url);
+    if (patterns) {
+      return respond(200, { ok: true, reviewDate: patterns[1], asOf: '', bars: null, notEvaluated: null, behaviours: [] });
+    }
     const detail = Object.keys(detailAnswers).find((path) => url.includes(path));
     if (detail) {
       if (holdDetail) await holdDetail;
