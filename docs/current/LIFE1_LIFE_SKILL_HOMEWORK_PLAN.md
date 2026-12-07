@@ -2,8 +2,9 @@
 
 Lane LIFE-1, started by App Overwatch on 2026-12-07 under Jason's finish plan
 ("Q1 A, Q2 A") and OD-2026-12-03-011 ("i want to get everything started that
-missing"). Read-only plan; nothing is built before "OVERWATCH: GO". The PR body
-carries the same plan with its questions.
+missing"). Overwatch said GO on PR #2487 (2026-12-07T10:39Z) with Q1 = A (the
+`life_skill` need type in the existing reconciled CHECK) and Q2 = A (keep the
+refusal code, change its sentence); this file is the plan as built.
 
 ## What is already there (OBSERVED, main b6db07fe)
 

@@ -1,4 +1,5 @@
--- Progression gap type vocabulary (pilot.progression_gaps) -- admit 'recovery'.
+-- Progression gap type vocabulary (pilot.progression_gaps) -- admit 'recovery'
+-- and 'life_skill'.
 --
 -- WHY
 --
@@ -9,6 +10,14 @@
 -- reusing one (2026-10-04, lane "Change trigger: load up + wellness down":
 -- "New 'recovery' type"). This file only widens the vocabulary; the rule that
 -- writes it ships separately.
+--
+-- 'life_skill' (2026-12-07, lane LIFE-1, CAP-L-009; App Overwatch, PR #2487
+-- Q1 = A, following the recovery precedent OD-2026-10-04-015): a need the coach
+-- records as Life skill, a short task that carries a boxing habit into home or
+-- school life. Only a coach records it; no suggestion rule writes it. It is
+-- added HERE rather than in a new file because this file re-creates the CHECK
+-- on every run: a second file's wider list would be narrowed again whenever
+-- this one was re-run after it.
 --
 -- WHAT CHANGES
 --
@@ -39,6 +48,6 @@ begin
     drop constraint if exists progression_gaps_gap_type_check;
   alter table pilot.progression_gaps
     add constraint progression_gaps_gap_type_check
-    check (gap_type in ('technique', 'strength', 'endurance', 'skill', 'mental', 'tactical', 'recovery'));
+    check (gap_type in ('technique', 'strength', 'endurance', 'skill', 'mental', 'tactical', 'recovery', 'life_skill'));
 end
 $pilot_progression_gap_type$;

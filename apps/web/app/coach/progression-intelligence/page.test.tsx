@@ -1109,6 +1109,7 @@ describe('W-D4B: the coach reads the drill before and after assigning it', () =>
     assigned_at: '2026-09-18T12:00:00.000Z',
     created_at: '2026-09-18T12:00:00.000Z',
     is_recovery: false,
+    is_life_skill: false,
   };
 
   const LINKED: DrillAssignment = {
@@ -2033,6 +2034,7 @@ describe('A-FIN-06: a coach cancels open assigned work', () => {
     assigned_at: '2026-09-18T12:00:00.000Z',
     created_at: '2026-09-18T12:00:00.000Z',
     is_recovery: false,
+    is_life_skill: false,
   };
 
   const work = (
@@ -2953,8 +2955,11 @@ describe('recovery homework on the coach page', () => {
     ...overrides,
   });
 
-  function recoveryFetch() {
-    return jest.fn(async (input: RequestInfo | URL) => {
+  function recoveryFetch(extraItems: Record<string, unknown>[] = []) {
+    return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && String(input).includes('/progression/gaps')) {
+        return { ok: true, json: async () => ({ gap_id: 'gap-new' }) } as Response;
+      }
       const url = String(input);
       if (url.endsWith('/api/pilot/drills')) {
         return { ok: true, json: async () => ({ items: [{ drill_id: 'drill-walk', name: 'Walk', focus: 'Easy pace.', difficulty: 'beginner', active: true }] }) } as Response;
@@ -2976,6 +2981,7 @@ describe('recovery homework on the coach page', () => {
             items: [
               assignmentRow('asg-rec', 'Breathing walk', { is_recovery: true }),
               assignmentRow('asg-tech', 'Pivot drill', { gap_id: 'gap-1', is_recovery: false }),
+              ...extraItems,
             ],
           }),
         } as Response;
@@ -3017,5 +3023,45 @@ describe('recovery homework on the coach page', () => {
     const labels = Array.from(picker.options).map((option) => option.textContent);
     expect(labels).toContain('[recovery, medium] Needs an easier week.');
     expect(labels).toContain('[technique, high] Rear foot stays flat through the cross.');
+  });
+
+  // LIFE-SKILL HOMEWORK (lane LIFE-1, CAP-L-009; Overwatch GO on PR #2487).
+  test('a life-skill assignment carries its own tag; recovery and other work do not', async () => {
+    await renderWithAthlete(recoveryFetch([
+      assignmentRow('asg-life', 'Reset breath', { gap_id: 'gap-life', is_recovery: false, is_life_skill: true }),
+    ]));
+    await screen.findByText('Reset breath');
+    const tags = screen.getAllByTestId('coach-life-skill-homework');
+    expect(tags).toHaveLength(1);
+    expect(tags[0].textContent).toBe('Life-skill homework');
+    const lifeCard = tags[0].closest('.mat-leather') as HTMLElement;
+    expect(within(lifeCard).getByText('Reset breath')).toBeTruthy();
+    expect(within(lifeCard).queryByTestId('coach-recovery-homework')).toBeNull();
+    for (const name of ['Breathing walk', 'Pivot drill']) {
+      const card = screen.getByText(name).closest('.mat-leather') as HTMLElement;
+      expect(within(card).queryByTestId('coach-life-skill-homework')).toBeNull();
+    }
+  });
+
+  test('a coach can record a Life skill need, sent as life_skill', async () => {
+    const fetchMock = recoveryFetch();
+    await renderWithAthlete(fetchMock);
+    await screen.findByText('Breathing walk');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '+ Add Gap' }));
+    });
+    const typeSelect = screen.getByLabelText('Gap Type') as HTMLSelectElement;
+    const option = Array.from(typeSelect.options).find((o) => o.value === 'life_skill');
+    expect(option?.textContent).toBe('Life skill');
+    fireEvent.change(typeSelect, { target: { value: 'life_skill' } });
+    fireEvent.change(screen.getByLabelText('Description (the athlete reads this)'), {
+      target: { value: 'Use the reset breath before starting homework.' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Create Gap' }));
+    });
+    const post = fetchMock.mock.calls.find(([url, init]) => String(url).includes('/progression/gaps') && init?.method === 'POST');
+    expect(post).toBeDefined();
+    expect(JSON.parse(String(post![1]!.body))).toMatchObject({ gap_type: 'life_skill', gap_description: 'Use the reset breath before starting homework.' });
   });
 });

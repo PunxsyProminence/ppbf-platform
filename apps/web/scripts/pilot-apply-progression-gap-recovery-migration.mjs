@@ -52,7 +52,7 @@ function resolveSslConfig() {
 }
 
 // Asserts the property the migration exists for: the gap_type constraint admits
-// 'recovery' alongside the six original values, by name and by quoted literal,
+// 'recovery' and 'life_skill' alongside the six original values, by name and by quoted literal,
 // not merely that a constraint with some content exists.
 const READINESS_QUERY = `
   select
@@ -70,6 +70,7 @@ const READINESS_QUERY = `
         and pg_get_constraintdef(oid) like '%''mental''%'
         and pg_get_constraintdef(oid) like '%''tactical''%'
         and pg_get_constraintdef(oid) like '%''recovery''%'
+        and pg_get_constraintdef(oid) like '%''life_skill''%'
     ) as gap_type_vocabulary_ready
 `;
 

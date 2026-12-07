@@ -12217,7 +12217,7 @@
     "id": "app/api/pilot/progression/completions/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/progression/completions",
-    "gate": "requirePrincipal + requireRole([athlete,coach,admin,organization_admin,parent]) + assertActorCanAccessAthlete; parent branch: recovery work only (guardianMayMarkDone), no reps/notes/verify, family projection; verify branch adds requireRole([coach,admin,organization_admin])",
+    "gate": "requirePrincipal + requireRole([athlete,coach,admin,organization_admin,parent]) + assertActorCanAccessAthlete; parent branch: recovery or life-skill work only (guardianMayMarkDone), no reps/notes/verify, family projection; verify branch adds requireRole([coach,admin,organization_admin])",
     "rolesAdmitted": [
       "athlete",
       "coach",
@@ -12231,7 +12231,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Records a drill completion for athlete_id (route.ts:119-179) or verifies a completion (route.ts:88-117). Both branches call assertActorCanAccessAthlete (route.ts:95, 123), restricting athlete to self. A linked parent may mark recovery homework done (lane REC-1, CAP-L-008; guardianMarksDone, route.ts:201-256): assertActorCanAccessAthlete (route.ts:225), then the assignment must be open recovery work, no reps/notes/verify, answered with toFamilyCompletion; every other assignment stays read-only for a parent. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
+    "notes": "Records a drill completion for athlete_id (route.ts:120-180) or verifies a completion (route.ts:89-118). Both branches call assertActorCanAccessAthlete (route.ts:96, 124), restricting athlete to self. A linked parent may mark recovery or life-skill homework done (lane REC-1, CAP-L-008; lane LIFE-1, CAP-L-009; guardianMarksDone, route.ts:202-257): assertActorCanAccessAthlete (route.ts:226), then the assignment must be open recovery or life-skill work, no reps/notes/verify, answered with toFamilyCompletion; every other assignment stays read-only for a parent. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

@@ -351,3 +351,84 @@ describe('recovery homework is known from the gap behind it (real database)', ()
     expect(await getDrillAssignmentById('org-somewhere-else', recoveryId)).toBeNull();
   });
 });
+
+// LIFE-SKILL HOMEWORK (lane LIFE-1, CAP-L-009; Overwatch GO on PR #2487).
+// is_life_skill is computed in SQL like is_recovery, so the same read paths are
+// proved here, plus the organization scope of the gap it reads.
+describe('life-skill homework is known from the gap behind it (real database)', () => {
+  test('work against a Life skill need reads is_life_skill true and is_recovery false; other work false, on every read path', async () => {
+    const lifeSkillId = await seedOpenAssignment('life-skill-homework', 3, 'life_skill');
+    const recoveryId = await seedOpenAssignment('recovery-not-life', 1, 'recovery');
+    const techniqueId = await seedOpenAssignment('technique-not-life', 1, 'technique');
+
+    const byId = await getDrillAssignmentById(ORG_ID, lifeSkillId);
+    expect(byId?.is_life_skill).toBe(true);
+    expect(byId?.is_recovery).toBe(false);
+    expect((await getDrillAssignmentById(ORG_ID, recoveryId))?.is_life_skill).toBe(false);
+    expect((await getDrillAssignmentById(ORG_ID, techniqueId))?.is_life_skill).toBe(false);
+
+    const listed = await getAthleteAssignments(ORG_ID, ATHLETE_ID);
+    expect(listed.find((row) => row.assignment_id === lifeSkillId)?.is_life_skill).toBe(true);
+    expect(listed.find((row) => row.assignment_id === recoveryId)?.is_life_skill).toBe(false);
+    expect(listed.find((row) => row.assignment_id === techniqueId)?.is_life_skill).toBe(false);
+
+    // The writer's answer and the cancel writer's answer, from their CTEs.
+    await seededClient.query(
+      `insert into pilot.progression_gaps
+         (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description, detected_from)
+       values ('gap-life-writer-answer', $1, $2, $3, 'life_skill', 'Reset breath before homework', 'coach_observation')`,
+      [ORG_ID, ATHLETE_ID, COACH_ID],
+    );
+    const written = await assignDrill({
+      organizationId: ORG_ID,
+      gapId: 'gap-life-writer-answer',
+      athleteId: ATHLETE_ID,
+      assignedByAccountId: COACH_ID,
+      drillId: DRILL_ID,
+    });
+    expect(written.is_life_skill).toBe(true);
+    const cancelled = await cancelDrillAssignment({ organizationId: ORG_ID, assignmentId: written.assignment_id, athleteId: ATHLETE_ID });
+    expect(cancelled?.assignment.is_life_skill).toBe(true);
+  });
+
+  test("another organization's Life skill gap never makes this gym's work life-skill work", async () => {
+    // gap_id is a single-column key and the assignment's foreign key does not
+    // carry the organization, so a row pointing at another gym's gap can
+    // exist; the flag must read only a gap of the assignment's own gym.
+    const OTHER_ORG = 'org-life-elsewhere';
+    const OTHER_COACH = 'acct-life-elsewhere-coach';
+    const OTHER_ATHLETE = 'ath-life-elsewhere';
+    await seededClient.query(
+      `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+      [OTHER_ORG],
+    );
+    await seededClient.query(
+      `insert into pilot.accounts (account_id, login_email, role, organization_id, auth_provider)
+       values ($1, $1 || '@ppbf.test', 'coach', $2, 'microsoft')`,
+      [OTHER_COACH, OTHER_ORG],
+    );
+    await seededClient.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact,
+          active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Elsewhere Athlete', '2012-01-01', 'fly', 'active', 'contact', true, $3, now(), now())`,
+      [OTHER_ORG, OTHER_ATHLETE, OTHER_COACH],
+    );
+    await seededClient.query(
+      `insert into pilot.progression_gaps
+         (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description, detected_from)
+       values ('gap-life-elsewhere', $1, $2, $3, 'life_skill', 'Elsewhere', 'coach_observation')`,
+      [OTHER_ORG, OTHER_ATHLETE, OTHER_COACH],
+    );
+    await seededClient.query(
+      `insert into pilot.drill_assignments
+         (assignment_id, organization_id, gap_id, athlete_id, assigned_by_account_id, drill_name, drill_description)
+       values ('asg-life-cross-org', $1, 'gap-life-elsewhere', $2, $3, 'Jab', 'Jab on the line')`,
+      [ORG_ID, ATHLETE_ID, COACH_ID],
+    );
+    const row = await getDrillAssignmentById(ORG_ID, 'asg-life-cross-org');
+    expect(row).not.toBeNull();
+    expect(row?.is_life_skill).toBe(false);
+    expect(row?.is_recovery).toBe(false);
+  });
+});

@@ -567,6 +567,74 @@ describe('recovery homework: the family sees it and marks it done', () => {
   });
 });
 
+// LIFE-SKILL HOMEWORK (lane LIFE-1, CAP-L-009; Overwatch GO on PR #2487). Work
+// the coach set against a Life skill need says so, and while it is open the
+// family can mark it done, exactly as recovery homework.
+describe('life-skill homework: the family sees it and marks it done', () => {
+  const LIFE = {
+    items: [
+      assignment('a_reset', 'Reset breath', 'in_progress', { is_life_skill: true, is_recovery: false, frequency_per_week: 3 }),
+      assignment('a_ready', 'Ready stance at the desk', 'completed', { is_life_skill: true, is_recovery: false }),
+      assignment('a_breathe', 'Breathing walk', 'assigned', { is_recovery: true, is_life_skill: false }),
+      assignment('a_jab', 'Jab on the line', 'assigned', { is_recovery: false, is_life_skill: false }),
+      assignment('a_odd', 'Odd drill', 'assigned', { is_life_skill: 'true' }),
+    ],
+    workouts: [],
+  };
+
+  function installLifeFetch(post: (init?: RequestInit) => Promise<Response>): jest.Mock {
+    const base = installFetch(async () => jsonResponse(LIFE));
+    const fetchMock = jest.fn(async (input: unknown, init?: RequestInit) => {
+      if (String(input).includes('/api/pilot/progression/completions')) return post(init);
+      return base(input, init);
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  function card(name: string): HTMLElement {
+    return screen.getByText(name).closest('[data-testid="assignment"]') as HTMLElement;
+  }
+
+  test('life-skill work says so; Mark done is drawn only on open recovery or life-skill work', async () => {
+    installLifeFetch(async () => jsonResponse({}, false));
+    await renderAssignments();
+    await screen.findByText('Reset breath');
+
+    expect(within(card('Reset breath')).getByTestId('life-skill-homework').textContent).toBe('Life-skill homework');
+    expect(within(card('Reset breath')).queryByText('Recovery homework')).toBeNull();
+    expect(within(card('Reset breath')).getByRole('button', { name: 'Mark done: Reset breath' })).toBeInTheDocument();
+    // Done life-skill work still says what it was, and has nothing to press.
+    expect(within(card('Ready stance at the desk')).getByText('Life-skill homework')).toBeInTheDocument();
+    expect(within(card('Ready stance at the desk')).queryByRole('button')).toBeNull();
+    // Recovery work keeps its own words.
+    expect(within(card('Breathing walk')).getByText('Recovery homework')).toBeInTheDocument();
+    expect(within(card('Breathing walk')).queryByText('Life-skill homework')).toBeNull();
+    // Other work, and a row that does not say true, stays read-only.
+    for (const name of ['Jab on the line', 'Odd drill']) {
+      expect(within(card(name)).queryByText(/homework/)).toBeNull();
+      expect(within(card(name)).queryByRole('button')).toBeNull();
+    }
+    expect(screen.getAllByRole('button', { name: /^Mark done/ })).toHaveLength(2);
+  });
+
+  test('Mark done on life-skill work sends the assignment and the child and nothing else', async () => {
+    const posted: unknown[] = [];
+    installLifeFetch(async (init) => {
+      posted.push(JSON.parse(String(init?.body)));
+      return jsonResponse({ completion_id: 'c2', verification_status: 'pending' });
+    });
+    await renderAssignments();
+    await screen.findByText('Reset breath');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Reset breath' }));
+    });
+    expect(await within(card('Reset breath')).findByText('Marked done once. Your coach will see it.')).toBeInTheDocument();
+    expect(posted).toEqual([{ assignment_id: 'a_reset', athlete_id: 'ath_1' }]);
+  });
+
+});
+
 describe('a read that did not answer', () => {
   test('a refused read is Unavailable, never "no assignments"', async () => {
     installFetch(async () => jsonResponse({ error: 'Forbidden' }, false));

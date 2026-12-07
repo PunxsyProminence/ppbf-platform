@@ -66,6 +66,7 @@ export const ANCHOR_KEY_OPTIONS: Record<AuthorableAnchorType, readonly AnchorKey
     { key: 'mental', label: 'Mental' },
     { key: 'tactical', label: 'Tactical' },
     { key: 'recovery', label: 'Recovery' },
+    { key: 'life_skill', label: 'Life skill' },
   ],
   severity: [
     { key: 'critical', label: 'Critical' },
