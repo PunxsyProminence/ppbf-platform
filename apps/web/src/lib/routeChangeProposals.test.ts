@@ -144,6 +144,17 @@ describe('RC-3 add_objective_for_gap', () => {
     ).toHaveLength(1);
   });
 
+  it('quiet when the LATEST of several objectives is after the gap, even if an older one is before it', () => {
+    const objectives = [objective('2026-11-02T00:00:00.000Z'), objective('2026-11-12T00:00:00.000Z')];
+    expect(deriveRouteChangeProposals([block()], { 'blk-1': objectives }, [gap()])).toEqual([]);
+    expect(deriveRouteChangeProposals([block()], { 'blk-1': [...objectives].reverse() }, [gap()])).toEqual([]);
+  });
+
+  it('skips a block whose own dates are not calendar days', () => {
+    expect(deriveRouteChangeProposals([block({ starts_on: '', target: target('2026-12-01') })], NO_OBJECTIVES, [gap()]))
+      .toEqual([]);
+  });
+
   it('stays silent when the block objectives were not read, or one has an unreadable time', () => {
     expect(deriveRouteChangeProposals([block()], {}, [gap()])).toEqual([]);
     expect(deriveRouteChangeProposals([block()], { 'blk-1': [objective('not a time')] }, [gap()])).toEqual([]);

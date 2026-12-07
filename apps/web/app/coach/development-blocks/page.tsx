@@ -449,6 +449,8 @@ export default function CoachDevelopmentBlocksPage() {
   const [dismissedProposals, setDismissedProposals] = useState<ReadonlySet<string>>(new Set());
   const [proposalBusyKey, setProposalBusyKey] = useState<string | null>(null);
   const [proposalDrafts, setProposalDrafts] = useState<Record<string, { domain: string; objective: string }>>({});
+  // Only the latest proposal read may land: an older one would bring back a proposal just applied.
+  const proposalsSeqRef = useRef(0);
 
   // The athlete a link handed to this page (lane AS-11, CF-15; Passbook's
   // line): undefined until it is taken, once, on the first mount; then the id
@@ -657,6 +659,8 @@ export default function CoachDevelopmentBlocksPage() {
 
   /* A failed read is not "no gaps": RC-3 proposes nothing and says so. */
   const loadProposalInputs = useCallback(async (forAthleteId: string, loaded: DevelopmentBlock[]) => {
+    const seq = ++proposalsSeqRef.current;
+    const stale = () => seq !== proposalsSeqRef.current || blocksAthleteRef.current !== forAthleteId;
     const activeIds = loaded.filter((block) => block.status === 'active').map((block) => block.block_id);
     setProposalGaps([]);
     setProposalObjectives({});
@@ -681,14 +685,14 @@ export default function CoachDevelopmentBlocksPage() {
       const objectivePayloads = (await Promise.all(
         objectiveResponses.map((response) => response.json()),
       )) as Array<{ objectives?: BlockObjective[] }>;
-      if (blocksAthleteRef.current !== forAthleteId) return;
+      if (stale()) return;
       setProposalGaps(gapsPayload.items ?? []);
       setProposalObjectives(Object.fromEntries(
         activeIds.map((blockId, index) => [blockId, objectivePayloads[index]?.objectives ?? []]),
       ));
       setProposalsState('loaded');
     } catch {
-      if (blocksAthleteRef.current !== forAthleteId) return;
+      if (stale()) return;
       setProposalsState('unavailable');
     }
   }, []);
@@ -715,8 +719,10 @@ export default function CoachDevelopmentBlocksPage() {
       const loaded = payload.blocks ?? [];
       setBlocks(loaded);
       setBlocksState('loaded');
+      // The one exception below (ROUTE-1, GO'd on #2484): one gaps read and one
+      // objectives read per ACTIVE block, for the proposed route changes.
       void loadProposalInputs(forAthleteId, loaded);
-      /* NOTHING PER-BLOCK IS READ HERE ANY MORE. These three reads used to
+      /* NO PER-BLOCK PANEL IS READ HERE ANY MORE. These three reads used to
          fire for every block on every roster load -- a dozen blocks meant
          thirty-six requests, each a separate authorization decision at its
          route, for panels a coach had not asked to see.
@@ -899,6 +905,8 @@ export default function CoachDevelopmentBlocksPage() {
       }
       setObjectiveForm(EMPTY_OBJECTIVE_FORM);
       setMessage('Objective saved.');
+      // A new objective quiets RC-3 for older gaps; its inputs must see it.
+      void loadProposalInputs(athleteId, blocks);
       await loadObjectives(blockId);
     } catch {
       setErrorMessage('That objective could not be saved. Nothing was stored.');
@@ -1202,10 +1210,7 @@ export default function CoachDevelopmentBlocksPage() {
     const change = proposal.change;
     const draft = proposalDrafts[proposal.key];
     const objectiveText = draft?.objective ?? (change.kind === 'add_objective' ? change.objective_text : '');
-    if (change.kind === 'add_objective' && !draft?.domain) {
-      setErrorMessage('Choose a domain for this objective first.');
-      return;
-    }
+    const forAthleteId = athleteId;
     setProposalBusyKey(proposal.key);
     setMessage('');
     setErrorMessage('');
@@ -1230,6 +1235,8 @@ export default function CoachDevelopmentBlocksPage() {
           }),
         });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      // The coach moved to another athlete mid-save: say nothing under them.
+      if (blocksAthleteRef.current !== forAthleteId) return;
       if (!response.ok) {
         setErrorMessage(payload.error ?? 'That change could not be saved. The block is unchanged.');
         return;
@@ -1241,7 +1248,7 @@ export default function CoachDevelopmentBlocksPage() {
         void loadObjectives(proposal.block_id);
       }
       // Re-read, so a rule that no longer holds stops proposing.
-      await loadBlocks(athleteId);
+      await loadBlocks(forAthleteId);
     } catch {
       setErrorMessage('That change could not be saved. The block is unchanged.');
     } finally {
@@ -1494,6 +1501,7 @@ export default function CoachDevelopmentBlocksPage() {
                     {block.status === 'active' && (
                       <RouteChangePanel
                         blockId={block.block_id}
+                        blockTitle={block.title}
                         proposals={visibleProposals.filter((proposal) => proposal.block_id === block.block_id)}
                         inputsUnavailable={proposalsState === 'unavailable'}
                         domains={domainsState === 'loaded' ? domains : []}
@@ -2255,8 +2263,9 @@ export default function CoachDevelopmentBlocksPage() {
 
 /* One active block's proposed route changes (CAP-C-006): the change, the
    evidence it read, Apply (the ordinary edit) and Dismiss (this visit only). */
-function RouteChangePanel({ blockId, proposals, inputsUnavailable, domains, drafts, busyKey, onDraft, onApply, onDismiss }: {
+function RouteChangePanel({ blockId, blockTitle, proposals, inputsUnavailable, domains, drafts, busyKey, onDraft, onApply, onDismiss }: {
   readonly blockId: string;
+  readonly blockTitle: string;
   readonly proposals: readonly RouteChangeProposal[];
   readonly inputsUnavailable: boolean;
   readonly domains: readonly string[];
@@ -2271,7 +2280,7 @@ function RouteChangePanel({ blockId, proposals, inputsUnavailable, domains, draf
 
   return (
     <section
-      aria-label="Proposed route changes"
+      aria-label={`Proposed route changes: ${blockTitle}`}
       className="rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s3)] space-y-[var(--s3)]"
     >
       <p className="t-label m-0">Proposed route changes</p>
@@ -2312,11 +2321,11 @@ function RouteChangePanel({ blockId, proposals, inputsUnavailable, domains, draf
                 <p className="t-body m-0 font-semibold">Add an objective for a confirmed gap.</p>
                 <p className="t-muted m-0">
                   {`Evidence: a ${evidence.gap_type} gap (${evidence.severity}) recorded ${day(evidence.recorded_on)}, `}
-                  {`after this block started ${day(evidence.block_starts_on)}, and no objective added since: `}
+                  {`on or after this block started ${day(evidence.block_starts_on)}, and no objective added since: `}
                   &ldquo;{evidence.gap_description}&rdquo;
                 </p>
                 <div className="field">
-                  <label htmlFor={domainId} className="t-label">Domain</label>
+                  <label htmlFor={domainId} className="t-label">Domain for this objective</label>
                   <select
                     id={domainId}
                     value={draft?.domain ?? ''}
@@ -2331,6 +2340,7 @@ function RouteChangePanel({ blockId, proposals, inputsUnavailable, domains, draf
                       <option key={domain} value={domain}>{domainLabel(domain)}</option>
                     ))}
                   </select>
+                  {domains.length === 0 && <p className="t-muted m-0">The domains could not be loaded; reload to add this.</p>}
                 </div>
                 <div className="field">
                   <label htmlFor={textId} className="t-label">Objective, saved as a draft</label>
@@ -2352,7 +2362,8 @@ function RouteChangePanel({ blockId, proposals, inputsUnavailable, domains, draf
               <button
                 type="button"
                 onClick={() => onApply(proposal)}
-                disabled={busy || (change.kind === 'add_objective' && !draft?.domain)}
+                disabled={busy || (change.kind === 'add_objective'
+                  && (!draft?.domain || !(draft.objective ?? change.objective_text).trim()))}
                 className="btn disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {busyKey === proposal.key

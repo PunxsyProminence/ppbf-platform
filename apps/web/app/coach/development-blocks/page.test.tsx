@@ -2318,7 +2318,7 @@ describe('proposed route changes (ROUTE-1)', () => {
   }
 
   const activeBlock = (overrides: Record<string, unknown> = {}) => blockRow({ status: 'active', ...overrides });
-  const panel = () => screen.queryByRole('region', { name: 'Proposed route changes' });
+  const panel = () => screen.queryByRole('region', { name: /^Proposed route changes/ });
 
   test('extend to the event: Apply sends only the block id and the new end date', async () => {
     await renderPage({ blocks: [activeBlock({ target: plannedTarget('2026-10-20') })] });
@@ -2376,8 +2376,7 @@ describe('proposed route changes (ROUTE-1)', () => {
     const text = screen.getByLabelText('Objective, saved as a draft') as HTMLTextAreaElement;
     expect(text.value).toBe('Drops the right hand after the jab.');
 
-    const domain = screen.getAllByLabelText('Domain')
-      .find((element) => element.id.startsWith('proposal-domain-')) as HTMLSelectElement;
+    const domain = screen.getByLabelText('Domain for this objective') as HTMLSelectElement;
     await act(async () => {
       fireEvent.change(domain, { target: { value: 'technical' } });
     });
@@ -2444,6 +2443,75 @@ describe('proposed route changes (ROUTE-1)', () => {
     expect(screen.getByText(/Proposals unavailable/)).toBeTruthy();
     expect(screen.queryByText(/Add an objective for a confirmed gap/)).toBeNull();
     expect(screen.getByText(/Extend to the event/)).toBeTruthy();
+  });
+
+  test('a failed objectives read also says so and proposes nothing from gaps', async () => {
+    await renderPage({ blocks: [activeBlock()], gaps: [gapRow()], objectivesOk: false });
+    await pickAthlete('ath-1');
+
+    expect(screen.getByText(/Proposals unavailable/)).toBeTruthy();
+    expect(screen.queryByText(/Add an objective for a confirmed gap/)).toBeNull();
+  });
+
+  test('once applied, the re-read blocks no longer hold the rule and the proposal goes', async () => {
+    const stubs: Stubs = { blocks: [activeBlock({ target: plannedTarget('2026-10-20') })] };
+    await renderPage(stubs);
+    await pickAthlete('ath-1');
+    stubs.blocks = [activeBlock({ ends_on: '2026-10-20', target: plannedTarget('2026-10-20') })];
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply: change end date' }));
+    });
+
+    expect(screen.queryByText(/Extend to the event/)).toBeNull();
+  });
+
+  test('an objective added through the ordinary form quiets the gap proposal', async () => {
+    const stubs: Stubs = { blocks: [activeBlock()], gaps: [gapRow()], objectives: [] };
+    await renderPage(stubs);
+    await pickAthlete('ath-1');
+    expect(screen.getByText(/Add an objective for a confirmed gap/)).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Objectives' }));
+    });
+    fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'technical' } });
+    fireEvent.change(screen.getByLabelText('What this is trying to move'), { target: { value: 'Hands home.' } });
+    stubs.objectives = [objectiveRow({ created_at: '2026-09-12T00:00:00.000Z' })];
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add objective' }));
+    });
+
+    expect(screen.queryByText(/Add an objective for a confirmed gap/)).toBeNull();
+  });
+
+  test('a blank objective cannot be applied: endurance text must be written first', async () => {
+    await renderPage({ blocks: [activeBlock()], gaps: [gapRow({ gap_type: 'recovery' })], objectives: [] });
+    await pickAthlete('ath-1');
+    const apply = () => screen.getByRole('button', { name: 'Apply: add draft objective' }) as HTMLButtonElement;
+
+    fireEvent.change(screen.getByLabelText('Domain for this objective'), { target: { value: 'recovery_load' } });
+    expect(apply().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Objective, saved as a draft'), { target: { value: 'Sleep 9 hours.' } });
+    expect(apply().disabled).toBe(false);
+  });
+
+  test('switching athletes mid-apply: nothing is said under the new athlete and their list is not stuck', async () => {
+    let release: () => void = () => undefined;
+    await renderPage({
+      blocks: [activeBlock({ target: plannedTarget('2026-10-20') })],
+      holdWrite: () => new Promise<void>((resolve) => { release = resolve; }),
+    });
+    await pickAthlete('ath-1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply: change end date' }));
+    });
+    await pickAthlete('ath-2');
+    await act(async () => {
+      release();
+    });
+
+    expect(screen.queryByText(/Block now ends/)).toBeNull();
+    expect(screen.queryByText('Loading plans...')).toBeNull();
   });
 
   test('a refused apply shows the server words and keeps the proposal', async () => {
