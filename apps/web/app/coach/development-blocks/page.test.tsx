@@ -139,6 +139,9 @@ interface Stubs {
   /** Delays the write response, so a second click lands while the first is in
       flight. Without this a double-submit test proves nothing. */
   holdWrite?: () => Promise<void>;
+  /** GET /api/pilot/progression/gaps (ROUTE-1's RC-3 input). */
+  gapsOk?: boolean;
+  gaps?: Array<Record<string, unknown>>;
 }
 
 function sessionRow(overrides: Record<string, unknown> = {}) {
@@ -359,6 +362,14 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
         json: async () => (stubs.linkOk === false
           ? { error: stubs.linkError ?? 'refused' }
           : { ok: true, created: stubs.linkCreated ?? true }),
+      } as Response;
+    }
+    if (url.includes('/api/pilot/progression/gaps')) {
+      if ((init?.method ?? 'GET') !== 'GET') throw new Error(`Unexpected gap write: ${url}`);
+      return {
+        ok: stubs.gapsOk ?? true,
+        status: stubs.gapsOk === false ? 503 : 200,
+        json: async () => ({ items: stubs.gaps ?? [] }),
       } as Response;
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -2281,5 +2292,240 @@ describe('template state does not leak between athletes', () => {
     await act(async () => {
       release({ ok: true, status: 200, json: async () => ({ athlete_is_adult: false, templates: [] }) } as Response);
     });
+  });
+});
+
+
+/* ROUTE-1 (CAP-C-006, docs/current/ROUTE1_PLAN.md): proposed route changes on
+   an ACTIVE block. Applying one sends exactly the existing edit request -- no
+   athlete id, no organization id -- and Dismiss writes nothing. */
+describe('proposed route changes (ROUTE-1)', () => {
+  function plannedTarget(date: string, status = 'planned') {
+    return { kind: 'competition', id: 'cmp-1', name: 'Winter Open', date, location: '', sanctioning_body: null, status };
+  }
+
+  function gapRow(overrides: Record<string, unknown> = {}) {
+    return {
+      gap_id: 'gap-1',
+      athlete_id: 'ath-1',
+      gap_type: 'technique',
+      gap_description: 'Drops the right hand after the jab.',
+      severity: 'medium',
+      status: 'identified',
+      created_at: '2026-09-10T16:00:00.000Z',
+      ...overrides,
+    };
+  }
+
+  const activeBlock = (overrides: Record<string, unknown> = {}) => blockRow({ status: 'active', ...overrides });
+  const panel = () => screen.queryByRole('region', { name: /^Proposed route changes/ });
+
+  test('extend to the event: Apply sends only the block id and the new end date', async () => {
+    await renderPage({ blocks: [activeBlock({ target: plannedTarget('2026-10-20') })] });
+    await pickAthlete('ath-1');
+
+    expect(panel()).toBeTruthy();
+    expect(screen.getByText(/Extend to the event/)).toBeTruthy();
+    expect(screen.getByText(/preparing for Winter Open/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply: change end date' }));
+    });
+
+    expect(writes).toEqual([{
+      method: 'PATCH',
+      url: expect.stringContaining('/api/pilot/coach/development-blocks'),
+      body: { block_id: 'blk-1', ends_on: '2026-10-20' },
+    }]);
+  });
+
+  test('a cancelled target proposes nothing, and a draft block reads no gaps at all', async () => {
+    const fetchMock = await renderPage({
+      blocks: [
+        activeBlock({ target: plannedTarget('2026-10-20', 'cancelled') }),
+        blockRow({ block_id: 'blk-2', status: 'draft', target: plannedTarget('2026-10-20') }),
+      ],
+    });
+    await pickAthlete('ath-1');
+
+    expect(panel()).toBeNull();
+    const gapReads = fetchMock.mock.calls.filter((call) => String(call[0]).includes('/progression/gaps'));
+    expect(gapReads).toHaveLength(1);
+    const objectiveReads = fetchMock.mock.calls
+      .map((call) => String(call[0]))
+      .filter((url) => url.includes('development-block-objectives?block_id='));
+    expect(objectiveReads).toEqual([expect.stringMatching(/block_id=blk-1$/)]);
+  });
+
+  test('no active block: no gaps read and no objectives read', async () => {
+    const fetchMock = await renderPage({ blocks: [blockRow({ target: plannedTarget('2026-10-20') })] });
+    await pickAthlete('ath-1');
+
+    const urls = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.includes('/progression/gaps'))).toBe(false);
+    expect(urls.some((url) => url.includes('development-block-objectives?block_id='))).toBe(false);
+    expect(panel()).toBeNull();
+  });
+
+  test('add an objective for a gap: the coach picks the domain, and it is saved as a draft', async () => {
+    await renderPage({ blocks: [activeBlock()], gaps: [gapRow()], objectives: [] });
+    await pickAthlete('ath-1');
+
+    expect(screen.getByText(/Add an objective for a confirmed gap/)).toBeTruthy();
+    const apply = screen.getByRole('button', { name: 'Apply: add draft objective' }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    const text = screen.getByLabelText('Objective, saved as a draft') as HTMLTextAreaElement;
+    expect(text.value).toBe('Drops the right hand after the jab.');
+
+    const domain = screen.getByLabelText('Domain for this objective') as HTMLSelectElement;
+    await act(async () => {
+      fireEvent.change(domain, { target: { value: 'technical' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply: add draft objective' }));
+    });
+
+    expect(writes).toEqual([{
+      method: 'POST',
+      url: expect.stringContaining('/api/pilot/coach/development-block-objectives'),
+      body: {
+        block_id: 'blk-1',
+        domain: 'technical',
+        objective: 'Drops the right hand after the jab.',
+        status: 'draft',
+      },
+    }]);
+  });
+
+  test('an endurance or recovery gap starts with blank objective text (load-ratio wording)', async () => {
+    await renderPage({
+      blocks: [activeBlock()],
+      gaps: [gapRow({ gap_type: 'endurance', gap_description: 'Training load jumped: 2400 ... (2.4x, ...)' })],
+      objectives: [],
+    });
+    await pickAthlete('ath-1');
+
+    expect((screen.getByLabelText('Objective, saved as a draft') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  test('an objective written after the gap silences it', async () => {
+    await renderPage({
+      blocks: [activeBlock()],
+      gaps: [gapRow()],
+      objectives: [objectiveRow({ created_at: '2026-09-11T00:00:00.000Z' })],
+    });
+    await pickAthlete('ath-1');
+
+    expect(panel()).toBeNull();
+  });
+
+  test('Dismiss hides the proposal for this visit and writes nothing', async () => {
+    await renderPage({ blocks: [activeBlock({ target: plannedTarget('2026-10-01') })] });
+    await pickAthlete('ath-1');
+
+    expect(screen.getByText(/End on the event day/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    });
+
+    expect(screen.queryByText(/End on the event day/)).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
+  test('a failed gaps read says so, proposes nothing from gaps, and still shows the date rules', async () => {
+    await renderPage({
+      blocks: [activeBlock({ target: plannedTarget('2026-10-20') })],
+      gapsOk: false,
+      gaps: [gapRow()],
+      objectives: [],
+    });
+    await pickAthlete('ath-1');
+
+    expect(screen.getByText(/Proposals unavailable/)).toBeTruthy();
+    expect(screen.queryByText(/Add an objective for a confirmed gap/)).toBeNull();
+    expect(screen.getByText(/Extend to the event/)).toBeTruthy();
+  });
+
+  test('a failed objectives read also says so and proposes nothing from gaps', async () => {
+    await renderPage({ blocks: [activeBlock()], gaps: [gapRow()], objectivesOk: false });
+    await pickAthlete('ath-1');
+
+    expect(screen.getByText(/Proposals unavailable/)).toBeTruthy();
+    expect(screen.queryByText(/Add an objective for a confirmed gap/)).toBeNull();
+  });
+
+  test('once applied, the re-read blocks no longer hold the rule and the proposal goes', async () => {
+    const stubs: Stubs = { blocks: [activeBlock({ target: plannedTarget('2026-10-20') })] };
+    await renderPage(stubs);
+    await pickAthlete('ath-1');
+    stubs.blocks = [activeBlock({ ends_on: '2026-10-20', target: plannedTarget('2026-10-20') })];
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply: change end date' }));
+    });
+
+    expect(screen.queryByText(/Extend to the event/)).toBeNull();
+  });
+
+  test('an objective added through the ordinary form quiets the gap proposal', async () => {
+    const stubs: Stubs = { blocks: [activeBlock()], gaps: [gapRow()], objectives: [] };
+    await renderPage(stubs);
+    await pickAthlete('ath-1');
+    expect(screen.getByText(/Add an objective for a confirmed gap/)).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Objectives' }));
+    });
+    fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'technical' } });
+    fireEvent.change(screen.getByLabelText('What this is trying to move'), { target: { value: 'Hands home.' } });
+    stubs.objectives = [objectiveRow({ created_at: '2026-09-12T00:00:00.000Z' })];
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add objective' }));
+    });
+
+    expect(screen.queryByText(/Add an objective for a confirmed gap/)).toBeNull();
+  });
+
+  test('a blank objective cannot be applied: endurance text must be written first', async () => {
+    await renderPage({ blocks: [activeBlock()], gaps: [gapRow({ gap_type: 'recovery' })], objectives: [] });
+    await pickAthlete('ath-1');
+    const apply = () => screen.getByRole('button', { name: 'Apply: add draft objective' }) as HTMLButtonElement;
+
+    fireEvent.change(screen.getByLabelText('Domain for this objective'), { target: { value: 'recovery_load' } });
+    expect(apply().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Objective, saved as a draft'), { target: { value: 'Sleep 9 hours.' } });
+    expect(apply().disabled).toBe(false);
+  });
+
+  test('switching athletes mid-apply: nothing is said under the new athlete and their list is not stuck', async () => {
+    let release: () => void = () => undefined;
+    await renderPage({
+      blocks: [activeBlock({ target: plannedTarget('2026-10-20') })],
+      holdWrite: () => new Promise<void>((resolve) => { release = resolve; }),
+    });
+    await pickAthlete('ath-1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply: change end date' }));
+    });
+    await pickAthlete('ath-2');
+    await act(async () => {
+      release();
+    });
+
+    expect(screen.queryByText(/Block now ends/)).toBeNull();
+    expect(screen.queryByText('Loading plans...')).toBeNull();
+  });
+
+  test('a refused apply shows the server words and keeps the proposal', async () => {
+    await renderPage({
+      blocks: [activeBlock({ target: plannedTarget('2026-10-20') })],
+      writeOk: false,
+      writeError: 'You cannot reach this athlete.',
+    });
+    await pickAthlete('ath-1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply: change end date' }));
+    });
+
+    expect(screen.getByText('You cannot reach this athlete.')).toBeTruthy();
+    expect(screen.getByText(/Extend to the event/)).toBeTruthy();
   });
 });
