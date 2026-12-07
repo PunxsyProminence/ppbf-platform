@@ -1,6 +1,6 @@
 # ROUTE-1 plan: adaptive route changes (CAP-C-006), proposed from evidence, applied by a coach's tap
 
-Lane ROUTE-1, started by App Overwatch 2026-12-07 under Jason's finish plan ("Q1 A, Q2 A") and OD-2026-12-03-011 ("i want to get everything started that missing"). Plan only: nothing is built until a PR comment starting "OVERWATCH: GO".
+Lane ROUTE-1, started by App Overwatch 2026-12-07 under Jason's finish plan ("Q1 A, Q2 A") and OD-2026-12-03-011 ("i want to get everything started that missing"). Overwatch gave "OVERWATCH: GO" on #2484 (2026-12-07 08:09Z) for this plan as written, and answered Q1 with A (section 8). Built in the same PR.
 
 Base: `origin/main` at `389c20c8` (after #2482). Paths are under `apps/web/` unless shown. Labels: OBSERVED = read in the file at that line; INFERRED = my reading; UNVERIFIED = not checked.
 
@@ -20,7 +20,7 @@ Computed in the coach's browser from data the page already reads, never stored, 
 |---|---|---|---|---|
 | RC-1 `extend_to_target` | the block names a target whose status is `planned`, and the target's date is after `ends_on` | `ends_on` := target date | target name, kind, date, status; current `ends_on` | existing `PATCH .../development-blocks` `{ block_id, ends_on }` |
 | RC-2 `shorten_to_target` | target `planned`, and `starts_on` <= target date < `ends_on` | `ends_on` := target date | same | same PATCH |
-| RC-3 `add_objective_for_gap` | an open gap whose `created_at` gym day is on or after the block's `starts_on`, and the block has no objective written on or after that gap was recorded (see Q1) | add one objective: text pre-filled with the gap's stored text (blank for gap types `endurance` and `recovery`, see below), domain chosen by the coach (see Q1), status `draft` | gap type, severity, the gap's text, the day it was recorded | existing `POST .../development-block-objectives` `{ block_id, domain, objective, status: 'draft' }` |
+| RC-3 `add_objective_for_gap` | an open gap whose `created_at` gym day is on or after the block's `starts_on`, and the block has no objective written on or after that gap was recorded (Q1 = A) | add one objective: text pre-filled with the gap's stored text (blank for gap types `endurance` and `recovery`, see below), domain chosen by the coach (Q1 = A), status `draft` | gap type, severity, the gap's text, the day it was recorded | existing `POST .../development-block-objectives` `{ block_id, domain, objective, status: 'draft' }` |
 
 Sources each rule rests on:
 - RC-1/RC-2 use the target only as a name and a date, the scope module 036's Open Question 2 answer (a) gives a target: "as a target date only (name and date, nothing else)" (`docs/capabilities/proposals/engine-unlock/036-periodization-block-planning-engine.md:461-462`). A `cancelled` or `completed` target never fires a rule, so a cancelled target is "never silently treated as still live" (same file, section (a)). Section (a) allows "a plain count/date comparison against real recorded rows"; RC-1/RC-2 are exactly that.
@@ -60,13 +60,13 @@ Open PRs' files read over REST 2026-12-07 (#2479 PMD-1, #2480 DOC-1, #2483 HOME-
 
 ## 6. Size
 
-About 320 changed lines outside tests (about 140 in the new module, about 180 in `page.tsx`). Under the 400 cap, so one PR.
+Planned at about 320. As built, after review fixes: 410 changed lines outside tests and this doc (140 in the new module, 270 in `page.tsx`), against the brief's "about 400". One PR.
 
 ## 7. Migration, routes, roles
 
 `MIGRATIONS: NONE`. No new route. No role, gate or permission line changes.
 
-## 8. Question
+## 8. Question (answered: A)
 
 **QUESTION FOR App Overwatch: For RC-3 ("add an objective for this gap"), how is the objective's domain picked, and when does the proposal go quiet?**
 
@@ -75,5 +75,7 @@ About 320 changed lines outside tests (about 140 in the new module, about 180 in
 - **C:** Leave RC-3 out; build RC-1 and RC-2 only (extend or shorten to the competition target).
 
 Plain English: when a confirmed gap appears during a block, the app offers to add it to the block as an objective. Either the coach picks the category (A), the app guesses it from a table I would write (B), or we skip this proposal (C).
+
+**Answer (OVERWATCH, #2484):** "**A.** The coach picks the domain in the proposal (required, the same ten-domain list as the objective form). RC-3 goes quiet for a gap once any objective on that block was written on or after the gap was recorded. No gap-to-domain table: it would have no source, and the coach decides."
 
 Checked, not answered in: `docs/current/OWNER_DECISIONS.md` (searched: adaptive, route change, development block, suggestion, deterministic, objective, suggested plan), `docs/research/` and `docs/content-review/w4-sizing/` (searched: adaptive routing, route change, CAP-C-006, Full Spectrum domain, gap type to domain), the lane brief, this PR's comments (none yet).
