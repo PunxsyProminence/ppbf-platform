@@ -29,10 +29,14 @@ import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
 
 let activeClient: Client | null = null;
+// Runs before a module statement whose text includes `when`, to change the database between
+// the module's checks and its write (the race the insert's own joins exist for).
+let beforeStatement: { when: string; run: (client: Client) => Promise<void> } | null = null;
 
 jest.mock('./db', () => ({
   query: jest.fn(async (text: string, params: unknown[] = []) => {
     if (!activeClient) throw new Error('test bug: no active embedded client');
+    if (beforeStatement && text.includes(beforeStatement.when)) await beforeStatement.run(activeClient);
     const result = await activeClient.query(text, params);
     return result.rows;
   }),
@@ -275,8 +279,8 @@ describe('mobility tests against real Postgres', () => {
   });
 
   test('a left and right save is two rows from one statement, with only fixed choices in the result', async () => {
-    const saved = await save();
-    expect(saved.map((r) => r.side).sort()).toEqual(['left', 'right']);
+    const saved = await save({ readings: [{ side: 'right', value: 32 }, { side: 'left', value: 38 }] });
+    expect(saved.map((r) => r.side)).toEqual(['left', 'right']);
     const rows = (await client.query(
       `select result, conditions_note, assessor_role, assessor_account_id, administered_on::text as d, administration_kind
        from pilot.assessments where organization_id = $1 and athlete_id = $2 order by result->>'side'`,
@@ -298,6 +302,9 @@ describe('mobility tests against real Postgres', () => {
     ['no readings', { readings: [] }],
     ['a value above the typing-slip bound', { readings: [{ side: 'left', value: 181 }] }],
     ['a negative value', { readings: [{ side: 'left', value: -1 }] }],
+    ['a small negative value that rounds to 0', { readings: [{ side: 'left', value: -0.04 }] }],
+    ['a value just above 180 after rounding', { readings: [{ side: 'left', value: 180.05 }] }],
+    ['a value given as text', { readings: [{ side: 'left', value: '38' }] }],
     ['a cm value above 60', { unit: 'cm', readings: [{ side: 'left', value: 61 }] }],
     ['an unknown unit', { unit: 'inch' }],
     ['an unknown method', { method: 'laser' }],
@@ -343,10 +350,11 @@ describe('mobility tests against real Postgres', () => {
     );
     const { readings, truncated } = await listMobilityReadings(ORG_A, ATHLETE_A);
     expect(truncated).toBe(false);
+    // The two halves of one save share created_at; left comes before right every time.
     expect(readings.map((r) => [r.protocol_id, r.side, r.value])).toEqual([
       [KNEE, 'none', 10],
-      [HIP_IR, expect.any(String), expect.any(Number)],
-      [HIP_IR, expect.any(String), expect.any(Number)],
+      [HIP_IR, 'left', 38],
+      [HIP_IR, 'right', 32],
     ]);
     expect(readings[0]).toMatchObject({ unit: 'cm', method: 'tape_measure', test_name: 'Knee-to-wall (ankle)', note: 'after warm-up' });
     expect((await listMobilityReadings(ORG_B, ATHLETE_A)).readings).toEqual([]);
@@ -397,5 +405,71 @@ describe('mobility tests against real Postgres', () => {
     )).rows[0];
     expect(jump.active).toBe(true);
     await expect(setMobilityTestActive(ORG_A, HIP_IR, 'no')).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  test('the bounds themselves are accepted: 0 and 180 degrees, 60 cm', async () => {
+    const saved = await save({ athleteId: ATHLETE_A2, administeredOn: '2026-11-01', readings: [{ side: 'left', value: 0 }, { side: 'right', value: 180 }] });
+    expect(saved.map((r) => r.value)).toEqual([0, 180]);
+    const cm = await save({ athleteId: ATHLETE_A2, administeredOn: '2026-11-01', unit: 'cm', readings: [{ side: 'none', value: 60 }] });
+    expect(cm[0]).toMatchObject({ value: 60, unit: 'cm', side: 'none' });
+  });
+
+  const RACE_ATHLETE = 'athlete-mobility-race';
+  test.each([
+    ['the test is taken off', 'MOBILITY_TEST_INVALID', (c: Client, protocolId: string) =>
+      c.query(`update pilot.assessment_protocols set active = false where organization_id = $1 and protocol_id = $2`, [ORG_A, protocolId])],
+    ['the athlete is deleted', 'Forbidden', (c: Client) =>
+      c.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG_A, RACE_ATHLETE])],
+  ] as const)('if %s between the checks and the write, the one statement writes nothing', async (label, expected, change) => {
+    const test = await addMobilityTest(ORG_A, { name: `Race: ${label}`, how: 'x' });
+    await client.query(`delete from pilot.athletes where organization_id = $1 and athlete_id = $2`, [ORG_A, RACE_ATHLETE]);
+    await insertAthlete(client, ORG_A, RACE_ATHLETE, COACH_A);
+    beforeStatement = { when: 'insert into pilot.assessments', run: (c) => change(c, test.protocol_id).then(() => undefined) };
+    const before = await assessmentCount();
+    try {
+      const failure = await save({ athleteId: RACE_ATHLETE, protocolId: test.protocol_id }).then(() => null, (e: unknown) => e);
+      if (expected === 'Forbidden') {
+        expect(failure).not.toBeInstanceOf(ValidationError);
+        expect((failure as Error).message).toMatch(/^Forbidden/);
+      } else {
+        expect(failure).toBeInstanceOf(ValidationError);
+        expect((failure as ValidationError).code).toBe(expected);
+      }
+    } finally {
+      beforeStatement = null;
+    }
+    expect(await assessmentCount()).toBe(before);
+  });
+
+  test('a mobility test cannot take a name the jump, shuttle or skill-rating rows need, so they can still be created', async () => {
+    for (const name of ['Countermovement jump height', '20-m shuttle run']) {
+      await expect(addMobilityTest(ORG_B, { name, how: 'x' })).rejects.toMatchObject({ code: 'MOBILITY_TEST_NAME_RESERVED' });
+    }
+    await expect(ensurePpbfAssessmentProtocols(ORG_B)).resolves.toBeUndefined();
+  });
+
+  test('a name held by another protocol of the gym is refused as in use, and hides a starter that wants it', async () => {
+    await client.query(`insert into pilot.organizations (organization_id, organization_name, status) values ('org-mobility-c', 'c', 'active')`);
+    await client.query(
+      `insert into pilot.assessment_protocols (organization_id, protocol_id, name, measure_kind, quality_measured, protocol_summary)
+       values ('org-mobility-c', 'PP-T06', 'Seated trunk rotation', 'physical_test', 'x', 'x')`,
+    );
+    await expect(addMobilityTest('org-mobility-c', { name: 'Seated trunk rotation', how: 'x' }))
+      .rejects.toMatchObject({ code: 'MOBILITY_TEST_NAME_TAKEN' });
+    const ids = (await listMobilityTests('org-mobility-c')).map((t) => t.protocol_id);
+    expect(ids).toEqual(STARTER_IDS.filter((id) => id !== 'ppbf-mobility-trunk-rotation'));
+  });
+
+  test('past 500 readings the list is cut to the newest 500 and says so', async () => {
+    await client.query(
+      `insert into pilot.assessments (organization_id, assessment_id, athlete_id, assessment_type, result, protocol_id, protocol_version, administered_on)
+       select $1, gen_random_uuid(), $2, 'physical_test', '{"value": 1, "unit": "deg", "side": "none", "method": "by_eye"}', $3, 1,
+              date '2020-01-01' + g
+       from generate_series(1, 501) g`,
+      [ORG_A, ATHLETE_A2, KNEE],
+    );
+    const { readings, truncated } = await listMobilityReadings(ORG_A, ATHLETE_A2);
+    expect(truncated).toBe(true);
+    expect(readings).toHaveLength(500);
   });
 });

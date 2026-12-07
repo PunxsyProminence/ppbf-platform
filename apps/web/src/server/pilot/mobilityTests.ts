@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { PPBF_ASSESSMENT_PROTOCOLS } from './assessmentResults';
 import { query, queryOne } from './db';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
 
@@ -143,7 +144,11 @@ export async function listMobilityTests(organizationId: string): Promise<Mobilit
      order by created_at, protocol_id`,
     [organizationId, VERSION, MOBILITY_PREFIX],
   );
-  const activeNames = new Set(rows.filter((r) => r.active).map((r) => r.name));
+  // A starter is offered unsaved only if its name is free: the one-active-name index covers
+  // every protocol of the gym, so ensure would skip a starter whose name another row holds.
+  const activeNames = new Set((await query<{ name: string }>(
+    `select name from pilot.assessment_protocols where organization_id = $1 and active`, [organizationId],
+  )).map((r) => r.name));
   const unsaved = MOBILITY_STARTER_TESTS
     .filter((t) => !rows.some((r) => r.protocol_id === t.protocol_id) && !activeNames.has(t.name))
     .map((t): MobilityTest => ({
@@ -171,7 +176,15 @@ export async function addMobilityTest(
 ): Promise<MobilityTest> {
   const name = requiredText(input.name, 'The test name', 80, 'MOBILITY_TEST_NAME_INVALID');
   const how = requiredText(input.how, 'How the test is done', 500, 'MOBILITY_TEST_HOW_INVALID');
-  const equipment = typeof input.equipment === 'string' ? input.equipment.trim() : '';
+  if (input.equipment !== undefined && input.equipment !== null && typeof input.equipment !== 'string') {
+    throw new ValidationError('Equipment must be text.', 'MOBILITY_TEST_EQUIPMENT_INVALID');
+  }
+  const equipment = (input.equipment ?? '').trim();
+  // The jump, shuttle and skill-rating rows are created on a gym's first such save and need
+  // their names free (one active name per gym), so a mobility test cannot take one.
+  if (PPBF_ASSESSMENT_PROTOCOLS.some((p) => p.name === name)) {
+    throw new ConflictError("That name is kept for the gym's jump, shuttle or skill-rating test. Choose another.", 'MOBILITY_TEST_NAME_RESERVED');
+  }
   if (equipment.length > 200) {
     throw new ValidationError('Equipment is limited to 200 characters.', 'MOBILITY_TEST_EQUIPMENT_INVALID');
   }
@@ -184,8 +197,9 @@ export async function addMobilityTest(
      returning ${TEST_FIELDS}`,
     [organizationId, `${MOBILITY_PREFIX}c-${randomUUID().replace(/-/g, '').slice(0, 16)}`, VERSION, name, how, equipment],
   );
-  // The only conflict a random id can meet is the gym's one-active-name index.
-  if (!row) throw new ConflictError('A test with this name is already on the list.', 'MOBILITY_TEST_NAME_TAKEN');
+  // The only conflict a random id can meet is the gym's one-active-name index, which covers
+  // every protocol of the gym, not only this list.
+  if (!row) throw new ConflictError('A test with this name is already in use in this gym.', 'MOBILITY_TEST_NAME_TAKEN');
   return toTest(row);
 }
 
@@ -208,7 +222,7 @@ export async function setMobilityTestActive(
     );
   } catch (error) {
     if ((error as { code?: string }).code === '23505') {
-      throw new ConflictError('A test with this name is already on the list.', 'MOBILITY_TEST_NAME_TAKEN');
+      throw new ConflictError('A test with this name is already in use in this gym.', 'MOBILITY_TEST_NAME_TAKEN');
     }
     throw error;
   }
@@ -261,8 +275,9 @@ export async function recordMobilityReadings(writer: MobilityWriter, input: Reco
     if (!side || sides.includes(side)) {
       throw new ValidationError('Each reading is left, right or no side, once each.', 'MOBILITY_SIDE_INVALID');
     }
-    const value = typeof candidate.value === 'number' ? Math.round(candidate.value * 10) / 10 : Number.NaN;
-    if (!Number.isFinite(value) || value < 0 || value > unit.max) {
+    const raw = typeof candidate.value === 'number' ? candidate.value : Number.NaN;
+    const value = Math.round(raw * 10) / 10;
+    if (!Number.isFinite(value) || raw < 0 || value > unit.max) {
       throw new ValidationError(`Enter each reading in ${unit.label}, from 0 to ${unit.max}.`, 'MOBILITY_VALUE_INVALID');
     }
     sides.push(side);
@@ -288,8 +303,8 @@ export async function recordMobilityReadings(writer: MobilityWriter, input: Reco
   );
   if (!athlete) throw new Error('Forbidden: athlete does not belong to organization');
 
-  // The joins repeat both checks inside the one statement, so a test taken off
-  // or an athlete deleted in between writes nothing at all.
+  // The joins repeat both checks inside the one statement, so a test taken off or an athlete
+  // deleted between the checks above and this statement writes nothing at all.
   const rows = await query<ReadingRow>(
     `with saved as (
        insert into pilot.assessments
@@ -309,11 +324,20 @@ export async function recordMobilityReadings(writer: MobilityWriter, input: Reco
             s.conditions_note, s.created_at, p.name as test_name, p.active as test_active
      from saved s
      join pilot.assessment_protocols p
-       on p.organization_id = s.organization_id and p.protocol_id = s.protocol_id and p.protocol_version = s.protocol_version`,
+       on p.organization_id = s.organization_id and p.protocol_id = s.protocol_id and p.protocol_version = s.protocol_version
+     order by s.result->>'side', s.assessment_id`,
     [writer.organizationId, input.athleteId, writer.accountId, unit.id, method.id, administeredOn, writer.role, note,
       sides, values, input.protocolId, VERSION, MOBILITY_PREFIX],
   );
-  if (rows.length !== sides.length) throw new Error('Forbidden: athlete does not belong to organization');
+  if (rows.length !== sides.length) {
+    // Nothing was written (the joins are on constants). Say which check failed in between.
+    const still = await queryOne<{ active: boolean }>(
+      `select active from pilot.assessment_protocols where organization_id = $1 and protocol_id = $2 and protocol_version = $3`,
+      [writer.organizationId, input.protocolId, VERSION],
+    );
+    if (!still?.active) throw new ValidationError("That test is not on this gym's mobility list.", 'MOBILITY_TEST_INVALID');
+    throw new Error('Forbidden: athlete does not belong to organization');
+  }
   return rows.map(toReading);
 }
 
@@ -364,7 +388,7 @@ export async function listMobilityReadings(
        on p.organization_id = a.organization_id and p.protocol_id = a.protocol_id and p.protocol_version = a.protocol_version
      where a.organization_id = $1 and a.athlete_id = $2 and a.administered_on is not null
        and starts_with(a.protocol_id, $3)
-     order by a.administered_on desc, a.created_at desc
+     order by a.administered_on desc, a.created_at desc, a.result->>'side', a.assessment_id
      limit $4`,
     [organizationId, athleteId, MOBILITY_PREFIX, MOBILITY_HISTORY_LIMIT + 1],
   );

@@ -74,19 +74,28 @@ export async function GET(request: NextRequest) {
     // Read-only: no ensure here. Before the first write the gym has no
     // protocol rows, and the history is simply empty.
     const { entries, truncated } = await listAthleteAssessmentHistory(principal.organizationId, athleteId);
-    const mobilityTests = await listMobilityTests(principal.organizationId);
-    const mobility = await listMobilityReadings(principal.organizationId, athleteId);
+    // A failed mobility read leaves the jump and rating history standing: the mobility
+    // fields are then absent and mobility_unavailable is true, which the panel shows as such.
+    const mobility = await Promise.all([
+      listMobilityTests(principal.organizationId),
+      listMobilityReadings(principal.organizationId, athleteId),
+    ]).then(([tests, read]) => ({
+      mobility_tests: tests,
+      mobility_methods: MOBILITY_METHODS,
+      mobility_units: MOBILITY_UNITS.map(({ id, label }) => ({ id, label })),
+      mobility_readings: read.readings,
+      mobility_readings_truncated: read.truncated,
+    }), (error: unknown) => {
+      console.error('coach assessments: mobility read failed', error instanceof Error ? error.name : 'unknown');
+      return { mobility_unavailable: true };
+    });
     return NextResponse.json(
       {
         ok: true,
         ...catalog(),
         history: entries,
         history_truncated: truncated,
-        mobility_tests: mobilityTests,
-        mobility_methods: MOBILITY_METHODS,
-        mobility_units: MOBILITY_UNITS.map(({ id, label }) => ({ id, label })),
-        mobility_readings: mobility.readings,
-        mobility_readings_truncated: mobility.truncated,
+        ...mobility,
       },
       { headers: { 'Cache-Control': 'private, no-store' } },
     );

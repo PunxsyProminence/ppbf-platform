@@ -196,6 +196,20 @@ describe('mobility tests (PHYS-1a)', () => {
     expect(body.mobility_units).toEqual([{ id: 'deg', label: 'degrees' }, { id: 'cm', label: 'cm' }]);
   });
 
+  test('a failed mobility read leaves the jump and rating history standing, marked unavailable', async () => {
+    mobilityReadingsMock.mockRejectedValue(new Error('db down'));
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const response = await GET(getRequest('?athlete_id=ath-1'));
+    errorSpy.mockRestore();
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.history).toEqual([]);
+    expect(body.jump_protocols).toHaveLength(2);
+    expect(body.mobility_unavailable).toBe(true);
+    expect(body.mobility_readings).toBeUndefined();
+    expect(body.mobility_tests).toBeUndefined();
+  });
+
   test('GET refuses an unreachable athlete before reading any mobility data', async () => {
     accessMock.mockRejectedValue(new Error('Forbidden: coach is not assigned to athlete'));
     const response = await GET(getRequest('?athlete_id=ath-other'));
