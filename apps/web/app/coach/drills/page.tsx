@@ -548,6 +548,12 @@ function CoachDrillLibrary() {
   const [openReferenceError, setOpenReferenceError] = useState('');
   const openRequestRef = useRef(0);
   const referenceSectionRef = useRef<HTMLElement | null>(null);
+  // "Safe to do at home" for the open drill (lane HOME-1): null when the gym
+  // has no drill for it, so there is nothing to mark.
+  const [openReferenceHomeSafe, setOpenReferenceHomeSafe] = useState<boolean | null>(null);
+  const [savingHomeSafe, setSavingHomeSafe] = useState(false);
+  const savingHomeSafeRef = useRef(false);
+  const [homeSafeError, setHomeSafeError] = useState('');
   const openerRef = useRef('');
 
   // No state is set before the first await: a synchronous setState inside an
@@ -678,6 +684,8 @@ function CoachDrillLibrary() {
     setOpenReferenceId(referenceDrillId);
     setOpenReference(null);
     setOpenReferenceDetail(null);
+    setOpenReferenceHomeSafe(null);
+    setHomeSafeError('');
     setOpenReferenceError('');
     setOpenReferenceLoading(true);
     setPromoteError('');
@@ -696,12 +704,14 @@ function CoachDrillLibrary() {
         drill?: DrillWithDetail;
         lifecycle?: ReferenceLifecycle | null;
         floor_tested?: DrillFloorValidation | null;
+        home_safe?: boolean | null;
         grounding_evidence?: GroundingEvidence[];
       };
       if (!payload.drill) throw new Error('This reference drill could not be loaded.');
       if (openRequestRef.current !== request) return;
       setOpenReference(fromCoachDrillDetail(payload.drill, payload.grounding_evidence ?? null));
       setOpenReferenceDetail(payload.drill);
+      setOpenReferenceHomeSafe(typeof payload.home_safe === 'boolean' ? payload.home_safe : null);
       // The detail's own lifecycle is read with the drill, so it is fresher
       // than the list's; it replaces this drill's entry. Same for the mark.
       const fresh = payload.lifecycle;
@@ -737,6 +747,8 @@ function CoachDrillLibrary() {
     setOpenReferenceId('');
     setOpenReference(null);
     setOpenReferenceDetail(null);
+    setOpenReferenceHomeSafe(null);
+    setHomeSafeError('');
     setOpenReferenceError('');
     setOpenReferenceLoading(false);
     setPromoteError('');
@@ -828,11 +840,13 @@ function CoachDrillLibrary() {
         drill?: DrillWithDetail;
         lifecycle?: ReferenceLifecycle | null;
         floor_tested?: DrillFloorValidation | null;
+        home_safe?: boolean | null;
         grounding_evidence?: GroundingEvidence[];
       };
       if (!payload.drill || openRequestRef.current !== request) return;
       setOpenReference(fromCoachDrillDetail(payload.drill, payload.grounding_evidence ?? null));
       setOpenReferenceDetail(payload.drill);
+      setOpenReferenceHomeSafe(typeof payload.home_safe === 'boolean' ? payload.home_safe : null);
       const fresh = payload.lifecycle;
       if (fresh) {
         setLifecycle((prev) => ({ ...prev, [referenceDrillId]: fresh }));
@@ -1067,6 +1081,37 @@ function CoachDrillLibrary() {
       changingLifecycleRef.current = false;
       setChangingLifecycle(false);
       focusLifecycleControl(referenceDrillId);
+    }
+  }
+
+  // Marks or clears "safe to do at home" on the gym's drill (lane HOME-1). Its
+  // own request: it changes no other state on this page, so it does not hold
+  // the lifecycle actions, and nothing is re-read after it.
+  async function changeHomeSafe(operationalDrillId: string, homeSafe: boolean) {
+    if (savingHomeSafeRef.current) return;
+    savingHomeSafeRef.current = true;
+    const openRequest = openRequestRef.current;
+    setSavingHomeSafe(true);
+    setHomeSafeError('');
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/drills`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ drill_id: operationalDrillId, home_safe: homeSafe }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as { home_safe?: unknown; error?: string };
+      if (!response.ok || typeof payload.home_safe !== 'boolean') {
+        throw new Error(payload.error || 'The home list could not be changed.');
+      }
+      if (openRequestRef.current === openRequest) setOpenReferenceHomeSafe(payload.home_safe);
+    } catch (error) {
+      if (openRequestRef.current === openRequest) {
+        setHomeSafeError(error instanceof Error ? error.message : 'The home list could not be changed.');
+      }
+    } finally {
+      savingHomeSafeRef.current = false;
+      setSavingHomeSafe(false);
     }
   }
 
@@ -1349,6 +1394,36 @@ function CoachDrillLibrary() {
                         restoreCues={restoreCues}
                         onRestoreCuesChange={setRestoreCues}
                       />
+                      {/* Safe to do at home (lane HOME-1): only while the gym runs the
+                          drill, because families read only the drills it runs. */}
+                      {(() => {
+                        const running = lifecycle[openReference.id];
+                        if (running?.state !== 'operational' || !running.operational_drill_id) return null;
+                        if (openReferenceDetail?.active === false || openReferenceHomeSafe === null) return null;
+                        const operationalDrillId = running.operational_drill_id;
+                        return (
+                          <div className="basis-full space-y-[var(--s2)]">
+                            <p className="t-label">
+                              {openReferenceHomeSafe ? 'Marked safe to do at home' : 'Not marked safe to do at home'}
+                            </p>
+                            <button
+                              type="button"
+                              id={`home-safe-${openReference.id}`}
+                              onClick={() => void changeHomeSafe(operationalDrillId, !openReferenceHomeSafe)}
+                              disabled={actionInFlight || savingHomeSafe}
+                              className="btn btn--ghost"
+                            >
+                              {savingHomeSafe ? 'Saving…' : openReferenceHomeSafe ? 'Take off the home list' : 'Mark safe to do at home'}
+                            </button>
+                            <p className="t-body">
+                              Parents in this gym read the drills marked safe to do at home on the Parent Hub.
+                            </p>
+                            {homeSafeError && (
+                              <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{homeSafeError}</p>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </>
                   )}
                 />

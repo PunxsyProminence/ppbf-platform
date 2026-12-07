@@ -183,6 +183,8 @@ interface RouteOptions {
   versions?: PilotDrillVersionRow[];
   /** Answers PATCH /api/pilot/drill-library (the Edit form) instead of the default next-version write. */
   editLibrary?: (body: Record<string, unknown>) => Response | Promise<Response>;
+  /** The detail's home-safe mark (lane HOME-1); absent from the detail when undefined. */
+  homeSafe?: boolean | null;
 }
 
 /**
@@ -299,6 +301,7 @@ function routes(options: RouteOptions = {}) {
           drill: details[id],
           lifecycle: lifecycle?.[id] ?? null,
           floor_tested: floorTested[id] ?? null,
+          ...(options.homeSafe !== undefined ? { home_safe: options.homeSafe } : {}),
           ...(options.groundingEvidence ? { grounding_evidence: options.groundingEvidence } : {}),
         });
     }
@@ -3147,5 +3150,67 @@ describe('arriving with a drill named in the address (lane AS-11)', () => {
 
     await screen.findAllByRole('button', { name: 'View drill: Seeded jab return' });
     expect(detailReads(fetchMock)).toBe(0);
+  });
+});
+
+// Lane HOME-1 (CAP-L-014): the gym marks a drill it runs safe to do at home,
+// on the drill's own detail, through the drills route's PATCH and nothing else.
+describe('safe to do at home (lane HOME-1)', () => {
+  const RUNNING = { [reference.drill_id]: { state: 'operational' as const, operational_drill_id: OPERATIONAL_HEAD } };
+
+  it('marks a drill the gym runs, sending the gym\'s drill id and home_safe only', async () => {
+    const fetchMock = routes({
+      operational: [authored, promoted],
+      lifecycle: RUNNING,
+      homeSafe: false,
+      patch: (body) => jsonResponse({ ok: true, organization_id: 'org-1', drill_id: body.drill_id, home_safe: (body as { home_safe?: boolean }).home_safe }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<CoachDrillLibraryPage />);
+    const detail = await openReference();
+    expect(within(detail).getByText('Not marked safe to do at home')).toBeInTheDocument();
+    fireEvent.click(within(detail).getByRole('button', { name: 'Mark safe to do at home' }));
+
+    expect(await within(detail).findByText('Marked safe to do at home')).toBeInTheDocument();
+    expect(within(detail).getByRole('button', { name: 'Take off the home list' })).toBeEnabled();
+    expect(writes(fetchMock)).toEqual([
+      { method: 'PATCH', url: '/api/pilot/drills', body: { drill_id: OPERATIONAL_HEAD, home_safe: true } },
+    ]);
+  });
+
+  it('clears the mark, and says so when the server refuses', async () => {
+    const fetchMock = routes({
+      operational: [authored, promoted],
+      lifecycle: RUNNING,
+      homeSafe: true,
+      patch: () => jsonResponse({ error: 'Only a drill adopted from the library can be shown to families.' }, false, 409),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<CoachDrillLibraryPage />);
+    const detail = await openReference();
+    fireEvent.click(within(detail).getByRole('button', { name: 'Take off the home list' }));
+
+    expect(await within(detail).findByRole('alert')).toHaveTextContent('Only a drill adopted from the library can be shown to families.');
+    // A refusal changes nothing on the page: the mark still reads as it was.
+    expect(within(detail).getByText('Marked safe to do at home')).toBeInTheDocument();
+    expect(writes(fetchMock)).toEqual([
+      { method: 'PATCH', url: '/api/pilot/drills', body: { drill_id: OPERATIONAL_HEAD, home_safe: false } },
+    ]);
+  });
+
+  it.each<[string, Parameters<typeof routes>[0]]>([
+    ['a reference the gym has not adopted', { homeSafe: null }],
+    ['a drill the gym retired', { lifecycle: { [reference.drill_id]: { state: 'retired', operational_drill_id: OPERATIONAL_HEAD } }, homeSafe: true }],
+    ['a detail that carries no mark', { operational: [authored, promoted], lifecycle: RUNNING }],
+  ])('offers no home-list control for %s', async (_label, options) => {
+    global.fetch = routes(options) as unknown as typeof fetch;
+
+    render(<CoachDrillLibraryPage />);
+    const detail = await openReference();
+
+    expect(within(detail).queryByRole('button', { name: /home/i })).not.toBeInTheDocument();
+    expect(within(detail).queryByText(/safe to do at home/i)).not.toBeInTheDocument();
   });
 });

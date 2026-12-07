@@ -16,6 +16,7 @@ import {
 import { editLibraryDrill } from '@/src/server/pilot/drillLibraryEdit';
 import { listFloorValidations } from '@/src/server/pilot/drillFloorValidations';
 import { resolveDrillGroundingEvidence } from '@/src/server/pilot/drillGroundingEvidence';
+import { readReferenceHomeSafe } from '@/src/server/pilot/drillHomeSafeMarks';
 import type { ReferenceLifecycle } from '@/src/server/pilot/drillLibraryV3';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import type { PilotRole } from '@/src/server/pilot/contracts';
@@ -59,6 +60,10 @@ jest.mock('@/src/server/pilot/drillGroundingEvidence', () => ({
   resolveDrillGroundingEvidence: jest.fn(),
 }));
 
+jest.mock('@/src/server/pilot/drillHomeSafeMarks', () => ({
+  readReferenceHomeSafe: jest.fn(),
+}));
+
 jest.mock('@/src/server/pilot/drillLibraryV3', () => {
   const actual = jest.requireActual('@/src/server/pilot/drillLibraryV3');
   return {
@@ -79,6 +84,7 @@ const mockAthleteDetail = getAthleteDrillDetail as jest.Mock;
 const mockLifecycles = listReferenceLifecycles as jest.Mock;
 const mockFloorTested = listFloorValidations as jest.Mock;
 const mockGrounding = resolveDrillGroundingEvidence as jest.Mock;
+const mockHomeSafe = readReferenceHomeSafe as jest.Mock;
 
 beforeEach(() => {
   // W-D4C. Every AUTHOR read (coach, organization_admin, admin) now also asks
@@ -93,6 +99,9 @@ beforeEach(() => {
   // And what the drill's grounding claim ids point at (audit 2026-10-17 item
   // 11): nothing, unless a case says otherwise.
   mockGrounding.mockResolvedValue([]);
+  // And whether this gym marked its drill safe to do at home (lane HOME-1):
+  // null (no drill of this gym for it) unless a case says otherwise.
+  mockHomeSafe.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -632,6 +641,7 @@ describe('staff reads carry where each reference stands in this gym (W-D4C)', ()
       drill: { drill_id: 'drl-9', name: 'Catch and Return' },
       lifecycle: OPERATIONAL,
       floor_tested: null,
+      home_safe: null,
       grounding_evidence: [],
     });
     expect(mockLifecycles.mock.calls).toEqual([['org-1', ['drl-9']]]);
@@ -728,10 +738,43 @@ describe('staff reads carry where each reference stands in this gym (W-D4C)', ()
 
     expect(response.status).toBe(200);
     const body = await response.json();
-    expect(Object.keys(body).sort()).toEqual(['drill', 'floor_tested', 'grounding_evidence', 'lifecycle']);
+    expect(Object.keys(body).sort()).toEqual(['drill', 'floor_tested', 'grounding_evidence', 'home_safe', 'lifecycle']);
     expect(body.lifecycle).toBeNull();
     expect(body.floor_tested).toBeNull();
+    expect(body.home_safe).toBeNull();
   });
+});
+
+// Lane HOME-1 (CAP-L-014). Whether the gym marked its drill for this reference
+// safe to do at home: an AUTHOR key, read for this drill id in the session's
+// organization and no other. Families read only the marked drills, never the
+// mark, so a non-author detail neither carries the key nor asks for it.
+describe('the home-safe mark is an author key (lane HOME-1)', () => {
+  it.each([true, false])('answers a coach detail with home_safe %s, read for this drill id in the session organization', async (mark) => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    mockDetail.mockResolvedValue({ drill_id: 'drl-9' });
+    mockHomeSafe.mockResolvedValue(mark);
+
+    const response = await GET(getRequest('drill_id=drl-9&organization_id=org-other'));
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).home_safe).toBe(mark);
+    expect(mockHomeSafe.mock.calls).toEqual([['org-1', 'drl-9']]);
+  });
+
+  it.each<PilotRole>(['parent', 'athlete', 'volunteer', 'staff', 'platform_owner'])(
+    'gives a %s detail no home_safe key and never reads the mark',
+    async (role) => {
+      mockRequirePrincipal.mockResolvedValue(principal(role));
+      mockAthleteDetail.mockResolvedValue({ drill_id: 'drl-9', name: 'Catch and Return' });
+
+      const response = await GET(getRequest('drill_id=drl-9'));
+
+      expect(response.status).toBe(200);
+      expect(Object.keys(await response.json())).toEqual(['drill']);
+      expect(mockHomeSafe).not.toHaveBeenCalled();
+    },
+  );
 });
 
 /**
@@ -803,11 +846,12 @@ describe('only the authoring roles receive the lifecycle (W-D4C)', () => {
 
       expect(response.status).toBe(200);
       const body = await response.json();
-      expect(Object.keys(body)).toEqual(['drill', 'lifecycle', 'floor_tested', 'grounding_evidence']);
+      expect(Object.keys(body)).toEqual(['drill', 'lifecycle', 'floor_tested', 'home_safe', 'grounding_evidence']);
       expect(body).toEqual({
         drill: { drill_id: 'drl-9', name: 'Catch and Return' },
         lifecycle: OPERATIONAL,
         floor_tested: null,
+        home_safe: null,
         grounding_evidence: [],
       });
       expect(mockFloorTested.mock.calls).toEqual([['org-session-7', ['drl-9']]]);

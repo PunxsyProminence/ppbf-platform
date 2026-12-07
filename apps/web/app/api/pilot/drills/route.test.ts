@@ -15,7 +15,9 @@ import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { queryOne } from '@/src/server/pilot/db';
 import { reinstateDrillVersion } from '@/src/server/pilot/drillVersioning';
-import { ConflictError } from '@/src/server/pilot/errors';
+import { setDrillHomeSafe } from '@/src/server/pilot/drillHomeSafeMarks';
+import { ConflictError, NotFoundError } from '@/src/server/pilot/errors';
+import type { PilotRole } from '@/src/server/pilot/contracts';
 
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
@@ -41,6 +43,11 @@ jest.mock('@/src/server/pilot/drillVersioning', () => ({
   reinstateDrillVersion: jest.fn(),
 }));
 
+jest.mock('@/src/server/pilot/drillHomeSafeMarks', () => ({
+  ...jest.requireActual('@/src/server/pilot/drillHomeSafeMarks'),
+  setDrillHomeSafe: jest.fn(),
+}));
+
 jest.mock('@/src/server/pilot/db', () => ({
   query: jest.fn(async () => []),
   queryOne: jest.fn(async () => null),
@@ -59,6 +66,7 @@ const mockGetDrill = getDrill as jest.Mock;
 const mockCueRule = assertDrillMeetsCueRule as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 const mockReinstate = reinstateDrillVersion as jest.Mock;
+const mockSetHomeSafe = setDrillHomeSafe as jest.Mock;
 
 function principal(overrides: Partial<PilotPrincipal> = {}): PilotPrincipal {
   return {
@@ -813,5 +821,102 @@ describe('PATCH /api/pilot/drills reinstate (#1470)', () => {
 
     expect(res.status).toBe(404);
     expect(await res.json()).toEqual({ error: 'Not found' });
+  });
+});
+
+// Lane HOME-1 (CAP-L-014): "safe to do at home" is marked on the gym's drill by
+// the same authors as every other write here, in the session's organization
+// and no other, as a request of its own.
+describe('PATCH /api/pilot/drills home_safe (lane HOME-1)', () => {
+  beforeEach(() => {
+    mockSetHomeSafe.mockImplementation(async (input: { drillId: string; homeSafe: boolean }) => ({
+      drill_id: input.drillId,
+      home_safe: input.homeSafe,
+    }));
+  });
+
+  it.each<[PilotRole, boolean]>([
+    ['coach', true],
+    ['organization_admin', false],
+    ['admin', true],
+  ])('lets a %s set it (%s) in the session organization, and audits it', async (role, homeSafe) => {
+    mockRequirePrincipal.mockResolvedValue(principal({ role }));
+
+    const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', home_safe: homeSafe, organization_id: 'org-other' }));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, organization_id: 'org-1', drill_id: 'drill-1', home_safe: homeSafe });
+    expect(mockSetHomeSafe.mock.calls).toEqual([[{ organizationId: 'org-1', drillId: 'drill-1', homeSafe }]]);
+    expect(mockAudit.mock.calls).toEqual([[{
+      event_type: 'update',
+      actor_account_id: 'coach-1',
+      actor_role: role,
+      organization_id: 'org-1',
+      entity_type: 'drill',
+      entity_id: 'drill-1',
+      details: { home_safe: homeSafe },
+    }]]);
+    expect(mockUpdateDrill).not.toHaveBeenCalled();
+    expect(mockReinstate).not.toHaveBeenCalled();
+  });
+
+  it.each<PilotRole>(['parent', 'athlete', 'volunteer', 'staff', 'board', 'platform_owner'])(
+    'refuses a %s with 403 and writes nothing',
+    async (role) => {
+      mockRequirePrincipal.mockResolvedValue(principal({ role }));
+
+      const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', home_safe: true }));
+
+      expect(res.status).toBe(403);
+      expect(mockSetHomeSafe).not.toHaveBeenCalled();
+      expect(mockAudit).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each<Record<string, unknown>>([
+    { home_safe: 'yes' },
+    { home_safe: null },
+    { home_safe: true, active: false },
+    { home_safe: true, name: 'Renamed' },
+    { home_safe: true, cues: ['A cue'] },
+    { home_safe: true, reinstate: true },
+  ])('refuses %j with 400 and writes nothing', async (extra) => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+
+    const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', ...extra }));
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Unsupported home_safe: send drill_id and home_safe: true or false only' });
+    expect(mockSetHomeSafe).not.toHaveBeenCalled();
+    expect(mockUpdateDrill).not.toHaveBeenCalled();
+    expect(mockReinstate).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 for a drill not in this gym, and audits nothing', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockSetHomeSafe.mockRejectedValue(new NotFoundError('Not found'));
+
+    const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-of-another-gym', home_safe: true }));
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'Not found' });
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 for a drill the gym wrote itself, and audits nothing', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockSetHomeSafe.mockRejectedValue(
+      new ConflictError('Only a drill adopted from the library can be shown to families.', 'HOME_SAFE_NEEDS_LIBRARY_DRILL'),
+    );
+
+    const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', home_safe: true }));
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: 'Only a drill adopted from the library can be shown to families.',
+      code: 'HOME_SAFE_NEEDS_LIBRARY_DRILL',
+    });
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 });

@@ -499,5 +499,8 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // calibration-projects adds; its SQL refuses to run without either.
     expect(at('teach-training-exports')).toBeGreaterThan(at('capture-sessions'));
     expect(at('teach-training-exports')).toBeGreaterThan(at('calibration-projects'));
+    // drill-home-safe-marks keys its rows to pilot.drills.lineage_id, which
+    // drill-versioning adds; its SQL refuses to run without it.
+    expect(at('drill-home-safe-marks')).toBeGreaterThan(at('drill-versioning'));
   });
 });

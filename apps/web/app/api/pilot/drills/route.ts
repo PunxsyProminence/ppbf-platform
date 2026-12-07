@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { COACHING_CONTENT_READER_ROLES } from '@/src/server/pilot/coachingContentAccess';
+import { setDrillHomeSafe } from '@/src/server/pilot/drillHomeSafeMarks';
 import { reinstateDrillVersion } from '@/src/server/pilot/drillVersioning';
 import {
   DRILL_DIFFICULTIES,
@@ -42,6 +43,11 @@ const MAX_CUES = 12;
 // A reinstate brings back an earlier version's content as it was, so it carries
 // no edit of its own and does not retire or restore (#1470).
 const FIELDS_NOT_WITH_REINSTATE = ['name', 'category', 'focus', 'cues', 'difficulty', 'active'] as const;
+
+// The home-safe mark (lane HOME-1, CAP-L-014) is its own request for the same
+// reason: it is the gym's choice about the drill, not an edit of it, and a
+// request carrying both would be half-applied if either part were refused.
+const FIELDS_NOT_WITH_HOME_SAFE = [...FIELDS_NOT_WITH_REINSTATE, 'reinstate'] as const;
 
 /**
  * One operational drill with its promotion pointer removed, for athlete reads.
@@ -241,6 +247,29 @@ export async function PATCH(request: NextRequest) {
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
 
     const drillId = requireText(body.drill_id, 'drill_id');
+
+    // Marks or clears "safe to do at home" (drillHomeSafeMarks.ts). Same author
+    // roles as every other write here; the drill is looked up in this gym only.
+    if (body.home_safe !== undefined) {
+      if (typeof body.home_safe !== 'boolean' || FIELDS_NOT_WITH_HOME_SAFE.some((field) => body[field] !== undefined)) {
+        throw new Error('Unsupported home_safe: send drill_id and home_safe: true or false only');
+      }
+      const result = await setDrillHomeSafe({
+        organizationId: principal.organizationId,
+        drillId,
+        homeSafe: body.home_safe,
+      });
+      await writePilotAuditEvent({
+        event_type: 'update',
+        actor_account_id: principal.accountId,
+        actor_role: principal.role,
+        organization_id: principal.organizationId,
+        entity_type: 'drill',
+        entity_id: result.drill_id,
+        details: { home_safe: result.home_safe },
+      });
+      return NextResponse.json({ ok: true, organization_id: principal.organizationId, ...result });
+    }
 
     if (body.reinstate !== undefined) {
       if (body.reinstate !== true || FIELDS_NOT_WITH_REINSTATE.some((field) => body[field] !== undefined)) {

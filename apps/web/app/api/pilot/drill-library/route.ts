@@ -11,6 +11,7 @@ import {
 } from '@/src/server/pilot/drillLibraryV3';
 import { editLibraryDrill, parseDrillLibraryEdit } from '@/src/server/pilot/drillLibraryEdit';
 import { listFloorValidations } from '@/src/server/pilot/drillFloorValidations';
+import { readReferenceHomeSafe } from '@/src/server/pilot/drillHomeSafeMarks';
 import { resolveDrillGroundingEvidence } from '@/src/server/pilot/drillGroundingEvidence';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { roleEquals } from '@/src/server/pilot/roleAlias';
@@ -112,9 +113,13 @@ export async function GET(request: NextRequest) {
       // only, like the ids themselves. A failed Library read answers null
       // (the screen says the evidence could not be loaded) rather than
       // failing the drill itself.
-      const [lifecycles, floorTested, groundingEvidence] = await Promise.all([
+      // And whether this gym marked its drill for this reference safe to do at
+      // home (lane HOME-1): null when the gym has no drill for it. Authors only;
+      // families see only the marked drills, never the mark itself.
+      const [lifecycles, floorTested, homeSafe, groundingEvidence] = await Promise.all([
         listReferenceLifecycles(principal.organizationId, [drillId]),
         listFloorValidations(principal.organizationId, [drillId]),
+        readReferenceHomeSafe(principal.organizationId, drillId),
         resolveDrillGroundingEvidence(
           principal.organizationId,
           'grounding_claim_ids' in detail ? detail.grounding_claim_ids ?? [] : [],
@@ -128,6 +133,7 @@ export async function GET(request: NextRequest) {
         drill: detail,
         lifecycle: lifecycles[drillId] ?? null,
         floor_tested: floorTested[drillId] ?? null,
+        home_safe: homeSafe,
         grounding_evidence: groundingEvidence,
       });
     }
