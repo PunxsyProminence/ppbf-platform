@@ -502,5 +502,10 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // drill-home-safe-marks keys its rows to pilot.drills.lineage_id, which
     // drill-versioning adds; its SQL refuses to run without it.
     expect(at('drill-home-safe-marks')).toBeGreaterThan(at('drill-versioning'));
+    // independent-executions keys its rows to pilot.drills.lineage_id
+    // (drill-versioning) and references pilot.training_attempts
+    // (training-attempts); its SQL refuses to run without either.
+    expect(at('independent-executions')).toBeGreaterThan(at('drill-versioning'));
+    expect(at('independent-executions')).toBeGreaterThan(at('training-attempts'));
   });
 });

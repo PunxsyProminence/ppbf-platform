@@ -231,6 +231,7 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.athlete_mental_skill_entries',
       'pilot.athlete_milestones',
       'pilot.attendance',
+      'pilot.independent_executions',
       'pilot.scheduler_attendance',
       'pilot.sessions',
     ]);
