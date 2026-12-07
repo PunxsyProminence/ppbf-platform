@@ -17,6 +17,7 @@ jest.mock('@/components/RoleSessionGate', () => ({
   default: ({ children }: { readonly children: ReactNode }) => <>{children}</>,
 }));
 jest.mock('@/components/CoachMilestoneMarker', () => ({ __esModule: true, default: () => null }));
+jest.mock('@/components/CoachIndependentMarker', () => ({ __esModule: true, default: () => null }));
 jest.mock('@/components/CoachMentorshipPairing', () => ({ __esModule: true, default: () => null }));
 jest.mock('@/components/useGymSound', () => ({
   __esModule: true,
