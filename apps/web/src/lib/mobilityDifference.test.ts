@@ -89,9 +89,13 @@ test('pairs never cross tests or dates; tests come by name and dates newest firs
     reading({ protocol_id: 'ppbf-mobility-hip-ir', side: 'left', value: 31 }),
     reading({ protocol_id: 'ppbf-mobility-hip-ir', side: 'left', value: 45, administered_on: '2026-11-01' }),
     reading({ protocol_id: 'ppbf-mobility-hip-ir', side: 'right', value: 30, administered_on: '2026-11-01' }),
+    reading({ protocol_id: 'ppbf-mobility-trunk-rotation', test_name: 'Seated trunk rotation', side: 'left', value: 45.5 }),
+    reading({ protocol_id: 'ppbf-mobility-trunk-rotation', test_name: 'Seated trunk rotation', side: 'right', value: 45 }),
   ]);
+  // By name: Hip, Seated, Shoulder. By size smallest first: Seated, Hip, Shoulder; largest first: Shoulder, Hip, Seated.
   expect(out.map((t) => [t.protocol_id, t.lines.map((l) => [l.administered_on, l.kind === 'compared' ? l.difference : null])])).toEqual([
     ['ppbf-mobility-hip-ir', [['2026-12-01', 1], ['2026-11-01', 15]]],
+    ['ppbf-mobility-trunk-rotation', [['2026-12-01', 0.5]]],
     ['ppbf-mobility-shoulder-er', [['2026-12-01', 40]]],
   ]);
 });

@@ -208,6 +208,9 @@ test('left and right: one line per test and date, the difference as information,
   expect(section.textContent).toContain(
     "A difference between sides is information to look into, not a verdict. Some difference can be normal or useful: a boxer's lead and rear side do different work.",
   );
+  // Styled like the lines it explains, not quieter.
+  const wording = [...section.querySelectorAll('p')].find((el) => el.textContent?.startsWith('A difference between sides'))!;
+  expect(wording.className).toBe('t-body');
   expect(section.textContent).not.toMatch(/%|percent|asymmetr|imbalance|risk|flag|good|bad|poor|warning|abnormal|needs work/i);
   // Same neutral styling as every other line: no colour, alert or emphasis on a difference.
   expect(section.querySelector('[role="alert"], strong, mark, .font-semibold, [class*="restricted"], [class*="danger"], [class*="warn"]')).toBeNull();
