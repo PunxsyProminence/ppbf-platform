@@ -1,9 +1,10 @@
-// Real PostgreSQL-backed test for the independent-executions migration and its
-// runner (lane SKILL-1, PR SKILL-1a; plan docs/current/SKILL1_PLAN.md sections
-// 3, 4, 6; OVERWATCH GO on #2491 with Q3 B: a coach may withdraw a mark made
-// in error). The table is built by the full schema in workflow order. The
-// server module that writes and reads it is SKILL-1a2 (split at Overwatch's
-// size rule), and extends this file.
+// Real PostgreSQL-backed test for the independent-executions migration, its
+// runner (lane SKILL-1, PR SKILL-1a, #2491) and the server module
+// independentExecutions.ts (PR SKILL-1a2). Plan docs/current/SKILL1_PLAN.md
+// sections 3, 4, 6; OVERWATCH GO on #2491 with Q3 B: a coach may withdraw a
+// mark made in error. The table is built by the full schema in workflow
+// order; './db' is mocked to route into the embedded server, so the module's
+// real SQL runs against it.
 //
 // THE NAMED PASS/FAIL TEST OF SKILL-1a. It passes only if, on a real database:
 //   1. a mark names this gym's drill and that drill's lineage, and evidence of
@@ -19,6 +20,18 @@
 //      marks;
 //   6. the runner applies, re-applies as a no-op (under a caller search_path
 //      too), and refuses an unready database.
+// And the module (SKILL-1a2):
+//   M1. a coach or gym admin marks with each kind of evidence; staff read the
+//       ids, the athlete/family shape carries none;
+//   M2. another athlete's or gym's evidence, athlete or drill is a 404, and
+//       no row is written; a deleted athlete is not found;
+//   M3. only a coach or gym admin writes; input is checked; a day after the
+//       gym's today is refused;
+//   M4. a second live mark of the lineage (a new version too) is a 409 that
+//       keeps the first date; a withdrawal is final, every read leaves it out,
+//       and the drill can be marked again;
+//   M5. evidence that has since moved to another athlete is not shown as this
+//       athlete's.
 //
 // Disposable, local-only embedded Postgres. It NEVER connects to production
 // or staging.
@@ -35,6 +48,40 @@ import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
 
 jest.setTimeout(240_000);
+
+let activeClient: Client | null = null;
+
+jest.mock('./db', () => ({
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows;
+  }),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows[0] ?? null;
+  }),
+  withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    const c = activeClient;
+    await c.query('BEGIN');
+    try {
+      const result = await fn({ query: (text: string, values?: unknown[]) => c.query(text, values) });
+      await c.query('COMMIT');
+      return result;
+    } catch (error) {
+      await c.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+  }),
+}));
+
+import {
+  type IndependentExecutionWriter,
+  listIndependentExecutions,
+  markIndependentExecution,
+  withdrawIndependentExecution,
+} from './independentExecutions';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors';
 
 const PG_USER = 'postgres';
 const PG_PASSWORD = 'postgres';
@@ -63,6 +110,9 @@ const KID = 'ath-ind-kid';
 const SIBLING = 'ath-ind-sibling';
 const GONE = 'ath-ind-gone';
 
+const coachA: IndependentExecutionWriter = { organizationId: GYM_A, accountId: COACH_A, role: 'coach' };
+const adminA: IndependentExecutionWriter = { organizationId: GYM_A, accountId: ADMIN_A, role: 'organization_admin' };
+const coachB: IndependentExecutionWriter = { organizationId: GYM_B, accountId: COACH_B, role: 'coach' };
 // The gym's today, as the guard reads it.
 const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
 
@@ -211,9 +261,11 @@ beforeAll(async () => {
   const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
   await (fullSchema.applyFullSchema as (c: Client, o: { infraDir: string }) => Promise<unknown>)(client, { infraDir: INFRA_DIR });
   await seedGym(client);
+  activeClient = client;
 });
 
 afterAll(async () => {
+  activeClient = null;
   await client?.end().catch(() => {});
   await new Promise<void>((resolve) => {
     let done = false;
@@ -244,6 +296,144 @@ beforeEach(async () => {
     await client.query('ROLLBACK').catch(() => {});
     throw error;
   }
+});
+
+describe('the module (SKILL-1a2)', () => {
+  test('M1. a coach marks a drill with a session of that athlete; staff read ids, the family shape has none', async () => {
+    const mark = await markIndependentExecution(coachA, {
+      athleteId: KID, drillId: 'd-jab', performedOn: '2026-11-30', evidenceKind: 'session', sessionId: 's-kid',
+      note: '  No cue on the return.  ',
+    });
+    expect(mark).toMatchObject({
+      drill_id: 'd-jab', lineage_id: 'd-jab', drill_name: 'Jab, hands home', performed_on: '2026-11-30',
+      evidence_kind: 'session', session_id: 's-kid', attempt_id: null, note: 'No cue on the return.',
+    });
+    expect(mark.marked_by_name).toEqual(expect.any(String));
+    const family = await listIndependentExecutions(GYM_A, KID, 'family');
+    expect(family).toHaveLength(1);
+    expect(Object.keys(family[0]).sort()).toEqual(['drill_name', 'evidence_kind', 'marked_by_name', 'note', 'performed_on']);
+    expect(JSON.stringify(family)).not.toMatch(/acct-|s-kid|d-jab"|mark_id/);
+    // The same athlete id in gym B reads nothing of gym A's.
+    expect(await listIndependentExecutions(GYM_B, KID, 'family')).toEqual([]);
+    // One audit row, in the write's transaction, naming the athlete in details.
+    const audit = await client.query(`select entity_id, details from pilot.audit_events where entity_type = 'independent_execution'`);
+    expect(audit.rows).toEqual([expect.objectContaining({ entity_id: mark.mark_id, details: expect.objectContaining({ athlete_id: KID }) })]);
+  });
+
+  test('M1. an attempt of that athlete, or a note alone, is evidence too; an admin of the gym may mark', async () => {
+    await markIndependentExecution(coachA, { athleteId: KID, drillId: 'd-jab', performedOn: TODAY, evidenceKind: 'attempt', attemptId: 'att-kid' });
+    await markIndependentExecution(adminA, { athleteId: KID, drillId: 'd-slip', performedOn: TODAY, evidenceKind: 'note', note: 'Watched it twice.' });
+    const staff = await listIndependentExecutions(GYM_A, KID, 'staff');
+    expect(staff.map((m) => [m.drill_id, m.evidence_kind, m.attempt_id])).toEqual([
+      ['d-jab', 'attempt', 'att-kid'], ['d-slip', 'note', null],
+    ]);
+  });
+
+  test("M2. another athlete's or another gym's session or attempt is refused, and no row is written", async () => {
+    for (const evidence of [
+      { evidenceKind: 'session', sessionId: 's-sib' },
+      { evidenceKind: 'attempt', attemptId: 'att-sib' },
+      { evidenceKind: 'session', sessionId: 'no-such' },
+    ]) {
+      await expect(markIndependentExecution(coachA, { athleteId: KID, drillId: 'd-jab', performedOn: TODAY, ...evidence }))
+        .rejects.toBeInstanceOf(NotFoundError);
+    }
+    expect(await count()).toBe(0);
+  });
+
+  test("M2. another gym's writer, athlete or drill is not found; a deleted athlete is not found", async () => {
+    // Gym B's coach, gym A's athlete and session ids: read in gym B, they name gym B's rows or none.
+    await expect(markIndependentExecution(coachB, { athleteId: SIBLING, drillId: 'd-jab', performedOn: TODAY, evidenceKind: 'session', sessionId: 's-sib' }))
+      .rejects.toBeInstanceOf(NotFoundError);
+    await expect(markIndependentExecution(coachB, { athleteId: KID, drillId: 'd-slip', performedOn: TODAY, evidenceKind: 'note', note: 'x' }))
+      .rejects.toBeInstanceOf(NotFoundError);
+    await client.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [GYM_A, GONE]);
+    try {
+      await expect(markIndependentExecution(coachA, { athleteId: GONE, drillId: 'd-jab', performedOn: TODAY, evidenceKind: 'session', sessionId: 's-gone' }))
+        .rejects.toBeInstanceOf(NotFoundError);
+    } finally {
+      await client.query(`update pilot.athletes set deleted_at = null where organization_id = $1 and athlete_id = $2`, [GYM_A, GONE]);
+    }
+    // Gym B's coach marking gym B's own athlete with gym B's evidence works, and stays in gym B.
+    await markIndependentExecution(coachB, { athleteId: KID, drillId: 'd-jab', performedOn: TODAY, evidenceKind: 'session', sessionId: 's-kid' });
+    expect(await listIndependentExecutions(GYM_A, KID, 'staff')).toEqual([]);
+    expect((await listIndependentExecutions(GYM_B, KID, 'family'))[0].drill_name).toBe('Other gym jab');
+  });
+
+  test("M3. only a coach or gym admin writes; input is checked; the gym's tomorrow is refused", async () => {
+    for (const role of ['athlete', 'parent', 'volunteer', 'staff', 'board', 'platform_owner'] as const) {
+      await expect(markIndependentExecution({ organizationId: GYM_A, accountId: GUARDIAN_A, role },
+        { athleteId: KID, drillId: 'd-jab', performedOn: TODAY, evidenceKind: 'note', note: 'x' })).rejects.toBeInstanceOf(ForbiddenError);
+      await expect(withdrawIndependentExecution({ organizationId: GYM_A, accountId: GUARDIAN_A, role },
+        { athleteId: KID, markId: 'x', reason: 'x' })).rejects.toBeInstanceOf(ForbiddenError);
+    }
+    const base = { athleteId: KID, drillId: 'd-jab', performedOn: TODAY, evidenceKind: 'note', note: 'ok' };
+    for (const bad of [
+      { evidenceKind: 'video' }, { note: '' }, { note: 'x'.repeat(141) }, { performedOn: '2026-02-30' },
+      { performedOn: 'yesterday' }, { performedOn: '2999-01-01' }, { drillId: '' },
+      { evidenceKind: 'session', sessionId: '' }, { evidenceKind: 'attempt' },
+      { performedOn: (await client.query(`select ((now() at time zone 'America/New_York')::date + 1)::text as d`)).rows[0].d },
+    ]) {
+      await expect(markIndependentExecution(coachA, { ...base, ...bad })).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(await count()).toBe(0);
+  });
+
+  test('M4. one live mark per drill lineage: a second (a new version too) is a 409 keeping the first date; a withdrawal is final and the drill can be marked again', async () => {
+    const first = await markIndependentExecution(coachA, { athleteId: KID, drillId: 'd-jab', performedOn: '2026-11-01', evidenceKind: 'session', sessionId: 's-kid' });
+    for (const drillId of ['d-jab', 'd-jab-v2']) {
+      const second = markIndependentExecution(coachA, { athleteId: KID, drillId, performedOn: TODAY, evidenceKind: 'note', note: 'again' });
+      await expect(second).rejects.toBeInstanceOf(ConflictError);
+      await expect(second).rejects.toThrow(/2026-11-01/);
+    }
+    // The sibling's own mark of the same drill is theirs, not blocked by KID's.
+    await markIndependentExecution(coachA, { athleteId: SIBLING, drillId: 'd-jab', performedOn: TODAY, evidenceKind: 'session', sessionId: 's-sib' });
+
+    await expect(withdrawIndependentExecution(coachA, { athleteId: KID, markId: first.mark_id, reason: '  ' }))
+      .rejects.toBeInstanceOf(ValidationError);
+    // Not this athlete's mark, and not this gym's.
+    await expect(withdrawIndependentExecution(coachA, { athleteId: SIBLING, markId: first.mark_id, reason: 'wrong kid' }))
+      .rejects.toBeInstanceOf(NotFoundError);
+    await expect(withdrawIndependentExecution(coachB, { athleteId: KID, markId: first.mark_id, reason: 'wrong kid' }))
+      .rejects.toBeInstanceOf(NotFoundError);
+
+    await withdrawIndependentExecution(coachA, { athleteId: KID, markId: first.mark_id, reason: 'Marked the wrong athlete.' });
+    expect(await listIndependentExecutions(GYM_A, KID, 'staff')).toEqual([]);
+    expect(await listIndependentExecutions(GYM_A, KID, 'family')).toEqual([]);
+    await expect(withdrawIndependentExecution(coachA, { athleteId: KID, markId: first.mark_id, reason: 'again' }))
+      .rejects.toBeInstanceOf(NotFoundError);
+    // The row is kept, with who and why.
+    const kept = await client.query(`select withdrawn_by_account_id, withdrawn_reason from ${T} where mark_id = $1`, [first.mark_id]);
+    expect(kept.rows).toEqual([{ withdrawn_by_account_id: COACH_A, withdrawn_reason: 'Marked the wrong athlete.' }]);
+
+    const again = await markIndependentExecution(coachA, { athleteId: KID, drillId: 'd-jab-v2', performedOn: TODAY, evidenceKind: 'attempt', attemptId: 'att-kid' });
+    expect(again).toMatchObject({ lineage_id: 'd-jab', drill_name: 'Jab, hands home (v2)' });
+    const audits = await client.query(`select event_type from pilot.audit_events where entity_type = 'independent_execution' order by created_at`);
+    expect(audits.rows.map((r) => r.event_type)).toEqual(['create', 'create', 'update', 'create']);
+  });
+
+  test("M5. evidence moved to another athlete since is not shown as this athlete's; the mark stands", async () => {
+    await client.query(
+      `insert into pilot.sessions (organization_id, session_id, athlete_id, date, rpe, rpe_method, notes,
+         completed_flag, created_at, updated_at, duration_minutes)
+       values ($1, 's-read-moved', $2, current_date, 5, 'athlete_post_session_self_report', '', true, now(), now(), 60)`,
+      [GYM_A, KID],
+    );
+    await client.query(
+      `insert into pilot.training_attempts (organization_id, attempt_id, athlete_id, metric_kind, achieved_value, recorded_by_account_id)
+       values ($1, 'att-read-moved', $2, 'reps', 10, $3)`,
+      [GYM_A, KID, COACH_A],
+    );
+    await markIndependentExecution(coachA, { athleteId: KID, drillId: 'd-jab', performedOn: TODAY, evidenceKind: 'session', sessionId: 's-read-moved' });
+    await markIndependentExecution(coachA, { athleteId: KID, drillId: 'd-slip', performedOn: TODAY, evidenceKind: 'attempt', attemptId: 'att-read-moved' });
+    await client.query(`update pilot.sessions set athlete_id = $2 where organization_id = $1 and session_id = 's-read-moved'`, [GYM_A, SIBLING]);
+    await client.query(`update pilot.training_attempts set athlete_id = $2 where organization_id = $1 and attempt_id = 'att-read-moved'`, [GYM_A, SIBLING]);
+    const staff = await listIndependentExecutions(GYM_A, KID, 'staff');
+    expect(staff.map((m) => [m.drill_id, m.evidence_kind, m.session_id, m.attempt_id])).toEqual([
+      ['d-jab', 'session', null, null], ['d-slip', 'attempt', null, null],
+    ]);
+    expect(await listIndependentExecutions(GYM_A, KID, 'family')).toHaveLength(2);
+  });
 });
 
 describe('the table', () => {
