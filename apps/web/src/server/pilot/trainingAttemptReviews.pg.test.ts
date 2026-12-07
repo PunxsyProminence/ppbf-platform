@@ -48,6 +48,8 @@ const BASE_SQL = 'pilot_slice_postgres.sql';
 const ATTEMPTS_SQL = 'pilot_slice_postgres_training_attempts_migration.sql';
 const SPARRING_SQL = 'pilot_slice_postgres_sparring_attempt_contexts_migration.sql';
 const REVIEWS_SQL = 'pilot_slice_postgres_training_attempt_reviews_migration.sql';
+// FAIL-1a: the attempt read joins pilot.training_attempt_partials.
+const ATTEMPT_PARTIALS_SQL = 'pilot_slice_postgres_training_attempt_partials_migration.sql';
 // pilot.athletes.deleted_at, which the real athlete-access check reads.
 const DELETION_SQL = 'pilot_slice_postgres_data_retention_deletion_migration.sql';
 
@@ -211,6 +213,7 @@ beforeAll(async () => {
   await migrate.query(await readMigration(ATTEMPTS_SQL));
   await migrate.query(await readMigration(SPARRING_SQL));
   await migrate.query(await readMigration(REVIEWS_SQL));
+  await migrate.query(await readMigration(ATTEMPT_PARTIALS_SQL));
   await migrate.query(await readMigration(DELETION_SQL));
   await seedTenancy(migrate);
   await migrate.end();

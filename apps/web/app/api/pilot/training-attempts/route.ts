@@ -8,6 +8,7 @@ import {
   isAttemptContextType,
   isAttemptMetricKind,
   listAttempts,
+  MAX_PARTIAL_TEXT_LENGTH,
   recordAttempt,
 } from '@/src/server/pilot/trainingAttempts';
 
@@ -21,6 +22,11 @@ export const runtime = 'nodejs';
 // athlete and coach, not a family scoreboard.
 
 const ATTEMPT_ROLES = ['coach', 'organization_admin', 'admin', 'athlete'] as const;
+
+// FAIL-1 (CAP-G-002): marking an attempt partly done is a staff judgement of
+// what happened, so the athlete records their own attempts but never marks one
+// (OVERWATCH on #2495, Q1 B: every staff role that may record an attempt).
+const PARTIAL_MARK_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
 export async function GET(request: NextRequest) {
   try {
@@ -56,7 +62,24 @@ export async function POST(request: NextRequest) {
       target_value?: number | null;
       achieved_value?: number;
       note?: string;
+      partial?: { held?: unknown; did_not_hold?: unknown } | null;
     };
+
+    // Checked before anything is read or written: an athlete sending a mark is
+    // refused, and no attempt is saved without the mark it was sent with.
+    let partial: { held: string; didNotHold: string } | null = null;
+    if (body.partial !== undefined && body.partial !== null) {
+      requireRole(principal, [...PARTIAL_MARK_ROLES]);
+      const held = typeof body.partial.held === 'string' ? body.partial.held.trim() : '';
+      const didNotHold = typeof body.partial.did_not_hold === 'string' ? body.partial.did_not_hold.trim() : '';
+      if (!held || !didNotHold) {
+        throw new ValidationError('A partly-done attempt needs what held and what did not hold.');
+      }
+      if (held.length > MAX_PARTIAL_TEXT_LENGTH || didNotHold.length > MAX_PARTIAL_TEXT_LENGTH) {
+        throw new ValidationError(`What held and what did not hold are each at most ${MAX_PARTIAL_TEXT_LENGTH} characters.`);
+      }
+      partial = { held, didNotHold };
+    }
 
     const athleteId = body.athlete_id?.trim();
     if (!athleteId) throw new ValidationError('Missing athlete_id.');
@@ -91,6 +114,7 @@ export async function POST(request: NextRequest) {
       targetValue: target,
       achievedValue: achieved,
       note: body.note,
+      partial,
       recordedByAccountId: principal.accountId,
     });
 

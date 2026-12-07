@@ -789,6 +789,8 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.sparring_symptom_reports',
   // A coach's report of what a child did in a drill, and why (lane L49). Staff only.
   'pilot.behaviour_observations',
+  // A staff member's words on what held and what did not in a child's attempt (FAIL-1).
+  'pilot.training_attempt_partials',
 ];
 
 /**

@@ -507,5 +507,8 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // (training-attempts); its SQL refuses to run without either.
     expect(at('independent-executions')).toBeGreaterThan(at('drill-versioning'));
     expect(at('independent-executions')).toBeGreaterThan(at('training-attempts'));
+    // training-attempt-partials references pilot.training_attempts; its SQL
+    // refuses to run without it.
+    expect(at('training-attempt-partials')).toBeGreaterThan(at('training-attempts'));
   });
 });
