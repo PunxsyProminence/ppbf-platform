@@ -13,6 +13,16 @@ import {
 } from '@/src/server/pilot/assessmentResults';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import {
+  MOBILITY_METHODS,
+  MOBILITY_UNITS,
+  addMobilityTest,
+  ensureMobilityStarterTests,
+  listMobilityReadings,
+  listMobilityTests,
+  recordMobilityReadings,
+  setMobilityTestActive,
+} from '@/src/server/pilot/mobilityTests';
 import { SKILL_FAMILY_IDS, SKILL_FAMILY_NAMES } from '@/src/server/pilot/skillFamilies';
 
 export const runtime = 'nodejs';
@@ -29,6 +39,11 @@ export const dynamic = 'force-dynamic';
 //
 // OWN RECORD ONLY. GET takes exactly one athlete_id and returns that athlete's
 // history. There is no roster-wide read, no comparison and no combined score.
+//
+// MOBILITY (lane PHYS-1a, mobilityTests.ts): the same gate, the same roles.
+// GET adds the gym's mobility tests and the athlete's mobility readings; POST
+// adds three kinds -- record readings, add a test, take a test off or put it
+// back. The test-list kinds change only this gym's ppbf-mobility- rows.
 
 const ASSESSMENT_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
@@ -59,8 +74,29 @@ export async function GET(request: NextRequest) {
     // Read-only: no ensure here. Before the first write the gym has no
     // protocol rows, and the history is simply empty.
     const { entries, truncated } = await listAthleteAssessmentHistory(principal.organizationId, athleteId);
+    // A failed mobility read leaves the jump and rating history standing: the mobility
+    // fields are then absent and mobility_unavailable is true, which the panel shows as such.
+    const mobility = await Promise.all([
+      listMobilityTests(principal.organizationId),
+      listMobilityReadings(principal.organizationId, athleteId),
+    ]).then(([tests, read]) => ({
+      mobility_tests: tests,
+      mobility_methods: MOBILITY_METHODS,
+      mobility_units: MOBILITY_UNITS.map(({ id, label }) => ({ id, label })),
+      mobility_readings: read.readings,
+      mobility_readings_truncated: read.truncated,
+    }), (error: unknown) => {
+      console.error('coach assessments: mobility read failed', error instanceof Error ? error.name : 'unknown');
+      return { mobility_unavailable: true };
+    });
     return NextResponse.json(
-      { ok: true, ...catalog(), history: entries, history_truncated: truncated },
+      {
+        ok: true,
+        ...catalog(),
+        history: entries,
+        history_truncated: truncated,
+        ...mobility,
+      },
       { headers: { 'Cache-Control': 'private, no-store' } },
     );
   } catch (error) {
@@ -81,6 +117,27 @@ export async function POST(request: NextRequest) {
     const today = gymDayIso();
     if (!today) throw new Error('Unable to resolve the gym date.');
     const writer = { organizationId: principal.organizationId, accountId: principal.accountId, role: principal.role };
+
+    if (body.kind === 'mobility_readings' || body.kind === 'mobility_test_add' || body.kind === 'mobility_test_active') {
+      await ensureMobilityStarterTests(principal.organizationId);
+      if (body.kind === 'mobility_readings') {
+        const recorded = await recordMobilityReadings(writer, {
+          athleteId,
+          protocolId: body.protocol_id,
+          administeredOn: body.administered_on,
+          method: body.method,
+          unit: body.unit,
+          readings: body.readings,
+          note: body.note,
+          today,
+        });
+        return NextResponse.json({ ok: true, recorded }, { status: 201 });
+      }
+      const test = body.kind === 'mobility_test_add'
+        ? await addMobilityTest(principal.organizationId, { name: body.name, how: body.how, equipment: body.equipment })
+        : await setMobilityTestActive(principal.organizationId, body.protocol_id, body.active);
+      return NextResponse.json({ ok: true, test }, { status: body.kind === 'mobility_test_add' ? 201 : 200 });
+    }
 
     await ensurePpbfAssessmentProtocols(principal.organizationId);
 
@@ -105,7 +162,10 @@ export async function POST(request: NextRequest) {
       });
       return NextResponse.json({ ok: true, recorded: entries }, { status: 201 });
     }
-    throw new ValidationError("kind must be 'jump' or 'skill_ratings'.", 'ASSESSMENT_KIND_INVALID');
+    throw new ValidationError(
+      "kind must be 'jump', 'skill_ratings', 'mobility_readings', 'mobility_test_add' or 'mobility_test_active'.",
+      'ASSESSMENT_KIND_INVALID',
+    );
   } catch (error) {
     return jsonError(error);
   }
