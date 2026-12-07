@@ -362,18 +362,19 @@ describe('setDrillHomeSafe and readReferenceHomeSafe (real database)', () => {
     const { gym, referenceId, drillId } = await gymRunning('mark');
     expect(await readReferenceHomeSafe(gym, referenceId)).toBe(false);
 
-    expect(await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: true })).toEqual({ drill_id: drillId, home_safe: true });
+    expect(await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: true })).toEqual({ drill_id: drillId, home_safe: true, changed: true });
     // The lineage of a v1 row is its own drill id (the versioning trigger).
     expect(await marksOf(gym)).toEqual([drillId]);
     expect(await readReferenceHomeSafe(gym, referenceId)).toBe(true);
 
-    await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: true });
+    // A resend of the same value writes nothing and says so (no audit row).
+    expect(await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: true })).toEqual({ drill_id: drillId, home_safe: true, changed: false });
     expect(await marksOf(gym)).toEqual([drillId]);
 
-    expect(await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: false })).toEqual({ drill_id: drillId, home_safe: false });
+    expect(await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: false })).toEqual({ drill_id: drillId, home_safe: false, changed: true });
     expect(await marksOf(gym)).toEqual([]);
     expect(await readReferenceHomeSafe(gym, referenceId)).toBe(false);
-    await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: false });
+    expect(await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: false })).toEqual({ drill_id: drillId, home_safe: false, changed: false });
     expect(await marksOf(gym)).toEqual([]);
   });
 

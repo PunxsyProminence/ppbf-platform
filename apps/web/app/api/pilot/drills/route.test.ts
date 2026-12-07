@@ -832,6 +832,7 @@ describe('PATCH /api/pilot/drills home_safe (lane HOME-1)', () => {
     mockSetHomeSafe.mockImplementation(async (input: { drillId: string; homeSafe: boolean }) => ({
       drill_id: input.drillId,
       home_safe: input.homeSafe,
+      changed: true,
     }));
   });
 
@@ -858,6 +859,17 @@ describe('PATCH /api/pilot/drills home_safe (lane HOME-1)', () => {
     }]]);
     expect(mockUpdateDrill).not.toHaveBeenCalled();
     expect(mockReinstate).not.toHaveBeenCalled();
+  });
+
+  it('answers a resend of the value the drill already has, and audits nothing', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockSetHomeSafe.mockResolvedValue({ drill_id: 'drill-1', home_safe: true, changed: false });
+
+    const res = await PATCH(bodyRequest('PATCH', { drill_id: 'drill-1', home_safe: true }));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, organization_id: 'org-1', drill_id: 'drill-1', home_safe: true });
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 
   it.each<PilotRole>(['parent', 'athlete', 'volunteer', 'staff', 'board', 'platform_owner'])(

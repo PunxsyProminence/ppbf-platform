@@ -23,6 +23,8 @@ export const HOME_SAFE_NEEDS_LIBRARY_DRILL = 'Only a drill adopted from the libr
 export interface DrillHomeSafeResult {
   drill_id: string;
   home_safe: boolean;
+  /** False when the drill already had this value: nothing was written. */
+  changed: boolean;
 }
 
 /**
@@ -48,21 +50,21 @@ export async function setDrillHomeSafe(input: {
     throw new ConflictError(HOME_SAFE_NEEDS_LIBRARY_DRILL, 'HOME_SAFE_NEEDS_LIBRARY_DRILL');
   }
 
-  if (input.homeSafe) {
-    await query(
+  const written = input.homeSafe
+    ? await query<{ lineage_id: string }>(
       `insert into pilot.drill_home_safe_marks (organization_id, lineage_id)
        values ($1, $2)
-       on conflict (organization_id, lineage_id) do nothing`,
+       on conflict (organization_id, lineage_id) do nothing
+       returning lineage_id`,
       [input.organizationId, drill.lineage_id],
-    );
-  } else {
-    await query(
+    )
+    : await query<{ lineage_id: string }>(
       `delete from pilot.drill_home_safe_marks
-       where organization_id = $1 and lineage_id = $2`,
+       where organization_id = $1 and lineage_id = $2
+       returning lineage_id`,
       [input.organizationId, drill.lineage_id],
     );
-  }
-  return { drill_id: drill.drill_id, home_safe: input.homeSafe };
+  return { drill_id: drill.drill_id, home_safe: input.homeSafe, changed: written.length > 0 };
 }
 
 /**
