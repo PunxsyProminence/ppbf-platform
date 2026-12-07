@@ -157,6 +157,7 @@ const FLOOR_ROUTES = [
   'coach/drills', // OD-2026-11-17-009 ruling 4 (OW25-37 A)
   'coach/behavior-standards', // app scrub CF-24 (lane U1, SC2-2)
   'coach/cue-library', // app scrub CF-24 (lane U1, SC2-2)
+  'coach/doctrine', // lane DOC-1 (CAP-O-002)
   'coach/transfer-check', // app scrub CF-24 (lane U1, SC2-2)
   'coach/passbook', // app scrub CF-24 (lane U1, SC2-2)
   'coach/passbook-gaps', // app scrub CF-24 (lane U1, SC2-2)
