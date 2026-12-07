@@ -1,6 +1,6 @@
 // Guards the transaction of the coach-doctrine-entries migration runner (lane DOC-1, PR DOC-1a):
-// set local lock_timeout = '10s' is the first statement after BEGIN, before any DDL; COMMIT comes
-// only after readiness passes; a lock timeout or a failed readiness rolls back and surfaces, and a
+// set local lock_timeout = '10s' is the first statement after BEGIN, before any DDL; readiness is
+// read with search_path pinned to pg_catalog; COMMIT comes only after readiness passes; a lock timeout or a failed readiness rolls back and surfaces, and a
 // failed readiness names what failed. The form of pilot-apply-labelling-mode-sessions-migration.test.ts.
 // The pg client is stubbed; the SQL itself and the readiness query against a real catalog are
 // covered by src/server/pilot/coachDoctrine.pg.test.ts. The module is loaded in a real node
@@ -61,13 +61,13 @@ describe('pilot-apply-coach-doctrine-entries-migration transaction', () => {
   test('commits only after readiness passes', () => {
     const r = runStub(false, 'ready');
     expect(r.message).toBe('');
-    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'READINESS', 'COMMIT']);
+    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'set local search_path to pg_catalog', 'READINESS', 'COMMIT']);
   });
 
   test('a failed readiness names every piece that failed (a null counts as failed), rolls back and never commits', () => {
     const r = runStub(false, 'not_ready');
     expect(r.message).toBe('COACH_DOCTRINE_ENTRIES_NOT_READY:constraints_ready,index_ready');
-    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'READINESS', 'ROLLBACK']);
+    expect(r.statements).toEqual(['BEGIN', "set local lock_timeout = '10s'", 'MIGRATION_SQL', 'set local search_path to pg_catalog', 'READINESS', 'ROLLBACK']);
   });
 
   test('a lock timeout rolls back, never commits, and surfaces the error', () => {

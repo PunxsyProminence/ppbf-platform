@@ -254,6 +254,25 @@ describe('the coach-doctrine-entries table', () => {
     }
   });
 
+  // Codex finding on #2480: printed under a search_path holding pilot,
+  // pg_get_constraintdef drops the `pilot.` of a foreign key's target, so a
+  // connection configured that way read a correct table as not ready.
+  test("the real runner applies and re-applies when the connection's search_path holds pilot", async () => {
+    const runner = await nativeDynamicImport(pathToFileURL(RUNNER_PATH).href);
+    const apply = runner.applyMigrationTransaction as (c: Client, sql: string) => Promise<void>;
+    const scoped = await recreateDatabase(`${DATABASE_NAME}_search_path`);
+    try {
+      await scoped.query(await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres.sql'), 'utf8'));
+      await scoped.query('set search_path = pilot, public');
+      await expect(apply(scoped, migrationSql)).resolves.toBeUndefined();
+      await expect(apply(scoped, migrationSql)).resolves.toBeUndefined();
+      // set local ends with the transaction: the caller's search_path is left as it was.
+      expect((await scoped.query('show search_path')).rows[0].search_path).toBe('pilot, public');
+    } finally {
+      await scoped.end();
+    }
+  });
+
   // A table of this name made some other way survives `create table if not
   // exists`; readiness must refuse it rather than report it migrated (reviewer
   // finding on #2480: name-only checks passed all of these).
