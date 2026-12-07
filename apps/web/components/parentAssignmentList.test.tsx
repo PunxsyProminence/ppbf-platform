@@ -532,11 +532,11 @@ describe('recovery homework: the family sees it and marks it done', () => {
 
   test("an answer that arrives after the family switched child is not drawn under the other child", async () => {
     const SIBLING = { items: [{ ...assignment('b_breathe', 'Sibling breathing', 'assigned', { is_recovery: true }), athlete_id: 'ath_2' }], workouts: [] };
-    let release: (response: Response) => void = () => {};
+    const releases: Array<(response: Response) => void> = [];
     const base = installFetch(async (athleteId) => jsonResponse(athleteId === 'ath_1' ? RECOVERY : SIBLING));
     global.fetch = jest.fn(async (input: unknown, init?: RequestInit) => {
       if (String(input).includes('/api/pilot/progression/completions')) {
-        return new Promise<Response>((resolve) => { release = resolve; });
+        return new Promise<Response>((resolve) => { releases.push(resolve); });
       }
       return base(input, init);
     }) as unknown as typeof fetch;
@@ -549,11 +549,21 @@ describe('recovery homework: the family sees it and marks it done', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Second Child' }));
     });
     await screen.findByText('Sibling breathing');
+    // The second child's own tick is saving when the first child's answer lands.
     await act(async () => {
-      release(answer(201, { completion_id: 'c1' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Mark done: Sibling breathing' }));
     });
+    expect(screen.getByRole('button', { name: 'Mark done: Sibling breathing' })).toBeDisabled();
+    await act(async () => {
+      releases[0](answer(201, { completion_id: 'c1' }));
+    });
+    // The late answer neither shows here nor clears this child's saving state.
     expect(screen.queryByText('Marked done once. Your coach will see it.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Mark done: Sibling breathing' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Mark done: Sibling breathing' })).toBeDisabled();
+    await act(async () => {
+      releases[1](answer(201, { completion_id: 'c2' }));
+    });
+    expect(await within(card('Sibling breathing')).findByText('Marked done once. Your coach will see it.')).toBeInTheDocument();
   });
 });
 
