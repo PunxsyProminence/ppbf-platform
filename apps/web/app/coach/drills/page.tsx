@@ -1429,11 +1429,13 @@ function CoachDrillLibrary() {
                             >
                               {savingHomeSafe ? 'Saving…' : openReferenceHomeSafe ? 'Take off the home list' : 'Mark safe to do at home'}
                             </button>
-                            <p className="t-body">
-                              {retired
-                                ? 'Retired drills are not on the families\' home list. The mark is kept and counts again if the drill is restored.'
-                                : 'Parents in this gym read the drills marked safe to do at home on the Parent Hub.'}
-                            </p>
+                            {/* Where parents read the marked drills arrives with that screen
+                                (HOME-1b), so this says nothing of it until then. */}
+                            {retired && (
+                              <p className="t-body">
+                                Retired drills are not on the families&apos; home list. The mark is kept and counts again if the drill is restored.
+                              </p>
+                            )}
                             {homeSafeError && (
                               <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{homeSafeError}</p>
                             )}

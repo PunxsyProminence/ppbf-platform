@@ -338,7 +338,7 @@ describe('the drill-home-safe-marks migration', () => {
     expect(await marksOf(gym)).toHaveLength(1);
   });
 
-  test('refuses a database without pilot.drills.lineage_id, or whose table has another key or no tie to its gym, changing nothing', async () => {
+  test('refuses a database without pilot.drills.lineage_id, or whose table misses any property of the migration\'s own, changing nothing', async () => {
     const admin = new Client({ connectionString: connectionStringFor('postgres') });
     await admin.connect();
     await admin.query(`drop database if exists ${BARE_DATABASE_NAME}`);
@@ -354,22 +354,34 @@ describe('the drill-home-safe-marks migration', () => {
       await expect(applyMigrationTransaction(bare, sql)).rejects.toThrow(/DRILL_HOME_SAFE_MARKS_NOT_READY/);
 
       await bare.query('alter table pilot.drills add column lineage_id text');
-      await bare.query('create table pilot.drill_home_safe_marks (organization_id text, lineage_id text primary key)');
-      await expect(applyMigrationTransaction(bare, sql)).rejects.toThrow('DRILL_HOME_SAFE_MARKS_NOT_READY');
-      const { rows } = await bare.query<{ def: string }>(
-        `select pg_get_constraintdef(c.oid) as def from pg_constraint c
-         where c.conrelid = 'pilot.drill_home_safe_marks'::regclass and c.contype = 'p'`,
-      );
-      expect(rows).toEqual([{ def: 'PRIMARY KEY (lineage_id)' }]);
-
-      // The right key, but no tie to the gym: a mark would outlive its gym.
+      // A table left by something else is kept by `create table if not exists`,
+      // so the runner must read what is there. Each table below misses exactly
+      // one property the migration's own table has, and each is refused.
+      const column = {
+        organization: 'organization_id text not null references pilot.organizations(organization_id) on delete cascade',
+        lineage: 'lineage_id text not null',
+        markedAt: 'marked_at timestamptz not null default now()',
+        key: 'primary key (organization_id, lineage_id)',
+      };
+      const missingOne: Array<[string, string[]]> = [
+        ['keyed on the lineage alone', [column.organization, column.lineage, column.markedAt, 'primary key (lineage_id)']],
+        ['marked_at may be empty', [column.organization, column.lineage, 'marked_at timestamptz default now()', column.key]],
+        ['no tie to its gym', ['organization_id text not null', column.lineage, column.markedAt, column.key]],
+        ['a mark that outlives its gym', [column.organization.replace(' on delete cascade', ''), column.lineage, column.markedAt, column.key]],
+      ];
+      const outcomes: Array<[string, string]> = [];
+      for (const [label, columns] of missingOne) {
+        await bare.query('drop table if exists pilot.drill_home_safe_marks');
+        await bare.query(`create table pilot.drill_home_safe_marks (${columns.join(', ')})`);
+        const refusal = await applyMigrationTransaction(bare, sql).then(() => 'accepted', (error: Error) => error.message);
+        outcomes.push([label, refusal]);
+      }
+      expect(outcomes).toEqual(missingOne.map(([label]) => [label, 'DRILL_HOME_SAFE_MARKS_NOT_READY']));
+      // The table the migration itself would create is accepted: the cases above
+      // fail on what they miss, not on something else.
       await bare.query('drop table pilot.drill_home_safe_marks');
-      await bare.query(
-        `create table pilot.drill_home_safe_marks (
-           organization_id text not null, lineage_id text not null,
-           marked_at timestamptz not null default now(), primary key (organization_id, lineage_id))`,
-      );
-      await expect(applyMigrationTransaction(bare, sql)).rejects.toThrow('DRILL_HOME_SAFE_MARKS_NOT_READY');
+      await bare.query(`create table pilot.drill_home_safe_marks (${Object.values(column).join(', ')})`);
+      await applyMigrationTransaction(bare, sql);
     } finally {
       await bare.end();
     }
