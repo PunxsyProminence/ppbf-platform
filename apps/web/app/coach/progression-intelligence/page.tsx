@@ -1208,7 +1208,7 @@ export default function CoachProgressionIntelligencePage() {
                       <option value="">Select gap…</option>
                       {openGaps.map((g) => (
                         <option key={g.gap_id} value={g.gap_id}>
-                          [{g.gap_type}, {g.severity}] {g.gap_description.slice(0, 80)}
+                          [{g.gap_type.replaceAll('_', ' ')}, {g.severity}] {g.gap_description.slice(0, 80)}
                         </option>
                       ))}
                     </select>
@@ -1324,7 +1324,7 @@ export default function CoachProgressionIntelligencePage() {
                         <div className="flex-1">
                           <p className="font-semibold text-[color:var(--bone-100)]">{gap.gap_description}</p>
                           <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
-                            <span className="t-data text-[color:var(--bone-300)]">{gap.gap_type}</span>
+                            <span className="t-data text-[color:var(--bone-300)]">{gap.gap_type.replaceAll('_', ' ')}</span>
                             <span className="t-data text-[color:var(--bone-300)]">{gap.severity}</span>
                             <span className="t-data text-[color:var(--bone-400)]">{statusWords(gap.status)}</span>
                           </div>

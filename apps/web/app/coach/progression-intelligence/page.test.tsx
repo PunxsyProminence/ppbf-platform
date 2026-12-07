@@ -3025,6 +3025,26 @@ describe('recovery homework on the coach page', () => {
     expect(labels).toContain('[technique, high] Rear foot stays flat through the cross.');
   });
 
+  test('a Life skill need reads as words, not as its stored value, in the picker and the gap list', async () => {
+    const LIFE_GAP = { ...GAP, gap_id: 'gap-life', gap_type: 'life_skill', gap_description: 'Reset breath before homework.', severity: 'low' };
+    const base = recoveryFetch();
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!init?.method && String(input).includes('/progression/gaps')) {
+        return { ok: true, json: async () => ({ items: [GAP, RECOVERY_GAP, LIFE_GAP] }) } as Response;
+      }
+      return base(input, init);
+    });
+    await renderWithAthlete(fetchMock);
+    await screen.findByText('Reset breath before homework.');
+    expect(screen.queryByText('life_skill')).toBeNull();
+    expect(screen.getByText('life skill')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Assign drill' }));
+    });
+    const picker = screen.getByLabelText('Gap') as HTMLSelectElement;
+    expect(Array.from(picker.options).map((option) => option.textContent)).toContain('[life skill, low] Reset breath before homework.');
+  });
+
   // LIFE-SKILL HOMEWORK (lane LIFE-1, CAP-L-009; Overwatch GO on PR #2487).
   test('a life-skill assignment carries its own tag; recovery and other work do not', async () => {
     await renderWithAthlete(recoveryFetch([

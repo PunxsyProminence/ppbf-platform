@@ -53,7 +53,8 @@ function resolveSslConfig() {
 
 // Asserts the property the migration exists for: the gap_type constraint admits
 // 'recovery' and 'life_skill' alongside the six original values, by name and by quoted literal,
-// not merely that a constraint with some content exists.
+// not merely that a constraint with some content exists. The '_' in
+// 'life_skill' is escaped: in LIKE it would match any one character.
 const READINESS_QUERY = `
   select
     to_regclass('pilot.progression_gaps') is not null as table_ready,
@@ -70,7 +71,7 @@ const READINESS_QUERY = `
         and pg_get_constraintdef(oid) like '%''mental''%'
         and pg_get_constraintdef(oid) like '%''tactical''%'
         and pg_get_constraintdef(oid) like '%''recovery''%'
-        and pg_get_constraintdef(oid) like '%''life_skill''%'
+        and pg_get_constraintdef(oid) like '%''life\\_skill''%'
     ) as gap_type_vocabulary_ready
 `;
 
