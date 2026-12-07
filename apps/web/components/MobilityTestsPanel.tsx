@@ -70,6 +70,14 @@ async function fetchMobility(athleteId: string): Promise<MobilityPayload | null>
   }
 }
 
+/** The module's own wording for a refused entry (400, 404, 409); plain words for the rest. */
+function errorText(status: number, serverText: string | undefined): string {
+  if (status === 401) return 'Not saved: your sign-in has ended. Sign in again.';
+  if (status === 403) return 'Not saved: this account cannot change this athlete\'s record.';
+  if (status >= 500 || !serverText) return 'Not saved: something went wrong. Try again.';
+  return serverText;
+}
+
 const SIDE_LABEL = { left: 'Left', right: 'Right', none: 'No side' } as const;
 const ROLE_LABEL: Record<string, string> = { coach: 'coach', organization_admin: 'gym admin', admin: 'gym admin' };
 
@@ -91,11 +99,14 @@ export default function MobilityTestsPanel({ athleteId, athleteName }: { athlete
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async (): Promise<boolean> => {
+  // A reload after a save: a failed reload keeps what is on screen (and the save's message)
+  // rather than replacing the panel with "unavailable" after a reading was written.
+  const reload = useCallback(async (): Promise<boolean> => {
     const payload = await fetchMobility(athleteId);
+    if (!payload) return false;
     setData(payload);
-    setLoadState(payload ? 'loaded' : 'unavailable');
-    return payload !== null;
+    setLoadState('loaded');
+    return true;
   }, [athleteId]);
 
   useEffect(() => {
@@ -118,14 +129,14 @@ export default function MobilityTestsPanel({ athleteId, athleteName }: { athlete
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ athlete_id: athleteId, ...body }),
+        body: JSON.stringify({ ...body, athlete_id: athleteId }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
-        setMessage({ tone: 'error', text: payload.error ?? 'Not saved. Try again.' });
+        setMessage({ tone: 'error', text: errorText(response.status, payload.error) });
         return false;
       }
-      const reloaded = await load();
+      const reloaded = await reload();
       setMessage({ tone: 'ok', text: reloaded ? done : `${done} The list could not be reloaded; refresh to see it.` });
       return true;
     } catch {
@@ -144,16 +155,18 @@ export default function MobilityTestsPanel({ athleteId, athleteName }: { athlete
 
   async function submitReading(event: FormEvent) {
     event.preventDefault();
-    const entries = noSide
+    // An empty box is no reading (Number('') is 0, and a saved reading cannot be corrected).
+    const entries = (noSide
       ? [{ side: 'none', text: single }]
-      : [{ side: 'left', text: left }, { side: 'right', text: right }].filter((e) => e.text !== '');
+      : [{ side: 'left', text: left }, { side: 'right', text: right }]).filter((e) => e.text.trim() !== '');
     const readings = entries.map((e) => ({ side: e.side, value: Number(e.text) }));
-    if (!testId || !method || readings.length === 0 || readings.some((r) => !Number.isFinite(r.value))) {
+    const activeTestId = data?.mobility_tests.some((t) => t.active && t.protocol_id === testId) ? testId : '';
+    if (!activeTestId || !method || readings.length === 0 || readings.some((r) => !Number.isFinite(r.value))) {
       setMessage({ tone: 'error', text: 'Choose a test and how it was measured, and enter at least one reading.' });
       return;
     }
     const ok = await post(
-      { kind: 'mobility_readings', protocol_id: testId, administered_on: date || undefined, method, unit, readings, note },
+      { kind: 'mobility_readings', protocol_id: activeTestId, administered_on: date || undefined, method, unit, readings, note },
       'Mobility reading saved.',
     );
     if (ok) {
@@ -260,7 +273,7 @@ export default function MobilityTestsPanel({ athleteId, athleteName }: { athlete
           )}
           <div className="field">
             <label htmlFor="mobilityNote" className="t-label">Note (optional, staff only)</label>
-            <input id="mobilityNote" className="input input--kiosk" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Conditions, warm-up, anything that matters" />
+            <input id="mobilityNote" className="input input--kiosk" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Conditions, warm-up, set-up" />
           </div>
           <button type="submit" className="btn" disabled={saving}>Save mobility reading</button>
         </form>
@@ -308,6 +321,7 @@ export default function MobilityTestsPanel({ athleteId, athleteName }: { athlete
                 type="button"
                 className="btn"
                 disabled={saving}
+                aria-label={`${t.active ? 'Take off the list' : 'Put it back'}: ${t.name}`}
                 onClick={() => void post(
                   { kind: 'mobility_test_active', protocol_id: t.protocol_id, active: !t.active },
                   t.active ? 'Test taken off the list.' : 'Test put back on the list.',

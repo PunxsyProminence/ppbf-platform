@@ -22,7 +22,18 @@ jest.mock('@/components/RoleStandaloneView', () => ({
 }));
 
 // The mobility panel fetches on its own and has its own suite (MobilityTestsPanel.test.tsx).
-jest.mock('@/components/MobilityTestsPanel', () => ({ __esModule: true, default: () => null }));
+// Here it only records each mount, so the page's athlete key is pinned.
+const mockMobilityMounts: string[] = [];
+jest.mock('@/components/MobilityTestsPanel', () => {
+  const { useEffect } = jest.requireActual<typeof import('react')>('react');
+  return {
+    __esModule: true,
+    default: function MockMobilityPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
+      useEffect(() => { mockMobilityMounts.push(`${athleteId}|${athleteName}`); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+      return null;
+    },
+  };
+});
 
 const PAYLOAD = {
   ok: true,
@@ -254,6 +265,15 @@ test('a draft typed for one athlete is cleared when the coach switches athlete',
   });
   expect((screen.getByLabelText('Best of 3 (cm)') as HTMLInputElement).value).toBe('');
   expect((screen.getByLabelText('Jab System') as HTMLSelectElement).value).toBe('');
+});
+
+test('the mobility panel starts afresh for each athlete the coach picks (keyed by athlete)', async () => {
+  mockMobilityMounts.length = 0;
+  await chooseAthlete();
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+  });
+  expect(mockMobilityMounts).toEqual(['ath-1|Ana Boxer', 'ath-2|Ben Boxer']);
 });
 
 test('a slow load for the previous athlete never renders under the new one', async () => {

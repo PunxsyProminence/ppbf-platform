@@ -49,7 +49,7 @@ test('reads one athlete and lists readings by test, with side, unit, method and 
   await act(async () => { render(<MobilityTestsPanel athleteId="ath 1" athleteName="Sam" />); });
   expect(String(fetchMock.mock.calls[0][0])).toContain('/api/pilot/coach/assessments?athlete_id=ath%201');
   expect(screen.getByText('Mobility readings for Sam')).toBeTruthy();
-  expect(screen.getByText(/Left:/).textContent).toContain('Dec');
+  expect(screen.getByText(/Left:/).textContent).toMatch(/^December 1, 2026, Left: /);
   expect(screen.getByText('38 degrees')).toBeTruthy();
   expect(screen.getByText('Old test (test taken off the list)')).toBeTruthy();
   expect(screen.getByText(/Goniometer, coach\) — warm/)).toBeTruthy();
@@ -117,4 +117,60 @@ test('floor minimums: every field asks for the 55px kiosk floor by class, every 
   for (const button of buttons) expect(button.classList.contains('btn')).toBe(true);
   const box = document.querySelector('input[type="checkbox"]');
   expect(box?.closest('label')?.className).toContain('min-h-[var(--tap)]');
+});
+
+test('an empty no-side box is not a reading: nothing is posted, no 0 is saved', async () => {
+  await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" />); });
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'ppbf-mobility-knee-to-wall' } });
+  fireEvent.change(screen.getByLabelText('How it was measured'), { target: { value: 'tape_measure' } });
+  fireEvent.click(screen.getByLabelText('This test has no left and right'));
+  fireEvent.change(screen.getByLabelText('Reading (cm)'), { target: { value: '  ' } });
+  await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+  expect(posts()).toEqual([]);
+  expect(screen.getByRole('alert').textContent).toContain('enter at least one reading');
+  fireEvent.change(screen.getByLabelText('Reading (cm)'), { target: { value: '0' } });
+  await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+  expect(posts()).toEqual([expect.objectContaining({ readings: [{ side: 'none', value: 0 }] })]);
+});
+
+test('a save whose reload fails keeps the panel and says the reading was saved', async () => {
+  await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" />); });
+  fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) =>
+    (init?.method === 'POST' ? respond(201, { ok: true }) : respond(500, {})));
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'ppbf-mobility-hip-ir' } });
+  fireEvent.change(screen.getByLabelText('How it was measured'), { target: { value: 'goniometer' } });
+  fireEvent.change(screen.getByLabelText('Right (degrees)'), { target: { value: '41' } });
+  await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+  expect(screen.getByRole('status').textContent).toBe('Mobility reading saved. The list could not be reloaded; refresh to see it.');
+  expect(screen.queryByText(/Mobility readings unavailable/)).toBeNull();
+  expect(screen.getByText('38 degrees')).toBeTruthy();
+});
+
+test('a test taken off the list after it was chosen is no longer sent', async () => {
+  await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" />); });
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'ppbf-mobility-knee-to-wall' } });
+  fireEvent.change(screen.getByLabelText('How it was measured'), { target: { value: 'tape_measure' } });
+  fireEvent.change(screen.getByLabelText('Left (cm)'), { target: { value: '9' } });
+  const offList = { ...PAYLOAD, mobility_tests: PAYLOAD.mobility_tests.map((t) => ({ ...t, active: t.protocol_id === 'ppbf-mobility-hip-ir' })) };
+  fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) =>
+    (init?.method === 'POST' ? respond(200, { ok: true }) : respond(200, offList)));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Take off the list: Knee-to-wall (ankle)' })); });
+  await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+  expect(posts().filter((b) => b.kind === 'mobility_readings')).toEqual([]);
+  expect(screen.getByRole('alert').textContent).toContain('Choose a test');
+});
+
+test.each([
+  [401, { error: 'Unauthorized' }, 'Not saved: your sign-in has ended. Sign in again.'],
+  [403, { error: 'Forbidden: athlete does not belong to organization' }, "Not saved: this account cannot change this athlete's record."],
+  [500, { error: 'Internal server error' }, 'Not saved: something went wrong. Try again.'],
+  [409, { error: 'A test with this name is already in use in this gym.' }, 'A test with this name is already in use in this gym.'],
+])('a refused save (%i) says so in plain words', async (status, body, shown) => {
+  await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" />); });
+  fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) =>
+    (init?.method === 'POST' ? respond(status, body) : respond(200, PAYLOAD)));
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Wrist extension' } });
+  fireEvent.change(screen.getByLabelText('How it is done'), { target: { value: 'Palm flat' } });
+  await act(async () => { fireEvent.click(screen.getByText('Add test')); });
+  expect(screen.getByRole('alert').textContent).toBe(shown);
 });
