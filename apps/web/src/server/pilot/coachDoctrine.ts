@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
 import { getStaffAuthorName } from './achievements';
+import type { PilotRole } from './contracts';
 import { query, queryOne } from './db';
 import { ForbiddenError, ValidationError } from './errors';
+import { roleEquals } from './roleAlias';
 
 // Coach doctrine (core capability CAP-O-002; lane DOC-1, plan
 // docs/current/DOC1_COACH_DOCTRINE_PLAN.md). The gym's own written coaching
@@ -38,8 +40,11 @@ export const COACH_DOCTRINE_BODY_MAX = 8000;
  */
 export const COACH_DOCTRINE_WRITER_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
+// roleEquals, the one alias-aware role answer (roleAlias.ts), not an exact
+// .includes: requireRoleAlias.test.ts holds every exact role match to account.
 function assertWriter(writer: DoctrineWriter): void {
-  if (!(COACH_DOCTRINE_WRITER_ROLES as readonly string[]).includes(writer.role)) {
+  const role = writer.role as PilotRole;
+  if (!COACH_DOCTRINE_WRITER_ROLES.some((allowed) => roleEquals(role, allowed))) {
     throw new ForbiddenError('Only coaches and admins write the doctrine.');
   }
 }
