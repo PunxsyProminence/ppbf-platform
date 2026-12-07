@@ -2534,6 +2534,34 @@ describe('proposed route changes (ROUTE-1)', () => {
     ]);
   });
 
+  test('ROUTE-1b: while an Apply saves and re-reads, no edit form can be opened or saved', async () => {
+    let release: () => void = () => undefined;
+    await renderPage({
+      blocks: [
+        activeBlock({ target: plannedTarget('2026-10-20') }),
+        blockRow({ block_id: 'blk-2', title: 'Spring block', ends_on: '2026-11-30' }),
+      ],
+      holdWrite: () => new Promise<void>((resolve) => { release = resolve; }),
+    });
+    await pickAthlete('ath-1');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit block' })[0]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply: change end date' }));
+    });
+
+    expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    for (const button of screen.getAllByRole('button', { name: 'Edit block' })) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+    await act(async () => {
+      release();
+    });
+    for (const button of screen.getAllByRole('button', { name: 'Edit block' })) {
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+    }
+  });
+
   test('a refused apply shows the server words and keeps the proposal', async () => {
     await renderPage({
       blocks: [activeBlock({ target: plannedTarget('2026-10-20') })],

@@ -1248,7 +1248,8 @@ export default function CoachDevelopmentBlocksPage() {
         void loadObjectives(proposal.block_id);
       }
       // ROUTE-1b: keep an open edit form in step, or its next Save would put the
-      // old end date back. Only the date moves; unsaved typing is kept.
+      // old end date back. Only the date moves; unsaved typing is kept. No form
+      // can be opened or saved until this Apply's re-read finishes (buttons below).
       if (change.kind === 'set_ends_on' && editingId === proposal.block_id) {
         setEditForm((prior) => ({ ...prior, ends_on: change.to }));
       }
@@ -2095,7 +2096,9 @@ export default function CoachDevelopmentBlocksPage() {
                           <button
                             type="button"
                             onClick={() => void saveEdit(block.block_id)}
-                            disabled={editBusy}
+                            /* ROUTE-1b: also held while a proposal saves and re-reads, so the
+                               form cannot send a date the proposal has just replaced. */
+                            disabled={editBusy || proposalBusyKey !== null}
                             className="btn disabled:cursor-not-allowed disabled:opacity-60"
                           >
                             {editBusy ? 'Saving…' : 'Save changes'}
@@ -2106,7 +2109,12 @@ export default function CoachDevelopmentBlocksPage() {
                         </div>
                       </div>
                     ) : (
-                      <button type="button" onClick={() => beginEdit(block)} className="btn btn--ghost">
+                      <button
+                        type="button"
+                        onClick={() => beginEdit(block)}
+                        disabled={proposalBusyKey !== null}
+                        className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
+                      >
                         Edit block
                       </button>
                     )}
