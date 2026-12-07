@@ -21,6 +21,7 @@ import SentToYourAthlete from './SentToYourAthlete';
 import { cardPhotoUrl, type FightCardPayload } from './profileClient';
 import { cx } from './uiStyles';
 import ParentFamilyGoals from './ParentFamilyGoals';
+import ParentHomeExercises from './ParentHomeExercises';
 import ParentResources from './ParentResources';
 import { apiBase } from '@/lib/apiBase';
 import { readChosenChild, rememberChosenChild } from '@/src/lib/chosenChild';
@@ -2320,6 +2321,10 @@ export default function ParentHub() {
               ) : (
                 <p className="t-muted">Unavailable - no child selected.</p>
               )}
+              {/* Lane HOME-1 (CAP-L-014): the gym's drills its coaches marked
+                  safe to do at home. The gym's list, not a child's, so it shows
+                  with or without a child selected. */}
+              <ParentHomeExercises />
             </div>
           )}
 
