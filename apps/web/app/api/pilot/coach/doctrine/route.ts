@@ -13,7 +13,7 @@ import {
 } from '@/src/server/pilot/coachDoctrine';
 import type { PilotRole } from '@/src/server/pilot/contracts';
 import { ValidationError } from '@/src/server/pilot/errors';
-import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { hiddenNotFound, isUuid, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
 export const runtime = 'nodejs';
 
@@ -55,7 +55,11 @@ const writerOf = (principal: PilotPrincipal) => ({
   role: principal.role,
 });
 
-/** One audit row per write; the entry's words are never copied into it. */
+/**
+ * One audit row per write; the entry's words are never copied into it. Not
+ * mirrored to SHADOW's events: SHADOW reading the doctrine is out of this
+ * lane's scope (reviewer finding on #2488).
+ */
 async function audit(
   principal: PilotPrincipal,
   eventType: 'create' | 'update',
@@ -70,6 +74,7 @@ async function audit(
     entity_type: 'coach_doctrine_entry',
     entity_id: item.entry_id,
     details: { action, area: item.area },
+    shadow_mirror: false,
   });
 }
 
@@ -110,7 +115,11 @@ export async function PATCH(request: NextRequest) {
     const body = await readBody(request);
     const entryId = typeof body.entry_id === 'string' ? body.entry_id.trim() : '';
     if (!entryId) throw new ValidationError('Missing entry_id.');
+    // Ids are randomUUID()s: anything else names no entry, and answers as one
+    // that does not exist (a NUL never reaches the database as a 500).
+    if (!isUuid(entryId)) return hiddenNotFound();
 
+    // An edit replaces the whole entry: title, text and area (none if left out).
     if (body.action === 'edit') {
       const content = normalizeDoctrineContent(body);
       const item = await editDoctrineEntry(writerOf(principal), entryId, content);

@@ -93,7 +93,7 @@ test('editing sends the whole entry with its id; no area is sent as none', async
   const calls = mockFetch([ENTRY]);
   await renderPage();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit "Hands up"' }));
   expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Hands up');
   fireEvent.change(screen.getByLabelText('Area'), { target: { value: '' } });
   await act(async () => {
@@ -111,12 +111,12 @@ test('retire asks first, and sends nothing if the coach says no', async () => {
 
   const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retire "Hands up"' }));
   });
   expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
 
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retire "Hands up"' }));
   });
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ action: 'retire', entry_id: 'entry-1' });
@@ -134,6 +134,12 @@ test('showing retired entries asks the server for them', async () => {
 test('an empty doctrine says nobody has written it down; a failed read says entries may exist', async () => {
   mockFetch([]);
   await renderPage();
+  // Without retired entries, empty does not mean none was ever written.
+  expect(screen.getByText('No entries in use')).toBeTruthy();
+  expect(screen.queryByText('No entries yet')).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByLabelText('Show retired entries'));
+  });
   expect(screen.getByText('No entries yet')).toBeTruthy();
   cleanup();
 
@@ -141,6 +147,7 @@ test('an empty doctrine says nobody has written it down; a failed read says entr
   await renderPage();
   expect(screen.getByText(/Entries may exist that are not shown here/)).toBeTruthy();
   expect(screen.queryByText('No entries yet')).toBeNull();
+  expect(screen.queryByText('No entries in use')).toBeNull();
 });
 
 test('an area no longer on the list stays visible, as stored, and is kept in view when edited', async () => {
@@ -148,7 +155,104 @@ test('an area no longer on the list stays visible, as stored, and is kept in vie
   await renderPage();
   expect(screen.getByRole('heading', { name: 'nutrition' })).toBeTruthy();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit "Hands up"' }));
   const select = screen.getByLabelText('Area') as HTMLSelectElement;
   expect(select.value).toBe('nutrition');
+});
+
+// Reviewer findings on #2488 (second reviewer).
+
+type Handler = (call: Call) => { status: number; payload: unknown };
+function mockFetchWith(handler: Handler) {
+  const calls: Call[] = [];
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call = { url: String(input), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null };
+    calls.push(call);
+    const { status, payload } = handler(call);
+    return { ok: status < 400, status, json: async () => payload } as Response;
+  }) as unknown as typeof fetch;
+  return calls;
+}
+const OTHER = { ...ENTRY, entry_id: 'entry-3', title: 'Bow in', body: 'At the start of every class.', area: 'conduct' };
+
+test('retiring another entry keeps the draft being written', async () => {
+  mockFetchWith(() => ({ status: 200, payload: { items: [ENTRY, OTHER], item: OTHER } }));
+  await renderPage();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit "Hands up"' }));
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Hands up, always' } });
+  jest.spyOn(window, 'confirm').mockReturnValue(true);
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Retire "Bow in"' }));
+  });
+  expect(screen.getByText('Entry retired.')).toBeTruthy();
+  expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Hands up, always');
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeTruthy();
+});
+
+test('an edit of an entry retired elsewhere ends edit mode, keeps the text, says so, and reloads', async () => {
+  const calls = mockFetchWith((call) => (call.method === 'PATCH'
+    ? { status: 404, payload: { error: 'Not found' } }
+    : { status: 200, payload: { items: [ENTRY] } }));
+  await renderPage();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit "Hands up"' }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+  });
+  expect(screen.getByText('That entry was retired elsewhere. Your text is kept in the form.')).toBeTruthy();
+  expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Hands up');
+  expect(screen.getByRole('button', { name: 'Add entry' })).toBeTruthy();
+  expect(calls.filter((c) => c.method === 'GET')).toHaveLength(2);
+});
+
+test('a failed write reloads the list, so an entry saved before the error shows and is not added twice', async () => {
+  let saved = false;
+  mockFetchWith((call) => {
+    if (call.method === 'POST') { saved = true; return { status: 500, payload: { error: 'Internal server error' } }; }
+    return { status: 200, payload: { items: saved ? [ENTRY] : [] } };
+  });
+  await renderPage();
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Hands up' } });
+  fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'Always.' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Add entry' }));
+  });
+  expect(screen.getByText('Internal server error')).toBeTruthy();
+  expect(screen.getByText('Always, every round.')).toBeTruthy();
+});
+
+test('a load that works clears the warning a failed load left', async () => {
+  let fail = true;
+  mockFetchWith(() => (fail
+    ? { status: 500, payload: { error: 'Internal server error' } }
+    : { status: 200, payload: { items: [ENTRY] } }));
+  await renderPage();
+  expect(screen.getByText(/Entries may exist that are not shown here/)).toBeTruthy();
+  fail = false;
+  await act(async () => {
+    fireEvent.click(screen.getByLabelText('Show retired entries'));
+  });
+  expect(screen.getByText('Always, every round.')).toBeTruthy();
+  expect(screen.queryByText(/Entries may exist/)).toBeNull();
+});
+
+test('an older load that lands last never replaces a newer one', async () => {
+  let release: (() => void) | undefined;
+  let first = true;
+  global.fetch = jest.fn(async () => {
+    if (first) {
+      first = false;
+      await new Promise<void>((resolve) => { release = resolve; });
+      return { ok: true, status: 200, json: async () => ({ items: [] }) } as Response;
+    }
+    return { ok: true, status: 200, json: async () => ({ items: [ENTRY], item: ENTRY }) } as Response;
+  }) as unknown as typeof fetch;
+  await renderPage();
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Hands up' } });
+  fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'Always.' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Add entry' }));
+  });
+  expect(screen.getByText('Always, every round.')).toBeTruthy();
+  await act(async () => { release?.(); });
+  expect(screen.getByText('Always, every round.')).toBeTruthy();
 });
