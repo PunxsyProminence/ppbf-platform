@@ -21,6 +21,7 @@ import SentToYourAthlete from './SentToYourAthlete';
 import { cardPhotoUrl, type FightCardPayload } from './profileClient';
 import { cx } from './uiStyles';
 import ParentFamilyGoals from './ParentFamilyGoals';
+import ParentHomeExercises from './ParentHomeExercises';
 import ParentResources from './ParentResources';
 import { apiBase } from '@/lib/apiBase';
 import { readChosenChild, rememberChosenChild } from '@/src/lib/chosenChild';
@@ -1913,6 +1914,7 @@ export default function ParentHub() {
                 usage={[
                   'Review what is being worked on now and when it is due',
                   'Make time and space for the practice at home',
+                  'Recovery homework: press Mark done when it has been done at home, and the coach sees it',
                   'Open Progress Visibility for the logged work'
                 ]}
                 mistakes={[
@@ -2320,6 +2322,10 @@ export default function ParentHub() {
               ) : (
                 <p className="t-muted">Unavailable - no child selected.</p>
               )}
+              {/* Lane HOME-1 (CAP-L-014): the gym's drills its coaches marked
+                  safe to do at home. The gym's list, not a child's, so it shows
+                  with or without a child selected. */}
+              <ParentHomeExercises />
             </div>
           )}
 
