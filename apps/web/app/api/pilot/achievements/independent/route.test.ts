@@ -2,7 +2,6 @@ import { NextRequest } from 'next/server';
 
 import { GET, POST } from './route';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
-import { NotFoundError } from '@/src/server/pilot/errors';
 import { query } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import {
@@ -218,9 +217,9 @@ describe('POST /api/pilot/achievements/independent', () => {
 
   it('a coach the athlete-record rule refuses writes nothing', async () => {
     mockPrincipal.mockResolvedValue(principal('coach'));
-    mockAccess.mockRejectedValue(new NotFoundError('Athlete not found.'));
+    mockAccess.mockRejectedValue(new Error('Forbidden: athlete does not belong to organization'));
     const res = await POST(postRequest(markBody));
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(403);
     expect(mockMark).not.toHaveBeenCalled();
   });
 
