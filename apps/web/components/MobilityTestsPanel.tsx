@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
+import { leftRightDifferences, type LeftRightLine } from '@/src/lib/mobilityDifference';
 
 /*
  * Mobility tests for ONE athlete (lane PHYS-1a, CAP-D-019): a coach records a
@@ -11,7 +12,8 @@ import { formatGymDay } from '@/src/lib/gymTime';
  * measured, a note -- and reads that athlete's own readings back by date. The
  * gym's test list is data the coach changes here (add, take off, put back).
  * Nothing is added up, ranked, compared with anyone else or labelled good or
- * bad. Mounted by app/coach/assessments/page.tsx, keyed by athlete, so a
+ * bad; the one comparison is an athlete's own left beside right on one date,
+ * as information (PHYS-1b, src/lib/mobilityDifference.ts). Mounted by app/coach/assessments/page.tsx, keyed by athlete, so a
  * switch of athlete starts from nothing.
  */
 
@@ -36,6 +38,7 @@ interface MobilityReading {
   method: string;
   assessor_role: string | null;
   note: string;
+  recorded_at: string;
 }
 
 interface Choice {
@@ -208,6 +211,14 @@ export default function MobilityTestsPanel({ athleteId, athleteName }: { athlete
   const unitLabel = (id: string) => data.mobility_units.find((u) => u.id === id)?.label ?? id;
   const methodLabel = (id: string) => data.mobility_methods.find((m) => m.id === id)?.label ?? id;
   const testsWithReadings = [...new Set(data.mobility_readings.map((r) => r.protocol_id))];
+  // PHYS-1b: left beside right per test and date, as information (mobilityDifference.ts).
+  const leftRight = leftRightDifferences(data.mobility_readings);
+  const amount = (value: number, unit: string) => `${value} ${unitLabel(unit)}`;
+  const leftRightText = (l: LeftRightLine) => (l.kind === 'different_units'
+    ? `${day(l.administered_on)}: left ${amount(l.left, l.left_unit)}, right ${amount(l.right, l.right_unit)}. Not compared: different units.`
+    : `${day(l.administered_on)}: left ${amount(l.left, l.unit)}, right ${amount(l.right, l.unit)}; ${
+      l.reads_more === 'same' ? 'both sides read the same' : `${l.reads_more} reads ${amount(l.difference, l.unit)} more`}.${
+      l.methods ? ` Measured differently: left by ${methodLabel(l.methods.left)}, right by ${methodLabel(l.methods.right)}.` : ''}`);
 
   return (
     <>
@@ -307,6 +318,27 @@ export default function MobilityTestsPanel({ athleteId, athleteName }: { athlete
           );
         })}
       </section>
+
+      {leftRight.length > 0 && (
+        <section className={box}>
+          <h2 className="t-eyebrow">{heading('Left and right')}</h2>
+          {leftRight.map((test) => (
+            <div key={test.protocol_id}>
+              <h3 className="t-label">{test.test_name}{test.test_active ? '' : ' (test taken off the list)'}</h3>
+              <ul className="mt-[var(--s1)] space-y-[var(--s1)]">
+                {test.lines.map((l) => <li key={l.administered_on}>{leftRightText(l)}</li>)}
+              </ul>
+            </div>
+          ))}
+          {data.mobility_readings_truncated && (
+            <p className={`t-body ${muted}`}>Older dates may be missing here: only the newest readings were read.</p>
+          )}
+          <p className="t-body">
+            A difference between sides is information to look into, not a verdict. Some difference can be normal or
+            useful: a boxer&apos;s lead and rear side do different work.
+          </p>
+        </section>
+      )}
 
       <section className={box}>
         <h2 className="t-eyebrow">The gym&apos;s mobility tests</h2>
