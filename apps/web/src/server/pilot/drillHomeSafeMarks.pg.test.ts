@@ -83,7 +83,7 @@ jest.mock('./audit', () => ({ writePilotAuditEvent: jest.fn(async () => undefine
 
 import { HOME_SAFE_NEEDS_LIBRARY_DRILL, readReferenceHomeSafe, setDrillHomeSafe } from './drillHomeSafeMarks';
 import { promoteReferenceDrill } from './drills';
-import { reinstateDrillVersion } from './drillVersioning';
+import { reinstateDrillVersion, updateDrillToReferenceVersion } from './drillVersioning';
 import { ConflictError, NotFoundError } from './errors';
 
 jest.setTimeout(180_000);
@@ -145,14 +145,19 @@ async function newGym(label: string): Promise<string> {
 }
 
 /** One reference drill version, no children: nothing here reads them. */
-async function insertReference(organizationId: string, drillId: string, name: string): Promise<void> {
+async function insertReference(
+  organizationId: string,
+  drillId: string,
+  name: string,
+  newerVersionOf?: string,
+): Promise<void> {
   await client.query(
     `insert into pilot.drill_library
-       (organization_id, drill_id, lineage_id, version, name, discipline, category, difficulty,
+       (organization_id, drill_id, lineage_id, version, supersedes_drill_id, name, discipline, category, difficulty,
         target_behavior, purpose, standard_setup, execution, what_good_looks_like, what_bad_looks_like)
-     values ($1,$2,$2,1,$3,'boxing','footwork','intermediate',
+     values ($1,$2,coalesce($4,$2),case when $4::text is null then 1 else 2 end,$4,$3,'boxing','footwork','intermediate',
              $3 || ' target.', $3 || ' purpose.', $3 || ' setup.', $3 || ' execution.', $3 || ' good.', $3 || ' bad.')`,
-    [organizationId, drillId, name],
+    [organizationId, drillId, name, newerVersionOf ?? null],
   );
 }
 
@@ -328,7 +333,7 @@ describe('the drill-home-safe-marks migration', () => {
     expect(await marksOf(gym)).toHaveLength(1);
   });
 
-  test('refuses a database without pilot.drills.lineage_id, and one whose table has another key, changing nothing', async () => {
+  test('refuses a database without pilot.drills.lineage_id, or whose table has another key or no tie to its gym, changing nothing', async () => {
     const admin = new Client({ connectionString: connectionStringFor('postgres') });
     await admin.connect();
     await admin.query(`drop database if exists ${BARE_DATABASE_NAME}`);
@@ -351,6 +356,15 @@ describe('the drill-home-safe-marks migration', () => {
          where c.conrelid = 'pilot.drill_home_safe_marks'::regclass and c.contype = 'p'`,
       );
       expect(rows).toEqual([{ def: 'PRIMARY KEY (lineage_id)' }]);
+
+      // The right key, but no tie to the gym: a mark would outlive its gym.
+      await bare.query('drop table pilot.drill_home_safe_marks');
+      await bare.query(
+        `create table pilot.drill_home_safe_marks (
+           organization_id text not null, lineage_id text not null,
+           marked_at timestamptz not null default now(), primary key (organization_id, lineage_id))`,
+      );
+      await expect(applyMigrationTransaction(bare, sql)).rejects.toThrow('DRILL_HOME_SAFE_MARKS_NOT_READY');
     } finally {
       await bare.end();
     }
@@ -448,5 +462,34 @@ describe('setDrillHomeSafe and readReferenceHomeSafe (real database)', () => {
     await setDrillHomeSafe({ organizationId: gym, drillId: reinstated.drill_id, homeSafe: true });
     expect(await marksOf(gym)).toEqual([drillId]);
     expect(await readReferenceHomeSafe(gym, referenceId)).toBe(true);
+  });
+
+  test('stays with the gym\'s drill through "Update to newer version" (D1), read from either reference version', async () => {
+    const { gym, referenceId, drillId } = await gymRunning('update-in-place');
+    // A library revision the way the content import writes one
+    // (referenceDrillVersions.pg.test.ts, revise): the head is stamped
+    // superseded first, then the next version joins its lineage.
+    await client.query(
+      `update pilot.drill_library set superseded_at = now() where organization_id = $1 and drill_id = $2`,
+      [gym, referenceId],
+    );
+    await insertReference(gym, 'ref-jab-v2', 'Jab return', referenceId);
+    await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: true });
+    // No drill of this gym pins the newer version yet: nothing to mark there.
+    expect(await readReferenceHomeSafe(gym, 'ref-jab-v2')).toBeNull();
+
+    const { drill: updated } = await updateDrillToReferenceVersion({
+      organizationId: gym,
+      drillId,
+      referenceDrillId: 'ref-jab-v2',
+      content: { name: 'Jab return', category: 'footwork', focus: 'Jab return focus.', cues: [], difficulty: 'intermediate' },
+      actorAccountId: 'coach-1',
+      actorRole: 'coach',
+    });
+
+    expect(updated.reference_drill_id).toBe('ref-jab-v2');
+    expect(await readReferenceHomeSafe(gym, 'ref-jab-v2')).toBe(true);
+    expect(await readReferenceHomeSafe(gym, referenceId)).toBe(true);
+    expect(await marksOf(gym)).toEqual([drillId]);
   });
 });

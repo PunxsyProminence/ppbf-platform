@@ -1,6 +1,6 @@
 # HOME-1 plan: parent-safe exercise library (CAP-L-014)
 
-Lane HOME-1, started by App Overwatch 2026-12-07 under Jason's finish plan ("Q1 A, Q2 A") and OD-2026-12-03-011 ("i want to get everything started that missing"). Plan only; nothing is built before "OVERWATCH: GO".
+Lane HOME-1, started by App Overwatch 2026-12-07 under Jason's finish plan ("Q1 A, Q2 A") and OD-2026-12-03-011 ("i want to get everything started that missing"). Planned before any build; Overwatch gave "OVERWATCH: GO" on PR #2482 for HOME-1a, then HOME-1b stacked on it, and answered Q1 with A (section 8). HOME-1a is built in PR #2482.
 
 Base: `origin/main` at `1537481c` (after #2478). Paths are under `apps/web/` unless shown. Labels: OBSERVED = read in the file at that line; INFERRED = my reading.
 
@@ -19,10 +19,10 @@ Rulings checked (OWNER_DECISIONS.md, any wording: "home", "parent-safe", "exerci
 
 ## 2. What I will build (smallest version)
 
-1. **A home-safe mark per gym drill.** A coach or organization admin of the gym marks one of the gym's adopted drills "Safe to do at home", or clears it, on the drill's existing panel on the coach drill page, beside Retire. One yes/no per drill; nothing else is recorded with it.
+1. **A home-safe mark per gym drill.** A coach or organization admin of the gym marks one of the gym's adopted drills "Safe to do at home", or clears it, on the drill's existing panel on the coach drill page, beside Retire. A retired drill is off the families' list but keeps its mark (Q1 = A), so the control shows on it too and the mark can be cleared there. One yes/no per drill; nothing else is recorded with it.
 2. **Parents read the marked drills, read only.** On the Parent Hub's Resources tab, a new section "Exercises to do at home" lists the gym's marked drills through `GET /api/pilot/drill-library?home_safe=1`, in the existing athlete projection: name, purpose, setup, execution, cues. Nothing is added to the projection.
 
-The mark is information. It blocks, gates and warns nothing; a coach still decides on the floor (AGENT_KERNEL.md "Authority doctrine"). No new warning or disclaimer goes on the parent screen (CLOUD_LANE_RULES, Jason's L1 rule). There is no extra refusal for contact drills: whether a drill is safe at home is the coach's call (INFERRED from the authority doctrine; if Overwatch wants one, say so in the GO).
+The mark is information. It blocks, gates and warns nothing; a coach still decides on the floor (AGENT_KERNEL.md "Authority doctrine"). No new warning or disclaimer goes on the parent screen (CLOUD_LANE_RULES, Jason's L1 rule). There is no extra refusal for contact drills: whether a drill is safe at home is the coach's call (Overwatch, GO comment on #2482: "No extra refusal for contact drills.").
 
 ## 3. Storage: one new table, one migration
 
@@ -38,7 +38,7 @@ The mark is information. It blocks, gates and warns nothing; a coach still decid
 
 Primary key `(organization_id, lineage_id)`. A row means "marked"; clearing deletes the row. No account id column (who marked it is in the audit event, below), no athlete data, no drop, no change to any existing table. Idempotent (`create table if not exists`), no `begin;`/`commit;` (the runner opens the transaction).
 
-**Why keyed on the gym's drill lineage, not a column:** a column on `pilot.drills` would have to be copied by each of the three versioning inserts, and a column on `pilot.drill_library` would make the mark a new library version the gym must re-adopt. Keyed on `(organization_id, lineage_id)` the mark stays with the gym's drill through proposals, reinstate and "Update to newer version", and touches no versioning code. See Q1: if Overwatch prefers that a new version clears the mark, the design changes.
+**Why keyed on the gym's drill lineage, not a column:** a column on `pilot.drills` would have to be copied by each of the three versioning inserts, and a column on `pilot.drill_library` would make the mark a new library version the gym must re-adopt. Keyed on `(organization_id, lineage_id)` the mark stays with the gym's drill through proposals, reinstate and "Update to newer version", and touches no versioning code. Overwatch chose this (Q1 = A, section 8).
 
 ## 4. Who can read and write what
 
@@ -82,6 +82,8 @@ Route tests (mocked) carry the role matrix: PATCH `home_safe` refused 403 for pa
 Athlete-specific assignment, completion tracking, any athlete data, SHADOW (all out of scope). A drill detail view for parents (stop rules, scale levels) in the parent section: the route already serves it to parents (D9), but the smallest version is the list; a later lane can add an "Open" view. No new tab (the section goes in Resources).
 
 ## 8. Questions
+
+**ANSWERED (Overwatch, GO comment on #2482: "A, it stays.").** The question as asked:
 
 **QUESTION FOR App Overwatch: does a drill's home-safe mark stay when the gym moves to a newer version of that drill?**
 - **A (recommended): it stays.** The mark belongs to the gym's drill (its lineage), so "Update to newer version", an adopted change proposal and a reinstate keep it. A coach clears it with one click if the new version is not safe at home.
