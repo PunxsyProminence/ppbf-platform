@@ -61,8 +61,8 @@ Nothing rules on an independent-execution mark. No conflict found.
   | `drill_id` | text, not null; the version the coach picked; composite FK to `pilot.drills` |
   | `performed_on` | date, not null |
   | `evidence_kind` | text: `session`, `attempt` or `note` |
-  | `session_id` | text, null; composite FK to `pilot.sessions` |
-  | `attempt_id` | text, null; composite FK to `pilot.training_attempts` |
+  | `session_id` | text, null; composite FK to `pilot.sessions`, on delete cascade |
+  | `attempt_id` | text, null; composite FK to `pilot.training_attempts`, on delete cascade |
   | `note` | text, not null, default `''`, CHECK at most 140 characters |
   | `marked_by_account_id` | text, null; FK to `pilot.accounts` **on delete set null** |
   | `marked_at` | timestamptz, set by the guard to the database's clock |
@@ -79,8 +79,9 @@ Nothing rules on an independent-execution mark. No conflict found.
     - a writer without an active coach, organization_admin or admin seat in this gym, on the mark and on the withdrawal.
     - After insert, the only change is the withdrawal. It is final: no un-withdraw, and nothing else on the row changes. From a cascade, only an account removal's set-null is admitted.
   - **Staff account references** follow GOAL-1a: nullable, `ON DELETE SET NULL`.
-    - The retention purge hard-deletes accounts (`scripts/pilot-cleanup-deleted-data.mjs:2218`), so a plain FK would block it.
+    - The retention purge hard-deletes guardian accounts today (`scripts/pilot-cleanup-deleted-data.mjs:2218`); set-null means no account delete, then or later, is ever blocked by a mark.
     - `pilot.athlete_milestones.awarded_by_account_id` is a nullable text with no FK at all (`achievements_migration.sql:235`). That keeps a dangling id; set-null does not.
+  - **The evidence cascades** (SKILL-1a review). A session can be moved to another athlete (`src/server/pilot/entities.ts` `upsertSession` sets `athlete_id`), and a mark citing it must not then block the retention purge of the session's new owner. A mark goes with the session or attempt it rests on, as `session_staff_notes` and `training_attempt_reviews` do. SKILL-1a2's reader re-checks that the evidence is still the athlete's.
   - A readiness guard refuses to run without `pilot.drills.lineage_id` and the attempts table.
   - Idempotent; no `begin;`/`commit;`. The runner checks every column, constraint, index, the trigger (enabled) and the guard's refusals against the catalog, with `search_path` pinned to `pg_catalog` (`fd656a24`).
   - No column for a score, count, rank or expiry.
