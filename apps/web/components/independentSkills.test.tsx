@@ -13,13 +13,9 @@
  * nothing, and a failed read is never shown as an empty one.
  */
 
-import { act, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 
 import IndependentSkills from './IndependentSkills';
-
-function jsonResponse(body: unknown, ok = true): Response {
-  return { ok, json: async () => body } as unknown as Response;
-}
 
 const MARKS = [
   { drill_name: 'Jab-cross', performed_on: '2026-10-04', evidence_kind: 'session', note: 'Ran the whole round, no cue.', marked_by_name: 'Coach Oak' },
@@ -27,14 +23,17 @@ const MARKS = [
 ];
 
 let calls: Array<{ url: string; method: string }> = [];
+let bodiesRead = 0;
 let answer: { ok: boolean; body: unknown } = { ok: true, body: { ok: true, items: MARKS } };
 
 beforeEach(() => {
   calls = [];
+  bodiesRead = 0;
   answer = { ok: true, body: { ok: true, items: MARKS } };
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: String(input), method: init?.method ?? 'GET' });
-    return jsonResponse(answer.body, answer.ok);
+    const { body, ok } = answer;
+    return { ok, json: async () => { bodiesRead += 1; return body; } } as unknown as Response;
   }) as unknown as typeof fetch;
 });
 
@@ -57,7 +56,7 @@ describe('IndependentSkills', () => {
     const section = screen.getByRole('region', { name: 'On your own' });
     const rows = section.querySelectorAll('li');
     expect(rows).toHaveLength(2);
-    expect(rows[0].textContent).toBe('Jab-cross · Oct 4, 2026 · seen in a session · Coach OakRan the whole round, no cue.');
+    expect(rows[0].textContent).toBe('Jab-cross · Oct 4, 2026 · seen in a session · Coach Oak“Ran the whole round, no cue.”');
     expect(rows[1].textContent).toBe('Slip line · Nov 30, 2026 · from the coach’s note · Maple');
     expect(section.textContent).toContain('as your coach saw it');
   });
@@ -79,6 +78,8 @@ describe('IndependentSkills', () => {
   it('shows nothing for an empty record, and reads nothing before the athlete is known', async () => {
     answer = { ok: true, body: { ok: true, items: [] } };
     const { container } = await renderPanel({ athleteId: 'ath-1' });
+    // The answer was read: this is the empty record, not a read still in flight.
+    expect(bodiesRead).toBe(1);
     expect(container.innerHTML).toBe('');
 
     calls = [];
@@ -98,5 +99,39 @@ describe('IndependentSkills', () => {
     expect(section.querySelectorAll('li')).toHaveLength(0);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(container.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('after a failed read the family is told in their words too', async () => {
+    answer = { ok: false, body: {} };
+    await renderPanel({ athleteId: 'ath-1', audience: 'family' });
+    expect(screen.getByRole('region', { name: 'Does it without help' }).textContent)
+      .toBe('Does it without help: this could not be loaded just now.');
+  });
+
+  it('writes in card ink on the athlete\'s card and body ink on the family\'s paper, never bone on card', async () => {
+    await renderPanel({ athleteId: 'ath-1' });
+    const athleteRows = screen.getByRole('region', { name: 'On your own' }).querySelectorAll('li p');
+    athleteRows.forEach((line) => {
+      expect(line.className).toContain('text-[color:var(--card-ink)]');
+      expect(line.className).not.toContain('t-body');
+    });
+    expect(athleteRows).toHaveLength(3);
+    cleanup();
+
+    await renderPanel({ athleteId: 'ath-1', audience: 'family' });
+    const familyRows = screen.getByRole('region', { name: 'Does it without help' }).querySelectorAll('li p');
+    familyRows.forEach((line) => expect(line.className).toContain('t-body'));
+    expect(screen.getByRole('list')).toBeTruthy();
+  });
+
+  it('never puts an id on screen, even if a staff-shaped answer reached it', async () => {
+    const ids = ['6f1c1e9a-1111-4222-8333-944444444444', 'drill-v2', 'lineage-1', 'sess-1', 'att-1', 'acct-coach-oak'];
+    answer = { ok: true, body: { ok: true, items: [{
+      ...MARKS[0], mark_id: ids[0], drill_id: ids[1], lineage_id: ids[2], session_id: ids[3], attempt_id: ids[4],
+      marked_by_account_id: ids[5], marked_at: '2026-10-05T12:00:00.000Z',
+    }] } };
+    const { container } = await renderPanel({ athleteId: 'ath-1', audience: 'family' });
+    expect(container.textContent).toContain('Jab-cross');
+    for (const id of ids) expect(container.innerHTML).not.toContain(id);
   });
 });

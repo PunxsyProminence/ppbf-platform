@@ -100,15 +100,24 @@ export default function IndependentSkills({ athleteId, audience = 'athlete' }: {
           ? 'The first time they ran a drill without a cue or help, as their coach saw it.'
           : 'The first time you ran a drill without a cue or help, as your coach saw it.'}
       </p>
-      <ul className="mt-[var(--s3)] space-y-[var(--s3)]">
+      <ul role="list" className="mt-[var(--s3)] space-y-[var(--s3)]">
         {items.map((item, index) => (
           <li key={`${index}:${item.drill_name}:${item.performed_on}`}>
-            <p className="t-body">
+            {/* Card ink on the athlete's card stock, body ink on the family's paper:
+                the achievements panel's own pair (AthleteAchievements.tsx). */}
+            <p className={isFamily ? 't-body' : 'text-[length:var(--t-md)] text-[color:var(--card-ink)]'}>
               <strong>{item.drill_name}</strong>
               {` · ${formatCalendarDay(item.performed_on)} · ${SEEN_IN[item.evidence_kind] ?? item.evidence_kind}`}
               {item.marked_by_name ? ` · ${item.marked_by_name}` : ''}
             </p>
-            {item.note && <p className="tcard-sub">{item.note}</p>}
+            {item.note && (
+              <p
+                className={isFamily ? 't-body mt-[var(--s2)]' : 'mt-[var(--s2)] text-[length:var(--t-md)] text-[color:var(--card-ink)]'}
+                style={{ fontFamily: 'var(--font-hand)' }}
+              >
+                {`“${item.note}”`}
+              </p>
+            )}
           </li>
         ))}
       </ul>
