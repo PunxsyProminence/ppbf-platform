@@ -4791,7 +4791,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads an athlete's assessment history (assessments/route.ts GET; ASSESSMENT_ROLES).",
+    "notes": "Reads an athlete's assessment history, the gym's mobility tests and the athlete's mobility readings (assessments/route.ts GET; ASSESSMENT_ROLES; mobilityTests.ts, PHYS-1a).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -4821,7 +4821,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Records a jump result or skill ratings for an athlete after assertActorCanAccessAthlete (assessments/route.ts POST).",
+    "notes": "Records a jump result, skill ratings or mobility readings for an athlete after assertActorCanAccessAthlete, and adds, takes off or puts back one of the gym's ppbf-mobility- tests (assessments/route.ts POST; mobilityTests.ts, PHYS-1a).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
