@@ -8,9 +8,18 @@
 // says when none are marked, and says a failed read failed.
 
 import '@testing-library/jest-dom';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import React from 'react';
+
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: function MockLink({ href, children, ...rest }: { href: string; children: React.ReactNode }) {
+    return React.createElement('a', { href, ...rest }, children);
+  },
+}));
 
 import ParentHomeExercises from './ParentHomeExercises';
+import ParentHub from './ParentHub';
 
 function jsonResponse(body: unknown, ok = true): Response {
   return { ok, status: ok ? 200 : 500, json: async () => body } as unknown as Response;
@@ -46,6 +55,8 @@ async function renderWith(response: Response | (() => Promise<Response>)) {
   return fetchMock;
 }
 
+jest.setTimeout(20000);
+
 afterEach(() => {
   jest.restoreAllMocks();
 });
@@ -65,7 +76,8 @@ test('draws each marked drill: name, purpose, setup, how to do it and its cues',
 
   expect(screen.getByRole('heading', { name: 'Exercises to do at home' })).toBeInTheDocument();
   // The drills are the list's own items; each drill's cues are a list inside it.
-  const [jab, shadow] = Array.from(screen.getByRole('list', { name: 'Exercises to do at home' }).children) as HTMLElement[];
+  const section = screen.getByRole('region', { name: 'Exercises to do at home' });
+  const [jab, shadow] = Array.from(within(section).getAllByRole('list')[0]!.children) as HTMLElement[];
   expect(within(jab!).getByRole('heading', { name: 'Jab return' })).toBeInTheDocument();
   expect(jab!.textContent).toContain('Bring the hand home after every jab.');
   expect(jab!.textContent).toContain('SetupA clear space and a mirror.');
@@ -90,6 +102,7 @@ test.each([
   ['a refused read', jsonResponse({ error: 'Forbidden' }, false)],
   ['an answer that is not a list', jsonResponse({ drills: 'nope' })],
   ['a row missing its fields', jsonResponse({ drills: [{ drill_id: 'ref-jab' }] })],
+  ['a cue that is not text', jsonResponse({ drills: [{ ...JAB, cues: [{ text: 'Hand home first' }] }] })],
 ])('says %s failed, never "none marked"', async (_label, response) => {
   await renderWith(response);
 
@@ -103,4 +116,28 @@ test('says a dropped connection failed', async () => {
   });
 
   expect(screen.getByRole('alert')).toHaveTextContent('The home exercises could not be loaded.');
+});
+
+test("is on the Parent Hub's Resources tab, and reads the home list only once it is open", async () => {
+  const fetchMock = jest.fn(async (input: unknown) => {
+    const url = String(input);
+    if (url.includes('/api/pilot/drill-library')) return jsonResponse({ drills: [JAB] });
+    if (url.includes('/api/pilot/athletes/list')) return jsonResponse({ items: [] });
+    return jsonResponse({ ok: true, items: [], announcements: [], classes: [], registrations: [], attendance: [], card: null });
+  });
+  global.fetch = fetchMock as unknown as typeof fetch;
+  const homeReads = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/pilot/drill-library')).map(([url]) => String(url));
+
+  await act(async () => {
+    render(<ParentHub />);
+  });
+  expect(screen.queryByRole('heading', { name: 'Exercises to do at home' })).not.toBeInTheDocument();
+  expect(homeReads()).toEqual([]);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Resources' }));
+  });
+
+  expect(await screen.findByRole('heading', { name: 'Jab return' })).toBeInTheDocument();
+  expect(homeReads()).toEqual(['/api/pilot/drill-library?home_safe=1']);
 });

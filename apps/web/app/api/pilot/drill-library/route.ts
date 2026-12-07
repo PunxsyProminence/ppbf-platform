@@ -155,13 +155,14 @@ export async function GET(request: NextRequest) {
       // One parameter IS honoured here (lane HOME-1, CAP-L-014): home_safe=1
       // narrows the set to the drills the gym's coaches marked safe to do at
       // home -- the Parent Hub's home list. Same projection, fewer drills. Any
-      // other value is refused rather than ignored: a typo answered with the
-      // whole library would put drills nobody marked on that list.
-      const homeSafe = searchParams.get('home_safe');
-      if (homeSafe !== null && homeSafe !== '1') {
+      // other value, or a second value, is refused rather than ignored: a typo
+      // answered with the whole library would put drills nobody marked on that
+      // list. (A drill_id read above is one drill's detail and does not read it.)
+      const homeSafe = searchParams.getAll('home_safe');
+      if (homeSafe.length > 1 || (homeSafe.length === 1 && homeSafe[0] !== '1')) {
         throw new Error('Unsupported home_safe: send home_safe=1 or leave it out');
       }
-      const drills = homeSafe === '1'
+      const drills = homeSafe.length === 1
         ? await listAthleteDrillLibrary(principal.organizationId, { homeSafeOnly: true })
         : await listAthleteDrillLibrary(principal.organizationId);
       return NextResponse.json({ drills });

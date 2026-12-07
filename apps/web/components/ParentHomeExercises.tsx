@@ -27,7 +27,8 @@ function isHomeExercise(value: unknown): value is HomeExercise {
   return typeof row === 'object' && row !== null
     && typeof row.drill_id === 'string' && typeof row.name === 'string'
     && typeof row.purpose === 'string' && typeof row.setup === 'string'
-    && typeof row.execution === 'string' && Array.isArray(row.cues);
+    && typeof row.execution === 'string'
+    && Array.isArray(row.cues) && row.cues.every((cue) => typeof cue === 'string');
 }
 
 export default function ParentHomeExercises() {
@@ -56,7 +57,7 @@ export default function ParentHomeExercises() {
   return (
     <section aria-labelledby="home-exercises-heading" className="space-y-[var(--s3)]">
       <h3 id="home-exercises-heading" className="t-label">Exercises to do at home</h3>
-      <p className="t-body">Drills the gym&apos;s coaches marked safe to do at home.</p>
+      <p className="t-body">Drills the gym marked safe to do at home.</p>
       {read.state === 'loading' && <p className="t-muted">Loading…</p>}
       {read.state === 'failed' && (
         <p role="alert" className="t-body">
@@ -67,7 +68,7 @@ export default function ParentHomeExercises() {
         <p className="t-muted">The gym has not marked any exercises safe to do at home yet.</p>
       )}
       {read.state === 'loaded' && read.drills.length > 0 && (
-        <ul className="space-y-[var(--s3)]" aria-label="Exercises to do at home">
+        <ul className="space-y-[var(--s3)]">
           {read.drills.map((drill) => (
             <li key={drill.drill_id} className="rounded-[var(--r-md)] border border-[color:rgba(0,0,0,.14)] bg-[var(--paper-2)] p-[var(--s4)]">
               <h4 className="t-body font-semibold">{drill.name}</h4>

@@ -572,6 +572,29 @@ describe('the parent home list: listAthleteDrillLibrary(org, { homeSafeOnly: tru
     expect(await homeList(gym)).toEqual([referenceId]);
   });
 
+  test('after "Update to newer version" (D1) the list shows the version the gym now runs', async () => {
+    const { gym, referenceId, drillId } = await gymRunning('home-update-in-place');
+    await setDrillHomeSafe({ organizationId: gym, drillId, homeSafe: true });
+    await client.query(
+      `update pilot.drill_library set superseded_at = now() where organization_id = $1 and drill_id = $2`,
+      [gym, referenceId],
+    );
+    await insertReference(gym, 'ref-jab-v2', 'Jab return', referenceId);
+    // A newer library version alone changes nothing: the gym still runs v1.
+    expect(await homeList(gym)).toEqual([referenceId]);
+
+    await updateDrillToReferenceVersion({
+      organizationId: gym,
+      drillId,
+      referenceDrillId: 'ref-jab-v2',
+      content: { name: 'Jab return', category: 'footwork', focus: 'Jab return focus.', cues: [], difficulty: 'intermediate' },
+      actorAccountId: 'coach-1',
+      actorRole: 'coach',
+    });
+
+    expect(await homeList(gym)).toEqual(['ref-jab-v2']);
+  });
+
   test('one gym at a time: the same ids marked in one gym put nothing on the other\'s list', async () => {
     const { gym: gymA, referenceId, drillId } = await gymRunning('home-isolation-a');
     const gymB = await newGym('home-isolation-b');

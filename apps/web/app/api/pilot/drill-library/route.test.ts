@@ -1012,10 +1012,14 @@ describe('home_safe=1 narrows the non-author list (lane HOME-1b)', () => {
     },
   );
 
-  it.each(['0', 'true', '', 'yes'])('refuses home_safe=%j with 400 and reads nothing', async (value) => {
+  it.each([
+    'home_safe=0', 'home_safe=true', 'home_safe=', 'home_safe=yes',
+    // A second value is refused too, whichever comes first.
+    'home_safe=1&home_safe=0', 'home_safe=0&home_safe=1', 'home_safe=1&home_safe=1',
+  ])('refuses %s with 400 and reads nothing', async (query) => {
     mockRequirePrincipal.mockResolvedValue(principal('parent'));
 
-    const response = await GET(getRequest(`home_safe=${encodeURIComponent(value)}`));
+    const response = await GET(getRequest(query));
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: 'Unsupported home_safe: send home_safe=1 or leave it out' });
