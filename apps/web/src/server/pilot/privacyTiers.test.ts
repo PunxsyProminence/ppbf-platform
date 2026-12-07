@@ -185,6 +185,8 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.sparring_exposure',
       // What a child ticked after sparring: a safety record.
       'pilot.sparring_symptom_reports',
+      // A staff member's words on what held and what did not in a child's attempt (FAIL-1).
+      'pilot.training_attempt_partials',
       'pilot.training_holds',
       // A workout issued to one child: the coach's note and contact level per step (lane P7c).
       'pilot.workout_issue_steps',

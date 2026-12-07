@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
-import { query, queryOne } from './db';
+import { query, queryOne, withTransaction } from './db';
+import { ValidationError } from './errors';
 import { assertNoMedicalRestriction } from './medicalRestrictions';
 
 // The training-attempts ledger (owner decision 2026-08-16): one row per
@@ -25,6 +26,14 @@ import { assertNoMedicalRestriction } from './medicalRestrictions';
 // (corrected values when corrected; NULL verdict when disputed). The corrected
 // verdict is computed HERE by the same computeMade the source uses -- the
 // client never supplies a verdict, for a record or for a correction.
+//
+// FAIL-1 (CAP-G-002): an attempt that was neither a clean make nor a clean miss
+// may be marked PARTLY DONE when it is recorded -- which part held and which did
+// not. The mark is a row in pilot.training_attempt_partials beside the attempt;
+// the attempt's own made is still computed above and is never rewritten. The
+// staff member decides; nothing here computes a partial verdict. The transfer
+// readout counts a marked attempt as neither a make nor a miss
+// (falseProgress.ts). The route allows the mark to staff only, never an athlete.
 
 export type AttemptMetricKind = 'reps' | 'time_seconds' | 'distance_m' | 'load_kg' | 'rounds' | 'hold_seconds';
 export type AttemptDirection = 'at_least' | 'at_most';
@@ -62,6 +71,9 @@ export const MEDICAL_RESTRICTION_GATED_CONTEXTS: ReadonlySet<AttemptContextType>
 // pilot_attempt_reviews_reason_required constraint, so the service refuses
 // before the row is ever sent). A confirmation needs no reason.
 export const MIN_REVIEW_REASON_LENGTH = 10;
+
+// The longest "held" / "did not hold" text (mirrors the partials table's checks).
+export const MAX_PARTIAL_TEXT_LENGTH = 500;
 
 /** Times are better lower; everything else is better higher. The default
  * direction per metric -- callers may override for unusual protocols (e.g.
@@ -109,6 +121,10 @@ export interface TrainingAttemptRow {
   effective_target_value: string | null;
   effective_achieved_value: string | null;
   effective_made: boolean | null;
+  // FAIL-1: the partly-done mark, both null when the attempt is unmarked. The
+  // marker's account id is not on this projection, as with the reviewer's.
+  partial_held: string | null;
+  partial_did_not_hold: string | null;
 }
 
 export interface AttemptReviewRow {
@@ -136,9 +152,12 @@ const FIELDS = `v.organization_id, v.attempt_id, v.athlete_id, v.athlete_name,
   v.corrected_made, v.review_reason, v.reviewed_at,
   v.effective_target_value::text as effective_target_value,
   v.effective_achieved_value::text as effective_achieved_value,
-  v.effective_made`;
+  v.effective_made,
+  p.held as partial_held, p.did_not_hold as partial_did_not_hold`;
 
-const FROM = `from pilot.v_training_attempts_effective v`;
+const FROM = `from pilot.v_training_attempts_effective v
+  left join pilot.training_attempt_partials p
+    on p.organization_id = v.organization_id and p.attempt_id = v.attempt_id`;
 
 export function isAttemptMetricKind(value: unknown): value is AttemptMetricKind {
   return typeof value === 'string' && (ATTEMPT_METRIC_KINDS as readonly string[]).includes(value);
@@ -173,8 +192,23 @@ export async function recordAttempt(input: {
   targetValue: number | null;
   achievedValue: number;
   note?: string;
+  // FAIL-1: set only when the attempt was partly done. Both parts are required.
+  partial?: { held: string; didNotHold: string } | null;
   recordedByAccountId: string;
 }): Promise<TrainingAttemptRow | null> {
+  let partial: { held: string; didNotHold: string } | null = null;
+  if (input.partial) {
+    const held = input.partial.held.trim();
+    const didNotHold = input.partial.didNotHold.trim();
+    if (!held || !didNotHold) {
+      throw new ValidationError('A partly-done attempt needs what held and what did not hold.');
+    }
+    if (held.length > MAX_PARTIAL_TEXT_LENGTH || didNotHold.length > MAX_PARTIAL_TEXT_LENGTH) {
+      throw new ValidationError(`What held and what did not hold are each at most ${MAX_PARTIAL_TEXT_LENGTH} characters.`);
+    }
+    partial = { held, didNotHold };
+  }
+
   // The athlete lookup doubles as the tenancy check: an id from another
   // organization reads as "no such athlete" and the caller answers with a
   // hidden not-found.
@@ -195,27 +229,41 @@ export async function recordAttempt(input: {
   const made = computeMade(input.targetValue, input.achievedValue, direction);
   const attemptId = randomUUID();
 
-  await queryOne(
-    `insert into pilot.training_attempts
+  const insertAttemptSql = `insert into pilot.training_attempts
        (organization_id, attempt_id, athlete_id, context_type, context_id,
         metric_kind, direction, target_value, achieved_value, made, note, recorded_by_account_id)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-     returning attempt_id`,
-    [
-      input.organizationId,
-      attemptId,
-      input.athleteId,
-      input.contextType ?? 'open_floor',
-      input.contextId ?? null,
-      input.metricKind,
-      direction,
-      input.targetValue,
-      input.achievedValue,
-      made,
-      input.note ?? '',
-      input.recordedByAccountId,
-    ],
-  );
+     returning attempt_id`;
+  const insertAttemptParams = [
+    input.organizationId,
+    attemptId,
+    input.athleteId,
+    input.contextType ?? 'open_floor',
+    input.contextId ?? null,
+    input.metricKind,
+    direction,
+    input.targetValue,
+    input.achievedValue,
+    made,
+    input.note ?? '',
+    input.recordedByAccountId,
+  ];
+
+  if (partial) {
+    // The attempt and its mark commit together or not at all.
+    const mark = partial;
+    await withTransaction(async (client) => {
+      await client.query(insertAttemptSql, insertAttemptParams);
+      await client.query(
+        `insert into pilot.training_attempt_partials
+           (organization_id, attempt_id, held, did_not_hold, marked_by_account_id)
+         values ($1, $2, $3, $4, $5)`,
+        [input.organizationId, attemptId, mark.held, mark.didNotHold, input.recordedByAccountId],
+      );
+    });
+  } else {
+    await queryOne(insertAttemptSql, insertAttemptParams);
+  }
 
   return queryOne<TrainingAttemptRow>(
     `select ${FIELDS} ${FROM}

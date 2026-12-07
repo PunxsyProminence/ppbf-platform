@@ -91,15 +91,20 @@ export async function getTransferReadout(
     // attempt still exists as an event. Unreviewed and confirmed attempts keep
     // the source verdict unchanged. Context class, window and thresholds are
     // untouched.
+    // FAIL-1 (CAP-G-002): an attempt marked partly done counts as neither a
+    // make nor a miss, by the same rule as a dispute (OVERWATCH on #2495, Q2
+    // A). An unmarked attempt counts exactly as before.
     `select metric_kind,
        count(*) filter (where context_type = any($4) and effective_made) as controlled_makes,
        count(*) filter (where context_type = any($4) and not effective_made) as controlled_misses,
        count(*) filter (where context_type = any($5) and effective_made) as live_makes,
        count(*) filter (where context_type = any($5) and not effective_made) as live_misses
-     from pilot.v_training_attempts_effective
+     from pilot.v_training_attempts_effective v
      where organization_id = $1 and athlete_id = $2
        and effective_made is not null
        and attempted_at >= now() - make_interval(days => $3)
+       and not exists (select 1 from pilot.training_attempt_partials p
+                        where p.organization_id = v.organization_id and p.attempt_id = v.attempt_id)
      group by metric_kind
      order by metric_kind`,
     [organizationId, athleteId, windowDays, [...CONTROLLED_CONTEXTS], [...LIVE_CONTEXTS]],

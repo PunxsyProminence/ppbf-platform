@@ -16522,7 +16522,7 @@
     "id": "app/api/pilot/training-attempts/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/training-attempts",
-    "gate": "requirePrincipal + requireRole([coach, organization_admin, admin, athlete]) + assertActorCanAccessAthlete(athlete_id)",
+    "gate": "requirePrincipal + requireRole([coach, organization_admin, admin, athlete]) + requireRole([coach, organization_admin, admin]) when a partial mark is sent + assertActorCanAccessAthlete(athlete_id)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -16535,7 +16535,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Records an attempt (route.ts:46-95); assertActorCanAccessAthlete at :61 before write; athlete can only record for self.",
+    "notes": "Records an attempt (route.ts:46-95); assertActorCanAccessAthlete at :61 before write; athlete can only record for self. FAIL-1a (#2495, Q1 B): a partly-done mark (body.partial) is refused to the athlete by PARTIAL_MARK_ROLES before any read or write.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -16545,7 +16545,8 @@
         "assertActorCanAccessAthlete"
       ],
       "roleLiterals": [
-        "admin,athlete,coach,organization_admin"
+        "admin,athlete,coach,organization_admin",
+        "admin,coach,organization_admin"
       ]
     }
   },
