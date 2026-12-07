@@ -183,8 +183,12 @@ interface RouteOptions {
   versions?: PilotDrillVersionRow[];
   /** Answers PATCH /api/pilot/drill-library (the Edit form) instead of the default next-version write. */
   editLibrary?: (body: Record<string, unknown>) => Response | Promise<Response>;
-  /** The detail's home-safe mark (lane HOME-1); absent from the detail when undefined. */
-  homeSafe?: boolean | null;
+  /**
+   * The detail's home-safe mark (lane HOME-1); absent from the detail when
+   * undefined. A function answers from the drill's lifecycle at that read, as
+   * the server does: null until the gym runs a drill for it.
+   */
+  homeSafe?: boolean | null | ((entry: LifecycleMap[string] | undefined) => boolean | null);
 }
 
 /**
@@ -301,7 +305,9 @@ function routes(options: RouteOptions = {}) {
           drill: details[id],
           lifecycle: lifecycle?.[id] ?? null,
           floor_tested: floorTested[id] ?? null,
-          ...(options.homeSafe !== undefined ? { home_safe: options.homeSafe } : {}),
+          ...(options.homeSafe !== undefined
+            ? { home_safe: typeof options.homeSafe === 'function' ? options.homeSafe(lifecycle?.[id]) : options.homeSafe }
+            : {}),
           ...(options.groundingEvidence ? { grounding_evidence: options.groundingEvidence } : {}),
         });
     }
@@ -3200,9 +3206,49 @@ describe('safe to do at home (lane HOME-1)', () => {
     ]);
   });
 
+  it('offers the control on a drill just promoted, without reopening it', async () => {
+    const fetchMock = routes({
+      homeSafe: (entry) => (entry?.state === 'operational' ? false : null),
+      patch: (body) => jsonResponse({ ok: true, organization_id: 'org-1', drill_id: body.drill_id, home_safe: true }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<CoachDrillLibraryPage />);
+    const detail = await openReference();
+    expect(within(detail).queryByRole('button', { name: /home/i })).not.toBeInTheDocument();
+
+    fireEvent.click(within(detail).getByRole('button', { name: 'Promote' }));
+    fireEvent.click(await within(detail).findByRole('button', { name: 'Mark safe to do at home' }));
+
+    expect(await within(detail).findByText('Marked safe to do at home')).toBeInTheDocument();
+    expect(writes(fetchMock)).toEqual([
+      { method: 'POST', url: '/api/pilot/drills/promote', body: { reference_drill_id: 'reference-1' } },
+      { method: 'PATCH', url: '/api/pilot/drills', body: { drill_id: promoted.drill_id, home_safe: true } },
+    ]);
+  });
+
+  it('offers the control on a retired drill, so a kept mark can be cleared', async () => {
+    const fetchMock = routes({
+      operational: [authored],
+      lifecycle: { [reference.drill_id]: { state: 'retired', operational_drill_id: OPERATIONAL_HEAD } },
+      homeSafe: true,
+      patch: (body) => jsonResponse({ ok: true, organization_id: 'org-1', drill_id: body.drill_id, home_safe: false }),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<CoachDrillLibraryPage />);
+    const detail = await openReference();
+    expect(within(detail).getByText(/Retired drills are not on the families' home list/)).toBeInTheDocument();
+    fireEvent.click(within(detail).getByRole('button', { name: 'Take off the home list' }));
+
+    expect(await within(detail).findByText('Not marked safe to do at home')).toBeInTheDocument();
+    expect(writes(fetchMock)).toEqual([
+      { method: 'PATCH', url: '/api/pilot/drills', body: { drill_id: OPERATIONAL_HEAD, home_safe: false } },
+    ]);
+  });
+
   it.each<[string, Parameters<typeof routes>[0]]>([
     ['a reference the gym has not adopted', { homeSafe: null }],
-    ['a drill the gym retired', { lifecycle: { [reference.drill_id]: { state: 'retired', operational_drill_id: OPERATIONAL_HEAD } }, homeSafe: true }],
     ['a detail that carries no mark', { operational: [authored, promoted], lifecycle: RUNNING }],
   ])('offers no home-list control for %s', async (_label, options) => {
     global.fetch = routes(options) as unknown as typeof fetch;

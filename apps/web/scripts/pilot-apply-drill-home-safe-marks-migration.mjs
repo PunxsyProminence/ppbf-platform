@@ -61,7 +61,19 @@ const READINESS_QUERY = `
       where c.conrelid = to_regclass('pilot.drill_home_safe_marks')
         and c.contype = 'p'
         and pg_get_constraintdef(c.oid) = 'PRIMARY KEY (organization_id, lineage_id)'
-    ) as key_ready
+    ) as key_ready,
+    exists (
+      select 1 from information_schema.columns
+      where table_schema = 'pilot' and table_name = 'drill_home_safe_marks'
+        and column_name = 'marked_at' and data_type = 'timestamp with time zone' and is_nullable = 'NO'
+    ) as marked_at_ready,
+    exists (
+      select 1 from pg_constraint c
+      where c.conrelid = to_regclass('pilot.drill_home_safe_marks')
+        and c.contype = 'f'
+        and c.confrelid = to_regclass('pilot.organizations')
+        and c.confdeltype = 'c'
+    ) as organization_key_ready
 `;
 
 function assertReadiness(row) {

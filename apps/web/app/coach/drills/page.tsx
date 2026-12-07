@@ -646,7 +646,7 @@ function CoachDrillLibrary() {
   // actions are disabled. Its notice, its alert, its re-read detail and its
   // focus move all describe THAT action on THAT drill, so none of them may
   // land on another drill or be mixed up with a second action.
-  const actionInFlight = promotingReferenceId !== '' || changingLifecycle || markingFloorTestedId !== '' || editBusy;
+  const actionInFlight = promotingReferenceId !== '' || changingLifecycle || markingFloorTestedId !== '' || editBusy || savingHomeSafe;
   // While the Edit form is open, Cancel is its one way out: Back and every
   // control that opens a drill would close it and drop what the coach typed.
   const leavingLocked = actionInFlight || editingId !== '';
@@ -903,6 +903,10 @@ function CoachDrillLibrary() {
       // gym has adopted, and the lifecycle shown should be its answer, not this
       // component's optimism.
       await Promise.all([load(), loadReferenceLibrary()]);
+      // The open drill's detail too: after an adoption or an update in place it
+      // carries the gym's home-safe mark (lane HOME-1), which the unadopted
+      // detail read as null, so the coach can see and clear it right here.
+      await rereadOpenDetail(referenceDrillId, openRequest);
       // The route says which it did: updated the gym's drill in place, or adopted a new one.
       setPromoteNotice(payload.updated_from_drill_id
         ? "Updated. The gym's drill now runs this version; its earlier versions are kept in its history."
@@ -1084,10 +1088,11 @@ function CoachDrillLibrary() {
     }
   }
 
-  // Marks or clears "safe to do at home" on the gym's drill (lane HOME-1). Its
-  // own request: it changes no other state on this page, so it does not hold
-  // the lifecycle actions, and nothing is re-read after it.
-  async function changeHomeSafe(operationalDrillId: string, homeSafe: boolean) {
+  // Marks or clears "safe to do at home" on the gym's drill (lane HOME-1). It
+  // changes no other state on this page, so nothing is re-read after it; while
+  // it saves, the other actions wait (actionInFlight), so its answer always
+  // lands on the drill it was sent for.
+  async function changeHomeSafe(referenceDrillId: string, operationalDrillId: string, homeSafe: boolean) {
     if (savingHomeSafeRef.current) return;
     savingHomeSafeRef.current = true;
     const openRequest = openRequestRef.current;
@@ -1112,6 +1117,12 @@ function CoachDrillLibrary() {
     } finally {
       savingHomeSafeRef.current = false;
       setSavingHomeSafe(false);
+      // The button disabled itself while saving, which drops keyboard focus;
+      // it is back, under the same id, once enabled again.
+      window.requestAnimationFrame(() => {
+        const control = document.getElementById(`home-safe-${referenceDrillId}`);
+        if (document.activeElement === document.body) control?.focus();
+      });
     }
   }
 
@@ -1394,29 +1405,34 @@ function CoachDrillLibrary() {
                         restoreCues={restoreCues}
                         onRestoreCuesChange={setRestoreCues}
                       />
-                      {/* Safe to do at home (lane HOME-1): only while the gym runs the
-                          drill, because families read only the drills it runs. */}
+                      {/* Safe to do at home (lane HOME-1): on a drill the gym runs or
+                          has retired. A retired drill is off the families' list but
+                          keeps its mark, so it is shown and can be cleared here. */}
                       {(() => {
-                        const running = lifecycle[openReference.id];
-                        if (running?.state !== 'operational' || !running.operational_drill_id) return null;
+                        const standing = lifecycle[openReference.id];
+                        if ((standing?.state !== 'operational' && standing?.state !== 'retired') || !standing.operational_drill_id) return null;
                         if (openReferenceDetail?.active === false || openReferenceHomeSafe === null) return null;
-                        const operationalDrillId = running.operational_drill_id;
+                        const operationalDrillId = standing.operational_drill_id;
+                        const retired = standing.state === 'retired';
                         return (
                           <div className="basis-full space-y-[var(--s2)]">
-                            <p className="t-label">
+                            <p className="t-label" role="status">
                               {openReferenceHomeSafe ? 'Marked safe to do at home' : 'Not marked safe to do at home'}
                             </p>
                             <button
                               type="button"
                               id={`home-safe-${openReference.id}`}
-                              onClick={() => void changeHomeSafe(operationalDrillId, !openReferenceHomeSafe)}
-                              disabled={actionInFlight || savingHomeSafe}
+                              onClick={() => void changeHomeSafe(openReference.id, operationalDrillId, !openReferenceHomeSafe)}
+                              disabled={actionInFlight}
+                              aria-pressed={openReferenceHomeSafe}
                               className="btn btn--ghost"
                             >
                               {savingHomeSafe ? 'Saving…' : openReferenceHomeSafe ? 'Take off the home list' : 'Mark safe to do at home'}
                             </button>
                             <p className="t-body">
-                              Parents in this gym read the drills marked safe to do at home on the Parent Hub.
+                              {retired
+                                ? 'Retired drills are not on the families\' home list. The mark is kept and counts again if the drill is restored.'
+                                : 'Parents in this gym read the drills marked safe to do at home on the Parent Hub.'}
                             </p>
                             {homeSafeError && (
                               <p role="alert" className="t-body text-[color:var(--restricted-ink)]">{homeSafeError}</p>

@@ -115,11 +115,17 @@ export async function GET(request: NextRequest) {
       // failing the drill itself.
       // And whether this gym marked its drill for this reference safe to do at
       // home (lane HOME-1): null when the gym has no drill for it. Authors only;
-      // families see only the marked drills, never the mark itself.
+      // families see only the marked drills, never the mark itself. A failed
+      // read answers null (the page then offers no toggle) rather than failing
+      // the drill, as for the grounding evidence below.
       const [lifecycles, floorTested, homeSafe, groundingEvidence] = await Promise.all([
         listReferenceLifecycles(principal.organizationId, [drillId]),
         listFloorValidations(principal.organizationId, [drillId]),
-        readReferenceHomeSafe(principal.organizationId, drillId),
+        readReferenceHomeSafe(principal.organizationId, drillId).catch((error: unknown) => {
+          const code = (error as { code?: unknown } | null)?.code;
+          console.error({ event: 'drill-home-safe-read-failed', drill_id: drillId, ...(typeof code === 'string' ? { code } : {}) });
+          return null;
+        }),
         resolveDrillGroundingEvidence(
           principal.organizationId,
           'grounding_claim_ids' in detail ? detail.grounding_claim_ids ?? [] : [],

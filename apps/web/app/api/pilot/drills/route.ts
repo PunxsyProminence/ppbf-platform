@@ -259,16 +259,25 @@ export async function PATCH(request: NextRequest) {
         drillId,
         homeSafe: body.home_safe,
       });
-      await writePilotAuditEvent({
-        event_type: 'update',
-        actor_account_id: principal.accountId,
-        actor_role: principal.role,
+      // Audited only when it changed: a resend of the same value writes nothing,
+      // and the trail should not show a change that did not happen.
+      if (result.changed) {
+        await writePilotAuditEvent({
+          event_type: 'update',
+          actor_account_id: principal.accountId,
+          actor_role: principal.role,
+          organization_id: principal.organizationId,
+          entity_type: 'drill',
+          entity_id: result.drill_id,
+          details: { home_safe: result.home_safe },
+        });
+      }
+      return NextResponse.json({
+        ok: true,
         organization_id: principal.organizationId,
-        entity_type: 'drill',
-        entity_id: result.drill_id,
-        details: { home_safe: result.home_safe },
+        drill_id: result.drill_id,
+        home_safe: result.home_safe,
       });
-      return NextResponse.json({ ok: true, organization_id: principal.organizationId, ...result });
     }
 
     if (body.reinstate !== undefined) {

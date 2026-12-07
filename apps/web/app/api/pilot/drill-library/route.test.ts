@@ -762,6 +762,22 @@ describe('the home-safe mark is an author key (lane HOME-1)', () => {
     expect(mockHomeSafe.mock.calls).toEqual([['org-1', 'drl-9']]);
   });
 
+  it('answers home_safe null, not a failed drill, when the mark cannot be read', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    mockDetail.mockResolvedValue({ drill_id: 'drl-9' });
+    mockHomeSafe.mockRejectedValue(Object.assign(new Error('relation does not exist'), { code: '42P01' }));
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await GET(getRequest('drill_id=drl-9'));
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.drill).toEqual({ drill_id: 'drl-9' });
+    expect(body.home_safe).toBeNull();
+    expect(log).toHaveBeenCalledWith({ event: 'drill-home-safe-read-failed', drill_id: 'drl-9', code: '42P01' });
+    log.mockRestore();
+  });
+
   it.each<PilotRole>(['parent', 'athlete', 'volunteer', 'staff', 'platform_owner'])(
     'gives a %s detail no home_safe key and never reads the mark',
     async (role) => {
