@@ -146,7 +146,7 @@ export async function raiseSafetyFlag(input: RaiseSafetyFlagInput): Promise<Safe
     }
     if (input.triggeredBy !== 'human_entry') {
       throw new ValidationError(
-        `${input.flagCode} may not be raised by SHADOW; it requires human entry.`,
+        `${input.flagCode} is raised by a person only; it requires human entry.`,
         'SAFETY_FLAG_UNSAFE_BEHAVIOR_REQUIRES_HUMAN_ENTRY',
       );
     }

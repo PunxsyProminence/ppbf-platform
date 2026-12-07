@@ -56,8 +56,9 @@ const LABELS: ReadonlyMap<string, string> = new Map(
 );
 
 /** True when the code sits under the reserved prefix, listed or not, in any
- * letter case or after leading spaces, so a look-alike cannot pass as free
- * text. */
+ * letter case or after leading spaces. Other spellings (unsafe_behaviour.,
+ * Unicode look-alikes) are ordinary free-text codes, as any code was before:
+ * they get no label and no type. */
 export function hasUnsafeBehaviorPrefix(code: string): boolean {
   return code.trimStart().toLowerCase().startsWith(UNSAFE_BEHAVIOR_FLAG_PREFIX);
 }

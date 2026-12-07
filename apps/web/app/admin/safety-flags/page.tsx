@@ -98,10 +98,12 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel }: { onRaised: () => Promi
         });
         if (!response.ok) throw new Error('roster');
         const payload = (await response.json()) as { items?: RosterAthlete[] };
-        setRoster(payload.items ?? []);
+        // The roster read carries more than a picker needs; only the id and
+        // the name are kept.
+        setRoster((payload.items ?? []).map(({ athlete_id, full_name }) => ({ athlete_id, full_name })));
       } catch {
         if (controller.signal.aborted) return;
-        setError('Could not get the athlete list. No flag was raised.');
+        setError('Could not get the athlete list, so a flag cannot be raised here right now.');
       }
     })();
     return () => controller.abort();
@@ -153,7 +155,7 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel }: { onRaised: () => Promi
           <label className="t-label" htmlFor="raise-athlete">Athlete</label>
           <select id="raise-athlete" className="select" value={draft.athleteId} disabled={roster === null}
             onChange={(e) => setDraft((d) => ({ ...d, athleteId: e.target.value }))}>
-            <option value="">{roster === null ? 'Getting athletes…' : 'Choose an athlete'}</option>
+            <option value="">{roster !== null ? 'Choose an athlete' : error ? 'Athlete list unavailable' : 'Getting athletes…'}</option>
             {(roster ?? []).map((athlete) => (
               <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name || athlete.athlete_id}</option>
             ))}
@@ -187,7 +189,8 @@ function RaiseUnsafeBehaviorForm({ onRaised, onCancel }: { onRaised: () => Promi
           <button type="button" className="btn" disabled={busy || !draft.athleteId || !draft.code} onClick={() => void submit()}>
             {busy ? 'Saving…' : 'Raise flag'}
           </button>
-          <button type="button" className="btn btn--ghost" onClick={onCancel}>Cancel</button>
+          {/* Not while saving: the flag may already be on its way. */}
+          <button type="button" className="btn btn--ghost" disabled={busy} onClick={onCancel}>Cancel</button>
         </div>
       </div>
     </section>
@@ -324,8 +327,9 @@ export default function SafetyFlagsBoardPage() {
                 try {
                   await reload();
                   setErrorMessage(null);
-                } catch (error) {
-                  setErrorMessage(error instanceof Error ? error.message : 'Unable to load open safety flags.');
+                } catch {
+                  // The POST succeeded: say so, so nobody raises it twice.
+                  setErrorMessage('The flag was raised, but the open-flag list could not be loaded again.');
                 }
               }}
             />

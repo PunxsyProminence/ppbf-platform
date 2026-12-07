@@ -1,6 +1,8 @@
 # SAFE-1 plan: unsafe-behaviour flag types (CAP-K-007)
 
-Plan only. Nothing is built before "OVERWATCH: GO" on the lane's draft PR.
+The plan as GO'd on PR #2481 (App Overwatch, 2026-12-07: "GO for SAFE-1 as
+planned"; question 1 answered A; the four types accepted). Built in the same PR;
+where the build differs from the plan text, section 8 says so.
 Base: `origin/main` at `1537481c70d94cf053c0df03e1dbd420049f4ca7` (after #2478).
 Paths are under `apps/web/` unless shown. Labels: OBSERVED = read in the file at
 that line; INFERRED = my reading.
@@ -117,4 +119,15 @@ About 190 changed lines outside tests (45 + 15 + 130), about 200 lines of tests.
 
 ## 7. Questions
 
-See the PR body ("QUESTION FOR App Overwatch").
+See the PR body ("QUESTION FOR App Overwatch"). Answered A by Overwatch.
+
+## 8. As built (differences from the text above)
+
+- Raise errors show in an `alert--warning` inside the form, not in the
+  queue's banner, so the banner's "Flags may exist that are not shown here"
+  is never added to a form error. If the flag is raised but the queue cannot
+  be read again, the banner says the flag was raised.
+- Only `athlete_id` and `full_name` are kept from the roster response.
+- Cancel is disabled while a raise is saving.
+- The prefix check ignores letter case and leading spaces.
+- The page change is about 165 lines, not 130.
