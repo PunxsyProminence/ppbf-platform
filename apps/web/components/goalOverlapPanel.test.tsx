@@ -135,6 +135,19 @@ describe('GoalOverlapPanel', () => {
     expect(await screen.findByText(/Overlaps unavailable just now/)).toBeTruthy();
   });
 
+  test.each([
+    ['a shared_words reason with no words', { rule: 'shared_words' }],
+    ['a shared_words reason whose words are not text', { rule: 'shared_words', words: [1, 2] }],
+    ['a same_area reason with no category', { rule: 'same_area' }],
+    ['a reason with an unknown rule', { rule: 'merged' }],
+  ])('%s is unavailable, not a crash (Codex on #2493)', async (_label, reason) => {
+    const bad = JSON.parse(JSON.stringify(OVERLAPS));
+    bad.suggested[0].pairs[0].reasons = [reason];
+    serve(() => respond(bad));
+    await openPanel();
+    expect(await screen.findByText(/Overlaps unavailable just now/)).toBeTruthy();
+  });
+
   test('a refused read says why, and does not invite a retry', async () => {
     serve(() => respond({ error: 'Forbidden: role not allowed' }, 403));
     await openPanel();
