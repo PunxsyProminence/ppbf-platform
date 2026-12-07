@@ -26,12 +26,13 @@ import {
    each entry without its notes). A family supports the practice and
    reads the record.
 
-   ONE EXCEPTION, RECOVERY HOMEWORK (lane REC-1, CAP-L-008; Overwatch GO on
-   PR #2485). Work the coach set against a Recovery need says so, and while it
-   is open the family can mark it done: one tick, no reps or notes, which the
-   coach sees and checks like an athlete's log. The server holds the same rule
-   (guardianMayMarkDone); this screen draws the button only where it would be
-   accepted. */
+   TWO EXCEPTIONS, RECOVERY HOMEWORK (lane REC-1, CAP-L-008; Overwatch GO on
+   PR #2485) AND LIFE-SKILL HOMEWORK (lane LIFE-1, CAP-L-009; Overwatch GO on
+   PR #2487). Work the coach set against a Recovery or a Life skill need says
+   so, and while it is open the family can mark it done: one tick, no reps or
+   notes, which the coach sees and checks like an athlete's log. The server
+   holds the same rule (guardianMayMarkDone); this screen draws the button
+   only where it would be accepted. */
 
 type AssignmentStatus = 'assigned' | 'in_progress' | 'completed' | 'incomplete' | 'cancelled';
 
@@ -48,9 +49,19 @@ interface FamilyAssignment {
   status: AssignmentStatus;
   assigned_by_name?: string;
   is_recovery?: boolean;
+  is_life_skill?: boolean;
 }
 
-/* The family's ticks on recovery homework, one entry per piece of work, for
+/* Which home work the family may tick, and the words it carries. Strictly
+   true, as the server's guardianMayMarkDone: a row that does not say so is
+   neither. One gap has one type, so a row is never both. */
+function homeworkKind(assignment: FamilyAssignment): { label: string; testId: string } | null {
+  if (assignment.is_recovery === true) return { label: 'Recovery homework', testId: 'recovery-homework' };
+  if (assignment.is_life_skill === true) return { label: 'Life-skill homework', testId: 'life-skill-homework' };
+  return null;
+}
+
+/* The family's ticks on recovery and life-skill homework, one entry per piece of work, for
    the child they were made for. Kept here rather than in the card, so an
    answer survives the re-read that may move the card from "Working on now" to
    "Done or closed", and one card's answer never overwrites another's.
@@ -107,14 +118,14 @@ function AssignmentCard({ assignment, step, markDone }: {
 }) {
   const mark = STATUS_MARK[assignment.status as Exclude<AssignmentStatus, 'cancelled'>];
   const Heading = step ? 'h6' : 'h4';
-  const recovery = assignment.is_recovery === true;
+  const homework = homeworkKind(assignment);
   const tick = markDone.ticks[assignment.assignment_id] ?? null;
   const name = assignment.drill_display_name || assignment.drill_name;
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-[var(--s3)]">
         <div>
-          {recovery ? <p className="t-eyebrow" data-testid="recovery-homework">Recovery homework</p> : null}
+          {homework ? <p className="t-eyebrow" data-testid={homework.testId}>{homework.label}</p> : null}
           {step ? <p className="t-label">Step {step.ordinal}</p> : null}
           <Heading className="t-body font-semibold">
             {assignment.drill_display_name || assignment.drill_name}
@@ -158,7 +169,7 @@ function AssignmentCard({ assignment, step, markDone }: {
           </div>
         ) : null}
       </dl>
-      {recovery && ACTIVE.includes(assignment.status) ? (
+      {homework && ACTIVE.includes(assignment.status) ? (
         <button
           type="button"
           className="btn mt-[var(--s4)]"
@@ -169,9 +180,9 @@ function AssignmentCard({ assignment, step, markDone }: {
           {tick?.state === 'saving' ? 'Marking…' : 'Mark done'}
         </button>
       ) : null}
-      {/* Always present on recovery work, so a screen reader is listening
-          before the answer is written into it. */}
-      {recovery ? (
+      {/* Always present on work the family may tick, so a screen reader is
+          listening before the answer is written into it. */}
+      {homework ? (
         <p role="status" aria-live="polite" className="t-body mt-[var(--s2)]">
           {tick?.state === 'done' ? 'Marked done once. Your coach will see it.' : null}
           {tick?.state === 'refused' ? tick.message : null}

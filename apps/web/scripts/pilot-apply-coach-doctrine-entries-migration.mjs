@@ -96,6 +96,12 @@ export async function applyMigrationTransaction(client, sql) {
   try {
     await client.query("set local lock_timeout = '10s'");
     await client.query(sql);
+    // Read readiness with search_path pinned to pg_catalog, as
+    // pilot-apply-athlete-placement-spine-migration.mjs does: under a search_path
+    // holding pilot, pg_get_constraintdef prints a foreign key's target without
+    // `pilot.`, and a correct table would read as not ready (Codex on #2480).
+    // set local ends with the transaction.
+    await client.query('set local search_path to pg_catalog');
     const readiness = await client.query(READINESS_QUERY);
     assertReadiness(readiness.rows[0]);
     await client.query('COMMIT');

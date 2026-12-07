@@ -63,8 +63,9 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
-    // 'parent' is admitted for one thing only: marking recovery homework done
-    // (lane REC-1, CAP-L-008; Overwatch GO on PR #2485). That branch is the
+    // 'parent' is admitted for one thing only: marking recovery or life-skill
+    // homework done (lane REC-1, CAP-L-008, Overwatch GO on PR #2485; lane
+    // LIFE-1, CAP-L-009, Overwatch GO on PR #2487). That branch is the
     // first thing below and it returns; a guardian never reaches the athlete's
     // or the coach's paths.
     requireRole(principal, ['athlete', 'coach', 'admin', 'organization_admin', 'parent']);
@@ -182,14 +183,14 @@ export async function POST(request: NextRequest) {
   }
 }
 
-/* A LINKED GUARDIAN MARKS RECOVERY HOMEWORK DONE.
+/* A LINKED GUARDIAN MARKS RECOVERY OR LIFE-SKILL HOMEWORK DONE.
 
-   - Which work: open (assigned or in progress) recovery work.
+   - Which work: open (assigned or in progress) recovery or life-skill work.
    - Who: a guardian linked to this child. assertActorCanAccessAthlete is the
      same check the family's read of the assignments makes, so a guardian of
      another family, of another gym's child, or whose link went dormant at 18
      is refused before anything is read about the work.
-   - What: recovery work only (guardianMayMarkDone). Every other assignment
+   - What: recovery or life-skill work only (guardianMayMarkDone). Every other assignment
      stays read-only for a guardian (WO-PH-03, Q1 = B).
    - How much: the tick and nothing else. Reps, notes and verification are the
      athlete's and the coach's, so a request carrying any of them is refused,
@@ -214,7 +215,7 @@ async function guardianMarksDone(
     .filter((field) => body[field] !== undefined && body[field] !== null);
   if (offered.length > 0) {
     throw new ValidationError(
-      `A parent or guardian marks recovery homework done and nothing more: ${offered.join(', ')} not accepted.`,
+      `A parent or guardian marks recovery or life-skill homework done and nothing more: ${offered.join(', ')} not accepted.`,
       'GUARDIAN_TICK_ONLY',
     );
   }
@@ -234,7 +235,7 @@ async function guardianMarksDone(
   // Only open work, as the screen draws the button only on open work. The
   // athlete's own path is unchanged.
   if (assignment.status !== 'assigned' && assignment.status !== 'in_progress') {
-    throw new ConflictError('This recovery homework is already closed, so it cannot be marked done again.', 'GUARDIAN_TICK_CLOSED_WORK');
+    throw new ConflictError('This homework is already closed, so it cannot be marked done again.', 'GUARDIAN_TICK_CLOSED_WORK');
   }
   if (!guardianMayMarkDone(assignment)) {
     throw guardianMayNotMarkDone();

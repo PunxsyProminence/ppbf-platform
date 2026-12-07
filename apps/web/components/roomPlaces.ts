@@ -101,7 +101,7 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
     '/coach/behavior-standards', '/coach/one-percent-club', '/chalkboard', '/coach/class', '/coach/class-plans',
     '/coach/test-day', '/coach/floor-groups',
   ],
-  'drill-cabinet': ['/coach/drills', '/coach/cue-library', '/coach/library'],
+  'drill-cabinet': ['/coach/drills', '/coach/cue-library', '/coach/doctrine', '/coach/library'],
   'film-room': [
     '/coach/video-analysis', '/coach/video-analysis/capture', '/coach/video-publications', '/coach/visualization',
     '/coach/video-publications/library',

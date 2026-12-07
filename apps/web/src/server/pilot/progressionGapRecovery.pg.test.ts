@@ -1,5 +1,5 @@
 // Real PostgreSQL-backed contract test for the progression gap 'recovery'
-// migration.
+// migration, which since lane LIFE-1 (CAP-L-009) also admits 'life_skill'.
 //
 // The property under test: pilot.progression_gaps.gap_type admits 'recovery'
 // after the migration and did not before; the six original values still store
@@ -212,6 +212,14 @@ afterAll(async () => {
   });
 });
 
+// The vocabulary as production holds it before LIFE-1: this file's CHECK as it
+// stood with 'recovery' and without 'life_skill'. Written out here on purpose:
+// it is the state being migrated FROM, which the shipped file no longer says.
+const RECOVERY_ONLY_CHECK_SQL = `
+  alter table pilot.progression_gaps drop constraint if exists progression_gaps_gap_type_check;
+  alter table pilot.progression_gaps add constraint progression_gaps_gap_type_check
+    check (gap_type in ('technique', 'strength', 'endurance', 'skill', 'mental', 'tactical', 'recovery'));`;
+
 describe('progression gap recovery migration against real Postgres', () => {
   test('the gap is real: the original six-value constraint refuses recovery', async () => {
     const client = await freshDatabase('ppbf_test_gaprec_absent');
@@ -259,7 +267,7 @@ describe('progression gap recovery migration against real Postgres', () => {
     const client = await freshDatabase('ppbf_test_gaprec_refuses');
     try {
       await client.query(migrationSql);
-      for (const unknown of ['sleep', 'Recovery', '']) {
+      for (const unknown of ['sleep', 'Recovery', 'life skill', 'Life_skill', 'life-skill', '']) {
         await expect(createGap(unknown)).rejects.toThrow(/progression_gaps_gap_type_check/);
       }
       const count = await client.query('select count(*)::int as n from pilot.progression_gaps');
@@ -296,6 +304,31 @@ describe('progression gap recovery migration against real Postgres', () => {
       await closeDatabase(client);
     }
   });
+
+  // LIFE-SKILL (lane LIFE-1, CAP-L-009; Overwatch GO on PR #2487, Q1 = A).
+  test('a database at the recovery-only vocabulary refuses life_skill; re-applying this file admits it and keeps every earlier row', async () => {
+    const client = await freshDatabase('ppbf_test_gaprec_lifeskill');
+    try {
+      await client.query(RECOVERY_ONLY_CHECK_SQL);
+      const technique = await createGap('technique');
+      const recovery = await createGap('recovery');
+      await expect(createGap('life_skill')).rejects.toThrow(/progression_gaps_gap_type_check/);
+
+      await client.query(migrationSql);
+      const lifeSkill = await createGap('life_skill');
+      expect(lifeSkill.gap_type).toBe('life_skill');
+      expect((await getProgressionGapById(ORG_ID, lifeSkill.gap_id))?.gap_type).toBe('life_skill');
+
+      // Re-run: a no-op that keeps the life_skill row admitted.
+      await client.query(migrationSql);
+      const listed = await getAthleteGaps(ORG_ID, ATHLETE_ID);
+      expect(listed.map((gap) => [gap.gap_id, gap.gap_type]).sort()).toEqual(
+        [[technique.gap_id, 'technique'], [recovery.gap_id, 'recovery'], [lifeSkill.gap_id, 'life_skill']].sort(),
+      );
+    } finally {
+      await closeDatabase(client);
+    }
+  });
 });
 
 // The runner's OWN readiness assertion, not just the SQL it applies. The query
@@ -307,6 +340,17 @@ describe('progression gap recovery runner readiness assertion', () => {
     const client = await freshDatabase('gaprec_rdy_no');
     try {
       await expect(applyMigrationTransaction(client, 'select 1')).rejects.toThrow(
+        /PROGRESSION_GAP_RECOVERY_NOT_READY/,
+      );
+    } finally {
+      await closeDatabase(client);
+    }
+  });
+
+  test('the real runner REFUSES a database left at the recovery-only vocabulary (no life_skill)', async () => {
+    const client = await freshDatabase('gaprec_rdy_nolife');
+    try {
+      await expect(applyMigrationTransaction(client, RECOVERY_ONLY_CHECK_SQL)).rejects.toThrow(
         /PROGRESSION_GAP_RECOVERY_NOT_READY/,
       );
     } finally {

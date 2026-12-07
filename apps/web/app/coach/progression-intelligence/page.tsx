@@ -55,6 +55,10 @@ interface DrillAssignment {
   // athletes have none. A tick arrives as a pending completion below, checked
   // like the athlete's own.
   is_recovery?: boolean;
+  // Set against a Life skill need: life-skill homework (lane LIFE-1,
+  // CAP-L-009), a short task that carries a boxing habit into home or school
+  // life. Same rule as recovery homework above.
+  is_life_skill?: boolean;
 }
 
 interface AssignmentCompletion {
@@ -1121,6 +1125,7 @@ export default function CoachProgressionIntelligencePage() {
                       <option value="mental">Mental</option>
                       <option value="tactical">Tactical</option>
                       <option value="recovery">Recovery</option>
+                      <option value="life_skill">Life skill</option>
                     </select>
                   </div>
                   <div className="field">
@@ -1203,7 +1208,7 @@ export default function CoachProgressionIntelligencePage() {
                       <option value="">Select gap…</option>
                       {openGaps.map((g) => (
                         <option key={g.gap_id} value={g.gap_id}>
-                          [{g.gap_type}, {g.severity}] {g.gap_description.slice(0, 80)}
+                          [{g.gap_type.replaceAll('_', ' ')}, {g.severity}] {g.gap_description.slice(0, 80)}
                         </option>
                       ))}
                     </select>
@@ -1319,7 +1324,7 @@ export default function CoachProgressionIntelligencePage() {
                         <div className="flex-1">
                           <p className="font-semibold text-[color:var(--bone-100)]">{gap.gap_description}</p>
                           <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
-                            <span className="t-data text-[color:var(--bone-300)]">{gap.gap_type}</span>
+                            <span className="t-data text-[color:var(--bone-300)]">{gap.gap_type.replaceAll('_', ' ')}</span>
                             <span className="t-data text-[color:var(--bone-300)]">{gap.severity}</span>
                             <span className="t-data text-[color:var(--bone-400)]">{statusWords(gap.status)}</span>
                           </div>
@@ -1408,6 +1413,11 @@ export default function CoachProgressionIntelligencePage() {
                             {assignment.is_recovery === true && (
                               <p className="t-eyebrow" data-testid="coach-recovery-homework">
                                 Recovery homework
+                              </p>
+                            )}
+                            {assignment.is_life_skill === true && (
+                              <p className="t-eyebrow" data-testid="coach-life-skill-homework">
+                                Life-skill homework
                               </p>
                             )}
                             <p className="font-semibold text-[color:var(--bone-100)]">

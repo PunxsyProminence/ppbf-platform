@@ -6121,6 +6121,93 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/doctrine/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/doctrine",
+    "gate": "requirePrincipal + requireRole(DOCTRINE_READER_ROLES)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lists the gym's coach doctrine entries (CAP-O-002; no athlete identifier) for principal.organizationId only; include_retired=true adds retired ones. Readers staff only (Overwatch Q1 A on #2480). Writers named by display name; no account id or email returned.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/doctrine/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/doctrine",
+    "gate": "requirePrincipal + requireRole(DOCTRINE_WRITER_ROLES)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Adds a coach doctrine entry (title, text, optional area from COACH_DOCTRINE_AREAS) to principal.organizationId; writes one audit row with action and area, not the text.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/doctrine/route.ts#PATCH",
+    "method": "PATCH",
+    "path": "/api/pilot/coach/doctrine",
+    "gate": "requirePrincipal + requireRole(DOCTRINE_WRITER_ROLES)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "action edit or retire on an active entry keyed (principal.organizationId, entry_id); another gym's or a retired entry answers 404 (hiddenNotFound). One audit row per write, no text.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/development-block-objectives/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/development-block-objectives",
@@ -12217,7 +12304,7 @@
     "id": "app/api/pilot/progression/completions/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/progression/completions",
-    "gate": "requirePrincipal + requireRole([athlete,coach,admin,organization_admin,parent]) + assertActorCanAccessAthlete; parent branch: recovery work only (guardianMayMarkDone), no reps/notes/verify, family projection; verify branch adds requireRole([coach,admin,organization_admin])",
+    "gate": "requirePrincipal + requireRole([athlete,coach,admin,organization_admin,parent]) + assertActorCanAccessAthlete; parent branch: recovery or life-skill work only (guardianMayMarkDone), no reps/notes/verify, family projection; verify branch adds requireRole([coach,admin,organization_admin])",
     "rolesAdmitted": [
       "athlete",
       "coach",
@@ -12231,7 +12318,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Records a drill completion for athlete_id (route.ts:119-179) or verifies a completion (route.ts:88-117). Both branches call assertActorCanAccessAthlete (route.ts:95, 123), restricting athlete to self. A linked parent may mark recovery homework done (lane REC-1, CAP-L-008; guardianMarksDone, route.ts:201-256): assertActorCanAccessAthlete (route.ts:225), then the assignment must be open recovery work, no reps/notes/verify, answered with toFamilyCompletion; every other assignment stays read-only for a parent. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
+    "notes": "Records a drill completion for athlete_id (route.ts:120-180) or verifies a completion (route.ts:89-118). Both branches call assertActorCanAccessAthlete (route.ts:96, 124), restricting athlete to self. A linked parent may mark recovery or life-skill homework done (lane REC-1, CAP-L-008; lane LIFE-1, CAP-L-009; guardianMarksDone, route.ts:202-257): assertActorCanAccessAthlete (route.ts:226), then the assignment must be open recovery or life-skill work, no reps/notes/verify, answered with toFamilyCompletion; every other assignment stays read-only for a parent. Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
