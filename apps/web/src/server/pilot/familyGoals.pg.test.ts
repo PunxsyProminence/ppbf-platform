@@ -553,7 +553,7 @@ describe('family goals migration (PH-05)', () => {
   test('the runner refuses a pre-existing table whose writer keys cascade instead of setting null', async () => {
     const client = await freshDatabase('fgoal_writer_cascade');
     try {
-      await client.query('drop table pilot.family_goals');
+      await client.query('drop table pilot.family_goals cascade');
       await client.query(`
         create table pilot.family_goals (
           organization_id text not null references pilot.organizations(organization_id) on delete cascade,
