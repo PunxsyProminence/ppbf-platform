@@ -309,12 +309,23 @@ describe('the goal-links table', () => {
       .rejects.toThrow(/GOAL_LINK_WRITER_OF_THIS_GYM/);
     await expect(client.query(`update ${T} set is_lead = true where member_id = $1`, [member]))
       .rejects.toThrow(/GOAL_LINK_WRITER_OF_THIS_GYM/);
-    await client.query(`update pilot.organization_memberships set active_flag = false where account_id = $1`, [COACH_A2]);
-    try {
-      await expect(client.query(`update ${T} set is_lead = true, updated_by_account_id = $1 where member_id = $2`, [COACH_A2, member]))
-        .rejects.toThrow(/GOAL_LINK_WRITER_OF_THIS_GYM/);
-    } finally {
-      await client.query(`update pilot.organization_memberships set active_flag = true where account_id = $1`, [COACH_A2]);
+    // Another gym's coach, on a change.
+    await expect(client.query(`update ${T} set is_lead = true, updated_by_account_id = $1 where member_id = $2`, [COACH_B, member]))
+      .rejects.toThrow(/GOAL_LINK_WRITER_OF_THIS_GYM/);
+    // A switched-off seat, and a switched-off or deleted account on a live seat.
+    for (const [off, on] of [
+      [`update pilot.organization_memberships set active_flag = false where account_id = $1`, `update pilot.organization_memberships set active_flag = true where account_id = $1`],
+      [`update pilot.accounts set active_flag = false where account_id = $1`, `update pilot.accounts set active_flag = true where account_id = $1`],
+      [`update pilot.accounts set deleted_at = now() where account_id = $1`, `update pilot.accounts set deleted_at = null where account_id = $1`],
+    ]) {
+      await client.query(off, [COACH_A2]);
+      try {
+        await expect(client.query(`update ${T} set is_lead = true, updated_by_account_id = $1 where member_id = $2`, [COACH_A2, member]))
+          .rejects.toThrow(/GOAL_LINK_WRITER_OF_THIS_GYM/);
+        await expect(rawInsert({ athlete_goal_id: 'g-a2', created_by_account_id: COACH_A2 })).rejects.toThrow(/GOAL_LINK_WRITER_OF_THIS_GYM/);
+      } finally {
+        await client.query(on, [COACH_A2]);
+      }
     }
   });
 
@@ -491,11 +502,17 @@ describe('goalLinks.ts', () => {
   });
 
   test('refuses a non-coach role before any read, and a coach whose seat is off at the database', async () => {
+    // A live link, so a role check removed would let a write through (the
+    // forged role rides on a real coach account, whose seat the database admits).
+    const link = await linkGoals({ writer: coachA, athleteId: KID, goals: [ref('athlete', 'g-a3'), ref('athlete', 'g-a4')] });
     for (const role of ['organization_admin', 'admin', 'parent', 'athlete']) {
       const writer = { ...coachA, role };
       await expect(linkGoals({ writer, athleteId: KID, goals: [ref('athlete', 'g-a1'), ref('athlete', 'g-a2')] })).rejects.toThrow(ForbiddenError);
-      await expect(unlinkGoalLink({ writer, athleteId: KID, linkId: '00000000-0000-4000-8000-000000000001' })).rejects.toThrow(ForbiddenError);
+      await expect(setGoalLinkLead({ writer, athleteId: KID, linkId: link.link_id, goal: ref('athlete', 'g-a3') })).rejects.toThrow(ForbiddenError);
+      await expect(unlinkGoalLink({ writer, athleteId: KID, linkId: link.link_id })).rejects.toThrow(ForbiddenError);
     }
+    expect(await listGoalLinks(GYM_A, KID)).toEqual([link]);
+    await unlinkGoalLink({ writer: coachA, athleteId: KID, linkId: link.link_id });
     await client.query(`update pilot.organization_memberships set active_flag = false where account_id = $1`, [COACH_A2]);
     try {
       await expect(linkGoals({ writer: { ...coachA, accountId: COACH_A2 }, athleteId: KID, goals: [ref('athlete', 'g-a1'), ref('athlete', 'g-a2')] }))
@@ -504,6 +521,15 @@ describe('goalLinks.ts', () => {
       await client.query(`update pilot.organization_memberships set active_flag = true where account_id = $1`, [COACH_A2]);
     }
     expect(await listGoalLinks(GYM_A, KID)).toEqual([]);
+  });
+
+  test("a member whose goal was moved to another child is not read back as this child's", async () => {
+    await athleteGoal(GYM_A, KID, 'g-moved');
+    const link = await linkGoals({ writer: coachA, athleteId: KID, goals: [ref('athlete', 'g-a1'), ref('athlete', 'g-moved')] });
+    await client.query(`update pilot.goals set athlete_id = $1 where organization_id = $2 and goal_id = 'g-moved'`, [SIBLING, GYM_A]);
+    expect((await listGoalLinks(GYM_A, KID))[0].members.map((m) => m.goal_id)).toEqual(['g-a1']);
+    expect(await listGoalLinks(GYM_A, SIBLING)).toEqual([]);
+    await unlinkGoalLink({ writer: coachA, athleteId: KID, linkId: link.link_id });
   });
 
   test('refuses fewer than two goals, a malformed goal, and a lead outside the set', async () => {

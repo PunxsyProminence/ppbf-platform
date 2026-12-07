@@ -82,13 +82,22 @@ function mapWriteError(error: unknown): unknown {
   return error;
 }
 
+// A member is read back only while its goal is still this athlete's: the guard
+// checks that at insert, and pilot.goals.athlete_id is not itself guarded, so
+// the read checks it again rather than trust it (review on #2486).
 const SELECT_LIVE = `
-  select link_id::text as link_id,
-         case when athlete_goal_id is not null then 'athlete' else 'family' end as source,
-         coalesce(athlete_goal_id, family_goal_id::text) as goal_id,
-         is_lead
-    from pilot.goal_links
-   where organization_id = $1 and athlete_id = $2 and unlinked_at is null`;
+  select l.link_id::text as link_id,
+         case when l.athlete_goal_id is not null then 'athlete' else 'family' end as source,
+         coalesce(l.athlete_goal_id, l.family_goal_id::text) as goal_id,
+         l.is_lead
+    from pilot.goal_links l
+   where l.organization_id = $1 and l.athlete_id = $2 and l.unlinked_at is null
+     and (l.athlete_goal_id is null or exists (
+           select 1 from pilot.goals g
+            where g.organization_id = l.organization_id and g.goal_id = l.athlete_goal_id and g.athlete_id = l.athlete_id))
+     and (l.family_goal_id is null or exists (
+           select 1 from pilot.family_goals f
+            where f.organization_id = l.organization_id and f.goal_id = l.family_goal_id and f.athlete_id = l.athlete_id))`;
 
 function group(rows: Array<Record<string, unknown>>): GoalLink[] {
   const links = new Map<string, GoalLink>();
@@ -101,13 +110,17 @@ function group(rows: Array<Record<string, unknown>>): GoalLink[] {
   return [...links.values()];
 }
 
-/** Every live link of one athlete in this gym. The caller has gated the athlete. */
+/**
+ * Every live link of one athlete in this gym. The caller has gated the athlete.
+ * Ids and the lead mark only, no goal text. Its one caller is the coach-only
+ * goal-overlap route (GOAL-1b): links are read by the coach and nobody else.
+ */
 export async function listGoalLinks(organizationId: string, athleteId: string): Promise<GoalLink[]> {
-  return group(await query(`${SELECT_LIVE} order by link_id, created_at, member_id`, [organizationId, athleteId]));
+  return group(await query(`${SELECT_LIVE} order by l.link_id, l.created_at, l.member_id`, [organizationId, athleteId]));
 }
 
 async function readLink(db: Db, organizationId: string, athleteId: string, linkId: string): Promise<GoalLink | null> {
-  const { rows } = await db.query(`${SELECT_LIVE} and link_id = $3::uuid order by created_at, member_id`, [organizationId, athleteId, linkId]);
+  const { rows } = await db.query(`${SELECT_LIVE} and l.link_id = $3::uuid order by l.created_at, l.member_id`, [organizationId, athleteId, linkId]);
   return group(rows)[0] ?? null;
 }
 
