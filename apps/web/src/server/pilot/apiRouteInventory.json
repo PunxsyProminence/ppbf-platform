@@ -6596,6 +6596,62 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/goal-overlap/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/goal-overlap",
+    "gate": "requirePrincipal + requireRole(coach) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Goal overlap for one athlete, coach only (CAP-C-012, lane GOAL-1; docs/current/GOAL1_PLAN.md). Reads the athlete goals and family goals the coach already reads (getGoalsByAthlete, listFamilyGoalsForStaff) and the live links (pilot.goal_links; goalLinks.ts); fixed rules in src/lib/goalOverlap.ts, no AI. Sends per goal only source, goal_id, title, category (athlete SMART only) and set_by, and for a linked goal whether it is open: no why_it_matters, own_words, support_action or account ids. Scoped by organization in every query and by assertActorCanAccessAthlete (whole gym, OD-2026-10-11-007). Read.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "coach"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/goal-overlap/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/goal-overlap",
+    "gate": "requirePrincipal + requireRole(coach) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Goal overlap for one athlete, coach only (CAP-C-012, lane GOAL-1; docs/current/GOAL1_PLAN.md). Reads the athlete goals and family goals the coach already reads (getGoalsByAthlete, listFamilyGoalsForStaff) and the live links (pilot.goal_links; goalLinks.ts); fixed rules in src/lib/goalOverlap.ts, no AI. Sends per goal only source, goal_id, title, category (athlete SMART only) and set_by, and for a linked goal whether it is open: no why_it_matters, own_words, support_action or account ids. Scoped by organization in every query and by assertActorCanAccessAthlete (whole gym, OD-2026-10-11-007). Links, sets the lead goal of, or unlinks a coach link, written with the session gym and account; writes pilot.goal_links only, never a goal (the store checks each goal is an open goal of this athlete; the database checks the coach seat and that each goal is this athlete's in this gym).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "coach"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/family-message-replies/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/family-message-replies",
