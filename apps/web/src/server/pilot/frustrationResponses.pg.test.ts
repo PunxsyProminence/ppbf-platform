@@ -77,6 +77,8 @@ import { GET as getBehaviourReports } from '@/app/api/pilot/coach/behaviour-obse
 import { DELETE as deleteEntry, GET as getEntries, POST as postEntry } from '@/app/api/pilot/coach/frustration-responses/route';
 import type { PilotPrincipal } from './auth';
 import { listBehaviourNotes } from './behaviourNotes';
+import { withTransaction } from './db';
+import { listFrustrationResponses, recordFrustrationResponse, removeFrustrationResponse } from './frustrationResponses';
 import type { PilotRole } from './contracts';
 import { requirePrincipal } from './http';
 
@@ -622,7 +624,10 @@ describe('5. through the route (FRUST-1b), on the full production schema', () =>
       responseNote: 'Threw the headgear down', backToWork: 'Two minutes, then asked to go again', ...body,
     }) })));
   const remove = (entryId: string) => call(deleteEntry(new NextRequest(`${URL_BASE}?entryId=${entryId}`, { method: 'DELETE' })));
-  const rowCount = async () => Number((await routeClient.query(`select count(*) from ${T}`)).rows[0].count);
+  // Entries and their audit rows together: a refusal writes neither.
+  const rowCount = async () => Number((await routeClient.query(
+    `select (select count(*) from ${T}) + (select count(*) from pilot.audit_events where entity_type = 'frustration_response') as n`,
+  )).rows[0].n);
   // Exactly the shared hidden not-found: no code, no other field, so it cannot be told from a missing id.
   const HIDDEN = { status: 404, body: { error: 'Not found' } };
   const isHidden = (response: { status: number; body: Record<string, unknown> }) =>
@@ -795,11 +800,71 @@ describe('5. through the route (FRUST-1b), on the full production schema', () =>
     expect(await rowCount()).toBe(before);
   });
 
-  it('a coach whose login is the athlete\'s own record cannot write about themselves', async () => {
-    as(R.selfCoach, 'coach');
+  it('a coach whose login is the athlete\'s own record reads, writes and hides nothing about themselves', async () => {
+    as(R.coach, 'coach');
+    const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;
     const before = await rowCount();
-    expect(await record({})).toMatchObject({ status: 403, body: { code: 'FRUSTRATION_RESPONSE_NOT_ABOUT_ONESELF' } });
+    // The session carries no athleteId here: the account row alone must decide it.
+    as(R.selfCoach, 'coach');
+    isHidden(await list());
+    isHidden(await record({}));
+    isHidden(await remove(existing));
+    as(R.selfCoach, 'coach', R.org, R.athlete);
+    isHidden(await list());
     expect(await rowCount()).toBe(before);
+  });
+
+  it('the module itself refuses a caller whose session claims a staff role their seat here does not hold', async () => {
+    as(R.coach, 'coach');
+    const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    const before = await rowCount();
+    for (const accountId of [R.parent, R.athleteAccount, R.volunteer, R.board, R.owner, R.lapsedCoach]) {
+      const actor = { accountId, role: 'coach' as PilotRole, organizationId: R.org, athleteId: null };
+      await expect(listFrustrationResponses(actor, R.athlete)).rejects.toMatchObject({ code: 'FRUSTRATION_RESPONSE_NOT_FOUND' });
+      await expect(recordFrustrationResponse({ actor, athleteId: R.athlete, setOffBy: 'x', responseWord: 'went_quiet' }))
+        .rejects.toMatchObject({ code: 'FRUSTRATION_RESPONSE_NOT_FOUND' });
+      await expect(removeFrustrationResponse(actor, existing)).rejects.toMatchObject({ code: 'FRUSTRATION_RESPONSE_NOT_FOUND' });
+    }
+    expect(await rowCount()).toBe(before);
+    // The module's own rows carry no account id either: the route's field-by-field copy is a second wall, not the only one.
+    const listed = await listFrustrationResponses({ accountId: R.coach, role: 'coach', organizationId: R.org, athleteId: null }, R.athlete);
+    for (const id of ACCOUNT_IDS) expect(JSON.stringify(listed)).not.toContain(id);
+  });
+
+  it.each([
+    ['the writer\'s seat ends', `update pilot.organization_memberships set active_flag = false where account_id = '${R.secondCoach}'`,
+      `update pilot.organization_memberships set active_flag = true where account_id = '${R.secondCoach}'`],
+    ['the child is removed', `update pilot.athletes set deleted_at = now() where athlete_id = '${R.athlete}'`,
+      `update pilot.athletes set deleted_at = null where athlete_id = '${R.athlete}'`],
+  ])('when %s between the first check and the write, nothing is written or hidden', async (_label, change, undo) => {
+    as(R.secondCoach, 'coach');
+    const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    const before = await rowCount();
+    const transaction = withTransaction as jest.Mock;
+    const real = transaction.getMockImplementation() as (fn: unknown) => Promise<unknown>;
+    transaction.mockImplementation(async (fn: unknown) => {
+      await routeClient.query(change);
+      return real(fn);
+    });
+    try {
+      isHidden(await record({}));
+      isHidden(await remove(existing));
+    } finally {
+      transaction.mockImplementation(real);
+      await routeClient.query(undo);
+    }
+    expect(await rowCount()).toBe(before);
+    expect((await routeClient.query(`select removed_at from ${T} where entry_id = $1`, [existing])).rows[0].removed_at).toBeNull();
+  });
+
+  it('a cursor naming another child\'s or another gym\'s entry gives an empty page', async () => {
+    const elsewhere = '00000000-0000-4000-8000-00000000f0f0';
+    await routeClient.query(
+      `insert into ${T} (organization_id, entry_id, athlete_id, observed_on, set_off_by, response_word, author_account_id, author_role)
+       values ($1, $2, $3, current_date, 'Elsewhere', 'kept_working', $4, 'coach')`,
+      [R.otherOrg, elsewhere, R.foreignAthlete, R.foreignCoach]);
+    as(R.coach, 'coach');
+    expect((await list(R.athlete, elsewhere)).body).toMatchObject({ entries: [], more: false });
   });
 
   it('the audit rows hold ids only, and no shadow event is mirrored', async () => {
@@ -813,7 +878,9 @@ describe('5. through the route (FRUST-1b), on the full production schema', () =>
       { event_type: 'create', actor_account_id: R.coach, actor_role: 'coach', details: { athlete_id: R.athlete } },
       { event_type: 'update', actor_account_id: R.coach, actor_role: 'coach', details: { athlete_id: R.athlete, removed: true } },
     ]);
-    const mirrored = await routeClient.query(`select count(*) from pilot.shadow_events where payload::text like $1`, [`%${entryId}%`]);
+    const mirrored = await routeClient.query(
+      `select count(*) from pilot.shadow_events where entity_type = 'frustration_response' or entity_id = $1 or payload::text like $2`,
+      [entryId, `%${entryId}%`]);
     expect(Number(mirrored.rows[0].count)).toBe(0);
   });
 

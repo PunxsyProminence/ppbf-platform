@@ -8,7 +8,6 @@ import { writePilotAuditEvent } from './audit';
 import { query, queryOne, withTransaction } from './db';
 import { ForbiddenError, NotFoundError, ValidationError } from './errors';
 import {
-  STAFF_NOTE_ROLES,
   type StaffNoteRole,
   lockLiveAthlete,
   lockStaffMembership,
@@ -29,10 +28,14 @@ import {
  *
  * AUDIT: entity 'frustration_response', ids only, shadow_mirror false, in the write's transaction.
  * The type is on neither read allow-list in auditReadAllowlist.ts (COACH_ALLOWED_AUDIT_ENTITY_TYPES,
- * FAMILY_ALLOWED_AUDIT_ENTITY_TYPES), so no coach or family general reader serves these rows.
+ * FAMILY_ALLOWED_AUDIT_ENTITY_TYPES), so no coach or family general reader serves these rows; an
+ * organization admin's audit/get reads them (every type, ids only), as for session_staff_note.
+ * details carry the athlete_id, so a write counts as activity for sessionAutoClose.ts signal 8
+ * ("any audited write naming the athlete", ruling A1), as a staff note's write does.
  */
 
-export const FRUSTRATION_RESPONSE_ROLES = STAFF_NOTE_ROLES;
+// Its own list, not an alias of STAFF_NOTE_ROLES: widening who writes staff notes must not widen this.
+export const FRUSTRATION_RESPONSE_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 export const FRUSTRATION_TEXT_MAX = 500;
 const PAGE_SIZE = 100;
 
@@ -69,9 +72,17 @@ const FIELDS = `entry_id, athlete_id, to_char(observed_on, 'YYYY-MM-DD') as obse
 const hidden = () => new NotFoundError('Not found', 'FRUSTRATION_RESPONSE_NOT_FOUND');
 const invalid = (message: string) => new ValidationError(message, 'FRUSTRATION_RESPONSE_INVALID');
 
+/**
+ * Staff here who reach the athlete, and NOT the athlete: a login that is this athlete's own record
+ * and also holds a staff seat reads, writes and hides nothing about itself (the table's guard
+ * refuses the write too). The account row is read, as the guard reads it, not only the session.
+ */
 async function assertFrustrationAccess(actor: ActorIdentity, athleteId: string): Promise<StaffNoteRole> {
   const role = await staffRoleReachingAthlete(actor, athleteId);
-  if (!role) throw hidden();
+  if (!role || actor.athleteId === athleteId) throw hidden();
+  const self = await queryOne<{ one: number }>(
+    'select 1 as one from pilot.accounts where account_id = $1 and athlete_id = $2', [actor.accountId, athleteId]);
+  if (self) throw hidden();
   return role;
 }
 
@@ -103,9 +114,8 @@ function dayFrom(value: unknown): string | null {
 function guardRefusal(error: unknown): unknown {
   const constraint = (error as { constraint?: unknown })?.constraint;
   if (constraint === 'pilot_frustration_responses_observed_on') return invalid('The day cannot be later than tomorrow.');
-  if (constraint === 'pilot_frustration_responses_not_about_oneself') {
-    return new ForbiddenError('An entry cannot be about your own athlete record.', 'FRUSTRATION_RESPONSE_NOT_ABOUT_ONESELF');
-  }
+  // Reached only if the account gained the athlete record after the check above: the same hidden answer.
+  if (constraint === 'pilot_frustration_responses_not_about_oneself') return hidden();
   return error;
 }
 
