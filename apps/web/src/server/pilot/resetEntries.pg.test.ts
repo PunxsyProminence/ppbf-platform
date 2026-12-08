@@ -392,11 +392,24 @@ describe('2. an entry is fixed once written', () => {
     expect(await entry(id)).toEqual(before);
   });
 
-  it('refuses a removal that also changes the words', async () => {
+  // The hide itself is the one allowed change, so every column must be held by
+  // the guard's comparison even when the same UPDATE also hides the entry.
+  it.each([
+    ['what happened', 'setback', `'mistake'`],
+    ['the "what happened" words', 'what_happened', `'changed'`],
+    ['how they reset', 'reset_how', `'breath'`],
+    ['the "how" words', 'reset_note', `null`],
+    ['back on task', 'back_on_task', `'right_away'`],
+    ['the day', 'observed_on', `date '2026-01-01'`],
+    ['the athlete', 'athlete_id', `'${ERASED_ATHLETE_ID}'`],
+    ['the author role', 'author_role', `'organization_admin'`],
+    ['the created time', 'created_at', `now() - interval '1 day'`],
+  ])('refuses a removal that also changes %s', async (_label, column, value) => {
     const id = await insertEntry();
-    await expect(sql(`update ${T} set removed_at = now(), removed_by_account_id = $2, reset_how = 'breath' where entry_id = $1`, [id, COACH_ID]))
+    const before = await entry(id);
+    await expect(sql(`update ${T} set removed_at = now(), removed_by_account_id = $2, ${column} = ${value} where entry_id = $1`, [id, COACH_ID]))
       .rejects.toMatchObject({ constraint: 'pilot_reset_entries_fixed' });
-    expect(await entry(id)).toMatchObject({ removed_at: null });
+    expect(await entry(id)).toEqual(before);
   });
 
   it('removal is stamped by the database, once, and is final', async () => {
