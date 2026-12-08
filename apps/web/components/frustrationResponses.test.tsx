@@ -205,3 +205,15 @@ it('an entry already shown is not listed twice when an older page repeats it', a
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older entries' })); });
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
 });
+
+it('after the coach removes every entry shown, older entries can still be reached from the server cursor', async () => {
+  await show(listAnswer([entry({ own: true })], true));
+  fireEvent.click(screen.getByRole('button', { name: /Remove your entry/ }));
+  answers.push({ status: 200, body: { ok: true } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this entry' })); });
+  expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+  answers.push(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000009', observed_on: '2026-10-01', set_off_by: 'An older one' })]));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older entries' })); });
+  expect(calls[2].url).toContain('before=00000000-0000-4000-8000-000000000001');
+  expect(screen.getAllByRole('listitem')[0].textContent).toContain('Set off by: An older one');
+});
