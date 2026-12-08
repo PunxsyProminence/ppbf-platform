@@ -8051,6 +8051,64 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/session-objective-outcomes/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/session-objective-outcomes",
+    "gate": "requirePrincipal + requireRole(OUTCOME_ROLES) + getDevelopmentBlock (coach-reach via canActorReachAthlete, athleteDevelopmentBlocks.ts:294)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane OUTCOME-1b (CAP-D-012). Reads the coach-stated session outcomes inside one block, only while each objective link stands; block_id always required and cleared by getDevelopmentBlock (route.ts:62). Same roles and gate as session-objective-links. Names the recorder, never the account id (OD-2026-10-06-025).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/session-objective-outcomes/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/session-objective-outcomes",
+    "gate": "requirePrincipal + requireRole(OUTCOME_ROLES) + getDevelopmentBlock (coach-reach via canActorReachAthlete, athleteDevelopmentBlocks.ts:294)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane OUTCOME-1b (CAP-D-012). Records one coach-stated outcome (four words, note <= 2000) on a standing objective link of a settled run; block cleared via getDevelopmentBlock (route.ts:92) and passed into recordSessionObjectiveOutcome (route.ts:97), which checks hasBlockWriteMembership first. Append-only: no PATCH or DELETE.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/session-staff-notes/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/session-staff-notes",
