@@ -187,7 +187,8 @@ async function insertEntry(input: EntryInput = {}): Promise<string> {
     `insert into ${T}
        (organization_id, entry_id, athlete_id, observed_on, set_off_by, response_word,
         response_note, back_to_work, author_account_id, author_role, created_at, removed_at)
-     values ($1, $2, $3, coalesce($4::date, current_date), $5, $6, $7, $8, $9, $10,
+     values ($1, $2, $3,
+             case when $4::text = 'day-after-tomorrow' then current_date + 2 else coalesce($4::date, current_date) end, $5, $6, $7, $8, $9, $10,
              coalesce($11::timestamptz, now()), $12)`,
     [
       input.organizationId ?? ORG_ID,
@@ -317,7 +318,7 @@ describe('1. what an entry may hold, and who may write it', () => {
     ['a coach whose account is deleted', { authorAccountId: DELETED_COACH_ID }, 'pilot_frustration_responses_writer_of_this_gym'],
     ['no author at all', { authorAccountId: null }, 'pilot_frustration_responses_writer_of_this_gym'],
     ['a child of another gym', { athleteId: FOREIGN_ATHLETE_ID }, 'pilot_frustration_responses_athlete_fk'],
-    ['a day after tomorrow', { observedOn: '2999-01-01' }, 'pilot_frustration_responses_observed_on'],
+    ['the day after tomorrow', { observedOn: 'day-after-tomorrow' }, 'pilot_frustration_responses_observed_on'],
     ['an entry born removed', { removedAt: '2026-01-01T00:00:00Z' }, 'pilot_frustration_responses_born_live'],
   ])('refuses %s, and writes nothing', async (_label, input, constraint) => {
     const before = await sql<{ n: string }>(`select count(*)::text as n from ${T}`);
