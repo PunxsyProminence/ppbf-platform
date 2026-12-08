@@ -172,6 +172,8 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.documents',
       'pilot.emergency_contacts',
       'pilot.feedback',
+      // A coach's words on how a child responded to frustration (FRUST-1). Staff only.
+      'pilot.frustration_responses',
       'pilot.intake_cases',
       'pilot.medical_intake',
       'pilot.readiness',
