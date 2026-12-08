@@ -105,9 +105,12 @@ one place and is not restated in SQL.
 
 **Migration:** `infra/azure/pilot_slice_postgres_skill_rating_pair_reviews_migration.sql`,
 slug `skill-rating-pair-reviews`. Idempotent (if-not-exists, create-or-replace
-guard, trigger dropped and created by name); no change to any existing table; a
-precondition block refuses to run without `pilot.assessments.protocol_id`
-(assessment-protocols migration). Runner
+guard, trigger dropped and created by name); no column, constraint, index or
+trigger of an existing table is written (the two rating FKs do add Postgres's
+own referential triggers on `pilot.assessments`: a rating delete takes its
+reviews, a referenced key cannot change, `TRUNCATE pilot.assessments` needs
+CASCADE); a precondition block refuses to run without
+`pilot.assessments.administered_on` (assessment-protocols migration). Runner
 `apps/web/scripts/pilot-apply-skill-rating-pair-reviews-migration.mjs`, shaped
 as `pilot-apply-goal-links-migration.mjs`: declared write target, one
 transaction, `set local lock_timeout`, then **`set local search_path to
@@ -135,7 +138,9 @@ pair still shows (see question 1). A review is read only for a pair SKREG-1's
 rule shows now: when a newer rating replaces the pair, the old marks stay
 stored and are no longer shown with the new pair (they are about a different
 pair). Every existing reader of skill ratings (SKREG1_PLAN.md section 2,
-readers 1-10) is unchanged; the one SKREG-1 change is two added fields
+readers 1-10) is unchanged; this lane adds one read-only reader, the guard's
+insert check (the two rows' athlete, protocol, version, type, scale and
+order), which runs only when a review is written; the one SKREG-1 change is two added fields
 (section 5, PR 2b, item 1).
 
 ## 5. What will be built: two PRs (size)
@@ -179,6 +184,13 @@ About 320 changed lines outside tests (plan file not counted).
    classes, no alert role, no colour state. Wording PROPOSED; Jason may change
    it. About 90 lines.
 5. `apiRouteInventory.json`: notes on the GET and POST entries only.
+6. Carried from SKREG-2a's reviews: the writer's role is `principal.role`
+   unchanged (the membership's own role, `auth.ts` selects `om.role`; the
+   guard matches it exactly, not through `roleEquals`); every lookup filters
+   by `organization_id` as well as `review_id` (the key is per gym); and a pg
+   case seeds ratings, calls `listSkillRatingsWentBack`, and writes a review
+   for every pair it returns, so the guard is shown to admit each pair SKREG-1
+   shows.
 About 260 changed lines outside tests.
 
 ## 6. File allowlist

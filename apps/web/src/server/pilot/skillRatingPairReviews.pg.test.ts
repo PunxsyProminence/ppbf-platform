@@ -388,6 +388,35 @@ describe('2. what a review names', () => {
       });
       expect(await count(client)).toBe(4);
 
+      // Two ratings with no scale are never compared (= , not is-not-distinct-from).
+      // Two ratings saved at the same instant keep SKREG-1's last tie-break:
+      // assessment_id as text.
+      const tieAt = '2026-12-15T18:00:00Z';
+      for (const [id, result] of [
+        ['00000000-0000-4000-8000-0000000000e1', { level: 4, skill_family_id: 'skill-01' }],
+        ['00000000-0000-4000-8000-0000000000e2', { level: 2, skill_family_id: 'skill-01' }],
+        ['00000000-0000-4000-8000-0000000000f1', { level: 4, scale: SCALE, skill_family_id: 'skill-01' }],
+        ['00000000-0000-4000-8000-0000000000f2', { level: 2, scale: SCALE, skill_family_id: 'skill-01' }],
+      ] as const) {
+        await client.query(
+          `insert into pilot.assessments
+             (organization_id, assessment_id, athlete_id, assessor_account_id, assessment_type, result,
+              protocol_id, protocol_version, administration_kind, administered_on, assessor_role, created_at)
+           values ($1, $2, $3, $4, 'skill_rubric', $5, $6, 1, 'ad_hoc', '2026-12-15', 'coach', $7)`,
+          [ORG, id, KID_A, COACH, JSON.stringify(result), SKILL_1, tieAt],
+        );
+      }
+      await expect(insertReview(client, {
+        earlier_assessment_id: '00000000-0000-4000-8000-0000000000e1', newer_assessment_id: '00000000-0000-4000-8000-0000000000e2',
+      })).rejects.toThrow(refused);
+      await expect(insertReview(client, {
+        earlier_assessment_id: '00000000-0000-4000-8000-0000000000f2', newer_assessment_id: '00000000-0000-4000-8000-0000000000f1',
+      })).rejects.toThrow(refused);
+      await insertReview(client, {
+        earlier_assessment_id: '00000000-0000-4000-8000-0000000000f1', newer_assessment_id: '00000000-0000-4000-8000-0000000000f2',
+      });
+      expect(await count(client)).toBe(5);
+
       // A soft-deleted child takes no new review.
       await client.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG, KID_A]);
       await expect(insertReview(client)).rejects.toThrow(refused);
@@ -446,12 +475,14 @@ describe('3. append-only, and no rating changes', () => {
       expect((await client.query(`select note from ${T} order by note`)).rows.map((r) => r.note))
         .toEqual(['A hard day.', 'Watched the film: a real change; we work on it.']);
       expect(first).not.toBe(second);
+      const ratingsBefore = await ratings(client);
 
       await expect(client.query(`update ${T} set note = 'rewritten' where review_id = $1`, [first])).rejects.toThrow(/SKILL_RATING_REVIEW_IS_FIXED/);
       await expect(client.query(`update ${T} set reviewed_by_account_id = null where review_id = $1`, [first])).rejects.toThrow(/SKILL_RATING_REVIEW_IS_FIXED/);
       await expect(client.query(`update ${T} set reviewed_at = now() - interval '1 day' where review_id = $1`, [first])).rejects.toThrow(/SKILL_RATING_REVIEW_IS_FIXED/);
       await expect(client.query(`delete from ${T} where review_id = $1`, [first])).rejects.toThrow(/SKILL_RATING_REVIEW_IS_NOT_DELETED/);
       expect(await count(client)).toBe(2);
+      expect(await ratings(client)).toEqual(ratingsBefore);
 
       // A reviewed_at the writer supplies is replaced by the database's own.
       const backdated = await client.query(

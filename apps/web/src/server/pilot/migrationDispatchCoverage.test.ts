@@ -520,5 +520,8 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // (assessment-protocols); its SQL refuses to run without the latter.
     expect(at('skill-rating-pair-reviews')).toBeGreaterThan(at('multiorg'));
     expect(at('skill-rating-pair-reviews')).toBeGreaterThan(at('assessment-protocols'));
+    // Its guard reads accounts.deleted_at and athletes.deleted_at
+    // (data-retention-deletion) when a row is written.
+    expect(at('skill-rating-pair-reviews')).toBeGreaterThan(at('data-retention-deletion'));
   });
 });

@@ -35,8 +35,14 @@
 -- the assessment-protocols columns (protocol_id, protocol_version,
 -- administered_on).
 -- Idempotent: if-not-exists throughout, the guard is create-or-replace and
--- the trigger is dropped-and-created by name. No change to any existing
--- table. No begin;/commit; here: the runner opens the transaction.
+-- the trigger is dropped-and-created by name. No column, constraint, index or
+-- trigger of an existing table is written, but the two rating foreign keys
+-- add Postgres's own referential triggers on pilot.assessments: deleting a
+-- rating takes the reviews that name it, a referenced rating's key cannot be
+-- changed (no writer changes one), and TRUNCATE pilot.assessments now needs
+-- CASCADE. The first apply takes a SHARE ROW EXCLUSIVE lock on
+-- pilot.assessments for the FK check, bounded by the runner's lock_timeout.
+-- No begin;/commit; here: the runner opens the transaction.
 
 do $$
 begin
@@ -135,7 +141,8 @@ begin
         on n.organization_id = e.organization_id and n.athlete_id = e.athlete_id
        and n.protocol_id = e.protocol_id and n.protocol_version = e.protocol_version
        and n.assessment_type = e.assessment_type
-       and (n.result->>'scale') is not distinct from (e.result->>'scale')
+       -- = , not is-not-distinct-from: a rating with no scale is never compared.
+       and (n.result->>'scale') = (e.result->>'scale')
       join pilot.athletes ath
         on ath.organization_id = e.organization_id and ath.athlete_id = e.athlete_id
      where e.organization_id = new.organization_id and e.assessment_id = new.earlier_assessment_id
