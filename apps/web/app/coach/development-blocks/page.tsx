@@ -19,6 +19,12 @@ import {
 } from '@/src/lib/routeChangeProposals';
 import ClusterNav from '@/components/ClusterNav';
 import { DEVELOPMENT_PLANS_PAGE } from '@/components/athleteRecordPages';
+import {
+  ObjectiveOutcomeHistory,
+  SessionObjectiveOutcome,
+  type OutcomeEntry,
+  type OutcomesState,
+} from '@/components/SessionObjectiveOutcomes';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 
 /*
@@ -389,6 +395,10 @@ export default function CoachDevelopmentBlocksPage() {
   const [objectivesStateByBlock, setObjectivesStateByBlock] =
     useState<Record<string, 'loading' | 'loaded' | 'unavailable'>>({});
   const [objectiveBusyKey, setObjectiveBusyKey] = useState<string | null>(null);
+  /* The coach's recorded session outcomes per block (lane OUTCOME-1c), with
+     their own state: a failed read says so rather than "no outcome recorded". */
+  const [outcomesByBlock, setOutcomesByBlock] = useState<Record<string, OutcomeEntry[]>>({});
+  const [outcomesStateByBlock, setOutcomesStateByBlock] = useState<Record<string, OutcomesState>>({});
 
   /* Plan versus what was actually recorded, per block. Two halves kept in two
      places on purpose: `reviewsByBlock` is what a human said, `evidenceByBlock`
@@ -628,6 +638,25 @@ export default function CoachDevelopmentBlocksPage() {
     }
   }, []);
 
+  /* The outcomes a coach recorded for the block's addressed objectives. The
+     route returns them only while each objective link stands, newest first
+     within each session and objective. */
+  const loadOutcomesForBlock = useCallback(async (blockId: string) => {
+    setOutcomesStateByBlock((prior) => ({ ...prior, [blockId]: 'loading' }));
+    try {
+      const response = await fetch(
+        `${apiBase()}/api/pilot/coach/session-objective-outcomes?block_id=${encodeURIComponent(blockId)}`,
+        { method: 'GET', credentials: 'include' },
+      );
+      if (!response.ok) throw new Error('outcomes');
+      const payload = (await response.json()) as { outcomes?: OutcomeEntry[] };
+      setOutcomesByBlock((prior) => ({ ...prior, [blockId]: payload.outcomes ?? [] }));
+      setOutcomesStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
+    } catch {
+      setOutcomesStateByBlock((prior) => ({ ...prior, [blockId]: 'unavailable' }));
+    }
+  }, []);
+
   /* One read gives both halves of plan-versus-actual for a block.
      
      A FAILURE IS A FAILURE, NOT AN EMPTY RECORD. Every other loader on this
@@ -849,6 +878,8 @@ export default function CoachDevelopmentBlocksPage() {
     // The objective marks live inside each session card, so they are part of
     // the same question and are read with it rather than on their own toggle.
     void loadObjectivesForBlock(blockId);
+    // So do the outcomes recorded under each addressed objective.
+    void loadOutcomesForBlock(blockId);
   }
 
   function toggleReview(blockId: string) {
@@ -875,6 +906,8 @@ export default function CoachDevelopmentBlocksPage() {
     // may have added one, and this panel is where a coach decides what is
     // still missing.
     void loadObjectives(blockId);
+    // Each objective shows the session outcomes recorded against it.
+    void loadOutcomesForBlock(blockId);
   }
 
   async function submitObjective(event: React.FormEvent<HTMLFormElement>, blockId: string) {
@@ -991,6 +1024,8 @@ export default function CoachDevelopmentBlocksPage() {
       // Read it back rather than toggling the local copy: what is on screen
       // should be what was stored.
       await loadObjectivesForBlock(blockId);
+      // Outcomes are read only while their link stands, so a mark changes them too.
+      await loadOutcomesForBlock(blockId);
     } catch {
       setErrorMessage('That objective could not be changed. Nothing was stored.');
     } finally {
@@ -1734,20 +1769,38 @@ export default function CoachDevelopmentBlocksPage() {
                                     && link.objective_id === item.objective_id,
                                 );
                                 return (
-                                  <button
-                                    key={item.objective_id}
-                                    type="button"
-                                    className={`btn ${linked ? '' : 'btn--ghost'}`}
-                                    disabled={objectiveBusyKey !== null}
-                                    aria-pressed={linked}
-                                    onClick={() => void toggleObjective(
-                                      block.block_id, session.run_id, item.objective_id, linked,
+                                  <div key={item.objective_id} className="space-y-[var(--s2)]">
+                                    <button
+                                      type="button"
+                                      className={`btn ${linked ? '' : 'btn--ghost'}`}
+                                      disabled={objectiveBusyKey !== null}
+                                      aria-pressed={linked}
+                                      onClick={() => void toggleObjective(
+                                        block.block_id, session.run_id, item.objective_id, linked,
+                                      )}
+                                    >
+                                      {linked ? 'Addressed' : 'Not marked'}
+                                      {': '}
+                                      {item.objective}
+                                    </button>
+                                    {/* An outcome only under an objective this
+                                        session is marked as addressing: the
+                                        link keeps its meaning, and the outcome
+                                        sits beside it (OUTCOME-1c). */}
+                                    {linked && (
+                                      <SessionObjectiveOutcome
+                                        blockId={block.block_id}
+                                        runId={session.run_id}
+                                        objectiveId={item.objective_id}
+                                        entries={(outcomesByBlock[block.block_id] ?? []).filter(
+                                          (entry) => entry.run_id === session.run_id
+                                            && entry.objective_id === item.objective_id,
+                                        )}
+                                        state={outcomesStateByBlock[block.block_id]}
+                                        onRecorded={() => loadOutcomesForBlock(block.block_id)}
+                                      />
                                     )}
-                                  >
-                                    {linked ? 'Addressed' : 'Not marked'}
-                                    {': '}
-                                    {item.objective}
-                                  </button>
+                                  </div>
                                 );
                               })}
                             </div>
@@ -2174,6 +2227,15 @@ export default function CoachDevelopmentBlocksPage() {
                                       written. Nothing parses it, classifies it
                                       or shortens it. */}
                                   <p className="t-body m-0 whitespace-pre-wrap">{item.objective}</p>
+                                  {/* What sessions did for it, as coaches
+                                      recorded it. It never moves the status
+                                      below, which stays the coach's choice. */}
+                                  <ObjectiveOutcomeHistory
+                                    entries={(outcomesByBlock[block.block_id] ?? []).filter(
+                                      (entry) => entry.objective_id === item.objective_id,
+                                    )}
+                                    state={outcomesStateByBlock[block.block_id]}
+                                  />
                                   <div className="field">
                                     {/* "Objective status", not "Status": the
                                         new-block form above carries a Status
