@@ -452,7 +452,11 @@ describe('3. erasure and account purge', () => {
     expect(await entry(id)).toEqual({ ...before, author_account_id: null, removed_by_account_id: null });
   });
 
-  it('a change arriving from inside another trigger may only null the author', async () => {
+  it.each([
+    ['rewrite the words', `set_off_by = 'rewritten'`],
+    ['name a remover', `removed_by_account_id = '${SECOND_COACH_ID}'`],
+    ['replace the author', `author_account_id = '${SECOND_COACH_ID}'`],
+  ])('a change arriving from inside another trigger may only null the accounts: it may not %s', async (_label, change) => {
     const id = await insertEntry();
     const before = await entry(id);
     const c = await client();
@@ -460,7 +464,7 @@ describe('3. erasure and account purge', () => {
       await c.query('begin');
       await c.query(`create function pg_temp.rewrite_entry() returns trigger language plpgsql as $$
         begin
-          update pilot.frustration_responses set set_off_by = 'rewritten' where entry_id = '${id}';
+          update pilot.frustration_responses set ${change} where entry_id = '${id}';
           return new;
         end $$`);
       await c.query(`create trigger rewrite_entry after update on pilot.organizations
