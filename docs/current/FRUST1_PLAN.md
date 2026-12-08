@@ -4,14 +4,16 @@ STATUS: BUILDING
 
 ```text
 SESSION: FRUST-1 (claude/clever-einstein-bot2cs)
-MIGRATIONS: NONE
+MIGRATIONS: frustration-responses
 STACKED ON: NONE
 CONTESTED: apps/web/src/server/pilot/privacyTiers.ts and privacyTiers.test.ts are also in open #2504 (OUTCOME-1); see Q1. Registration files (package.json, apply-migrations.yml, apiRouteInventory.json, migrationDispatchCoverage.test.ts): lines added, origin/main merged in before READY. Checked against the files of open PRs #2479, #2502, #2504, #2408, #2364 on 2026-12-08
 SCOPE: CAP-J-004 "Frustration response" (domain J) and CAP-G-010 "Frustration response" (domain G), one record built once. Lane FRUST-1 started by App Overwatch on 2026-12-08 under the approved finish plan ("Q1 A, Q2 A") and OD-2026-12-03-011 ("i want to get everything started that missing")
 ```
 
-Plan only. Nothing is built until a comment starting `OVERWATCH: GO`. This plan PR changes no migration
-(`MIGRATIONS: NONE`); the build names one, `frustration-responses`, in FRUST-1a, whose MIGRATIONS line will carry it.
+**OVERWATCH: GO on #2505 at `49e06ac7`** for FRUST-1a, then 1b, then 1c, each its own PR. Q1: A. Three additions:
+(1) the author account FK is `on delete set null` (GOAL-1a pattern) and the guard admits that set-null;
+(2) FRUST-1b keeps `frustration_response` off `COACH_ALLOWED_AUDIT_ENTITY_TYPES` and the family list, with file:line,
+or adds an `auditEntityOwners.ts` resolver; (3) FRUST-1c disables save while a save is in flight.
 Labels: OBSERVED (read in a file at `main` `c78a5bb`, file:line given), INFERRED, UNVERIFIED.
 
 ## 1. What exists already (OBSERVED)
@@ -205,6 +207,8 @@ and roles with families and minors in mind, one on whether every existing reader
 what it meant.
 
 ## 9. Questions (recommended option first)
+
+**Ruled (OVERWATCH: GO on #2505): Q1 A.** The question as asked is kept below.
 
 **QUESTION FOR App Overwatch: Q1. `privacyTiers.ts` and `privacyTiers.test.ts` are also in open #2504 (OUTCOME-1). How does FRUST-1a handle them?**
 - **A (recommended): treat them like the registration files for this lane.** FRUST-1a adds one entry to
