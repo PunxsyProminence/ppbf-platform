@@ -32,8 +32,8 @@ export const dynamic = 'force-dynamic';
 // Jump test and coach skill ratings for ONE athlete (map items 7-8).
 //
 // GATE: the same pair every athlete write uses -- a staff role, then
-// assertActorCanAccessAthlete (coach of record or live coverage; an
-// organization admin reaches the organization's live athletes). The
+// assertActorCanAccessAthlete (a coach or an organization admin reaches the
+// organization's live athletes; access.ts, the whole-gym rule of 2026-10-12). The
 // organization is always the principal's own; there is no organization_id
 // parameter. Soft-deleted athletes are refused by the gate and again by the
 // module.
@@ -81,6 +81,14 @@ export async function GET(request: NextRequest) {
     // Read-only: no ensure here. Before the first write the gym has no
     // protocol rows, and the history is simply empty.
     const { entries, truncated } = await listAthleteAssessmentHistory(principal.organizationId, athleteId);
+    // SKREG-1: started now, so it runs beside the mobility read rather than after it.
+    const wentBackRead = listSkillRatingsWentBack(principal.organizationId, athleteId, principal.accountId).then(
+      (items) => ({ skill_ratings_went_back: items }),
+      (error: unknown) => {
+        console.error('coach assessments: went-back read failed', error instanceof Error ? error.name : 'unknown');
+        return { skill_ratings_went_back_unavailable: true };
+      },
+    );
     // A failed mobility read leaves the jump and rating history standing: the mobility
     // fields are then absent and mobility_unavailable is true, which the panel shows as such.
     const mobility = await Promise.all([
@@ -96,13 +104,7 @@ export async function GET(request: NextRequest) {
       console.error('coach assessments: mobility read failed', error instanceof Error ? error.name : 'unknown');
       return { mobility_unavailable: true };
     });
-    const wentBack = await listSkillRatingsWentBack(principal.organizationId, athleteId, principal.accountId).then(
-      (items) => ({ skill_ratings_went_back: items }),
-      (error: unknown) => {
-        console.error('coach assessments: went-back read failed', error instanceof Error ? error.name : 'unknown');
-        return { skill_ratings_went_back_unavailable: true };
-      },
-    );
+    const wentBack = await wentBackRead;
     return NextResponse.json(
       {
         ok: true,

@@ -507,7 +507,9 @@ describe('lower than an earlier rating (SKREG-1)', () => {
   test('no pair says so plainly', async () => {
     serve({ skill_ratings_went_back: [] });
     await chooseAthlete();
-    expect(block().textContent).toContain("No skill's newest rating is lower than an earlier one.");
+    expect(block().textContent).toContain(
+      "No skill's newest rating is lower than the rating just before it, or than its rater's own previous rating of that skill.",
+    );
     expect(within(block()).queryAllByRole('listitem')).toHaveLength(0);
   });
 
@@ -525,5 +527,20 @@ describe('lower than an earlier rating (SKREG-1)', () => {
     serve({ skill_ratings_went_back: [] }, PAYLOAD.history.filter((h) => h.kind !== 'skill_rating'));
     await chooseAthlete();
     expect(screen.queryByTestId('skill-ratings-went-back')).toBeNull();
+  });
+
+  test('a cut history with no rating in it still shows the block: older ratings may exist', async () => {
+    serve(
+      { skill_ratings_went_back_unavailable: true, history_truncated: true },
+      PAYLOAD.history.filter((h) => h.kind !== 'skill_rating'),
+    );
+    await chooseAthlete();
+    expect(block().textContent).toContain('Could not check whether a rating is lower than an earlier one.');
+  });
+
+  test('pairs the server found are shown even when the visible history holds no rating', async () => {
+    serve({ skill_ratings_went_back: PAIRS }, PAYLOAD.history.filter((h) => h.kind !== 'skill_rating'));
+    await chooseAthlete();
+    expect(within(block()).getAllByRole('listitem')).toHaveLength(2);
   });
 });

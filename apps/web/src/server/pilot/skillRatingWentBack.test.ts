@@ -27,6 +27,7 @@ function rating(rank: number, level: number, account: string | null, overrides: 
     administered_on: `2026-11-${String(30 - rank).padStart(2, '0')}`,
     assessor_account_id: account,
     assessor_role: 'coach',
+    rater_active_here: true,
     ...overrides,
   };
 }
@@ -118,7 +119,7 @@ describe('listSkillRatingsWentBack (what the route receives)', () => {
   const ELSEWHERE = 'acct-other-org-0003';
   const DELETED = 'acct-deleted-0004';
 
-  function stored(protocol: string, rank: number, level: string | null, account: string | null, role = 'coach') {
+  function stored(protocol: string, rank: number, level: string | null, account: string | null, role = 'coach', activeHere = true) {
     return {
       assessment_id: `${protocol}-${rank}`,
       protocol_id: protocol,
@@ -127,6 +128,7 @@ describe('listSkillRatingsWentBack (what the route receives)', () => {
       administered_on: `2026-11-${String(10 + rank).padStart(2, '0')}`,
       assessor_account_id: account,
       assessor_role: role,
+      rater_active_here: activeHere,
     };
   }
 
@@ -191,6 +193,19 @@ describe('listSkillRatingsWentBack (what the route receives)', () => {
     const text = JSON.stringify(items);
     for (const account of [VIEWER, NAMED, ELSEWHERE, DELETED]) expect(text).not.toContain(account);
     expect(text).not.toContain('assessment_id');
+  });
+
+  test('a rater with no active membership here now (a coach who has left) is a role word and is not looked up', async () => {
+    const LEFT = 'acct-left-0005';
+    nameMock.mockResolvedValue('Would be named');
+    queryMock.mockResolvedValue([
+      stored('ppbf-skill-rating-skill-06', 1, '2', VIEWER),
+      stored('ppbf-skill-rating-skill-06', 2, '4', LEFT, 'coach', false),
+    ] as never);
+    const items = await listSkillRatingsWentBack('org-1', 'ath-1', VIEWER);
+    expect(items.map((i) => [i.earlier.rated_by, i.newer.rated_by])).toEqual([['a coach', 'you']]);
+    expect(nameMock).not.toHaveBeenCalled();
+    expect(JSON.stringify(items)).not.toContain(LEFT);
   });
 
   test('a rater with no account is a role word and is not looked up', async () => {

@@ -495,13 +495,16 @@ export default function CoachAssessmentsPage() {
               {/* SKREG-1: a newer rating lower than an earlier one, shown for the
                   coach to judge. Information only: no alert role, no colour state,
                   no count or score. An unchecked answer never reads as "none". */}
-              {data.history.some((h) => h.kind === 'skill_rating') && (
+              {(data.history.some((h) => h.kind === 'skill_rating')
+                || data.history_truncated
+                || (data.skill_ratings_went_back?.length ?? 0) > 0) && (
                 <div data-testid="skill-ratings-went-back" className="space-y-[var(--s2)]">
                   <h3 className="t-label">Lower than an earlier rating</h3>
                   {Array.isArray(data.skill_ratings_went_back) ? (
                     data.skill_ratings_went_back.length === 0 ? (
                       <p className="t-body text-[color:var(--bone-300)]">
-                        No skill&apos;s newest rating is lower than an earlier one.
+                        No skill&apos;s newest rating is lower than the rating just before it, or than its
+                        rater&apos;s own previous rating of that skill.
                       </p>
                     ) : (
                       <>

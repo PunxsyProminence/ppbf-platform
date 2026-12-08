@@ -36,10 +36,15 @@ import { SKILL_FAMILY_IDS, SKILL_FAMILY_NAMES, type SkillFamilyId } from './skil
 
   READ ONLY. No rating is written, updated or deleted here.
 
-  WHO RATED. "you" for the signed-in account; otherwise the name
-  getStaffDisplayName gives in the CALLER'S organization (an active member
-  here, never a deleted account); otherwise a role word. No account id leaves
-  this module.
+  WHO RATED. "you" for the signed-in account. Otherwise a name, only for a
+  rater who holds an ACTIVE membership in the caller's organization now
+  (checked in the SQL below), read through getStaffDisplayName in that
+  organization (which never names a deleted account). Anyone else -- a coach
+  who has left, a rater from another organization, a deleted account, an
+  account with no membership row -- is a role word. The active-membership
+  check is this module's own: getStaffDisplayName alone still names an account
+  whose HOME organization is this one after its membership lapsed (memberName,
+  achievements.ts). No account id leaves this module.
 */
 
 export type WentBackComparison = 'rating_before' | 'same_rater_before';
@@ -69,6 +74,8 @@ export interface RankedSkillRating {
   administered_on: string;
   assessor_account_id: string | null;
   assessor_role: string | null;
+  /** The rater holds an active membership in the caller's organization now; only then may they be named. */
+  rater_active_here: boolean;
 }
 
 export interface WentBackPair {
@@ -133,6 +140,7 @@ interface StoredRow {
   administered_on: string;
   assessor_account_id: string | null;
   assessor_role: string | null;
+  rater_active_here: boolean;
 }
 
 /*
@@ -144,6 +152,12 @@ const RANKED_RATINGS_SQL = `
   with ranked as (
     select a.assessment_id::text as assessment_id, a.protocol_id, a.result->>'level' as level,
            a.administered_on::text as administered_on, a.assessor_account_id, a.assessor_role,
+           exists (
+             select 1 from pilot.organization_memberships om
+             where om.organization_id = a.organization_id
+               and om.account_id = a.assessor_account_id
+               and om.active_flag
+           ) as rater_active_here,
            row_number() over (
              partition by a.protocol_id
              order by a.administered_on desc, a.created_at desc, a.assessment_id::text desc
@@ -170,7 +184,8 @@ const RANKED_RATINGS_SQL = `
     where r.family_rank > 1
     order by r.protocol_id, r.family_rank
   )
-  select r.assessment_id, r.protocol_id, r.family_rank, r.level, r.administered_on, r.assessor_account_id, r.assessor_role
+  select r.assessment_id, r.protocol_id, r.family_rank, r.level, r.administered_on, r.assessor_account_id,
+         r.assessor_role, r.rater_active_here
   from ranked r
   where r.family_rank <= 2
      or exists (select 1 from same_rater_before s where s.protocol_id = r.protocol_id and s.family_rank = r.family_rank)
@@ -187,6 +202,7 @@ function toRanked(row: StoredRow): RankedSkillRating | null {
     administered_on: row.administered_on,
     assessor_account_id: row.assessor_account_id,
     assessor_role: row.assessor_role,
+    rater_active_here: row.rater_active_here === true,
   };
 }
 
@@ -216,7 +232,7 @@ export async function listSkillRatingsWentBack(
   for (const pair of pairs) {
     for (const rating of [pair.earlier, pair.newer]) {
       const account = rating.assessor_account_id;
-      if (account === null || account === viewerAccountId || names.has(account)) continue;
+      if (account === null || account === viewerAccountId || !rating.rater_active_here || names.has(account)) continue;
       names.set(account, await getStaffDisplayName(organizationId, account));
     }
   }
@@ -224,6 +240,7 @@ export async function listSkillRatingsWentBack(
   const present = (rating: RankedSkillRating): WentBackRating => {
     const account = rating.assessor_account_id;
     const you = account !== null && account === viewerAccountId;
+    // Only active-here raters were looked up above, so an absent entry is a role word.
     const name = account === null ? null : names.get(account) ?? null;
     return {
       level: rating.level,

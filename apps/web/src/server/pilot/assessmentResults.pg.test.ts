@@ -46,9 +46,10 @@ jest.mock('./db', () => ({
   }),
 }));
 
-// Names are not this suite's subject (see 4 above): nobody is nameable here,
-// so every rater other than the viewer reads as a role word.
-jest.mock('./achievements', () => ({ getStaffDisplayName: jest.fn(async () => null) }));
+// The name lookup itself is not this suite's subject (see 4 above), and its
+// tables are not in this schema: the stub names anyone it is asked about, so
+// the test proves WHO is asked -- only a rater with an active membership here.
+jest.mock('./achievements', () => ({ getStaffDisplayName: jest.fn(async () => 'Named coach') }));
 
 import { listSkillRatingsWentBack } from './skillRatingWentBack';
 import {
@@ -392,6 +393,11 @@ describe('assessment results against real Postgres', () => {
       [COACH_A2, ORG_A],
     );
     const WRITER_A2 = { organizationId: ORG_A, accountId: COACH_A2, role: 'coach' };
+    // Coach A2 is an active member here; coach A (the viewer) has no membership row.
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+      [COACH_A2, ORG_A],
+    );
     const rate = (writer: typeof WRITER_A, athleteId: string, family: string, level: number, on: string) =>
       recordSkillRatings(writer, { athleteId, ratings: [{ skill_family_id: family, level }], administeredOn: on, today: TODAY });
 
@@ -450,8 +456,17 @@ describe('assessment results against real Postgres', () => {
       skill_family_name: 'Jab System',
       compared_with: 'rating_before',
       earlier: { level: 4, label: 'Applies', administered_on: '2026-10-02', rated_by: 'you', rated_by_you: true },
-      newer: { level: 2, label: 'Developing', administered_on: '2026-10-03', rated_by: 'a coach', rated_by_you: false },
+      newer: { level: 2, label: 'Developing', administered_on: '2026-10-03', rated_by: 'Named coach', rated_by_you: false },
     });
+    // Read by another account in this gym: coach A has no membership row here, so is a role word, never named.
+    const asOther = await listSkillRatingsWentBack(ORG_A, ATHLETE_A, 'acct-assessres-nobody');
+    expect(asOther[0].earlier.rated_by).toBe('a coach');
+    // Once coach A2's membership lapses, A2 is a role word too.
+    await client.query(
+      `update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2`,
+      [COACH_A2, ORG_A],
+    );
+    expect((await listSkillRatingsWentBack(ORG_A, ATHLETE_A, COACH_A))[0].newer.rated_by).toBe('a coach');
     // No account id is handed back, the viewer's included.
     const text = JSON.stringify(items);
     expect(text).not.toContain(COACH_A);
