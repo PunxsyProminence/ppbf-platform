@@ -1925,6 +1925,19 @@ describe('session outcomes, recorded by the coach', () => {
     expect(screen.getByLabelText('Record a new outcome')).toBeTruthy();
   });
 
+  test('an outcome belongs to its session: another session addressing the same objective shows its own', async () => {
+    await openWith({
+      linkedSessions: [sessionRow({ run_id: 'run-1' }), sessionRow({ run_id: 'run-2', delivered_on: '2026-09-15' })],
+      objectiveLinks: [...ADDRESSED_A, { run_id: 'run-2', objective_id: 'obj-a', linked_by_account_id: 'acct-coach-a' }],
+      outcomes: [outcomeRow({ run_id: 'run-1', outcome: 'met', note: 'Only about run one.' })],
+    });
+
+    // Two forms, one per session; one has an outcome and the other says it has none.
+    expect(screen.getAllByLabelText(/Record (the|a new) outcome/)).toHaveLength(2);
+    expect(screen.getAllByText('Only about run one.')).toHaveLength(1);
+    expect(screen.getAllByText('No outcome recorded')).toHaveLength(1);
+  });
+
   test('recording sends the run, the objective, the block, the word and the note, then reads the outcomes back', async () => {
     const fetchMock = await openWith({ outcomes: [] });
 
