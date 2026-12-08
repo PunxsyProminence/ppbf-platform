@@ -526,5 +526,7 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // frustration-responses checks the writer against pilot.accounts.deleted_at,
     // which data-retention-deletion adds; its SQL refuses to run without it.
     expect(at('frustration-responses')).toBeGreaterThan(at('data-retention-deletion'));
+    // reset-entries checks the writer against pilot.accounts.deleted_at too.
+    expect(at('reset-entries')).toBeGreaterThan(at('data-retention-deletion'));
   });
 });

@@ -177,6 +177,8 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.intake_cases',
       'pilot.medical_intake',
       'pilot.readiness',
+      // A coach's words on how a child reset after something went wrong (RESET-1). Staff only.
+      'pilot.reset_entries',
       // Which children a coach marked present in one session run (F-067). Staff only.
       'pilot.session_run_athletes',
       // A coach's words on what a session did for one objective (OUTCOME-1). Staff only.

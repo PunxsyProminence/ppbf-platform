@@ -104,6 +104,8 @@ let holdDetail: Promise<void> | null;
 // Behaviour reports by athlete (lane REC, REC-2); unlisted athletes have none. A hold delays Ana's.
 let behaviourAnswers: Record<string, { status: number; body: unknown }>;
 let holdAnaReports: Promise<void> | null;
+let frustrationAnswers: Record<string, { status: number; body: unknown }>;
+let holdAnaFrustration: Promise<void> | null;
 
 beforeEach(() => {
   holdAna = null;
@@ -111,6 +113,8 @@ beforeEach(() => {
   holdDetail = null;
   detailAnswers = {};
   holdAnaReports = null;
+  frustrationAnswers = {};
+  holdAnaFrustration = null;
   behaviourAnswers = {};
   passbookResponses = {
     'ath-1': { status: 200, body: { passbook: book('ath-1', 'Ana Boxer') } },
@@ -145,6 +149,14 @@ beforeEach(() => {
       const id = decodeURIComponent(reports[1]);
       if (id === 'ath-1' && holdAnaReports) await holdAnaReports;
       const r = behaviourAnswers[id] ?? { status: 200, body: { ok: true, observations: [] } };
+      return respond(r.status, r.body);
+    }
+    // The frustration-response panel under the reports (FRUST-1c): no entries by default.
+    const frustration = /\/api\/pilot\/coach\/frustration-responses\?athleteId=([^&]+)$/.exec(url);
+    if (frustration) {
+      const id = decodeURIComponent(frustration[1]);
+      if (id === 'ath-1' && holdAnaFrustration) await holdAnaFrustration;
+      const r = frustrationAnswers[id] ?? { status: 200, body: { ok: true, words: [], text_max: 500, entries: [], more: false } };
       return respond(r.status, r.body);
     }
     // The pattern review under the reports (lane FPR-1): none to show by default.
@@ -625,5 +637,53 @@ describe('behaviour reports on the book (lane REC, REC-2)', () => {
     expect(reportCalls().map((call) => call.url.split('athleteId=')[1])).toEqual(['ath-1', 'ath-2']);
     expect(screen.getByRole('region', { name: 'Behaviour reports' }).textContent).toContain('No behaviour reports to show.');
     expect(document.body.textContent).not.toContain('Drops the right hand after the jab');
+  });
+});
+
+describe('frustration responses on the book (lane FRUST-1c)', () => {
+  const frustrationCalls = () => fetchMock.mock.calls
+    .filter(([url]) => String(url).includes('/api/pilot/coach/frustration-responses'))
+    .map(([url, init]) => ({ url: String(url), method: (init as RequestInit | undefined)?.method ?? 'GET' }));
+  const words = [{ word: 'went_quiet', shown: 'Went quiet' }];
+  const anaEntry = {
+    entry_id: '00000000-0000-4000-8000-000000000001', athlete_id: 'ath-1', observed_on: '2026-12-01',
+    set_off_by: 'Lost the round on points', response_word: 'went_quiet', response_note: null, back_to_work: null,
+    author_name: 'Coach Rivera', own: true,
+  };
+
+  test('nothing is read before an athlete is chosen, or for a book that is not loaded', async () => {
+    render(<CoachPassbookPage />);
+    await act(async () => {});
+    expect(frustrationCalls()).toEqual([]);
+    passbookResponses['ath-1'] = { status: 403, body: { error: 'Forbidden' } };
+    await act(async () => { fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } }); });
+    expect(frustrationCalls()).toEqual([]);
+    expect(screen.queryByRole('region', { name: 'Frustration responses' })).toBeNull();
+  });
+
+  test('a loaded book reads that athlete\'s entries once, by GET, and shows them', async () => {
+    frustrationAnswers['ath-1'] = { status: 200, body: { ok: true, words, text_max: 500, entries: [anaEntry], more: false } };
+    await open();
+    expect(frustrationCalls()).toEqual([{ url: expect.stringMatching(/frustration-responses\?athleteId=ath-1$/), method: 'GET' }]);
+    expect(screen.getByRole('region', { name: 'Frustration responses' }).textContent).toContain('Lost the round on points');
+  });
+
+  test('switching athlete drops the draft, and the previous athlete\'s late entries never show', async () => {
+    frustrationAnswers['ath-1'] = { status: 200, body: { ok: true, words, text_max: 500, entries: [anaEntry], more: false } };
+    frustrationAnswers['ath-2'] = { status: 200, body: { ok: true, words, text_max: 500, entries: [], more: false } };
+    await open();
+    fireEvent.change(screen.getByLabelText('What set it off'), { target: { value: 'A draft about the first athlete' } });
+    let release!: () => void;
+    holdAnaFrustration = new Promise<void>((resolve) => { release = resolve; });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+    });
+    await act(async () => { release(); });
+    expect(screen.getByRole('heading', { name: 'Ben Boxer' })).toBeTruthy();
+    expect(frustrationCalls().map((call) => call.url.split('athleteId=')[1])).toEqual(['ath-1', 'ath-2']);
+    const panel = screen.getByRole('region', { name: 'Frustration responses' });
+    expect(panel.textContent).toContain('No frustration responses recorded yet.');
+    expect(panel.textContent).not.toContain('Lost the round on points');
+    expect((screen.getByLabelText('What set it off') as HTMLTextAreaElement).value).toBe('');
   });
 });
