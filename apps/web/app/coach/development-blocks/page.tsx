@@ -22,6 +22,8 @@ import { DEVELOPMENT_PLANS_PAGE } from '@/components/athleteRecordPages';
 import {
   ObjectiveOutcomeHistory,
   SessionObjectiveOutcome,
+  EMPTY_OUTCOME_DRAFT,
+  type OutcomeDraft,
   type OutcomeEntry,
   type OutcomesState,
 } from '@/components/SessionObjectiveOutcomes';
@@ -399,6 +401,13 @@ export default function CoachDevelopmentBlocksPage() {
      their own state: a failed read says so rather than "no outcome recorded". */
   const [outcomesByBlock, setOutcomesByBlock] = useState<Record<string, OutcomeEntry[]>>({});
   const [outcomesStateByBlock, setOutcomesStateByBlock] = useState<Record<string, OutcomesState>>({});
+  /* What a coach has chosen and typed but not yet recorded, keyed
+     `${run_id}:${objective_id}`, and which one is being saved. Held here and
+     not in each form, because marking an objective reads the objectives
+     again and every form is re-rendered from scratch: a draft held inside a
+     form would be lost, and a save in flight would lose its button. */
+  const [outcomeDrafts, setOutcomeDrafts] = useState<Record<string, OutcomeDraft>>({});
+  const [outcomeSavingKey, setOutcomeSavingKey] = useState<string | null>(null);
 
   /* Plan versus what was actually recorded, per block. Two halves kept in two
      places on purpose: `reviewsByBlock` is what a human said, `evidenceByBlock`
@@ -993,7 +1002,7 @@ export default function CoachDevelopmentBlocksPage() {
   ) {
     // One at a time. The controls are disabled while any is in flight, so a
     // second click cannot race the reload that follows the first.
-    if (objectiveBusyKey) return;
+    if (objectiveBusyKey || outcomeSavingKey) return;
 
     setObjectiveBusyKey(`${runId}:${objectiveId}`);
     setMessage('');
@@ -1773,7 +1782,7 @@ export default function CoachDevelopmentBlocksPage() {
                                     <button
                                       type="button"
                                       className={`btn ${linked ? '' : 'btn--ghost'}`}
-                                      disabled={objectiveBusyKey !== null}
+                                      disabled={objectiveBusyKey !== null || outcomeSavingKey !== null}
                                       aria-pressed={linked}
                                       onClick={() => void toggleObjective(
                                         block.block_id, session.run_id, item.objective_id, linked,
@@ -1797,6 +1806,19 @@ export default function CoachDevelopmentBlocksPage() {
                                             && entry.objective_id === item.objective_id,
                                         )}
                                         state={outcomesStateByBlock[block.block_id]}
+                                        context={`${item.objective}, ${session.script_name}, ${
+                                          formatGymDay(session.delivered_on) ?? session.delivered_on}`}
+                                        draft={outcomeDrafts[`${session.run_id}:${item.objective_id}`]
+                                          ?? EMPTY_OUTCOME_DRAFT}
+                                        onDraft={(draft) => setOutcomeDrafts((prior) => ({
+                                          ...prior, [`${session.run_id}:${item.objective_id}`]: draft,
+                                        }))}
+                                        saving={outcomeSavingKey === `${session.run_id}:${item.objective_id}`}
+                                        onSaving={(saving) => setOutcomeSavingKey(
+                                          saving ? `${session.run_id}:${item.objective_id}` : null,
+                                        )}
+                                        locked={objectiveBusyKey !== null || (outcomeSavingKey !== null
+                                          && outcomeSavingKey !== `${session.run_id}:${item.objective_id}`)}
                                         onRecorded={() => loadOutcomesForBlock(block.block_id)}
                                       />
                                     )}

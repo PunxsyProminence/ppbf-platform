@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
@@ -42,6 +42,15 @@ export interface OutcomeEntry {
   delivered_on: string;
 }
 
+/** What a coach has chosen and typed but not yet recorded. Held by the page,
+    keyed by session and objective, so it survives the objective list being
+    read again (a mark or unmark elsewhere re-renders every form). */
+export interface OutcomeDraft {
+  outcome: OutcomeWord | '';
+  note: string;
+}
+export const EMPTY_OUTCOME_DRAFT: OutcomeDraft = { outcome: '', note: '' };
+
 const NOTE_MAX = 2000;
 const day = (value: string) => formatGymDay(value) ?? value;
 
@@ -66,28 +75,50 @@ export function SessionObjectiveOutcome({
   blockId,
   runId,
   objectiveId,
+  context,
   entries,
   state,
+  draft,
+  onDraft,
+  saving,
+  onSaving,
+  locked,
   onRecorded,
 }: {
   blockId: string;
   runId: string;
   objectiveId: string;
+  /** Read to a screen reader after each label: which objective, which session.
+      Several forms are on screen at once, and identical labels name none of them. */
+  context: string;
   entries: OutcomeEntry[];
   state: OutcomesState | undefined;
+  draft: OutcomeDraft;
+  onDraft: (draft: OutcomeDraft) => void;
+  /** This form's save is in flight (held by the page, as the draft is). */
+  saving: boolean;
+  onSaving: (saving: boolean) => void;
+  /** Another write on this page is in flight: wait for it. */
+  locked: boolean;
   onRecorded: () => Promise<void>;
 }) {
-  const [outcome, setOutcome] = useState<OutcomeWord | ''>('');
-  const [note, setNote] = useState('');
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  // A second click in the same tick, before the disabled button has rendered.
+  const inFlight = useRef(false);
   const idBase = `outcome-${runId}-${objectiveId}`;
+  const { outcome, note } = draft;
+
+  function edit(next: OutcomeDraft) {
+    setDone(false);
+    onDraft(next);
+  }
 
   async function record(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !outcome) return;
-    setSaving(true);
+    if (inFlight.current || saving || locked || !outcome) return;
+    inFlight.current = true;
+    onSaving(true);
     setError('');
     setDone(false);
     try {
@@ -104,15 +135,15 @@ export function SessionObjectiveOutcome({
         setError(payload.error ?? 'The outcome could not be recorded.');
         return;
       }
-      setOutcome('');
-      setNote('');
+      onDraft(EMPTY_OUTCOME_DRAFT);
       setDone(true);
       // Read back rather than adding locally: what is on screen is what was stored.
       await onRecorded();
     } catch {
       setError('The outcome could not be recorded. Nothing was stored.');
     } finally {
-      setSaving(false);
+      inFlight.current = false;
+      onSaving(false);
     }
   }
 
@@ -137,11 +168,12 @@ export function SessionObjectiveOutcome({
         <div className="field">
           <label htmlFor={`${idBase}-word`} className="t-label">
             {current ? 'Record a new outcome' : 'Record the outcome'}
+            <span className="sr-only">: {context}</span>
           </label>
           <select
             id={`${idBase}-word`}
             value={outcome}
-            onChange={(event) => setOutcome(event.target.value as OutcomeWord | '')}
+            onChange={(event) => edit({ outcome: event.target.value as OutcomeWord | '', note })}
             disabled={saving}
             className="select"
           >
@@ -154,12 +186,13 @@ export function SessionObjectiveOutcome({
         <div className="field">
           <label htmlFor={`${idBase}-note`} className="t-label">
             What was achieved, and how the group responded (optional)
+            <span className="sr-only">: {context}</span>
           </label>
           <textarea
             id={`${idBase}-note`}
             value={note}
             maxLength={NOTE_MAX}
-            onChange={(event) => setNote(event.target.value)}
+            onChange={(event) => edit({ outcome, note: event.target.value })}
             disabled={saving}
             className="textarea"
             rows={2}
@@ -167,7 +200,7 @@ export function SessionObjectiveOutcome({
         </div>
         {/* Disabled while a save is in flight (OVERWATCH GO on #2504), so a
             second click cannot record the same outcome twice. */}
-        <button type="submit" className="btn" disabled={saving || !outcome}>
+        <button type="submit" className="btn" disabled={saving || locked || !outcome}>
           {saving ? 'Recording...' : 'Record outcome'}
         </button>
         {error ? <p className="m-0 text-[var(--restricted-ink)]" role="alert">{error}</p> : null}
