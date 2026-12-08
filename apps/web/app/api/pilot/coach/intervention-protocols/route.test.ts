@@ -7,6 +7,7 @@ import { requirePrincipal } from '@/src/server/pilot/http';
 import {
   createProtocol,
   listProtocols,
+  listProtocolVersions,
   getProtocol,
   reviseProtocol,
   retireProtocol,
@@ -35,6 +36,7 @@ jest.mock('@/src/server/pilot/interventionProtocols', () => {
     ...actual,
     createProtocol: jest.fn(),
     listProtocols: jest.fn(),
+    listProtocolVersions: jest.fn(),
     getProtocol: jest.fn(),
     reviseProtocol: jest.fn(),
     retireProtocol: jest.fn(),
@@ -45,6 +47,7 @@ const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockAccess = assertActorCanAccessAthlete as jest.Mock;
 const mockAccessible = accessibleAthleteIds as jest.Mock;
 const mockListProtocols = listProtocols as jest.Mock;
+const mockListVersions = listProtocolVersions as jest.Mock;
 const mockCreate = createProtocol as jest.Mock;
 const mockRevise = reviseProtocol as jest.Mock;
 const mockRetire = retireProtocol as jest.Mock;
@@ -58,6 +61,7 @@ beforeEach(() => {
   mockAccess.mockResolvedValue(undefined);
   mockAccessible.mockResolvedValue(new Set());
   mockListProtocols.mockResolvedValue([]);
+  mockListVersions.mockResolvedValue([]);
   // PATCH resolves the protocol before acting; default to an org-wide
   // protocol (athlete_id null), which is staff-authorized and skips the
   // athlete gate -- so the existing revise/retire tests are unchanged. The
@@ -235,4 +239,58 @@ test('the list returns gym-wide protocols plus only the athlete-specific ones th
   );
   const payload = (await response.json()) as { items: Array<{ protocol_id: string }> };
   expect(payload.items.map((item) => item.protocol_id)).toEqual(['p-doctrine', 'p-mine']);
+});
+
+// THE LINEAGE READ (CAP-G-016, lane ICOMP-1). ?lineage_id= returns every
+// version of one protocol for the comparison panel, through the same role
+// gate and the same athlete filter as the list.
+describe('GET ?lineage_id= (every version of one protocol)', () => {
+  const lineageRequest = (lineageId: string) =>
+    new NextRequest(`http://localhost/api/pilot/coach/intervention-protocols?lineage_id=${encodeURIComponent(lineageId)}`);
+
+  test('reads the lineage in the caller organization, not the list', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockListVersions.mockResolvedValue([
+      { protocol_id: 'p-1', lineage_id: 'p-1', version: 1, status: 'superseded', athlete_id: null },
+      { protocol_id: 'p-2', lineage_id: 'p-1', version: 2, status: 'active', athlete_id: null },
+    ]);
+
+    const response = await GET(lineageRequest('p-1'));
+
+    expect(response.status).toBe(200);
+    expect(mockListVersions).toHaveBeenCalledWith('org-1', 'p-1');
+    expect(mockListProtocols).not.toHaveBeenCalled();
+    const { items } = (await response.json()) as { items: Array<{ protocol_id: string }> };
+    expect(items.map((row) => row.protocol_id)).toEqual(['p-1', 'p-2']);
+  });
+
+  test("an athlete's versions are kept only when the caller may reach that athlete", async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockListVersions.mockResolvedValue([
+      { protocol_id: 'p-1', lineage_id: 'p-1', version: 1, status: 'superseded', athlete_id: 'ath-1' },
+      { protocol_id: 'p-2', lineage_id: 'p-1', version: 2, status: 'active', athlete_id: 'ath-1' },
+    ]);
+    mockAccessible.mockResolvedValue(new Set());
+
+    const response = await GET(lineageRequest('p-1'));
+
+    expect(response.status).toBe(200);
+    expect(mockAccessible).toHaveBeenCalledWith(expect.anything(), ['ath-1', 'ath-1']);
+    expect(((await response.json()) as { items: unknown[] }).items).toEqual([]);
+  });
+
+  test('athletes, parents and the platform owner cannot read a lineage', async () => {
+    for (const role of ['athlete', 'parent', 'platform_owner'] as const) {
+      mockRequirePrincipal.mockResolvedValue(principal({ role }));
+      expect((await GET(lineageRequest('p-1'))).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(mockListVersions).not.toHaveBeenCalled();
+  });
+
+  test('a blank lineage_id is the plain list, unchanged', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    await GET(lineageRequest('  '));
+    expect(mockListProtocols).toHaveBeenCalledWith('org-1');
+    expect(mockListVersions).not.toHaveBeenCalled();
+  });
 });

@@ -7500,7 +7500,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Lists protocols; rows tied to an athlete are kept only if accessibleAthleteIds allows, org-wide (athlete_id null) protocols are visible to all admitted roles (route.ts:53-56).",
+    "notes": "Lists protocols, or with ?lineage_id= every version of one protocol (superseded included, for the comparison panel, CAP-G-016); either way rows tied to an athlete are kept only if accessibleAthleteIds allows, org-wide (athlete_id null) protocols are visible to all admitted roles (route.ts:62-77).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

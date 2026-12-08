@@ -1071,4 +1071,139 @@ describe('through the routes: revise, unlink and correct, and what the next read
       expect(allowed.map((response) => response.status)).toEqual([200, 200, 200]);
     });
   });
+  // INTERVENTION COMPARISON (CAP-G-016, lane ICOMP-1). The comparison panel
+  // reads every version of one protocol (?lineage_id= on the protocols GET)
+  // and the review GET's items started under each version. It must show
+  // exactly what each screen shows on its own: the versions only to a caller
+  // the protocol list would show the protocol to, and the runs only where the
+  // review screen would show them.
+  //
+  // Who is shut out, as the access rule stands: a coach in another gym, and,
+  // for an athlete whose record was deleted, every coach -- accessibleAthleteIds
+  // drops a row with deleted_at set. A coach with no assignment in the same gym
+  // is NOT shut out: a coach's reach is the whole gym (OD-2026-10-11-007, issue
+  // #1480; access.ts accessibleAthleteIds), so that coach is admitted here
+  // exactly as on the list and the review screen.
+  describe('the comparison reads only what each screen reads', () => {
+    const GONE_ID = 'ath-evidence-gone';
+
+    async function versions(lineageId: string): Promise<ProtocolItem[]> {
+      const response = await protocolsRoute.GET(get(`${PROTOCOLS}?lineage_id=${lineageId}`));
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { items: ProtocolItem[] }).items;
+    }
+
+    /** What the panel keeps from the review GET: the runs under these versions. */
+    async function runsUnder(protocolIds: string[]): Promise<Array<[string, string, string | null]>> {
+      const response = await reviewRoute.GET(get(REVIEW));
+      expect(response.status).toBe(200);
+      const { items } = (await response.json()) as { items: ChainItem[] };
+      return items
+        .filter((entry) => protocolIds.includes((entry.execution as ExecutionItem & { protocol_id: string }).protocol_id))
+        .map((entry) => [
+          (entry.execution as ExecutionItem & { protocol_id: string }).protocol_id,
+          entry.execution.execution_id,
+          entry.review?.performance_notes ?? null,
+        ] as [string, string, string | null])
+        .sort((a, b) => a[1].localeCompare(b[1]));
+    }
+
+    beforeAll(async () => {
+      await db.query(
+        `insert into pilot.athletes
+           (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact,
+            active_flag, coach_id, created_at, updated_at, deleted_at)
+         values ($1, $2, 'Gone Athlete', '2012-01-01', '100', 'active', 'contact', true, $3, now(), now(), now())`,
+        [ORG_ID, GONE_ID, COACH_ID],
+      );
+      // Three lineages of two versions each: one for this athlete, one for the
+      // gym (no athlete), one for the deleted athlete.
+      for (const [lineage, athleteId] of [['cmp-ath', ATHLETE_ID], ['cmp-gym', null], ['cmp-gone', GONE_ID]] as const) {
+        await db.query(
+          `insert into pilot.intervention_protocols
+             (organization_id, protocol_id, lineage_id, version, supersedes_protocol_id, athlete_id, title,
+              target_problem, hypothesis, intervention_description, expected_outcome, status, created_by_account_id)
+           values ($1, $2, $6, 1, null, $3, 'Jab return', 'jab stays out', 'it is a habit',
+                   'cue on every jab', 'jab returns unprompted', 'superseded', $5),
+                  ($1, $4, $6, 2, $2, $3, 'Jab return', 'jab stays out', 'it is a timing problem',
+                   'count the return aloud', 'jab returns unprompted', 'active', $5)`,
+          [ORG_ID, `${lineage}-1`, athleteId, `${lineage}-2`, COACH_ID, lineage],
+        );
+      }
+      // Runs: two under the athlete's lineage, one per version; under the gym
+      // lineage, one for a teammate and one for the deleted athlete; one under
+      // the deleted athlete's lineage.
+      for (const [executionId, athleteId, protocolId, version] of [
+        ['cmp-x1', ATHLETE_ID, 'cmp-ath-1', 1],
+        ['cmp-x2', ATHLETE_ID, 'cmp-ath-2', 2],
+        ['cmp-x3', TEAMMATE_ID, 'cmp-gym-1', 1],
+        ['cmp-x4', GONE_ID, 'cmp-gym-2', 2],
+        ['cmp-x5', GONE_ID, 'cmp-gone-1', 1],
+      ] as const) {
+        await db.query(
+          `insert into pilot.intervention_executions
+             (organization_id, execution_id, lineage_id, version, athlete_id, protocol_id,
+              protocol_version, recorded_by_account_id, status)
+           values ($1, $2, $2, 1, $3, $4, $5, $6, 'completed')`,
+          [ORG_ID, executionId, athleteId, protocolId, version, COACH_ID],
+        );
+      }
+      await insertReview(db, 'cmp-rev-1', { execution_id: 'cmp-x1', performance_notes: 'jab still out late' });
+      await insertReview(db, 'cmp-rev-4', { execution_id: 'cmp-x4', performance_notes: 'not for this coach' });
+    });
+
+    test("the athlete's coach gets both versions in order, and the runs and verdicts under each", async () => {
+      signInAs(COACH_ID, ORG_ID);
+      const before = await ledger();
+
+      const athleteLineage = await versions('cmp-ath');
+      expect(athleteLineage.map((row) => [row.protocol_id, row.version, row.status, row.hypothesis])).toEqual([
+        ['cmp-ath-1', 1, 'superseded', 'it is a habit'],
+        ['cmp-ath-2', 2, 'active', 'it is a timing problem'],
+      ]);
+      expect(await runsUnder(['cmp-ath-1', 'cmp-ath-2'])).toEqual([
+        ['cmp-ath-1', 'cmp-x1', 'jab still out late'],
+        ['cmp-ath-2', 'cmp-x2', null],
+      ]);
+
+      // The gym's lineage: every version, and only the runs whose athlete
+      // this coach can open -- the deleted athlete's run and its verdict stay out.
+      expect((await versions('cmp-gym')).map((row) => row.protocol_id)).toEqual(['cmp-gym-1', 'cmp-gym-2']);
+      expect(await runsUnder(['cmp-gym-1', 'cmp-gym-2'])).toEqual([['cmp-gym-1', 'cmp-x3', null]]);
+
+      // The deleted athlete's lineage reads as nothing, as the list leaves it out.
+      expect(await versions('cmp-gone')).toEqual([]);
+      expect(await runsUnder(['cmp-gone-1', 'cmp-gone-2'])).toEqual([]);
+      const list = await protocolsRoute.GET(get(PROTOCOLS));
+      const listed = ((await list.json()) as { items: ProtocolItem[] }).items.map((row) => row.protocol_id);
+      expect(listed).toEqual(expect.arrayContaining(['cmp-ath-2', 'cmp-gym-2']));
+      expect(listed).not.toContain('cmp-gone-2');
+
+      // A lineage nobody has, and a version id that is not a lineage id, read as nothing.
+      expect(await versions('cmp-none')).toEqual([]);
+      expect(await versions('cmp-ath-2')).toEqual([]);
+
+      // Reads only.
+      expect(await ledger()).toBe(before);
+    });
+
+    test('a coach in the same gym with no assignment reads what the list and review screen show them (issue #1480)', async () => {
+      signInAs(UNASSIGNED_COACH_ID, ORG_ID);
+
+      expect((await versions('cmp-ath')).map((row) => row.protocol_id)).toEqual(['cmp-ath-1', 'cmp-ath-2']);
+      expect(await versions('cmp-gone')).toEqual([]);
+      expect(await runsUnder(['cmp-gym-1', 'cmp-gym-2'])).toEqual([['cmp-gym-1', 'cmp-x3', null]]);
+    });
+
+    test('a coach in another gym reads nothing, and nothing is written', async () => {
+      signInAs(FOREIGN_COACH_ID, OTHER_ORG_ID);
+      const before = await ledger();
+
+      for (const lineage of ['cmp-ath', 'cmp-gym', 'cmp-gone']) {
+        expect(await versions(lineage)).toEqual([]);
+      }
+      expect(await runsUnder(['cmp-ath-1', 'cmp-ath-2', 'cmp-gym-1', 'cmp-gym-2', 'cmp-gone-1'])).toEqual([]);
+      expect(await ledger()).toBe(before);
+    });
+  });
 });
