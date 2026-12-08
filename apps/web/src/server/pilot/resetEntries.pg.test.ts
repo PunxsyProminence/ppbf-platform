@@ -65,6 +65,7 @@ const DELETED_COACH_ID = 'acct-reset-deleted-coach';
 const PURGED_COACH_ID = 'acct-reset-purged-coach';
 const SECOND_COACH_ID = 'acct-reset-second-coach';
 const LEAVING_COACH_ID = 'acct-reset-leaving-coach';
+const DELETING_COACH_ID = 'acct-reset-deleting-coach';
 const PURGED_REMOVER_ID = 'acct-reset-purged-remover';
 // An athlete login that also holds a coach seat (the F-098 leftover shape).
 const SELF_COACH_ID = 'acct-reset-self-coach';
@@ -140,6 +141,7 @@ async function seedTenancy(c: Client): Promise<void> {
     [PURGED_COACH_ID, 'coach', ORG_ID],
     [SECOND_COACH_ID, 'coach', ORG_ID],
     [LEAVING_COACH_ID, 'coach', ORG_ID],
+    [DELETING_COACH_ID, 'coach', ORG_ID],
     [PURGED_REMOVER_ID, 'coach', ORG_ID],
     [SELF_COACH_ID, 'coach', ORG_ID],
   ];
@@ -442,6 +444,14 @@ describe('2. an entry is fixed once written', () => {
     expect(await entry(id)).toMatchObject({ removed_at: null });
   });
 
+  it('refuses a removal by an author whose account has since been deleted', async () => {
+    const id = await insertEntry({ authorAccountId: DELETING_COACH_ID });
+    await sql(`update pilot.accounts set deleted_at = now() where account_id = $1`, [DELETING_COACH_ID]);
+    await expect(hide(id, DELETING_COACH_ID))
+      .rejects.toMatchObject({ constraint: 'pilot_reset_entries_only_the_author_removes' });
+    expect(await entry(id)).toMatchObject({ removed_at: null });
+  });
+
   it('refuses a direct delete', async () => {
     const id = await insertEntry();
     await expect(sql(`delete from ${T} where entry_id = $1`, [id]))
@@ -469,7 +479,7 @@ describe('3. erasure and account purge', () => {
     expect(await entry(id)).toEqual({ ...before, author_account_id: null });
   });
 
-  it('purging the account that hid an entry nulls only removed_by_account_id; the entry stays hidden', async () => {
+  it('purging the account that wrote and hid an entry nulls its author and remover ids only; the entry stays hidden', async () => {
     const id = await insertEntry({ authorAccountId: PURGED_REMOVER_ID });
     await hide(id, PURGED_REMOVER_ID);
     const before = await entry(id);

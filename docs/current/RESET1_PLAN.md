@@ -6,7 +6,7 @@ STATUS: BUILDING
 SESSION: RESET-1 (claude/zen-curie-sekbzs)
 MIGRATIONS: reset-entries
 STACKED ON: NONE
-CONTESTED: NONE held by an open PR. RESET-1a touches the shared add-a-line files (package.json, apply-migrations.yml, apiRouteInventory.json, migrationDispatchCoverage.test.ts, privacyTiers.ts, privacyTiers.test.ts): lines added, origin/main merged in before READY. RESET-1c needs app/coach/passbook/page.tsx, held by FRUST-1c: it starts only after FRUST-1c has merged. Checked against the files of open PRs #2506, #2479, #2408, #2364 on 2026-12-08
+CONTESTED: NONE held by an open PR beyond the shared add-a-line files. RESET-1a touches the shared add-a-line files (package.json, apply-migrations.yml, migrationDispatchCoverage.test.ts, privacyTiers.ts, privacyTiers.test.ts): lines added, origin/main merged in before READY. RESET-1c needs app/coach/passbook/page.tsx, held by FRUST-1c: it starts only after FRUST-1c has merged. Checked against the files of open PRs #2506, #2479, #2408, #2364 on 2026-12-08
 SCOPE: CAP-J-005 "Reset ability" (domain J). Lane RESET-1 started by App Overwatch on 2026-12-08 under the approved finish plan ("Q1 A, Q2 A") and OD-2026-12-03-011 ("i want to get everything started that missing")
 ```
 
@@ -90,9 +90,11 @@ the deciding facts re-checked here at `9dcb8fa`:
   `infra/azure/pilot_slice_postgres.sql:461-472`; about 20 readers, among them staff reads that take every
   `note_type`). **Not reused:** the three plain words would be packed into prose, and every-type staff
   reads would show the entry as an unlabelled note.
-- **Session staff notes** (`session_id not null` with a session FK,
-  `pilot_slice_postgres_session_staff_notes_migration.sql:40,55-59`). **Not reused:** an entry made after a
-  sparring round may have no session row, and the note is one free-text field.
+- **Session staff notes**: each note hangs on exactly one session or one session run with the athlete in it
+  (`pilot_slice_postgres_session_staff_notes_migration.sql:40,55-59`, widened by
+  `pilot_slice_postgres_session_run_athletes_migration.sql:115-142`, `pilot_session_staff_notes_one_subject`).
+  **Not reused:** an entry made after a sparring round may have no session or run row, and the note is one
+  free-text field.
 - **Attempt log** (`pilot.training_attempts`): the athlete reads their own rows
   (`app/api/pilot/training-attempts/route.ts:17-24`). **Not reused:** a coach's reset observation there
   would reach the athlete, breaking staff only; a lost round is not an attempt.
@@ -132,7 +134,8 @@ the deciding facts re-checked here at `9dcb8fa`:
 
 No cross-check between the words (for example "Not yet" with "Right away"): the coach judges. Nothing is
 scored, counted, totalled, trended, summarised or labelled; no AI; no mental-health, personality or
-learning-style label (`docs/current/OWNER_DECISIONS.md:654`). An entry is fixed once written; only its
+learning-style label (learning styles and personality scores withdrawn: `docs/current/OWNER_DECISIONS.md:654`;
+no clinical labeling: `PRODUCT_CAPABILITIES.json:6076`). An entry is fixed once written; only its
 author may hide it; a correction is a new entry (FRUST-1's rules). An entry is not linked to a FRUST-1
 entry, a behaviour report, a recognition or the athlete's own self-talk cue.
 
