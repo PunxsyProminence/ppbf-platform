@@ -147,6 +147,10 @@ beforeEach(() => {
       const r = behaviourAnswers[id] ?? { status: 200, body: { ok: true, observations: [] } };
       return respond(r.status, r.body);
     }
+    // The frustration-response panel under the reports (FRUST-1c): no entries by default.
+    if (/\/api\/pilot\/coach\/frustration-responses\?athleteId=[^&]+$/.test(url)) {
+      return respond(200, { ok: true, words: [], text_max: 500, entries: [], more: false });
+    }
     // The pattern review under the reports (lane FPR-1): none to show by default.
     const patterns = /\/api\/pilot\/coach\/behaviour-patterns\?athleteId=[^&]+&reviewDate=([0-9-]+)$/.exec(url);
     if (patterns) {
