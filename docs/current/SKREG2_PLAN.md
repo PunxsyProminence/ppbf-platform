@@ -9,7 +9,8 @@ It builds the one step SKREG-1 left out (`docs/current/SKREG1_PLAN.md` section 5
 
 Read on `origin/main` at `4a24727` (SKREG-1 merged as `22e0c938`). Every
 file:line below was re-read there and is OBSERVED unless marked. This file is
-the plan; nothing is built until "OVERWATCH: GO".
+the plan. OVERWATCH: GO for SKREG-2a (storage only) on #2506, 2026-12-08;
+question 1 goes to Jason and holds only 2b's page placement.
 
 `docs/content-review/w4-sizing/W4_SIZING.md` has no section for CAP-F-009 or
 SKREG (grep for `CAP-F-009|SKREG|skill regression`, OBSERVED); the sources are
@@ -222,13 +223,16 @@ the pg suites; re-checked with `node scripts/ci-classify-paths.mjs
 - **PR 2a:** `npm run test:migrations:skill-rating-pair-reviews`
   (`skillRatingPairReviews.pg.test.ts`): the runner applies and re-applies; the
   readiness read fails on a loosened table; a hand DELETE and every hand UPDATE
-  are refused; deleting the athlete, either rating, or the gym takes the rows;
+  are refused; deleting either rating, or purging the athlete, takes the rows;
   deleting the writer's account sets it null and the row stays; a pair from
   another athlete, another gym, two families, a non-rating row, a reversed
   order, a soft-deleted athlete, an inactive member or a role the writer does
   not hold is refused; no `pilot.assessments` row changes. A cloud container
   has no Postgres (AGENT_KERNEL.md), so this runs in CI's `test:migrations`
-  job; I report its CI result, not a local run.
+  job; I report its CI result, not a local run. (The organization FK also
+  cascades, but `pilot.assessments`' own organization key does not, so a gym
+  delete with ratings is refused before it reaches this table; the suite does
+  not exercise it.)
 - **PR 2b:** `cd apps/web && npx jest src/server/pilot/skillRatingPairReviews.test.ts`
   (run locally), plus `skillRatingWentBack.test.ts`, `route.test.ts` and
   `page.test.tsx`, and the pg cases in CI.
