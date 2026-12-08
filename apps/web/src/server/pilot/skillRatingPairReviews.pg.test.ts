@@ -416,9 +416,21 @@ describe('2. what a review names', () => {
       await expect(insertReview(client, { reviewed_by_account_id: ORG_ADMIN, reviewed_by_role: 'organization_admin' })).rejects.toThrow(refused);
       await client.query(`update pilot.accounts set deleted_at = now() where account_id = $1`, [GYM_ADMIN]);
       await expect(insertReview(client, { reviewed_by_account_id: GYM_ADMIN, reviewed_by_role: 'admin' })).rejects.toThrow(refused);
+      // 'admin' and 'organization_admin' are matched exactly here, not as
+      // aliases (roleAlias.ts): the session role is the membership's own
+      // role (auth.ts selects om.role), so a writer records what it holds.
+      await expect(insertReview(client, { reviewed_by_account_id: GYM_ADMIN, reviewed_by_role: 'organization_admin' }))
+        .rejects.toThrow(refused);
       expect(await count(client)).toBe(0);
       await insertReview(client);
-      expect(await count(client)).toBe(1);
+      // A coach homed in another gym, holding an active coach seat in this one
+      // (the session-scoped case auth.ts admits), writes here.
+      await client.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+        [OTHER_COACH, ORG],
+      );
+      await insertReview(client, { reviewed_by_account_id: OTHER_COACH });
+      expect(await count(client)).toBe(2);
     } finally {
       await client.end();
     }
@@ -465,7 +477,16 @@ describe('3. append-only, and no rating changes', () => {
       await expect(client.query(`update pilot.assessments set updated_at = now()
         where organization_id = $1 and assessment_id = $2`, [ORG, R.a1Late])).rejects.toThrow(/SKILL_RATING_REVIEW_IS_FIXED/);
       await client.query(`drop trigger srr_rewrite_test on pilot.assessments`);
-      expect((await client.query(`select note from ${T} where review_id = $1`, [id])).rows).toEqual([{ note: '' }]);
+      // Nor may a nested write hand the review to another live account.
+      await client.query(`create function pg_temp.srr_reassign() returns trigger language plpgsql as $f$
+        begin update pilot.skill_rating_pair_reviews set reviewed_by_account_id = 'acct-srr-org-admin' where newer_assessment_id = new.assessment_id; return new; end $f$`);
+      await client.query(`create trigger srr_reassign_test after update on pilot.assessments
+        for each row execute function pg_temp.srr_reassign()`);
+      await expect(client.query(`update pilot.assessments set updated_at = now()
+        where organization_id = $1 and assessment_id = $2`, [ORG, R.a1Late])).rejects.toThrow(/SKILL_RATING_REVIEW_IS_FIXED/);
+      await client.query(`drop trigger srr_reassign_test on pilot.assessments`);
+      expect((await client.query(`select note, reviewed_by_account_id from ${T} where review_id = $1`, [id])).rows)
+        .toEqual([{ note: '', reviewed_by_account_id: COACH }]);
     } finally {
       await client.end();
     }
