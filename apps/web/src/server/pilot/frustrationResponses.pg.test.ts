@@ -623,7 +623,10 @@ describe('5. through the route (FRUST-1b), on the full production schema', () =>
     }) })));
   const remove = (entryId: string) => call(deleteEntry(new NextRequest(`${URL_BASE}?entryId=${entryId}`, { method: 'DELETE' })));
   const rowCount = async () => Number((await routeClient.query(`select count(*) from ${T}`)).rows[0].count);
+  // Exactly the shared hidden not-found: no code, no other field, so it cannot be told from a missing id.
   const HIDDEN = { status: 404, body: { error: 'Not found' } };
+  const isHidden = (response: { status: number; body: Record<string, unknown> }) =>
+    expect({ status: response.status, body: response.body }).toEqual(HIDDEN);
 
   beforeAll(async () => {
     const admin = new Client({ connectionString: connectionStringFor('postgres') });
@@ -707,7 +710,7 @@ describe('5. through the route (FRUST-1b), on the full production schema', () =>
 
     expect((await remove(entryId)).status).toBe(200);
     expect((await list()).body.entries).not.toContainEqual(expect.objectContaining({ entry_id: entryId }));
-    expect(await remove(entryId)).toMatchObject(HIDDEN);
+    isHidden(await remove(entryId));
     const kept = (await routeClient.query(`select removed_at, removed_by_account_id from ${T} where entry_id = $1`, [entryId])).rows[0];
     expect(kept).toEqual({ removed_at: expect.any(Date), removed_by_account_id: accountId });
   });
@@ -754,9 +757,9 @@ describe('5. through the route (FRUST-1b), on the full production schema', () =>
     const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;
     const before = await rowCount();
     signIn();
-    expect(await list(athleteId)).toMatchObject(HIDDEN);
-    expect(await record({ athleteId })).toMatchObject(HIDDEN);
-    if (athleteId === R.athlete) expect(await remove(existing)).toMatchObject(HIDDEN);
+    isHidden(await list(athleteId));
+    isHidden(await record({ athleteId }));
+    if (athleteId === R.athlete) isHidden(await remove(existing));
     expect(await rowCount()).toBe(before);
     expect((await routeClient.query(`select removed_at from ${T} where entry_id = $1`, [existing])).rows[0].removed_at).toBeNull();
   });
