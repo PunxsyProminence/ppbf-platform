@@ -19,6 +19,8 @@ import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
  * route's own, shown as words with a ✓ on the chosen one, never colour alone; no medical-stop mark.
  * Only the author's own entries offer Remove. Save is held while a save is in flight, so a double
  * tap writes one entry (OVERWATCH addition 3). A failed read says so and is never "no entries".
+ * A save whose answer is lost may have been written, so it never says "nothing was saved": it reads
+ * the list again. Older pages follow the server's own cursor, never a row this panel added.
  */
 
 type Word = { word: string; shown: string };
@@ -35,7 +37,7 @@ type Entry = {
 };
 type Read =
   | { state: 'loading' }
-  | { state: 'loaded'; words: Word[]; textMax: number; entries: Entry[]; more: boolean }
+  | { state: 'loaded'; words: Word[]; textMax: number; entries: Entry[]; more: boolean; cursor: Entry | null }
   | { state: 'not_shown' }
   | { state: 'unavailable' };
 
@@ -60,7 +62,7 @@ export default function FrustrationResponses({ athleteId }: { athleteId: string 
   const [refusal, setRefusal] = useState<string | null>(null);
 
   async function page(before?: string): Promise<Read> {
-    const response = await fetch(`${base}?athleteId=${encodeURIComponent(athleteId)}${before ? `&before=${before}` : ''}`, { credentials: 'include' });
+    const response = await fetch(`${base}?athleteId=${encodeURIComponent(athleteId)}${before ? `&before=${encodeURIComponent(before)}` : ''}`, { credentials: 'include' });
     // The route answers an athlete the caller may not reach exactly as one that does not exist.
     if (response.status === 403 || response.status === 404) return { state: 'not_shown' };
     if (!response.ok) return { state: 'unavailable' };
@@ -70,7 +72,8 @@ export default function FrustrationResponses({ athleteId }: { athleteId: string 
     if (!entries.every((entry) => isEntry(entry, athleteId))) return { state: 'unavailable' };
     const words = (payload.words as unknown[]).filter((w): w is Word => isObject(w) && typeof w.word === 'string' && typeof w.shown === 'string');
     const textMax = typeof payload.text_max === 'number' ? payload.text_max : 500;
-    return { state: 'loaded', words, textMax, entries: entries as Entry[], more: payload.more === true };
+    const listed = entries as Entry[];
+    return { state: 'loaded', words, textMax, entries: listed, more: payload.more === true, cursor: listed[listed.length - 1] ?? null };
   }
 
   useEffect(() => {
@@ -104,24 +107,35 @@ export default function FrustrationResponses({ athleteId }: { athleteId: string 
   };
 
   const save = () => hold('save', async () => {
-    const response = await fetch(base, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ athleteId, ...draft }),
-    });
-    if (!response.ok) return refusedWith(response);
-    const payload: unknown = await response.json();
-    if (!isObject(payload) || !isEntry(payload.entry, athleteId)) throw new Error('answer');
-    const entry = payload.entry;
+    let entry: Entry;
+    try {
+      const response = await fetch(base, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ athleteId, ...draft }),
+      });
+      // A refusal (400, 403, 404) is answered before anything is written; a 5xx may come after.
+      if (!response.ok && response.status < 500) return refusedWith(response);
+      const payload: unknown = response.ok ? await response.json() : null;
+      if (!isObject(payload) || !isEntry(payload.entry, athleteId)) throw new Error('answer');
+      entry = payload.entry;
+    } catch {
+      setRefusal('It is not known whether that was saved. Check the list before saving again.');
+      const next = await page().catch((): Read => ({ state: 'unavailable' }));
+      if (next.state === 'loaded') setHeld((now) => (now && now.athleteId === athleteId ? { athleteId, read: next } : now));
+      return;
+    }
+    // While older pages are unread, an entry dated before the last one loaded waits for its page.
     setHeld((now) => (now && now.athleteId === athleteId && now.read.state === 'loaded'
+      && (!now.read.more || now.read.cursor === null || entry.observed_on >= now.read.cursor.observed_on)
       ? { athleteId, read: { ...now.read, entries: [entry, ...now.read.entries].sort((a, b) => b.observed_on.localeCompare(a.observed_on)) } }
       : now));
     setDraft({ ...EMPTY_DRAFT, observedOn: gymDayIso() ?? '' });
   });
 
   const remove = (entryId: string) => hold('remove', async () => {
-    const response = await fetch(`${base}?entryId=${entryId}`, { method: 'DELETE', credentials: 'include' });
+    const response = await fetch(`${base}?entryId=${encodeURIComponent(entryId)}`, { method: 'DELETE', credentials: 'include' });
     if (!response.ok) return refusedWith(response);
     setRemoving(null);
     setHeld((now) => (now && now.athleteId === athleteId && now.read.state === 'loaded'
@@ -129,37 +143,41 @@ export default function FrustrationResponses({ athleteId }: { athleteId: string 
       : now));
   });
 
-  const older = (last: string) => hold('older', async () => {
-    const next = await page(last);
+  const older = (cursor: string) => hold('older', async () => {
+    const next = await page(cursor);
     if (next.state !== 'loaded') throw new Error('read');
-    setHeld((now) => (now && now.athleteId === athleteId && now.read.state === 'loaded'
-      ? { athleteId, read: { ...now.read, entries: [...now.read.entries, ...next.entries], more: next.more } }
-      : now));
+    setHeld((now) => {
+      if (!now || now.athleteId !== athleteId || now.read.state !== 'loaded') return now;
+      const shown = new Set(now.read.entries.map((e) => e.entry_id));
+      const entries = [...now.read.entries, ...next.entries.filter((e) => !shown.has(e.entry_id))];
+      return { athleteId, read: { ...now.read, entries, more: next.more, cursor: next.cursor ?? now.read.cursor } };
+    });
   });
 
   const shownWord = (words: Word[], word: string) => words.find((w) => w.word === word)?.shown ?? word.replace(/_/g, ' ');
   const field = (key: keyof typeof EMPTY_DRAFT) => ({
     value: draft[key],
     onChange: (event: { target: { value: string } }) => setDraft((now) => ({ ...now, [key]: event.target.value })),
+    disabled: busy === 'save',
   });
 
   let body: React.ReactNode;
   if (read.state === 'loading') body = <p className="t-body" role="status">Loading frustration responses…</p>;
-  else if (read.state === 'not_shown') body = <p role="alert" className="t-body">Frustration responses could not be shown for this athlete.</p>;
-  else if (read.state === 'unavailable') body = <p role="alert" className="t-body">Frustration responses could not be loaded. Unknown is not “none”; try again.</p>;
+  else if (read.state === 'not_shown') body = <p role="alert" className="t-body text-[color:var(--restricted-ink)]">Frustration responses could not be shown for this athlete.</p>;
+  else if (read.state === 'unavailable') body = <p role="alert" className="t-body text-[color:var(--restricted-ink)]">Frustration responses could not be loaded. Unknown is not “none”; try again.</p>;
   else {
-    const { words, textMax, entries, more } = read;
+    const { words, textMax, entries, more, cursor } = read;
     const ready = draft.setOffBy.trim() !== '' && draft.responseWord !== '';
     body = (
       <>
         <div className="space-y-[var(--s3)]">
           <div className="field">
             <label className="t-label" htmlFor="frustration-day">Day</label>
-            <input id="frustration-day" type="date" className="input min-h-[var(--tap)]" {...field('observedOn')} />
+            <input id="frustration-day" type="date" className="input input--kiosk" {...field('observedOn')} />
           </div>
           <div className="field">
             <label className="t-label" htmlFor="frustration-set-off">What set it off</label>
-            <textarea id="frustration-set-off" className="input" rows={2} maxLength={textMax} {...field('setOffBy')} />
+            <textarea id="frustration-set-off" className="textarea input--kiosk" rows={2} maxLength={textMax} {...field('setOffBy')} />
           </div>
           <fieldset>
             <legend className="t-label">How they responded</legend>
@@ -167,7 +185,7 @@ export default function FrustrationResponses({ athleteId }: { athleteId: string 
               {words.map((w) => {
                 const chosen = draft.responseWord === w.word;
                 return (
-                  <button key={w.word} type="button" className={`btn min-h-[var(--tap)] ${chosen ? '' : 'btn--ghost'}`} aria-pressed={chosen}
+                  <button key={w.word} type="button" className={`btn min-h-[var(--tap)] ${chosen ? '' : 'btn--ghost'}`} aria-pressed={chosen} disabled={busy === 'save'}
                     onClick={() => setDraft((now) => ({ ...now, responseWord: w.word }))}>
                     {chosen ? <span aria-hidden="true">✓ </span> : null}{w.shown}
                   </button>
@@ -177,11 +195,11 @@ export default function FrustrationResponses({ athleteId }: { athleteId: string 
           </fieldset>
           <div className="field">
             <label className="t-label" htmlFor="frustration-how">How (optional)</label>
-            <textarea id="frustration-how" className="input" rows={2} maxLength={textMax} {...field('responseNote')} />
+            <textarea id="frustration-how" className="textarea input--kiosk" rows={2} maxLength={textMax} {...field('responseNote')} />
           </div>
           <div className="field">
             <label className="t-label" htmlFor="frustration-back">What it took to get back to work (optional)</label>
-            <textarea id="frustration-back" className="input" rows={2} maxLength={textMax} {...field('backToWork')} />
+            <textarea id="frustration-back" className="textarea input--kiosk" rows={2} maxLength={textMax} {...field('backToWork')} />
           </div>
           <p className="t-body">Staff only: athletes and families do not see these entries.</p>
           <button type="button" className="btn min-h-[var(--tap)]" disabled={busy !== null || !ready} aria-busy={busy === 'save'} onClick={() => void save()}>
@@ -189,7 +207,7 @@ export default function FrustrationResponses({ athleteId }: { athleteId: string 
           </button>
         </div>
 
-        {refusal ? <p role="alert" className="t-body font-semibold"><span aria-hidden="true">▲ </span>{refusal}</p> : null}
+        {refusal ? <p role="alert" className="t-body font-semibold text-[color:var(--restricted-ink)]"><span aria-hidden="true">▲ </span>{refusal}</p> : null}
 
         {entries.length === 0 ? <p className="t-body">No frustration responses recorded yet.</p> : (
           <ul className="space-y-[var(--s3)]" aria-label="Frustration responses, newest day first">
@@ -225,8 +243,8 @@ export default function FrustrationResponses({ athleteId }: { athleteId: string 
             ))}
           </ul>
         )}
-        {more && entries.length > 0 ? (
-          <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={busy !== null} onClick={() => void older(entries[entries.length - 1].entry_id)}>
+        {more && cursor !== null ? (
+          <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={busy !== null} onClick={() => void older(cursor.entry_id)}>
             {busy === 'older' ? 'Loading…' : 'Show older entries'}
           </button>
         ) : null}
