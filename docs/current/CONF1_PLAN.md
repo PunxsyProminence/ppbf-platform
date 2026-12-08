@@ -1,14 +1,19 @@
-STATUS: WAITING-FOR-OVERWATCH
+STATUS: BUILDING
 
 # CONF-1 plan: confidence stability (CAP-J-003)
 
 ```text
 SESSION: CONF-1 (claude/exciting-dirac-yfbpwe)
-MIGRATIONS: NONE
-STACKED ON: NONE (this plan PR changes no migration file; after GO, CONF-1a adds the confidence-entries migration and this line names it)
+MIGRATIONS: confidence-entries
+STACKED ON: NONE
 CONTESTED: NONE held by an open PR beyond the shared add-a-line files (package.json, apply-migrations.yml, apiRouteInventory.json, migrationDispatchCoverage.test.ts, privacyTiers.ts, privacyTiers.test.ts): lines added, origin/main merged in before READY. CONF-1c needs app/coach/passbook/page.tsx, which RESET-1c (#2511's lane) will hold: CONF-1c starts only after RESET-1c has merged. Checked against the files of open PRs #2511, #2506, #2479, #2408, #2364 on 2026-12-08
 SCOPE: CAP-J-003 "Confidence stability" (domain J). Lane CONF-1 started by App Overwatch on 2026-12-08 under the approved finish plan ("Q1 A, Q2 A") and OD-2026-12-03-011 ("i want to get everything started that missing")
 ```
+
+**OVERWATCH: GO on #2512 at `58fca359`** for CONF-1 as planned, option (b) only, three PRs in order: 1a storage,
+1b module and route `/api/pilot/coach/confidence-entries` (coach, organization_admin, admin; hidden not-found; no
+account id returned), 1c the passbook panel only after RESET-1c has merged. Staff only, as section 6 says.
+Q1 = A: OD-2026-10-17-026 ruling 3 governs; no athlete check-in item, no QUESTION FOR Jason. This PR (#2512) is CONF-1a.
 
 Labels: OBSERVED (read in a file at `main` `354454a`, file:line given), INFERRED, UNVERIFIED.
 
