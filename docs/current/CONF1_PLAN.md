@@ -4,8 +4,8 @@ STATUS: WAITING-FOR-OVERWATCH
 
 ```text
 SESSION: CONF-1 (claude/exciting-dirac-yfbpwe)
-MIGRATIONS: NONE in this plan PR. After GO, CONF-1a adds confidence-entries
-STACKED ON: NONE
+MIGRATIONS: NONE
+STACKED ON: NONE (this plan PR changes no migration file; after GO, CONF-1a adds the confidence-entries migration and this line names it)
 CONTESTED: NONE held by an open PR beyond the shared add-a-line files (package.json, apply-migrations.yml, apiRouteInventory.json, migrationDispatchCoverage.test.ts, privacyTiers.ts, privacyTiers.test.ts): lines added, origin/main merged in before READY. CONF-1c needs app/coach/passbook/page.tsx, which RESET-1c (#2511's lane) will hold: CONF-1c starts only after RESET-1c has merged. Checked against the files of open PRs #2511, #2506, #2479, #2408, #2364 on 2026-12-08
 SCOPE: CAP-J-003 "Confidence stability" (domain J). Lane CONF-1 started by App Overwatch on 2026-12-08 under the approved finish plan ("Q1 A, Q2 A") and OD-2026-12-03-011 ("i want to get everything started that missing")
 ```
