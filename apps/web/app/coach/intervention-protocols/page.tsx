@@ -374,7 +374,9 @@ export default function InterventionProtocolsPage() {
                       </p>
                     ) : null}
                     {comparing === protocol.lineage_id && (
-                      <InterventionComparePanel lineageId={protocol.lineage_id} onClose={() => setComparing(null)} />
+                      // Keyed on the status too: a Retire while it is open re-reads the versions.
+                      <InterventionComparePanel key={protocol.status} lineageId={protocol.lineage_id}
+                        onClose={() => setComparing(null)} />
                     )}
                   </li>
                 ))}

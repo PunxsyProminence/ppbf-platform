@@ -40,6 +40,7 @@ const V1 = {
   alternative_explanations: '',
   evaluation_plan: '',
   status: 'superseded',
+  supersedes_protocol_id: null as string | null,
   created_at: '2026-11-01T15:00:00.000Z',
 };
 
@@ -49,11 +50,19 @@ const V2 = {
   version: 2,
   hypothesis: 'it is a timing problem',
   intended_exposure: { rounds: 6, cue_exposures: 40 },
+  // Trailing space only: the screen shows the same words, so it reads "same".
+  expected_outcome: 'jab returns unprompted  ',
+  supersedes_protocol_id: 'p-1',
   status: 'active',
   created_at: '2026-11-20T15:00:00.000Z',
 };
 
-const run = (executionId: string, protocolId: string, review: Record<string, string> | null) => ({
+const run = (
+  executionId: string,
+  protocolId: string,
+  review: Record<string, string> | null,
+  evidence: Array<{ link_id: string; evidence_role: string; status: string }> = [],
+) => ({
   execution: {
     execution_id: executionId,
     athlete_id: 'ath-1',
@@ -67,6 +76,7 @@ const run = (executionId: string, protocolId: string, review: Record<string, str
     stop_change_reason: '',
     created_at: '2026-11-05T15:00:00.000Z',
   },
+  evidence,
   review,
   review_history: [],
 });
@@ -78,7 +88,10 @@ const RUNS = [
     hypothesis_result: 'contradicted',
     learning_signal: 'prior_belief_weakened',
     learning_notes: '',
-  }),
+  }, [
+    { link_id: 'l-1', evidence_role: 'adverse_response', status: 'active' },
+    { link_id: 'l-2', evidence_role: 'baseline', status: 'removed' },
+  ]),
   run('x-2', 'p-1', null),
   // A run under another protocol: the review GET answers it, the panel leaves it out.
   run('x-other', 'p-elsewhere', {
@@ -231,4 +244,49 @@ describe('on the protocols page', () => {
     await screen.findByText('Jab return');
     expect(screen.queryByRole('button', { name: 'Compare versions' })).toBeNull();
   });
+});
+
+test('a run shows the roles of its evidence still linked, adverse ones included, beside its result', async () => {
+  await renderPanel([]);
+
+  const left = document.querySelector('[data-side="left"]') as HTMLElement;
+  const [reviewed, unreviewed] = within(left).getAllByRole('listitem');
+  expect(within(reviewed).getByText('adverse response')).toBeTruthy();
+  // A removed link is not listed as linked.
+  expect(within(reviewed).queryByText('baseline')).toBeNull();
+  expect(within(unreviewed).getByText(/Evidence linked:/).parentElement?.textContent).toMatch(/none\./);
+});
+
+test('spacing at the ends of a field is not a change', async () => {
+  await renderPanel([]);
+
+  expect(within(screen.getByText('Expected outcome', { selector: 'dt' })).getByText('same')).toBeTruthy();
+});
+
+test('the default left side follows supersedes, past a stray row between them', async () => {
+  const stray = { ...V1, protocol_id: 'p-stray', version: 2, supersedes_protocol_id: 'p-1' };
+  const head = { ...V2, version: 3, supersedes_protocol_id: 'p-1' };
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('lineage_id=')) return { ok: true, json: async () => ({ items: [V1, stray, head] }) } as Response;
+    return { ok: true, json: async () => ({ items: [] }) } as Response;
+  }) as unknown as typeof fetch;
+
+  await act(async () => {
+    render(<InterventionComparePanel lineageId="p-1" onClose={() => undefined} />);
+  });
+  await screen.findByText('What changed');
+
+  expect((screen.getByLabelText('Left side') as HTMLSelectElement).value).toBe('p-1');
+  expect((screen.getByLabelText('Right side') as HTMLSelectElement).value).toBe('p-2');
+});
+
+test('the same version on both sides is said in words', async () => {
+  await renderPanel([]);
+  expect(screen.queryByText('Both sides show the same version.')).toBeNull();
+
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Left side'), { target: { value: 'p-2' } });
+  });
+  expect(screen.getByText('Both sides show the same version.')).toBeTruthy();
 });

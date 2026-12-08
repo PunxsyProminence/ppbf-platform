@@ -12,11 +12,17 @@ import { formatGymDateShort } from '@/src/lib/gymTime';
 // The coach judges. Nothing here counts, totals, ranks, scores or picks a
 // side, and nothing calls a model. The panel writes nothing.
 //
-// It shows no more than each screen already shows on its own. The versions
-// come from the protocols GET (?lineage_id=), which applies the protocol
-// list's own athlete filter. The runs come from the review GET as it stands,
-// which only answers executions whose athlete this coach can reach, and are
-// kept here only when they were started under one of the two versions.
+// WHAT IT SHOWS, AND TO WHOM. The versions come from the protocols GET
+// (?lineage_id=), which applies the protocol list's own athlete filter: a
+// caller sees a lineage's versions only when the list would show them the
+// protocol. The older (superseded) versions' content is new on screen -- no
+// screen showed it before, and showing what changed is the point -- but it
+// goes to no one who could not read the protocol already. The runs come from
+// the review GET as it stands, which only answers executions whose athlete
+// this coach can reach, and are kept here only when they were started under
+// one of the two versions; each shows no more than the review screen shows
+// for it, and less (no decision text, evidence detail or earlier verdicts:
+// those are one link away).
 
 export interface ComparedVersion {
   protocol_id: string;
@@ -34,6 +40,7 @@ export interface ComparedVersion {
   alternative_explanations: string;
   evaluation_plan: string;
   status: 'active' | 'retired' | 'superseded';
+  supersedes_protocol_id: string | null;
   created_at: string;
 }
 
@@ -59,11 +66,22 @@ interface RunReview {
   learning_notes: string;
 }
 
+interface RunEvidence {
+  link_id: string;
+  evidence_role: string;
+  status: string;
+}
+
 interface RunItem {
   execution: RunExecution;
+  evidence?: RunEvidence[];
   review: RunReview | null;
   review_history?: unknown[];
 }
+
+/* The roles the review screen marks as against the work (its restricted
+   badge): shown beside a result so a verdict is never read without them. */
+const AGAINST_ROLES = ['counterevidence', 'adverse_response'];
 
 const TEXT_FIELDS: Array<{ key: keyof ComparedVersion; label: string }> = [
   { key: 'title', label: 'Title' },
@@ -136,9 +154,11 @@ export default function InterventionComparePanel({
         if (controller.signal.aborted) return;
         setVersions(versionItems);
         setRuns(runItems);
-        // The previous version on the left, the newest on the right.
+        // The newest on the right, and on the left the version it replaced
+        // (its supersedes_protocol_id), not merely the row before it.
         const newest = versionItems[versionItems.length - 1];
-        const previous = versionItems[versionItems.length - 2] ?? newest;
+        const previous = versionItems.find((version) => version.protocol_id === newest?.supersedes_protocol_id)
+          ?? versionItems[versionItems.length - 2] ?? newest;
         setLeftId(previous?.protocol_id ?? '');
         setRightId(newest?.protocol_id ?? '');
         setLoaded(true);
@@ -176,7 +196,7 @@ export default function InterventionComparePanel({
     }
     return (
       <ul className="space-y-[var(--s2)]">
-        {mine.map(({ execution, review, review_history: history }) => (
+        {mine.map(({ execution, evidence, review, review_history: history }) => (
           <li key={execution.execution_id} className="mat-leather rounded-[var(--r-md)] p-[var(--s3)]">
             <p className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
               {execution.athlete_name ?? execution.athlete_id}
@@ -203,6 +223,18 @@ export default function InterventionComparePanel({
               ) : history && history.length > 0
                 ? 'No standing verdict since the record was reopened.'
                 : 'Not yet reviewed by a human.'}
+            </p>
+            {/* The roles of the evidence still linked, in the review screen's
+                words and badges; the links themselves are on that screen. */}
+            <p className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-sm)' }}>
+              <strong>Evidence linked:</strong>{' '}
+              {(evidence ?? []).filter((link) => link.status === 'active').length === 0
+                ? 'none.'
+                : (evidence ?? []).filter((link) => link.status === 'active').map((link) => (
+                  <span key={link.link_id} className={`badge ${AGAINST_ROLES.includes(link.evidence_role) ? 'badge--restricted' : 'badge--monitor'} mr-[var(--s1)]`}>
+                    <i aria-hidden="true">▪</i>{words(link.evidence_role)}
+                  </span>
+                ))}
             </p>
           </li>
         ))}
@@ -245,6 +277,9 @@ export default function InterventionComparePanel({
 
       {loaded && !failed && left && right && (
         <>
+          {left.protocol_id === right.protocol_id && (
+            <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>Both sides show the same version.</p>
+          )}
           <div className="mt-[var(--s3)] grid gap-[var(--s3)] md:grid-cols-2">
             {picker(`compare-left-${lineageId}`, 'Left side', leftId, setLeftId)}
             {picker(`compare-right-${lineageId}`, 'Right side', rightId, setRightId)}
@@ -253,8 +288,10 @@ export default function InterventionComparePanel({
           <h4 className="t-label mt-[var(--s4)]">What changed</h4>
           <dl className="mt-[var(--s2)] space-y-[var(--s2)]">
             {TEXT_FIELDS.map(({ key, label }) => {
-              const a = String(left[key] ?? '');
-              const b = String(right[key] ?? '');
+              // Compared as written, less leading and trailing space, which
+              // the screen does not show either.
+              const a = String(left[key] ?? '').trim();
+              const b = String(right[key] ?? '').trim();
               return (
                 <div key={key}>
                   <dt className="t-label flex flex-wrap items-center gap-[var(--s2)]" style={{ fontSize: 'var(--t-xs)' }}>

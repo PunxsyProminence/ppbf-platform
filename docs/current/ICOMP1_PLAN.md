@@ -107,7 +107,7 @@ Supporting tests (not the named one):
 
 - **New route:** none. The existing `GET /api/pilot/coach/intervention-protocols` gains an optional `lineage_id` query parameter. It keeps the same roles (coach, organization_admin, admin) and the same gate (`requirePrincipal` + `requireRole` + `accessibleAthleteIds` filter).
 - **Role, permission or gate change:** none. `PROTOCOL_ROLES` and every `RoleSessionGate` are untouched.
-- **New reader of athlete records:** none beyond what the route already admits. The athlete-specific rows it now returns are older versions of protocols whose current version the same caller can already read through the same filter. Their titles are already shown on the review screen through the execution join (`interventionExecutions.ts:97,112-113`).
+- **New reader of athlete records:** none. The lineage read goes to the same roles in the same organization, through the same per-row `accessibleAthleteIds` filter as the list. Every version of a lineage has the same athlete, because a revision copies `athlete_id` and nothing updates it. So a lineage is admitted or refused as a whole, by the list's own rule. What is **new on screen** (reviewer finding, build review) is the *content* of older, superseded versions: all their fields, and their author's account id in the JSON. Before this, only the title of a version that had been run reached a screen (`interventionExecutions.ts:97,112-113`). Showing what changed between versions is the feature, and it goes to no caller who could not already read the protocol.
 - **Migration:** NONE.
 
 ## 7. Collisions
