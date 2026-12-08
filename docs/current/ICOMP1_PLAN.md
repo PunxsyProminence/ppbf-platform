@@ -90,12 +90,12 @@ Size: about 280 changed lines outside tests and docs. That is under the 400-line
 
 `npm run test:migrations:intervention-evidence`. One new test, **"the comparison reads only what each screen reads"**, is added inside its existing "through the routes" block. It runs against a real embedded PostgreSQL with the real access checks: the real `accessibleAthleteIds` and `assertActorCanAccessAthlete`, with only the session principal mocked, as that block already does.
 
-The test seeds an athlete-specific lineage (v1 replaced by v2) and an org-general lineage, each with executions and reviews, including one execution for an athlete the second coach cannot reach.
+The test seeds three lineages of two versions each: one for an athlete, one org-general, and one for an athlete whose record is deleted (`deleted_at` set). It also seeds runs and verdicts under them, including a run of the deleted athlete under the org-general lineage.
 
-- **The athlete's coach** gets both versions of the athlete lineage, in order. Then the review GET, filtered to each version's `protocol_id`, gives exactly the executions and verdicts started under that version.
-- **A same-gym coach with no assignment or cover** gets `[]` for the athlete lineage, and the athlete's executions are absent from their review GET. For the org-general lineage they get every version, but only the executions of athletes they can reach.
-- **A coach in another gym** gets `[]` for both lineages.
-- **Nothing changes in the database:** a ledger of the four intervention tables and audit events, taken before and after the reads, is identical.
+- **The athlete's coach** gets both versions of the athlete lineage, in order. The review GET, filtered to each version's `protocol_id`, gives exactly the runs and verdicts started under that version. For the org-general lineage the coach gets every version, but not the deleted athlete's run or its verdict. The deleted athlete's lineage reads as `[]`, just as the list leaves it out.
+- **A same-gym coach with no assignment** reads exactly what the list and the review screen show them. **Correction to the plan as GO'd:** this coach is *admitted*, not refused. A coach's reach is the whole gym (OD-2026-10-11-007, "lets make it coaches to whole gym", issue #1480; `accessibleAthleteIds`, `access.ts:457-467`), and the existing "through the routes" tests already pin that. Within the admitted roles, the one case the filter drops is an athlete whose record is deleted, so that is the refusal case.
+- **A coach in another gym** gets `[]` for all three lineages and none of the runs.
+- **Nothing changes in the database:** a ledger of the four intervention tables, training attempts and audit events, taken before and after the reads, is identical.
 
 Negative control: before marking ready, I will remove the `accessibleAthleteIds` filter from the `lineage_id` branch (`npm run mutation:prove` or a hand mutation in a throwaway worktree) and watch this test fail.
 
