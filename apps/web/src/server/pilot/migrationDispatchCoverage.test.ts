@@ -510,6 +510,11 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // training-attempt-partials references pilot.training_attempts; its SQL
     // refuses to run without it.
     expect(at('training-attempt-partials')).toBeGreaterThan(at('training-attempts'));
+    // session-objective-outcomes requires a standing objective link and a
+    // settled run (session-objective-link, session-run-state); its SQL refuses
+    // to run without either.
+    expect(at('session-objective-outcomes')).toBeGreaterThan(at('session-objective-link'));
+    expect(at('session-objective-outcomes')).toBeGreaterThan(at('session-run-state'));
     // frustration-responses checks the writer against pilot.accounts.deleted_at,
     // which data-retention-deletion adds; its SQL refuses to run without it.
     expect(at('frustration-responses')).toBeGreaterThan(at('data-retention-deletion'));

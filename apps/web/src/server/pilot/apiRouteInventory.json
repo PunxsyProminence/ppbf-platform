@@ -4853,7 +4853,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads an athlete's assessment history, the gym's mobility tests and the athlete's mobility readings (assessments/route.ts GET; ASSESSMENT_ROLES; mobilityTests.ts, PHYS-1a).",
+    "notes": "Reads an athlete's assessment history, the gym's mobility tests and the athlete's mobility readings (assessments/route.ts GET; ASSESSMENT_ROLES; mobilityTests.ts, PHYS-1a), and that athlete's skill ratings whose newest is lower than an earlier one, with no account id (skillRatingWentBack.ts, SKREG-1).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

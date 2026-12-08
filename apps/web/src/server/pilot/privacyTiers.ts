@@ -791,6 +791,8 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.behaviour_observations',
   // A staff member's words on what held and what did not in a child's attempt (FAIL-1).
   'pilot.training_attempt_partials',
+  // A coach's words on what a session did for one objective (OUTCOME-1). Staff only.
+  'pilot.session_run_objective_outcomes',
   // A coach's words on how a child responded to frustration (FRUST-1). Staff only.
   'pilot.frustration_responses',
 ];
