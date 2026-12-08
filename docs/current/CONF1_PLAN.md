@@ -15,7 +15,7 @@ SCOPE: CAP-J-003 "Confidence stability" (domain J). Lane CONF-1 started by App O
 account id returned), 1c the passbook panel only after RESET-1c has merged. Staff only, as section 6 says.
 Q1 = A: OD-2026-10-17-026 ruling 3 governs; no athlete check-in item, no QUESTION FOR Jason. This PR (#2512) is CONF-1a.
 
-Labels: OBSERVED (read in a file at `main` `354454a`, file:line given), INFERRED, UNVERIFIED.
+Labels: OBSERVED (read in a file at `main` `354454a`, re-checked on this branch after merging `main` `60b5591` (RESET-1a), file:line given), INFERRED, UNVERIFIED.
 
 ## 1. What exists already (OBSERVED)
 
@@ -28,7 +28,7 @@ Labels: OBSERVED (read in a file at `main` `354454a`, file:line given), INFERRED
   holds energy, soreness, focus, motivation, mood, hydration, mental_clarity, stress, nutrition_compliance,
   each 1-5 with word anchors and a recorded direction.
 - **A ruling already covers an athlete-side confidence question.** OD-2026-10-17-026 ruling 3
-  (`docs/current/OWNER_DECISIONS.md:9012`), Jason *"A: That order (Rec.)"* (`:9002`): "The ADD LATER items
+  (`docs/current/OWNER_DECISIONS.md:9012`), Jason *"A: That order (Rec.)"* (heading `:8994`; question `:9002`): "The ADD LATER items
   are queued in the card's order, none built until ADD NOW is live: 1 weekly injury/illness check,
   2 monthly sport hours + exam-week tag, **3 bout-day nerves/confidence**, 4 quarterly burnout screen,
   5 bedtime/screen time." An athlete-answered confidence item is that queue's item 3 (INFERRED: "bout-day"
@@ -40,7 +40,7 @@ Labels: OBSERVED (read in a file at `main` `354454a`, file:line given), INFERRED
 - **Coach-recorded mental records on main:** FRUST-1 `pilot.frustration_responses` (migration
   `infra/azure/pilot_slice_postgres_frustration_responses_migration.sql`, module `frustrationResponses.ts`,
   route `app/api/pilot/coach/frustration-responses`, panel `components/FrustrationResponses.tsx` on the
-  passbook `app/coach/passbook/page.tsx:375`). In progress: RESET-1 `pilot.reset_entries` (#2511).
+  passbook `app/coach/passbook/page.tsx:375`). RESET-1 `pilot.reset_entries`: storage on main since RESET-1a (#2511, `60b5591`); its module, route and panel are still to come.
 - **Other withdrawn or ruled measures:** learning styles and personality scores withdrawn
   (`OWNER_DECISIONS.md:654`); "mental-toughness scale" is on the D4 list kept in the app but queued after
   D3, nothing built until ADD NOW is live (OD-2026-10-17-026 ruling 4, `:9013`). This lane builds neither.
@@ -72,20 +72,23 @@ side is still built first.
 | `app/api/pilot/coach/athlete-sleep-trend/route.ts` | sleep hours via `listRecentCheckIns` | nothing | nothing |
 | `app/api/pilot/coach/readiness-board/route.ts:19` | who checked in today (ids only) | nothing | nothing |
 | `src/server/pilot/wellnessTrend.ts:36` | `WELLNESS_TREND_ITEMS = ['energy','soreness']` only, each read alone | nothing | nothing unless added to that list |
+| `src/server/pilot/progressionSuggestions.ts:21-25,556` (Rule 7, `load_up_wellness_down`), through `readWellnessDeclines` | energy and soreness averages, to suggest a gap a coach confirms | nothing | nothing: `RULE7_SIGNAL_ITEMS` (`:746`) is a fixed list |
+| **Family reach of Rule 7:** `familyGapDescription` → `minorLoadSentence` → `wellnessChangesShown` (`progressionSuggestions.ts:673-767`, "Check-ins changed: ..." `:722`), served by `app/api/pilot/progression/gaps/route.ts` (athlete and parent admitted, `:17,33`) and `passbook.ts:632-643` | an athlete or parent reads the energy/soreness change of a **confirmed** gap | nothing | nothing unless added to `RULE7_SIGNAL_ITEMS` |
+| `app/api/pilot/athlete/check-in/route.ts:6,144` → `recordCheckInBodyMass`; read by `app/api/pilot/parent/body-mass` | body mass given at check-in (not a 1-5 item) | nothing | nothing |
 | `src/server/pilot/formulas/checkInBaseline.ts` + `formulas/types.ts:83-89` (MVP-09, shown on `app/coach/athlete-intelligence/page.tsx`) | the five listed metrics only | nothing | nothing unless added to `CHECK_IN_BASELINE_METRICS` |
 | `src/server/pilot/sessionAutoClose.ts:144` | a check-in's `created_at` as activity | nothing | nothing |
 | `components/SessionScriptLiveDelivery.tsx:103`, `sessionRunAthletes.ts:30` | comments only: check-ins are self-only / not read there | nothing | nothing |
-| Family views | **none**: no `app/api/pilot/parent` route reads check-in values (grep found only `parent/body-mass`); `checkInBaseline.ts:19-21`: "check-in values have no parent surface" | nothing | nothing |
+| Other family views | No `app/api/pilot/parent` route reads the 1-5 check-in rows directly (grep found only `parent/body-mass`); MVP-09 results have no parent surface (`checkInBaseline.ts:19-21`). Corrected after review: check-in **averages** do reach families through Rule 7 (row above) | nothing | nothing |
 | Pattern and lesson evaluators (`patterns/`, `patternStanding.ts`, `learningPolicy*.ts`) | **none**: no check-in reference (grep) | nothing | nothing |
 
 **Under this plan no check-in reader changes; the check-in is not touched.**
 
 ## 4. Does an existing record fit the coach's entry? (reuse first)
 
-| Record | Readers (from FRUST1_PLAN.md section 2, re-checked at `354454a`) | Why not reused |
+| Record | Readers (from FRUST1_PLAN.md section 2, re-checked at `354454a` and `60b5591`) | Why not reused |
 |---|---|---|
 | `pilot.frustration_responses` (FRUST-1) | `frustrationResponses.ts` (only reader), its route, `FrustrationResponses.tsx`, `privacyTiers.ts:663-684` | Every entry presumes frustration: `set_off_by` and `response_word` are required (migration `:68-69`, word list `:92`). A confidence reading before sparring has no frustration; it would show in FRUST-1's list as a frustration response, changing what its one reader means |
-| `pilot.reset_entries` (RESET-1, open #2511) | not on main; its files are held by RESET-1 | Every entry presumes a setback (`setback`, `reset_how` required, RESET1_PLAN section 4). Confidence before sparring has no setback. Also an open lane's file |
+| `pilot.reset_entries` (RESET-1a, on main since `60b5591`) | no reader yet (RESET-1b's module and route are to come) | Every entry presumes a setback: `setback` and `reset_how` are `not null` (migration `:71,:73`). Confidence before sparring has no setback. Its later files belong to RESET-1 |
 | Behaviour observations (`behaviourObservations.ts`) | pattern and lesson evaluators (`patterns/fromStore.ts`, `patternStanding.ts`, `learningPolicyApprovedV1.ts`, `behaviourSampleWindows.ts`), `sessionScriptRuns.ts`, coach route, `BehaviourReportsList.tsx`, the purge | Each report needs a skill code and becomes an episode the evaluators **count** toward a habit: confidence would be counted into a pattern, which the brief forbids ("no ... count computed") |
 | `pilot.coach_observations` | about 20 readers, some staff reads take every `note_type` (`intake/domain-get/route.ts:127`, decision loop) | One free-text column: the moment and the word would be packed into prose and shown as an unlabelled note |
 | Session staff notes | `sessionStaffNotes.ts` and route, `sessionScriptRuns.ts:218` | Must hang on one session or run (`session_staff_notes` migration `:40,55-59`); a camp-long or after-a-bout reading may have none; one free-text field |
@@ -144,7 +147,7 @@ camp" is read from the dates and the coach's `context_note`).
   No ruling lets a coach's observation of a minor's behaviour of this kind reach the family:
   OD-2026-10-10-003 ruling 3 (`OWNER_DECISIONS.md:10466`, "A coach's own session note is staff only: no
   athlete or parent view"), OD-2026-10-17-022 ruling 2 (patterns about an athlete are staff only,
-  `:9082`), behaviour observations staff only (Jason 2026-10-18 "A: Staff only",
+  `:9095`), behaviour observations staff only (Jason 2026-10-18 "A: Staff only",
   `app/api/pilot/coach/behaviour-observations/route.ts:14-16`). The same reading Overwatch GO'd for
   FRUST-1 (#2505) and RESET-1 (#2511), so no family question is raised.
 - **No new reader of athlete records** beyond the staff set the frustration-responses route already
@@ -154,7 +157,7 @@ camp" is read from the dates and the coach's `context_note`).
 - **Deletion:** entries cascade with the athlete and the gym; an account purge sets the author to null.
   The purge script is not changed (FRUST-1 did not change it).
 - **Privacy tiers:** `pilot.confidence_entries` in `PUBLIC_SURFACE_FORBIDDEN_TABLES`
-  (`privacyTiers.ts:768`); its two text columns given `organization` tiers as FRUST-1's are (`:663-684`).
+  (`privacyTiers.ts:768`); its two text columns get `organization` tiers in **CONF-1b** (with the reader that enforces them), as FRUST-1's are (`:663-684`); CONF-1a adds none.
 - **No warnings, gates or blocks added.** Nothing reads or reacts to an entry except the list.
 
 ## 7. What will be built: three PRs, in order, each its own draft PR
