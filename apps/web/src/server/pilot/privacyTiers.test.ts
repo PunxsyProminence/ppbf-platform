@@ -174,6 +174,8 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.feedback',
       // A coach's words on how a child responded to frustration (FRUST-1). Staff only.
       'pilot.frustration_responses',
+      // A coach's words on how a child reset after something went wrong (RESET-1). Staff only.
+      'pilot.reset_entries',
       'pilot.intake_cases',
       'pilot.medical_intake',
       'pilot.readiness',

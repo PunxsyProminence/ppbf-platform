@@ -1,17 +1,20 @@
-STATUS: WAITING-FOR-OVERWATCH
+STATUS: BUILDING
 
 # RESET-1 plan: reset ability (CAP-J-005)
 
 ```text
 SESSION: RESET-1 (claude/zen-curie-sekbzs)
-MIGRATIONS: NONE in this plan PR. If Q1 is A: reset-entries (RESET-1a). If Q1 is B: frustration-response-reset (RESET-1a)
+MIGRATIONS: reset-entries
 STACKED ON: NONE
-CONTESTED: NONE in this plan PR. The build touches the shared add-a-line files (package.json, apply-migrations.yml, apiRouteInventory.json, migrationDispatchCoverage.test.ts, privacyTiers.ts, privacyTiers.test.ts): lines added, origin/main merged in before READY. RESET-1c needs app/coach/passbook/page.tsx, held by FRUST-1c: it starts only after FRUST-1c has merged. Checked against the files of open PRs #2506, #2479, #2408, #2364 on 2026-12-08
+CONTESTED: NONE held by an open PR. RESET-1a touches the shared add-a-line files (package.json, apply-migrations.yml, apiRouteInventory.json, migrationDispatchCoverage.test.ts, privacyTiers.ts, privacyTiers.test.ts): lines added, origin/main merged in before READY. RESET-1c needs app/coach/passbook/page.tsx, held by FRUST-1c: it starts only after FRUST-1c has merged. Checked against the files of open PRs #2506, #2479, #2408, #2364 on 2026-12-08
 SCOPE: CAP-J-005 "Reset ability" (domain J). Lane RESET-1 started by App Overwatch on 2026-12-08 under the approved finish plan ("Q1 A, Q2 A") and OD-2026-12-03-011 ("i want to get everything started that missing")
 ```
 
+**OVERWATCH: GO on #2511 at `5ed8a4c2`** for RESET-1a, then 1b, then 1c, each its own PR. Q1 = A (an
+Overwatch ruling on storage, not Jason's words): a sibling record `pilot.reset_entries` with FRUST-1's rules
+copied; 1c only after FRUST-1c has merged. Staff only, as section 5 says. Before 1a goes READY the
+`declaration` check must pass. This PR (#2511) is RESET-1a.
 Labels: OBSERVED (read in a file at `main` `9dcb8fa`, file:line given), INFERRED, UNVERIFIED.
-Nothing is built until a comment starting "OVERWATCH: GO".
 
 ## 1. What exists already (OBSERVED)
 
@@ -218,6 +221,8 @@ Exactly the files in each PR's table. Anything else is a stop. Not touched: FRUS
   readiness read.
 
 ## 9. Questions (recommended option first)
+
+**Ruled (OVERWATCH: GO on #2511): Q1 = A.** The question as asked is kept below.
 
 **QUESTION FOR App Overwatch: Q1. FRUST-1's record does not carry a reset (section 2). Which record holds CAP-J-005?**
 - **A (recommended): a sibling record, `pilot.reset_entries`,** with FRUST-1's rules copied (staff only,
