@@ -62,9 +62,15 @@ const FOREIGN_COACH_ID = 'acct-frust-foreign-coach';
 const LAPSED_COACH_ID = 'acct-frust-lapsed-coach';
 const DELETED_COACH_ID = 'acct-frust-deleted-coach';
 const PURGED_COACH_ID = 'acct-frust-purged-coach';
+const SECOND_COACH_ID = 'acct-frust-second-coach';
+const LEAVING_COACH_ID = 'acct-frust-leaving-coach';
+const PURGED_REMOVER_ID = 'acct-frust-purged-remover';
+// An athlete login that also holds a coach seat (the F-098 leftover shape).
+const SELF_COACH_ID = 'acct-frust-self-coach';
 const ATHLETE_ID = 'ath-frust-1';
 const ERASED_ATHLETE_ID = 'ath-frust-erased';
 const FOREIGN_ATHLETE_ID = 'ath-frust-elsewhere';
+const SOFT_DELETED_ATHLETE_ID = 'ath-frust-soft-deleted';
 
 const T = 'pilot.frustration_responses';
 
@@ -131,6 +137,10 @@ async function seedTenancy(c: Client): Promise<void> {
     [LAPSED_COACH_ID, 'coach', ORG_ID],
     [DELETED_COACH_ID, 'coach', ORG_ID],
     [PURGED_COACH_ID, 'coach', ORG_ID],
+    [SECOND_COACH_ID, 'coach', ORG_ID],
+    [LEAVING_COACH_ID, 'coach', ORG_ID],
+    [PURGED_REMOVER_ID, 'coach', ORG_ID],
+    [SELF_COACH_ID, 'coach', ORG_ID],
   ];
   for (const [accountId, role, org] of accounts) {
     await c.query(
@@ -153,6 +163,7 @@ async function seedTenancy(c: Client): Promise<void> {
     [ORG_ID, ATHLETE_ID, COACH_ID],
     [ORG_ID, ERASED_ATHLETE_ID, COACH_ID],
     [OTHER_ORG_ID, FOREIGN_ATHLETE_ID, FOREIGN_COACH_ID],
+    [ORG_ID, SOFT_DELETED_ATHLETE_ID, COACH_ID],
   ];
   for (const [org, athleteId, coachId] of athletes) {
     await c.query(
@@ -163,6 +174,8 @@ async function seedTenancy(c: Client): Promise<void> {
       [org, athleteId, coachId],
     );
   }
+  await c.query(`update pilot.athletes set deleted_at = now() where athlete_id = $1`, [SOFT_DELETED_ATHLETE_ID]);
+  await c.query(`update pilot.accounts set athlete_id = $1 where account_id = $2`, [ATHLETE_ID, SELF_COACH_ID]);
 }
 
 interface EntryInput {
@@ -177,6 +190,7 @@ interface EntryInput {
   authorRole?: string;
   createdAt?: string;
   removedAt?: string | null;
+  removedByAccountId?: string | null;
 }
 
 /** Inserts one entry straight into the table and returns its id. */
@@ -186,10 +200,11 @@ async function insertEntry(input: EntryInput = {}): Promise<string> {
   await sql(
     `insert into ${T}
        (organization_id, entry_id, athlete_id, observed_on, set_off_by, response_word,
-        response_note, back_to_work, author_account_id, author_role, created_at, removed_at)
+        response_note, back_to_work, author_account_id, author_role, created_at, removed_at,
+        removed_by_account_id)
      values ($1, $2, $3,
              case when $4::text = 'day-after-tomorrow' then current_date + 2 else coalesce($4::date, current_date) end, $5, $6, $7, $8, $9, $10,
-             coalesce($11::timestamptz, now()), $12)`,
+             coalesce($11::timestamptz, now()), $12, $13)`,
     [
       input.organizationId ?? ORG_ID,
       entryId,
@@ -203,6 +218,7 @@ async function insertEntry(input: EntryInput = {}): Promise<string> {
       input.authorRole ?? 'coach',
       input.createdAt ?? null,
       input.removedAt ?? null,
+      input.removedByAccountId ?? null,
     ],
   );
   return entryId;
@@ -216,6 +232,11 @@ async function entry(entryId: string): Promise<Record<string, unknown> | undefin
     [ORG_ID, entryId],
   );
   return found[0];
+}
+
+/** The author (or whoever is named) hides an entry. */
+function hide(entryId: string, by: string | null = COACH_ID, removedAt = 'now()'): Promise<unknown[]> {
+  return sql(`update ${T} set removed_at = ${removedAt}, removed_by_account_id = $2 where entry_id = $1`, [entryId, by]);
 }
 
 beforeAll(async () => {
@@ -317,9 +338,13 @@ describe('1. what an entry may hold, and who may write it', () => {
     ['a coach whose seat here is inactive', { authorAccountId: LAPSED_COACH_ID }, 'pilot_frustration_responses_writer_of_this_gym'],
     ['a coach whose account is deleted', { authorAccountId: DELETED_COACH_ID }, 'pilot_frustration_responses_writer_of_this_gym'],
     ['no author at all', { authorAccountId: null }, 'pilot_frustration_responses_writer_of_this_gym'],
-    ['a child of another gym', { athleteId: FOREIGN_ATHLETE_ID }, 'pilot_frustration_responses_athlete_fk'],
+    // The guard's live-child check (this gym, not deleted) fires before the composite FK, which backs it.
+    ['a child of another gym', { athleteId: FOREIGN_ATHLETE_ID }, 'pilot_frustration_responses_athlete_is_live'],
     ['the day after tomorrow', { observedOn: 'day-after-tomorrow' }, 'pilot_frustration_responses_observed_on'],
     ['an entry born removed', { removedAt: '2026-01-01T00:00:00Z' }, 'pilot_frustration_responses_born_live'],
+    ['an entry born with a remover', { removedByAccountId: COACH_ID }, 'pilot_frustration_responses_born_live'],
+    ['a child whose record is deleted', { athleteId: SOFT_DELETED_ATHLETE_ID }, 'pilot_frustration_responses_athlete_is_live'],
+    ['an entry about the writer\'s own athlete record', { authorAccountId: SELF_COACH_ID }, 'pilot_frustration_responses_not_about_oneself'],
   ])('refuses %s, and writes nothing', async (_label, input, constraint) => {
     const before = await sql<{ n: string }>(`select count(*)::text as n from ${T}`);
     await expect(insertEntry(input as EntryInput)).rejects.toMatchObject({ constraint });
@@ -345,6 +370,7 @@ describe('2. an entry is fixed once written', () => {
     ['the athlete', 'athlete_id', `'${ERASED_ATHLETE_ID}'`],
     ['the author', 'author_account_id', `'${ORG_ADMIN_ID}'`],
     ['the created time', 'created_at', `now() - interval '1 day'`],
+    ['the remover, without removing', 'removed_by_account_id', `'${COACH_ID}'`],
   ])('refuses a change to %s', async (_label, column, value) => {
     const id = await insertEntry();
     const before = await entry(id);
@@ -355,21 +381,39 @@ describe('2. an entry is fixed once written', () => {
 
   it('refuses a removal that also changes the words', async () => {
     const id = await insertEntry();
-    await expect(sql(`update ${T} set removed_at = now(), set_off_by = 'changed' where entry_id = $1`, [id]))
+    await expect(sql(`update ${T} set removed_at = now(), removed_by_account_id = $2, set_off_by = 'changed' where entry_id = $1`, [id, COACH_ID]))
       .rejects.toMatchObject({ constraint: 'pilot_frustration_responses_fixed' });
     expect(await entry(id)).toMatchObject({ removed_at: null });
   });
 
   it('removal is stamped by the database, once, and is final', async () => {
     const id = await insertEntry();
-    await sql(`update ${T} set removed_at = '2001-01-01T00:00:00Z' where entry_id = $1`, [id]);
+    await hide(id, COACH_ID, `'2001-01-01T00:00:00Z'`);
     const removed = await entry(id);
-    expect(removed).toMatchObject({ removed_recently: true });
-    await expect(sql(`update ${T} set removed_at = now() where entry_id = $1`, [id]))
+    expect(removed).toMatchObject({ removed_recently: true, removed_by_account_id: COACH_ID });
+    await expect(hide(id))
       .rejects.toMatchObject({ constraint: 'pilot_frustration_responses_removal_final' });
-    await expect(sql(`update ${T} set removed_at = null where entry_id = $1`, [id]))
+    await expect(sql(`update ${T} set removed_at = null, removed_by_account_id = null where entry_id = $1`, [id]))
       .rejects.toMatchObject({ constraint: 'pilot_frustration_responses_removal_final' });
     expect(await entry(id)).toEqual(removed);
+  });
+
+  it.each([
+    ['another coach of the gym', SECOND_COACH_ID],
+    ['the gym\'s organization admin', ORG_ADMIN_ID],
+    ['nobody named', null],
+  ])('refuses a removal by %s; the entry stays live', async (_label, by) => {
+    const id = await insertEntry();
+    await expect(hide(id, by)).rejects.toMatchObject({ constraint: 'pilot_frustration_responses_only_the_author_removes' });
+    expect(await entry(id)).toMatchObject({ removed_at: null, removed_by_account_id: null });
+  });
+
+  it('refuses a removal by an author whose seat here has ended', async () => {
+    const id = await insertEntry({ authorAccountId: LEAVING_COACH_ID });
+    await sql(`update pilot.organization_memberships set active_flag = false where account_id = $1`, [LEAVING_COACH_ID]);
+    await expect(hide(id, LEAVING_COACH_ID))
+      .rejects.toMatchObject({ constraint: 'pilot_frustration_responses_only_the_author_removes' });
+    expect(await entry(id)).toMatchObject({ removed_at: null });
   });
 
   it('refuses a direct delete', async () => {
@@ -384,7 +428,7 @@ describe('3. erasure and account purge', () => {
   it('erasing the athlete deletes their entries, live and removed', async () => {
     const live = await insertEntry({ athleteId: ERASED_ATHLETE_ID });
     const removed = await insertEntry({ athleteId: ERASED_ATHLETE_ID });
-    await sql(`update ${T} set removed_at = now() where entry_id = $1`, [removed]);
+    await hide(removed);
     const kept = await insertEntry();
     await sql(`delete from pilot.athletes where organization_id = $1 and athlete_id = $2`, [ORG_ID, ERASED_ATHLETE_ID]);
     expect(await sql(`select entry_id from ${T} where entry_id = any($1::uuid[])`, [[live, removed]])).toEqual([]);
@@ -397,6 +441,15 @@ describe('3. erasure and account purge', () => {
     await sql(`delete from pilot.organization_memberships where account_id = $1`, [PURGED_COACH_ID]);
     await sql(`delete from pilot.accounts where account_id = $1`, [PURGED_COACH_ID]);
     expect(await entry(id)).toEqual({ ...before, author_account_id: null });
+  });
+
+  it('purging the account that hid an entry nulls only removed_by_account_id; the entry stays hidden', async () => {
+    const id = await insertEntry({ authorAccountId: PURGED_REMOVER_ID });
+    await hide(id, PURGED_REMOVER_ID);
+    const before = await entry(id);
+    await sql(`delete from pilot.organization_memberships where account_id = $1`, [PURGED_REMOVER_ID]);
+    await sql(`delete from pilot.accounts where account_id = $1`, [PURGED_REMOVER_ID]);
+    expect(await entry(id)).toEqual({ ...before, author_account_id: null, removed_by_account_id: null });
   });
 
   it('a change arriving from inside another trigger may only null the author', async () => {

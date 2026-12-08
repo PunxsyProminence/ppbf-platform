@@ -39,6 +39,7 @@ export const EXPECTED_COLUMNS = [
   'author_role:text:NO:',
   'created_at:timestamp with time zone:NO:now()',
   'removed_at:timestamp with time zone:YES:',
+  'removed_by_account_id:text:YES:',
 ];
 
 /**
@@ -54,6 +55,7 @@ export const EXPECTED_CONSTRAINTS = [
   "pilot_frustration_responses_back_to_work_check CHECK (((back_to_work IS NULL) OR ((length(btrim(back_to_work, ' \t\n\r'::text)) > 0) AND (length(back_to_work) <= 500))))",
   'pilot_frustration_responses_org_fk FOREIGN KEY (organization_id) REFERENCES pilot.organizations(organization_id) ON DELETE CASCADE',
   'pilot_frustration_responses_pkey PRIMARY KEY (organization_id, entry_id)',
+  'pilot_frustration_responses_removed_by_fk FOREIGN KEY (removed_by_account_id) REFERENCES pilot.accounts(account_id) ON DELETE SET NULL',
   "pilot_frustration_responses_response_note_check CHECK (((response_note IS NULL) OR ((length(btrim(response_note, ' \t\n\r'::text)) > 0) AND (length(response_note) <= 500))))",
   "pilot_frustration_responses_set_off_by_check CHECK (((length(btrim(set_off_by, ' \t\n\r'::text)) > 0) AND (length(set_off_by) <= 500)))",
   "pilot_frustration_responses_word_check CHECK ((response_word = ANY (ARRAY['kept_working'::text, 'went_quiet'::text, 'showed_it'::text, 'rushed_or_forced'::text, 'stepped_away'::text, 'something_else'::text])))",
@@ -74,6 +76,9 @@ export const GUARD_REFUSALS = [
   'FRUSTRATION_RESPONSE_WRITER_OF_THIS_GYM',
   'FRUSTRATION_RESPONSE_NOT_IN_THE_FUTURE',
   'FRUSTRATION_RESPONSE_IS_BORN_LIVE',
+  'FRUSTRATION_RESPONSE_NOT_ABOUT_ONESELF',
+  'FRUSTRATION_RESPONSE_ATHLETE_IS_LIVE',
+  'FRUSTRATION_RESPONSE_ONLY_THE_AUTHOR_REMOVES',
   'FRUSTRATION_RESPONSE_CASCADE_ONLY_DETACHES',
   'FRUSTRATION_RESPONSE_REMOVAL_IS_FINAL',
   'FRUSTRATION_RESPONSE_IS_FIXED',

@@ -25,13 +25,18 @@
 -- (organization_id, athlete_id), so an entry cannot name another gym's child.
 --
 -- AN ENTRY IS FIXED ONCE WRITTEN. The only change after insert is the author
--- hiding it (removed_at, stamped now() here, once; the route checks it is the
--- author). A correction is a new entry. A direct DELETE is refused; one that
+-- hiding it: removed_at, stamped now() here, once, with removed_by_account_id,
+-- which must be the author, still holding a live staff seat in this gym. A
+-- correction is a new entry. A direct DELETE is refused; one that
 -- arrives as a cascade (the athlete or the gym going) runs from inside another
 -- trigger and goes through, so erasing an athlete still works. An account
--- purge nulls author_account_id (on delete set null, the goal-links pattern,
--- OVERWATCH on #2505), so it is never blocked: that cascade update may change
--- nothing else.
+-- purge nulls author_account_id and removed_by_account_id (on delete set null,
+-- the goal-links pattern, OVERWATCH on #2505), so it is never blocked: that
+-- cascade update may change nothing else.
+--
+-- NOT FOR A DELETED CHILD, NOT ABOUT ONESELF: an entry is refused for an
+-- athlete whose record is soft-deleted, and from an account linked to the very
+-- athlete it is about (an athlete login that also holds a staff seat).
 --
 -- THE DATABASE KEEPS THE TIMES: created_at and removed_at are stamped here,
 -- whatever the writer sent. observed_on (the day it happened) is the coach's,
@@ -68,6 +73,7 @@ create table if not exists pilot.frustration_responses (
   author_role        text not null,
   created_at         timestamptz not null default now(),
   removed_at         timestamptz null,
+  removed_by_account_id text null,
   constraint pilot_frustration_responses_pkey primary key (organization_id, entry_id),
   constraint pilot_frustration_responses_org_fk
     foreign key (organization_id) references pilot.organizations(organization_id) on delete cascade,
@@ -76,6 +82,8 @@ create table if not exists pilot.frustration_responses (
     references pilot.athletes(organization_id, athlete_id) on delete cascade,
   constraint pilot_frustration_responses_author_fk
     foreign key (author_account_id) references pilot.accounts(account_id) on delete set null,
+  constraint pilot_frustration_responses_removed_by_fk
+    foreign key (removed_by_account_id) references pilot.accounts(account_id) on delete set null,
   constraint pilot_frustration_responses_author_role_check
     check (author_role in ('coach', 'organization_admin', 'admin')),
   -- What the coach saw, in plain words: never a trait, a mood label or a
@@ -122,11 +130,26 @@ begin
       raise exception 'FRUSTRATION_RESPONSE_WRITER_OF_THIS_GYM'
         using errcode = '23514', constraint = 'pilot_frustration_responses_writer_of_this_gym';
     end if;
+    if exists (
+      select 1 from pilot.accounts a
+       where a.account_id = new.author_account_id and a.athlete_id = new.athlete_id
+    ) then
+      raise exception 'FRUSTRATION_RESPONSE_NOT_ABOUT_ONESELF'
+        using errcode = '23514', constraint = 'pilot_frustration_responses_not_about_oneself';
+    end if;
+    if not exists (
+      select 1 from pilot.athletes ath
+       where ath.organization_id = new.organization_id and ath.athlete_id = new.athlete_id
+         and ath.deleted_at is null
+    ) then
+      raise exception 'FRUSTRATION_RESPONSE_ATHLETE_IS_LIVE'
+        using errcode = '23514', constraint = 'pilot_frustration_responses_athlete_is_live';
+    end if;
     if new.observed_on > current_date + 1 then
       raise exception 'FRUSTRATION_RESPONSE_NOT_IN_THE_FUTURE'
         using errcode = '23514', constraint = 'pilot_frustration_responses_observed_on';
     end if;
-    if new.removed_at is not null then
+    if new.removed_at is not null or new.removed_by_account_id is not null then
       raise exception 'FRUSTRATION_RESPONSE_IS_BORN_LIVE'
         using errcode = '23514', constraint = 'pilot_frustration_responses_born_live';
     end if;
@@ -143,7 +166,8 @@ begin
        (old.organization_id, old.entry_id, old.athlete_id, old.observed_on, old.set_off_by,
         old.response_word, old.response_note, old.back_to_work, old.author_role,
         old.created_at, old.removed_at)
-       and new.author_account_id is null then
+       and (new.author_account_id is not distinct from old.author_account_id or new.author_account_id is null)
+       and (new.removed_by_account_id is not distinct from old.removed_by_account_id or new.removed_by_account_id is null) then
       return new;
     end if;
     raise exception 'FRUSTRATION_RESPONSE_CASCADE_ONLY_DETACHES'
@@ -168,6 +192,21 @@ begin
       using errcode = '23514', constraint = 'pilot_frustration_responses_fixed';
   end if;
 
+  -- The author, and only the author, hides an entry, from a live staff seat
+  -- in this gym (the role may have changed since they wrote it).
+  if new.removed_by_account_id is null
+     or new.removed_by_account_id is distinct from old.author_account_id
+     or not exists (
+       select 1 from pilot.organization_memberships om
+         join pilot.accounts a on a.account_id = om.account_id
+        where om.account_id = new.removed_by_account_id and om.organization_id = new.organization_id
+          and om.active_flag and om.role in ('coach', 'organization_admin', 'admin')
+          and a.active_flag and a.deleted_at is null
+     ) then
+    raise exception 'FRUSTRATION_RESPONSE_ONLY_THE_AUTHOR_REMOVES'
+      using errcode = '23514', constraint = 'pilot_frustration_responses_only_the_author_removes';
+  end if;
+
   new.removed_at := now();
   return new;
 end;
@@ -179,4 +218,4 @@ create trigger trg_frustration_responses_guard
   for each row execute function pilot.frustration_responses_guard();
 
 comment on table pilot.frustration_responses is
-  'FRUST-1 (CAP-J-004, CAP-G-010): a coach''s entry on how one athlete responded to frustration -- what set it off, one plain response word, and in the coach''s words how and what it took to get back to work. Staff only; fixed once written; the author may hide it; nothing counts, scores or labels it.';
+  'FRUST-1 (CAP-J-004, CAP-G-010): a coach''s entry on how one athlete responded to frustration -- what set it off, one plain response word, and in the coach''s words how and what it took to get back to work. Staff only; fixed once written; only the author may hide it; nothing counts, scores or labels it.';
