@@ -9,6 +9,7 @@ import {
   createProtocol,
   getProtocol,
   listProtocols,
+  listProtocolVersions,
   reviseProtocol,
   retireProtocol,
   type ProtocolContentInput,
@@ -61,7 +62,15 @@ export async function GET(request: NextRequest) {
     const principal = await requirePrincipal(request);
     requireRole(principal, [...PROTOCOL_ROLES]);
 
-    const rows = await listProtocols(principal.organizationId);
+    // ?lineage_id= reads every version of one protocol, superseded ones
+    // included, for the comparison panel (CAP-G-016). Same roles, same
+    // organization, and the same athlete filter below: a lineage the caller
+    // cannot reach, or one in another gym, answers an empty list exactly as
+    // the list leaves it out. Without the parameter nothing changes.
+    const lineageId = request.nextUrl.searchParams.get('lineage_id')?.trim() || undefined;
+    const rows = lineageId
+      ? await listProtocolVersions(principal.organizationId, lineageId)
+      : await listProtocols(principal.organizationId);
     const named = rows.map((row) => row.athlete_id).filter((id): id is string => id !== null);
     const allowed = await accessibleAthleteIds(principal, named);
     const items = rows.filter((row) => row.athlete_id === null || allowed.has(row.athlete_id));

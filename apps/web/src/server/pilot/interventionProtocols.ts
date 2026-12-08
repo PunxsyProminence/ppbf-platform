@@ -150,6 +150,21 @@ export async function listProtocols(organizationId: string): Promise<Interventio
   );
 }
 
+/** Every version of one lineage, oldest first -- superseded rows included,
+ * because comparing two versions (CAP-G-016) is the lineage read the list
+ * above defers to. Scoped to the organization; a lineage that is not there
+ * reads as no rows. The route applies the same athlete filter it applies to
+ * the list: a revision copies athlete_id, so every version of a lineage has
+ * the athlete its current version has. */
+export async function listProtocolVersions(organizationId: string, lineageId: string): Promise<InterventionProtocolRow[]> {
+  return query<InterventionProtocolRow>(
+    `select ${FIELDS} ${FROM}
+     where p.organization_id = $1 and p.lineage_id = $2
+     order by p.version asc`,
+    [organizationId, lineageId],
+  );
+}
+
 /** Supersession: a NEW version row in the lineage; the old head is stamped,
  * never edited. The new row re-states full content -- a version is a
  * complete statement of intent, not a diff. */

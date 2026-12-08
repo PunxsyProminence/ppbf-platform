@@ -6,6 +6,7 @@ import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
 import { formatGymDateShort } from '@/src/lib/gymTime';
 import ClusterNav from '@/components/ClusterNav';
+import InterventionComparePanel from '@/components/InterventionComparePanel';
 
 // Intervention protocols (module 026 slice 1): the durable record of what
 // we INTENDED to do about a problem -- the hypothesis, the intervention as
@@ -82,6 +83,8 @@ export default function InterventionProtocolsPage() {
   // A revision is a full re-statement filed as the next version, so it uses
   // the same form, loaded with the protocol being revised.
   const [revising, setRevising] = useState<ProtocolRow | null>(null);
+  // The lineage whose versions are open side by side (CAP-G-016): read-only.
+  const [comparing, setComparing] = useState<string | null>(null);
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-protocols`, {
@@ -342,6 +345,12 @@ export default function InterventionProtocolsPage() {
                           </button>
                         </>
                       )}
+                      {protocol.version > 1 && comparing !== protocol.lineage_id && (
+                        <button type="button" className="btn btn--ghost"
+                          onClick={() => setComparing(protocol.lineage_id)}>
+                          Compare versions
+                        </button>
+                      )}
                     </div>
                     <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-sm)' }}>
                       <strong>Problem:</strong> {protocol.target_problem}
@@ -364,6 +373,11 @@ export default function InterventionProtocolsPage() {
                         <strong>Would contradict:</strong> {protocol.contradicting_evidence}
                       </p>
                     ) : null}
+                    {comparing === protocol.lineage_id && (
+                      // Keyed on the status too: a Retire while it is open re-reads the versions.
+                      <InterventionComparePanel key={protocol.status} lineageId={protocol.lineage_id}
+                        onClose={() => setComparing(null)} />
+                    )}
                   </li>
                 ))}
               </ul>
