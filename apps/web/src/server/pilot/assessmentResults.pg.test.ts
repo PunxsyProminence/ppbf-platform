@@ -10,6 +10,12 @@
 // 3. History is ONE athlete's own record: another athlete's rows, another
 //    organization's rows and a soft-deleted athlete's rows never appear, and
 //    a soft-deleted athlete cannot be written to.
+// 4. SKREG-1 (skillRatingWentBack.ts): the "lower than an earlier rating"
+//    read orders by date then save time, compares the newest with the rating
+//    before it and with its rater's own previous one, ignores another scale,
+//    another athlete, another organization and a soft-deleted athlete, hands
+//    back no account id, and writes nothing. Staff names are stubbed here;
+//    who getStaffDisplayName names is coachDisplayName.pg.test.ts's to prove.
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -40,6 +46,12 @@ jest.mock('./db', () => ({
   }),
 }));
 
+// The name lookup itself is not this suite's subject (see 4 above), and its
+// tables are not in this schema: the stub names anyone it is asked about, so
+// the test proves WHO is asked -- only a rater with an active membership here.
+jest.mock('./achievements', () => ({ getStaffDisplayName: jest.fn(async () => 'Named coach') }));
+
+import { listSkillRatingsWentBack } from './skillRatingWentBack';
 import {
   PPBF_ASSESSMENT_PROTOCOLS,
   ensurePpbfAssessmentProtocols,
@@ -373,5 +385,100 @@ describe('assessment results against real Postgres', () => {
     await expect(recordJumpResult(WRITER_A, {
       athleteId: ATHLETE_B, protocolId: 'ppbf-jump-cmj-height', valueCm: 34, today: TODAY,
     })).rejects.toThrow(/^Forbidden/);
+  });
+  test('SKREG-1: a newest skill rating lower than an earlier one is read, and nothing else is', async () => {
+    const COACH_A2 = 'acct-assessres-coach-a2';
+    await client.query(
+      `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, 'coach', $2, 'microsoft')`,
+      [COACH_A2, ORG_A],
+    );
+    const WRITER_A2 = { organizationId: ORG_A, accountId: COACH_A2, role: 'coach' };
+    // Coach A2 is an active member here; coach A (the viewer) has no membership row.
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+      [COACH_A2, ORG_A],
+    );
+    const rate = (writer: typeof WRITER_A, athleteId: string, family: string, level: number, on: string) =>
+      recordSkillRatings(writer, { athleteId, ratings: [{ skill_family_id: family, level }], administeredOn: on, today: TODAY });
+
+    // SKILL-01 has one rating (3, from the sheet test above): nothing to compare.
+    // SKILL-02: coach A rated 4 on 10-02 (sheet test above); coach A2 now 2.
+    await rate(WRITER_A2, ATHLETE_A, 'SKILL-02', 2, '2026-10-03');
+    // SKILL-03: three ratings on ONE day, saved 2, 4, 1: save time orders them.
+    await rate(WRITER_A, ATHLETE_A, 'SKILL-03', 2, '2026-10-03');
+    await rate(WRITER_A, ATHLETE_A, 'SKILL-03', 4, '2026-10-03');
+    await rate(WRITER_A, ATHLETE_A, 'SKILL-03', 1, '2026-10-03');
+    // SKILL-04: A 5, then A2 2, then A 3: up from A2, down from A's own 5.
+    await rate(WRITER_A, ATHLETE_A, 'SKILL-04', 5, '2026-10-01');
+    await rate(WRITER_A2, ATHLETE_A, 'SKILL-04', 2, '2026-10-02');
+    await rate(WRITER_A, ATHLETE_A, 'SKILL-04', 3, '2026-10-03');
+    // SKILL-05: 3 then 4 on the scale, then a 1 on ANOTHER scale, never compared.
+    await rate(WRITER_A, ATHLETE_A, 'SKILL-05', 3, '2026-10-01');
+    await rate(WRITER_A, ATHLETE_A, 'SKILL-05', 4, '2026-10-02');
+    await client.query(
+      `insert into pilot.assessments
+         (organization_id, assessment_id, athlete_id, assessor_account_id, assessment_type, result,
+          protocol_id, protocol_version, administration_kind, administered_on, assessor_role)
+       values ($1, gen_random_uuid(), $2, $3, 'skill_rubric',
+               jsonb_build_object('level', 1, 'scale', 'some-other-scale', 'skill_family_id', 'SKILL-05'),
+               $4, 1, 'ad_hoc', '2026-10-03', 'coach')`,
+      [ORG_A, ATHLETE_A, COACH_A, skillRubricProtocolId('SKILL-05')],
+    );
+    // SKILL-06: another athlete's 5 never stands before this athlete's 2.
+    await rate(WRITER_A, ATHLETE_A2, 'SKILL-06', 5, '2026-10-01');
+    await rate(WRITER_A, ATHLETE_A, 'SKILL-06', 2, '2026-10-02');
+    // A soft-deleted athlete's 4 then 2, placed directly (the writers refuse a deleted athlete).
+    for (const [level, on] of [[4, '2026-10-01'], [2, '2026-10-02']] as const) {
+      await client.query(
+        `insert into pilot.assessments
+           (organization_id, assessment_id, athlete_id, assessor_account_id, assessment_type, result,
+            protocol_id, protocol_version, administration_kind, administered_on, assessor_role)
+         values ($1, gen_random_uuid(), $2, $3, 'skill_rubric',
+                 jsonb_build_object('level', $4::int, 'scale', 'ppbf-skill-1-5-v1', 'skill_family_id', 'SKILL-07'),
+                 $5, 1, 'ad_hoc', $6::date, 'coach')`,
+        [ORG_A, ATHLETE_DELETED, COACH_A, level, skillRubricProtocolId('SKILL-07'), on],
+      );
+    }
+
+    const snapshot = async () =>
+      (await client.query(`select assessment_id::text, result::text, administered_on::text, conditions_note
+                           from pilot.assessments order by assessment_id`)).rows;
+    const before = await snapshot();
+
+    const items = await listSkillRatingsWentBack(ORG_A, ATHLETE_A, COACH_A);
+    expect(items.map((i) => [i.skill_family_id, i.compared_with, i.earlier.level, i.newer.level])).toEqual([
+      ['SKILL-02', 'rating_before', 4, 2],
+      ['SKILL-03', 'rating_before', 4, 1],
+      ['SKILL-04', 'same_rater_before', 5, 3],
+    ]);
+    expect(items[0]).toEqual({
+      skill_family_id: 'SKILL-02',
+      skill_family_name: 'Jab System',
+      compared_with: 'rating_before',
+      earlier: { level: 4, label: 'Applies', administered_on: '2026-10-02', rated_by: 'you', rated_by_you: true },
+      newer: { level: 2, label: 'Developing', administered_on: '2026-10-03', rated_by: 'Named coach', rated_by_you: false },
+    });
+    // Read by another account in this gym: coach A has no membership row here, so is a role word, never named.
+    const asOther = await listSkillRatingsWentBack(ORG_A, ATHLETE_A, 'acct-assessres-nobody');
+    expect(asOther[0].earlier.rated_by).toBe('a coach');
+    // Once coach A2's membership lapses, A2 is a role word too.
+    await client.query(
+      `update pilot.organization_memberships set active_flag = false where account_id = $1 and organization_id = $2`,
+      [COACH_A2, ORG_A],
+    );
+    expect((await listSkillRatingsWentBack(ORG_A, ATHLETE_A, COACH_A))[0].newer.rated_by).toBe('a coach');
+    // No account id is handed back, the viewer's included.
+    const text = JSON.stringify(items);
+    expect(text).not.toContain(COACH_A);
+    expect(text).not.toContain(COACH_A2);
+
+    // Another organization asking for this athlete id, and the soft-deleted athlete, read nothing.
+    expect(await listSkillRatingsWentBack(ORG_B, ATHLETE_A, COACH_B)).toEqual([]);
+    expect(await listSkillRatingsWentBack(ORG_A, ATHLETE_DELETED, COACH_A)).toEqual([]);
+    // The other athlete has one SKILL-06 rating: nothing.
+    expect(await listSkillRatingsWentBack(ORG_A, ATHLETE_A2, COACH_A)).toEqual([]);
+
+    // Reading changed no row.
+    expect(await snapshot()).toEqual(before);
   });
 });

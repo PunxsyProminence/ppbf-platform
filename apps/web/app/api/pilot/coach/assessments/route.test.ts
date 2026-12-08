@@ -18,6 +18,7 @@ import {
   setMobilityTestActive,
 } from '@/src/server/pilot/mobilityTests';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
+import { listSkillRatingsWentBack } from '@/src/server/pilot/skillRatingWentBack';
 
 jest.mock('@/src/server/pilot/http', () => {
   const actual = jest.requireActual('@/src/server/pilot/http');
@@ -53,6 +54,12 @@ jest.mock('@/src/server/pilot/mobilityTests', () => {
   };
 });
 
+jest.mock('@/src/server/pilot/skillRatingWentBack', () => {
+  const actual = jest.requireActual('@/src/server/pilot/skillRatingWentBack');
+  return { ...actual, listSkillRatingsWentBack: jest.fn() };
+});
+
+const wentBackMock = listSkillRatingsWentBack as jest.MockedFunction<typeof listSkillRatingsWentBack>;
 const mobilityAddMock = addMobilityTest as jest.MockedFunction<typeof addMobilityTest>;
 const mobilityEnsureMock = ensureMobilityStarterTests as jest.MockedFunction<typeof ensureMobilityStarterTests>;
 const mobilityReadingsMock = listMobilityReadings as jest.MockedFunction<typeof listMobilityReadings>;
@@ -100,6 +107,7 @@ beforeEach(() => {
   mobilityTestsMock.mockResolvedValue([]);
   mobilityReadingsMock.mockResolvedValue({ readings: [], truncated: false });
   mobilityEnsureMock.mockResolvedValue(undefined);
+  wentBackMock.mockResolvedValue([]);
 });
 
 describe('GET /api/pilot/coach/assessments', () => {
@@ -126,6 +134,7 @@ describe('GET /api/pilot/coach/assessments', () => {
     const response = await GET(getRequest('?athlete_id=ath-other'));
     expect(response.status).toBe(403);
     expect(historyMock).not.toHaveBeenCalled();
+    expect(wentBackMock).not.toHaveBeenCalled();
     expect(ensureMock).not.toHaveBeenCalled();
   });
 
@@ -139,6 +148,46 @@ describe('GET /api/pilot/coach/assessments', () => {
     const response = await GET(getRequest('?athlete_id=ath-1'));
     expect(response.status).toBe(403);
     expect(accessMock).not.toHaveBeenCalled();
+    expect(wentBackMock).not.toHaveBeenCalled();
+  });
+
+  // SKREG-1: skill ratings lower than an earlier one.
+  test('adds the went-back pairs for the same athlete, read in the principal\'s organization', async () => {
+    const pair = {
+      skill_family_id: 'SKILL-02' as const,
+      skill_family_name: 'Jab System',
+      compared_with: 'rating_before' as const,
+      earlier: { level: 4, label: 'Applies', administered_on: '2026-11-03', rated_by: 'a coach', rated_by_you: false },
+      newer: { level: 2, label: 'Developing', administered_on: '2026-12-01', rated_by: 'you', rated_by_you: true },
+    };
+    wentBackMock.mockResolvedValue([pair]);
+    const response = await GET(getRequest('?athlete_id=ath-1'));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(wentBackMock).toHaveBeenCalledWith('org-1', 'ath-1', 'acct-coach');
+    expect(body.skill_ratings_went_back).toEqual([pair]);
+    expect(body.skill_ratings_went_back_unavailable).toBeUndefined();
+    // No account id anywhere in the response, the viewer's included.
+    expect(JSON.stringify(body)).not.toContain('acct-coach');
+  });
+
+  test('a failed went-back read leaves the history standing and says it could not check', async () => {
+    const entry = {
+      assessment_id: 'a1', protocol_id: 'ppbf-skill-rating-skill-02', kind: 'skill_rating' as const,
+      administered_on: '2026-12-01', value: 2, shuttle: null, skill_family_id: 'SKILL-02' as const,
+      assessor_role: 'coach', note: '', recorded_at: '2026-12-01T10:00:00.000Z',
+    };
+    historyMock.mockResolvedValue({ entries: [entry], truncated: false });
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    wentBackMock.mockRejectedValue(new Error('relation does not exist'));
+    const response = await GET(getRequest('?athlete_id=ath-1'));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.history).toEqual([entry]);
+    expect(body.skill_ratings_went_back).toBeUndefined();
+    expect(body.skill_ratings_went_back_unavailable).toBe(true);
+    expect(errorSpy).toHaveBeenCalledWith('coach assessments: went-back read failed', 'Error');
+    errorSpy.mockRestore();
   });
 });
 

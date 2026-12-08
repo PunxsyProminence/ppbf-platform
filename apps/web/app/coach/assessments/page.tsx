@@ -77,12 +77,32 @@ interface HistoryEntry {
   note: string;
 }
 
+/** One side of a pair from GET skill_ratings_went_back (skillRatingWentBack.ts). */
+interface WentBackRating {
+  level: number;
+  label: string;
+  administered_on: string;
+  /** "you", a staff name, or a role word; never an account id. */
+  rated_by: string;
+}
+
+interface WentBackPair {
+  skill_family_id: string;
+  skill_family_name: string;
+  compared_with: 'rating_before' | 'same_rater_before';
+  earlier: WentBackRating;
+  newer: WentBackRating;
+}
+
 interface AssessmentPayload {
   jump_protocols: JumpProtocol[];
   skill_families: SkillFamily[];
   rating_levels: RatingLevel[];
   history: HistoryEntry[];
   history_truncated?: boolean;
+  /** Absent with skill_ratings_went_back_unavailable when the server could not check. */
+  skill_ratings_went_back?: WentBackPair[];
+  skill_ratings_went_back_unavailable?: boolean;
 }
 
 type LoadState = 'idle' | 'loading' | 'loaded' | 'unavailable';
@@ -310,6 +330,7 @@ export default function CoachAssessmentsPage() {
   const athleteName = athletes.find((a) => a.athlete_id === athleteId)?.full_name ?? '';
   const levelLabel = (level: number) => data?.rating_levels.find((l) => l.level === level)?.label ?? '';
   const day = (iso: string) => formatGymDay(iso) ?? iso;
+  const rated = (r: WentBackRating) => `${r.level} ${r.label} on ${day(r.administered_on)} (${r.rated_by})`;
 
   return (
     <RoleStandaloneView
@@ -471,6 +492,45 @@ export default function CoachAssessmentsPage() {
 
             <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
               <h2 className="t-eyebrow">Skill ratings{athleteName ? ` for ${athleteName}` : ''}</h2>
+              {/* SKREG-1: a newer rating lower than an earlier one, shown for the
+                  coach to judge. Information only: no alert role, no colour state,
+                  no count or score. An unchecked answer never reads as "none". */}
+              {(data.history.some((h) => h.kind === 'skill_rating')
+                || data.history_truncated
+                || (data.skill_ratings_went_back?.length ?? 0) > 0) && (
+                <div data-testid="skill-ratings-went-back" className="space-y-[var(--s2)]">
+                  <h3 className="t-label">Lower than an earlier rating</h3>
+                  {Array.isArray(data.skill_ratings_went_back) ? (
+                    data.skill_ratings_went_back.length === 0 ? (
+                      <p className="t-body text-[color:var(--bone-300)]">
+                        No skill&apos;s newest rating is lower than the rating just before it, or than its
+                        rater&apos;s own previous rating of that skill.
+                      </p>
+                    ) : (
+                      <>
+                        <p className="t-body text-[color:var(--bone-300)]">
+                          A newer rating is lower than an earlier one for the same skill. That can be a hard
+                          day, a different standard or a real change; you judge it. Nothing here changes
+                          either rating.
+                        </p>
+                        <ul className="space-y-[var(--s1)]">
+                          {data.skill_ratings_went_back.map((pair) => (
+                            <li key={`${pair.skill_family_id}-${pair.compared_with}`}>
+                              <span className="font-semibold">{pair.skill_family_name}</span>
+                              {pair.compared_with === 'same_rater_before' ? ", against the same rater's earlier rating" : ''}:{' '}
+                              {rated(pair.earlier)}, then {rated(pair.newer)}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )
+                  ) : (
+                    <p className="t-body text-[color:var(--bone-300)]">
+                      Could not check whether a rating is lower than an earlier one.
+                    </p>
+                  )}
+                </div>
+              )}
               <ol className="space-y-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
                 {data.rating_levels.map((l) => (
                   <li key={l.level}><span className="font-semibold">{l.level} {l.label}:</span> {l.description}</li>
