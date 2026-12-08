@@ -1,6 +1,8 @@
 # OUTCOME-1 plan: session outcomes (CAP-D-012)
 
-Lane OUTCOME-1, started by App Overwatch on 2026-12-08 under Jason's finish plan ("Q1 A, Q2 A": finish line = the 464 core capabilities; M3 = coaching depth) and OD-2026-12-03-011 ("i want to get everything started that missing"). This is the plan, written before any build. Nothing is built until "OVERWATCH: GO".
+Lane OUTCOME-1, started by App Overwatch on 2026-12-08 under Jason's finish plan ("Q1 A, Q2 A": finish line = the 464 core capabilities; M3 = coaching depth) and OD-2026-12-03-011 ("i want to get everything started that missing"). This is the plan, written before any build. **OVERWATCH: GO on #2504 (2026-12-08T18:14Z)** for OUTCOME-1a, then 1b, then 1c, each its own PR, with **question 1 = A** (section 8) and two additions:
+- no audit event, following the objective-link route (if one is ever added, the `auditEntityOwners.ts` resolver goes in the same PR);
+- in 1c, "Record outcome" is disabled while a save is in flight.
 
 Base: `origin/main` at `e120aa6`. Paths are under `apps/web/` unless shown otherwise. Labels: OBSERVED = read in the file at that line; INFERRED = my reading; UNVERIFIED = not checked.
 
@@ -118,7 +120,10 @@ Files:
   - `privacyTiers.test.ts` (pins the list)
 - this plan file
 
-Size: about 290 lines outside tests.
+Size: about 290 lines outside tests, estimated in the plan. **As built: 355** (migration 180, runner 166, registrations and privacy tier 9).
+- The built table has a third index, `(organization_id, run_id)`, so a run's delete cascade is indexed.
+- The guard re-checks at insert, in the database, the three things the module will also check: the standing link, the settled run, and the writer's active coach or gym-admin seat (as SKILL-1a's guard does).
+- The guard sets `recorded_at` to the database's `now()`.
 
 ### OUTCOME-1b: server module and route (no migration)
 
