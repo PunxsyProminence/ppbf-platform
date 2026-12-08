@@ -455,3 +455,75 @@ test('equipment reads "Needs: X.", "No equipment needed." for none, and "Equipme
   expect(field('Blank')).toContain('Jump up. Equipment: Not written yet.');
   expect(field('Blank')).not.toContain('Needs: .');
 });
+
+// SKREG-1: a newer skill rating lower than an earlier one, for the coach to judge.
+describe('lower than an earlier rating (SKREG-1)', () => {
+  const PAIRS = [
+    {
+      skill_family_id: 'SKILL-02',
+      skill_family_name: 'Jab System',
+      compared_with: 'rating_before',
+      earlier: { level: 4, label: 'Applies', administered_on: '2026-11-03', rated_by: 'Alex', rated_by_you: false },
+      newer: { level: 2, label: 'Developing', administered_on: '2026-12-01', rated_by: 'you', rated_by_you: true },
+    },
+    {
+      skill_family_id: 'SKILL-01',
+      skill_family_name: 'Stance / Guard / Reset',
+      compared_with: 'same_rater_before',
+      earlier: { level: 5, label: 'Sharp', administered_on: '2026-10-01', rated_by: 'a coach', rated_by_you: false },
+      newer: { level: 3, label: 'Solid', administered_on: '2026-12-01', rated_by: 'a coach', rated_by_you: false },
+    },
+  ];
+
+  function serve(extra: Record<string, unknown>, history = PAYLOAD.history) {
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('assessments?athlete_id=ath-1') && init?.method !== 'POST') {
+        return { ok: true, status: 200, json: async () => ({ ...PAYLOAD, history, ...extra }) } as Response;
+      }
+      return original(input, init);
+    });
+  }
+
+  const block = () => screen.getByTestId('skill-ratings-went-back');
+
+  test('each pair shows the skill, both ratings, both dates and who rated, as information only', async () => {
+    serve({ skill_ratings_went_back: PAIRS });
+    await chooseAthlete();
+    const ratings = screen.getByRole('heading', { name: 'Skill ratings for Ana Boxer' }).closest('section')!;
+    expect(ratings.contains(block())).toBe(true);
+    const items = within(block()).getAllByRole('listitem').map((li) => li.textContent ?? '');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatch(/^Jab System: 4 Applies on .+ \(Alex\), then 2 Developing on .+ \(you\)$/);
+    expect(items[1]).toMatch(/^Stance \/ Guard \/ Reset, against the same rater's earlier rating: 5 Sharp on .+ \(a coach\), then 3 Solid on .+ \(a coach\)$/);
+    expect(block().textContent).toContain('you judge it. Nothing here changes either rating.');
+    // Not an alert, not a verdict, not a count or score.
+    expect(within(block()).queryByRole('alert')).toBeNull();
+    expect(within(block()).queryByRole('status')).toBeNull();
+    expect(block().innerHTML).not.toMatch(/--locked|restricted-ink|danger|--red/);
+    expect(block().textContent).not.toMatch(/regress|declin|warning|alert|score|total|average|\b2 skills\b/i);
+  });
+
+  test('no pair says so plainly', async () => {
+    serve({ skill_ratings_went_back: [] });
+    await chooseAthlete();
+    expect(block().textContent).toContain("No skill's newest rating is lower than an earlier one.");
+    expect(within(block()).queryAllByRole('listitem')).toHaveLength(0);
+  });
+
+  test('a check the server could not make never reads as "none"', async () => {
+    serve({ skill_ratings_went_back_unavailable: true });
+    await chooseAthlete();
+    expect(block().textContent).toContain('Could not check whether a rating is lower than an earlier one.');
+    expect(block().textContent).not.toContain('No skill');
+    // The history still stands.
+    const history = screen.getByRole('heading', { name: 'History for Ana Boxer' }).closest('section')!;
+    expect(history.textContent).toContain('4 Applies');
+  });
+
+  test('an athlete with no skill ratings gets no block', async () => {
+    serve({ skill_ratings_went_back: [] }, PAYLOAD.history.filter((h) => h.kind !== 'skill_rating'));
+    await chooseAthlete();
+    expect(screen.queryByTestId('skill-ratings-went-back')).toBeNull();
+  });
+});

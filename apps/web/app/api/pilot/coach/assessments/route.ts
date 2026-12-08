@@ -24,6 +24,7 @@ import {
   setMobilityTestActive,
 } from '@/src/server/pilot/mobilityTests';
 import { SKILL_FAMILY_IDS, SKILL_FAMILY_NAMES } from '@/src/server/pilot/skillFamilies';
+import { listSkillRatingsWentBack } from '@/src/server/pilot/skillRatingWentBack';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,6 +45,12 @@ export const dynamic = 'force-dynamic';
 // GET adds the gym's mobility tests and the athlete's mobility readings; POST
 // adds three kinds -- record readings, add a test, take a test off or put it
 // back. The test-list kinds change only this gym's ppbf-mobility- rows.
+//
+// LOWER THAN AN EARLIER RATING (lane SKREG-1, skillRatingWentBack.ts): GET
+// adds skill_ratings_went_back for the same one athlete, read in the
+// principal's organization, carrying no account id. Information for the
+// coach, not an alert. A failed read leaves the history standing and sets
+// skill_ratings_went_back_unavailable instead.
 
 const ASSESSMENT_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
@@ -89,12 +96,20 @@ export async function GET(request: NextRequest) {
       console.error('coach assessments: mobility read failed', error instanceof Error ? error.name : 'unknown');
       return { mobility_unavailable: true };
     });
+    const wentBack = await listSkillRatingsWentBack(principal.organizationId, athleteId, principal.accountId).then(
+      (items) => ({ skill_ratings_went_back: items }),
+      (error: unknown) => {
+        console.error('coach assessments: went-back read failed', error instanceof Error ? error.name : 'unknown');
+        return { skill_ratings_went_back_unavailable: true };
+      },
+    );
     return NextResponse.json(
       {
         ok: true,
         ...catalog(),
         history: entries,
         history_truncated: truncated,
+        ...wentBack,
         ...mobility,
       },
       { headers: { 'Cache-Control': 'private, no-store' } },
