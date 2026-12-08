@@ -682,6 +682,23 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     enforcedBy: ['frustrationResponses.ts#assertFrustrationAccess'],
     note: 'What it took to get back to work, in the coach\'s words; the same entry and rule as frustration_responses.set_off_by.',
   },
+  'reset_entries.what_happened': {
+    tier: 'organization',
+    enforcedBy: [
+      '../../../app/api/pilot/coach/reset-entries/route.ts#GET',
+      'resetEntries.ts#assertResetAccess',
+    ],
+    note:
+      'A coach\'s words on what happened before one athlete reset (RESET-1; CAP-J-005). Staff only: '
+      + 'an active coach, organization_admin or admin membership here AND assertActorCanAccessAthlete, run with '
+      + 'the membership role; athletes, guardians, volunteers, board and platform_owner are refused '
+      + '(OD-2026-10-10-003 ruling 3). Never scored, counted or labelled. The list returns no account id.',
+  },
+  'reset_entries.reset_note': {
+    tier: 'organization',
+    enforcedBy: ['resetEntries.ts#assertResetAccess'],
+    note: 'How the athlete reset, in the coach\'s words; the same entry and rule as reset_entries.what_happened.',
+  },
   'workout_issue_steps.coach_note': {
     tier: 'athlete_record',
     enforcedBy: [
