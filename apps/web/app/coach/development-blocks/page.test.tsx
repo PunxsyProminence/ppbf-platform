@@ -142,6 +142,28 @@ interface Stubs {
   /** GET /api/pilot/progression/gaps (ROUTE-1's RC-3 input). */
   gapsOk?: boolean;
   gaps?: Array<Record<string, unknown>>;
+  /** GET and POST /api/pilot/coach/session-objective-outcomes (OUTCOME-1c). */
+  outcomesOk?: boolean;
+  outcomes?: Array<Record<string, unknown>>;
+  outcomeWriteOk?: boolean;
+  outcomeWriteError?: string;
+  holdOutcomeWrite?: () => Promise<void>;
+}
+
+function outcomeRow(overrides: Record<string, unknown> = {}) {
+  return {
+    outcome_id: 'out-1',
+    run_id: 'run-1',
+    objective_id: 'obj-a',
+    block_id: 'blk-1',
+    outcome: 'partly_met',
+    note: 'Held the centre for two rounds of three.',
+    recorded_by_name: 'Coach Rivera',
+    recorded_at: '2026-09-08T21:00:00.000Z',
+    script_name: 'Tuesday Technical',
+    delivered_on: '2026-09-08',
+    ...overrides,
+  };
 }
 
 function sessionRow(overrides: Record<string, unknown> = {}) {
@@ -362,6 +384,27 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
         json: async () => (stubs.linkOk === false
           ? { error: stubs.linkError ?? 'refused' }
           : { ok: true, created: stubs.linkCreated ?? true }),
+      } as Response;
+    }
+    if (url.includes('/api/pilot/coach/session-objective-outcomes')) {
+      const method = init?.method ?? 'GET';
+      if (method === 'GET') {
+        return {
+          ok: stubs.outcomesOk ?? true,
+          status: stubs.outcomesOk === false ? 503 : 200,
+          json: async () => ({ ok: true, outcomes: stubs.outcomes ?? [] }),
+        } as Response;
+      }
+      writes.push({ method, url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+      if (stubs.holdOutcomeWrite) {
+        await stubs.holdOutcomeWrite();
+      }
+      return {
+        ok: stubs.outcomeWriteOk ?? true,
+        status: stubs.outcomeWriteOk === false ? 404 : 201,
+        json: async () => (stubs.outcomeWriteOk === false
+          ? { ok: false, error: stubs.outcomeWriteError ?? 'refused' }
+          : { ok: true, outcome: outcomeRow() }),
       } as Response;
     }
     if (url.includes('/api/pilot/progression/gaps')) {
@@ -1818,6 +1861,307 @@ describe('marking the objectives a session addressed', () => {
     // Silence, not a finding. A block with no objectives recorded is not a
     // block whose domains were neglected.
     expect(document.body.textContent ?? '').not.toMatch(/no objectives|missing|gap|neglect/i);
+  });
+});
+
+/*
+ * SESSION OUTCOMES (lane OUTCOME-1c, CAP-D-012). The coach states what a
+ * session did for each objective it is marked as addressing. Nothing is
+ * pre-chosen, counted or summarized; "No outcome recorded" and "Not judged"
+ * read differently; a changed mind is a new entry beside the old ones; the
+ * objective's status is never moved by an outcome.
+ */
+describe('session outcomes, recorded by the coach', () => {
+  const OBJECTIVES = [
+    objectiveRow({ objective_id: 'obj-a', objective: 'Stop drifting to the ropes.', status: 'active' }),
+    objectiveRow({ objective_id: 'obj-b', domain: 'mental', objective: 'Settle after a clean shot.', status: 'active' }),
+  ];
+  const ADDRESSED_A = [{ run_id: 'run-1', objective_id: 'obj-a', linked_by_account_id: 'acct-coach-a' }];
+
+  async function openWith(stubs: Stubs) {
+    const fetchMock = await renderPage({
+      blocks: [blockRow()],
+      linkedSessions: [sessionRow({ run_id: 'run-1' })],
+      objectives: OBJECTIVES,
+      objectiveLinks: ADDRESSED_A,
+      ...stubs,
+    });
+    await pickAthlete('ath-1');
+    await openSessions();
+    return fetchMock;
+  }
+
+  test('only an addressed objective gets an outcome, and with none recorded it says so and pre-chooses nothing', async () => {
+    await openWith({ outcomes: [] });
+
+    expect(screen.getByText('No outcome recorded')).toBeTruthy();
+    // One form, under the addressed objective only.
+    const select = screen.getByLabelText(/^Record the outcome/) as HTMLSelectElement;
+    expect(screen.getAllByLabelText(/^Record the outcome/)).toHaveLength(1);
+    expect(select.value).toBe('');
+    expect(Array.from(select.options).map((option) => option.textContent)).toEqual([
+      'Choose an outcome', 'Met', 'Partly met', 'Not met', 'Not judged',
+    ]);
+    // Nothing to record until a coach picks a word.
+    expect((screen.getByRole('button', { name: 'Record outcome' }) as HTMLButtonElement).disabled).toBe(true);
+    // #2508 reviewer B: several forms can be on screen, so each label names its objective and session.
+    expect(screen.getByLabelText(/^Record the outcome: Stop drifting to the ropes\., Tuesday Technical, /)).toBe(select);
+    expect(screen.getByLabelText(/^What was achieved.*: Stop drifting to the ropes\., Tuesday Technical, /)).toBeTruthy();
+  });
+
+  test('the newest entry is the outcome, earlier ones stay readable, and "Not judged" is not "No outcome recorded"', async () => {
+    await openWith({
+      outcomes: [
+        outcomeRow({ outcome_id: 'out-2', outcome: 'not_judged', note: '', recorded_at: '2026-09-09T10:00:00.000Z' }),
+        outcomeRow({ outcome_id: 'out-1', outcome: 'partly_met', note: 'Held the centre for two rounds of three.' }),
+      ],
+    });
+
+    expect(screen.queryByText('No outcome recorded')).toBeNull();
+    // #2508 reviewer B: which entry is current is pinned, not only that both are on screen.
+    const current = screen.getByText('Outcome', { selector: 'p' }).nextElementSibling?.textContent ?? '';
+    expect(current).toContain('Not judged');
+    expect(current).not.toContain('Held the centre');
+    const earlier = screen.getByText('Earlier entries').parentElement?.textContent ?? '';
+    expect(earlier).toContain('Partly met');
+    expect(earlier).toContain('Held the centre for two rounds of three.');
+    expect(earlier).not.toContain('Not judged');
+    // By name, never by id.
+    expect(screen.getAllByText(/^By Coach Rivera, /).length).toBe(2);
+    expect(document.body.textContent ?? '').not.toContain('acct-');
+    // A changed mind is a new entry: the form invites one.
+    expect(screen.getByLabelText(/^Record a new outcome/)).toBeTruthy();
+  });
+
+  test('an outcome belongs to its session: another session addressing the same objective shows its own', async () => {
+    await openWith({
+      linkedSessions: [sessionRow({ run_id: 'run-1' }), sessionRow({ run_id: 'run-2', delivered_on: '2026-09-15' })],
+      objectiveLinks: [...ADDRESSED_A, { run_id: 'run-2', objective_id: 'obj-a', linked_by_account_id: 'acct-coach-a' }],
+      outcomes: [outcomeRow({ run_id: 'run-1', outcome: 'met', note: 'Only about run one.' })],
+    });
+
+    // Two forms, one per session; one has an outcome and the other says it has none.
+    expect(screen.getAllByLabelText(/Record (the|a new) outcome/)).toHaveLength(2);
+    expect(screen.getAllByText('Only about run one.')).toHaveLength(1);
+    expect(screen.getAllByText('No outcome recorded')).toHaveLength(1);
+  });
+
+  test('recording sends the run, the objective, the block, the word and the note, then reads the outcomes back', async () => {
+    const fetchMock = await openWith({ outcomes: [] });
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Record the outcome/), { target: { value: 'met' } });
+      fireEvent.change(screen.getByLabelText(/What was achieved/), { target: { value: 'Stayed off the ropes all three rounds.' } });
+    });
+    const readsBefore = fetchMock.mock.calls.filter((call) => String(call[0]).includes('session-objective-outcomes?block_id=')).length;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record outcome' }));
+    });
+
+    const write = writes.find((entry) => entry.url.includes('session-objective-outcomes'));
+    expect(write).toEqual({
+      method: 'POST',
+      url: expect.stringContaining('/api/pilot/coach/session-objective-outcomes'),
+      body: { run_id: 'run-1', objective_id: 'obj-a', block_id: 'blk-1', outcome: 'met', note: 'Stayed off the ropes all three rounds.' },
+    });
+    const readsAfter = fetchMock.mock.calls.filter((call) => String(call[0]).includes('session-objective-outcomes?block_id=')).length;
+    expect(readsAfter).toBe(readsBefore + 1);
+    expect(screen.getByText('Outcome recorded.')).toBeTruthy();
+  });
+
+  test('"Record outcome" is disabled while a save is in flight, so a second click records nothing', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await openWith({ outcomes: [], holdOutcomeWrite: () => held });
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Record the outcome/), { target: { value: 'not_met' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record outcome' }));
+    });
+    const button = screen.getByRole('button', { name: 'Recording...' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(writes.filter((entry) => entry.url.includes('session-objective-outcomes'))).toHaveLength(1);
+
+    await act(async () => {
+      release();
+      await held;
+    });
+    expect(writes.filter((entry) => entry.url.includes('session-objective-outcomes'))).toHaveLength(1);
+  });
+
+  test('a refused outcome shows the server\'s own words', async () => {
+    await openWith({
+      outcomes: [],
+      outcomeWriteOk: false,
+      outcomeWriteError: 'That session is not a delivered session marked as addressing this objective.',
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Record the outcome/), { target: { value: 'met' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record outcome' }));
+    });
+    expect(screen.getByRole('alert').textContent).toBe('That session is not a delivered session marked as addressing this objective.');
+  });
+
+  test('a failed read says it could not be read, not that nothing is recorded, and offers no form', async () => {
+    await openWith({ outcomesOk: false });
+    expect(screen.getByText(/outcomes could not be read/i)).toBeTruthy();
+    expect(screen.queryByText('No outcome recorded')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Record outcome' })).toBeNull();
+  });
+
+  test('the objective lists its session outcomes, its status stays the coach\'s, and nothing is counted', async () => {
+    await renderPage({
+      blocks: [blockRow()],
+      // obj-a still in draft although every outcome on it reads "Met" or worse: nothing moves it.
+      objectives: [{ ...OBJECTIVES[0], status: 'draft' }, OBJECTIVES[1]],
+      outcomes: [
+        outcomeRow({ outcome_id: 'out-3', run_id: 'run-2', script_name: 'Plain session', delivered_on: '2026-09-15', outcome: 'met', note: 'Clean all session.' }),
+        outcomeRow({ outcome_id: 'out-2', outcome: 'not_met', note: '' }),
+        outcomeRow({ outcome_id: 'out-1' }),
+      ],
+    });
+    await pickAthlete('ath-1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Objectives' }));
+    });
+
+    expect(screen.getByText('Session outcomes')).toBeTruthy();
+    expect(screen.getByText('Clean all session.')).toBeTruthy();
+    expect(screen.getByText(/Plain session/)).toBeTruthy();
+    expect(screen.getByText(/Tuesday Technical \(earlier entry\)/)).toBeTruthy();
+    // The other objective has none, and says only that.
+    expect(screen.getByText('No session outcome recorded.')).toBeTruthy();
+    // The status select is the objective's own, unchanged by any outcome, and nothing was written.
+    const statuses = (screen.getAllByLabelText(/^Objective status/) as HTMLSelectElement[]).map((select) => select.value);
+    expect(statuses).toEqual(['draft', 'active']);
+    expect(writes).toEqual([]);
+    // Nothing counted, on the page or in the objective's own history.
+    const body = document.body.textContent ?? '';
+    expect(body).not.toMatch(/\d+\s*of\s*\d+/);
+    expect(body).not.toMatch(/\d+\s*%/);
+    const history = screen.getByText('Session outcomes').closest('li')?.textContent ?? '';
+    expect(history).toContain('Clean all session.');
+    expect(history).not.toMatch(/\b(score|scored|tally|average|rate|total|count)\b/i);
+    expect(document.querySelectorAll('progress, meter')).toHaveLength(0);
+  });
+
+  test('the Objectives panel says a failed outcomes read could not be read, not that none is recorded', async () => {
+    await renderPage({ blocks: [blockRow()], objectives: OBJECTIVES, outcomesOk: false });
+    await pickAthlete('ath-1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Objectives' }));
+    });
+    expect(screen.getAllByText(/session outcomes could not be read/i)).toHaveLength(2);
+    expect(screen.queryByText('No session outcome recorded.')).toBeNull();
+  });
+
+  test('marking another objective reads the outcomes again and keeps a draft the coach had not recorded', async () => {
+    // #2508 reviewer B: the toggle reloads the objectives, which re-renders every form.
+    const fetchMock = await openWith({ outcomes: [] });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Record the outcome/), { target: { value: 'partly_met' } });
+      fireEvent.change(screen.getByLabelText(/^What was achieved/), { target: { value: 'Half the rounds, then tired.' } });
+    });
+    const reads = () => fetchMock.mock.calls.filter((call) => String(call[0]).includes('session-objective-outcomes?block_id=')).length;
+    const before = reads();
+    // Hold the objectives read-back open, so the page renders it "loading" as a real network does.
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'GET' && String(input).includes('session-objective-links?block_id=')) await held;
+      return fetchMock(input, init);
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Not marked: Settle after a clean shot\./ }));
+    });
+    expect(screen.queryByLabelText(/^Record the outcome/)).toBeNull();
+    await act(async () => {
+      release();
+      await held;
+    });
+    expect(writes.filter((entry) => entry.url.includes('session-objective-links'))).toHaveLength(1);
+    expect(reads()).toBeGreaterThan(before);
+    expect((screen.getByLabelText(/^Record the outcome/) as HTMLSelectElement).value).toBe('partly_met');
+    expect((screen.getByLabelText(/^What was achieved/) as HTMLTextAreaElement).value).toBe('Half the rounds, then tired.');
+  });
+
+  test('while an outcome is saving, no objective can be marked or unmarked', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await openWith({ outcomes: [], holdOutcomeWrite: () => held });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/^Record the outcome/), { target: { value: 'met' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record outcome' }));
+    });
+    const toggles = screen.getAllByRole('button', { pressed: true }).concat(screen.getAllByRole('button', { pressed: false }));
+    expect(toggles).toHaveLength(2);
+    for (const toggle of toggles) expect((toggle as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Addressed: Stop drifting/ }));
+    });
+    expect(writes.filter((entry) => entry.url.includes('session-objective-links'))).toHaveLength(0);
+
+    await act(async () => {
+      release();
+      await held;
+    });
+    for (const toggle of screen.getAllByRole('button', { name: /^(Addressed|Not marked): / })) {
+      expect((toggle as HTMLButtonElement).disabled).toBe(false);
+    }
+  });
+
+  test('switching athlete never shows the previous athlete\'s outcomes, even on a session both blocks share', async () => {
+    // #2508 reviewer A: the per-athlete isolation, pinned. Each athlete has one block; one group
+    // session (run-1) worked both, and only Rosa's block has an outcome recorded on it.
+    const base = installFetch({ linkedSessions: [sessionRow({ run_id: 'run-1' })], objectiveLinks: ADDRESSED_A, objectives: OBJECTIVES });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      const method = init?.method ?? 'GET';
+      if (method === 'GET' && url.pathname.endsWith('/api/pilot/coach/development-blocks') && url.searchParams.get('athlete_id')) {
+        const athlete = url.searchParams.get('athlete_id');
+        return { ok: true, status: 200, json: async () => ({ ok: true, blocks: [blockRow({ block_id: `blk-${athlete}`, athlete_id: athlete })] }) } as Response;
+      }
+      if (method === 'GET' && url.pathname.endsWith('/api/pilot/coach/session-objective-outcomes')) {
+        const blockId = url.searchParams.get('block_id');
+        const outcomes = blockId === 'blk-ath-1' ? [outcomeRow({ block_id: 'blk-ath-1', note: 'About Rosa only.' })] : [];
+        return { ok: true, status: 200, json: async () => ({ ok: true, outcomes }) } as Response;
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<CoachDevelopmentBlocksPage />);
+    });
+
+    await pickAthlete('ath-1');
+    await openSessions();
+    expect(screen.getByText('About Rosa only.')).toBeTruthy();
+
+    await pickAthlete('ath-2');
+    await openSessions();
+    expect(screen.queryByText('About Rosa only.')).toBeNull();
+    expect(screen.getByText('No outcome recorded')).toBeTruthy();
+  });
+
+  test('outcomes are read for the opened block only, and not before a coach asks', async () => {
+    const fetchMock = await renderPage({ blocks: [blockRow({ block_id: 'blk-1' }), blockRow({ block_id: 'blk-2' })] });
+    await pickAthlete('ath-1');
+    const outcomeReads = () => fetchMock.mock.calls.map((call) => String(call[0])).filter((url) => url.includes('session-objective-outcomes'));
+    expect(outcomeReads()).toEqual([]);
+
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Sessions' })[0]);
+    });
+    expect(outcomeReads()).toHaveLength(1);
+    expect(outcomeReads()[0]).toContain('block_id=blk-1');
   });
 });
 
