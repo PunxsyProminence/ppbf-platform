@@ -194,7 +194,7 @@ Nothing else. Before each push, the files are checked against every open PR. On 
 - the column list matches exactly, with no count or score column;
 - an outcome outside the four values is refused, and so is a note over 2000 characters;
 - a direct UPDATE or DELETE is refused;
-- deleting the objective, the run or the organization cascades;
+- deleting the objective or the run cascades, and so does the retention purge's per-athlete delete. (The organization foreign key is declared on delete cascade and pinned by the runner's readiness check. It is not tested by a delete: in the full schema, `delete from pilot.organizations` is refused first by an existing `accounts` foreign key. Reviewer A, #2504.)
 - deleting the recording account sets `recorded_by_account_id` to null and keeps the row;
 - removing the objective link leaves the outcome rows in place;
 - the runner refuses an unmigrated database and accepts a migrated one, and a second apply is a no-op.

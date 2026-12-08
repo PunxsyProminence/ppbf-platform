@@ -515,8 +515,9 @@ describe('4. what removes a row, and what does not', () => {
     }
   });
 
-  /* dataDeletion.ts's purge is a bare delete that relies on cascades. A row
-     here that held it back would keep a soft-deleted minor's record past its
+  /* The retention purge (scripts/pilot-cleanup-deleted-data.mjs) removes a
+     child with a bare per-athlete delete and relies on cascades. A row here
+     that held it back would keep a soft-deleted minor's record past its
      retention date. */
   test('the retention purge takes one child\'s outcomes and leaves the other child\'s', async () => {
     const client = await seededDatabase('soo_purge');
@@ -524,9 +525,10 @@ describe('4. what removes a row, and what does not', () => {
       await insertOutcome(client);
       await insertOutcome(client, { objective_id: 'obj-b', block_id: 'blk-b' });
       await client.query(`update pilot.athletes set deleted_at = now() - interval '3 years' where organization_id = $1 and athlete_id = $2`, [ORG, KID_A]);
-      // The exact statement the purge runs (as sessionObjectiveLinks.pg.test.ts asserts it).
+      // The statement the purge runs per athlete (pilot-cleanup-deleted-data.mjs, purge loop).
       const purged = await client.query(
-        `delete from pilot.athletes where deleted_at is not null and deleted_at < (now() - interval '2 years') returning athlete_id`,
+        'delete from pilot.athletes where organization_id = $1 and athlete_id = $2 returning athlete_id',
+        [ORG, KID_A],
       );
       expect(purged.rows.map((r) => r.athlete_id)).toEqual([KID_A]);
       expect((await client.query(`select objective_id from ${T}`)).rows).toEqual([{ objective_id: 'obj-b' }]);
