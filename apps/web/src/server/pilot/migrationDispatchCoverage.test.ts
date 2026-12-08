@@ -523,5 +523,8 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // Its guard reads accounts.deleted_at and athletes.deleted_at
     // (data-retention-deletion) when a row is written.
     expect(at('skill-rating-pair-reviews')).toBeGreaterThan(at('data-retention-deletion'));
+    // frustration-responses checks the writer against pilot.accounts.deleted_at,
+    // which data-retention-deletion adds; its SQL refuses to run without it.
+    expect(at('frustration-responses')).toBeGreaterThan(at('data-retention-deletion'));
   });
 });

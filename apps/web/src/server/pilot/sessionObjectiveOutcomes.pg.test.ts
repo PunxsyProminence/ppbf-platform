@@ -22,6 +22,12 @@
 //   * the runner refuses a database it did not build, and re-applies as a
 //     no-op under a caller's search_path.
 //
+// Section 6 (PR OUTCOME-1b) drives the module, sessionObjectiveOutcomes.ts,
+// against the same database: the write floor first, the hidden not-found for
+// anything the link or the run does not admit, the guard's refusals mapped to
+// a 403 or that not-found (never a raw database error), and the block read
+// through the standing link only.
+//
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
 
@@ -35,6 +41,23 @@ import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
+
+let activeClient: Client | null = null;
+
+/* The module's queries run on the embedded database of the test at hand. */
+jest.mock('./db', () => ({
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows;
+  }),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows[0] ?? null;
+  }),
+}));
+
+import { ForbiddenError, ValidationError } from './errors';
+import { listOutcomesForBlock, recordSessionObjectiveOutcome } from './sessionObjectiveOutcomes';
 
 jest.setTimeout(240_000);
 
@@ -292,6 +315,10 @@ beforeAll(async () => {
   migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
   const helper = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
   applyFullSchema = helper.applyFullSchema as typeof applyFullSchema;
+});
+
+afterEach(() => {
+  activeClient = null;
 });
 
 afterAll(async () => {
@@ -604,6 +631,162 @@ describe('5. the runner', () => {
       await client.query(`create or replace function pilot.session_run_objective_outcomes_guard() returns trigger language plpgsql as $f$ begin return new; end $f$`);
       await expect(apply('select 1')).rejects.toThrow(/SESSION_OBJECTIVE_OUTCOMES_NOT_READY:.*guard_ready/);
     } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('6. the module (OUTCOME-1b)', () => {
+  const record = (over: Partial<Parameters<typeof recordSessionObjectiveOutcome>[0]> = {}) =>
+    recordSessionObjectiveOutcome({
+      organizationId: ORG, runId: 'run-1', objectiveId: 'obj-a', blockId: 'blk-a',
+      outcome: 'met', note: '  Kept off the ropes.  ', recordedByAccountId: COACH, ...over,
+    });
+
+  test('a coach or gym admin records on a settled run with a standing link; every record is its own row', async () => {
+    const client = await seededDatabase('soo_mod_record');
+    activeClient = client;
+    try {
+      const first = await record();
+      expect(first).toEqual(expect.objectContaining({
+        run_id: 'run-1', objective_id: 'obj-a', block_id: 'blk-a', outcome: 'met',
+        note: 'Kept off the ropes.', recorded_by_account_id: COACH,
+      }));
+      const second = await record({ outcome: 'partly_met', note: undefined, recordedByAccountId: ADMIN });
+      expect(second).toEqual(expect.objectContaining({ outcome: 'partly_met', note: '', recorded_by_account_id: ADMIN }));
+      expect(second?.outcome_id).not.toBe(first?.outcome_id);
+      for (const runId of ['run-done', 'run-cut']) {
+        expect(await record({ runId, outcome: 'not_judged' })).not.toBeNull();
+      }
+      expect(await count(client)).toBe(4);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  test('anything the link or the run does not admit is the same hidden not-found, and writes nothing', async () => {
+    const client = await seededDatabase('soo_mod_hidden');
+    activeClient = client;
+    try {
+      for (const over of [
+        { objectiveId: 'obj-a2' },                        // on the block, but this session is not marked as addressing it
+        { objectiveId: 'obj-b' },                         // another child's objective on the same group run, under block A
+        { blockId: 'blk-b' },                             // block A's objective, under the other child's block
+        { runId: 'run-live' },                            // linked, but the session is still live
+        { runId: 'run-other', objectiveId: 'obj-other', blockId: 'blk-other' }, // another gym's
+        { runId: 'run-nope' },
+        { objectiveId: 'obj-nope' },
+      ]) {
+        expect({ over, row: await record(over) }).toEqual({ over, row: null });
+      }
+      expect(await count(client)).toBe(0);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  test('no writing seat in this gym is a 403 before any read; an inactive account is a 403 from the guard, not a database error', async () => {
+    const client = await seededDatabase('soo_mod_floor');
+    activeClient = client;
+    try {
+      // The demoted account (membership 'parent') and another gym's coach: refused by the floor, even for ids that do not exist.
+      for (const recordedByAccountId of [DEMOTED, OTHER_COACH]) {
+        await expect(record({ recordedByAccountId })).rejects.toBeInstanceOf(ForbiddenError);
+        await expect(record({ recordedByAccountId, runId: 'run-nope' })).rejects.toBeInstanceOf(ForbiddenError);
+      }
+      // Membership active, account switched off: hasBlockWriteMembership admits it, the guard does not.
+      await client.query(`update pilot.accounts set active_flag = false where account_id = $1`, [LEAVER]);
+      const refusal = await record({ recordedByAccountId: LEAVER }).catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(ForbiddenError);
+      expect((refusal as ForbiddenError).code).toBe('SESSION_OBJECTIVE_OUTCOME_NOT_A_WRITER');
+      expect(await count(client)).toBe(0);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  test('a fifth word or an over-long note is a bad request, and nothing is written', async () => {
+    const client = await seededDatabase('soo_mod_input');
+    activeClient = client;
+    try {
+      await expect(record({ outcome: 'mostly_met' })).rejects.toBeInstanceOf(ValidationError);
+      await expect(record({ outcome: undefined })).rejects.toBeInstanceOf(ValidationError);
+      await expect(record({ note: 'x'.repeat(2001) })).rejects.toBeInstanceOf(ValidationError);
+      // 2000 characters of four UTF-8 bytes each fit the table's char_length cap.
+      expect(await record({ note: '🥊'.repeat(2000) })).not.toBeNull();
+      expect(await count(client)).toBe(1);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  test('the block read: this block only, only while the link stands, newest first, the session named, nothing counted', async () => {
+    const client = await seededDatabase('soo_mod_read');
+    activeClient = client;
+    try {
+      // A plain session (no script), completed (pilot_ssrun_plain_has_state: a plain run always has a state).
+      await client.query(
+        `insert into pilot.session_script_runs
+           (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on, run_state, started_at, ended_at)
+         values ($1, 'run-plain', null, null, $2, '2026-08-05', 'completed', now() - interval '2 hours', now() - interval '1 hour')`,
+        [ORG, COACH],
+      );
+      await client.query(
+        `insert into pilot.session_run_development_block_links (organization_id, run_id, block_id, linked_by_account_id) values ($1, 'run-plain', 'blk-a', $2)`,
+        [ORG, COACH],
+      );
+      await client.query(
+        `insert into pilot.session_run_block_objective_links (organization_id, run_id, objective_id, block_id, linked_by_account_id)
+         values ($1, 'run-plain', 'obj-a2', 'blk-a', $2)`,
+        [ORG, COACH],
+      );
+
+      const older = await record({ outcome: 'not_met', note: 'Dropped the hands late.' });
+      await client.query(`select pg_sleep(0.01)`);
+      const newer = await record({ outcome: 'partly_met', note: 'Better in round two.' });
+      const done = await record({ runId: 'run-done', outcome: 'met' });
+      const plain = await record({ runId: 'run-plain', objectiveId: 'obj-a2', outcome: 'not_judged', note: '' });
+      // The other child's objective on the same group run, through the other block.
+      const otherChild = await record({ objectiveId: 'obj-b', blockId: 'blk-b' });
+      expect(otherChild).not.toBeNull();
+
+      const rows = await listOutcomesForBlock(ORG, 'blk-a');
+      expect(rows.map((row) => [row.run_id, row.objective_id, row.outcome_id])).toEqual([
+        ['run-done', 'obj-a', done?.outcome_id],
+        ['run-1', 'obj-a', newer?.outcome_id],
+        ['run-1', 'obj-a', older?.outcome_id],
+        ['run-plain', 'obj-a2', plain?.outcome_id],
+      ]);
+      expect(rows.find((row) => row.run_id === 'run-plain')).toEqual(expect.objectContaining({ script_name: 'Plain session', delivered_on: '2026-08-05' }));
+      expect(rows.find((row) => row.run_id === 'run-1')).toEqual(expect.objectContaining({ script_name: 'Tuesday Technical', delivered_on: '2026-08-10' }));
+      expect(Object.keys(rows[0]).sort()).toEqual([
+        'block_id', 'delivered_on', 'note', 'objective_id', 'outcome', 'outcome_id',
+        'recorded_at', 'recorded_by_account_id', 'run_id', 'script_name',
+      ]);
+      // Block B's read never returns block A's outcomes, and the reverse.
+      expect((await listOutcomesForBlock(ORG, 'blk-b')).map((row) => row.outcome_id)).toEqual([otherChild?.outcome_id]);
+      // Another gym's read of the same block id finds nothing.
+      expect(await listOutcomesForBlock(OTHER_ORG, 'blk-a')).toEqual([]);
+
+      // Unlinked: the rows stay in the table but are not read, and recording is refused. Relinked: they are back.
+      await client.query(`delete from pilot.session_run_block_objective_links where organization_id = $1 and run_id = 'run-1' and objective_id = 'obj-a'`, [ORG]);
+      expect((await listOutcomesForBlock(ORG, 'blk-a')).map((row) => row.run_id)).toEqual(['run-done', 'run-plain']);
+      expect(await record()).toBeNull();
+      expect(await count(client, `run_id = 'run-1' and objective_id = 'obj-a'`)).toBe(2);
+      await client.query(
+        `insert into pilot.session_run_block_objective_links (organization_id, run_id, objective_id, block_id, linked_by_account_id)
+         values ($1, 'run-1', 'obj-a', 'blk-a', $2)`,
+        [ORG, COACH],
+      );
+      expect((await listOutcomesForBlock(ORG, 'blk-a')).map((row) => row.outcome_id)).toEqual(
+        [done?.outcome_id, newer?.outcome_id, older?.outcome_id, plain?.outcome_id],
+      );
+    } finally {
+      activeClient = null;
       await client.end();
     }
   });
