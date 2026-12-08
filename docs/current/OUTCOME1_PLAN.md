@@ -96,7 +96,7 @@ New table `pilot.session_run_objective_outcomes`:
 | `organization_id` | text, not null, references `pilot.organizations` on delete cascade |
 | `outcome_id` | uuid, not null, default `gen_random_uuid()`; primary key `(organization_id, outcome_id)` |
 | `run_id` | text, not null; FK `(organization_id, run_id)` to `pilot.session_script_runs`, on delete cascade |
-| `objective_id`, `block_id` | text, not null; FK `(organization_id, objective_id, block_id)` to the existing unique index `uq_adb_objectives_org_objective_block` (`session_objective_link_migration.sql:109-110`), on delete cascade |
+| `objective_id`, `block_id` | text, not null; FK `(organization_id, objective_id)` to the objectives table's primary key, on delete cascade. As built after review B on #2504: the plan first named the `(organization_id, objective_id, block_id)` unique index, but that made the index load-bearing, and the session-objective-link suite drops it. The objective–block pairing is held by the guard's link check, since the link's own key requires the objective to be on its block |
 | `outcome` | text, not null, check in (`met`, `partly_met`, `not_met`, `not_judged`); no default |
 | `note` | text, not null, default `''`, check `char_length(note) <= 2000` (the session staff note cap, `STAFF_NOTE_MAX`, `sessionStaffNotes.ts:75`) |
 | `recorded_by_account_id` | text, **null**, references `pilot.accounts` on delete set null. This is GOAL-1a's pattern, which Overwatch checked on #2491, so that no account purge is blocked. |

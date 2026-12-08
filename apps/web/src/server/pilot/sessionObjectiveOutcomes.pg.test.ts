@@ -364,9 +364,8 @@ describe('2. what an outcome needs', () => {
       // run-1 addressed obj-a2.
       await expect(insertOutcome(client, { objective_id: 'obj-a2' })).rejects.toThrow(/SESSION_OBJECTIVE_OUTCOME_NEEDS_LINK/);
       // obj-b is linked to run-1, but on block B: naming block A finds no link
-      // on block A. (The guard runs before the foreign keys; the objective key
-      // on (objective, block) holds the same pair, and the runner's readiness
-      // check pins that key.)
+      // on block A. This is what holds the objective to its own block: the
+      // link's key requires the objective to be on the link's block.
       await expect(insertOutcome(client, { objective_id: 'obj-b', block_id: 'blk-a' })).rejects.toThrow(/SESSION_OBJECTIVE_OUTCOME_NEEDS_LINK/);
       // Another gym's objective and run, written as this gym: no such link here.
       await expect(insertOutcome(client, { run_id: 'run-other', objective_id: 'obj-other', block_id: 'blk-other' }))

@@ -44,7 +44,7 @@ export const EXPECTED_COLUMNS = [
  */
 export const EXPECTED_CONSTRAINTS = [
   'pilot_srun_obj_outcomes_note_check CHECK ((char_length(note) <= 2000))',
-  'pilot_srun_obj_outcomes_objective_fk FOREIGN KEY (organization_id, objective_id, block_id) REFERENCES pilot.athlete_development_block_objectives(organization_id, objective_id, block_id) ON DELETE CASCADE',
+  'pilot_srun_obj_outcomes_objective_fk FOREIGN KEY (organization_id, objective_id) REFERENCES pilot.athlete_development_block_objectives(organization_id, objective_id) ON DELETE CASCADE',
   'pilot_srun_obj_outcomes_org_fk FOREIGN KEY (organization_id) REFERENCES pilot.organizations(organization_id) ON DELETE CASCADE',
   "pilot_srun_obj_outcomes_outcome_check CHECK ((outcome = ANY (ARRAY['met'::text, 'partly_met'::text, 'not_met'::text, 'not_judged'::text])))",
   'pilot_srun_obj_outcomes_pkey PRIMARY KEY (organization_id, outcome_id)',

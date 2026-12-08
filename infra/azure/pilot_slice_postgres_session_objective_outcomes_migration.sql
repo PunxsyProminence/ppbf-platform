@@ -35,9 +35,17 @@
 --
 -- DEPENDS ON pilot.organizations, pilot.accounts,
 -- pilot.organization_memberships, pilot.session_script_runs (run_state:
--- session-run-state), pilot.athlete_development_block_objectives with the
--- unique index uq_adb_objectives_org_objective_block, and
--- pilot.session_run_block_objective_links (both: session-objective-link).
+-- session-run-state), pilot.athlete_development_block_objectives, and
+-- pilot.session_run_block_objective_links (session-objective-link).
+--
+-- THE OBJECTIVE KEY IS THE OBJECTIVES TABLE'S OWN PRIMARY KEY, not the
+-- (organization_id, objective_id, block_id) unique index the objective link
+-- uses. Referencing that index would make it load-bearing for this table too,
+-- so it could no longer be dropped or rebuilt on its own (#2504 reviewer B:
+-- the session-objective-link suite drops it). That the objective is on
+-- block_id is held instead at insert: the guard requires the standing link on
+-- (run, objective, block_id), and the link's own key requires the objective to
+-- be on that block.
 -- Idempotent: if-not-exists throughout, the guard is create-or-replace and
 -- the trigger is dropped-and-created by name. No change to any existing
 -- table. No begin;/commit; here: the runner opens the transaction.
@@ -45,7 +53,6 @@
 do $$
 begin
   if to_regclass('pilot.session_run_block_objective_links') is null
-     or to_regclass('pilot.uq_adb_objectives_org_objective_block') is null
      or not exists (
        select 1 from information_schema.columns
        where table_schema = 'pilot' and table_name = 'session_script_runs' and column_name = 'run_state'
@@ -60,8 +67,8 @@ create table if not exists pilot.session_run_objective_outcomes (
   outcome_id             uuid not null default gen_random_uuid(),
   run_id                 text not null,
   objective_id           text not null,
-  -- The objective's own block, carried so the objective foreign key can check
-  -- that the objective really is on it, and so the guard can find the link.
+  -- The objective's own block, as the objective link names it: the guard
+  -- finds the standing link by it, and the block read selects by it.
   block_id               text not null,
   outcome                text not null,
   note                   text not null default '',
@@ -74,8 +81,8 @@ create table if not exists pilot.session_run_objective_outcomes (
     foreign key (organization_id, run_id)
     references pilot.session_script_runs(organization_id, run_id) on delete cascade,
   constraint pilot_srun_obj_outcomes_objective_fk
-    foreign key (organization_id, objective_id, block_id)
-    references pilot.athlete_development_block_objectives(organization_id, objective_id, block_id)
+    foreign key (organization_id, objective_id)
+    references pilot.athlete_development_block_objectives(organization_id, objective_id)
     on delete cascade,
   constraint pilot_srun_obj_outcomes_recorded_by_fk
     foreign key (recorded_by_account_id) references pilot.accounts(account_id) on delete set null,
@@ -177,4 +184,4 @@ comment on table pilot.session_run_objective_outcomes is
   'A coach''s statement of what a delivered session did for one objective it addressed: met, partly met, not met or not judged, with an optional note (CAP-D-012). Append-only; written and read only while the objective link stands; staff only. Nothing here is counted, scored or derived, and it never moves the objective''s status.';
 
 comment on column pilot.session_run_objective_outcomes.block_id is
-  'The objective''s own block. Carried so the objective foreign key holds the pair, and so the guard can require the standing objective link on that block. Never set independently.';
+  'The objective''s own block, as the objective link names it. The guard requires the standing objective link on (run, objective, block_id), and that link''s own key holds that the objective is on this block. Never set independently.';
