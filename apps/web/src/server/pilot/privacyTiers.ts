@@ -660,6 +660,28 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'staff notes on their session is not decided, so nothing shows it to them. The list returns no '
       + 'account id, only written_by_me; showing the author\'s display name is the route\'s job.',
   },
+  'frustration_responses.set_off_by': {
+    tier: 'organization',
+    enforcedBy: [
+      '../../../app/api/pilot/coach/frustration-responses/route.ts#GET',
+      'frustrationResponses.ts#assertFrustrationAccess',
+    ],
+    note:
+      'A coach\'s words on what set off one athlete\'s frustration (FRUST-1; CAP-J-004, CAP-G-010). Staff only: '
+      + 'an active coach, organization_admin or admin membership here AND assertActorCanAccessAthlete, run with '
+      + 'the membership role; athletes, guardians, volunteers, board and platform_owner are refused '
+      + '(OD-2026-10-10-003 ruling 3). Never scored, counted or labelled. The list returns no account id.',
+  },
+  'frustration_responses.response_note': {
+    tier: 'organization',
+    enforcedBy: ['frustrationResponses.ts#assertFrustrationAccess'],
+    note: 'How the athlete responded, in the coach\'s words; the same entry and rule as frustration_responses.set_off_by.',
+  },
+  'frustration_responses.back_to_work': {
+    tier: 'organization',
+    enforcedBy: ['frustrationResponses.ts#assertFrustrationAccess'],
+    note: 'What it took to get back to work, in the coach\'s words; the same entry and rule as frustration_responses.set_off_by.',
+  },
   'workout_issue_steps.coach_note': {
     tier: 'athlete_record',
     enforcedBy: [

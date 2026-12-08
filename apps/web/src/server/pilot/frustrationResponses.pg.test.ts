@@ -14,7 +14,14 @@
 //      account only nulls author_account_id (OVERWATCH addition 1), and any
 //      other change arriving from inside another trigger is refused;
 //   4. the migration runs twice cleanly, and the runner's readiness read refuses
-//      a table whose guard trigger is gone, and rolls back.
+//      a table whose guard trigger is gone, and rolls back;
+//   5. (FRUST-1b) through the REAL route on the full production schema: coach,
+//      organization_admin and admin record, read and hide their own; athlete,
+//      parent, volunteer, board and platform_owner are refused on GET, POST and
+//      DELETE and nothing is written; a coach of another gym, a lapsed seat and a
+//      removed child get the hidden not-found; no response carries an account id;
+//      only the author hides; the audit row holds ids only; existing readers
+//      (behaviour reports, behaviour notes) return the same rows with entries present.
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -28,7 +35,50 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
+import { NextRequest } from 'next/server';
 import { Client } from 'pg';
+
+// Section 5 only: the module's queries go to the full-schema database the
+// section opened (withTransaction is a real BEGIN/COMMIT/ROLLBACK), and only the
+// session lookup is replaced. Sections 1-4 use their own clients and never this.
+let activeClient: Client | null = null;
+
+jest.mock('./db', () => ({
+  ...jest.requireActual('./db'),
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows;
+  }),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows[0] ?? null;
+  }),
+  withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    const c = activeClient;
+    await c.query('BEGIN');
+    try {
+      const result = await fn({ query: (text: string, values?: unknown[]) => c.query(text, values) });
+      await c.query('COMMIT');
+      return result;
+    } catch (error) {
+      await c.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+  }),
+}));
+
+jest.mock('./http', () => ({
+  ...jest.requireActual('./http'),
+  requirePrincipal: jest.fn(),
+}));
+
+import { GET as getBehaviourReports } from '@/app/api/pilot/coach/behaviour-observations/route';
+import { DELETE as deleteEntry, GET as getEntries, POST as postEntry } from '@/app/api/pilot/coach/frustration-responses/route';
+import type { PilotPrincipal } from './auth';
+import { listBehaviourNotes } from './behaviourNotes';
+import type { PilotRole } from './contracts';
+import { requirePrincipal } from './http';
 
 jest.setTimeout(180_000);
 
@@ -522,5 +572,278 @@ describe('4. the migration and its runner', () => {
     const id = await insertEntry();
     await expect(sql(`delete from ${T} where entry_id = $1`, [id]))
       .rejects.toMatchObject({ constraint: 'pilot_frustration_responses_no_delete' });
+  });
+});
+
+describe('5. through the route (FRUST-1b), on the full production schema', () => {
+  const ROUTE_DB = 'frustration_routes';
+  const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
+  const URL_BASE = 'http://localhost/api/pilot/coach/frustration-responses';
+  const R = {
+    org: 'org-frr',
+    otherOrg: 'org-frr-elsewhere',
+    coach: 'acct-frr-coach',
+    orgAdmin: 'acct-frr-org-admin',
+    admin: 'acct-frr-admin',
+    secondCoach: 'acct-frr-second-coach',
+    lapsedCoach: 'acct-frr-lapsed-coach',
+    foreignCoach: 'acct-frr-foreign-coach',
+    selfCoach: 'acct-frr-self-coach',
+    athleteAccount: 'acct-frr-athlete',
+    parent: 'acct-frr-parent',
+    volunteer: 'acct-frr-volunteer',
+    board: 'acct-frr-board',
+    owner: 'acct-frr-owner',
+    athlete: 'ath-frr-1',
+    removedAthlete: 'ath-frr-removed',
+    foreignAthlete: 'ath-frr-elsewhere',
+  };
+  const ACCOUNT_IDS = Object.entries(R).filter(([key]) => !/^(org|otherOrg|athlete|removedAthlete|foreignAthlete)$/.test(key)).map(([, id]) => id);
+  const mockPrincipal = requirePrincipal as jest.Mock;
+  let routeClient: Client;
+
+  function as(accountId: string, role: PilotRole, organizationId = R.org, athleteId: string | null = null): void {
+    mockPrincipal.mockResolvedValue({
+      accountId, role, organizationId, athleteId, sessionToken: 'token', authProvider: 'microsoft',
+    } as PilotPrincipal);
+  }
+
+  async function call(response: Promise<Response>): Promise<{ status: number; body: Record<string, unknown>; raw: string }> {
+    const settled = await response;
+    const raw = await settled.text();
+    return { status: settled.status, body: JSON.parse(raw) as Record<string, unknown>, raw };
+  }
+
+  const list = (athleteId = R.athlete, before?: string) =>
+    call(getEntries(new NextRequest(`${URL_BASE}?athleteId=${athleteId}${before ? `&before=${before}` : ''}`)));
+  const record = (body: Record<string, unknown>) =>
+    call(postEntry(new NextRequest(URL_BASE, { method: 'POST', body: JSON.stringify({
+      athleteId: R.athlete, setOffBy: 'Lost the round on points', responseWord: 'showed_it',
+      responseNote: 'Threw the headgear down', backToWork: 'Two minutes, then asked to go again', ...body,
+    }) })));
+  const remove = (entryId: string) => call(deleteEntry(new NextRequest(`${URL_BASE}?entryId=${entryId}`, { method: 'DELETE' })));
+  const rowCount = async () => Number((await routeClient.query(`select count(*) from ${T}`)).rows[0].count);
+  const HIDDEN = { status: 404, body: { error: 'Not found' } };
+
+  beforeAll(async () => {
+    const admin = new Client({ connectionString: connectionStringFor('postgres') });
+    await admin.connect();
+    await admin.query(`drop database if exists ${ROUTE_DB}`);
+    await admin.query(`create database ${ROUTE_DB}`);
+    await admin.end();
+    routeClient = new Client({ connectionString: connectionStringFor(ROUTE_DB) });
+    await routeClient.connect();
+    const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+    await (fullSchema.applyFullSchema as (c: Client, o: { infraDir: string }) => Promise<unknown>)(routeClient, { infraDir: INFRA_DIR });
+
+    for (const org of [R.org, R.otherOrg]) {
+      await routeClient.query(
+        `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [org]);
+    }
+    const seats: Array<[string, string, string]> = [
+      [R.coach, 'coach', R.org], [R.orgAdmin, 'organization_admin', R.org], [R.admin, 'admin', R.org],
+      [R.secondCoach, 'coach', R.org], [R.lapsedCoach, 'coach', R.org], [R.foreignCoach, 'coach', R.otherOrg],
+      [R.selfCoach, 'coach', R.org], [R.athleteAccount, 'athlete', R.org], [R.parent, 'parent', R.org],
+      [R.volunteer, 'volunteer', R.org], [R.board, 'board', R.org], [R.owner, 'platform_owner', R.org],
+    ];
+    for (const [accountId, role, org] of seats) {
+      await routeClient.query(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`,
+        [accountId, role, org]);
+      await routeClient.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, true)`,
+        [accountId, org, role]);
+    }
+    await routeClient.query(`update pilot.organization_memberships set active_flag = false where account_id = $1`, [R.lapsedCoach]);
+    for (const [org, athleteId, coachId] of [
+      [R.org, R.athlete, R.coach], [R.org, R.removedAthlete, R.coach], [R.otherOrg, R.foreignAthlete, R.foreignCoach],
+    ]) {
+      await routeClient.query(
+        `insert into pilot.athletes
+           (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, 'Route Athlete', '2012-01-01', '100', 'active', 'contact', true, $3, now(), now())`,
+        [org, athleteId, coachId]);
+    }
+    await routeClient.query(`update pilot.athletes set deleted_at = now() where athlete_id = $1`, [R.removedAthlete]);
+    // One login per athlete record (accounts_organization_id_athlete_id_key): the self coach holds it,
+    // and the athlete caller is a plain athlete login, refused by role before any lookup.
+    await routeClient.query(`update pilot.accounts set athlete_id = $1 where account_id = $2`, [R.athlete, R.selfCoach]);
+  });
+
+  beforeEach(() => {
+    activeClient = routeClient;
+    mockPrincipal.mockReset();
+  });
+
+  afterEach(() => {
+    activeClient = null;
+  });
+
+  afterAll(async () => {
+    await routeClient.end();
+  });
+
+  it.each([
+    ['coach', R.coach],
+    ['organization_admin', R.orgAdmin],
+    ['admin', R.admin],
+  ] as const)('a %s records, reads and hides their own entry; no response carries an account id', async (role, accountId) => {
+    as(accountId, role);
+    const recorded = await record({ observedOn: '2026-01-05' });
+    expect(recorded.status).toBe(201);
+    const entryId = (recorded.body.entry as { entry_id: string }).entry_id;
+    expect(recorded.body.entry).toEqual({
+      entry_id: entryId, athlete_id: R.athlete, observed_on: '2026-01-05', set_off_by: 'Lost the round on points',
+      response_word: 'showed_it', response_note: 'Threw the headgear down', back_to_work: 'Two minutes, then asked to go again',
+      author_name: expect.any(String), author_role: role, created_at: expect.any(String), own: true,
+    });
+
+    const listed = await list();
+    expect(listed.status).toBe(200);
+    expect((listed.body.entries as Array<{ entry_id: string }>).map((e) => e.entry_id)).toContain(entryId);
+    for (const response of [recorded, listed]) {
+      for (const id of ACCOUNT_IDS) expect(response.raw).not.toContain(id);
+    }
+
+    expect((await remove(entryId)).status).toBe(200);
+    expect((await list()).body.entries).not.toContainEqual(expect.objectContaining({ entry_id: entryId }));
+    expect(await remove(entryId)).toMatchObject(HIDDEN);
+    const kept = (await routeClient.query(`select removed_at, removed_by_account_id from ${T} where entry_id = $1`, [entryId])).rows[0];
+    expect(kept).toEqual({ removed_at: expect.any(Date), removed_by_account_id: accountId });
+  });
+
+  it('records today when no day is given, and lists newest day first', async () => {
+    as(R.coach, 'coach');
+    const older = await record({ observedOn: '2025-06-01' });
+    const today = await record({ responseNote: null, backToWork: '' });
+    expect(today.status).toBe(201);
+    const shown = today.body.entry as Record<string, unknown>;
+    const now = (await routeClient.query(`select to_char(current_date, 'YYYY-MM-DD') as d`)).rows[0].d;
+    expect(shown).toMatchObject({ observed_on: now, response_note: null, back_to_work: null });
+    const ids = ((await list()).body.entries as Array<{ entry_id: string }>).map((e) => e.entry_id);
+    expect(ids.indexOf(shown.entry_id as string)).toBeLessThan(ids.indexOf((older.body.entry as { entry_id: string }).entry_id));
+  });
+
+  it.each([
+    ['athlete', R.athleteAccount, R.athlete],
+    ['parent', R.parent, null],
+    ['volunteer', R.volunteer, null],
+    ['board', R.board, null],
+    ['platform_owner', R.owner, null],
+  ] as const)('a %s is refused on GET, POST and DELETE, and nothing is written', async (role, accountId, athleteId) => {
+    as(R.coach, 'coach');
+    const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    const before = await rowCount();
+    as(accountId, role, R.org, athleteId);
+    for (const response of [await list(), await record({}), await remove(existing)]) {
+      expect(response.status).toBe(403);
+      expect(response.raw).not.toContain('Lost the round');
+    }
+    expect(await rowCount()).toBe(before);
+    expect((await routeClient.query(`select removed_at from ${T} where entry_id = $1`, [existing])).rows[0].removed_at).toBeNull();
+  });
+
+  it.each([
+    ['a coach of another gym', () => as(R.foreignCoach, 'coach', R.otherOrg), R.athlete],
+    ['a coach whose seat here has ended', () => as(R.lapsedCoach, 'coach'), R.athlete],
+    ['a coach asking about another gym\'s child', () => as(R.coach, 'coach'), R.foreignAthlete],
+    ['a coach asking about a removed child', () => as(R.coach, 'coach'), R.removedAthlete],
+    ['a coach asking about no child at all', () => as(R.coach, 'coach'), 'ath-frr-nobody'],
+  ])('%s gets the hidden not-found on GET, POST and DELETE; nothing is written', async (_label, signIn, athleteId) => {
+    as(R.coach, 'coach');
+    const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    const before = await rowCount();
+    signIn();
+    expect(await list(athleteId)).toMatchObject(HIDDEN);
+    expect(await record({ athleteId })).toMatchObject(HIDDEN);
+    if (athleteId === R.athlete) expect(await remove(existing)).toMatchObject(HIDDEN);
+    expect(await rowCount()).toBe(before);
+    expect((await routeClient.query(`select removed_at from ${T} where entry_id = $1`, [existing])).rows[0].removed_at).toBeNull();
+  });
+
+  it('only the author hides an entry; another coach and an org admin are refused and it stays listed', async () => {
+    as(R.coach, 'coach');
+    const entryId = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    for (const [accountId, role] of [[R.secondCoach, 'coach'], [R.orgAdmin, 'organization_admin']] as const) {
+      as(accountId, role);
+      expect(await remove(entryId)).toMatchObject({ status: 403, body: { code: 'FRUSTRATION_RESPONSE_AUTHOR_ONLY' } });
+      const seen = ((await list()).body.entries as Array<{ entry_id: string; own: boolean }>).find((e) => e.entry_id === entryId);
+      expect(seen).toMatchObject({ own: false });
+    }
+  });
+
+  it.each([
+    ['a word outside the six', { responseWord: 'angry' }],
+    ['no word', { responseWord: undefined }],
+    ['nothing on what set it off', { setOffBy: '   ' }],
+    ['what set it off over 500 characters', { setOffBy: 'x'.repeat(501) }],
+    ['how, over 500 characters', { responseNote: 'x'.repeat(501) }],
+    ['a day that is not a date', { observedOn: '2026-02-30' }],
+    ['the day after tomorrow', { observedOn: 'later' }],
+    ['a NUL in the text', { setOffBy: 'bad\u0000text' }],
+  ])('%s is refused as a bad request and nothing is written', async (_label, body) => {
+    as(R.coach, 'coach');
+    const resolved = { ...body } as Record<string, unknown>;
+    if (resolved.observedOn === 'later') {
+      resolved.observedOn = (await routeClient.query(`select to_char(current_date + 2, 'YYYY-MM-DD') as d`)).rows[0].d;
+    }
+    const before = await rowCount();
+    expect((await record(resolved)).status).toBe(400);
+    expect(await rowCount()).toBe(before);
+  });
+
+  it('a coach whose login is the athlete\'s own record cannot write about themselves', async () => {
+    as(R.selfCoach, 'coach');
+    const before = await rowCount();
+    expect(await record({})).toMatchObject({ status: 403, body: { code: 'FRUSTRATION_RESPONSE_NOT_ABOUT_ONESELF' } });
+    expect(await rowCount()).toBe(before);
+  });
+
+  it('the audit rows hold ids only, and no shadow event is mirrored', async () => {
+    as(R.coach, 'coach');
+    const entryId = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    await remove(entryId);
+    const audit = await routeClient.query(
+      `select event_type, actor_account_id, actor_role, details from pilot.audit_events
+        where entity_type = 'frustration_response' and entity_id = $1 order by event_type`, [entryId]);
+    expect(audit.rows).toEqual([
+      { event_type: 'create', actor_account_id: R.coach, actor_role: 'coach', details: { athlete_id: R.athlete } },
+      { event_type: 'update', actor_account_id: R.coach, actor_role: 'coach', details: { athlete_id: R.athlete, removed: true } },
+    ]);
+    const mirrored = await routeClient.query(`select count(*) from pilot.shadow_events where payload::text like $1`, [`%${entryId}%`]);
+    expect(Number(mirrored.rows[0].count)).toBe(0);
+  });
+
+  it('lists 100 a page with a more flag, and the next page from the last entry shown', async () => {
+    await routeClient.query(`update ${T} set removed_at = now(), removed_by_account_id = author_account_id
+      where athlete_id = $1 and removed_at is null and author_account_id is not null`, [R.athlete]);
+    await routeClient.query(
+      `insert into ${T} (organization_id, entry_id, athlete_id, observed_on, set_off_by, response_word, author_account_id, author_role)
+       select $1, gen_random_uuid(), $2, current_date - n, 'Round ' || n, 'kept_working', $3, 'coach' from generate_series(1, 101) n`,
+      [R.org, R.athlete, R.coach]);
+    as(R.secondCoach, 'coach');
+    const first = await list();
+    const firstIds = (first.body.entries as Array<{ entry_id: string; set_off_by: string }>);
+    expect(firstIds).toHaveLength(100);
+    expect(first.body.more).toBe(true);
+    expect(firstIds[0].set_off_by).toBe('Round 1');
+    const second = await list(R.athlete, firstIds[99].entry_id);
+    expect(second.body).toMatchObject({ more: false, entries: [expect.objectContaining({ set_off_by: 'Round 101' })] });
+    expect(second.body.entries).toHaveLength(1);
+  });
+
+  it('existing readers return the same rows with entries present (the table is joined by none of them)', async () => {
+    as(R.coach, 'coach');
+    await routeClient.query(
+      `insert into pilot.coach_observations (organization_id, note_id, athlete_id, coach_account_id, note_type, note_text)
+       values ($1, gen_random_uuid(), $2, $3, 'behavior_standard', 'Waited for the whistle')`, [R.org, R.athlete, R.coach]);
+    const reportsBefore = await call(getBehaviourReports(new NextRequest(`http://localhost/api/pilot/coach/behaviour-observations?athleteId=${R.athlete}`)));
+    const notesBefore = await listBehaviourNotes(R.org, { athleteId: R.athlete });
+    expect((await record({})).status).toBe(201);
+    const reportsAfter = await call(getBehaviourReports(new NextRequest(`http://localhost/api/pilot/coach/behaviour-observations?athleteId=${R.athlete}`)));
+    expect(reportsAfter).toEqual(reportsBefore);
+    expect(reportsAfter.status).toBe(200);
+    expect(notesBefore.items).toHaveLength(1);
+    expect(await listBehaviourNotes(R.org, { athleteId: R.athlete })).toEqual(notesBefore);
   });
 });
