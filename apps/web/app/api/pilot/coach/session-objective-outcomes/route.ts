@@ -113,7 +113,10 @@ export async function POST(request: NextRequest) {
     }
 
     const [outcomeRow] = await named(principal.organizationId, [recorded]);
-    return NextResponse.json({ ok: true, outcome: outcomeRow }, { status: 201 });
+    return NextResponse.json(
+      { ok: true, outcome: outcomeRow },
+      { status: 201, headers: { 'Cache-Control': 'no-store' } },
+    );
   } catch (error) {
     return jsonError(error);
   }

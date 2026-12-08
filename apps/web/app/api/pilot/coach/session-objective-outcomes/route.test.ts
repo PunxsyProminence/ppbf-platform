@@ -215,7 +215,9 @@ describe('recording', () => {
 
   test('the recorded row names the coach and never carries the account id', async () => {
     mockRecord.mockResolvedValue(outcomeRow());
-    const payload = await (await POST(postRequest(VALID))).json();
+    const response = await POST(postRequest(VALID));
+    expect(response.headers.get('Cache-Control')).toBe('no-store');
+    const payload = await response.json();
     expect(payload.outcome.recorded_by_name).toBe('Coach Dana');
     expect(payload.outcome).not.toHaveProperty('recorded_by_account_id');
   });
