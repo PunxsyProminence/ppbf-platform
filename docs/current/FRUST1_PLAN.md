@@ -4,13 +4,14 @@ STATUS: WAITING-FOR-OVERWATCH
 
 ```text
 SESSION: FRUST-1 (claude/clever-einstein-bot2cs)
-MIGRATIONS: NONE (this plan PR). The build names one: frustration-responses (FRUST-1a)
+MIGRATIONS: NONE
 STACKED ON: NONE
 CONTESTED: apps/web/src/server/pilot/privacyTiers.ts and privacyTiers.test.ts are also in open #2504 (OUTCOME-1); see Q1. Registration files (package.json, apply-migrations.yml, apiRouteInventory.json, migrationDispatchCoverage.test.ts): lines added, origin/main merged in before READY. Checked against the files of open PRs #2479, #2502, #2504, #2408, #2364 on 2026-12-08
 SCOPE: CAP-J-004 "Frustration response" (domain J) and CAP-G-010 "Frustration response" (domain G), one record built once. Lane FRUST-1 started by App Overwatch on 2026-12-08 under the approved finish plan ("Q1 A, Q2 A") and OD-2026-12-03-011 ("i want to get everything started that missing")
 ```
 
-Plan only. Nothing is built until a comment starting `OVERWATCH: GO`.
+Plan only. Nothing is built until a comment starting `OVERWATCH: GO`. This plan PR changes no migration
+(`MIGRATIONS: NONE`); the build names one, `frustration-responses`, in FRUST-1a, whose MIGRATIONS line will carry it.
 Labels: OBSERVED (read in a file at `main` `c78a5bb`, file:line given), INFERRED, UNVERIFIED.
 
 ## 1. What exists already (OBSERVED)
