@@ -339,10 +339,16 @@ describe('1. the shape', () => {
       await insertReview(client, { reviewed_by_account_id: ORG_ADMIN, reviewed_by_role: 'organization_admin' });
       await insertReview(client, { reviewed_by_account_id: GYM_ADMIN, reviewed_by_role: 'admin' });
       expect(await count(client)).toBe(4);
-      for (const role of ['parent', 'athlete', 'board', 'Coach', '']) {
-        await expect(insertReview(client, { reviewed_by_role: role })).rejects.toThrow(/pilot_skill_rating_pair_reviews_role_check/);
+      // Postgres runs the BEFORE trigger ahead of CHECK and NOT NULL, so a
+      // role no membership of the writer holds meets the guard first.
+      for (const role of ['athlete', 'board', 'Coach', '', null]) {
+        await expect(insertReview(client, { reviewed_by_role: role })).rejects.toThrow(/SKILL_RATING_REVIEW_WRITER_OF_THIS_GYM/);
       }
-      await expect(insertReview(client, { reviewed_by_role: null })).rejects.toThrow(/null value in column "reviewed_by_role"/);
+      // A writer who truly holds a 'parent' membership here passes the guard's
+      // membership match; the role check is what refuses the row.
+      await expect(insertReview(client, { reviewed_by_account_id: DEMOTED, reviewed_by_role: 'parent' }))
+        .rejects.toThrow(/pilot_skill_rating_pair_reviews_role_check/);
+      expect(await count(client)).toBe(4);
     } finally {
       await client.end();
     }
@@ -356,9 +362,9 @@ describe('2. what a review names', () => {
       const refused = /SKILL_RATING_REVIEW_PAIR_OF_THIS_ATHLETE/;
       // The other way round.
       await expect(insertReview(client, { earlier_assessment_id: R.a1Late, newer_assessment_id: R.a1Early })).rejects.toThrow(refused);
-      // One row twice.
-      await expect(insertReview(client, { earlier_assessment_id: R.a1Late, newer_assessment_id: R.a1Late }))
-        .rejects.toThrow(/pilot_skill_rating_pair_reviews_two_ratings_check/);
+      // One row twice: the guard's strict order refuses it before the
+      // two_ratings check (which the runner's readiness read pins) is reached.
+      await expect(insertReview(client, { earlier_assessment_id: R.a1Late, newer_assessment_id: R.a1Late })).rejects.toThrow(refused);
       // Two skills.
       await expect(insertReview(client, { earlier_assessment_id: R.a1Early, newer_assessment_id: R.a2 })).rejects.toThrow(refused);
       // Two children.
@@ -371,9 +377,18 @@ describe('2. what a review names', () => {
       await expect(insertReview(client, { earlier_assessment_id: R.aDue, newer_assessment_id: R.a1Late })).rejects.toThrow(refused);
       // Two jump results: one athlete, one protocol, in order, but not a skill rating.
       await expect(insertReview(client, { earlier_assessment_id: R.aJump, newer_assessment_id: R.aJumpLater })).rejects.toThrow(refused);
-      // Another gym's ratings: the composite keys refuse them here.
+      // Another gym's ratings, written as this gym: the guard finds no such
+      // rows in this gym (foreign keys are checked after the row, so the guard
+      // speaks first; the composite keys hold the same line behind it).
+      await expect(insertReview(client, { earlier_assessment_id: R.other1, newer_assessment_id: R.other2 })).rejects.toThrow(refused);
+      // With the guard switched off, the composite foreign keys alone refuse it.
+      await client.query(`alter table ${T} disable trigger trg_skill_rating_pair_reviews_guard`);
       await expect(insertReview(client, { earlier_assessment_id: R.other1, newer_assessment_id: R.other2 }))
         .rejects.toThrow(/pilot_skill_rating_pair_reviews_(earlier|newer)_fk/);
+      // And the check alone refuses one row named twice.
+      await expect(insertReview(client, { earlier_assessment_id: R.a1Late, newer_assessment_id: R.a1Late }))
+        .rejects.toThrow(/pilot_skill_rating_pair_reviews_two_ratings_check/);
+      await client.query(`alter table ${T} enable trigger trg_skill_rating_pair_reviews_guard`);
       expect(await count(client)).toBe(0);
 
       // Two ratings on one day keep the order they were saved in.
