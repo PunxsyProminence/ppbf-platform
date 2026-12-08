@@ -1,4 +1,4 @@
-STATUS: WAITING-FOR-OVERWATCH
+STATUS: BUILDING
 
 # FRUST-1 plan: frustration response (CAP-J-004 and CAP-G-010, built once)
 
