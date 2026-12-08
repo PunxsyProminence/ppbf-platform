@@ -120,7 +120,7 @@ Files:
   - `privacyTiers.test.ts` (pins the list)
 - this plan file
 
-Size: about 290 lines outside tests, estimated in the plan. **As built: 355** (migration 180, runner 166, registrations and privacy tier 9).
+Size: about 290 lines outside tests, estimated in the plan. **As built at `edf710d`: 362** (migration 187, runner 166, registrations and privacy tier 9; `git diff --numstat e120aa6`, tests and docs excluded).
 - The built table has a third index, `(organization_id, run_id)`, so a run's delete cascade is indexed.
 - The guard re-checks at insert, in the database, the three things the module will also check: the standing link, the settled run, and the writer's active coach or gym-admin seat (as SKILL-1a's guard does).
 - The guard sets `recorded_at` to the database's `now()`.
