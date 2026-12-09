@@ -951,6 +951,18 @@ describe('5. through the route (RESET-1b), on the full production schema', () =>
     await routeClient.query(
       `insert into pilot.coach_observations (organization_id, note_id, athlete_id, coach_account_id, note_type, note_text)
        values ($1, gen_random_uuid(), $2, $3, 'behavior_standard', 'Waited for the whistle')`, [R.org, R.athlete, R.coach]);
+    // One behaviour report too, so the reports comparison compares a row, not an empty list.
+    await routeClient.query(
+      `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id)
+       values ($1, 'bk_reset_fixture', 'Fixture behaviour', 'SK-JAB-01', $2)`, [R.org, R.coach]);
+    await routeClient.query(
+      `insert into pilot.behaviour_observations
+         (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint,
+          polarity, attribution_target, attribution_certainty, source_type, source_quality, interpretation,
+          observer_account_id, author_role, note, observed_at)
+       values ($1, $2, 'bk_reset_fixture', 'ep:00000000-0000-4000-8000-0000000e5e70', 'day:2026-12-01', 'context:session', 'controlled',
+               'occurrence', 'athlete', 'probable', 'coach_tag', 'moderate', 'human_observed', $3, 'coach',
+               'Kept the jab long', '2026-12-01T22:00:00.000Z')`, [R.org, R.athlete, R.coach]);
     const reportsBefore = await call(getBehaviourReports(new NextRequest(`http://localhost/api/pilot/coach/behaviour-observations?athleteId=${R.athlete}`)));
     const notesBefore = await listBehaviourNotes(R.org, { athleteId: R.athlete });
     const coachActor = { accountId: R.coach, role: 'coach' as PilotRole, organizationId: R.org, athleteId: null };
@@ -962,6 +974,7 @@ describe('5. through the route (RESET-1b), on the full production schema', () =>
     const reportsAfter = await call(getBehaviourReports(new NextRequest(`http://localhost/api/pilot/coach/behaviour-observations?athleteId=${R.athlete}`)));
     expect(reportsAfter).toEqual(reportsBefore);
     expect(reportsAfter.status).toBe(200);
+    expect((reportsAfter.body.observations as unknown[]).length).toBeGreaterThan(0);
     expect(notesBefore.items).toHaveLength(1);
     expect(await listBehaviourNotes(R.org, { athleteId: R.athlete })).toEqual(notesBefore);
   });
