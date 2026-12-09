@@ -361,10 +361,18 @@ None touches a file above. Shared add-a-line files (`package.json`,
 - Reviewer 1 (who can read and write what) found no way past the rules and
   three test gaps where a broken guard would also pass: a forged removal time,
   the cascade branch, and removal by a switched-off seat or dead account. All
-  three now have tests. Also taken: the two drill reads are `for share`, so a
-  drill edit racing a link insert waits instead of superseding the version
-  between read and commit. For PR 1b: `link_id` is unique only within a gym
+  three now have tests. Also taken: the guard locks both drill rows `for share`
+  first, so a drill edit racing a link insert waits instead of superseding the
+  version between read and commit. For PR 1b: `link_id` is unique only within a gym
   (primary key `(organization_id, link_id)`), so the removal and every read
   filter on the principal's organization as well as the id. Answered, not
   changed: readiness checks the guard by its refusal names, not its whole
   body, the same limit goal-links' and coach doctrine's runners accept.
+- Reviewer 2 (existing readers and writers keep their meaning) found nothing
+  important: the only writers of `pilot.drill_library` stamp `superseded_at` and
+  insert a new version; the only delete is the duplicate-drills tool; the
+  cleanup scripts and gym deletion still work; the duplicate-tool finding above
+  is accurate; the lineage rule holds. Its nit, taken: the two drill rows are
+  locked in one statement in `drill_id` order, the order content import locks
+  them (`contentImport/datasets/drills.ts:340-349`), so a link insert and an
+  import cannot deadlock on them.

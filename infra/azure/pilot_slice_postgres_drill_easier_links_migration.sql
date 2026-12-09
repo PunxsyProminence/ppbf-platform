@@ -122,21 +122,25 @@ begin
         using errcode = '23514', constraint = 'pilot_drill_easier_links_writer_of_this_gym';
     end if;
 
+    -- Both drill rows are locked FOR SHARE first, in one statement and in
+    -- drill_id order (the order content import locks them FOR UPDATE), so a
+    -- drill edit racing this insert waits for it rather than superseding a
+    -- version between the read and the commit, and the two cannot deadlock.
+    perform 1 from pilot.drill_library d
+     where d.organization_id = new.organization_id and d.drill_id in (new.drill_id, new.easier_drill_id)
+     order by d.drill_id
+       for share;
     select d.lineage_id, d.active, d.superseded_at into drill_row
       from pilot.drill_library d
-     where d.organization_id = new.organization_id and d.drill_id = new.drill_id
-       for share;
+     where d.organization_id = new.organization_id and d.drill_id = new.drill_id;
     select d.lineage_id, d.active, d.superseded_at into easier_row
       from pilot.drill_library d
-     where d.organization_id = new.organization_id and d.drill_id = new.easier_drill_id
-       for share;
+     where d.organization_id = new.organization_id and d.drill_id = new.easier_drill_id;
     if drill_row.lineage_id is null or easier_row.lineage_id is null then
       raise exception 'DRILL_EASIER_LINK_DRILL_OF_THIS_GYM'
         using errcode = '23503', constraint = 'pilot_drill_easier_links_drill_of_this_gym';
     end if;
-    -- Both drills are a current version when the link is written. The rows are
-    -- read FOR SHARE, so a drill edit racing this insert waits for it rather
-    -- than superseding a version between the read and the commit.
+    -- Both drills are a current version when the link is written.
     if not (drill_row.active and drill_row.superseded_at is null
             and easier_row.active and easier_row.superseded_at is null) then
       raise exception 'DRILL_EASIER_LINK_CURRENT_VERSION'
