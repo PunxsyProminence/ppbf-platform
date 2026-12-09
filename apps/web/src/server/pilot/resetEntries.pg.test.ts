@@ -965,4 +965,27 @@ describe('5. through the route (RESET-1b), on the full production schema', () =>
     expect(notesBefore.items).toHaveLength(1);
     expect(await listBehaviourNotes(R.org, { athleteId: R.athlete })).toEqual(notesBefore);
   });
+
+  it('another gym\'s child with the same athlete id: no list, cursor or hide reaches across the two gyms', async () => {
+    // pilot.athletes is keyed on (organization_id, athlete_id), so two gyms may hold the same athlete id.
+    await routeClient.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Twin Athlete', '2012-01-01', '100', 'active', 'contact', true, $3, now(), now())
+       on conflict do nothing`,
+      [R.otherOrg, R.athlete, R.foreignCoach]);
+    const twin = '00000000-0000-4000-8000-00000000f1f1';
+    await routeClient.query(
+      `insert into ${T} (organization_id, entry_id, athlete_id, observed_on, setback, what_happened, reset_how, author_account_id, author_role)
+       values ($1, $2, $3, current_date + 1, 'mistake', 'Other gym twin', 'breath', $4, 'coach')`,
+      [R.otherOrg, twin, R.athlete, R.foreignCoach]);
+    as(R.coach, 'coach');
+    const page = await list();
+    expect(page.status).toBe(200);
+    expect(page.raw).not.toContain('Other gym twin');
+    expect(page.raw).not.toContain(twin);
+    expect((await list(R.athlete, twin)).body).toMatchObject({ entries: [], more: false });
+    isHidden(await remove(twin));
+    expect((await routeClient.query(`select removed_at from ${T} where entry_id = $1`, [twin])).rows[0].removed_at).toBeNull();
+  });
 });

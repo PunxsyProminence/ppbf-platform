@@ -691,8 +691,9 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     note:
       'A coach\'s words on what happened before one athlete reset (RESET-1; CAP-J-005). Staff only: '
       + 'an active coach, organization_admin or admin membership here AND assertActorCanAccessAthlete, run with '
-      + 'the membership role; athletes, guardians, volunteers, board and platform_owner are refused '
-      + '(OD-2026-10-10-003 ruling 3). Never scored, counted or labelled. The list returns no account id.',
+      + 'the membership role; the athlete, parent, volunteer, board and platform_owner roles are refused '
+      + '(OD-2026-10-10-003 ruling 3); a guardian who also holds a staff seat here reads as staff, as for session '
+      + 'staff notes and frustration responses (QUESTION FOR Jason on #2513). Never scored, counted or labelled. The list returns no account id.',
   },
   'reset_entries.reset_note': {
     tier: 'organization',
