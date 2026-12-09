@@ -1,6 +1,6 @@
 # BARRIER-1 plan: which barriers go with lower attendance, gym-wide (CAP-AD-006)
 
-Lane BARRIER-1 (cloud, plan first). Read on `origin/main` at `a448f6754e0b3eb4b3fd1ae8d05ad5e8e1ad2a8b`.
+Lane BARRIER-1 (cloud, plan first). Read on `origin/main` at `a448f673168488caeaa1a33e16e489b85c6366e0`.
 Nothing is built until a PR comment starting "OVERWATCH: GO".
 Labels: OBSERVED (read in code, file:line), INFERRED, UNVERIFIED.
 
@@ -66,6 +66,11 @@ quarter and of the athletes whose family did not.
   today, so deactivating an athlete later does not change a past quarter (the board
   report's rule, `boardSummary.ts:220-226`), who have at least one present or
   absent day in the quarter in `pilot.attendance_reconciled`.
+- For each kind (after review on #2518): rows whose recorded `author_role` is a staff
+  role are left out, so a staff note filed under a barrier type through
+  `intake/domain-upsert` does not read as a family's report; the parent route writes
+  `author_role` 'parent', and a row with none (written before the column) counts, as
+  in the barrier inbox.
 - For each kind: "reported" = a row of that `note_type` whose gym-local filing day
   (`created_at at time zone GYM_TIME_ZONE`) falls in the quarter; "not reported" =
   every other counted athlete. A report's text, author and id are never read.

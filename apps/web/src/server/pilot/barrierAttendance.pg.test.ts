@@ -268,6 +268,22 @@ describe('getBarrierAttendance on a real database', () => {
     await addAthlete(gym, 'inactive', { active: false });
     await registerDays(gym, 'inactive', ['2026-07-10', '2026-07-17', '2026-07-24'], 'present');
 
+    // A staff note carrying a barrier type is not a family's report: 'none-4' stays not-reported.
+    await client.query(
+      `insert into pilot.coach_observations
+         (organization_id, note_id, athlete_id, coach_account_id, author_role, note_type, note_text, created_at)
+       values ($1, gen_random_uuid(), 'none-4', $2, 'coach', 'home_barrier', 'synthetic text', '2026-08-01 10:00-04')`,
+      [gym.organizationId, gym.coach.accountId],
+    );
+    // A row with no recorded author role (written before the column existed) counts, as in the coach's inbox:
+    // 'rep-2' is already a reporter, so this changes nothing but must not be dropped or doubled.
+    await client.query(
+      `insert into pilot.coach_observations
+         (organization_id, note_id, athlete_id, coach_account_id, author_role, note_type, note_text, created_at)
+       values ($1, gen_random_uuid(), 'rep-2', $2, null, 'home_barrier', 'synthetic text', '2026-08-02 10:00-04')`,
+      [gym.organizationId, gym.parentAccountId],
+    );
+
     // One transport reporter: under the minimum group.
     await note(gym, 'none-2', 'transportation_barrier', '2026-08-20 10:00');
 
@@ -296,7 +312,7 @@ describe('getBarrierAttendance on a real database', () => {
             kind: 'home_barrier',
             status: 'available',
             // 5 athletes, 10 present and 5 absent days.
-            reported: { athletes: 5, days_present_per_athlete: 2, present_share: 0.667 },
+            reported: { athletes: 5, days_present_per_athlete: 2, present_share: 0.67 },
             // 6 + 'early' + 'inactive' = 8 athletes, 24 present days, none absent.
             not_reported: { athletes: 8, days_present_per_athlete: 3, present_share: 1 },
           },

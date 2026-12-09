@@ -12,13 +12,19 @@
  * quarter, as the board report, boardSummary.ts) with at least one present or
  * absent day in the quarter in pilot.attendance_reconciled (CT-13: the one
  * attendance record a figure reads, OD-2026-09-28-008). "Reported" means a
- * barrier row of that kind whose gym-local filing day falls in the quarter.
- * A report's text, author and id are never selected. Rows are read by
- * note_type alone, as every other barrier reader reads them.
+ * barrier row of that kind whose gym-local filing day falls in the quarter,
+ * read by note_type as every other barrier reader reads it, less any row whose
+ * recorded author_role says staff wrote it (intake/domain-upsert takes
+ * note_type from its payload, so a staff note could carry a barrier type; it
+ * is not a family's report). A row with no recorded role (written before the
+ * column existed) counts, as it does in the coach's barrier inbox. A report's
+ * text, author and id are never selected.
  *
  * WHAT A GROUP SHOWS. Athletes; present days per athlete; present / (present +
  * absent), the register rule the coach's rate uses (attendancePrecedence.ts):
  * excused days count against nothing and an unmarked day is not an absence.
+ * The share is to the whole percent and days per athlete to one decimal, no
+ * finer, so the figures carry no more than the page shows.
  *
  * THE MINIMUM GROUP (CAP-AD-009). A kind shows figures only when BOTH of its
  * groups pass boardAggregateStatus (5 or more athletes, boardSummary.ts). If
@@ -26,8 +32,17 @@
  * read elsewhere, so one shown side would give the other by subtraction. No
  * "any barrier" row, which with the two kinds would let an athlete reporting
  * both be isolated. Quarters are complete, past, one length and never overlap
- * (parseCompletePastQuarter), so comparing two reads never narrows a group to
- * one athlete by date.
+ * (parseCompletePastQuarter), so two different quarters never share a day and
+ * the current quarter, which moves daily, cannot be read.
+ *
+ * WHAT THIS DOES NOT STOP (reviewer finding on #2518). A past quarter's records
+ * can still change: staff can add an attendance day with a past date, and
+ * deleting an athlete drops them. A reader who makes such a change and reads
+ * the same quarter before and after can see which group one athlete is in. The
+ * readers here are exactly the staff who already read every barrier report by
+ * name (/api/pilot/coach/barrier-reports) and every athlete's attendance, so
+ * this discloses nothing they cannot already read; it is said here so no one
+ * relies on this view as a barrier against them.
  *
  * WHAT IT IS NOT. It says what went together, never what caused it. It writes
  * nothing, flags no athlete, changes no plan and sends nothing (CAP-AD-010).
@@ -84,7 +99,11 @@ export interface BarrierGroupFigures {
   readonly athletes: number;
   /** Present days in the quarter / athletes, one decimal. */
   readonly days_present_per_athlete: number;
-  /** present / (present + absent), three decimals. */
+  /**
+   * The group's present days over its present and absent days, pooled over the
+   * group (not an average of each athlete's rate), to the whole percent (two
+   * decimals). An athlete with more marked days weighs more.
+   */
   readonly present_share: number;
 }
 
@@ -130,7 +149,7 @@ function figures(counts: GroupCounts): BarrierGroupFigures {
   return {
     athletes: counts.athletes,
     days_present_per_athlete: Math.round((counts.present / counts.athletes) * 10) / 10,
-    present_share: Math.round((counts.present / (counts.present + counts.absent)) * 1000) / 1000,
+    present_share: Math.round((counts.present / (counts.present + counts.absent)) * 100) / 100,
   };
 }
 
@@ -177,6 +196,7 @@ const GROUPS_SQL = `with counted as (
        from pilot.coach_observations co
       where co.organization_id = $1
         and co.note_type = any($4::text[])
+        and (co.author_role is null or co.author_role = 'parent')
         and (co.created_at at time zone $5::text)::date between $2::date and $3::date
    )
    select k.kind,

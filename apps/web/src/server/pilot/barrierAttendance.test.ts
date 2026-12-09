@@ -44,7 +44,7 @@ describe('the minimum group, on both groups of a kind together', () => {
     expect(home).toEqual({
       kind: 'home_barrier',
       status: 'available',
-      reported: { athletes: 5, days_present_per_athlete: 4, present_share: 0.667 },
+      reported: { athletes: 5, days_present_per_athlete: 4, present_share: 0.67 },
       not_reported: { athletes: 40, days_present_per_athlete: 10, present_share: 0.8 },
     });
   });
@@ -138,8 +138,11 @@ describe('getBarrierAttendance', () => {
     expect(params).toEqual(['org-1', '2026-07-01', '2026-09-30', ['home_barrier', 'transportation_barrier'], 'America/New_York']);
     expect(sql).toContain('from pilot.attendance_reconciled r');
     expect(sql).toContain('a.deleted_at is null');
-    // A report's text, author and id are never selected.
-    expect(sql).not.toMatch(/note_text|coach_account_id|author_role|note_id|full_name/);
+    // A report's text, author and id are never selected: from a report, only which athlete and which kind.
+    expect(sql).not.toMatch(/note_text|coach_account_id|note_id|full_name/);
+    expect(sql).toContain('select distinct co.athlete_id, co.note_type');
+    // A row a staff role wrote under a barrier type is not a family's report.
+    expect(sql).toContain("and (co.author_role is null or co.author_role = 'parent')");
   });
 
   test('what leaves names no athlete', async () => {
