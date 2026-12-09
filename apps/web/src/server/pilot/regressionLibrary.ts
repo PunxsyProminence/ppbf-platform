@@ -1,4 +1,5 @@
 import { query } from './db';
+import { listEasierLinks, type EasierLink } from './drillEasierLinks';
 import {
   drillFieldDrafts,
   getDrillWithDetail,
@@ -13,9 +14,8 @@ import {
 import { FAMILY_MEMBER_CODES, SKILL_FAMILY_NAMES, SKILL_FAMILY_PREREQUISITES, type SkillFamilyId } from './skillFamilies';
 
 // THE REGRESSION LIBRARY, AS RECORDED (CAP-D-011, lane REGLAD-1): for one drill,
-// what the library records about easier options. Nothing stored or written; no order
-// invented. No row links a drill to an easier drill (docs/current/REGLAD1_PLAN.md
-// 1a): the library records one easier step per drill, its Easier (A) level (the
+// what the library records about easier options. Nothing written here; no order
+// invented. The drill's own content records one easier step, its Easier (A) level (the
 // v3 migration: the same lesson at reduced demand; A/B/C is not a difficulty
 // ladder). Beside it, named as what they are: current drills of the same PRIMARY
 // skill at an earlier difficulty band (the band is what a drill needs before it
@@ -24,7 +24,9 @@ import { FAMILY_MEMBER_CODES, SKILL_FAMILY_NAMES, SKILL_FAMILY_PREREQUISITES, ty
 // Read through the drill page's own author readers (getDrillWithDetail,
 // listDrillLibrary, listReferenceLifecycles), so a coach sees only what
 // /coach/drills already opens for them; every read takes the caller's
-// organization and no other.
+// organization and no other. Beside those, the links coaches recorded on this
+// drill (pilot.drill_easier_links, lane EASYLINK-1): listed as written, one step,
+// never followed further.
 
 /** The difficulty bands in the order of the schema's check (pilot_drill_library_difficulty_check). */
 export const DIFFICULTY_BANDS = ['beginner', 'intermediate', 'advanced', 'elite'] as const;
@@ -54,6 +56,19 @@ export interface EasierOptions {
   easier: RecordedLevel | null;
   earlier_bands: EarlierBands;
   family: FamilyPrerequisites;
+  /** The live links coaches recorded on this drill (EASYLINK-1); null when the read failed (not checked, never "none"). */
+  easier_links: (EasierLink & { lifecycle: ReferenceLifecycleState | null })[] | null;
+}
+
+/** The links recorded on one drill, by its lineage; a failed read is null, never "none recorded". */
+async function readLinks(organizationId: string, lineageId: string): Promise<EasierLink[] | null> {
+  try {
+    return await listEasierLinks(organizationId, lineageId);
+  } catch (error) {
+    const code = (error as { code?: unknown } | null)?.code;
+    console.error({ event: 'regression-library-easier-links-read-failed', ...(typeof code === 'string' ? { code } : {}) });
+    return null;
+  }
 }
 
 /**
@@ -140,12 +155,17 @@ export async function readEasierOptions(organizationId: string, drillId: string)
   const drill = await getDrillWithDetail(organizationId, drillId);
   if (!drill) return null;
 
-  const skillRows = drill.skill_id ? await listDrillLibrary(organizationId, { skillId: drill.skill_id }) : [];
+  const [skillRows, links] = await Promise.all([
+    drill.skill_id ? listDrillLibrary(organizationId, { skillId: drill.skill_id }) : Promise.resolve([]),
+    readLinks(organizationId, drill.lineage_id),
+  ]);
   const groups = drill.skill_id ? earlierBandDrills(drill, skillRows) : null;
   const listed = (groups ?? []).flatMap((group) => group.drills);
 
   const [lifecycles, labels] = await Promise.all([
-    listReferenceLifecycles(organizationId, [drill.drill_id, ...listed.map((row) => row.drill_id)]),
+    listReferenceLifecycles(organizationId, [
+      drill.drill_id, ...listed.map((row) => row.drill_id), ...(links ?? []).map((link) => link.drill_id),
+    ]),
     readLabelRows(organizationId, listed),
   ]);
   const toBandDrill = (row: DrillLibraryRow): BandDrill => {
@@ -185,5 +205,6 @@ export async function readEasierOptions(organizationId: string, drillId: string)
         ? { status: 'band_not_ordered' }
         : { status: 'listed', bands: groups.map((group) => ({ band: group.band, drills: group.drills.map(toBandDrill) })) },
     family: familyPrerequisites(drill.skill_id),
+    easier_links: links && links.map((link) => ({ ...link, lifecycle: lifecycles[link.drill_id]?.state ?? null })),
   };
 }
