@@ -6,10 +6,14 @@ import {
   JUMP_PROTOCOL_IDS,
   PPBF_ASSESSMENT_PROTOCOLS,
   SKILL_RATING_LEVELS,
+  TIMED_PROTOCOL_IDS,
+  TIMED_TEST_RULES,
+  TIMING_METHODS,
   ensurePpbfAssessmentProtocols,
   listAthleteAssessmentHistory,
   recordJumpResult,
   recordSkillRatings,
+  recordTimedTestResult,
 } from '@/src/server/pilot/assessmentResults';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
@@ -59,6 +63,11 @@ export const dynamic = 'force-dynamic';
 // skill_rating_reviews_unavailable. POST kind 'skill_rating_pair_review'
 // records one mark on a pair shown now, behind the same gate; it changes no
 // rating.
+//
+// TIMED TESTS (lane ATHL-1, assessmentResults.ts): the same gate, the same roles.
+// GET's catalog adds timed_protocols and timing_methods; the times themselves are
+// entries of `history` (kind 'timed'). POST kind 'timed_test' records a 10-m
+// sprint, 505 or 4 x 10 m shuttle time, after the same protocol ensure as a jump.
 
 const ASSESSMENT_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
@@ -74,6 +83,16 @@ function catalog() {
     jump_protocols: PPBF_ASSESSMENT_PROTOCOLS
       .filter((p) => (JUMP_PROTOCOL_IDS as readonly string[]).includes(p.protocol_id))
       .map((p) => ({ protocol_id: p.protocol_id, name: p.name, summary: p.protocol_summary, equipment: p.equipment_needed })),
+    timed_protocols: PPBF_ASSESSMENT_PROTOCOLS
+      .filter((p) => (TIMED_PROTOCOL_IDS as readonly string[]).includes(p.protocol_id))
+      .map((p) => {
+        const rules = TIMED_TEST_RULES[p.protocol_id as (typeof TIMED_PROTOCOL_IDS)[number]];
+        return {
+          protocol_id: p.protocol_id, name: p.name, summary: p.protocol_summary, equipment: p.equipment_needed,
+          sided: rules.sided, best_of: rules.bestOf, max_seconds: rules.maxSeconds,
+        };
+      }),
+    timing_methods: TIMING_METHODS,
     skill_families: SKILL_FAMILY_IDS.map((id) => ({ skill_family_id: id, name: SKILL_FAMILY_NAMES[id] })),
     rating_levels: SKILL_RATING_LEVELS,
   };
@@ -193,6 +212,18 @@ export async function POST(request: NextRequest) {
       });
       return NextResponse.json({ ok: true, recorded: [entry] }, { status: 201 });
     }
+    if (body.kind === 'timed_test') {
+      const entries = await recordTimedTestResult(writer, {
+        athleteId,
+        protocolId: body.protocol_id,
+        method: body.method,
+        times: body.times,
+        administeredOn: body.administered_on,
+        note: body.note,
+        today,
+      });
+      return NextResponse.json({ ok: true, recorded: entries }, { status: 201 });
+    }
     if (body.kind === 'skill_ratings') {
       const entries = await recordSkillRatings(writer, {
         athleteId,
@@ -204,7 +235,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, recorded: entries }, { status: 201 });
     }
     throw new ValidationError(
-      "kind must be 'jump', 'skill_ratings', 'skill_rating_pair_review', 'mobility_readings', 'mobility_test_add' or 'mobility_test_active'.",
+      "kind must be 'jump', 'timed_test', 'skill_ratings', 'skill_rating_pair_review', 'mobility_readings', 'mobility_test_add' or 'mobility_test_active'.",
       'ASSESSMENT_KIND_INVALID',
     );
   } catch (error) {
