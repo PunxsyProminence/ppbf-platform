@@ -79,6 +79,7 @@ interface HistoryEntry {
 
 /** One side of a pair from GET skill_ratings_went_back (skillRatingWentBack.ts). */
 interface WentBackRating {
+  assessment_id: string;
   level: number;
   label: string;
   administered_on: string;
@@ -92,6 +93,16 @@ interface WentBackPair {
   compared_with: 'rating_before' | 'same_rater_before';
   earlier: WentBackRating;
   newer: WentBackRating;
+  /** SKREG-2b: marks on this pair, newest first. Absent when they could not be read. */
+  reviews?: PairReview[];
+}
+
+/** One coach's mark that they reviewed a pair (skillRatingPairReviews.ts). */
+interface PairReview {
+  /** "you", a staff name, or a role word; never an account id. */
+  reviewed_by: string;
+  reviewed_at: string;
+  note: string;
 }
 
 interface AssessmentPayload {
@@ -103,6 +114,7 @@ interface AssessmentPayload {
   /** Absent with skill_ratings_went_back_unavailable when the server could not check. */
   skill_ratings_went_back?: WentBackPair[];
   skill_ratings_went_back_unavailable?: boolean;
+  skill_rating_reviews_unavailable?: boolean;
 }
 
 type LoadState = 'idle' | 'loading' | 'loaded' | 'unavailable';
@@ -136,6 +148,9 @@ export default function CoachAssessmentsPage() {
   const [ratings, setRatings] = useState<Record<string, number>>({});
   const [ratingDate, setRatingDate] = useState('');
   const [ratingNote, setRatingNote] = useState('');
+  // SKREG-2b: the one pair whose "Mark reviewed" note is open, and its draft.
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [reviewNote, setReviewNote] = useState('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -249,6 +264,8 @@ export default function CoachAssessmentsPage() {
     setRatings({});
     setRatingDate('');
     setRatingNote('');
+    setReviewing(null);
+    setReviewNote('');
     setMessage(null);
     void loadAthlete(id);
     void loadQueue(id);
@@ -327,10 +344,27 @@ export default function CoachAssessmentsPage() {
     }
   }
 
+  async function submitReview(event: FormEvent, pair: WentBackPair) {
+    event.preventDefault();
+    const ok = await post({
+      kind: 'skill_rating_pair_review',
+      earlier_assessment_id: pair.earlier.assessment_id,
+      newer_assessment_id: pair.newer.assessment_id,
+      note: reviewNote,
+    });
+    if (ok) {
+      setReviewing(null);
+      setReviewNote('');
+      setMessage({ tone: 'ok', text: ok.reloaded ? 'Marked reviewed.' : 'Marked reviewed. The list could not be reloaded; refresh to see it.' });
+    }
+  }
+
   const athleteName = athletes.find((a) => a.athlete_id === athleteId)?.full_name ?? '';
   const levelLabel = (level: number) => data?.rating_levels.find((l) => l.level === level)?.label ?? '';
   const day = (iso: string) => formatGymDay(iso) ?? iso;
   const rated = (r: WentBackRating) => `${r.level} ${r.label} on ${day(r.administered_on)} (${r.rated_by})`;
+  const pairKey = (pair: WentBackPair) => `${pair.earlier.assessment_id}/${pair.newer.assessment_id}`;
+  const reviewedBy = (r: PairReview) => `by ${r.reviewed_by} on ${day(r.reviewed_at)}`;
 
   return (
     <RoleStandaloneView
@@ -516,9 +550,63 @@ export default function CoachAssessmentsPage() {
                         <ul className="space-y-[var(--s1)]">
                           {data.skill_ratings_went_back.map((pair) => (
                             <li key={`${pair.skill_family_id}-${pair.compared_with}`}>
-                              <span className="font-semibold">{pair.skill_family_name}</span>
-                              {pair.compared_with === 'same_rater_before' ? ", against the same rater's earlier rating" : ''}:{' '}
-                              {rated(pair.earlier)}, then {rated(pair.newer)}
+                              <span data-testid="went-back-pair">
+                                <span className="font-semibold">{pair.skill_family_name}</span>
+                                {pair.compared_with === 'same_rater_before' ? ", against the same rater's earlier rating" : ''}:{' '}
+                                {rated(pair.earlier)}, then {rated(pair.newer)}
+                              </span>
+                              {/* SKREG-2b, Jason's Q1 = A: the line stays where it is; a mark
+                                  adds who, when and the note under it. Nothing moves, nothing
+                                  is counted, and no rating changes. */}
+                              {Array.isArray(pair.reviews) ? (
+                                <div className="mt-[var(--s1)] space-y-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
+                                  {pair.reviews.map((r, i) => (
+                                    <div key={i}>
+                                      <p>{i === 0 ? `Reviewed ${reviewedBy(r)}` : `Earlier: reviewed ${reviewedBy(r)}`}</p>
+                                      {r.note && <p className="pl-[var(--s3)]">{r.note}</p>}
+                                    </div>
+                                  ))}
+                                  {reviewing === pairKey(pair) ? (
+                                    <form onSubmit={(event) => void submitReview(event, pair)} className="space-y-[var(--s2)]">
+                                      <div className="field">
+                                        <label htmlFor={`review-${pairKey(pair)}`} className="t-label">
+                                          What do you make of it? For example a hard day, a different standard or a real change. (optional)
+                                        </label>
+                                        <input
+                                          id={`review-${pairKey(pair)}`}
+                                          value={reviewNote}
+                                          maxLength={500}
+                                          onChange={(event) => setReviewNote(event.target.value)}
+                                          className="input"
+                                        />
+                                      </div>
+                                      <div className="flex gap-[var(--s2)]">
+                                        <button type="submit" className="btn min-h-[var(--tap)]" disabled={saving}>Save</button>
+                                        <button
+                                          type="button"
+                                          className="btn btn--ghost min-h-[var(--tap)]"
+                                          onClick={() => { setReviewing(null); setReviewNote(''); }}
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    </form>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="btn btn--ghost min-h-[var(--tap)]"
+                                      disabled={saving}
+                                      onClick={() => { setReviewing(pairKey(pair)); setReviewNote(''); }}
+                                    >
+                                      {pair.reviews.length > 0 ? 'Add another review' : 'Mark reviewed'}
+                                    </button>
+                                  )}
+                                </div>
+                              ) : (
+                                <p className="mt-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
+                                  Could not load whether this was reviewed.
+                                </p>
+                              )}
                             </li>
                           ))}
                         </ul>

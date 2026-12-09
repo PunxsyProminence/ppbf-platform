@@ -175,15 +175,15 @@ describe('listSkillRatingsWentBack (what the route receives)', () => {
         skill_family_id: 'SKILL-01',
         skill_family_name: 'Stance / Guard / Reset',
         compared_with: 'rating_before',
-        earlier: { level: 4, label: 'Applies', administered_on: '2026-11-12', rated_by: 'Alex', rated_by_you: false },
-        newer: { level: 2, label: 'Developing', administered_on: '2026-11-11', rated_by: 'you', rated_by_you: true },
+        earlier: { assessment_id: 'ppbf-skill-rating-skill-01-2', level: 4, label: 'Applies', administered_on: '2026-11-12', rated_by: 'Alex', rated_by_you: false },
+        newer: { assessment_id: 'ppbf-skill-rating-skill-01-1', level: 2, label: 'Developing', administered_on: '2026-11-11', rated_by: 'you', rated_by_you: true },
       },
       {
         skill_family_id: 'SKILL-02',
         skill_family_name: 'Jab System',
         compared_with: 'rating_before',
-        earlier: { level: 5, label: 'Sharp', administered_on: '2026-11-12', rated_by: 'a coach', rated_by_you: false },
-        newer: { level: 3, label: 'Solid', administered_on: '2026-11-11', rated_by: 'an organization admin', rated_by_you: false },
+        earlier: { assessment_id: 'ppbf-skill-rating-skill-02-2', level: 5, label: 'Sharp', administered_on: '2026-11-12', rated_by: 'a coach', rated_by_you: false },
+        newer: { assessment_id: 'ppbf-skill-rating-skill-02-1', level: 3, label: 'Solid', administered_on: '2026-11-11', rated_by: 'an organization admin', rated_by_you: false },
       },
     ]);
     // Names are asked of the CALLER'S organization only, never for the viewer.
@@ -192,7 +192,12 @@ describe('listSkillRatingsWentBack (what the route receives)', () => {
     // No account id in what the route is handed.
     const text = JSON.stringify(items);
     for (const account of [VIEWER, NAMED, ELSEWHERE, DELETED]) expect(text).not.toContain(account);
-    expect(text).not.toContain('assessment_id');
+    // SKREG-2b: each side names its own rating row, so a coach can mark the pair reviewed;
+    // the history already gives these ids to the same roles. Nothing else was added.
+    for (const side of [items[0].earlier, items[0].newer]) {
+      expect(Object.keys(side).sort()).toEqual(
+        ['administered_on', 'assessment_id', 'label', 'level', 'rated_by', 'rated_by_you']);
+    }
   });
 
   test('a rater with no active membership here now (a coach who has left) is a role word and is not looked up', async () => {

@@ -18,6 +18,8 @@ import {
   setMobilityTestActive,
 } from '@/src/server/pilot/mobilityTests';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
+import { ConflictError } from '@/src/server/pilot/errors';
+import { listSkillRatingPairReviews, recordSkillRatingPairReview } from '@/src/server/pilot/skillRatingPairReviews';
 import { listSkillRatingsWentBack } from '@/src/server/pilot/skillRatingWentBack';
 
 jest.mock('@/src/server/pilot/http', () => {
@@ -59,6 +61,13 @@ jest.mock('@/src/server/pilot/skillRatingWentBack', () => {
   return { ...actual, listSkillRatingsWentBack: jest.fn() };
 });
 
+jest.mock('@/src/server/pilot/skillRatingPairReviews', () => {
+  const actual = jest.requireActual('@/src/server/pilot/skillRatingPairReviews');
+  return { ...actual, listSkillRatingPairReviews: jest.fn(), recordSkillRatingPairReview: jest.fn() };
+});
+
+const reviewsMock = listSkillRatingPairReviews as jest.MockedFunction<typeof listSkillRatingPairReviews>;
+const recordReviewMock = recordSkillRatingPairReview as jest.MockedFunction<typeof recordSkillRatingPairReview>;
 const wentBackMock = listSkillRatingsWentBack as jest.MockedFunction<typeof listSkillRatingsWentBack>;
 const mobilityAddMock = addMobilityTest as jest.MockedFunction<typeof addMobilityTest>;
 const mobilityEnsureMock = ensureMobilityStarterTests as jest.MockedFunction<typeof ensureMobilityStarterTests>;
@@ -108,6 +117,7 @@ beforeEach(() => {
   mobilityReadingsMock.mockResolvedValue({ readings: [], truncated: false });
   mobilityEnsureMock.mockResolvedValue(undefined);
   wentBackMock.mockResolvedValue([]);
+  reviewsMock.mockImplementation(async (_org, _athlete, pairs) => pairs.map((pair) => ({ ...pair, reviews: [] })));
 });
 
 describe('GET /api/pilot/coach/assessments', () => {
@@ -157,15 +167,15 @@ describe('GET /api/pilot/coach/assessments', () => {
       skill_family_id: 'SKILL-02' as const,
       skill_family_name: 'Jab System',
       compared_with: 'rating_before' as const,
-      earlier: { level: 4, label: 'Applies', administered_on: '2026-11-03', rated_by: 'a coach', rated_by_you: false },
-      newer: { level: 2, label: 'Developing', administered_on: '2026-12-01', rated_by: 'you', rated_by_you: true },
+      earlier: { assessment_id: 'r-early', level: 4, label: 'Applies', administered_on: '2026-11-03', rated_by: 'a coach', rated_by_you: false },
+      newer: { assessment_id: 'r-late', level: 2, label: 'Developing', administered_on: '2026-12-01', rated_by: 'you', rated_by_you: true },
     };
     wentBackMock.mockResolvedValue([pair]);
     const response = await GET(getRequest('?athlete_id=ath-1'));
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(wentBackMock).toHaveBeenCalledWith('org-1', 'ath-1', 'acct-coach');
-    expect(body.skill_ratings_went_back).toEqual([pair]);
+    expect(body.skill_ratings_went_back).toEqual([{ ...pair, reviews: [] }]);
     expect(body.skill_ratings_went_back_unavailable).toBeUndefined();
     // No account id anywhere in the response, the viewer's included.
     expect(JSON.stringify(body)).not.toContain('acct-coach');
@@ -187,7 +197,92 @@ describe('GET /api/pilot/coach/assessments', () => {
     expect(body.skill_ratings_went_back).toBeUndefined();
     expect(body.skill_ratings_went_back_unavailable).toBe(true);
     expect(errorSpy).toHaveBeenCalledWith('coach assessments: went-back read failed', 'Error');
+    expect(reviewsMock).not.toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+});
+
+// SKREG-2b: a coach marks a shown pair reviewed.
+describe('marked reviewed (SKREG-2b)', () => {
+  const pair = {
+    skill_family_id: 'SKILL-02' as const,
+    skill_family_name: 'Jab System',
+    compared_with: 'rating_before' as const,
+    earlier: { assessment_id: 'r-early', level: 4, label: 'Applies', administered_on: '2026-11-03', rated_by: 'a coach', rated_by_you: false },
+    newer: { assessment_id: 'r-late', level: 2, label: 'Developing', administered_on: '2026-12-01', rated_by: 'you', rated_by_you: true },
+  };
+  const review = { reviewed_by: 'you', reviewed_by_you: true, reviewed_at: '2026-12-09T10:00:00.000Z', note: 'A hard day.' };
+  const markBody = { athlete_id: 'ath-1', kind: 'skill_rating_pair_review', earlier_assessment_id: 'r-early', newer_assessment_id: 'r-late', note: 'A hard day.' };
+
+  test('GET reads the marks for exactly the pairs shown, in the principal\'s organization', async () => {
+    wentBackMock.mockResolvedValue([pair]);
+    reviewsMock.mockResolvedValue([{ ...pair, reviews: [review] }]);
+    const response = await GET(getRequest('?athlete_id=ath-1&organization_id=org-other'));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(reviewsMock).toHaveBeenCalledWith('org-1', 'ath-1', [pair], 'acct-coach');
+    expect(body.skill_ratings_went_back).toEqual([{ ...pair, reviews: [review] }]);
+    expect(body.skill_rating_reviews_unavailable).toBeUndefined();
+    expect(JSON.stringify(body)).not.toContain('acct-coach');
+  });
+
+  test('GET with a failed marks read keeps the pairs, without marks, and says so', async () => {
+    wentBackMock.mockResolvedValue([pair]);
+    reviewsMock.mockRejectedValue(new Error('relation does not exist'));
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const response = await GET(getRequest('?athlete_id=ath-1'));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.skill_ratings_went_back).toEqual([pair]);
+    expect(body.skill_rating_reviews_unavailable).toBe(true);
+    expect(body.skill_ratings_went_back_unavailable).toBeUndefined();
+    expect(errorSpy).toHaveBeenCalledWith('coach assessments: reviews read failed', 'Error');
+    errorSpy.mockRestore();
+  });
+
+  test.each(['coach', 'organization_admin', 'admin'] as const)(
+    'POST records one mark as a %s, in the session\'s gym and membership role, and writes no rating',
+    async (role) => {
+      principalMock.mockResolvedValue(principal(role));
+      recordReviewMock.mockResolvedValue(undefined);
+      const response = await POST(postRequest({ ...markBody, organization_id: 'org-other' }));
+      expect(response.status).toBe(201);
+      expect(accessMock).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }), 'ath-1');
+      expect(recordReviewMock).toHaveBeenCalledWith(
+        { organizationId: 'org-1', accountId: 'acct-coach', role },
+        { athleteId: 'ath-1', earlierAssessmentId: 'r-early', newerAssessmentId: 'r-late', note: 'A hard day.' },
+      );
+      expect(ensureMock).not.toHaveBeenCalled();
+      expect(ratingsMock).not.toHaveBeenCalled();
+      expect(jumpMock).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(['athlete', 'parent', 'board', 'platform_owner', 'staff', 'volunteer'] as const)(
+    'a %s can neither mark nor read marks, refused before the gate',
+    async (role) => {
+      principalMock.mockResolvedValue(principal(role));
+      expect((await POST(postRequest(markBody))).status).toBe(403);
+      expect((await GET(getRequest('?athlete_id=ath-1'))).status).toBe(403);
+      expect(accessMock).not.toHaveBeenCalled();
+      expect(recordReviewMock).not.toHaveBeenCalled();
+      expect(reviewsMock).not.toHaveBeenCalled();
+    },
+  );
+
+  test('an athlete the coach may not reach is refused before any mark is read or written', async () => {
+    accessMock.mockRejectedValue(new Error('Forbidden: coach is not assigned to athlete'));
+    expect((await POST(postRequest({ ...markBody, athlete_id: 'ath-other' }))).status).toBe(403);
+    expect((await GET(getRequest('?athlete_id=ath-other'))).status).toBe(403);
+    expect(recordReviewMock).not.toHaveBeenCalled();
+    expect(reviewsMock).not.toHaveBeenCalled();
+  });
+
+  test('a pair no longer shown answers 409 with the module\'s own words', async () => {
+    recordReviewMock.mockRejectedValue(new ConflictError('This pair is no longer shown.', 'SKILL_RATING_REVIEW_PAIR_NOT_SHOWN'));
+    const response = await POST(postRequest(markBody));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'This pair is no longer shown.', code: 'SKILL_RATING_REVIEW_PAIR_NOT_SHOWN' });
   });
 });
 
