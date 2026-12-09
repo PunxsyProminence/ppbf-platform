@@ -1,4 +1,4 @@
-import { gymDayIso } from '@/src/lib/gymTime';
+import { GYM_TIME_ZONE, gymDayIso } from '@/src/lib/gymTime';
 
 import { query } from './db';
 import { MIN_ATTEMPTS_PER_SIDE } from './falseProgress';
@@ -6,7 +6,8 @@ import type { AttemptDirection } from './trainingAttempts';
 
 // Start and end of a session (lane FATIGUE-1, CAP-D-021; plan
 // docs/current/FATIGUE1_PLAN.md, OVERWATCH GO on #2520). For ONE athlete, the
-// first 3 and the last 3 attempts of one measure in one session, side by side,
+// first 3 and the last 3 attempts of one measure in one session, side by side
+// (first and last as LOGGED: attempted_at is when the attempt was saved),
 // read the right way round for each attempt's stored direction. It says what
 // changed, never why: no score, no grade, no label of the athlete, no fatigue
 // verdict. It stores nothing and changes nothing.
@@ -139,6 +140,14 @@ export function readingOf(direction: AttemptDirection, difference: number): Star
   return (difference > 0) === higherIsBetter ? 'better' : 'not_as_good';
 }
 
+/** Which session an attempt belongs to: its recorded session id, else its gym day. */
+function sessionOf(row: StartEndRow): { key: string; recorded: boolean } {
+  const recordedId = row.context_id?.trim() ? row.context_id.trim() : null;
+  return recordedId !== null
+    ? { key: `id:${recordedId}`, recorded: true }
+    : { key: `day:${gymDayIso(row.attempted_at) ?? ''}`, recorded: false };
+}
+
 /** Pure: groups one athlete's session attempts and compares the first and last
  * three of each group that has enough. Exported for tests. */
 export function compareStartEnd(rows: readonly StartEndRow[]): {
@@ -147,12 +156,10 @@ export function compareStartEnd(rows: readonly StartEndRow[]): {
 } {
   const groups = new Map<string, { recorded: boolean; rows: StartEndRow[] }>();
   for (const row of rows) {
-    const recordedId = row.context_id?.trim() ? row.context_id.trim() : null;
-    const day = gymDayIso(row.attempted_at) ?? '';
-    const session = recordedId !== null ? `id:${recordedId}` : `day:${day}`;
+    const session = sessionOf(row);
     // Direction is part of the key: two directions are never mixed.
-    const key = JSON.stringify([session, row.metric_kind, row.direction]);
-    const group = groups.get(key) ?? { recorded: recordedId !== null, rows: [] };
+    const key = JSON.stringify([session.key, row.metric_kind, row.direction]);
+    const group = groups.get(key) ?? { recorded: session.recorded, rows: [] };
     group.rows.push(row);
     groups.set(key, group);
   }
@@ -220,11 +227,18 @@ export async function getSessionStartEnd(
      from pilot.v_training_attempts_effective v
      where v.organization_id = $1 and v.athlete_id = $2
        and v.context_type = 'session'
-       and v.attempted_at >= now() - make_interval(days => $3)
+       -- From the gym's midnight N days ago, so the oldest day is read whole.
+       and v.attempted_at >= ((now() at time zone '${GYM_TIME_ZONE}')::date - $3::int)::timestamp
+                             at time zone '${GYM_TIME_ZONE}'
      order by v.attempted_at desc, v.attempt_id desc
      limit $4`,
     [organizationId, athleteId, days, START_END_READ_LIMIT],
   );
-  const { comparisons, too_small_groups } = compareStartEnd(rows);
-  return { days, comparisons, too_small_groups, read_full: rows.length >= START_END_READ_LIMIT };
+  // A full read may have cut the oldest session read partway through, so its
+  // "first 3" would not be its start: that session is left out entirely.
+  const readFull = rows.length >= START_END_READ_LIMIT;
+  const cut = readFull && rows.length > 0 ? sessionOf(rows[rows.length - 1]).key : null;
+  const kept = cut === null ? rows : rows.filter((row) => sessionOf(row).key !== cut);
+  const { comparisons, too_small_groups } = compareStartEnd(kept);
+  return { days, comparisons, too_small_groups, read_full: readFull };
 }

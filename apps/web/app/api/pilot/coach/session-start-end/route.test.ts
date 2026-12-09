@@ -127,6 +127,8 @@ test('coach, organization_admin and admin read it, bound to their organization a
     expect(params.slice(0, 3)).toEqual(['org-7', 'ath-9', 60]);
     expect(sql).toMatch(/v\.organization_id = \$1 and v\.athlete_id = \$2/);
     expect(sql).toMatch(/v\.context_type = 'session'/);
+    // The period starts at the gym's midnight N days ago, so the oldest day is read whole.
+    expect(sql).toMatch(/now\(\) at time zone 'America\/New_York'\)::date - \$3::int\)::timestamp\s+at time zone 'America\/New_York'/);
     expect(sql).not.toMatch(/\bnote\b|review_reason|did_not_hold|\bheld\b|recorded_by|athlete_name/);
   }
 });
@@ -188,6 +190,9 @@ test('time (at_most) is better lower and reps (at_least) better higher; directio
   expect(slower.comparisons[0].direction).toBe('at_most');
   expect(slower.comparisons[0].difference).toBeCloseTo(7.667, 3);
   expect(slower.comparisons[0].reading).toBe('not_as_good');
+  // Met under 60 s at the start, missed over it at the end: the writer's at_most verdict, not achieved >= target.
+  expect(slower.comparisons[0].first_tally).toEqual({ met: 3, targeted: 3 });
+  expect(slower.comparisons[0].last_tally).toEqual({ met: 0, targeted: 3 });
 
   const faster = await readout([64, 63, 62, 55, 56, 55].map((s, i) => time(i, s)));
   expect(faster.comparisons[0].reading).toBe('better');
@@ -270,4 +275,15 @@ test('nothing but the whitelist leaves the server', async () => {
   const text = JSON.stringify(body);
   for (const secret of ['Private Name', 'private', 'acct-', 'att-', 'ath-1']) expect(text).not.toContain(secret);
   expect(body.read_full).toBe(false);
+});
+
+test('a full read leaves out the oldest session read, which may have lost its start', async () => {
+  const at = (day: number, second: number) => new Date(Date.UTC(2026, 11, day, 15, 0, second)).toISOString();
+  // 1990 attempts on 3 Dec, then the 10 newest of 2 Dec's session: 2000 rows, the read limit.
+  const dec3 = Array.from({ length: 1990 }, (_, i) => row(0, 12, { attempted_at: at(3, i) }));
+  const dec2 = Array.from({ length: 10 }, (_, i) => row(0, 12, { attempted_at: at(2, i) }));
+  const body = await readout([...dec2, ...dec3]);
+  expect(body.read_full).toBe(true);
+  expect(body.comparisons.map((c: { gym_day: string }) => c.gym_day)).toEqual(['2026-12-03']);
+  expect(body.too_small_groups).toBe(0);
 });
