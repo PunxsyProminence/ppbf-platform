@@ -98,13 +98,16 @@ describe('RECOVER-1 attemptRecovery', () => {
 
   test('4. corrected, disputed, partly done and measured follow the effective verdict and the partial rule', () => {
     // Corrected to a make: raw made false is not read; effective made true is.
-    const corrected = classifyAttempt({ ...row({ achieved: '8' }), review_state: 'corrected', effective_achieved_value: '10', effective_made: true });
+    // The rows carry the source fields too (as the attempts GET returns them);
+    // a reader of the raw fields would get these wrong.
+    const raw = (made: boolean, achieved: string) => ({ made, target_value: '10', achieved_value: achieved });
+    const corrected = classifyAttempt({ ...row({ achieved: '8' }), ...raw(false, '8'), review_state: 'corrected', effective_achieved_value: '10', effective_made: true } as RecoveryAttemptRow);
     expect(corrected.outcome).toBe('made');
     // Corrected to a miss.
-    const correctedMiss = classifyAttempt({ ...row({ achieved: '10' }), review_state: 'corrected', effective_achieved_value: '8', effective_made: false });
+    const correctedMiss = classifyAttempt({ ...row({ achieved: '10' }), ...raw(true, '10'), review_state: 'corrected', effective_achieved_value: '8', effective_made: false } as RecoveryAttemptRow);
     expect(correctedMiss.outcome).toBe('missed');
     // Disputed: the view empties target, achieved and verdict.
-    const disputed = classifyAttempt({ ...row(), review_state: 'disputed', effective_target_value: null, effective_achieved_value: null, effective_made: null });
+    const disputed = classifyAttempt({ ...row(), ...raw(false, '8'), review_state: 'disputed', effective_target_value: null, effective_achieved_value: null, effective_made: null } as RecoveryAttemptRow);
     expect(disputed.outcome).toBe('disputed');
     // Partly done: the server's made stays as computed (false here) -- still neither.
     const partly = classifyAttempt({ ...row({ achieved: '8' }), partial_held: 'feet', partial_did_not_hold: 'hands' });
