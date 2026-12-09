@@ -262,3 +262,34 @@ Checked, not answered in: `docs/current/OWNER_DECISIONS.md` (grep `fatigue`,
 `docs/content-review/w4-sizing/W4_SIZING.md` (grep `CAP-D-021`, `fatigue`: no
 hit); this brief; `CORE_CAPABILITY_CONFIRM_2026-12.md:41`; this PR's comments
 (none yet).
+
+## 8. GO, split and build state
+
+**GO.** OVERWATCH on #2520 (comment 7552868923, 2026-12-09): GO as planned at
+`97e80eae`; Q = A, on one condition: group by the recorded session id where
+one exists, and where attempts are grouped by gym day the label says so (for
+example "Session attempts on 3 Dec") and never reads as one named session.
+Split at 400 accepted as written.
+
+**Split (section 5's rule).** The whole build measured about 500 changed lines
+outside tests (module 230, route 44, inventory 30, panel 190, page 2), over 400,
+so it is two PRs:
+
+- **FATIGUE-1a (#2520, this PR):** `src/server/pilot/sessionStartEnd.ts`,
+  `app/api/pilot/coach/session-start-end/route.ts` and its test, the
+  `apiRouteInventory.json` entry, this plan. 304 changed lines outside tests
+  and docs. No screen calls the route until 1b.
+- **FATIGUE-1b (new draft PR after 1a merges):** `components/SessionStartEndPanel.tsx`
+  and its test, and the panel on `app/coach/transfer-check/page.tsx` (import +
+  one element). The panel is written and its suite passes locally (6/6); it is
+  held back until 1a merges.
+
+**The condition, as built.** The answer carries `grouped_by`
+(`recorded_session` or `gym_day`) and the gym day; the recorded session id text
+itself is never returned. The 1b panel labels a gym-day group "Session attempts
+on Dec 3" and a recorded one "Recorded session, Dec 3".
+
+**One wording change from section 2:** "N other sessions had fewer than 6
+attempts of one measure" would be wrong when the same session has a comparison
+for another measure, so 1b says "N other measures in a session had fewer than
+6 attempts."
