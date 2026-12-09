@@ -455,8 +455,8 @@ describe('assessment results against real Postgres', () => {
       skill_family_id: 'SKILL-02',
       skill_family_name: 'Jab System',
       compared_with: 'rating_before',
-      earlier: { level: 4, label: 'Applies', administered_on: '2026-10-02', rated_by: 'you', rated_by_you: true },
-      newer: { level: 2, label: 'Developing', administered_on: '2026-10-03', rated_by: 'Named coach', rated_by_you: false },
+      earlier: { assessment_id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f-]{27}$/), level: 4, label: 'Applies', administered_on: '2026-10-02', rated_by: 'you', rated_by_you: true },
+      newer: { assessment_id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f-]{27}$/), level: 2, label: 'Developing', administered_on: '2026-10-03', rated_by: 'Named coach', rated_by_you: false },
     });
     // Read by another account in this gym: coach A has no membership row here, so is a role word, never named.
     const asOther = await listSkillRatingsWentBack(ORG_A, ATHLETE_A, 'acct-assessres-nobody');

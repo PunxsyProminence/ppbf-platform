@@ -240,6 +240,7 @@ PR SKREG-2b:
 | `apps/web/app/coach/assessments/page.test.tsx` | test |
 | `apps/web/src/server/pilot/apiRouteInventory.json` | registration, notes only |
 | `docs/current/SKREG2_PLAN.md` | this plan (2b re-read, Q1 answer) |
+| `apps/web/src/server/pilot/assessmentResults.pg.test.ts` | test: `assessment_id` on the one exact SKREG-1 pair (:454-460) only (OVERWATCH on #2516, c7538107690 = A) |
 
 `infra/azure/` and `apps/web/src/server/pilot/` are migration-path prefixes in
 `scripts/ci-classify-paths.mjs` (:148-149), so both PRs touch a path that runs
