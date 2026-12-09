@@ -748,6 +748,7 @@
     "test:migrations:drill-versioning": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/drillVersioning.pg.test.ts --testTimeout=180000",
     "test:migrations:dead-schema-removal": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/deadSchemaRemoval.pg.test.ts --testTimeout=180000",
     "test:migrations:drill-library-v3": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/drillLibraryV3.pg.test.ts --testTimeout=180000",
+    "test:migrations:constraint-library": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/constraintLibrary.pg.test.ts --testTimeout=300000",
     "test:migrations:activity-log": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/activityLog.pg.test.ts --testTimeout=180000",
     "test:migrations:assessment-protocols": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentProtocols.pg.test.ts --testTimeout=180000",
     "test:migrations:assessment-results": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/assessmentResults.pg.test.ts --testTimeout=180000",

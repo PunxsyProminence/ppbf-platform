@@ -95,12 +95,15 @@ in alphabetical order of their text. No AI.
   - ` · draft, not floor-validated` when the level's `authoring_state` is not
     `authored` (the words of `DrillDetail.tsx:314-316`);
   - the AI-draft mark "DRAFT, FOR COACH REVIEW" when that level's label says
-    draft, or "(draft status not checked)" when the version has a label row that
-    records nothing for the level -- the same rule and words as the drill page
+    draft, and "(draft status not checked)" when nothing records it: the
+    version's label row is silent on the level, the version has no label row,
+    or the read failed -- the same rule and words as the drill page
     (`drillFieldDrafts`, `drillLibraryV3.ts:523-538`; `DraftMark`,
-    `DrillDetail.tsx:369-381`; `sessionScriptWords.ts:107-109`), and nothing
-    when the version has no label row, as the drill page shows nothing then
-    (`DrillDetail.tsx:117`).
+    `DrillDetail.tsx:369-381`; `sessionScriptWords.ts:107-109`; for a version
+    with no label row the drill page says it once under its header,
+    `DrillDetail.tsx:116-117,167`, and this view says it on each level line).
+    Built 2026-12-09: the plan first read "nothing when the version has no
+    label row", which was wrong about the drill page.
   - Adoption words are the drill page's own `LIFECYCLE_LABELS`
     (`app/coach/drills/page.tsx:52-64`: "Not adopted", "Operational in this
     gym", "Retired in this gym", "Withdrawn", ...), from the same

@@ -6149,6 +6149,36 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/constraint-library/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/constraint-library",
+    "gate": "requirePrincipal + requireRole(COACHING_CONTENT_READER_ROLES) + requireRole([coach, organization_admin])",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Reads the constraint texts of the current drill library scale levels, grouped, with the drill levels that use each (reference content, no athlete data). Coach and organization admin only, the drill-library route author set (drill-library/route.ts isAuthor); lane CONSTR-1.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...COACHING_CONTENT_READER_ROLES]>",
+        "coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/cue-library/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/cue-library",
