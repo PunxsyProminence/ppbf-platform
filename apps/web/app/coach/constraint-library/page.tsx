@@ -142,9 +142,11 @@ export default function ConstraintLibraryPage() {
               <ul className="space-y-[var(--s4)]">
                 {shown.map((entry) => (
                   <li key={entry.text} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
-                    <h2 className="t-body font-semibold text-[color:var(--bone-100)]">&ldquo;{entry.text}&rdquo;</h2>
+                    {/* pre-wrap: two entries can differ only in the spacing or line breaks inside their text
+                        (different wording is never merged), so the spacing is shown as written. */}
+                    <h2 className="t-body whitespace-pre-wrap font-semibold text-[color:var(--bone-100)]">&ldquo;{entry.text}&rdquo;</h2>
                     {entry.also_written.length > 0 && (
-                      <p className="t-body mt-[var(--s1)] text-[color:var(--bone-300)]">
+                      <p className="t-body mt-[var(--s1)] whitespace-pre-wrap text-[color:var(--bone-300)]">
                         Also written as: {entry.also_written.map((text) => `“${text}”`).join(', ')}
                       </p>
                     )}
