@@ -2,7 +2,7 @@
 // test and coach skill ratings) against the assessment-protocols migration.
 //
 // What only a real database can prove:
-// 1. ensurePpbfAssessmentProtocols creates the gym's 14 protocol rows, is
+// 1. ensurePpbfAssessmentProtocols creates the gym's protocol rows, is
 //    idempotent, and never overwrites a row that already exists.
 // 2. A jump result and a sheet of skill ratings land on pilot.assessments
 //    with the protocol foreign key satisfied, and a bad rating sheet writes
@@ -16,6 +16,10 @@
 //    another athlete, another organization and a soft-deleted athlete, hands
 //    back no account id, and writes nothing. Staff names are stubbed here;
 //    who getStaffDisplayName names is coachDisplayName.pg.test.ts's to prove.
+// 5. ATHL-1: a timed-test save (10-m sprint, 505 per turning foot, 4 x 10 m
+//    shuttle) lands through the jumps' insert, whole or not at all, reads back
+//    as kind 'timed' without changing any jump or rating entry, and is bound to
+//    the writer's organization and a live athlete.
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -58,6 +62,7 @@ import {
   listAthleteAssessmentHistory,
   recordJumpResult,
   recordSkillRatings,
+  recordTimedTestResult,
   skillRubricProtocolId,
 } from './assessmentResults';
 
@@ -232,7 +237,7 @@ describe('assessment results against real Postgres', () => {
     await client.end();
   });
 
-  test('ensure creates all 14 protocols for the org only, is idempotent, and never overwrites', async () => {
+  test('ensure creates all the gym\'s protocols for the org only, is idempotent, and never overwrites', async () => {
     await ensurePpbfAssessmentProtocols(ORG_A);
     await client.query(
       `update pilot.assessment_protocols set protocol_summary = 'coach edited'
@@ -247,10 +252,10 @@ describe('assessment results against real Postgres', () => {
        from pilot.assessment_protocols order by protocol_id`,
     );
     expect(rows.rows).toHaveLength(PPBF_ASSESSMENT_PROTOCOLS.length);
-    // Two jumps, the 20-m shuttle (OD-2026-10-17-026) and twelve skill families.
-    expect(PPBF_ASSESSMENT_PROTOCOLS).toHaveLength(15);
+    // Two jumps, the 20-m shuttle (OD-2026-10-17-026), the three ATHL-1 timed tests and twelve skill families.
+    expect(PPBF_ASSESSMENT_PROTOCOLS).toHaveLength(18);
     expect(rows.rows.every((r) => r.organization_id === ORG_A)).toBe(true);
-    expect(rows.rows.filter((r) => r.measure_kind === 'physical_test')).toHaveLength(3);
+    expect(rows.rows.filter((r) => r.measure_kind === 'physical_test')).toHaveLength(6);
     expect(rows.rows.filter((r) => r.measure_kind === 'skill_rubric')).toHaveLength(12);
     expect(rows.rows.find((r) => r.protocol_id === 'ppbf-jump-cmj-height')?.protocol_summary).toBe('coach edited');
     // No invented measurement properties.
@@ -481,4 +486,66 @@ describe('assessment results against real Postgres', () => {
     // Reading changed no row.
     expect(await snapshot()).toEqual(before);
   });
+
+  test('ATHL-1: timed tests are saved whole through the jumps\' insert and read back as their own kind', async () => {
+    const before = await listAthleteAssessmentHistory(ORG_A, ATHLETE_A);
+
+    const sprint = await recordTimedTestResult(WRITER_A, {
+      athleteId: ATHLETE_A, protocolId: 'ppbf-sprint-10m', method: 'stopwatch', times: [{ seconds: 2.137 }],
+      administeredOn: '2026-10-03', note: 'indoor floor', today: TODAY,
+    });
+    expect(sprint).toEqual([expect.objectContaining({
+      kind: 'timed', protocol_id: 'ppbf-sprint-10m', administered_on: '2026-10-03', value: 2.14,
+      skill_family_id: null, shuttle: null, assessor_role: 'coach', note: 'indoor floor',
+      timing: { method: 'stopwatch', side: 'none', best_of: 3 },
+    })]);
+
+    const turns = await recordTimedTestResult(WRITER_A, {
+      athleteId: ATHLETE_A, protocolId: 'ppbf-cod-505-5m', method: 'phone_app',
+      times: [{ side: 'left', seconds: 2.61 }, { side: 'right', seconds: 2.55 }], today: TODAY,
+    });
+    expect(turns.map((t) => [t.timing?.side, t.value]).sort()).toEqual([['left', 2.61], ['right', 2.55]]);
+    const shuttle = await recordTimedTestResult(WRITER_A, {
+      athleteId: ATHLETE_A, protocolId: 'ppbf-shuttle-4x10m', method: 'stopwatch', times: [{ seconds: 11.4 }], today: TODAY,
+    });
+    expect(shuttle[0].timing).toEqual({ method: 'stopwatch', side: 'none', best_of: 1 });
+
+    // Stored as the family read will see it: fixed choices only in result; the note in the staff-only column.
+    const stored = await client.query(
+      `select result, assessment_type, administration_kind, protocol_version, conditions_note, assessor_account_id
+       from pilot.assessments where organization_id = $1 and protocol_id = 'ppbf-sprint-10m'`,
+      [ORG_A],
+    );
+    expect(stored.rows).toEqual([{
+      result: { value: 2.14, unit: 's', best_of: 3, method: 'stopwatch', side: 'none' },
+      assessment_type: 'physical_test', administration_kind: 'ad_hoc', protocol_version: 1,
+      conditions_note: 'indoor floor', assessor_account_id: COACH_A,
+    }]);
+
+    // The earlier jump and rating entries read back exactly as before.
+    const after = await listAthleteAssessmentHistory(ORG_A, ATHLETE_A);
+    expect(after.entries.filter((e) => e.kind !== 'timed')).toEqual(before.entries);
+    expect(after.entries.filter((e) => e.kind === 'timed')).toHaveLength(4);
+    expect(after.entries.filter((e) => e.kind === 'skill_rating').every((e) => e.skill_family_id !== null)).toBe(true);
+    expect(before.entries.every((e) => !('timing' in e))).toBe(true);
+
+    // Another athlete's, another organization's and a deleted athlete's records stay apart.
+    expect((await listAthleteAssessmentHistory(ORG_A, ATHLETE_A2)).entries.some((e) => e.kind === 'timed')).toBe(false);
+    expect(await listAthleteAssessmentHistory(ORG_B, ATHLETE_A)).toEqual({ entries: [], truncated: false });
+    const count = async () => (await client.query('select count(*)::int as n from pilot.assessments')).rows[0].n;
+    const n = await count();
+    await expect(recordTimedTestResult(WRITER_A, {
+      athleteId: ATHLETE_B, protocolId: 'ppbf-sprint-10m', method: 'stopwatch', times: [{ seconds: 2.2 }], today: TODAY,
+    })).rejects.toThrow(/^Forbidden/);
+    await expect(recordTimedTestResult(WRITER_A, {
+      athleteId: ATHLETE_DELETED, protocolId: 'ppbf-sprint-10m', method: 'stopwatch', times: [{ seconds: 2.2 }], today: TODAY,
+    })).rejects.toThrow(/^Forbidden/);
+    // A 505 save with one bad time writes neither.
+    await expect(recordTimedTestResult(WRITER_A, {
+      athleteId: ATHLETE_A, protocolId: 'ppbf-cod-505-5m', method: 'phone_app',
+      times: [{ side: 'left', seconds: 2.6 }, { side: 'right', seconds: 31 }], today: TODAY,
+    })).rejects.toThrow(/seconds/);
+    expect(await count()).toBe(n);
+  });
 });
+

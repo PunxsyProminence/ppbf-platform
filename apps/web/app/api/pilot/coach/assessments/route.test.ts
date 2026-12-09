@@ -7,6 +7,7 @@ import {
   listAthleteAssessmentHistory,
   recordJumpResult,
   recordSkillRatings,
+  recordTimedTestResult,
 } from '@/src/server/pilot/assessmentResults';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import {
@@ -40,8 +41,12 @@ jest.mock('@/src/server/pilot/assessmentResults', () => {
     listAthleteAssessmentHistory: jest.fn(),
     recordJumpResult: jest.fn(),
     recordSkillRatings: jest.fn(),
+    recordTimedTestResult: jest.fn(),
   };
 });
+const actualRecordTimed = (jest.requireActual('@/src/server/pilot/assessmentResults') as {
+  recordTimedTestResult: typeof recordTimedTestResult;
+}).recordTimedTestResult;
 
 jest.mock('@/src/server/pilot/mobilityTests', () => {
   const actual = jest.requireActual('@/src/server/pilot/mobilityTests');
@@ -83,6 +88,7 @@ const ensureMock = ensurePpbfAssessmentProtocols as jest.MockedFunction<typeof e
 const historyMock = listAthleteAssessmentHistory as jest.MockedFunction<typeof listAthleteAssessmentHistory>;
 const jumpMock = recordJumpResult as jest.MockedFunction<typeof recordJumpResult>;
 const ratingsMock = recordSkillRatings as jest.MockedFunction<typeof recordSkillRatings>;
+const timedMock = recordTimedTestResult as jest.MockedFunction<typeof recordTimedTestResult>;
 
 function principal(role: PilotPrincipal['role']): PilotPrincipal {
   return {
@@ -422,5 +428,78 @@ describe('mobility tests (PHYS-1a)', () => {
     }));
     expect(response.status).toBe(403);
     for (const write of mobilityWrites()) expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe('timed tests (ATHL-1)', () => {
+  const sprint = { athlete_id: 'ath-1', kind: 'timed_test', protocol_id: 'ppbf-sprint-10m', method: 'phone_app', times: [{ seconds: 2.14 }] };
+
+  test('GET offers the three timed tests and the timing methods, behind the same gate', async () => {
+    const response = await GET(getRequest('?athlete_id=ath-1'));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(accessMock).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }), 'ath-1');
+    expect(body.timed_protocols.map((p: { protocol_id: string; sided: boolean; best_of: number }) => [p.protocol_id, p.sided, p.best_of]))
+      .toEqual([['ppbf-sprint-10m', false, 3], ['ppbf-cod-505-5m', true, 3], ['ppbf-shuttle-4x10m', false, 1]]);
+    expect(body.timing_methods.map((m: { id: string }) => m.id)).toEqual(['phone_app', 'stopwatch', 'timing_gates', 'other']);
+    // The jump picker still offers the jumps only.
+    expect(body.jump_protocols.map((p: { protocol_id: string }) => p.protocol_id)).toEqual(['ppbf-jump-cmj-height', 'ppbf-jump-broad-distance']);
+    expect(ensureMock).not.toHaveBeenCalled();
+  });
+
+  test('POST timed_test writes through the module after the gate and the protocol ensure, with the session\'s gym and role', async () => {
+    timedMock.mockResolvedValue([]);
+    const response = await POST(postRequest({ ...sprint, administered_on: '2026-12-01', note: 'indoor floor' }));
+    expect(response.status).toBe(201);
+    expect(accessMock).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1' }), 'ath-1');
+    expect(ensureMock).toHaveBeenCalledWith('org-1');
+    expect(timedMock).toHaveBeenCalledWith(
+      { organizationId: 'org-1', accountId: 'acct-coach', role: 'coach' },
+      expect.objectContaining({
+        athleteId: 'ath-1', protocolId: 'ppbf-sprint-10m', method: 'phone_app', times: [{ seconds: 2.14 }],
+        administeredOn: '2026-12-01', note: 'indoor floor',
+      }),
+    );
+    expect(ensureMock.mock.invocationCallOrder[0]).toBeLessThan(timedMock.mock.invocationCallOrder[0]);
+    expect(jumpMock).not.toHaveBeenCalled();
+  });
+
+  test.each(['athlete', 'parent', 'board', 'platform_owner'] as const)('the %s role is refused before the gate and any write', async (role) => {
+    principalMock.mockResolvedValue(principal(role));
+    const response = await POST(postRequest(sprint));
+    expect(response.status).toBe(403);
+    expect(accessMock).not.toHaveBeenCalled();
+    expect(ensureMock).not.toHaveBeenCalled();
+    expect(timedMock).not.toHaveBeenCalled();
+  });
+
+  test('an unreachable athlete is refused before any write', async () => {
+    accessMock.mockRejectedValue(new Error('Forbidden: coach is not assigned to athlete'));
+    const response = await POST(postRequest({ ...sprint, athlete_id: 'ath-other' }));
+    expect(response.status).toBe(403);
+    expect(ensureMock).not.toHaveBeenCalled();
+    expect(timedMock).not.toHaveBeenCalled();
+  });
+
+  // The module's real checks (they refuse before any database call; nothing is mocked here but the gate).
+  test.each([
+    ['a jump id', { protocol_id: 'ppbf-jump-cmj-height' }, 'TIMED_PROTOCOL_INVALID'],
+    ['the 20-m shuttle id', { protocol_id: 'ppbf-shuttle-20m' }, 'TIMED_PROTOCOL_INVALID'],
+    ['free-text method', { method: 'my phone' }, 'TIMING_METHOD_INVALID'],
+    ['no time', { times: [] }, 'TIMED_SIDE_INVALID'],
+    ['a turning foot on the sprint', { times: [{ side: 'left', seconds: 2.1 }] }, 'TIMED_SIDE_INVALID'],
+    ['two sprint times', { times: [{ seconds: 2.1 }, { seconds: 2.2 }] }, 'TIMED_SIDE_INVALID'],
+    ['a 505 time with no foot', { protocol_id: 'ppbf-cod-505-5m', times: [{ seconds: 2.4 }] }, 'TIMED_SIDE_INVALID'],
+    ['the same foot twice', { protocol_id: 'ppbf-cod-505-5m', times: [{ side: 'left', seconds: 2.4 }, { side: 'left', seconds: 2.5 }] }, 'TIMED_SIDE_INVALID'],
+    ['zero seconds', { times: [{ seconds: 0 }] }, 'TIMED_VALUE_INVALID'],
+    ['30 seconds on the sprint', { times: [{ seconds: 30 }] }, 'TIMED_VALUE_INVALID'],
+    ['60 seconds on the 4 x 10 m', { protocol_id: 'ppbf-shuttle-4x10m', times: [{ seconds: 60 }] }, 'TIMED_VALUE_INVALID'],
+    ['a time as text', { times: [{ seconds: '2.1' }] }, 'TIMED_VALUE_INVALID'],
+    ['a future date', { administered_on: '2999-01-01' }, 'ASSESSMENT_DATE_FUTURE'],
+  ])('refuses %s with a 400', async (_label, change, code) => {
+    timedMock.mockImplementation(actualRecordTimed);
+    const response = await POST(postRequest({ ...sprint, ...change }));
+    expect(response.status).toBe(400);
+    expect((await response.json()).code).toBe(code);
   });
 });

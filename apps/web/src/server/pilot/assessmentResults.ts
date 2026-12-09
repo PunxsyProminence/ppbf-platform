@@ -45,6 +45,36 @@ export const SHUTTLE_PROTOCOL_ID = 'ppbf-shuttle-20m';
 export const SHUTTLE_LEVEL_MAX = 21;
 export const SHUTTLE_NUMBER_MAX = 16;
 
+/** ATHL-1 (CAP-D-005; docs/current/ATHL1_PLAN.md). Jason 2026-12-09, as relayed by Overwatch
+ *  on PR 2522: Q1 "C: All three" (these three tests), Q2 "A: Yes, like jumps (Rec.)" (the athlete
+ *  and a linked guardian see a time as they see a jump; the note stays staff-only), Q3 "A: Times
+ *  only (Rec.)" (no figure derived from two tests). A time is shown as recorded; nothing here calls
+ *  one better or worse, and no reliability or smallest real change is claimed. */
+export const SPRINT_10M_PROTOCOL_ID = 'ppbf-sprint-10m';
+export const COD_505_PROTOCOL_ID = 'ppbf-cod-505-5m';
+export const SHUTTLE_4X10_PROTOCOL_ID = 'ppbf-shuttle-4x10m';
+export const TIMED_PROTOCOL_IDS = [SPRINT_10M_PROTOCOL_ID, COD_505_PROTOCOL_ID, SHUTTLE_4X10_PROTOCOL_ID] as const;
+export type TimedProtocolId = (typeof TIMED_PROTOCOL_IDS)[number];
+
+/** How a time was taken. Fixed choices only: `result` reaches the athlete and guardian through
+ *  the athlete-record read, so free text belongs in the staff-only note. */
+export const TIMING_METHODS = [
+  { id: 'phone_app', label: 'Phone timing app' },
+  { id: 'stopwatch', label: 'Stopwatch' },
+  { id: 'timing_gates', label: 'Timing gates' },
+  { id: 'other', label: 'Other (say how in the note)' },
+] as const;
+export type TimingMethod = (typeof TIMING_METHODS)[number]['id'];
+export type TimedSide = 'left' | 'right' | 'none';
+
+/** best_of: the tries the protocol asks for. sided: one time per turning foot (the 505).
+ *  maxSeconds: a typing-slip bound, not a norm. */
+export const TIMED_TEST_RULES: Record<TimedProtocolId, { bestOf: number; sided: boolean; maxSeconds: number }> = {
+  [SPRINT_10M_PROTOCOL_ID]: { bestOf: 3, sided: false, maxSeconds: 30 },
+  [COD_505_PROTOCOL_ID]: { bestOf: 3, sided: true, maxSeconds: 30 },
+  [SHUTTLE_4X10_PROTOCOL_ID]: { bestOf: 1, sided: false, maxSeconds: 60 },
+};
+
 export const SKILL_RATING_SCALE = 'ppbf-skill-1-5-v1';
 
 /** Jason 2026-10-04, option A. Index 0 is level 1. */
@@ -109,6 +139,36 @@ export const PPBF_ASSESSMENT_PROTOCOLS: readonly ProtocolSeed[] = [
     equipment_needed: 'Cones or lines 20 m apart and the beep track',
     time_to_administer_min: 15,
   },
+  {
+    protocol_id: SPRINT_10M_PROTOCOL_ID,
+    name: '10-m sprint',
+    measure_kind: 'physical_test',
+    quality_measured: 'Acceleration (short sprint)',
+    protocol_summary:
+      'Standing start, front foot just behind the start line. Sprint through the line 10 m away. Three tries with full rest; record the best time in seconds and how it was timed.',
+    equipment_needed: 'Two lines 10 m apart, and a phone timing app or a stopwatch',
+    time_to_administer_min: 10,
+  },
+  {
+    protocol_id: COD_505_PROTOCOL_ID,
+    name: '505 out-and-back (5 m)',
+    measure_kind: 'physical_test',
+    quality_measured: 'Change-of-direction speed',
+    protocol_summary:
+      'Start on a line, sprint 5 m to the turn line, plant a foot on or past it, turn and sprint back through the start line. Three tries turning off each foot, with full rest; record the best time for each turning foot in seconds and how it was timed.',
+    equipment_needed: 'Two lines 5 m apart, and a phone timing app or a stopwatch',
+    time_to_administer_min: 10,
+  },
+  {
+    protocol_id: SHUTTLE_4X10_PROTOCOL_ID,
+    name: '4 x 10 m shuttle run',
+    measure_kind: 'physical_test',
+    quality_measured: 'Speed of movement, agility and coordination',
+    protocol_summary:
+      'Two lines 10 m apart; one sponge on the start line, two on the far line. Start behind the start line with no sponge. Run to the far line, cross it with both feet and pick up a sponge; run back, cross the start line and swap it for the sponge there; run back and swap it for the last sponge; run through the start line without slowing. Four lengths of 10 m. One try; record the time in seconds and how it was timed.',
+    equipment_needed: 'Two lines 10 m apart, three sponges, and a stopwatch or a phone timing app',
+    time_to_administer_min: 10,
+  },
   ...SKILL_FAMILY_IDS.map((familyId): ProtocolSeed => ({
     protocol_id: skillRubricProtocolId(familyId),
     name: `Skill rating: ${SKILL_FAMILY_NAMES[familyId]}`,
@@ -123,7 +183,7 @@ export const PPBF_ASSESSMENT_PROTOCOLS: readonly ProtocolSeed[] = [
 const PPBF_PROTOCOL_IDS: readonly string[] = PPBF_ASSESSMENT_PROTOCOLS.map((p) => p.protocol_id);
 
 /**
- * Creates the gym's jump, 20-m shuttle and skill-rating protocol rows if they are missing.
+ * Creates the gym's jump, 20-m shuttle, timed-test (ATHL-1) and skill-rating protocol rows if they are missing.
  * Never updates an existing row: a coach-edited or retired protocol is left
  * as it is. Throws if, afterwards, any of the rows is still absent (for
  * example an unrelated active protocol already holds the same name), because
@@ -236,30 +296,115 @@ export async function recordJumpResult(writer: AssessmentWriter, input: RecordJu
 
   await assertLiveAthlete(writer.organizationId, input.athleteId);
 
-  const row = await queryOne<AssessmentHistoryRow>(
+  const [entry] = await insertPhysicalTestRows(writer, input.athleteId, administeredOn, note, [
+    { protocolId: input.protocolId, result: { value, unit: 'cm', best_of: 3 } },
+  ]);
+  return entry;
+}
+
+/**
+ * The one physical-test insert the jumps and the timed tests share: every row in ONE
+ * statement, so a save is whole or not at all, and only for a live athlete of the writer's
+ * organization. The live-athlete check before it and this statement's own join agree; fewer
+ * rows than asked means the athlete was deleted between the two.
+ */
+async function insertPhysicalTestRows(
+  writer: AssessmentWriter,
+  athleteId: string,
+  administeredOn: string,
+  note: string,
+  rows: ReadonlyArray<{ protocolId: string; result: Record<string, unknown> }>,
+): Promise<AssessmentHistoryEntry[]> {
+  const inserted = await query<AssessmentHistoryRow>(
     `insert into pilot.assessments
        (organization_id, assessment_id, athlete_id, assessor_account_id, assessment_type, result,
         protocol_id, protocol_version, administration_kind, administered_on, assessor_role, conditions_note)
-     select $1, gen_random_uuid(), $2, $3, 'physical_test', $4::jsonb, $5, $6, 'ad_hoc', $7::date, $8, $9
-     from pilot.athletes
-     where organization_id = $1 and athlete_id = $2 and deleted_at is null
+     select $1, gen_random_uuid(), $2, $3, 'physical_test', r.result::jsonb, r.protocol_id, $4, 'ad_hoc', $5::date, $6, $7
+     from unnest($8::text[], $9::text[]) as r(protocol_id, result)
+     join pilot.athletes ath
+       on ath.organization_id = $1 and ath.athlete_id = $2 and ath.deleted_at is null
      returning ${HISTORY_FIELDS}`,
     [
       writer.organizationId,
-      input.athleteId,
+      athleteId,
       writer.accountId,
-      JSON.stringify({ value, unit: 'cm', best_of: 3 }),
-      input.protocolId,
       PROTOCOL_VERSION,
       administeredOn,
       writer.role,
       note,
+      rows.map((r) => r.protocolId),
+      rows.map((r) => JSON.stringify(r.result)),
     ],
   );
-  // The live-athlete check above and the insert's own predicate agree; no row
-  // here means the athlete was deleted between the two.
-  if (!row) throw new Error('Forbidden: athlete does not belong to organization');
-  return toEntry(row);
+  if (inserted.length !== rows.length) throw new Error('Forbidden: athlete does not belong to organization');
+  return inserted.map(toEntry);
+}
+
+export interface RecordTimedTestInput {
+  athleteId: string;
+  protocolId: unknown;
+  method: unknown;
+  /** One time ({ side: 'none' }), or for the 505 one per turning foot ({ side: 'left' | 'right' }). */
+  times: unknown;
+  administeredOn?: unknown;
+  note?: unknown;
+  today: string;
+}
+
+/**
+ * ATHL-1: a 10-m sprint, 505 or 4 x 10 m shuttle time for one athlete, in seconds, with how it
+ * was timed. A 505 save writes one or two rows (left foot, right foot) in one statement.
+ */
+export async function recordTimedTestResult(
+  writer: AssessmentWriter,
+  input: RecordTimedTestInput,
+): Promise<AssessmentHistoryEntry[]> {
+  if (typeof input.protocolId !== 'string' || !(TIMED_PROTOCOL_IDS as readonly string[]).includes(input.protocolId)) {
+    throw new ValidationError('Choose the 10-m sprint, the 505 or the 4 x 10 m shuttle run.', 'TIMED_PROTOCOL_INVALID');
+  }
+  const protocolId = input.protocolId as TimedProtocolId;
+  const rules = TIMED_TEST_RULES[protocolId];
+  const method = input.method;
+  if (typeof method !== 'string' || !TIMING_METHODS.some((m) => m.id === method)) {
+    throw new ValidationError('Choose how the time was taken.', 'TIMING_METHOD_INVALID');
+  }
+  if (!Array.isArray(input.times) || input.times.length === 0 || input.times.length > (rules.sided ? 2 : 1)) {
+    throw new ValidationError(
+      rules.sided ? 'Enter a time for the left-foot turn, the right-foot turn, or both.' : 'Enter one time.',
+      'TIMED_SIDE_INVALID',
+    );
+  }
+  const seen = new Set<string>();
+  const times = input.times.map((entry) => {
+    const candidate = (entry ?? {}) as { side?: unknown; seconds?: unknown };
+    const side = candidate.side ?? 'none';
+    const allowed = rules.sided ? ['left', 'right'] : ['none'];
+    if (typeof side !== 'string' || !allowed.includes(side) || seen.has(side)) {
+      throw new ValidationError(
+        rules.sided ? 'Each time names the turning foot, left or right, once.' : 'This test has no turning foot.',
+        'TIMED_SIDE_INVALID',
+      );
+    }
+    seen.add(side);
+    const seconds = typeof candidate.seconds === 'number' ? Math.round(candidate.seconds * 100) / 100 : Number.NaN;
+    // A plausibility bound only, not a norm: it refuses a typo, nothing a real run could produce.
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds >= rules.maxSeconds) {
+      throw new ValidationError(
+        `Enter the time in seconds, more than 0 and under ${rules.maxSeconds}.`,
+        'TIMED_VALUE_INVALID',
+      );
+    }
+    return { side: side as TimedSide, seconds };
+  });
+  const administeredOn = parseAdministeredOn(input.administeredOn, input.today);
+  const note = parseNote(input.note);
+
+  await assertLiveAthlete(writer.organizationId, input.athleteId);
+
+  return insertPhysicalTestRows(writer, input.athleteId, administeredOn, note, times.map((t) => ({
+    protocolId,
+    result: { value: t.seconds, unit: 's', best_of: rules.bestOf, method, side: t.side },
+  })));
 }
 
 export interface RecordSkillRatingsInput {
@@ -353,9 +498,9 @@ interface AssessmentHistoryRow {
 export interface AssessmentHistoryEntry {
   assessment_id: string;
   protocol_id: string;
-  kind: 'jump' | 'skill_rating' | 'shuttle';
+  kind: 'jump' | 'skill_rating' | 'shuttle' | 'timed';
   administered_on: string;
-  /** Jump: centimetres. Skill rating: level 1-5. Shuttle: the level reached. */
+  /** Jump: centimetres. Skill rating: level 1-5. Shuttle: the level reached. Timed: seconds. */
   value: number;
   /** Shuttle only: the shuttle within that level. */
   shuttle: number | null;
@@ -363,32 +508,44 @@ export interface AssessmentHistoryEntry {
   assessor_role: string | null;
   note: string;
   recorded_at: string;
+  /** Timed tests only (ATHL-1); absent on every other kind. */
+  timing?: { method: string; side: TimedSide; best_of: number };
 }
 
 function toEntry(row: AssessmentHistoryRow): AssessmentHistoryEntry {
   const isJump = (JUMP_PROTOCOL_IDS as readonly string[]).includes(row.protocol_id);
   const isShuttle = row.protocol_id === SHUTTLE_PROTOCOL_ID;
+  const isTimed = (TIMED_PROTOCOL_IDS as readonly string[]).includes(row.protocol_id);
   const result = row.result ?? {};
-  const value = Number(isJump ? result.value : result.level);
+  const value = Number(isJump || isTimed ? result.value : result.level);
   const family = typeof result.skill_family_id === 'string' ? (result.skill_family_id as SkillFamilyId) : null;
   return {
     assessment_id: row.assessment_id,
     protocol_id: row.protocol_id,
-    kind: isJump ? 'jump' : isShuttle ? 'shuttle' : 'skill_rating',
+    kind: isJump ? 'jump' : isShuttle ? 'shuttle' : isTimed ? 'timed' : 'skill_rating',
     administered_on: row.administered_on,
     value,
     shuttle: isShuttle ? Number(result.shuttle) : null,
-    skill_family_id: isJump || isShuttle ? null : family,
+    skill_family_id: isJump || isShuttle || isTimed ? null : family,
     assessor_role: row.assessor_role,
     note: row.conditions_note ?? '',
     recorded_at: new Date(row.created_at).toISOString(),
+    ...(isTimed
+      ? {
+        timing: {
+          method: String(result.method ?? ''),
+          side: (result.side === 'left' || result.side === 'right' ? result.side : 'none') as TimedSide,
+          best_of: Number(result.best_of),
+        },
+      }
+      : {}),
   };
 }
 
 export const HISTORY_LIMIT = 500;
 
 /**
- * ONE athlete's own jump, shuttle and skill-rating history, newest first, at most
+ * ONE athlete's own jump, shuttle, timed-test and skill-rating history, newest first, at most
  * HISTORY_LIMIT entries; `truncated` says older entries exist, so a screen
  * never presents a cut list as the whole record. Only the
  * PPBF protocols above; nothing aggregated. Returns [] for a deleted or
