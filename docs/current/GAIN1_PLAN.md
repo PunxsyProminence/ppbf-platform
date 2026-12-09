@@ -1,4 +1,4 @@
-STATUS: WAITING-FOR-OVERWATCH
+STATUS: READY-FOR-MERGE-CHECK
 
 # GAIN-1 plan: after a miss, a later attempt beyond the best recorded before it (CAP-G-013)
 
@@ -10,7 +10,7 @@ CONTESTED: NONE (files checked against open PRs #2531, #2530, #2479, #2408, #236
 SCOPE: CAP-G-013 "Recovery to improved performance" (PARTLY in CONFIRM-XW), lane GAIN-1 started by App Overwatch on 2026-12-09 under the approved finish plan ("Q1 A, Q2 A") and OD-2026-12-03-011
 ```
 
-Plan only. Nothing is built until a comment starting `OVERWATCH: GO`.
+Plan, GO'd by Overwatch on #2532 (P1 as recommended) and built in the same PR.
 Labels: OBSERVED (read at `main` `7a4c6e9`, file:line given), INFERRED, UNVERIFIED. Paths are under `apps/web/` unless they start with `docs/` or `infra/`.
 
 ## 1. What exists already (OBSERVED)
@@ -33,11 +33,11 @@ Labels: OBSERVED (read at `main` `7a4c6e9`, file:line given), INFERRED, UNVERIFI
 
 One entry per missed attempt (RECOVER-1's misses, newest first), for the athlete on screen. "Missed" = RECOVER-1's `missed`.
 
-- **The miss**: RECOVER-1's own line format: `Missed · Reps 8 (target 10 reps) · Session · Dec 3, 4:10 PM`.
+- **The miss**: RECOVER-1's own line format: `Missed · 8 reps (target 10 reps) · Session · Dec 3, 4:10 PM`.
 - **Best before this miss**, over attempts at the same thing (RECOVER-1's `sameThingKey`) strictly before the miss, in the rows loaded:
   - *hardest target made*: among `made` attempts, the hardest target by the stored direction (higher for `at_least`, lower for `at_most`);
   - *best result*: among `made`, `missed` and `measurement` attempts with an achieved value, the best by the stored direction.
-  - Each is shown with its date (the first attempt that recorded it). Words: `Best recorded before this miss: hardest target made 9 reps (Dec 1) · best result 9 reps (Dec 1)`; a part with nothing reads `none recorded`.
+  - Each is shown with its date (the first attempt that recorded it). Words: `Best recorded before this miss in these attempts: hardest target made 9 reps (Dec 1) · best result 9 reps (Dec 1)`; a part with nothing reads `none recorded`.
   - Disputed and partly done attempts are neither (RECOVER-1's rule): their values set no best and cannot go beyond one; they are listed as attempts in between.
 - **Beyond it**: the first later attempt at the same thing that either is `made` at a target strictly harder than the hardest target made before, or has a result strictly better than the best result before (made, missed or measurement). Equal is not beyond.
   - Found: `Went beyond the best recorded before this miss: harder target made · 12 reps (target 12 reps) · Dec 7 · 2 attempts later, 4 days later` (the way is `harder target made`, `better result`, or both; a better result on a missed target reads `better result (target missed)`).
