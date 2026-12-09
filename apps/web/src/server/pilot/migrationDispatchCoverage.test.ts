@@ -528,5 +528,7 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     expect(at('frustration-responses')).toBeGreaterThan(at('data-retention-deletion'));
     // reset-entries checks the writer against pilot.accounts.deleted_at too.
     expect(at('reset-entries')).toBeGreaterThan(at('data-retention-deletion'));
+    // confidence-entries checks the writer against pilot.accounts.deleted_at too.
+    expect(at('confidence-entries')).toBeGreaterThan(at('data-retention-deletion'));
   });
 });
