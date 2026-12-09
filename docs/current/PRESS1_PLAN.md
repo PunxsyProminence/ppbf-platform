@@ -241,3 +241,10 @@ and CONSTR-1 #2521: merge origin/main in before READY and keep both sides.
   read-limit flag renamed and exact, pg cases added for a linked guardian, a
   same-id partly-done mark in another gym, the period edges and equality with the
   Transfer Check's counts).
+
+## 12. PRESS-1b build state
+
+- **Branch.** After 1a merged (`0b8d925`, OVERWATCH comment 7559419992), the branch restarted from origin/main under the same name, and 1b opens as a new draft PR.
+- **One file beyond section 5's 1b list.** `apps/web/app/coach/pressure-contact-steps/layout.tsx` (10 lines) wraps the page in `KioskSurface`. `src/design/kioskTapFloor.test.tsx` requires this for every page on its floor list, and floor pages keep the 55px tap floor (CLOUD_LANE_RULES). The Transfer Check page has the same layout.
+- **Wording changed from section 2.** An attempt reads `12 reps, target at least 15 reps · missed · 2026-12-02` instead of `12 / 15 reps · missed`, because it states each attempt's own direction ("at most" for a time). Values show as stored, unrounded. The picker counts say "all contexts", because they include disputed and not-placed attempts.
+- **Reviews.** Two fresh-context reviewers found nothing blocking; their findings are fixed or answered in the 1b PR.

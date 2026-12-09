@@ -159,6 +159,7 @@ const FLOOR_ROUTES = [
   'coach/cue-library', // app scrub CF-24 (lane U1, SC2-2)
   'coach/doctrine', // lane DOC-1 (CAP-O-002)
   'coach/transfer-check', // app scrub CF-24 (lane U1, SC2-2)
+  'coach/pressure-contact-steps', // lane PRESS-1b (CAP-G-009), beside the Transfer Check
   'coach/passbook', // app scrub CF-24 (lane U1, SC2-2)
   'coach/passbook-gaps', // app scrub CF-24 (lane U1, SC2-2)
   'coach/stopped-coming', // W4 item 6 (lane W4-6, SC-2)
