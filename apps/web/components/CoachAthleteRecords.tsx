@@ -6,6 +6,7 @@ import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 
 import BoutRecordsPanel from './BoutRecordsPanel';
+import CoachLearningDays from './CoachLearningDays';
 import SleepTrend, { type SleepTrendItem } from './SleepTrend';
 
 // The views of ONE athlete the coach has deliberately selected in
@@ -160,6 +161,8 @@ export function CoachAthleteHistory({ athleteId, athleteName }: { athleteId: str
         <h3 id="coach-sleep-trend-heading" className="t-eyebrow">Sleep Trend</h3>
         <CoachSleepTrend athleteId={athleteId} athleteName={athleteName} />
       </section>
+      {/* READY-1 (CAP-J-013): each day's check-in answers beside what was recorded for learning. */}
+      <CoachLearningDays athleteId={athleteId} athleteName={athleteName} />
       <CoachBoutHistory athleteId={athleteId} athleteName={athleteName} />
       <BoutRecordsPanel key={athleteId} athleteId={athleteId} athleteName={athleteName} />
     </>

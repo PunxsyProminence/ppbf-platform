@@ -36,7 +36,7 @@ No staff view puts one athlete's check-in answers for a day beside what was reco
 A section in the coach's selected-athlete view, beside the Sleep Trend:
 
 - Heading: **Check-ins beside learning, day by day**
-- Line under it: "What {name} answered on their own check-in each day, every answer on its own 1-5 scale in the words they picked it by, beside what was recorded for learning that day. They sit side by side because they were recorded the same day; nothing here says one caused or predicts the other."
+- Line under it: "What {name} answered on their own check-in each day, every answer on its own 1-5 scale in the words they picked it by, beside what was recorded for learning that day. They were recorded the same day; nothing here says one caused or predicts the other."
 - Window: the last 14 gym days, today included. Days with neither a check-in nor a learning record are not listed; the line "Days with no check-in and nothing recorded for learning are left out." says so. None at all: "No check-ins and nothing recorded for learning in the last 14 days."
 - One entry per listed day, newest first, headed by the gym date (formatGymDateShort):
   - **Check-in**: each answered item, in WELLNESS_SCALES order, as the question the athlete read, the number, "of 5" and the anchor: "How focused do you feel? 4 of 5 — Sharp". Sleep as hours: "Sleep: 7.5 hours". Skipped items on one line: "Not reported: Mood, Stress" ("Not reported" is the owner's wording already used at CoachWorkspace.tsx:808). A check-in saved with no answers: "Checked in without answering the questions." No row: "No check-in recorded this day." The check-in's free-text note is NOT shown (not an item on a scale; the sleep-trend route leaves it out the same way).
