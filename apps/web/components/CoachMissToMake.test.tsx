@@ -1,0 +1,123 @@
+/**
+ * @jest-environment jsdom
+ */
+
+// CHANGED-1 named test (docs/current/CHANGED1_PLAN.md section 6): the "Missed,
+// then made" section on the coach attempt log. What these pin: a miss later
+// made is shown beside its make, each line "same" or "recorded differently";
+// interventions and holds come from the two existing GETs for the athlete on
+// screen only; a failed read says so and never "None recorded"; nothing
+// claims a cause.
+
+import { act, render, screen } from '@testing-library/react';
+
+import CoachMissToMake from './CoachMissToMake';
+import type { MissToMakeAttemptRow } from '@/src/lib/missToMake';
+
+const D1 = '2026-12-01T22:00:00.000Z';
+const D2 = '2026-12-02T22:00:00.000Z';
+const D3 = '2026-12-03T22:00:00.000Z';
+
+function attempt(id: string, achieved: number, at: string, extra: Partial<MissToMakeAttemptRow> = {}): MissToMakeAttemptRow {
+  return {
+    attempt_id: id, athlete_id: 'ath-1', context_type: 'open_floor', context_id: null, metric_kind: 'reps',
+    direction: 'at_least', attempted_at: at, review_state: null, effective_target_value: '10',
+    effective_achieved_value: String(achieved), effective_made: achieved >= 10, partial_held: null,
+    partial_did_not_hold: null, note: '', recorded_by_role: 'athlete', ...extra,
+  };
+}
+
+const MISS = attempt('att-1', 8, D1);
+const MAKE = attempt('att-2', 10, D3, { recorded_by_role: 'coach', review_state: 'confirmed' });
+
+const EXECUTIONS = [
+  { execution_id: 'ex-1', athlete_id: 'ath-1', protocol_title: 'Footwork reset', version: 1, status: 'completed', actual_start: D2, actual_end: D2, created_at: D2 },
+  { execution_id: 'ex-2', athlete_id: 'ath-2', protocol_title: 'Someone else', version: 1, status: 'completed', actual_start: D2, actual_end: D2, created_at: D2 },
+  // A correction: a new row whose created_at is the correction's time, after the make.
+  { execution_id: 'ex-3', athlete_id: 'ath-1', protocol_title: 'Guard drill', version: 2, status: 'completed', actual_start: null, actual_end: D2, created_at: '2027-01-15T22:00:00.000Z' },
+];
+const HOLDS = [
+  { hold_id: 'h-1', athlete_id: 'ath-1', scope: 'contact_only', status: 'lifted', placed_at: D1, lifted_at: D2, expires_at: null },
+];
+
+function mockFetch(answers: { executions?: unknown; holds?: unknown; fail?: boolean }) {
+  return jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (answers.fail) return { ok: false, json: async () => ({}) } as Response;
+    if (url.includes('/intervention-executions')) return { ok: true, json: async () => answers.executions } as Response;
+    if (url.includes('/training-holds')) return { ok: true, json: async () => answers.holds } as Response;
+    throw new Error(`unexpected ${url}`);
+  }) as unknown as typeof fetch;
+}
+
+async function show(attempts: MissToMakeAttemptRow[]) {
+  await act(async () => {
+    render(<CoachMissToMake athleteId="ath-1" attempts={attempts} />);
+  });
+}
+
+afterEach(() => jest.restoreAllMocks());
+
+test('a miss later made is shown beside the make, line by line, with what was recorded in between', async () => {
+  const fetchMock = mockFetch({ executions: { items: EXECUTIONS }, holds: { ok: true, holds: HOLDS } });
+  global.fetch = fetchMock;
+  await show([MAKE, MISS]);
+
+  const urls = (fetchMock as unknown as jest.Mock).mock.calls.map(([url]) => String(url));
+  expect(urls).toEqual(expect.arrayContaining([
+    expect.stringContaining('/api/pilot/coach/intervention-executions?athlete_id=ath-1'),
+    expect.stringContaining('/api/pilot/training-holds?athlete_id=ath-1'),
+  ]));
+  expect(urls).toHaveLength(2);
+
+  const rowText = (label: string) => screen.getByRole('rowheader', { name: label }).closest('tr')!.textContent;
+  expect(rowText('Target')).toBe('Target10 reps10 repssame');
+  expect(rowText('Result')).toBe('Result8 reps10 repsrecorded differently');
+  expect(rowText('Coach review')).toBe('Coach reviewNot reviewedConfirmedrecorded differently');
+  expect(rowText('Recorded by')).toBe('Recorded byathletecoachrecorded differently');
+  expect(rowText('Note')).toBe('NoteNo noteNo notesame');
+
+  expect(screen.getByText(/Between them: 2 days · At this measure: no other attempts · 0 attempts at other measures/)).toBeTruthy();
+  expect(screen.getByText(/^Footwork reset · completed · /)).toBeTruthy();
+  expect(screen.queryByText(/Someone else/)).toBeNull();
+  expect(screen.getByText(/^Guard drill · completed · start not on this corrected record to /)).toBeTruthy();
+  expect(screen.getByText(/^No contact · placed .* · lifted /)).toBeTruthy();
+  expect(screen.getByText(/from the training holds record/)).toBeTruthy();
+  expect(screen.getByText(/not which drill, scale level or session it was, so\s+those cannot be compared here/)).toBeTruthy();
+
+  const text = document.body.textContent ?? '';
+  for (const word of [/because/i, /fixed/i, /caused/i, /improv/i, /score/i]) expect(text).not.toMatch(word);
+});
+
+test('a read that fails says so, never "None recorded"', async () => {
+  global.fetch = mockFetch({ fail: true });
+  await show([MISS, MAKE]);
+  expect(screen.getByText('Interventions could not be read')).toBeTruthy();
+  expect(screen.getByText('Holds could not be read')).toBeTruthy();
+  expect(screen.queryByText('None recorded')).toBeNull();
+});
+
+test('a holds answer that does not say ok is not read as no holds', async () => {
+  global.fetch = mockFetch({ executions: { items: [] }, holds: { holds: [] } });
+  await show([MISS, MAKE]);
+  expect(screen.getByText('Holds could not be read')).toBeTruthy();
+  expect(screen.getByText('None recorded')).toBeTruthy(); // the interventions list, read and empty
+});
+
+test('with no miss made again, nothing is fetched and the section says so', async () => {
+  const fetchMock = mockFetch({});
+  global.fetch = fetchMock;
+  await show([MISS, attempt('att-3', 9, D3)]);
+  expect(screen.getByText(/No missed attempt in this athlete.s newest 50 was made again/)).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test('rows without their reviewed result are not read, and nothing is fetched', async () => {
+  const fetchMock = mockFetch({});
+  global.fetch = fetchMock;
+  const unreviewed = [{ ...MISS }, { ...MAKE }];
+  for (const row of unreviewed) delete row.effective_made;
+  await show(unreviewed);
+  expect(screen.getByText('Not shown: these attempts came without their reviewed result.')).toBeTruthy();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
