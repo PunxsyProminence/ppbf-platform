@@ -8,6 +8,7 @@ import { apiBase } from '@/lib/apiBase';
 import { NOT_WRITTEN_YET, equipmentLabel } from '@/src/lib/drillPresentation';
 import { formatGymDay } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
+import AthleticismTestsPanel from '@/components/AthleticismTestsPanel';
 import MobilityTestsPanel from '@/components/MobilityTestsPanel';
 import { ASSESSMENTS_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
@@ -68,7 +69,7 @@ interface RatingLevel {
 interface HistoryEntry {
   assessment_id: string;
   protocol_id: string;
-  /** ATHL-1: 'timed' entries are not listed in the History section (their own panel is ATHL-1b). */
+  /** ATHL-1: 'timed' entries are listed by AthleticismTestsPanel, not in the History section. */
   kind: 'jump' | 'skill_rating' | 'shuttle' | 'timed';
   administered_on: string;
   value: number;
@@ -739,6 +740,7 @@ export default function CoachAssessmentsPage() {
           </>
         )}
 
+        {athleteId && <AthleticismTestsPanel key={athleteId} athleteId={athleteId} athleteName={athleteName} />}
         {athleteId && <MobilityTestsPanel key={athleteId} athleteId={athleteId} athleteName={athleteName} />}
       </div>
     </RoleStandaloneView>
