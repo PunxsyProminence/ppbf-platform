@@ -95,6 +95,7 @@ Sources were read through search-engine summaries of each paper's abstract and r
 - `apps/web/components/AthleticismTestsPanel.tsx` (new)
 - `apps/web/components/AthleticismTestsPanel.test.tsx` (test, new)
 - `apps/web/app/coach/assessments/page.tsx` (edit: one import, one element)
+- `apps/web/app/coach/assessments/page.test.tsx` (test, only if the mount needs a mock there)
 - `apps/web/src/lib/timedTestChange.ts` (new), `apps/web/src/lib/timedTestChange.test.ts` (test, new)
 - `apps/web/src/server/pilot/apiRouteInventory.json` (registration file: the two assessments entries' `notes` text only)
 - `docs/current/ATHL1_PLAN.md` (this file)
