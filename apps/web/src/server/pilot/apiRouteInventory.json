@@ -5726,6 +5726,36 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/learning-days/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/learning-days",
+    "gate": "requirePrincipal + requireRole(coach, organization_admin, admin) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "READY-1 (CAP-J-013): one athlete's check-in items, attempts and independent marks over the last 14 gym days, through listRecentCheckIns, listAttempts and listIndependentExecutions('staff') (learning-days/route.ts GET).",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/athletes/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/athletes",
