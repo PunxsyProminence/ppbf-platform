@@ -63,12 +63,13 @@ const MEASURES: Record<string, { name: string; unit: string; unitOne?: string }>
   hold_seconds: { name: 'Hold', unit: 's' },
 };
 
-const num = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+// Numbers, not dates: the locale is pinned so a viewer's device never decides it.
+const TWO_PLACES = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+const TWO_SIGNIFICANT = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 });
+const num = (value: number) => TWO_PLACES.format(value);
 // A difference never prints as 0 unless it is 0: below 0.005, two significant digits.
 const diffNum = (value: number) =>
-  value !== 0 && Math.abs(value) < 0.005
-    ? value.toLocaleString('en-US', { maximumSignificantDigits: 2 })
-    : num(value);
+  value !== 0 && Math.abs(value) < 0.005 ? TWO_SIGNIFICANT.format(value) : num(value);
 
 function isComparison(value: unknown): value is Comparison {
   const c = value as Comparison | null;
