@@ -6208,6 +6208,66 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/regression-library/easier-links/route.ts#DELETE",
+    "method": "DELETE",
+    "path": "/api/pilot/coach/regression-library/easier-links",
+    "gate": "requirePrincipal + requireRole(COACHING_CONTENT_READER_ROLES) + requireRole([coach, organization_admin])",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Removes one live drill easier link (?link_id=) of principal.organizationId: stamps who removed it and when; the row is kept and never changes again (reference content, no athlete data). The Regression Library's gate, unchanged; the database guard checks the writer's active coach or organization admin seat again. Never edits a drill; lane EASYLINK-1.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...COACHING_CONTENT_READER_ROLES]>",
+        "coach,organization_admin"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/regression-library/easier-links/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/regression-library/easier-links",
+    "gate": "requirePrincipal + requireRole(COACHING_CONTENT_READER_ROLES) + requireRole([coach, organization_admin])",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Records that one current drill of principal.organizationId's library is an easier option for another (body drill_id, easier_drill_id, optional note) in pilot.drill_easier_links (reference content, no athlete data). The Regression Library's gate, unchanged; the database guard checks the writer's active coach or organization admin seat, both drills of this gym and current, and the two different. Never edits a drill; lane EASYLINK-1.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...COACHING_CONTENT_READER_ROLES]>",
+        "coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/regression-library/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/regression-library",

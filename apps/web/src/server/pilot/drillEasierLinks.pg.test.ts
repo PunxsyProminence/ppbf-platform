@@ -1,6 +1,9 @@
 // Real PostgreSQL-backed test for the drill-easier-links migration (lane
 // EASYLINK-1, PR EASYLINK-1a; plan docs/current/EASYLINK1_PLAN.md sections 2-5,
-// OVERWATCH GO on #2529). The table only: PR 1b adds the module that writes it.
+// OVERWATCH GO on #2529). PR 1b adds the module that writes and reads it
+// (drillEasierLinks.ts), run here on the real table: its error codes are the
+// ones the guard and the table raise, every statement keeps to the caller's gym,
+// and the read names the easier drill as its current version, else the one recorded.
 //
 // What needs a real database to prove:
 //   * a link names two drills of its own gym's library, both a current version
@@ -35,6 +38,15 @@ import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
+
+import { addEasierLink, listEasierLinks, removeEasierLink, type EasierLinkWriter } from './drillEasierLinks';
+import { PilotError } from './errors';
+
+// The module's database calls run on this suite's embedded client.
+jest.mock('./db', () => ({
+  query: jest.fn(async (text: string, params: unknown[] = []) => (await client.query(text, params)).rows),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => (await client.query(text, params)).rows[0] ?? null),
+}));
 
 jest.setTimeout(240_000);
 
@@ -414,6 +426,85 @@ describe('the drill-easier-links table', () => {
     await client.query(`delete from pilot.organizations where organization_id = $1`, [GYM_C]);
     expect((await client.query(`select count(*)::int as n from ${T} where organization_id = $1`, [GYM_C])).rows[0].n).toBe(0);
     expect((await client.query(`select count(*)::int as n from ${T} where organization_id = $1`, [GYM_A])).rows[0].n).toBe(1);
+  });
+});
+
+describe('the module on the real table (EASYLINK-1b)', () => {
+  const coachA: EasierLinkWriter = { organizationId: GYM_A, accountId: COACH_A, role: 'coach' };
+  const adminA: EasierLinkWriter = { organizationId: GYM_A, accountId: ADMIN_A, role: 'organization_admin' };
+  const coachB: EasierLinkWriter = { organizationId: GYM_B, accountId: COACH_B, role: 'coach' };
+
+  /** The status and code a refusal reaches the route with. */
+  async function refusal(write: Promise<unknown>): Promise<[number, string | undefined]> {
+    try {
+      await write;
+    } catch (error) {
+      if (error instanceof PilotError) return [error.status, error.code];
+      throw error;
+    }
+    throw new Error('the write was not refused');
+  }
+
+  test('a link is added, listed as written, and removed; a removal is kept, never listed, and final', async () => {
+    const before = await drillSnapshot();
+    const { link_id: id } = await addEasierLink(adminA, 'hook', 'jab', 'Before the hook');
+    const listed = await listEasierLinks(GYM_A, 'hook');
+    expect(listed).toEqual([{
+      link_id: id, drill_id: 'jab', name: 'jab', difficulty: 'beginner', version: 1, recorded_version: 1,
+      note: 'Before the hook', recorded_by_role: 'organization_admin', recorded_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+    }]);
+    // One step: the easier drill's own links are not followed from here.
+    await addEasierLink(coachA, 'jab', 'cross', null);
+    expect((await listEasierLinks(GYM_A, 'hook')).map((l) => l.drill_id)).toEqual(['jab']);
+
+    await expect(removeEasierLink(coachA, id)).resolves.toEqual({ link_id: id });
+    expect(await listEasierLinks(GYM_A, 'hook')).toEqual([]);
+    expect(await refusal(removeEasierLink(coachA, id))).toEqual([404, 'LINK_NOT_FOUND']);
+    const row = (await client.query(`select removed_by_account_id, removed_by_role from ${T} where link_id = $1`, [id])).rows[0];
+    expect(row).toEqual({ removed_by_account_id: COACH_A, removed_by_role: 'coach' });
+    expect(await drillSnapshot()).toBe(before);
+  });
+
+  test("each refusal reaches the route as its code; another gym's drill answers as one that does not exist", async () => {
+    await addEasierLink(coachA, 'hook', 'jab', null);
+    expect(await refusal(addEasierLink(coachA, 'hook', 'jab', null))).toEqual([409, 'LINK_EXISTS']);
+    expect(await refusal(addEasierLink(coachA, 'hook', 'hook', null))).toEqual([409, 'SAME_DRILL']);
+    expect(await refusal(addEasierLink(coachA, 'hook', 'cross-v1', null))).toEqual([409, 'NOT_CURRENT_VERSION']);
+    expect(await refusal(addEasierLink(coachA, 'gone', 'hook', null))).toEqual([409, 'NOT_CURRENT_VERSION']);
+    expect(await refusal(addEasierLink(coachA, 'hook', 'b-only', null))).toEqual([404, 'DRILL_NOT_FOUND']);
+    expect(await refusal(addEasierLink(coachA, 'hook', 'no-such-drill', null))).toEqual([404, 'DRILL_NOT_FOUND']);
+    // A seat the route would never admit, if one reached the module: the guard refuses it.
+    expect((await refusal(addEasierLink({ organizationId: GYM_A, accountId: PARENT_A, role: 'coach' }, 'jab', 'hook', null)))[0]).toBe(403);
+    expect((await refusal(addEasierLink({ organizationId: GYM_A, accountId: COACH_B, role: 'coach' }, 'jab', 'hook', null)))[0]).toBe(403);
+  });
+
+  test("every statement keeps to the caller's gym: link_id is unique only within a gym", async () => {
+    const { link_id: id } = await addEasierLink(coachA, 'hook', 'jab', null);
+    // Gym B holds a link with the very same id.
+    await link({ organization_id: GYM_B, link_id: id, drill_id: 'jab', easier_drill_id: 'b-only', created_by_account_id: COACH_B });
+
+    expect(await listEasierLinks(GYM_B, 'hook')).toEqual([]);
+    expect((await listEasierLinks(GYM_B, 'jab')).map((l) => l.drill_id)).toEqual(['b-only']);
+    // Gym B's coach removes gym B's link; gym A's stays live.
+    await removeEasierLink(coachB, id);
+    expect((await listEasierLinks(GYM_A, 'hook')).map((l) => l.link_id)).toEqual([id]);
+    expect(await refusal(removeEasierLink(coachB, id))).toEqual([404, 'LINK_NOT_FOUND']);
+  });
+
+  test('a new version shows as the current one with the version recorded; no current version shows the one recorded', async () => {
+    await addEasierLink(coachA, 'hook', 'jab', null);
+    await client.query(`update pilot.drill_library set superseded_at = now() where organization_id = $1 and drill_id = 'jab'`, [GYM_A]);
+    await drill(GYM_A, 'jab-v2', { lineageId: 'jab', version: 2 });
+    try {
+      expect(await listEasierLinks(GYM_A, 'hook')).toEqual([expect.objectContaining({ drill_id: 'jab-v2', version: 2, recorded_version: 1 })]);
+      // Withdrawn: the lineage has no current version, so the version recorded is named.
+      await client.query(`update pilot.drill_library set active = false where organization_id = $1 and drill_id = 'jab-v2'`, [GYM_A]);
+      expect(await listEasierLinks(GYM_A, 'hook')).toEqual([expect.objectContaining({ drill_id: 'jab', version: 1, recorded_version: 1 })]);
+    } finally {
+      await client.query(`delete from ${T}`);
+      await client.query(`delete from pilot.drill_library where organization_id = $1 and drill_id = 'jab-v2'`, [GYM_A]);
+      await client.query(`update pilot.drill_library set superseded_at = null where organization_id = $1 and drill_id = 'jab'`, [GYM_A]);
+    }
   });
 });
 
