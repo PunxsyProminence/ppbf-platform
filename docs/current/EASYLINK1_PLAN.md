@@ -358,3 +358,13 @@ None touches a file above. Shared add-a-line files (`package.json`,
   registration 5; about 390 changed lines outside tests, over the planned 305
   because of the comment blocks the migration and runner carry, as goal-links'
   do.
+- Reviewer 1 (who can read and write what) found no way past the rules and
+  three test gaps where a broken guard would also pass: a forged removal time,
+  the cascade branch, and removal by a switched-off seat or dead account. All
+  three now have tests. Also taken: the two drill reads are `for share`, so a
+  drill edit racing a link insert waits instead of superseding the version
+  between read and commit. For PR 1b: `link_id` is unique only within a gym
+  (primary key `(organization_id, link_id)`), so the removal and every read
+  filter on the principal's organization as well as the id. Answered, not
+  changed: readiness checks the guard by its refusal names, not its whole
+  body, the same limit goal-links' and coach doctrine's runners accept.

@@ -291,6 +291,23 @@ describe('the drill-easier-links table', () => {
     await expect(link({ created_by_account_id: COACH_A2 })).resolves.toEqual(expect.any(String));
   });
 
+  test('a removal needs the same live seat: a switched-off seat, a switched-off or deleted account cannot remove', async () => {
+    const id = await link();
+    for (const [off, on] of [
+      [`update pilot.organization_memberships set active_flag = false where account_id = $1`, `update pilot.organization_memberships set active_flag = true where account_id = $1`],
+      [`update pilot.accounts set active_flag = false where account_id = $1`, `update pilot.accounts set active_flag = true where account_id = $1`],
+      [`update pilot.accounts set deleted_at = now() where account_id = $1`, `update pilot.accounts set deleted_at = null where account_id = $1`],
+    ]) {
+      await client.query(off, [COACH_A2]);
+      try {
+        await expect(remove(id, COACH_A2, 'coach')).rejects.toThrow(/DRILL_EASIER_LINK_WRITER_OF_THIS_GYM/);
+      } finally {
+        await client.query(on, [COACH_A2]);
+      }
+    }
+    await expect(remove(id, COACH_A2, 'coach')).resolves.toBeDefined();
+  });
+
   test('an optional note, not blank and at most 300 characters', async () => {
     await expect(link({ note: '   \t\n' })).rejects.toThrow(/pilot_drill_easier_links_note_check/);
     await expect(link({ note: 'x'.repeat(301) })).rejects.toThrow(/pilot_drill_easier_links_note_check/);
@@ -312,7 +329,9 @@ describe('the drill-easier-links table', () => {
     await expect(client.query(`update ${T} set easier_drill_id = 'cross', removed_at = now(), removed_by_account_id = $2, removed_by_role = 'coach' where link_id = $1`, [first, COACH_A]))
       .rejects.toThrow(/DRILL_EASIER_LINK_IS_FIXED/);
     // Any writer of the gym may remove any of its links; the removal records who.
-    await remove(first, ADMIN_A, 'organization_admin');
+    // The database stamps the removal time, whatever the writer sent.
+    await client.query(`update ${T} set removed_at = '2001-01-01T00:00:00Z', removed_by_account_id = $2, removed_by_role = 'organization_admin' where link_id = $1`,
+      [first, ADMIN_A]);
     const removed = (await client.query(`select removed_by_account_id, removed_by_role, removed_at > now() - interval '1 minute' as fresh from ${T} where link_id = $1`, [first])).rows[0];
     expect(removed).toEqual({ removed_by_account_id: ADMIN_A, removed_by_role: 'organization_admin', fresh: true });
     await expect(remove(first)).rejects.toThrow(/DRILL_EASIER_LINK_REMOVAL_IS_FINAL/);
@@ -344,6 +363,32 @@ describe('the drill-easier-links table', () => {
       await client.query(`delete from ${T}`);
       await client.query(`delete from pilot.drill_library where organization_id = $1 and drill_id = 'jab-v2'`, [GYM_A]);
       await client.query(`update pilot.drill_library set superseded_at = null where organization_id = $1 and drill_id = 'jab'`, [GYM_A]);
+    }
+  });
+
+  test('an update arriving from inside another trigger may only null account columns', async () => {
+    const id = await link();
+    await client.query('create table if not exists pilot.easy_links_poke (link_id uuid not null, sql text not null)');
+    await client.query(`create or replace function pilot.easy_links_poke_fn() returns trigger language plpgsql as $f$
+      begin execute new.sql using new.link_id; return new; end; $f$`);
+    await client.query('drop trigger if exists trg_easy_links_poke on pilot.easy_links_poke');
+    await client.query('create trigger trg_easy_links_poke after insert on pilot.easy_links_poke for each row execute function pilot.easy_links_poke_fn()');
+    const poke = (sql: string) => client.query('insert into pilot.easy_links_poke (link_id, sql) values ($1, $2)', [id, sql]);
+    try {
+      for (const sql of [
+        `update ${T} set note = 'changed' where link_id = $1`,
+        `update ${T} set removed_at = now(), removed_by_role = 'coach' where link_id = $1`,
+        `update ${T} set easier_drill_id = 'cross' where link_id = $1`,
+        `update ${T} set created_by_account_id = '${COACH_A2}' where link_id = $1`,
+      ]) {
+        await expect(poke(sql)).rejects.toThrow(/DRILL_EASIER_LINK_CASCADE_ONLY_DETACHES/);
+      }
+      await expect(poke(`update ${T} set created_by_account_id = null where link_id = $1`)).resolves.toBeDefined();
+      const row = (await client.query(`select created_by_account_id, note, removed_at from ${T} where link_id = $1`, [id])).rows[0];
+      expect(row).toEqual({ created_by_account_id: null, note: null, removed_at: null });
+    } finally {
+      await client.query('drop table if exists pilot.easy_links_poke');
+      await client.query('drop function if exists pilot.easy_links_poke_fn()');
     }
   });
 
