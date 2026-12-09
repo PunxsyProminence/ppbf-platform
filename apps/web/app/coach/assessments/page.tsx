@@ -364,7 +364,7 @@ export default function CoachAssessmentsPage() {
   const day = (iso: string) => formatGymDay(iso) ?? iso;
   const rated = (r: WentBackRating) => `${r.level} ${r.label} on ${day(r.administered_on)} (${r.rated_by})`;
   const pairKey = (pair: WentBackPair) => `${pair.earlier.assessment_id}/${pair.newer.assessment_id}`;
-  const reviewLine = (r: PairReview) => `by ${r.reviewed_by} on ${day(r.reviewed_at)}${r.note ? `: ${r.note}` : ''}`;
+  const reviewedBy = (r: PairReview) => `by ${r.reviewed_by} on ${day(r.reviewed_at)}`;
 
   return (
     <RoleStandaloneView
@@ -561,7 +561,10 @@ export default function CoachAssessmentsPage() {
                               {Array.isArray(pair.reviews) ? (
                                 <div className="mt-[var(--s1)] space-y-[var(--s1)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
                                   {pair.reviews.map((r, i) => (
-                                    <p key={i}>{i === 0 ? `Reviewed ${reviewLine(r)}` : `Earlier: reviewed ${reviewLine(r)}`}</p>
+                                    <div key={i}>
+                                      <p>{i === 0 ? `Reviewed ${reviewedBy(r)}` : `Earlier: reviewed ${reviewedBy(r)}`}</p>
+                                      {r.note && <p className="pl-[var(--s3)]">{r.note}</p>}
+                                    </div>
                                   ))}
                                   {reviewing === pairKey(pair) ? (
                                     <form onSubmit={(event) => void submitReview(event, pair)} className="space-y-[var(--s2)]">

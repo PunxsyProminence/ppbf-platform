@@ -258,7 +258,7 @@ describe('marked reviewed (SKREG-2b)', () => {
     },
   );
 
-  test.each(['athlete', 'parent', 'board', 'platform_owner'] as const)(
+  test.each(['athlete', 'parent', 'board', 'platform_owner', 'staff', 'volunteer'] as const)(
     'a %s can neither mark nor read marks, refused before the gate',
     async (role) => {
       principalMock.mockResolvedValue(principal(role));

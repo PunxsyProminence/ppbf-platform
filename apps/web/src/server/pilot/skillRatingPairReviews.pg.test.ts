@@ -778,12 +778,49 @@ describe('6. the module, on the pairs SKREG-1 shows (SKREG-2b)', () => {
         const times = p.reviews.map((r) => r.reviewed_at);
         expect([...times].sort().reverse()).toEqual(times);
       }
-      // Another child's marks are not this child's.
+      // Another child's marks are not this child's; another gym reads none of these, even with the ids.
       expect((await listSkillRatingPairReviews(ORG, KID_B, shown[KID_B], COACH))[0].reviews).toHaveLength(3);
+      for (const p of await listSkillRatingPairReviews(OTHER_ORG, KID_A, shown[KID_A], OTHER_COACH)) expect(p.reviews).toEqual([]);
       const text = JSON.stringify(read);
       for (const account of [COACH, ORG_ADMIN, GYM_ADMIN]) expect(text).not.toContain(account);
 
       expect(await ratings(client)).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('who reviewed: a name only while the reviewer holds an active seat here, else a role word', async () => {
+    const client = await moduleDatabase('srr_module_names');
+    try {
+      // Fake logins that read as names, so a dropped active-seat check would show.
+      for (const [account, email] of [[ORG_ADMIN, 'pat.office@example.test'], [LEAVER, 'lee.leaver@example.test'],
+        [OTHER_COACH, 'oz.other@example.test']] as const) {
+        await client.query('update pilot.accounts set login_email = $2 where account_id = $1', [account, email]);
+      }
+      // Another gym's coach with a coach seat here too.
+      await client.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, 'coach', true)`,
+        [OTHER_COACH, ORG],
+      );
+      const [shown] = await listSkillRatingsWentBack(ORG, KID_A, COACH);
+      for (const writer of [
+        { accountId: ORG_ADMIN, role: 'organization_admin' }, { accountId: LEAVER, role: 'coach' }, { accountId: OTHER_COACH, role: 'coach' },
+      ]) {
+        await recordSkillRatingPairReview({ organizationId: ORG, ...writer }, {
+          athleteId: KID_A, earlierAssessmentId: shown.earlier.assessment_id, newerAssessmentId: shown.newer.assessment_id, note: writer.accountId,
+        });
+      }
+      const who = async () => Object.fromEntries((await listSkillRatingPairReviews(ORG, KID_A, [shown], COACH))[0].reviews
+        .map((r) => [r.note, r.reviewed_by]));
+      expect(await who()).toEqual({ [ORG_ADMIN]: 'Pat Office', [LEAVER]: 'Lee Leaver', [OTHER_COACH]: 'Oz Other' });
+
+      // The leaver (homed here) and the visiting coach lose their seats here: both read as a role word.
+      await client.query(
+        `update pilot.organization_memberships set active_flag = false where organization_id = $1 and account_id = any($2::text[])`,
+        [ORG, [LEAVER, OTHER_COACH]],
+      );
+      expect(await who()).toEqual({ [ORG_ADMIN]: 'Pat Office', [LEAVER]: 'a coach', [OTHER_COACH]: 'a coach' });
     } finally {
       await client.end();
     }

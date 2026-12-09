@@ -194,8 +194,10 @@ describe('listSkillRatingsWentBack (what the route receives)', () => {
     for (const account of [VIEWER, NAMED, ELSEWHERE, DELETED]) expect(text).not.toContain(account);
     // SKREG-2b: each side names its own rating row, so a coach can mark the pair reviewed;
     // the history already gives these ids to the same roles. Nothing else was added.
-    expect(Object.keys(items[0].earlier).sort()).toEqual(
-      ['administered_on', 'assessment_id', 'label', 'level', 'rated_by', 'rated_by_you']);
+    for (const side of [items[0].earlier, items[0].newer]) {
+      expect(Object.keys(side).sort()).toEqual(
+        ['administered_on', 'assessment_id', 'label', 'level', 'rated_by', 'rated_by_you']);
+    }
   });
 
   test('a rater with no active membership here now (a coach who has left) is a role word and is not looked up', async () => {

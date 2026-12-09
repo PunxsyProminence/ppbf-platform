@@ -593,8 +593,9 @@ describe('marked reviewed (SKREG-2b)', () => {
     expect(lines()[0]).toMatch(/^Jab System: /);
     expect(lines()[1]).toMatch(/^Stance \/ Guard \/ Reset: /);
     const [jab, guard] = items();
-    expect(jab.textContent).toMatch(/Reviewed by Alex on December 9, 2026: Different standard\./);
-    expect(jab.textContent).toMatch(/Earlier: reviewed by you on December 8, 2026(?!:)/);
+    // "Reviewed by {who} on {date}", the note on its own line under it; earlier marks beneath.
+    const marks = within(jab).getAllByText(/./, { selector: 'p' }).map((line) => line.textContent);
+    expect(marks).toEqual(['Reviewed by Alex on December 9, 2026', 'Different standard.', 'Earlier: reviewed by you on December 8, 2026']);
     expect(within(jab).getByRole('button', { name: 'Add another review' })).toBeTruthy();
     expect(guard.textContent).not.toMatch(/Reviewed/);
     expect(within(guard).getByRole('button', { name: 'Mark reviewed' })).toBeTruthy();
@@ -633,7 +634,8 @@ describe('marked reviewed (SKREG-2b)', () => {
     });
     expect(screen.getByRole('status').textContent).toBe('Marked reviewed.');
     expect(lines()[1]).toMatch(/^Stance \/ Guard \/ Reset: /);
-    expect(items()[1].textContent).toMatch(/Reviewed by you on December 9, 2026: A hard day\./);
+    expect(within(items()[1]).getAllByText(/./, { selector: 'p' }).map((line) => line.textContent))
+      .toEqual(['Reviewed by you on December 9, 2026', 'A hard day.']);
     expect(within(items()[1]).getByRole('button', { name: 'Add another review' })).toBeTruthy();
   });
 

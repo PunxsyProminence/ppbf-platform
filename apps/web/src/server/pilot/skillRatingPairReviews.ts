@@ -16,9 +16,13 @@ import { listSkillRatingsWentBack, raterRoleWord, type SkillRatingWentBack } fro
   edited or deleted (036a D1; the table's guard refuses it too).
 
   WHICH PAIRS. A mark is written only for a pair listSkillRatingsWentBack
-  returns for this athlete at that moment (409 otherwise), and marks are read
-  only for the pairs it returns now. When a newer rating replaces a pair, its
-  marks stay stored and are not shown with the new pair.
+  returns for this athlete when the request is checked (409 otherwise), and
+  marks are read only for the pairs it returns now. When a newer rating
+  replaces a pair, its marks stay stored and are not shown with the new pair.
+  A newer rating saved between that check and the insert is not locked out
+  (that would need a lock recordSkillRatings also takes): the mark is then
+  stored on the replaced pair and not shown, as if it had come a moment
+  earlier. No rating is touched either way.
 
   AUTHORIZATION IS THE CALLER'S, as for listSkillRatingsWentBack: the route
   has already run requireRole(coach, organization_admin, admin) and
@@ -155,8 +159,12 @@ function refusal(error: unknown): unknown {
     return new PilotError(503, 'Reviews cannot be saved here yet. Try again later.', 'SKILL_RATING_REVIEWS_UNAVAILABLE');
   }
   const constraint = (error as { constraint?: unknown })?.constraint;
-  // A newer rating or a removed athlete since the check below: the same answer as a pair not shown.
-  if (constraint === 'pilot_skill_rating_pair_reviews_pair_of_athlete') return notShown();
+  // A rating deleted or the athlete removed since the check below: the same answer as a pair not shown.
+  if (
+    constraint === 'pilot_skill_rating_pair_reviews_pair_of_athlete'
+    || constraint === 'pilot_skill_rating_pair_reviews_earlier_fk'
+    || constraint === 'pilot_skill_rating_pair_reviews_newer_fk'
+  ) return notShown();
   if (constraint === 'pilot_skill_rating_pair_reviews_writer_of_gym' || constraint === 'pilot_skill_rating_pair_reviews_role_check') {
     return new ForbiddenError(
       'Only staff with an active seat in this gym may mark a rating reviewed.',

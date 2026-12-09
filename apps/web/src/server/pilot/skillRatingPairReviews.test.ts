@@ -161,6 +161,7 @@ describe('recordSkillRatingPairReview', () => {
   test.each([
     ['the table not there yet (migration not applied)', { code: '42P01' }, 503, 'SKILL_RATING_REVIEWS_UNAVAILABLE'],
     ['the guard: the pair stopped being one athlete\'s pair', { code: '23514', constraint: 'pilot_skill_rating_pair_reviews_pair_of_athlete' }, 409, 'SKILL_RATING_REVIEW_PAIR_NOT_SHOWN'],
+    ['a rating deleted since the check (foreign key)', { code: '23503', constraint: 'pilot_skill_rating_pair_reviews_newer_fk' }, 409, 'SKILL_RATING_REVIEW_PAIR_NOT_SHOWN'],
     ['the guard: no active seat here in that role', { code: '23514', constraint: 'pilot_skill_rating_pair_reviews_writer_of_gym' }, 403, 'SKILL_RATING_REVIEW_WRITER'],
   ])('%s gets its own status and code', async (_label, dbError, status, code) => {
     wentBackMock.mockResolvedValue([pair(E1, N1)]);
