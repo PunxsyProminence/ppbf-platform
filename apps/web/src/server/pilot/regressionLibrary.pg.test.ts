@@ -221,6 +221,8 @@ test("a gym reads its drill's own levels and its current same-skill drills at an
     status: 'listed',
     bands: [{ band: 'beginner', drills: [expect.objectContaining({ drill_id: 'wall', labelled: true, difficulty_draft: true, lifecycle: 'available' })] }],
   });
+  // The full schema holds the links table (EASYLINK-1); none recorded reads as none, not as a failed read.
+  expect(options?.easier_links).toEqual([]);
   const text = JSON.stringify(options);
   for (const absent of ['Hook, first wording', 'Superseded wall hook', 'Withdrawn hook drill', 'Hook off the slip', 'Jab line', 'Other gym']) {
     expect(text).not.toContain(absent);

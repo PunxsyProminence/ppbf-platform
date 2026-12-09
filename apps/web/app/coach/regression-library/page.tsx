@@ -6,20 +6,30 @@ import KioskSurface from '@/components/KioskSurface';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { humanizeContactLevel, LIFECYCLE_LABELS, scaleLevelName } from '@/src/lib/drillPresentation';
+import { formatGymDate } from '@/src/lib/gymTime';
 import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED } from '@/src/lib/sessionScriptWords';
 import type { DrillLibraryRow } from '@/src/server/pilot/drillLibraryV3';
 import type { EasierOptions, FamilyPrerequisites, RecordedLevel } from '@/src/server/pilot/regressionLibrary';
 
 // The Regression Library (CAP-D-011, lane REGLAD-1): what the drill library
-// records about easier options for one drill. Read-only. The library records one easier
-// step per drill (its Easier (A) level) and no drill as an easier version of
-// another, so the page says so; same-skill drills and registry families are named
-// as what they are. Draft and lifecycle words are the drill page's.
+// records about easier options for one drill. A drill's own content records one
+// easier step (its Easier (A) level); beside it, the easier options coaches
+// recorded (lane EASYLINK-1), listed as written and followed no further, with the
+// one write on this page: add or remove such a link. Same-skill drills and
+// registry families are named as what they are. Draft and lifecycle words are the drill page's.
 
 const KIOSK_TEXT = 'in-data-[surface=kiosk]:text-[length:var(--t-md)]';
 const MATCHES_SHOWN = 25;
 const LIST_FAILED = 'Unable to load the drill library.';
 const OPTIONS_FAILED = 'Unable to load what the library records for this drill.';
+const LINK_FAILED = 'That did not save.';
+const LINK_REFUSALS: Record<string, string> = {
+  LINK_EXISTS: 'That drill is already recorded as an easier option for this one.',
+  SAME_DRILL: 'A drill cannot be an easier option for itself.',
+  NOT_CURRENT_VERSION: 'Only the current version of a drill can be linked.',
+};
+const byName = (a: { name: string; drill_id: string }, b: { name: string; drill_id: string }) =>
+  a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.drill_id.localeCompare(b.drill_id);
 
 /** As the drill page marks a field for a coach: the draft mark, nothing when not a draft, "not checked" otherwise. */
 function DraftMark({ draft, labelled }: { draft: boolean | null; labelled: boolean | null }) {
@@ -70,7 +80,104 @@ function familyLine(family: FamilyPrerequisites): string {
   }
 }
 
-function EasierOptionsView({ options }: { options: EasierOptions }) {
+const NONE_RECORDED = 'No drill in this library is recorded as an easier version of this one. The library records one easier step per drill: its Easier (A) level.';
+
+type Opener = (id: string, keep?: boolean) => Promise<void>;
+
+/** The links coaches recorded on this drill, one step, alphabetical; and the add and remove writes. */
+function RecordedLinks({ options, drills, open }: { options: EasierOptions; drills: DrillLibraryRow[] | null; open: Opener }) {
+  const { drill } = options;
+  const links = options.easier_links;
+  const [choice, setChoice] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [writeError, setWriteError] = useState<string | null>(null);
+  const choices = useMemo(() => {
+    const linked = new Set((links ?? []).map((link) => link.drill_id));
+    return (drills ?? []).filter((row) => row.drill_id !== drill.drill_id && !linked.has(row.drill_id)).sort(byName);
+  }, [drills, links, drill.drill_id]);
+
+  async function send(method: 'POST' | 'DELETE', query: string, body?: Record<string, unknown>) {
+    setBusy(true);
+    setWriteError(null);
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/coach/regression-library/easier-links${query}`, {
+        method,
+        credentials: 'include',
+        ...(body ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
+        throw new Error((payload.code ? LINK_REFUSALS[payload.code] : undefined) ?? payload.error ?? LINK_FAILED);
+      }
+      if (method === 'POST') {
+        setChoice('');
+        setNote('');
+      }
+      await open(drill.drill_id, true);
+    } catch (error) {
+      setWriteError(failure(error, LINK_FAILED));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Section title="Easier options coaches recorded">
+      {links === null && <p className="t-body">The easier options coaches recorded could not be read.</p>}
+      {links !== null && links.length === 0 && <p className="t-body">{NONE_RECORDED}</p>}
+      {links !== null && links.length > 0 && (
+        <ul className="space-y-[var(--s2)]">
+          {links.map((link) => (
+            <li key={link.link_id} className="t-data">
+              <button type="button" className="btn btn--ghost btn--tap" onClick={() => void open(link.drill_id)}>{link.name}</button>
+              {' · '}{link.difficulty}
+              {link.lifecycle ? ` · ${LIFECYCLE_LABELS[link.lifecycle] ?? link.lifecycle}` : ''}
+              {link.version !== link.recorded_version ? ` · Recorded on version ${link.recorded_version}.` : ''}
+              <p className="t-body">
+                An easier option, recorded by {link.recorded_by_role === 'coach' ? 'a coach' : 'an organization admin'}
+                {formatGymDate(link.recorded_at) ? ` on ${formatGymDate(link.recorded_at)}` : ''}.
+              </p>
+              {link.note && <p className="t-body">“{link.note}”</p>}
+              <button type="button" className="btn btn--ghost btn--tap" disabled={busy}
+                onClick={() => void send('DELETE', `?link_id=${encodeURIComponent(link.link_id)}`)}>
+                Remove this link
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {!drill.current_version ? (
+        <p className="t-body">Open the current version of this drill to add an easier option.</p>
+      ) : (
+        <form className="space-y-[var(--s2)]" onSubmit={(event) => {
+          event.preventDefault();
+          void send('POST', '', { drill_id: drill.drill_id, easier_drill_id: choice, note });
+        }}>
+          <h3 className="t-label mt-[var(--s2)]">Add an easier option</h3>
+          <div className="field">
+            <label className="t-label" htmlFor="easier-option-drill">Drill</label>
+            <select id="easier-option-drill" className="select input--kiosk" value={choice} required disabled={!drills || busy}
+              onChange={(event) => setChoice(event.target.value)}>
+              <option value="">{drills ? 'Choose a drill…' : 'Loading drills…'}</option>
+              {choices.map((row) => <option key={row.drill_id} value={row.drill_id}>{row.name} · {row.difficulty}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label className="t-label" htmlFor="easier-option-note">Note (optional)</label>
+            <textarea id="easier-option-note" className="textarea" rows={2} maxLength={300} value={note} disabled={busy}
+              onChange={(event) => setNote(event.target.value)} />
+          </div>
+          <button type="submit" className="btn btn--tap" disabled={busy || !choice}>Record as an easier option</button>
+        </form>
+      )}
+      {writeError && <p className="t-body" role="alert">{writeError}</p>}
+    </Section>
+  );
+}
+
+function EasierOptionsView({ options, drills, open }: { options: EasierOptions; drills: DrillLibraryRow[] | null; open: Opener }) {
   const { drill } = options;
   const bands = options.earlier_bands;
   return (
@@ -91,10 +198,7 @@ function EasierOptionsView({ options }: { options: EasierOptions }) {
       <Section title="One step easier, inside this drill: Easier (A)">
         <LevelBody level={options.easier} labelled={drill.labelled} missing="No easier level is recorded for this drill." />
       </Section>
-      <p className="t-body">
-        No drill in this library is recorded as an easier version of this one. The library records one easier step
-        per drill: its Easier (A) level.
-      </p>
+      <RecordedLinks key={drill.drill_id} options={options} drills={drills} open={open} />
 
       <Section title="Same skill, earlier difficulty band">
         {bands.status === 'no_skill' && <p className="t-body">This drill has no primary skill recorded, so no same-skill drill can be read.</p>}
@@ -149,13 +253,16 @@ export default function RegressionLibraryPage() {
 
   // One drill's options; a later choice aborts an earlier read still on its way.
   const openRef = useRef<AbortController | null>(null);
-  async function openDrill(id: string) {
+  // keep: a reload after a write, with the entry left on screen while it reads.
+  async function openDrill(id: string, keep = false) {
     openRef.current?.abort();
     const controller = new AbortController();
     openRef.current = controller;
     setDrillId(id);
-    setOptions(null);
-    setErrorMessage(null);
+    if (!keep) {
+      setOptions(null);
+      setErrorMessage(null);
+    }
     try {
       const payload = await readJson<EasierOptions>(`${apiBase()}/api/pilot/coach/regression-library?drill_id=${encodeURIComponent(id)}`,
         controller.signal, OPTIONS_FAILED);
@@ -200,7 +307,7 @@ export default function RegressionLibraryPage() {
               <p className="t-eyebrow">Coach Workspace</p>
               <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Regression Library</h1>
               <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-                For one drill, what the drill library records about easier options: its own Easier (A) level, and related records named as what they are. Read-only.
+                For one drill, what the drill library records about easier options: its own Easier (A) level, the easier options coaches recorded, and related records named as what they are.
               </p>
             </header>
 
@@ -239,7 +346,7 @@ export default function RegressionLibraryPage() {
             {drillId && !options && !errorMessage && (
               <p className="working py-[var(--s7)] text-center">Loading...</p>
             )}
-            {options && <EasierOptionsView options={options} />}
+            {options && <EasierOptionsView options={options} drills={drills} open={openDrill} />}
 
             <div>
               <Link href="/coach/drills" className="btn btn--ghost btn--tap">Open the Drill Library</Link>

@@ -82,8 +82,15 @@ function library() {
     row('hook-same', 'Hook from the guard', 'intermediate'),
   ]);
   mockLifecycles.mockResolvedValue({ 'hook-1': { state: 'operational', operational_drill_id: 'op-1' } });
-  mockQuery.mockResolvedValue([]);
+  queries();
 }
+
+// The composer's two own reads: the label rows, and the links coaches recorded (EASYLINK-1).
+function queries(labels: unknown[] = [], links: unknown[] = []) {
+  mockQuery.mockImplementation(async (sql: string) => (sql.includes('pilot.drill_easier_links') ? links : labels));
+}
+
+const WALL_LABEL = { target_lineage_id: 'hook-wall', target_version: 1, field_labels: { difficulty: { draft: {} } } };
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -124,7 +131,7 @@ describe('who may read', () => {
 test('every read takes the caller organization, never one from the request', async () => {
   mockRequirePrincipal.mockResolvedValue(principal('coach', 'org-own'));
   library();
-  mockQuery.mockResolvedValue([{ target_lineage_id: 'hook-wall', target_version: 1, field_labels: { difficulty: { draft: {} } } }]);
+  queries([WALL_LABEL]);
 
   const response = await GET(request('drill_id=hook-1&org=org-victim&organization_id=org-victim'));
 
@@ -132,10 +139,43 @@ test('every read takes the caller organization, never one from the request', asy
   expect(mockDetail).toHaveBeenCalledWith('org-own', 'hook-1');
   expect(mockList).toHaveBeenCalledWith('org-own', { skillId: 'SK-HOOK-01' });
   expect(mockLifecycles.mock.calls.every(([org]) => org === 'org-own')).toBe(true);
-  expect(mockQuery).toHaveBeenCalledTimes(1);
-  const [sql, params] = mockQuery.mock.calls[0] as [string, unknown[]];
-  expect(params[0]).toBe('org-own');
-  expect(sql).toMatch(/l\.organization_id = \$1/);
+  // The label read and the links read, each bound to the caller's gym; the links by this drill's lineage.
+  expect(mockQuery).toHaveBeenCalledTimes(2);
+  for (const [sql, params] of mockQuery.mock.calls as [string, unknown[]][]) {
+    expect(params[0]).toBe('org-own');
+    expect(sql).toMatch(/l\.organization_id = \$1/);
+  }
+  const linksCall = (mockQuery.mock.calls as [string, unknown[]][]).find(([sql]) => sql.includes('pilot.drill_easier_links'));
+  expect(linksCall?.[1]).toEqual(['org-own', 'hook-1']);
+});
+
+test('the links coaches recorded come back as written, with the drill page\'s lifecycle word; a failed links read is null, never none', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal('coach'));
+  library();
+  mockLifecycles.mockResolvedValue({ 'hook-1': { state: 'operational', operational_drill_id: 'op-1' }, 'pivot-2': { state: 'retired', operational_drill_id: null } });
+  queries([], [{
+    link_id: '6f1c2a54-1d0e-4a8b-9a51-0c3a1f8f6b10', drill_id: 'pivot-2', name: 'Pivot drill', difficulty: 'beginner', version: 2,
+    recorded_version: 1, note: 'Before the hook', recorded_by_role: 'organization_admin', recorded_at: new Date('2026-12-01T15:00:00Z'),
+  }]);
+
+  const body = (await (await GET(request())).json()) as EasierOptions;
+  expect(body.easier_links).toEqual([{
+    link_id: '6f1c2a54-1d0e-4a8b-9a51-0c3a1f8f6b10', drill_id: 'pivot-2', name: 'Pivot drill', difficulty: 'beginner', version: 2,
+    recorded_version: 1, note: 'Before the hook', recorded_by_role: 'organization_admin', recorded_at: '2026-12-01T15:00:00.000Z',
+    lifecycle: 'retired',
+  }]);
+  expect(mockLifecycles.mock.calls[0][1]).toContain('pivot-2');
+
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  mockQuery.mockImplementation(async (sql: string) => {
+    if (sql.includes('pilot.drill_easier_links')) throw Object.assign(new Error('relation does not exist'), { code: '42P01' });
+    return [];
+  });
+  const failed = await GET(request());
+  expect(failed.status).toBe(200);
+  const read = (await failed.json()) as EasierOptions;
+  expect(read.easier_links).toBeNull();
+  expect(read.as_designed?.demand_description).toBe('Hook at pace');
 });
 
 test('no drill id is a 400 and a drill the gym cannot open is a 404, after the gate', async () => {
@@ -154,7 +194,7 @@ test('no drill id is a 400 and a drill the gym cannot open is a 404, after the g
 test('the drill keeps its own levels; the same-skill list keeps only earlier bands and never the drill itself', async () => {
   mockRequirePrincipal.mockResolvedValue(principal('coach'));
   library();
-  mockQuery.mockResolvedValue([{ target_lineage_id: 'hook-wall', target_version: 1, field_labels: { difficulty: { draft: {} } } }]);
+  queries([WALL_LABEL]);
 
   const body = (await (await GET(request())).json()) as EasierOptions;
 
