@@ -237,6 +237,7 @@ function installFetch(
     // Map items 20 and 10: the selected athlete's sleep trend and bout history.
     if (url.includes('/api/pilot/coach/athlete-sleep-trend')) return jsonResponse({ items: [] });
     if (url.includes('/api/pilot/coach/athlete-competition-history')) return jsonResponse({ items: [] });
+    if (url.includes('/api/pilot/coach/learning-days')) return jsonResponse({ from: '2026-10-05', to: '2026-10-18', check_ins: [], attempts: [], attempts_truncated: false, independent: [] });
     if (url.includes('/api/pilot/coach/athlete-attendance')) {
       const athleteId = new URL(url, 'http://localhost').searchParams.get('athlete_id') ?? '';
       return jsonResponse({
