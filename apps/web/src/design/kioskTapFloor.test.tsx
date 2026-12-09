@@ -162,6 +162,7 @@ const FLOOR_ROUTES = [
   'coach/passbook', // app scrub CF-24 (lane U1, SC2-2)
   'coach/passbook-gaps', // app scrub CF-24 (lane U1, SC2-2)
   'coach/stopped-coming', // W4 item 6 (lane W4-6, SC-2)
+  'coach/barriers-and-attendance', // lane BARRIER-1b (CAP-AD-006), beside Stopped Coming
   'coach/one-percent-club', // app scrub CF-24 (lane U1, SC2-2)
   'coach/mental-skills', // app scrub CF-24 (lane U1, SC2-2)
   'coach/locker', // lane FLOORCARD, FC-1c: the coach's view of an athlete's Locker, a Gym Floor door
