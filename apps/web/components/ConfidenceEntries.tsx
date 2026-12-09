@@ -22,7 +22,8 @@ import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
  * while a save is in flight, so a double tap writes one entry. A failed read says so and is never
  * "no entries". A save whose answer is lost may have been written, so it never says "nothing was
  * saved": it reads the list again. Older pages follow the server's own cursor, never a row this panel
- * added. ResetEntries.tsx's pattern (RESET-1c), copied.
+ * added, and never a hidden one: after Remove the last entry still shown takes its place.
+ * ResetEntries.tsx's pattern (RESET-1c), copied, but for that.
  */
 
 type Word = { word: string; shown: string };
@@ -147,9 +148,20 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
     const response = await fetch(`${base}?entryId=${encodeURIComponent(entryId)}`, { method: 'DELETE', credentials: 'include' });
     if (!response.ok) return refusedWith(response);
     setRemoving(null);
-    setHeld((now) => (now && now.athleteId === athleteId && now.read.state === 'loaded'
-      ? { athleteId, read: { ...now.read, entries: now.read.entries.filter((e) => e.entry_id !== entryId) } }
-      : now));
+    // A hidden entry is not a cursor the route will page from (it answers as an unknown id), so
+    // the last entry still shown takes its place. With none left and older entries unread, the
+    // first page is read again: the server now lists only entries that are still there.
+    if (read.state === 'loaded' && read.more && read.entries.every((e) => e.entry_id === entryId)) {
+      const next = await page().catch((): Read => ({ state: 'unavailable' }));
+      setHeld((now) => (now && now.athleteId === athleteId ? { athleteId, read: next } : now));
+      return;
+    }
+    setHeld((now) => {
+      if (!now || now.athleteId !== athleteId || now.read.state !== 'loaded') return now;
+      const entries = now.read.entries.filter((e) => e.entry_id !== entryId);
+      const cursor = now.read.cursor?.entry_id === entryId ? entries[entries.length - 1] ?? null : now.read.cursor;
+      return { athleteId, read: { ...now.read, entries, cursor } };
+    });
   });
 
   const older = (cursor: string) => hold('older', async () => {

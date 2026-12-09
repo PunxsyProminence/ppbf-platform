@@ -16,7 +16,9 @@
  * - a refused or failed read is never "no entries"; another athlete's answer is not drawn;
  * - a 400 shows the route's words, and nothing is listed;
  * - "Show older entries" asks for the page after the last entry the SERVER sent, never after an
- *   entry this panel added, and an entry it already shows is not listed twice;
+ *   entry this panel added, and never after a hidden one (the route answers a hidden entry's id as
+ *   an unknown one): after Remove, the last entry still shown is the cursor, and with none left the
+ *   first page is read again; an entry it already shows is not listed twice;
  * - a save whose answer is lost never says "nothing was saved": it reads the list again and keeps
  *   the draft; the fields are held while a save is in flight.
  */
@@ -113,7 +115,7 @@ it('reads this athlete once and lists entries in words, with no account id, scor
   // Two entries with the same words stay two entries: nothing is summed, streaked or trended.
   expect(items[2].textContent).toContain('Looked sure of themselves');
   const text = document.body.textContent ?? '';
-  expect(text).not.toMatch(/score|index|streak|trend|average|stable|stability|steady|consisten|trait|personality|resilien|anxi|\b\d+ (entries|times|in a row)\b|[↑↓↗↘]/i);
+  expect(text).not.toMatch(/score|index|streak|trend|average|stable|stability|steady|consisten|trait|personality|resilien|anxi|\d+\s*(entries|times|in a row)|[↑↓↗↘]/i);
   expect(text).not.toContain('acct-');
   expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull();
 });
@@ -261,14 +263,28 @@ it('an entry already shown is not listed twice when an older page repeats it', a
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
 });
 
-it('after the coach removes every entry shown, older entries can still be reached from the server cursor', async () => {
+it('after the coach removes every entry shown, the first page is read again, so older entries are still reached', async () => {
   await show(listAnswer([entry({ own: true })], true));
   fireEvent.click(screen.getByRole('button', { name: /Remove your confidence entry/ }));
   answers.push({ status: 200, body: { ok: true } });
+  answers.push(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000009', observed_on: '2026-10-01', what_showed_it: 'An older one' })]));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this confidence entry' })); });
-  expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+  expect(calls.map((call) => call.method)).toEqual(['GET', 'DELETE', 'GET']);
+  expect(calls[2].url).not.toContain('before=');
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  expect(screen.getAllByRole('listitem')[0].textContent).toContain('What the coach saw: An older one');
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('after the coach removes the last entry shown, older pages follow the entry now last, never the hidden one', async () => {
+  await show(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000001' }), entry({ entry_id: '00000000-0000-4000-8000-000000000002', observed_on: '2026-11-20', own: true })], true));
+  fireEvent.click(screen.getByRole('button', { name: /Remove your confidence entry/ }));
+  answers.push({ status: 200, body: { ok: true } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this confidence entry' })); });
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
   answers.push(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000009', observed_on: '2026-10-01', what_showed_it: 'An older one' })]));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older confidence entries' })); });
   expect(calls[2].url).toContain('before=00000000-0000-4000-8000-000000000001');
-  expect(screen.getAllByRole('listitem')[0].textContent).toContain('What the coach saw: An older one');
+  expect(calls[2].url).not.toContain('000000000002');
+  expect(screen.getAllByRole('listitem')[1].textContent).toContain('What the coach saw: An older one');
 });
