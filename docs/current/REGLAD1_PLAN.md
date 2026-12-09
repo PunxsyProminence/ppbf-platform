@@ -262,3 +262,11 @@ Before READY this lane merges origin/main in and keeps both sides.
   records named as what they are". The no-family line reads "No skill family
   owns this drill's skill." (UNMAPPED_SKILL_CODES are approved to stay
   unmapped, so "yet" promised a mapping nobody decided.)
+- Jason's answer to the section 7 question, as relayed by App Overwatch on the
+  PR, 2026-12-09, verbatim: "A: later lane". Coach-authored easier-drill links
+  (a coach or organization admin links drill X to drill Y of the same gym as
+  "an easier option", optional note, staff only, no order beyond the links
+  coaches write, one new table) are a separate lane with its own plan after
+  this PR merges. Not built here. The page keeps the line "No drill in this
+  library is recorded as an easier version of this one", which that lane will
+  later fill.
