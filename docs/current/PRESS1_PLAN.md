@@ -206,11 +206,23 @@ keep both sides). FATIGUE-1b and BARRIER-1b are restarting and not yet open: the
 named files are `app/coach/transfer-check/page.tsx` (not touched here) and the nav
 files (add-a-line).
 
-## 10. Questions
+## 10. Questions, answered
 
-See the PR body: QUESTION FOR Jason Q1 (order inside live sparring) and Q2 (a new
-contact-level field on an attempt). With A on both, 1a and 1b build as written;
-neither answer changes 1a's route, roles or gates.
+QUESTION FOR Jason Q1 (order inside live sparring) and Q2 (a new contact-level
+field on an attempt) were asked in the PR body. Jason, 2026-12-09, verbatim, as
+relayed by OVERWATCH on #2523 (comment 7556255727): *"A and A"*.
+
+- **Q1 = A:** no order claimed inside a step. The four sparring contexts show in
+  the Attempt Log's list order, and the page says that is list order, not a
+  contact order.
+- **Q2 = A:** no per-attempt contact level now. The view reads the attempt
+  context only.
+
+The same comment extends the GO to PRESS-1b exactly as planned: the page "Practice to
+Live" at `/coach/pressure-contact-steps`, the `buildingMap.ts` and `roomPlaces.ts`
+lines, and the nav test lists named, as a NEW draft PR from origin/main after
+1a merges. `buildingMap.ts` and `roomPlaces.ts` are shared with BARRIER-1b #2525
+and CONSTR-1 #2521: merge origin/main in before READY and keep both sides.
 
 ## 11. Build state
 
@@ -223,7 +235,7 @@ neither answer changes 1a's route, roles or gates.
   shared add-a-line file; `scripts/run-migration-suites.mjs` finds a pg suite only
   through that script line). `scripts/ci-classify-paths.mjs` needs no line: it
   already sends `apps/web/src/server/pilot/` and `apps/web/app/api/` to the pg job.
-- **1b** waits for Jason's answers to Q1 and Q2 (OVERWATCH, same comment).
+- **1b** had to wait for Jason's answers to Q1 and Q2 (OVERWATCH, same comment). Both are now answered A (section 10), and 1b has its GO, to start after 1a merges.
 - **Reviews** (two fresh-context subagents, on `417647f`): nothing blocking; every
   finding fixed or answered in the PR (window now the Transfer Check's exactly, the
   read-limit flag renamed and exact, pg cases added for a linked guardian, a
