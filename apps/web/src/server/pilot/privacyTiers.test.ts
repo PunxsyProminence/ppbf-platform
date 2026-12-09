@@ -189,6 +189,8 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.session_staff_notes',
       'pilot.shadow_medical',
       'pilot.shadow_near_misses',
+      // A staff member's note on a child's lower skill rating (SKREG-2). Staff only.
+      'pilot.skill_rating_pair_reviews',
       // Head-contact exposure per child: a safety record.
       'pilot.sparring_exposure',
       // What a child ticked after sparring: a safety record.
