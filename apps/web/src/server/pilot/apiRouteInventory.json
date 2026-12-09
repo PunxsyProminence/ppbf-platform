@@ -5785,6 +5785,35 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/barrier-attendance/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/barrier-attendance",
+    "gate": "requirePrincipal + requireRole(DECISION_LOOP_ROLES) + active staff membership in this gym (staffNoteRoleInOrganization, in barrierAttendance.ts)",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane BARRIER-1a (CAP-AD-006; OVERWATCH: GO on #2518). Gym-wide grouped figures for one complete past calendar quarter: per barrier kind (home_barrier, transportation_barrier rows of pilot.coach_observations, read by note_type, less rows whose author_role is a staff role; a null author_role counts, as in the barrier inbox; no text, author or id selected), athletes, present days per athlete (1 decimal) and present share pooled over the group (whole percent) from pilot.attendance_reconciled, for athletes whose family reported it in the quarter and those whose did not. Both groups of a kind are held back unless both have 5 or more athletes (BOARD_MINIMUM_COHORT_SIZE). No athlete id or name leaves. Same roles as barrier-reports, plus an active staff membership here as stopped-coming; organization from the session; the one field is quarter (YYYY-Qn, complete and past) else 400.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...DECISION_LOOP_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/barrier-reports/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/barrier-reports",
