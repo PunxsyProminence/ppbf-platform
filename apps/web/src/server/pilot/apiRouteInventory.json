@@ -7213,6 +7213,93 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/reset-entries/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/reset-entries",
+    "gate": "requirePrincipal + requireRole(RESET_ENTRY_ROLES) + assertResetAccess in listResetEntries",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lists one athlete's live reset entries (RESET-1b, CAP-J-005), newest day first, 100 a page with a more flag; author by display name, never an account id. Staff only (OD-2026-10-10-003 ruling 3): active staff membership here + assertActorCanAccessAthlete via sessionStaffNotes.ts staffRoleReachingAthlete; out of reach answers the hidden not-found.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...RESET_ENTRY_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/reset-entries/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/reset-entries",
+    "gate": "requirePrincipal + requireRole(RESET_ENTRY_ROLES) + assertResetAccess, then lockStaffMembership + lockLiveAthlete in recordResetEntry",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Records one entry in the caller's own name (RESET-1b); access re-checked inside the transaction under lockStaffMembership + lockLiveAthlete; audit row with ids only (shadow_mirror false). Staff only; hidden not-found outside reach.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...RESET_ENTRY_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/reset-entries/route.ts#DELETE",
+    "method": "DELETE",
+    "path": "/api/pilot/coach/reset-entries",
+    "gate": "requirePrincipal + requireRole(RESET_ENTRY_ROLES) + assertResetAccess, then lockStaffMembership + lockLiveAthlete in hideResetEntry",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Hides one of the caller's OWN entries (RESET-1b); author-only in the UPDATE's own WHERE and in the table's guard trigger; access re-checked under lock; audit row with ids only.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...RESET_ENTRY_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/injuries/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/injuries",
