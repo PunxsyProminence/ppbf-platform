@@ -837,6 +837,8 @@ export const PUBLIC_SURFACE_FORBIDDEN_TABLES: readonly string[] = [
   'pilot.frustration_responses',
   // A coach's words on how a child reset after something went wrong (RESET-1). Staff only.
   'pilot.reset_entries',
+  // A coach's words on how sure of themselves a child looked at one moment (CONF-1). Staff only.
+  'pilot.confidence_entries',
 ];
 
 /**

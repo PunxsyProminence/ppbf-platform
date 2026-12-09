@@ -169,6 +169,8 @@ describe('the promoted denylists are pinned exactly', () => {
       'pilot.behaviour_observations',
       'pilot.coach_observations',
       'pilot.compliance_violations',
+      // A coach's words on how sure of themselves a child looked at one moment (CONF-1). Staff only.
+      'pilot.confidence_entries',
       'pilot.documents',
       'pilot.emergency_contacts',
       'pilot.feedback',
