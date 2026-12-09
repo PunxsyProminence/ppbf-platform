@@ -47,7 +47,9 @@ Sources were read through search-engine summaries of each paper's abstract and r
 
 **Combined readings: none proposed.** One cited method joins two of these tests: the change-of-direction deficit, 505 time minus 10-m time, which correlated with 505 time but not with sprint time in 17 cricketers (Nimphius, Callaghan, Spiteri, Lockie, J Strength Cond Res 2016, 30(11):3024-3032). It is not an athleticism score, and the evidence is one small adult group; it is Q3, recommended "no". No composite athleticism score is proposed: no source found supports one.
 
-## 3. What I will build (after GO): ATHL-1, one build PR
+## 3. What I will build (after GO)
+
+**Split (Overwatch Q4 = A, 2026-12-09 19:08Z): by layer, two PRs.** ATHL-1a (#2522) is the three protocol rows, the writer, the reader kind and POST `timed_test`, with route, unit and pg tests, plus the History-section fix (section 1 table). ATHL-1b is the coach panel and the pure difference helper ("Page" below), opened as a new draft PR from origin/main under the same branch name after 1a merges. Until 1b lands, POST `timed_test` has no screen, and timed entries are stored and returned by GET but not listed on the coach page. The difference helper shows only the difference between two recorded times of the same test (Q3 = A); it never shows a 505-minus-10-m figure.
 
 **Proposed entry words** (each a `PPBF_ASSESSMENT_PROTOCOLS` row, `measure_kind 'physical_test'`, `PROTOCOL_VERSION` 1, created by `ensurePpbfAssessmentProtocols`, insert-if-missing as the jumps):
 
@@ -66,7 +68,7 @@ Sources were read through search-engine summaries of each paper's abstract and r
 
 **Route (`app/api/pilot/coach/assessments/route.ts`).** GET's `catalog()` adds `timed_protocols` and `timing_methods`; POST adds `kind: 'timed_test'`. The same `requireRole(principal, [...ASSESSMENT_ROLES])` line and the same `assertActorCanAccessAthlete`, before any write; the session's gym. No other kind changes.
 
-**Page.** `components/AthleticismTestsPanel.tsx` (new), mounted on `app/coach/assessments/page.tsx` beside `MobilityTestsPanel` (one import, one element, keyed by athlete):
+**Page (ATHL-1b).** `components/AthleticismTestsPanel.tsx` (new), mounted on `app/coach/assessments/page.tsx` beside `MobilityTestsPanel` (one import, one element, keyed by athlete):
 - "Speed and change-of-direction tests for <athlete>": pick a test (its "how" and equipment shown), date (blank = today), how it was timed, the best time in seconds (the 505: a Left-foot turn box and a Right-foot turn box; either or both), note; Save. Refusals are the server's sentences.
 - Read-back for that athlete only, per test (and per turning foot for the 505), newest first: "9 Dec 2026: 2.14 s (phone app)". Under each reading that has an earlier reading of the same test, same turning foot and same timing method: "0.06 s less than on 1 Oct 2026" / "0.06 s more than ..." / "the same as ...". An earlier reading timed another way: "Not compared: timed a different way" (the stopwatch study above found no correction between hand and electronic times). No "faster", "improved", "better" or "worse"; no colour state; no count, average, best-ever or ranking.
 - `src/lib/timedTestChange.ts` (new, pure, no I/O): the comparison above.
@@ -88,17 +90,15 @@ Sources were read through search-engine summaries of each paper's abstract and r
 - No new reader or writer role; organization from the session only; a soft-deleted athlete is refused (route gate and the module's live-athlete check).
 - **Athlete and linked guardian: see Q2.** Today the athlete-record route returns every `pilot.assessments` row of the athlete (section 1 table). Without a change, they will see the new readings' result, date and recorder role there, never the note. If Jason picks "staff only", the plan adds one protocol filter to the two family reads (`domain-get/route.ts:110`, `intake.ts:2212`) for athlete and parent readers, and those two files join the allowlist.
 
-## 5. File allowlist (one build PR)
+## 5. File allowlist (ATHL-1a, then ATHL-1b)
 
 - `apps/web/src/server/pilot/assessmentResults.ts` (edit)
 - `apps/web/src/server/pilot/assessmentResults.pg.test.ts` (test)
 - `apps/web/app/api/pilot/coach/assessments/route.ts` (edit)
 - `apps/web/app/api/pilot/coach/assessments/route.test.ts` (test)
-- `apps/web/components/AthleticismTestsPanel.tsx` (new)
-- `apps/web/components/AthleticismTestsPanel.test.tsx` (test, new)
-- `apps/web/app/coach/assessments/page.tsx` (edit: one import, one element)
-- `apps/web/app/coach/assessments/page.test.tsx` (test, only if the mount needs a mock there)
-- `apps/web/src/lib/timedTestChange.ts` (new), `apps/web/src/lib/timedTestChange.test.ts` (test, new)
+- `apps/web/app/coach/assessments/page.tsx` (edit). 1a: the History section leaves out `timed` entries. 1b: one import, one element.
+- `apps/web/app/coach/assessments/page.test.tsx` (test). 1a: the History-section test. 1b: the mount mock.
+- 1b only: `apps/web/components/AthleticismTestsPanel.tsx` (new), `apps/web/components/AthleticismTestsPanel.test.tsx` (test, new), `apps/web/src/lib/timedTestChange.ts` (new), `apps/web/src/lib/timedTestChange.test.ts` (test, new)
 - `apps/web/src/server/pilot/apiRouteInventory.json` (registration file: the two assessments entries' `notes` text only)
 - `docs/current/ATHL1_PLAN.md` (this file)
 - Only if Q2 = staff only: `apps/web/app/api/pilot/intake/domain-get/route.ts`, `apps/web/src/server/pilot/intake.ts` and their tests.
@@ -108,7 +108,7 @@ Files other open PRs hold: checked 2026-12-09 against every open PR's file list 
 ## 6. Named test, size, migration, route
 
 - **Named pass/fail test:** `apps/web/app/api/pilot/coach/assessments/route.test.ts`, run in this session: athlete, parent, board and platform-owner roles refused on `timed_test`; the gate called before any write; a bad test id, method, side, value or date refused with no write; the jump and skill-rating paths unchanged. `apps/web/src/server/pilot/assessmentResults.pg.test.ts` (embedded PostgreSQL, real migration SQL) is extended for the write and read (one athlete's own, another gym or a deleted athlete never written or read, a 505 left+right save is one statement, jump entries keep their shape) and runs in CI's `test:migrations`; it was also run in this session on embedded PostgreSQL (9 of 9). Guards of the gym binding and athlete scoping will be shown red under a mutant before READY.
-- **Size:** about 330 changed lines outside tests (assessmentResults.ts about 90, route about 30, panel about 180, page 3, `timedTestChange.ts` about 30); about 360 with T3. If it measures over about 400, it splits into ATHL-1a (server and route) and ATHL-1b (panel), in that order. **Measured after GO (2026-12-09, all three tests built): 559 changed lines outside tests** (assessmentResults.ts +175/-18, route +32/-1, panel 259, `timedTestChange.ts` 72, page 2). The panel and the server code are needed whatever the number of tests; the 4 x 10 m shuttle itself is about 20 of those lines. The split is asked of Overwatch in the PR.
+- **Size:** about 330 changed lines outside tests (assessmentResults.ts about 90, route about 30, panel about 180, page 3, `timedTestChange.ts` about 30); about 360 with T3. If it measures over about 400, it splits into ATHL-1a (server and route) and ATHL-1b (panel), in that order. **Measured after GO (2026-12-09, all three tests built): 559 changed lines outside tests** (assessmentResults.ts +175/-18, route +32/-1, panel 259, `timedTestChange.ts` 72, page 2). The panel and the server code are needed whatever the number of tests; the 4 x 10 m shuttle itself is about 20 of those lines. Overwatch chose the split by layer (Q4 = A). **ATHL-1a as pushed: about 237 changed lines outside tests** (assessmentResults.ts +175/-18, route +32/-1, page.tsx +4/-3, apiRouteInventory.json +2/-2). ATHL-1b: about 330 (panel 259, helper 72, page 2); built and tested at 6b1ddc3, and taken out of 1a in a later commit.
 - **Known deploy risk (reader review, not changed here):** `ensurePpbfAssessmentProtocols` inserts with `on conflict do nothing` and then throws if a PPBF row is missing; `pilot_assessment_protocols_one_active_name` is unique on (organization, name) where active. If a gym already has an **active** protocol named "10-m sprint", "505 out-and-back (5 m)" or "4 x 10 m shuttle run" under another protocol id (a coach-added mobility test could have taken that name before this change, or a content import), then after deploy that gym's jump, skill-rating, timed-test and test-day saves return 500. The same risk already exists for the jump and 20-m shuttle names. The committed seed CSV has no such name (only "5 m and 10 m sprint"); live data is not known from here. A read-only check Overwatch can run before deploy (returns gym ids and protocol ids only; expected zero rows):
   `select organization_id, protocol_id, name from pilot.assessment_protocols where active and name in ('10-m sprint', '505 out-and-back (5 m)', '4 x 10 m shuttle run') and protocol_id not in ('ppbf-sprint-10m', 'ppbf-cod-505-5m', 'ppbf-shuttle-4x10m');`
 - **Migration:** NONE. **New route:** NONE. **New table:** NONE. **Role or gate change:** NONE.

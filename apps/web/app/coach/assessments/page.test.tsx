@@ -35,19 +35,6 @@ jest.mock('@/components/MobilityTestsPanel', () => {
   };
 });
 
-// The timed-test panel (ATHL-1) is the same: its own suite (AthleticismTestsPanel.test.tsx), mounts recorded here.
-const mockTimedMounts: string[] = [];
-jest.mock('@/components/AthleticismTestsPanel', () => {
-  const { useEffect } = jest.requireActual<typeof import('react')>('react');
-  return {
-    __esModule: true,
-    default: function MockTimedPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
-      useEffect(() => { mockTimedMounts.push(`${athleteId}|${athleteName}`); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-      return null;
-    },
-  };
-});
-
 const PAYLOAD = {
   ok: true,
   jump_protocols: [
@@ -284,13 +271,11 @@ test('a draft typed for one athlete is cleared when the coach switches athlete',
 
 test('the mobility panel starts afresh for each athlete the coach picks (keyed by athlete)', async () => {
   mockMobilityMounts.length = 0;
-  mockTimedMounts.length = 0;
   await chooseAthlete();
   await act(async () => {
     fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
   });
   expect(mockMobilityMounts).toEqual(['ath-1|Ana Boxer', 'ath-2|Ben Boxer']);
-  expect(mockTimedMounts).toEqual(['ath-1|Ana Boxer', 'ath-2|Ben Boxer']);
 });
 
 test('a slow load for the previous athlete never renders under the new one', async () => {
@@ -679,8 +664,8 @@ describe('marked reviewed (SKREG-2b)', () => {
   });
 });
 
-// ATHL-1 (reader review): timed entries are listed by AthleticismTestsPanel, so
-// this section neither counts them nor hides "Nothing recorded yet." for them.
+// ATHL-1 (reader review): timed entries are not listed in this section (their own
+// panel is ATHL-1b), so it neither counts them nor hides "Nothing recorded yet." for them.
 test('the History section ignores timed entries in its empty line and its count', async () => {
   benHistory = [
     { assessment_id: 't1', protocol_id: 'ppbf-sprint-10m', kind: 'timed', administered_on: '2026-12-01', value: 2.08, skill_family_id: null, note: '' },
