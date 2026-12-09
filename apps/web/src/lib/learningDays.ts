@@ -93,8 +93,9 @@ export function buildLearningDays(payload: LearningDaysPayload): LearningDay[] {
 const itemLabel = (key: WellnessScaleKey) => key.charAt(0).toUpperCase() + key.slice(1).replace(/_/g, ' ');
 
 /** The athlete's own answers in WELLNESS_SCALES order (never by value); a skipped
- * item is named in notReported; bare when the check-in was saved with no answers. */
-export function checkInWords(checkIn: LearningCheckIn): { answered: string[]; sleep: string | null; notReported: string[]; bare: boolean } {
+ * item is named in notReported ("Not reported", the owner's wording: what the record
+ * holds, never what the athlete did with the question). */
+export function checkInWords(checkIn: LearningCheckIn): { answered: string[]; sleep: string | null; notReported: string[] } {
   const answered: string[] = [];
   const notReported: string[] = [];
   for (const scale of WELLNESS_SCALES) {
@@ -110,8 +111,7 @@ export function checkInWords(checkIn: LearningCheckIn): { answered: string[]; sl
   const hours = checkIn.sleep_hours;
   const sleep = hours === null || hours === undefined ? null : `Sleep: ${hours} ${hours === 1 ? 'hour' : 'hours'}`;
   if (sleep === null) notReported.unshift('Sleep');
-  const bare = answered.length === 0 && sleep === null;
-  return { answered, sleep, notReported: bare ? [] : notReported, bare };
+  return { answered, sleep, notReported };
 }
 
 // The attempt log's own units, copied (not shared) so its page is untouched.
@@ -124,19 +124,21 @@ function numbers(achieved: string | null, target: string | null, unit: string): 
   return `${achieved ?? '?'}${spoken}${target ? ` / target ${target}${spoken}` : ''}`;
 }
 
-const verdict = (made: boolean | null) => (made === null ? 'measured' : made ? 'made' : 'missed');
+// The log's own two words for "no verdict": 'measured' on the source badge,
+// 'measurement' on a coach correction (attempt-log/page.tsx:110-113, :224, :255).
+const verdict = (made: boolean | null, none: string) => (made === null ? none : made ? 'made' : 'missed');
 
 /** One attempt, in the attempt log's words: "8 reps / target 10 reps — missed · open floor · 6:42 PM". */
 export function attemptWords(attempt: LearningAttempt): { line: string; review: string | null } {
   const unit = UNITS[attempt.metric_kind] ?? '';
-  const outcome = attempt.partly_done ? 'partly done' : verdict(attempt.made);
+  const outcome = attempt.partly_done ? 'partly done' : verdict(attempt.made, 'measured');
   const kind = attempt.metric_kind === unit ? '' : `${attempt.metric_kind.replaceAll('_', ' ')} · `;
   const time = formatGymTimeOfDay(attempt.attempted_at);
   const line = `${numbers(attempt.achieved_value, attempt.target_value, unit)} — ${outcome} · ${kind}${attempt.context_type.replaceAll('_', ' ')}${time ? ` · ${time}` : ''}`;
   const review = attempt.review_state === 'confirmed' ? 'Coach confirmed this attempt.'
     : attempt.review_state === 'disputed' ? 'Coach disputed this attempt.'
     : attempt.review_state === 'corrected'
-      ? `Coach correction: ${numbers(attempt.corrected_achieved_value, attempt.corrected_target_value, unit)} — ${verdict(attempt.corrected_made)}`
+      ? `Coach correction: ${numbers(attempt.corrected_achieved_value, attempt.corrected_target_value, unit)} — ${verdict(attempt.corrected_made, 'measurement')}`
       : null;
   return { line, review };
 }

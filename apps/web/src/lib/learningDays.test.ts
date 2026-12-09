@@ -89,11 +89,13 @@ describe('checkInWords', () => {
   test('a skipped item is "Not reported", never a middle value', () => {
     const words = checkInWords(checkIn({ focus: 4 }));
     expect(words.notReported).toEqual(['Sleep', 'Energy', 'Soreness', 'Motivation', 'Mood', 'Hydration', 'Mental clarity', 'Stress', 'Nutrition compliance']);
-    expect(words.bare).toBe(false);
   });
 
-  test('a check-in with no answers is bare', () => {
-    expect(checkInWords(checkIn())).toEqual({ answered: [], sleep: null, notReported: [], bare: true });
+  test('a check-in with no answers names every item as not reported, never what the athlete did', () => {
+    const words = checkInWords(checkIn());
+    expect(words.answered).toEqual([]);
+    expect(words.sleep).toBeNull();
+    expect(words.notReported).toHaveLength(10);
   });
 
   test('an out-of-scale value is the number alone, never another number\'s words', () => {
@@ -117,6 +119,9 @@ describe('attemptWords', () => {
     const corrected = attemptWords(attempt({ review_state: 'corrected', corrected_achieved_value: '10', corrected_target_value: '10', corrected_made: true }));
     expect(corrected.line).toMatch(/^8 reps \/ target 10 reps — missed/);
     expect(corrected.review).toBe('Coach correction: 10 reps / target 10 reps — made');
+    // A correction with no target says 'measurement', as the attempt log's correction line does.
+    expect(attemptWords(attempt({ review_state: 'corrected', corrected_achieved_value: '8', corrected_target_value: null, corrected_made: null })).review)
+      .toBe('Coach correction: 8 reps — measurement');
     expect(attemptWords(attempt({ review_state: 'disputed' })).review).toBe('Coach disputed this attempt.');
     expect(attemptWords(attempt({ review_state: 'confirmed' })).review).toBe('Coach confirmed this attempt.');
     expect(attemptWords(attempt()).review).toBeNull();

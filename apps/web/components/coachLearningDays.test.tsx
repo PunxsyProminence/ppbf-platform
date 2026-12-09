@@ -74,6 +74,16 @@ test('an empty window says so; a cut-short read says so', async () => {
   await screen.findByText(LEARNING_DAYS_TRUNCATED);
 });
 
+test('a check-in answer that is missing or not a number is an unreadable read, never "Not reported"', async () => {
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  const { stress: _omitted, ...withoutStress } = PAYLOAD.check_ins[0];
+  void _omitted;
+  mockFetch(200, { ...PAYLOAD, check_ins: [withoutStress] });
+  render(<CoachLearningDays athleteId="ath-1" athleteName="Sam" />);
+  await screen.findByText(/not a statement that nothing is recorded/);
+  expect(screen.queryByText(/Not reported/)).toBeNull();
+});
+
 test('a refusal and a failed read keep their own sentences, never "nothing recorded"', async () => {
   mockFetch(403, { error: 'Forbidden' });
   render(<CoachLearningDays athleteId="ath-1" athleteName="Sam" />);

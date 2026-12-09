@@ -268,6 +268,12 @@ test('200 attempts read with the oldest still in the window says the read was cu
   expect(payload.attempts_truncated).toBe(true);
 });
 
+test('200 attempts read with the oldest before the window is not cut short', async () => {
+  attempts = Array.from({ length: 200 }, (_, i) => attemptRow(`att-${i}`, i === 199 ? '2026-09-01T15:00:00Z' : '2026-09-21T15:00:00Z'));
+  const { payload } = await readAs({});
+  expect(payload.attempts_truncated).toBe(false);
+});
+
 test('GET is the only handler, and it issues no write', async () => {
   const handlers = Object.keys(routeModule).filter((name) => /^(GET|POST|PUT|PATCH|DELETE)$/.test(name));
   expect(handlers).toEqual(['GET']);

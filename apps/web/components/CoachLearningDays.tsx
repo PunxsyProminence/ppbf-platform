@@ -6,6 +6,7 @@ import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { attemptWords, buildLearningDays, checkInWords, type LearningDay, type LearningDaysPayload,
   LEARNING_DAYS_ATTEMPT_LIMIT, markWords } from '@/src/lib/learningDays';
+import { WELLNESS_SCALE_KEYS } from '@/src/shared/wellnessScales';
 
 // READY-1 (CAP-J-013): the selected athlete's own check-in answers beside what
 // was recorded for learning, day by day. The route decides access; read only.
@@ -18,7 +19,7 @@ type Read =
   | { status: 'loaded'; payload: LearningDaysPayload };
 
 export const LEARNING_DAYS_INTRO = (name: string) =>
-  `What ${name} answered on their own check-in each day, every answer on its own 1-5 scale in the words they picked it by, beside what was recorded for learning that day. They were recorded the same day; nothing here says one caused or predicts the other.`;
+  `What ${name} answered on their own check-in each day, every 1-5 answer on its own scale in the words they picked it by and sleep in hours, beside what was recorded for learning that day. They were recorded the same day; nothing here says one caused or predicts the other.`;
 export const LEARNING_DAYS_LEFT_OUT = 'Days with no check-in and nothing recorded for learning are left out.';
 export const LEARNING_DAYS_NONE = 'No check-ins and nothing recorded for learning in the last 14 days.';
 export const LEARNING_DAYS_TRUNCATED = `Only the newest ${LEARNING_DAYS_ATTEMPT_LIMIT} attempts were read, so earlier days here may hold more attempts than are listed.`;
@@ -26,10 +27,17 @@ export const LEARNING_DAYS_TRUNCATED = `Only the newest ${LEARNING_DAYS_ATTEMPT_
 const NO_ACCESS = 'You don’t have access to this athlete’s records. They are shown to the coaches and organization admins of the athlete’s own gym.';
 const READ_FAILED = 'This could not be loaded. That is not a statement that nothing is recorded -- try again in a minute.';
 
+// A stored answer is a finite number or null; anything else (a missing key, a
+// string) makes the response unreadable rather than sliding into "Not reported"
+// (CoachWorkspace.tsx isStoredAnswer, same rule).
+const isAnswer = (value: unknown) => value === null || (typeof value === 'number' && Number.isFinite(value));
+
 function isPayload(value: unknown): value is LearningDaysPayload {
   const v = value as Partial<LearningDaysPayload> | null;
   return !!v && typeof v.from === 'string' && typeof v.to === 'string' && Array.isArray(v.check_ins)
-    && Array.isArray(v.attempts) && Array.isArray(v.independent) && typeof v.attempts_truncated === 'boolean';
+    && Array.isArray(v.attempts) && Array.isArray(v.independent) && typeof v.attempts_truncated === 'boolean'
+    && v.check_ins.every((row) => typeof row?.checked_in_on === 'string'
+      && ['sleep_hours', ...WELLNESS_SCALE_KEYS].every((key) => isAnswer((row as Record<string, unknown>)[key])));
 }
 
 function Day({ entry }: { entry: LearningDay }) {
@@ -43,8 +51,6 @@ function Day({ entry }: { entry: LearningDay }) {
           <p className="t-eyebrow">Check-in</p>
           {!checkIn ? (
             <p className="t-muted">No check-in recorded this day.</p>
-          ) : checkIn.bare ? (
-            <p className="t-body">Checked in without answering the questions.</p>
           ) : (
             <ul className="space-y-[var(--s1)]">
               {checkIn.sleep && <li className="t-data">{checkIn.sleep}</li>}
