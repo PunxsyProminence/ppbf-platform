@@ -48,6 +48,19 @@ jest.mock('@/components/AthleticismTestsPanel', () => {
   };
 });
 
+// The between-two-tests panel (ADAPT-1b) is the same: its own suite (RetestTrainingPanel.test.tsx), mounts recorded here.
+const mockRetestMounts: string[] = [];
+jest.mock('@/components/RetestTrainingPanel', () => {
+  const { useEffect } = jest.requireActual<typeof import('react')>('react');
+  return {
+    __esModule: true,
+    default: function MockRetestPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
+      useEffect(() => { mockRetestMounts.push(`${athleteId}|${athleteName}`); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+      return <div data-testid="retest-panel" data-athlete={athleteId} />;
+    },
+  };
+});
+
 const PAYLOAD = {
   ok: true,
   jump_protocols: [
@@ -282,21 +295,24 @@ test('a draft typed for one athlete is cleared when the coach switches athlete',
   expect((screen.getByLabelText('Jab System') as HTMLSelectElement).value).toBe('');
 });
 
-test('the mobility and timed-test panels start afresh for each athlete the coach picks (keyed by athlete)', async () => {
+test('the mobility, timed-test and between-two-tests panels start afresh for each athlete the coach picks (keyed by athlete)', async () => {
   mockMobilityMounts.length = 0;
   mockTimedMounts.length = 0;
+  mockRetestMounts.length = 0;
   await chooseAthlete();
   await act(async () => {
     fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
   });
   expect(mockMobilityMounts).toEqual(['ath-1|Ana Boxer', 'ath-2|Ben Boxer']);
   expect(mockTimedMounts).toEqual(['ath-1|Ana Boxer', 'ath-2|Ben Boxer']);
+  expect(mockRetestMounts).toEqual(['ath-1|Ana Boxer', 'ath-2|Ben Boxer']);
 });
 
 // ATHL-1 fix (Codex P1 on #2531): the two panels are siblings, so they need
 // distinct keys. With one shared key, React kept every earlier athlete's timed
 // panel on screen beside the newly picked athlete's.
-test('switching athlete leaves exactly one timed and one mobility panel, both for the new athlete', async () => {
+// ADAPT-1b: the between-two-tests panel is a third sibling with its own key.
+test('switching athlete leaves exactly one timed, one mobility and one between-two-tests panel, all for the new athlete', async () => {
   const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
   try {
     await chooseAthlete();
@@ -307,6 +323,7 @@ test('switching athlete leaves exactly one timed and one mobility panel, both fo
     }
     expect(screen.getAllByTestId('timed-panel').map((el) => el.getAttribute('data-athlete'))).toEqual(['ath-1']);
     expect(screen.getAllByTestId('mobility-panel').map((el) => el.getAttribute('data-athlete'))).toEqual(['ath-1']);
+    expect(screen.getAllByTestId('retest-panel').map((el) => el.getAttribute('data-athlete'))).toEqual(['ath-1']);
     expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/);
   } finally {
     errors.mockRestore();

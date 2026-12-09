@@ -289,3 +289,21 @@ schema; CI only, no Postgres here). No screen calls the route until 1b.
 - *Ties within a day* are broken by the record id, as the mobility read does.
 - Noted for 1b: a window with no register rows comes back read with all three counts 0;
   the panel says "No register marks in these days.", never "absent on 0".
+
+**ADAPT-1a merged** as `0cbf623` (#2534). #2535 (the ATHL-1 key fix) merged as `e4ec2d8`.
+
+**ADAPT-1b (new draft PR), as built:** `components/RetestTrainingPanel.tsx` (new) reads
+`GET /api/pilot/coach/retest-training` for the chosen athlete and draws nothing for an answer
+about another athlete. It is placed on `app/coach/assessments/page.tsx` under the mobility
+panel with its own key `retest-${athleteId}` (import + one element, the GO's condition).
+`app/coach/assessments/page.test.tsx` mocks it like its two siblings and extends #2535's
+switching test and the keyed-mount test to the third panel. Words as section 2, with these
+small changes the shape needed:
+- A pair on neighbouring days reads "Next day, no days between." (section 2 named only the
+  same-day case).
+- A coach outside the athlete's assigned and covered roster reads "Rest and away marks are
+  shown for your own and covered athletes only." (the 1a review fix).
+- The shuttle pair says "No difference is worked out for this test; both results are shown as
+  recorded."
+- Hold types: "Hold on all training / contact work / conditioning", the athlete banner's
+  meanings (`TrainingHoldBanner.tsx:48-50`).

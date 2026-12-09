@@ -10,6 +10,7 @@ import { formatGymDay } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
 import AthleticismTestsPanel from '@/components/AthleticismTestsPanel';
 import MobilityTestsPanel from '@/components/MobilityTestsPanel';
+import RetestTrainingPanel from '@/components/RetestTrainingPanel';
 import { ASSESSMENTS_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
 
@@ -742,6 +743,7 @@ export default function CoachAssessmentsPage() {
 
         {athleteId && <AthleticismTestsPanel key={`timed-${athleteId}`} athleteId={athleteId} athleteName={athleteName} />}
         {athleteId && <MobilityTestsPanel key={`mobility-${athleteId}`} athleteId={athleteId} athleteName={athleteName} />}
+        {athleteId && <RetestTrainingPanel key={`retest-${athleteId}`} athleteId={athleteId} athleteName={athleteName} />}
       </div>
     </RoleStandaloneView>
   );
