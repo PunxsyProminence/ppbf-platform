@@ -1,4 +1,4 @@
-STATUS: WAITING-FOR-OVERWATCH
+STATUS: BUILDING
 
 # RECOVER-1 plan: after a missed attempt, the next attempt and how long it took to make one again (CAP-G-018, CAP-G-019)
 
