@@ -54,12 +54,24 @@ async function fetchRetest(athleteId: string): Promise<Payload | null> {
 }
 
 const SIDE_TITLE: Record<Group['side'], string> = { left: ', left', right: ', right', none: '' };
+/** The 505's side is the turning foot (ATHL-1's words, AthleticismTestsPanel). */
+const TURN_TITLE: Record<Group['side'], string> = { left: ', turning off the left foot', right: ', turning off the right foot', none: '' };
+const sideTitle = (g: Group) => (g.kind === 'timed' ? TURN_TITLE : SIDE_TITLE)[g.side];
+/** The fixed method choices (assessmentResults TIMING_METHODS, mobilityTests MOBILITY_METHODS). */
+const METHOD_WORDS: Record<string, string> = {
+  phone_app: 'phone timing app', stopwatch: 'stopwatch', timing_gates: 'timing gates', goniometer: 'goniometer',
+  phone_angle_app: 'phone angle app', tape_measure: 'tape measure', by_eye: 'by eye', other: 'other',
+};
 const UNIT_WORDS: Record<string, string> = { cm: 'cm', s: 's', deg: 'degrees' };
 const MEASURE_WORDS: Record<string, string> = {
   reps: 'reps', time_seconds: 'time', distance_m: 'distance', load_kg: 'load', rounds: 'rounds', hold_seconds: 'hold time',
 };
+/** conditioning_only: an older hold type the app recorded but never acted on (trainingHolds.ts
+ *  OPERATIONAL_TRAINING_HOLD_SCOPES; the admin waiver page's words). */
 const HOLD_WORDS: Record<string, string> = {
-  all_training: 'all training', contact_only: 'contact work', conditioning_only: 'conditioning',
+  all_training: 'Hold on all training',
+  contact_only: 'Hold on contact work',
+  conditioning_only: 'Hold, conditioning only (recorded; the app does not act on this hold type)',
 };
 const MARK_WORDS: Record<string, string> = { rest: 'Rest', away: 'Away' };
 const NOT_READ = 'Could not be read.';
@@ -83,7 +95,10 @@ function differenceText(group: Group, pair: Pair): string {
   const d = pair.difference;
   if (d.kind === 'more' || d.kind === 'less') return `${amount(d.amount, group.unit)} ${d.kind} than on ${on}.`;
   if (d.kind === 'same') return `The same as on ${on}.`;
-  if (d.kind === 'not_compared') return `Taken another way on ${on}, so not compared.`;
+  if (d.kind === 'not_compared') {
+    const how = pair.earlier.method ? ` (${METHOD_WORDS[pair.earlier.method] ?? pair.earlier.method})` : ' (no method recorded)';
+    return `Taken another way on ${on}${how}, so not compared.`;
+  }
   return 'No difference is worked out for this test; both results are shown as recorded.';
 }
 
@@ -106,8 +121,8 @@ function betweenLines(b: Between): string[] {
   else if (b.holds.value.length === 0) lines.push('No holds in these days.');
   else {
     for (const h of b.holds.value) {
-      const what = HOLD_WORDS[h.scope] ?? h.scope;
-      lines.push(h.last_day ? `Hold on ${what}, ${span(h.first_day, h.last_day)}.` : `Hold on ${what}, from ${day(h.first_day)}, still on.`);
+      const what = HOLD_WORDS[h.scope] ?? `Hold (${h.scope})`;
+      lines.push(h.last_day ? `${what}, ${span(h.first_day, h.last_day)}.` : `${what}, from ${day(h.first_day)}, still on.`);
     }
   }
   if (b.rest_marks.status === 'not_on_roster') lines.push('Rest and away marks are shown for your own and covered athletes only.');
@@ -118,20 +133,23 @@ function betweenLines(b: Between): string[] {
 }
 
 export default function RetestTrainingPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
-  const [data, setData] = useState<Payload | null>(null);
-  const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
+  // Each answer remembers whose it is; one athlete's record is never drawn while another is chosen
+  // (the page also keys the panel).
+  const [answer, setAnswer] = useState<{ athleteId: string; payload: Payload | null } | null>(null);
 
   useEffect(() => {
     let live = true;
     void fetchRetest(athleteId).then((payload) => {
-      if (!live) return;
-      setData(payload);
-      setLoadState(payload ? 'loaded' : 'unavailable');
+      if (live) setAnswer({ athleteId, payload });
     });
     return () => {
       live = false;
     };
   }, [athleteId]);
+
+  const current = answer && answer.athleteId === athleteId ? answer : null;
+  const loadState: 'loading' | 'loaded' | 'unavailable' = !current ? 'loading' : current.payload ? 'loaded' : 'unavailable';
+  const data = current?.payload ?? null;
 
   const muted = 'text-[color:var(--bone-300)]';
   const repeated = data?.groups.filter((g) => g.pairs.length > 0) ?? [];
@@ -162,7 +180,7 @@ export default function RetestTrainingPanel({ athleteId, athleteName }: { athlet
           )}
           {repeated.map((group) => (
             <div key={`${group.protocol_id}|${group.side}|${group.unit}`} data-testid="retest-group">
-              <h3 className="t-label">{group.test_name}{SIDE_TITLE[group.side]}</h3>
+              <h3 className="t-label">{group.test_name}{sideTitle(group)}</h3>
               <ul className="mt-[var(--s1)] space-y-[var(--s3)]">
                 {group.pairs.map((pair, index) => (
                   <li key={`${pair.later.administered_on}|${index}`}>
@@ -192,7 +210,7 @@ export default function RetestTrainingPanel({ athleteId, athleteName }: { athlet
           ))}
           {once.length > 0 && (
             <p className={`t-body ${muted}`}>
-              {`Done once so far: ${once.map((g) => `${g.test_name}${SIDE_TITLE[g.side]}`).join('; ')}.`}
+              {`Done once so far: ${once.map((g) => `${g.test_name}${sideTitle(g)}`).join('; ')}.`}
             </p>
           )}
         </>

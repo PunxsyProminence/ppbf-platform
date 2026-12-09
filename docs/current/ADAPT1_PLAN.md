@@ -305,5 +305,12 @@ small changes the shape needed:
   shown for your own and covered athletes only." (the 1a review fix).
 - The shuttle pair says "No difference is worked out for this test; both results are shown as
   recorded."
-- Hold types: "Hold on all training / contact work / conditioning", the athlete banner's
-  meanings (`TrainingHoldBanner.tsx:48-50`).
+- Hold types: "Hold on all training" and "Hold on contact work" (the athlete banner's
+  meanings, `TrainingHoldBanner.tsx:48-50`); a conditioning-only hold reads "Hold, conditioning
+  only (recorded; the app does not act on this hold type)", as the trainingHolds.ts note on
+  operational scopes and `app/admin/waiver-status/page.tsx` say (1b review fix).
+- Timed tests carry their turning foot in the heading ("turning off the left/right foot"), and a
+  result taken another way names the method: "Taken another way on <date> (<method>), so not
+  compared." (1b review fixes).
+- Each answer is kept with the athlete it belongs to and drawn only while that athlete is still
+  chosen; a late answer for an earlier athlete is dropped (1b review fix, two tests).

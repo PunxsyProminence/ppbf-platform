@@ -12,6 +12,7 @@
  */
 
 import { act, render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 
 import RetestTrainingPanel from './RetestTrainingPanel';
 
@@ -20,7 +21,11 @@ const between = (over: Record<string, unknown> = {}) => ({
   first_day: '2026-10-02', last_day: '2026-10-09', days: 8,
   register: read({ present: 3, absent: 1, excused: 0 }),
   attempts: read({ total: 7, by_measure: [{ metric_kind: 'reps', count: 4 }, { metric_kind: 'time_seconds', count: 3 }] }),
-  holds: read([{ scope: 'contact_only', first_day: '2026-10-03', last_day: '2026-10-04' }, { scope: 'all_training', first_day: '2026-10-08', last_day: null }]),
+  holds: read([
+    { scope: 'contact_only', first_day: '2026-10-03', last_day: '2026-10-04' },
+    { scope: 'all_training', first_day: '2026-10-08', last_day: null },
+    { scope: 'conditioning_only', first_day: '2026-09-20', last_day: '2026-10-02' },
+  ]),
   rest_marks: read([{ kind: 'away', first_day: '2026-10-09', last_day: '2026-10-09' }]),
   ...over,
 });
@@ -37,8 +42,11 @@ const PAYLOAD = {
       pairs: [{ earlier: result('2026-10-01', 29), later: result('2026-10-10', 31), difference: { kind: 'more', amount: 2 }, between: between() }],
     },
     {
-      protocol_id: 'ppbf-sprint-10m', test_name: '10-m sprint', kind: 'timed', side: 'none', unit: 's', results: 2,
+      protocol_id: 'ppbf-sprint-10m', test_name: '10-m sprint', kind: 'timed', side: 'none', unit: 's', results: 3,
       pairs: [{
+        earlier: result('2026-10-01', 2.0, { method: 'timing_gates' }), later: result('2026-10-02', 2.04, { method: 'timing_gates' }),
+        difference: { kind: 'more', amount: 0.04 }, between: null,
+      }, {
         earlier: result('2026-10-01', 2.1, { method: 'stopwatch' }), later: result('2026-10-01', 2.0, { method: 'timing_gates' }),
         difference: { kind: 'not_compared' }, between: null,
       }],
@@ -101,8 +109,8 @@ test('the line about what a difference may claim is always shown, even when the 
 test('differences are as recorded, with no better, worse or improved word', async () => {
   await show(PAYLOAD);
   expect(text()).toContain('2 cm more than on');
-  expect(text()).toContain('Taken another way on');
-  expect(text()).toContain('so not compared.');
+  expect(text()).toContain('0.04 s more than on October 1, 2026.');
+  expect(text()).toContain('Taken another way on October 1, 2026 (stopwatch), so not compared.');
   expect(text()).toContain('level 8, shuttle 1');
   expect(text()).toContain('level 7, shuttle 3');
   expect(text()).toContain('No difference is worked out for this test');
@@ -121,7 +129,13 @@ test('the days between are shown with each record as recorded', async () => {
   expect(text()).toMatch(/Hold on all training, from October 8, 2026, still on\./);
   expect(text()).toContain('Away, ');
   expect(text()).toContain('Same day, no days between.');
-  expect(text()).toContain('Done once so far: 505 out-and-back (5 m), right.');
+  expect(text()).toContain('Next day, no days between.');
+  // The 505's side is the turning foot; mobility keeps left / right.
+  expect(text()).toContain('Done once so far: 505 out-and-back (5 m), turning off the right foot.');
+  expect(text()).toContain('Hip internal rotation, left');
+  // An older hold type the app never acted on is not shown as if conditioning had been paused.
+  expect(text()).toContain('Hold, conditioning only (recorded; the app does not act on this hold type), September 20, 2026 to October 2, 2026.');
+  expect(text()).not.toContain('Hold on conditioning');
 });
 
 test('an empty register is "no marks", never "absent on 0"; an unread part says so, never zero', async () => {
@@ -146,4 +160,43 @@ test('nothing repeated yet, and a cut history, are said plainly', async () => {
   await show({ ...PAYLOAD, truncated: true, groups: [PAYLOAD.groups[4]] });
   expect(text()).toContain('No physical test repeated yet.');
   expect(text()).toContain('Older results exist and are not shown here.');
+});
+
+test('a late answer for an earlier athlete is never drawn after switching', async () => {
+  let releaseAna!: (r: Response) => void;
+  fetchMock = jest.fn((input: RequestInfo | URL) => (String(input).endsWith('ath-1')
+    ? new Promise<Response>((resolve) => { releaseAna = resolve; })
+    : Promise.resolve(respond(200, { ...PAYLOAD, athlete_id: 'ath-2', groups: [PAYLOAD.groups[4]] }))));
+  global.fetch = fetchMock as unknown as typeof fetch;
+  let rerender!: (ui: ReactElement) => void;
+  await act(async () => {
+    ({ rerender } = render(<RetestTrainingPanel athleteId="ath-1" athleteName="Ana Boxer" />));
+  });
+  // Same component instance (no key), as the guard must hold without the page's key.
+  await act(async () => {
+    rerender(<RetestTrainingPanel athleteId="ath-2" athleteName="Ben Boxer" />);
+  });
+  await act(async () => {
+    releaseAna(respond(200, PAYLOAD));
+  });
+  expect(text()).toContain('Between two tests for Ben Boxer');
+  expect(text()).toContain('No physical test repeated yet.');
+  expect(text()).not.toContain('Countermovement jump height');
+});
+
+test('an athlete\'s drawn record leaves the screen as soon as another athlete is chosen', async () => {
+  fetchMock = jest.fn((input: RequestInfo | URL) => (String(input).endsWith('ath-1')
+    ? Promise.resolve(respond(200, PAYLOAD))
+    : new Promise<Response>(() => {})));
+  global.fetch = fetchMock as unknown as typeof fetch;
+  let rerender!: (ui: ReactElement) => void;
+  await act(async () => {
+    ({ rerender } = render(<RetestTrainingPanel athleteId="ath-1" athleteName="Ana Boxer" />));
+  });
+  expect(text()).toContain('Countermovement jump height');
+  await act(async () => {
+    rerender(<RetestTrainingPanel athleteId="ath-2" athleteName="Ben Boxer" />);
+  });
+  expect(text()).toContain('Loading tests and training...');
+  expect(text()).not.toContain('Countermovement jump height');
 });
