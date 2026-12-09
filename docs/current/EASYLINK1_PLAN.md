@@ -376,3 +376,45 @@ None touches a file above. Shared add-a-line files (`package.json`,
   locked in one statement in `drill_id` order, the order content import locks
   them (`contentImport/datasets/drills.ts:340-349`), so a link insert and an
   import cannot deadlock on them.
+
+## 9. Build notes, PR 1b (after 1a merged as 7a4c6e9 and was applied on staging)
+
+- Built as section 4, PR 2: `drillEasierLinks.ts` (list, add, remove), `POST`
+  and `DELETE /api/pilot/coach/regression-library/easier-links`,
+  `easier_links` in the Regression Library read, the page section, two
+  inventory entries, the module 023 note. No migration, no role, gate or
+  permission change: the new route repeats the Regression Library route's two
+  `requireRole` lines.
+- **A failed links read is not "none recorded".** `easier_links` is `null`
+  when its read fails (logged with the error code only), and the page says
+  "The easier options coaches recorded could not be read." instead of the
+  "No drill ... recorded" line; the rest of the entry still shows, as a failed
+  label read does today.
+- **The add form leaves out** this drill and the drills already linked to it
+  (both answer 409 anyway). The chooser is the list the page already fetches
+  (`GET /api/pilot/drill-library`, unchanged): current versions only.
+- **A linked drill opens its own entry on this page** (a button that reads its
+  entry), not `/coach/drills`: the plan's "opening its own Regression Library
+  entry". Its entry shows only its own links; nothing follows a link further.
+- **A deadlock or serialization failure** (`40P01`, `40001`) answers 409 with
+  "Reload and try again." and no code, as goal links do; the plan named no code
+  for it.
+- **Size:** about 470 changed lines outside tests, over the planned 385: the
+  two inventory entries are 60 lines of the shared JSON's format, and the page
+  section 121.
+- **Reviewer 1** (access across gyms and roles) found nothing important. Its
+  nits, answered: any coach or organization admin of the gym may remove a link
+  another recorded (section 3 allows it; the row records who); the two
+  foreign-key entries in the error map cannot fire on an insert (the guard
+  refuses another gym's drill first) and stay as a fallback.
+- **Reviewer 2** (existing meanings, versions) found one important issue,
+  fixed: the same-skill band's "none is recorded as an easier version of it"
+  became false once a listed drill is also linked; it now reads "being listed
+  here does not record one as an easier version of it". Also fixed, each with a
+  page test watched red: a write returning after the coach opened another drill
+  no longer takes them back; a failed reload after a write drops the entry
+  instead of leaving the removed link on screen. Answered, not changed: the "No
+  drill ... recorded" line keeps its second sentence (the brief keeps the line
+  as it is); a withdrawn newest version shows the version recorded with the
+  drill page's own lifecycle word for it (section 2); a stale chooser answers
+  "Only the current version of a drill can be linked." (the plan's words).
