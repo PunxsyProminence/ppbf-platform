@@ -30,7 +30,7 @@ jest.mock('@/components/MobilityTestsPanel', () => {
     __esModule: true,
     default: function MockMobilityPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
       useEffect(() => { mockMobilityMounts.push(`${athleteId}|${athleteName}`); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-      return null;
+      return <div data-testid="mobility-panel" data-athlete={athleteId} />;
     },
   };
 });
@@ -43,7 +43,7 @@ jest.mock('@/components/AthleticismTestsPanel', () => {
     __esModule: true,
     default: function MockTimedPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
       useEffect(() => { mockTimedMounts.push(`${athleteId}|${athleteName}`); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-      return null;
+      return <div data-testid="timed-panel" data-athlete={athleteId} />;
     },
   };
 });
@@ -291,6 +291,26 @@ test('the mobility and timed-test panels start afresh for each athlete the coach
   });
   expect(mockMobilityMounts).toEqual(['ath-1|Ana Boxer', 'ath-2|Ben Boxer']);
   expect(mockTimedMounts).toEqual(['ath-1|Ana Boxer', 'ath-2|Ben Boxer']);
+});
+
+// ATHL-1 fix (Codex P1 on #2531): the two panels are siblings, so they need
+// distinct keys. With one shared key, React kept every earlier athlete's timed
+// panel on screen beside the newly picked athlete's.
+test('switching athlete leaves exactly one timed and one mobility panel, both for the new athlete', async () => {
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await chooseAthlete();
+    for (const id of ['ath-2', 'ath-1']) {
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: id } });
+      });
+    }
+    expect(screen.getAllByTestId('timed-panel').map((el) => el.getAttribute('data-athlete'))).toEqual(['ath-1']);
+    expect(screen.getAllByTestId('mobility-panel').map((el) => el.getAttribute('data-athlete'))).toEqual(['ath-1']);
+    expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/);
+  } finally {
+    errors.mockRestore();
+  }
 });
 
 test('a slow load for the previous athlete never renders under the new one', async () => {

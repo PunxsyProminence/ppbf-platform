@@ -740,8 +740,8 @@ export default function CoachAssessmentsPage() {
           </>
         )}
 
-        {athleteId && <AthleticismTestsPanel key={athleteId} athleteId={athleteId} athleteName={athleteName} />}
-        {athleteId && <MobilityTestsPanel key={athleteId} athleteId={athleteId} athleteName={athleteName} />}
+        {athleteId && <AthleticismTestsPanel key={`timed-${athleteId}`} athleteId={athleteId} athleteName={athleteName} />}
+        {athleteId && <MobilityTestsPanel key={`mobility-${athleteId}`} athleteId={athleteId} athleteName={athleteName} />}
       </div>
     </RoleStandaloneView>
   );
