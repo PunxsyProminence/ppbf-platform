@@ -67,6 +67,7 @@ describe('the cluster lines', () => {
       '/coach/performance-analytics',
       '/coach/passbook-gaps',
       '/coach/stopped-coming',
+      '/coach/barriers-and-attendance',
       '/coach/athlete-intelligence',
       '/coach/decision-loop',
     ]);

@@ -101,7 +101,7 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
     '/coach/behavior-standards', '/coach/one-percent-club', '/chalkboard', '/coach/class', '/coach/class-plans',
     '/coach/test-day', '/coach/floor-groups',
   ],
-  'drill-cabinet': ['/coach/drills', '/coach/cue-library', '/coach/doctrine', '/coach/library'],
+  'drill-cabinet': ['/coach/drills', '/coach/cue-library', '/coach/constraint-library', '/coach/doctrine', '/coach/library'],
   'film-room': [
     '/coach/video-analysis', '/coach/video-analysis/capture', '/coach/video-publications', '/coach/visualization',
     '/coach/video-publications/library',
@@ -120,6 +120,8 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
     '/coach/locker',
     // Lane W4-6, SC-2: Overwatch's W4-6 Q5 A, with four of the five other "Who needs you" pages.
     '/coach/stopped-coming',
+    // Lane BARRIER-1b: beside Stopped Coming.
+    '/coach/barriers-and-attendance',
     // Lane PRIV: the coach's portrait review (OD-2026-12-03-015, "A: Build the coach screen").
     '/coach/portrait-review',
   ],
