@@ -88,10 +88,12 @@ let holdQueueAna: Promise<void> | null = null;
 let postResponse: { status: number; body: unknown } = { status: 201, body: { ok: true } };
 let fetchMock: jest.Mock;
 let holdAna: Promise<void> | null = null;
+let benHistory: unknown[] = [];
 let holdPost: Promise<void> | null = null;
 
 beforeEach(() => {
   holdAna = null;
+  benHistory = [];
   holdPost = null;
   postResponse = { status: 201, body: { ok: true } };
   queueResponse = { status: 200, body: { requests: QUEUE } };
@@ -122,7 +124,7 @@ beforeEach(() => {
       return respond(200, PAYLOAD);
     }
     if (url.includes('/api/pilot/coach/assessments?athlete_id=ath-2')) {
-      return respond(200, { ...PAYLOAD, history: [] });
+      return respond(200, { ...PAYLOAD, history: benHistory, history_truncated: benHistory.length > 0 });
     }
     return respond(404, {});
   });
@@ -675,4 +677,22 @@ describe('marked reviewed (SKREG-2b)', () => {
     for (const item of items()) expect(item.textContent).toContain('Could not load whether this was reviewed.');
     expect(within(block()).queryAllByRole('button')).toHaveLength(0);
   });
+});
+
+// ATHL-1 (reader review): timed entries are listed by AthleticismTestsPanel, so
+// this section neither counts them nor hides "Nothing recorded yet." for them.
+test('the History section ignores timed entries in its empty line and its count', async () => {
+  benHistory = [
+    { assessment_id: 't1', protocol_id: 'ppbf-sprint-10m', kind: 'timed', administered_on: '2026-12-01', value: 2.08, skill_family_id: null, note: '' },
+    { assessment_id: 't2', protocol_id: 'ppbf-sprint-10m', kind: 'timed', administered_on: '2026-11-01', value: 2.14, skill_family_id: null, note: '' },
+  ];
+  render(<CoachAssessmentsPage />);
+  await act(async () => {});
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+  });
+  const history = screen.getByRole('heading', { name: 'History for Ben Boxer' }).closest('section')!;
+  expect(history.textContent).toContain('Nothing recorded yet.');
+  expect(history.textContent).toContain('Showing the newest 0 entries.');
+  expect(history.textContent).not.toContain('2.08');
 });

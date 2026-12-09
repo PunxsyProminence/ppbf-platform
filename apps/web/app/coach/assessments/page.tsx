@@ -69,7 +69,8 @@ interface RatingLevel {
 interface HistoryEntry {
   assessment_id: string;
   protocol_id: string;
-  kind: 'jump' | 'skill_rating' | 'shuttle';
+  /** ATHL-1: 'timed' entries are listed by AthleticismTestsPanel, not here. */
+  kind: 'jump' | 'skill_rating' | 'shuttle' | 'timed';
   administered_on: string;
   value: number;
   /** Shuttle only: the shuttle within the level in `value`. */
@@ -679,10 +680,10 @@ export default function CoachAssessmentsPage() {
               <h2 className="t-eyebrow">History{athleteName ? ` for ${athleteName}` : ''}</h2>
               {data.history_truncated && (
                 <p className="t-body text-[color:var(--bone-300)]">
-                  Showing the newest {data.history.length} entries. Older entries exist and are not shown here.
+                  Showing the newest {data.history.filter((h) => h.kind !== 'timed').length} entries. Older entries exist and are not shown here.
                 </p>
               )}
-              {data.history.length === 0 ? (
+              {data.history.every((h) => h.kind === 'timed') ? (
                 <p className="t-body text-[color:var(--bone-300)]">Nothing recorded yet.</p>
               ) : (
                 <>
