@@ -93,7 +93,7 @@ test('a found drill opens with its own levels, the nothing-below line, the earli
   expect(screen.getByText(/No drill in this library is recorded as an easier version of this one\./)).toBeTruthy();
 
   const band = screen.getByRole('heading', { name: 'Same skill, earlier difficulty band' }).closest('section') as HTMLElement;
-  expect(band.textContent).toContain('none is recorded as an easier version of it');
+  expect(band.textContent).toContain('being listed here does not record one as an easier version of it');
   const wall = within(band).getByRole('link', { name: 'Hook against the wall' }).closest('li') as HTMLElement;
   // No label row for that version: its band says draft status is not checked, never looks done.
   expect(wall.textContent).toBe('Hook against the wall · beginner(draft status not checked) · boxing / offense · Not adopted');
@@ -231,4 +231,59 @@ test('a version that is not current offers no form; a links read that failed say
   expect(screen.queryByRole('button', { name: 'Record as an easier option' })).toBeNull();
   expect(screen.getByText('The easier options coaches recorded could not be read.')).toBeTruthy();
   expect(screen.queryByText(/No drill in this library is recorded as an easier version/)).toBeNull();
+});
+
+test('a failed reload after a write drops the entry, never leaves the removed link on screen', async () => {
+  const calls: Call[] = [];
+  let reads = 0;
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    calls.push({ url, method });
+    if (method !== 'GET') return { ok: true, status: 200, json: async () => ({}) } as Response;
+    if (!url.includes('/coach/regression-library')) return { ok: true, status: 200, json: async () => LIST } as Response;
+    reads += 1;
+    return (reads === 1 ? { ok: true, status: 200, json: async () => LINKED } : { ok: false, status: 500, json: async () => ({}) }) as Response;
+  }) as unknown as typeof fetch;
+  await renderPage();
+  await openHook();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Remove this link' }));
+  });
+  expect(screen.getByRole('alert').textContent).toContain('Unable to load what the library records for this drill.');
+  expect(screen.queryByRole('button', { name: 'Remove this link' })).toBeNull();
+});
+
+test('a write that returns after the coach opened another drill does not take them back', async () => {
+  const calls: Call[] = [];
+  let finishRemove: (() => void) | undefined;
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? 'GET';
+    calls.push({ url, method });
+    if (method === 'DELETE') {
+      await new Promise<void>((resolve) => { finishRemove = resolve; });
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
+    }
+    if (!url.includes('/coach/regression-library')) return { ok: true, status: 200, json: async () => LIST } as Response;
+    const jab = url.endsWith('drill_id=jab');
+    return { ok: true, status: 200, json: async () => (jab ? { ...OPTIONS, drill: { ...OPTIONS.drill, drill_id: 'jab', name: 'Jab line' } } : LINKED) } as Response;
+  }) as unknown as typeof fetch;
+  await renderPage();
+  await openHook();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Remove this link' }));
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Jab line' }));
+  });
+  expect(screen.getByRole('link', { name: 'Jab line' })).toBeTruthy();
+  await act(async () => {
+    finishRemove?.();
+  });
+
+  expect(screen.getByRole('link', { name: 'Jab line' })).toBeTruthy();
+  expect(calls.filter((call) => call.method === 'GET' && call.url.includes('drill_id=hook')).length).toBe(1);
 });

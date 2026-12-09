@@ -92,6 +92,14 @@ function RecordedLinks({ options, drills, open }: { options: EasierOptions; dril
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
+  // A write that returns after the coach opened another drill does not reopen this one (review on #2530).
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const choices = useMemo(() => {
     const linked = new Set((links ?? []).map((link) => link.drill_id));
     return (drills ?? []).filter((row) => row.drill_id !== drill.drill_id && !linked.has(row.drill_id)).sort(byName);
@@ -114,7 +122,7 @@ function RecordedLinks({ options, drills, open }: { options: EasierOptions; dril
         setChoice('');
         setNote('');
       }
-      await open(drill.drill_id, true);
+      if (shown.current) await open(drill.drill_id, true);
     } catch (error) {
       setWriteError(failure(error, LINK_FAILED));
     } finally {
@@ -207,8 +215,8 @@ function EasierOptionsView({ options, drills, open }: { options: EasierOptions; 
           <>
             <p className="t-body text-[color:var(--bone-300)]">
               Difficulty is what a drill needs before it can be tried, not how hard a level is run. These drills are
-              listed because their records share this drill&apos;s skill; none is recorded as an easier version of it,
-              and the order is only the band.
+              listed because their records share this drill&apos;s skill; being listed here does not record one as an
+              easier version of it, and the order is only the band.
             </p>
             {bands.bands.length === 0 && <p className="t-body">No drill of this skill is recorded at an earlier band.</p>}
             {bands.bands.map((group) => (
@@ -259,16 +267,18 @@ export default function RegressionLibraryPage() {
     const controller = new AbortController();
     openRef.current = controller;
     setDrillId(id);
-    if (!keep) {
-      setOptions(null);
-      setErrorMessage(null);
-    }
+    setErrorMessage(null);
+    if (!keep) setOptions(null);
     try {
       const payload = await readJson<EasierOptions>(`${apiBase()}/api/pilot/coach/regression-library?drill_id=${encodeURIComponent(id)}`,
         controller.signal, OPTIONS_FAILED);
       if (!controller.signal.aborted) setOptions(payload);
     } catch (error) {
-      if (!controller.signal.aborted) setErrorMessage(failure(error, OPTIONS_FAILED));
+      // A failed reload after a write drops the entry it would have replaced, never leaves it stale.
+      if (!controller.signal.aborted) {
+        setOptions(null);
+        setErrorMessage(failure(error, OPTIONS_FAILED));
+      }
     }
   }
 

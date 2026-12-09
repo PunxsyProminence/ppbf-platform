@@ -402,3 +402,19 @@ None touches a file above. Shared add-a-line files (`package.json`,
 - **Size:** about 470 changed lines outside tests, over the planned 385: the
   two inventory entries are 60 lines of the shared JSON's format, and the page
   section 121.
+- **Reviewer 1** (access across gyms and roles) found nothing important. Its
+  nits, answered: any coach or organization admin of the gym may remove a link
+  another recorded (section 3 allows it; the row records who); the two
+  foreign-key entries in the error map cannot fire on an insert (the guard
+  refuses another gym's drill first) and stay as a fallback.
+- **Reviewer 2** (existing meanings, versions) found one important issue,
+  fixed: the same-skill band's "none is recorded as an easier version of it"
+  became false once a listed drill is also linked; it now reads "being listed
+  here does not record one as an easier version of it". Also fixed, each with a
+  page test watched red: a write returning after the coach opened another drill
+  no longer takes them back; a failed reload after a write drops the entry
+  instead of leaving the removed link on screen. Answered, not changed: the "No
+  drill ... recorded" line keeps its second sentence (the brief keeps the line
+  as it is); a withdrawn newest version shows the version recorded with the
+  drill page's own lifecycle word for it (section 2); a stale chooser answers
+  "Only the current version of a drill can be linked." (the plan's words).
