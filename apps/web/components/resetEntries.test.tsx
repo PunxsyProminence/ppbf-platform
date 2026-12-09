@@ -103,13 +103,13 @@ it('reads this athlete once and lists entries in words, with no account id, scor
   expect(items[0].textContent).toContain('What happened: A bad exchange');
   expect(items[0].textContent).toContain('Reset: A cue word');
   expect(items[0].textContent).toContain('Back on task: Right away');
-  expect(items[0].textContent).toContain('Got caught with a hook');
-  expect(items[0].textContent).toContain('How: Said "hands" out loud');
+  expect(items[0].textContent).toContain('What happened, in the coach’s words: Got caught with a hook');
+  expect(items[0].textContent).toContain('How they reset, in the coach’s words: Said "hands" out loud');
   expect(items[0].textContent).toContain('Coach Rivera');
   expect(items[1].textContent).toContain('Lost a round');
   expect(items[1].textContent).toContain('Not yet');
   expect(items[1].textContent).not.toContain('Back on task');
-  expect(items[1].textContent).not.toContain('How:');
+  expect(items[1].textContent).not.toContain('in the coach’s words');
   const text = document.body.textContent ?? '';
   expect(text).not.toMatch(/score|total|trend|average|resilien|\b\d+ (entries|times)\b/i);
   expect(text).not.toContain('acct-');
@@ -118,7 +118,7 @@ it('reads this athlete once and lists entries in words, with no account id, scor
 
 it('a double tap on Save while it is in flight writes one entry; it is listed and the form clears', async () => {
   await show(listAnswer([]));
-  const save = screen.getByRole('button', { name: 'Save entry' });
+  const save = screen.getByRole('button', { name: 'Save reset entry' });
   expect((save as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'A mistake' }));
   expect((save as HTMLButtonElement).disabled).toBe(true);
@@ -162,17 +162,17 @@ it('"back on task" is optional: chosen, it is sent; tapped again, it is cleared'
   expect(screen.getByRole('button', { name: 'A breath' }).getAttribute('aria-pressed')).toBe('true');
   release = () => {};
   answers.push({ status: 201, body: { ok: true, entry: entry({ own: true, back_on_task: 'by_the_next_round' }) } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save entry' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save reset entry' })); });
   expect(calls[1].body).toMatchObject({ setback: 'lost_round', resetHow: 'breath', backOnTask: 'by_the_next_round' });
 });
 
 it('removes only the author\'s own entry, after a second yes, with one DELETE for that entry', async () => {
   await show(listAnswer([entry({ own: true }), entry({ entry_id: '00000000-0000-4000-8000-000000000002', own: false })]));
-  const removeButtons = screen.getAllByRole('button', { name: /Remove your entry/ });
+  const removeButtons = screen.getAllByRole('button', { name: /Remove your reset entry/ });
   expect(removeButtons).toHaveLength(1);
   fireEvent.click(removeButtons[0]);
   answers.push({ status: 200, body: { ok: true } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this entry' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this reset entry' })); });
   expect(calls.filter((call) => call.method === 'DELETE')).toEqual([
     { url: expect.stringContaining('entryId=00000000-0000-4000-8000-000000000001'), method: 'DELETE', body: undefined },
   ]);
@@ -181,9 +181,9 @@ it('removes only the author\'s own entry, after a second yes, with one DELETE fo
 
 it('a refused remove says so and keeps the entry', async () => {
   await show(listAnswer([entry({ own: true })]));
-  fireEvent.click(screen.getByRole('button', { name: /Remove your entry/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Remove your reset entry/ }));
   answers.push({ status: 403, body: { error: 'Only the coach who wrote this entry may hide it.' } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this entry' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this reset entry' })); });
   expect(screen.getByRole('alert').textContent).toContain('Nothing was changed');
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
 });
@@ -206,7 +206,7 @@ it('a refused save shows the route\'s words and lists nothing', async () => {
   pick('A mistake', 'A breath');
   release = () => {};
   answers.push({ status: 400, body: { error: 'The day cannot be later than tomorrow.' } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save entry' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save reset entry' })); });
   expect(screen.getByRole('alert').textContent).toContain('The day cannot be later than tomorrow.');
   expect(screen.queryAllByRole('listitem')).toHaveLength(0);
 });
@@ -214,10 +214,10 @@ it('a refused save shows the route\'s words and lists nothing', async () => {
 it('"Show older entries" asks for the page after the last entry shown', async () => {
   await show(listAnswer([entry()], true));
   answers.push(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000009', observed_on: '2026-10-01' })]));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older entries' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older reset entries' })); });
   expect(calls[1].url).toContain('before=00000000-0000-4000-8000-000000000001');
   expect(screen.getAllByRole('listitem')).toHaveLength(2);
-  expect(screen.queryByRole('button', { name: 'Show older entries' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Show older reset entries' })).toBeNull();
 });
 
 it.each([
@@ -229,11 +229,11 @@ it.each([
   fireEvent.change(screen.getByLabelText('How, in your words (optional)'), { target: { value: 'Two slow breaths' } });
   release = () => {};
   answers.push(answer as Answer, listAnswer([entry({ own: true, reset_note: 'Two slow breaths' })]));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save entry' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save reset entry' })); });
   expect(calls.map((call) => call.method)).toEqual(['GET', 'POST', 'GET']);
   expect(screen.getByRole('alert').textContent).toContain('It is not known whether that was saved');
   expect(document.body.textContent).not.toContain('Nothing was changed');
-  expect(screen.getAllByRole('listitem')[0].textContent).toContain('How: Two slow breaths');
+  expect(screen.getAllByRole('listitem')[0].textContent).toContain('How they reset, in the coach’s words: Two slow breaths');
   expect((screen.getByLabelText('How, in your words (optional)') as HTMLTextAreaElement).value).toBe('Two slow breaths');
   expect(screen.getByRole('button', { name: 'A mistake' }).getAttribute('aria-pressed')).toBe('true');
 });
@@ -244,10 +244,10 @@ it('a back-dated save while older pages are unread waits for its page; paging fo
   release = () => {};
   const backDated = entry({ entry_id: '00000000-0000-4000-8000-0000000000bb', observed_on: '2026-04-01', what_happened: 'Old one', own: true });
   answers.push({ status: 201, body: { ok: true, entry: backDated } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save entry' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save reset entry' })); });
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
   answers.push(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000009', observed_on: '2026-05-15' }), backDated]));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older entries' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older reset entries' })); });
   expect(calls[2].url).toContain('before=00000000-0000-4000-8000-000000000001');
   const items = screen.getAllByRole('listitem');
   expect(items).toHaveLength(3);
@@ -258,18 +258,18 @@ it('a back-dated save while older pages are unread waits for its page; paging fo
 it('an entry already shown is not listed twice when an older page repeats it', async () => {
   await show(listAnswer([entry()], true));
   answers.push(listAnswer([entry()]));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older entries' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older reset entries' })); });
   expect(screen.getAllByRole('listitem')).toHaveLength(1);
 });
 
 it('after the coach removes every entry shown, older entries can still be reached from the server cursor', async () => {
   await show(listAnswer([entry({ own: true })], true));
-  fireEvent.click(screen.getByRole('button', { name: /Remove your entry/ }));
+  fireEvent.click(screen.getByRole('button', { name: /Remove your reset entry/ }));
   answers.push({ status: 200, body: { ok: true } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this entry' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this reset entry' })); });
   expect(screen.queryAllByRole('listitem')).toHaveLength(0);
   answers.push(listAnswer([entry({ entry_id: '00000000-0000-4000-8000-000000000009', observed_on: '2026-10-01', what_happened: 'An older one' })]));
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older entries' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older reset entries' })); });
   expect(calls[2].url).toContain('before=00000000-0000-4000-8000-000000000001');
   expect(screen.getAllByRole('listitem')[0].textContent).toContain('An older one');
 });

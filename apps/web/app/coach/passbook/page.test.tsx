@@ -107,6 +107,7 @@ let holdAnaReports: Promise<void> | null;
 let frustrationAnswers: Record<string, { status: number; body: unknown }>;
 let holdAnaFrustration: Promise<void> | null;
 let resetAnswers: Record<string, { status: number; body: unknown }>;
+let holdAnaReset: Promise<void> | null;
 
 beforeEach(() => {
   holdAna = null;
@@ -117,6 +118,7 @@ beforeEach(() => {
   frustrationAnswers = {};
   holdAnaFrustration = null;
   resetAnswers = {};
+  holdAnaReset = null;
   behaviourAnswers = {};
   passbookResponses = {
     'ath-1': { status: 200, body: { passbook: book('ath-1', 'Ana Boxer') } },
@@ -164,6 +166,7 @@ beforeEach(() => {
     // The reset-entry panel beside it (RESET-1c): no entries by default.
     const reset = /\/api\/pilot\/coach\/reset-entries\?athleteId=([^&]+)$/.exec(url);
     if (reset) {
+      if (reset[1] === 'ath-1' && holdAnaReset) await holdAnaReset;
       const r = resetAnswers[decodeURIComponent(reset[1])] ?? { status: 200, body: { ok: true, words: { setback: [], reset_how: [], back_on_task: [] }, text_max: 500, entries: [], more: false } };
       return respond(r.status, r.body);
     }
@@ -722,5 +725,36 @@ describe('reset entries on the book (lane RESET-1c)', () => {
     const panel = screen.getByRole('region', { name: 'Reset entries' });
     expect(panel.textContent).toContain('Dropped the hands on the jab');
     expect(screen.getByRole('region', { name: 'Frustration responses' })).toBeTruthy();
+  });
+
+  test('switching athlete drops the draft, and the previous athlete\'s late entries never show', async () => {
+    const anaEntry = {
+      entry_id: '00000000-0000-4000-8000-000000000001', athlete_id: 'ath-1', observed_on: '2026-12-01', setback: 'mistake',
+      what_happened: 'Dropped the hands on the jab', reset_how: 'breath', reset_note: null, back_on_task: null, author_name: 'Coach Rivera', own: true,
+    };
+    resetAnswers['ath-1'] = { status: 200, body: { ok: true, words, text_max: 500, entries: [anaEntry], more: false } };
+    resetAnswers['ath-2'] = { status: 200, body: { ok: true, words, text_max: 500, entries: [], more: false } };
+    await open();
+    fireEvent.change(screen.getByLabelText('How, in your words (optional)'), { target: { value: 'A draft about the first athlete' } });
+    let release!: () => void;
+    holdAnaReset = new Promise<void>((resolve) => { release = resolve; });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+    });
+    await act(async () => { release(); });
+    expect(screen.getByRole('heading', { name: 'Ben Boxer' })).toBeTruthy();
+    expect(resetCalls().map((call) => call.url.split('athleteId=')[1])).toEqual(['ath-1', 'ath-2']);
+    const panel = screen.getByRole('region', { name: 'Reset entries' });
+    expect(panel.textContent).toContain('No reset entries recorded yet.');
+    expect(panel.textContent).not.toContain('Dropped the hands on the jab');
+    expect((screen.getByLabelText('How, in your words (optional)') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  test('its controls are named apart from the frustration panel\'s', async () => {
+    await open();
+    expect(screen.getAllByRole('button', { name: 'Save entry' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Save reset entry' })).toHaveLength(1);
+    expect(screen.getAllByLabelText('Day')).toHaveLength(1);
+    expect(screen.getAllByLabelText('Day of the setback')).toHaveLength(1);
   });
 });

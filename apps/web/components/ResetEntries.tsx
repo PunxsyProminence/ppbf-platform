@@ -198,7 +198,7 @@ export default function ResetEntries({ athleteId }: { athleteId: string }) {
       <>
         <div className="space-y-[var(--s3)]">
           <div className="field">
-            <label className="t-label" htmlFor="reset-day">Day</label>
+            <label className="t-label" htmlFor="reset-day">Day of the setback</label>
             <input id="reset-day" type="date" className="input input--kiosk" {...field('observedOn')} />
           </div>
           {choose('What happened', 'setback', words.setback, false)}
@@ -214,7 +214,7 @@ export default function ResetEntries({ athleteId }: { athleteId: string }) {
           {choose('Back on task', 'backOnTask', words.back_on_task, true)}
           <p className="t-body">Staff only: athletes and families do not see these entries.</p>
           <button type="button" className="btn min-h-[var(--tap)]" disabled={busy !== null || !ready} aria-busy={busy === 'save'} onClick={() => void save()}>
-            {busy === 'save' ? 'Saving…' : 'Save entry'}
+            {busy === 'save' ? 'Saving…' : 'Save reset entry'}
           </button>
         </div>
 
@@ -233,20 +233,20 @@ export default function ResetEntries({ athleteId }: { athleteId: string }) {
                   {' · '}Reset: <span className="font-semibold">{shownWord(words.reset_how, entry.reset_how)}</span>
                   {entry.back_on_task ? <>{' · '}Back on task: <span className="font-semibold">{shownWord(words.back_on_task, entry.back_on_task)}</span></> : null}
                 </p>
-                {entry.what_happened ? <p className="t-body" style={{ whiteSpace: 'pre-wrap' }}>In the coach’s words: {entry.what_happened}</p> : null}
-                {entry.reset_note ? <p className="t-body" style={{ whiteSpace: 'pre-wrap' }}>How: {entry.reset_note}</p> : null}
+                {entry.what_happened ? <p className="t-body" style={{ whiteSpace: 'pre-wrap' }}>What happened, in the coach’s words: {entry.what_happened}</p> : null}
+                {entry.reset_note ? <p className="t-body" style={{ whiteSpace: 'pre-wrap' }}>How they reset, in the coach’s words: {entry.reset_note}</p> : null}
                 {entry.own ? (
                   <div className="flex flex-wrap gap-[var(--s3)]">
                     {removing === entry.entry_id ? (
                       <>
                         <button type="button" className="btn min-h-[var(--tap)]" disabled={busy !== null} aria-busy={busy === 'remove'} onClick={() => void remove(entry.entry_id)}>
-                          {busy === 'remove' ? 'Removing…' : 'Yes, remove this entry'}
+                          {busy === 'remove' ? 'Removing…' : 'Yes, remove this reset entry'}
                         </button>
                         <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={busy !== null} onClick={() => setRemoving(null)}>Keep it</button>
                       </>
                     ) : (
                       <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={busy !== null}
-                        aria-label={`Remove your entry from ${formatGymDay(entry.observed_on) ?? entry.observed_on}`}
+                        aria-label={`Remove your reset entry from ${formatGymDay(entry.observed_on) ?? entry.observed_on}`}
                         onClick={() => { setRefusal(null); setRemoving(entry.entry_id); }}>
                         Remove
                       </button>
@@ -259,7 +259,7 @@ export default function ResetEntries({ athleteId }: { athleteId: string }) {
         )}
         {more && cursor !== null ? (
           <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={busy !== null} onClick={() => void older(cursor.entry_id)}>
-            {busy === 'older' ? 'Loading…' : 'Show older entries'}
+            {busy === 'older' ? 'Loading…' : 'Show older reset entries'}
           </button>
         ) : null}
       </>
