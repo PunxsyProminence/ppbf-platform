@@ -5,6 +5,7 @@
 import { buildRecoveryEntries } from './attemptRecovery';
 import {
   buildMissToMakePairs,
+  executionStart,
   executionsDuring,
   holdsDuring,
   type ExecutionRecord,
@@ -108,7 +109,7 @@ describe('what was recorded differently', () => {
 describe('interventions and holds recorded during the time between', () => {
   const [pair] = buildMissToMakePairs([row(8, D1), row(10, D3)], 'ath-1');
   const execution = (id: string, start: string | null, end: string | null, extra: Partial<ExecutionRecord> = {}): ExecutionRecord => ({
-    execution_id: id, athlete_id: 'ath-1', protocol_title: 'Footwork reset', status: 'completed',
+    execution_id: id, athlete_id: 'ath-1', protocol_title: 'Footwork reset', version: 1, status: 'completed',
     actual_start: start, actual_end: end, created_at: start ?? D1, ...extra,
   });
   const hold = (id: string, placed: string, extra: Partial<HoldRecord> = {}): HoldRecord => ({
@@ -127,6 +128,20 @@ describe('interventions and holds recorded during the time between', () => {
       execution('other-athlete', D2, D2, { athlete_id: 'ath-2' }),
     ];
     expect(executionsDuring(pair, items, 'ath-1').map((item) => item.execution_id)).toEqual(['inside', 'spans', 'not-started']);
+  });
+
+  test('a corrected record (version 2) without actual_start is not placed by its correction time', () => {
+    const later = '2027-01-15T22:00:00.000Z'; // the correction, long after the make
+    const items = [
+      execution('corrected-ended-inside', null, D2, { version: 2, created_at: later }),
+      execution('corrected-open', null, null, { version: 2, created_at: later, status: 'in_progress' }),
+      execution('corrected-ended-before', null, '2026-11-25T22:00:00.000Z', { version: 2, created_at: later }),
+      execution('corrected-started-after', D4, null, { version: 2, created_at: later }),
+    ];
+    expect(executionStart(items[0])).toBeNull();
+    expect(executionStart(items[3])).toBe(D4);
+    expect(executionStart(execution('first', null, null, { created_at: D2 }))).toBe(D2);
+    expect(executionsDuring(pair, items, 'ath-1').map((item) => item.execution_id)).toEqual(['corrected-ended-inside', 'corrected-open']);
   });
 
   test('a hold overlapping the time between is listed; one lifted before the miss or placed after the make is not', () => {

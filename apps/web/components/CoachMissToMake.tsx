@@ -8,6 +8,7 @@ import { formatGymDateShort, formatGymDateTimeShort } from '@/src/lib/gymTime';
 import {
   buildMissToMakePairs,
   COMPARE_KEYS,
+  executionStart,
   executionsDuring,
   holdEnd,
   holdsDuring,
@@ -91,7 +92,7 @@ function cell(attempt: ClassifiedAttempt, key: CompareKey): string {
     case 'target': return attempt.target === null ? 'No target' : withUnit(attempt, attempt.target);
     case 'result': return attempt.achieved === null ? 'not counted' : withUnit(attempt, attempt.achieved);
     case 'review': return REVIEW_WORDS[row.review_state ?? ''] ?? 'Not reviewed';
-    case 'recorder': return RECORDER_WORDS[row.recorded_by_role ?? ''] ?? 'not recorded';
+    case 'recorder': return RECORDER_WORDS[row.recorded_by_role ?? ''] ?? 'unknown';
     case 'note': return row.note?.trim() ? row.note.trim() : 'No note';
   }
 }
@@ -117,9 +118,12 @@ function readLines<T>(read: Read<T>, failed: string, during: (items: T[]) => T[]
   return items.length === 0 ? ['None recorded'] : items.map(line);
 }
 
-const executionLine = (item: ExecutionRecord) =>
-  `${item.protocol_title?.trim() || 'Untitled protocol'} · ${EXECUTION_STATUS_WORDS[item.status] ?? item.status} · `
-  + `${day(item.actual_start ?? item.created_at)} to ${item.actual_end ? day(item.actual_end) : 'no end recorded'}`;
+function executionLine(item: ExecutionRecord): string {
+  const start = executionStart(item);
+  const from = start === null ? 'start not on this corrected record' : day(start);
+  return `${item.protocol_title?.trim() || 'Untitled protocol'} · ${EXECUTION_STATUS_WORDS[item.status] ?? item.status} · `
+    + `${from} to ${item.actual_end ? day(item.actual_end) : 'no end recorded'}`;
+}
 
 function holdLine(hold: HoldRecord): string {
   const end = holdEnd(hold);
@@ -167,7 +171,8 @@ export default function CoachMissToMake({ athleteId, attempts }: { athleteId: st
         recorded for this athlete in between. These are differences in the records, not reasons. Nothing here says why.
       </p>
       <p className="t-body text-[color:var(--bone-300)]">
-        The drill, its scale level and the session are not recorded on an attempt, so they cannot be compared here.
+        An attempt records its context (such as Session) but not which drill, scale level or session it was, so
+        those cannot be compared here.
       </p>
       {unreadable ? (
         <p className="t-body mt-[var(--s3)]">Not shown: these attempts came without their reviewed result.</p>

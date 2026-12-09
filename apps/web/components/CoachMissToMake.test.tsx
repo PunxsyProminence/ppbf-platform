@@ -31,8 +31,10 @@ const MISS = attempt('att-1', 8, D1);
 const MAKE = attempt('att-2', 10, D3, { recorded_by_role: 'coach', review_state: 'confirmed' });
 
 const EXECUTIONS = [
-  { execution_id: 'ex-1', athlete_id: 'ath-1', protocol_title: 'Footwork reset', status: 'completed', actual_start: D2, actual_end: D2, created_at: D2 },
-  { execution_id: 'ex-2', athlete_id: 'ath-2', protocol_title: 'Someone else', status: 'completed', actual_start: D2, actual_end: D2, created_at: D2 },
+  { execution_id: 'ex-1', athlete_id: 'ath-1', protocol_title: 'Footwork reset', version: 1, status: 'completed', actual_start: D2, actual_end: D2, created_at: D2 },
+  { execution_id: 'ex-2', athlete_id: 'ath-2', protocol_title: 'Someone else', version: 1, status: 'completed', actual_start: D2, actual_end: D2, created_at: D2 },
+  // A correction: a new row whose created_at is the correction's time, after the make.
+  { execution_id: 'ex-3', athlete_id: 'ath-1', protocol_title: 'Guard drill', version: 2, status: 'completed', actual_start: null, actual_end: D2, created_at: '2027-01-15T22:00:00.000Z' },
 ];
 const HOLDS = [
   { hold_id: 'h-1', athlete_id: 'ath-1', scope: 'contact_only', status: 'lifted', placed_at: D1, lifted_at: D2, expires_at: null },
@@ -78,9 +80,10 @@ test('a miss later made is shown beside the make, line by line, with what was re
   expect(screen.getByText(/Between them: 2 days · At this measure: no other attempts · 0 attempts at other measures/)).toBeTruthy();
   expect(screen.getByText(/^Footwork reset · completed · /)).toBeTruthy();
   expect(screen.queryByText(/Someone else/)).toBeNull();
+  expect(screen.getByText(/^Guard drill · completed · start not on this corrected record to /)).toBeTruthy();
   expect(screen.getByText(/^No contact · placed .* · lifted /)).toBeTruthy();
   expect(screen.getByText(/from the training holds record/)).toBeTruthy();
-  expect(screen.getByText(/The drill, its scale level and the session are not recorded on an attempt/)).toBeTruthy();
+  expect(screen.getByText(/not which drill, scale level or session it was, so\s+those cannot be compared here/)).toBeTruthy();
 
   const text = document.body.textContent ?? '';
   for (const word of [/because/i, /fixed/i, /caused/i, /improv/i, /score/i]) expect(text).not.toMatch(word);

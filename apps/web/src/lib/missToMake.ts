@@ -22,6 +22,7 @@ export interface ExecutionRecord {
   execution_id: string;
   athlete_id: string;
   protocol_title: string | null;
+  version: number;
   status: string;
   actual_start: string | null;
   actual_end: string | null;
@@ -107,22 +108,31 @@ export function buildMissToMakePairs(rows: readonly MissToMakeAttemptRow[], athl
 }
 
 // A record overlaps the time between when it started on or before the make and
-// has no recorded end, or ended on or after the miss. A record whose start
-// cannot be read cannot be placed, so it is left out; an end that cannot be
-// read is treated as no end recorded.
-function overlaps(pair: MissToMakePair, start: string, end: string | null): boolean {
-  const from = Date.parse(start);
-  if (!Number.isFinite(from) || from > instant(pair.make.row)) return false;
+// has no recorded end, or ended on or after the miss. A start that is not
+// known (null) never leaves a record out: only an end before the miss does. A
+// start that cannot be read is treated as not known, and so is an end.
+function overlaps(pair: MissToMakePair, start: string | null, end: string | null): boolean {
+  const from = start === null ? NaN : Date.parse(start);
+  if (Number.isFinite(from) && from > instant(pair.make.row)) return false;
   if (end === null) return true;
   const to = Date.parse(end);
   return !Number.isFinite(to) || to >= instant(pair.miss.row);
 }
 
-/** The interventions recorded for this athlete during the time between: the
- * recorded start (actual_start, else when it was recorded) and actual_end. */
+/** When an intervention's record says it started: actual_start, else when the
+ * first version was recorded (startExecution writes the row at the start). A
+ * correction is a new row (version > 1) whose created_at is the correction's
+ * time, not the start, so without actual_start its start is not known: null.
+ * (Reading the lineage's first row would be a new reader; this lane adds none.) */
+export function executionStart(item: ExecutionRecord): string | null {
+  if (item.actual_start) return item.actual_start;
+  return item.version === 1 ? item.created_at : null;
+}
+
+/** The interventions recorded for this athlete during the time between. */
 export function executionsDuring(pair: MissToMakePair, executions: readonly ExecutionRecord[], athleteId: string): ExecutionRecord[] {
   return executions.filter((item) => item.athlete_id === athleteId && item.status !== 'superseded'
-    && overlaps(pair, item.actual_start ?? item.created_at, item.actual_end));
+    && overlaps(pair, executionStart(item), item.actual_end));
 }
 
 /** When a hold's recorded end is: its lift, or its expiry once it has expired. */
