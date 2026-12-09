@@ -255,3 +255,10 @@ Before READY this lane merges origin/main in and keeps both sides.
 - Size as built: about 525 changed lines outside tests (module about 190, page
   about 250, route about 40, registration and nav about 35, module doc 9), over
   the planned 410. Said in the PR.
+- Reviewer finding, fixed: the page intro and the door hint said "the easier
+  options the drill library records, step by step down from it", which framed
+  the band and family records as easier steps. They now read "what the drill
+  library records about easier options: its own Easier (A) level, and related
+  records named as what they are". The no-family line reads "No skill family
+  owns this drill's skill." (UNMAPPED_SKILL_CODES are approved to stay
+  unmapped, so "yet" promised a mapping nobody decided.)

@@ -7,10 +7,11 @@ import { readEasierOptions } from '@/src/server/pilot/regressionLibrary';
 
 export const runtime = 'nodejs';
 
-// The Regression Library read (CAP-D-011, lane REGLAD-1): for one drill, the
-// easier options the library already records -- its Easier (A) level, the
-// drills of its primary skill at an earlier difficulty band, and the registry
-// families its skill family needs first. Read-only.
+// The Regression Library read (CAP-D-011, lane REGLAD-1): for one drill, what
+// the library records about easier options -- its own Easier (A) level -- and,
+// named as what they are (never easier versions), the drills of its primary
+// skill at an earlier difficulty band and the registry families its skill
+// family needs first. Read-only.
 //
 // WHO MAY READ (Overwatch GO, 2026-12-09): the Constraint Library's gate,
 // unchanged -- the shared coaching-content gate first, then the drill-library

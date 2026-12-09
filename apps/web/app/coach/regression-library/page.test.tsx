@@ -98,6 +98,8 @@ test('a found drill opens with its own levels, the nothing-below line, the earli
   expect(screen.getByText(/boxing \/ offense · intermediate/).textContent).toContain('DRAFT, FOR COACH REVIEW');
 
   expect(screen.getByText('Hooks needs: Stance / Guard / Reset.')).toBeTruthy();
+  // Nothing frames the related records as a ladder of easier steps (review finding, lane REGLAD-1).
+  expect(document.body.textContent).not.toMatch(/step by step|next step down|easier drills?:/i);
   // Read-only: no add, edit, delete or save control anywhere on the page.
   expect(screen.queryByRole('button', { name: /add|edit|delete|save/i })).toBeNull();
 });
@@ -124,6 +126,6 @@ test('a failed read says so', async () => {
   await renderPage();
   await openHook();
 
-  expect(screen.getByRole('alert').textContent).toContain('Unable to load this drill’s easier options.');
+  expect(screen.getByRole('alert').textContent).toContain('Unable to load what the library records for this drill.');
   expect(screen.queryByRole('heading', { name: /As designed/ })).toBeNull();
 });

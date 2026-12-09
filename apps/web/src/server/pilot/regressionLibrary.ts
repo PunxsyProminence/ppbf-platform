@@ -13,7 +13,7 @@ import {
 import { FAMILY_MEMBER_CODES, SKILL_FAMILY_NAMES, SKILL_FAMILY_PREREQUISITES, type SkillFamilyId } from './skillFamilies';
 
 // THE REGRESSION LIBRARY, AS RECORDED (CAP-D-011, lane REGLAD-1): for one drill,
-// the easier options the library records. Nothing stored or written; no order
+// what the library records about easier options. Nothing stored or written; no order
 // invented. No row links a drill to an easier drill (docs/current/REGLAD1_PLAN.md
 // 1a): the library records one easier step per drill, its Easier (A) level (the
 // v3 migration: the same lesson at reduced demand; A/B/C is not a difficulty
@@ -135,7 +135,7 @@ function recordedLevel(drill: DrillWithDetail, level: DrillScaleLevel): Recorded
   return row ? { ...row, draft: drill.field_drafts?.scale_levels?.[level] ?? null } : null;
 }
 
-/** One drill's recorded easier options; null when this gym's drill page would not open it. */
+/** What the library records for one drill; null when this gym's drill page would not open it. */
 export async function readEasierOptions(organizationId: string, drillId: string): Promise<EasierOptions | null> {
   const drill = await getDrillWithDetail(organizationId, drillId);
   if (!drill) return null;

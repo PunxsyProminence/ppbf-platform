@@ -10,8 +10,8 @@ import { AI_DRAFT_MARK, DRAFT_NOT_CHECKED } from '@/src/lib/sessionScriptWords';
 import type { DrillLibraryRow } from '@/src/server/pilot/drillLibraryV3';
 import type { EasierOptions, FamilyPrerequisites, RecordedLevel } from '@/src/server/pilot/regressionLibrary';
 
-// The Regression Library (CAP-D-011, lane REGLAD-1): one drill's easier options
-// as the drill library records them. Read-only. The library records one easier
+// The Regression Library (CAP-D-011, lane REGLAD-1): what the drill library
+// records about easier options for one drill. Read-only. The library records one easier
 // step per drill (its Easier (A) level) and no drill as an easier version of
 // another, so the page says so; same-skill drills and registry families are named
 // as what they are. Draft and lifecycle words are the drill page's.
@@ -19,7 +19,7 @@ import type { EasierOptions, FamilyPrerequisites, RecordedLevel } from '@/src/se
 const KIOSK_TEXT = 'in-data-[surface=kiosk]:text-[length:var(--t-md)]';
 const MATCHES_SHOWN = 25;
 const LIST_FAILED = 'Unable to load the drill library.';
-const OPTIONS_FAILED = 'Unable to load this drill\u2019s easier options.';
+const OPTIONS_FAILED = 'Unable to load what the library records for this drill.';
 
 /** As the drill page marks a field for a coach: the draft mark, nothing when not a draft, "not checked" otherwise. */
 function DraftMark({ draft, labelled }: { draft: boolean | null; labelled: boolean | null }) {
@@ -61,7 +61,7 @@ function LevelBody({ level, labelled, missing }: { level: RecordedLevel | null; 
 function familyLine(family: FamilyPrerequisites): string {
   switch (family.status) {
     case 'no_skill': return 'This drill has no primary skill recorded.';
-    case 'no_family': return "This drill's skill is not in a skill family yet.";
+    case 'no_family': return 'No skill family owns this drill\u2019s skill.';
     case 'across_all': return `${family.family_name} runs across all families; the registry says: “${family.registry_text}”.`;
     case 'families':
       return family.prerequisites.length === 0
@@ -200,7 +200,7 @@ export default function RegressionLibraryPage() {
               <p className="t-eyebrow">Coach Workspace</p>
               <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Regression Library</h1>
               <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]">
-                For one drill, the easier options the drill library records, step by step down from it. Read-only.
+                For one drill, what the drill library records about easier options: its own Easier (A) level, and related records named as what they are. Read-only.
               </p>
             </header>
 

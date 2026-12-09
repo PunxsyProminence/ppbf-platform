@@ -545,7 +545,7 @@ export const BUILDING: readonly Door[] = [
     hint: 'Every constraint written into a drill scale level, searchable in one place. Read-only.' },
   { href: '/coach/regression-library', label: 'Regression Library', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'regression regressions easier option scale level difficulty band prerequisite drill',
-    hint: 'For one drill, the easier options the drill library records, step by step down from it. Read-only.' },
+    hint: 'For one drill, what the drill library records about easier options. Read-only.' },
   { href: '/coach/doctrine', label: 'Coach Doctrine', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'doctrine principles rules philosophy how we coach gym method standards written',
     hint: 'The principles and rules this gym coaches by, written by its coaches and admins.' },

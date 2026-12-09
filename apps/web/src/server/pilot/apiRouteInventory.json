@@ -6223,7 +6223,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads one drill's recorded easier options: its Easier (A) level, the current drills of its primary skill at an earlier difficulty band, and its skill family's registry prerequisites (reference content, no athlete data). Coach and organization admin only, the Constraint Library's gate; lane REGLAD-1.",
+    "notes": "Reads what the drill library records about easier options for one drill: its own Easier (A) level, and, named as what they are, the current drills of its primary skill at an earlier difficulty band, and its skill family's registry prerequisites (reference content, no athlete data). Coach and organization admin only, the Constraint Library's gate; lane REGLAD-1.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
