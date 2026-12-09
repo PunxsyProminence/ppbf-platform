@@ -79,6 +79,7 @@ jest.mock('./http', () => ({
   requirePrincipal: jest.fn(),
 }));
 
+import { POST as postAuditGet } from '@/app/api/pilot/audit/get/route';
 import { GET as getBehaviourReports } from '@/app/api/pilot/coach/behaviour-observations/route';
 import { DELETE as deleteEntry, GET as getEntries, POST as postEntry } from '@/app/api/pilot/coach/confidence-entries/route';
 import type { PilotPrincipal } from './auth';
@@ -651,6 +652,7 @@ describe('6. through the route (CONF-1b), on the full production schema', () => 
     lapsedCoach: 'acct-cfr-lapsed-coach',
     foreignCoach: 'acct-cfr-foreign-coach',
     selfCoach: 'acct-cfr-self-coach',
+    coachParent: 'acct-cfr-coach-parent',
     athleteAccount: 'acct-cfr-athlete',
     parent: 'acct-cfr-parent',
     volunteer: 'acct-cfr-volunteer',
@@ -711,7 +713,7 @@ describe('6. through the route (CONF-1b), on the full production schema', () => 
     const seats: Array<[string, string, string]> = [
       [R.coach, 'coach', R.org], [R.orgAdmin, 'organization_admin', R.org], [R.admin, 'admin', R.org],
       [R.secondCoach, 'coach', R.org], [R.lapsedCoach, 'coach', R.org], [R.foreignCoach, 'coach', R.otherOrg],
-      [R.selfCoach, 'coach', R.org], [R.athleteAccount, 'athlete', R.org], [R.parent, 'parent', R.org],
+      [R.selfCoach, 'coach', R.org], [R.coachParent, 'coach', R.org], [R.athleteAccount, 'athlete', R.org], [R.parent, 'parent', R.org],
       [R.volunteer, 'volunteer', R.org], [R.board, 'board', R.org], [R.owner, 'platform_owner', R.org],
     ];
     for (const [accountId, role, org] of seats) {
@@ -736,6 +738,13 @@ describe('6. through the route (CONF-1b), on the full production schema', () => 
     // One login per athlete record (accounts_organization_id_athlete_id_key): the self coach holds it,
     // and the athlete caller is a plain athlete login, refused by role before any lookup.
     await routeClient.query(`update pilot.accounts set athlete_id = $1 where account_id = $2`, [R.athlete, R.selfCoach]);
+    // A coach seat whose account is also the athlete's guardian (the QUESTION FOR Jason on #2513).
+    await routeClient.query(
+      `insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, 'par-cfr-1', $2, 'Route Parent')`,
+      [R.org, R.coachParent]);
+    await routeClient.query(
+      `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, 'par-cfr-1', $2, 'parent')`,
+      [R.org, R.athlete]);
   });
 
   beforeEach(() => {
@@ -999,16 +1008,73 @@ describe('6. through the route (CONF-1b), on the full production schema', () => 
        values ($1, 'chk-cfr-1', $2, current_date, 4, 2, 4, 2)`, [R.org, R.athlete]);
     const checkInsBefore = await listRecentCheckIns(R.org, R.athlete);
     expect(checkInsBefore).toHaveLength(1);
-    expect((await record({})).status).toBe(201);
-    expect(await listFrustrationResponses(coachActor, R.athlete)).toEqual(frustrationBefore);
-    expect(await listResetEntries(coachActor, R.athlete)).toEqual(resetBefore);
-    expect(await listRecentCheckIns(R.org, R.athlete)).toEqual(checkInsBefore);
-    const reportsAfter = await call(getBehaviourReports(new NextRequest(`http://localhost/api/pilot/coach/behaviour-observations?athleteId=${R.athlete}`)));
-    expect(reportsAfter).toEqual(reportsBefore);
-    expect(reportsAfter.status).toBe(200);
-    expect((reportsAfter.body.observations as unknown[]).length).toBeGreaterThan(0);
     expect(notesBefore.items).toHaveLength(1);
-    expect(await listBehaviourNotes(R.org, { athleteId: R.athlete })).toEqual(notesBefore);
+    const recorded = await record({});
+    expect(recorded.status).toBe(201);
+    // After the write (the 'create' audit row) and again after the hide (the 'update' one).
+    for (const step of ['after the write', 'after the hide'] as const) {
+      if (step === 'after the hide') {
+        expect((await remove((recorded.body.entry as { entry_id: string }).entry_id)).status).toBe(200);
+      }
+      expect(await listFrustrationResponses(coachActor, R.athlete)).toEqual(frustrationBefore);
+      expect(await listResetEntries(coachActor, R.athlete)).toEqual(resetBefore);
+      expect(await listRecentCheckIns(R.org, R.athlete)).toEqual(checkInsBefore);
+      const reportsAfter = await call(getBehaviourReports(new NextRequest(`http://localhost/api/pilot/coach/behaviour-observations?athleteId=${R.athlete}`)));
+      expect(reportsAfter).toEqual(reportsBefore);
+      expect(reportsAfter.status).toBe(200);
+      expect((reportsAfter.body.observations as unknown[]).length).toBeGreaterThan(0);
+      expect(await listBehaviourNotes(R.org, { athleteId: R.athlete })).toEqual(notesBefore);
+    }
+  });
+
+  it('the general audit reader: a coach gets no confidence_entry row and may not ask for the type; an organization admin gets them with ids only (the two audit readers that do see these writes, with sessionAutoClose.ts signal 8, as for reset and frustration entries)', async () => {
+    // An allow-listed row about the same athlete, written first: the coach's page then holds a row, and the
+    // newer confidence_entry rows sit inside the coach's window, so only the type gate keeps them out.
+    await routeClient.query(
+      `insert into pilot.audit_events (event_type, actor_account_id, actor_role, organization_id, entity_type, entity_id, details)
+       values ('create', $1, 'coach', $2, 'goal', 'goal-cfr-1', jsonb_build_object('athlete_id', $3::text))`,
+      [R.coach, R.org, R.athlete]);
+    as(R.coach, 'coach');
+    const recorded = await record({});
+    expect(recorded.status).toBe(201);
+    const entryId = (recorded.body.entry as { entry_id: string }).entry_id;
+    expect((await remove(entryId)).status).toBe(200);
+    const auditGet = (body: Record<string, unknown>) =>
+      call(postAuditGet(new NextRequest('http://localhost/api/pilot/audit/get', { method: 'POST', body: JSON.stringify(body) })));
+
+    const coachAll = await auditGet({ limit: 100 });
+    expect(coachAll.status).toBe(200);
+    expect((coachAll.body.events as Array<{ entity_id: string }>).map((e) => e.entity_id)).toContain('goal-cfr-1');
+    expect((coachAll.body.events as Array<{ entity_type: string }>).filter((e) => e.entity_type === 'confidence_entry')).toEqual([]);
+    expect(coachAll.raw).not.toContain(entryId);
+    const coachTyped = await auditGet({ entity_type: 'confidence_entry' });
+    expect(coachTyped.status).toBe(403);
+    expect(coachTyped.raw).not.toContain(entryId);
+
+    as(R.orgAdmin, 'organization_admin');
+    const adminRows = (await auditGet({ entity_type: 'confidence_entry', entity_id: entryId })).body.events as Array<{ event_type: string; details: Record<string, unknown> }>;
+    expect(adminRows.map((row) => row.event_type).sort()).toEqual(['create', 'update']);
+    for (const row of adminRows) expect(Object.keys(row.details).sort()).toEqual(row.event_type === 'create' ? ['athlete_id'] : ['athlete_id', 'removed']);
+  });
+
+  it('a hidden entry cannot serve as a list cursor: it answers exactly as an unknown id does', async () => {
+    as(R.coach, 'coach');
+    expect((await record({ observedOn: '2026-01-02' })).status).toBe(201);
+    const recorded = await record({ observedOn: '2026-01-07' });
+    const entryId = (recorded.body.entry as { entry_id: string }).entry_id;
+    expect((await list(R.athlete, entryId)).body.entries).not.toEqual([]);
+    expect((await remove(entryId)).status).toBe(200);
+    const unknown = await list(R.athlete, '00000000-0000-4000-8000-00000000c0f1');
+    expect(unknown.status).toBe(200);
+    expect(await list(R.athlete, entryId)).toEqual(unknown);
+  });
+
+  it('today\'s rule (A) for the QUESTION FOR Jason on #2513, pinned: a coach seat whose account is also the athlete\'s guardian reads and writes as staff, until a follow-up lane changes it for every sibling record', async () => {
+    as(R.coachParent, 'coach');
+    expect((await record({})).status).toBe(201);
+    const listed = await list();
+    expect(listed.status).toBe(200);
+    expect((listed.body.entries as unknown[]).length).toBeGreaterThan(0);
   });
 
   it('another gym\'s child with the same athlete id: no list, cursor or hide reaches across the two gyms', async () => {

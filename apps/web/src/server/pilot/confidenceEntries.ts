@@ -42,7 +42,7 @@ import {
  * ("any audited write naming the athlete", ruling A1), as a staff note's write does.
  */
 
-// Its own list, not an alias of STAFF_NOTE_ROLES, FRUSTRATION_RESPONSE_ROLES or CONFIDENCE_ENTRY_ROLES:
+// Its own list, not an alias of STAFF_NOTE_ROLES, FRUSTRATION_RESPONSE_ROLES or RESET_ENTRY_ROLES:
 // widening who writes any of those must not widen this.
 export const CONFIDENCE_ENTRY_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 export const CONFIDENCE_TEXT_MAX = 500;
@@ -198,7 +198,7 @@ export async function listConfidenceEntries(
       where f.organization_id = $1 and f.athlete_id = $2 and f.removed_at is null
         and ($3::uuid is null or (f.observed_on, f.created_at, f.entry_id) < (
           select b.observed_on, b.created_at, b.entry_id from pilot.confidence_entries b
-           where b.organization_id = $1 and b.athlete_id = $2 and b.entry_id = $3::uuid))
+           where b.organization_id = $1 and b.athlete_id = $2 and b.entry_id = $3::uuid and b.removed_at is null))
       order by f.observed_on desc, f.created_at desc, f.entry_id desc
       limit ${PAGE_SIZE + 1}`,
     [actor.organizationId, athleteId, before ?? null],
