@@ -253,3 +253,21 @@ Checked: `docs/current/OWNER_DECISIONS.md` (grep `adaptation`, `retest`, `CAP-D-
 `test-retest`, `typical error`: only copyright uses of "adaptation"); `docs/content-review/w4-sizing/W4_SIZING.md` (grep `CAP-D-009`,
 `adaptation`: no hit); this brief; `CORE_CAPABILITY_CONFIRM_2026-12.md:35,211`; this PR's
 comments (none yet).
+
+## 8. GO, split and build state
+
+**GO.** OVERWATCH on #2534 (comment 7567422107, 2026-12-09): GO for the plan at
+`500d577e`, checked against main `f7f9fcdf`. The three stated choices stand (test days
+left out of the window; holds by scope and dates only; mobility's method rule follows
+ATHL-1b's timed rule). Holds come from a read-only select, never `listTrainingHolds`.
+ADAPT-1a as planned. ADAPT-1b starts only after #2535 (the ATHL-1 fix to the
+assessments page) merges, gives `RetestTrainingPanel` its own key (for example
+`retest-${athleteId}`), and extends #2535's athlete-switching test to the new panel.
+
+**ADAPT-1a (#2534, this PR), as built:** `src/server/pilot/retestTraining.ts` (286
+lines), `app/api/pilot/coach/retest-training/route.ts` (49), the
+`apiRouteInventory.json` entry (30) and the `package.json` pg line (1): 366 changed
+lines outside tests and docs, under 400 (the module came out about 50 lines over its
+estimate). Tests: `route.test.ts` (the named test), `retestTraining.test.ts` (the
+pairing), `retestTraining.pg.test.ts` (the attempt-count and hold SQL on the real
+schema; CI only, no Postgres here). No screen calls the route until 1b.

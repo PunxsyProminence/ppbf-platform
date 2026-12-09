@@ -410,6 +410,7 @@
     "test:migrations:stopped-coming": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/stoppedComing.pg.test.ts --testTimeout=300000",
     "test:migrations:barrier-attendance": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/barrierAttendance.pg.test.ts --testTimeout=300000",
     "test:migrations:session-start-end": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/sessionStartEnd.pg.test.ts --testTimeout=300000",
+    "test:migrations:retest-training": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/retestTraining.pg.test.ts --testTimeout=300000",
     "test:migrations:athlete-reached-out-marks": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/reachedOutMarksMigration.pg.test.ts --testTimeout=300000",
     "test:migrations:on-the-floor": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/onTheFloor.pg.test.ts --testTimeout=300000",
     "test:migrations:floor-count": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runTestsByPath src/server/pilot/floorCount.pg.test.ts --testTimeout=300000",

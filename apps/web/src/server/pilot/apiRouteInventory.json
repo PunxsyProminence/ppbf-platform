@@ -8665,6 +8665,36 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/retest-training/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/retest-training",
+    "gate": "requirePrincipal + requireRole(RETEST_ROLES) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "ADAPT-1 (CAP-D-009): read-only, one athlete's repeated physical tests beside the register days, attempts logged, holds and rest or away marks between (getRetestTraining). Role gate line 27, athlete gate line 31.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/pressure-contact-steps/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/pressure-contact-steps",
