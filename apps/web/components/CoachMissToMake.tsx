@@ -23,7 +23,9 @@ import {
 // what was recorded for the athlete in between. It reads three existing staff
 // GETs for the athlete on screen, each behind its own gate (attempts already
 // loaded by the page; intervention executions; training holds, OVERWATCH GO on
-// #2526 Q1 A), and writes nothing. Differences in the records, never reasons:
+// #2526 Q1 A). It sends no write of its own; the holds GET it calls runs that
+// GET's existing expired-hold sweep (trainingHolds.ts sweepExpiredHolds), as
+// every staff read of it does. Differences in the records, never reasons:
 // no cause, score, verdict or label. The rule is in src/lib/missToMake.ts.
 
 // The page's own metric and context words, copied (not shared) as RECOVER-1 did.
