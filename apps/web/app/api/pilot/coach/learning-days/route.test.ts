@@ -6,6 +6,7 @@ import { query, queryOne } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { WELLNESS_SCALE_KEYS } from '@/src/shared/wellnessScales';
+import * as independentExecutions from '@/src/server/pilot/independentExecutions';
 
 /**
  * READY-1 (CAP-J-013, OVERWATCH GO on #2533). requirePrincipal, the database
@@ -58,6 +59,12 @@ const checkIns = [
     energy: 1, soreness: 1, focus: 1, sleep_hours: 3, hydration: 1, motivation: 1, mental_clarity: 1,
     stress: 1, nutrition_compliance: 1, mood: 1, note: 'deleted athlete note', created_at: '2026-09-22T12:00:00Z',
   },
+  // The same athlete id in another gym: a reader that dropped its gym scope would return it.
+  {
+    organization_id: 'org-2', athlete_id: 'ath-1', check_in_id: 'cx', checked_in_on: '2026-09-21',
+    energy: 1, soreness: 1, focus: 1, sleep_hours: 2, hydration: 1, motivation: 1, mental_clarity: 1,
+    stress: 1, nutrition_compliance: 1, mood: 1, note: 'other gym note', created_at: '2026-09-21T12:00:00Z',
+  },
 ];
 
 function attemptRow(id: string, attemptedAt: string, extra: Record<string, unknown> = {}) {
@@ -76,14 +83,19 @@ let attempts: ReturnType<typeof attemptRow>[];
 
 const marks = [
   {
-    mark_id: 'mark-1', drill_id: 'drill-1', lineage_id: 'lin-1', drill_name: 'Slip line', performed_on: '2026-09-20',
+    organization_id: 'org-1', athlete_id: 'ath-1', mark_id: 'mark-1', drill_id: 'drill-1', lineage_id: 'lin-1', drill_name: 'Slip line', performed_on: '2026-09-20',
     evidence_kind: 'note', session_id: null, attempt_id: null, note: 'mark note',
     marked_by_account_id: 'coach-1', marked_by_role: 'coach', marked_at: '2026-09-20T22:00:00Z',
   },
   {
-    mark_id: 'mark-0', drill_id: 'drill-0', lineage_id: 'lin-0', drill_name: 'Old drill', performed_on: '2026-08-01',
+    organization_id: 'org-1', athlete_id: 'ath-1', mark_id: 'mark-0', drill_id: 'drill-0', lineage_id: 'lin-0', drill_name: 'Old drill', performed_on: '2026-08-01',
     evidence_kind: 'note', session_id: null, attempt_id: null, note: '',
     marked_by_account_id: 'coach-1', marked_by_role: 'coach', marked_at: '2026-08-01T22:00:00Z',
+  },
+  {
+    organization_id: 'org-2', athlete_id: 'ath-1', mark_id: 'mark-x', drill_id: 'drill-x', lineage_id: 'lin-x',
+    drill_name: 'Other gym drill', performed_on: '2026-09-21', evidence_kind: 'note', session_id: null, attempt_id: null,
+    note: '', marked_by_account_id: 'coach-9', marked_by_role: 'coach', marked_at: '2026-09-21T22:00:00Z',
   },
 ];
 
@@ -108,6 +120,7 @@ beforeEach(() => {
       review_reason: 'counted wrong on the floor',
     }),
     attemptRow('att-old', '2026-09-01T22:00:00Z'),
+    attemptRow('att-other-gym', '2026-09-21T20:00:00Z', { organization_id: 'org-2' }),
   ];
   mockQueryOne.mockImplementation(async (sql: string, params: string[]) => {
     const text = normalize(sql);
@@ -127,13 +140,15 @@ beforeEach(() => {
     const text = normalize(sql);
     statements.push(text);
     const [organizationId, athleteId] = params as [string, string];
+    // Each predicate is applied only when the reader's SQL carries it, so a
+    // reader that dropped its gym or athlete scope would leak rows here.
+    const byOrg = /\borganization_id = \$1\b/.test(text);
+    const byAthlete = /\bathlete_id = \$2\b/.test(text);
     const mine = <T extends { organization_id?: string; athlete_id?: string }>(rows: T[]) =>
-      rows.filter((row) => row.organization_id === organizationId && row.athlete_id === athleteId);
+      rows.filter((row) => (!byOrg || row.organization_id === organizationId) && (!byAthlete || row.athlete_id === athleteId));
     if (text.includes('from pilot.athlete_check_ins')) return mine(checkIns).slice(0, params[2] as number);
     if (text.includes('from pilot.v_training_attempts_effective')) return mine(attempts);
-    if (text.includes('from pilot.independent_executions')) {
-      return organizationId === 'org-1' && athleteId === 'ath-1' ? marks : [];
-    }
+    if (text.includes('from pilot.independent_executions')) return mine(marks);
     throw new Error(`unexpected list SQL: ${text}`);
   });
 });
@@ -199,7 +214,7 @@ test('no note, reason, partial text, name or id leaves, and nothing is derived',
   expect(text).not.toMatch(/average|score|band|ready|readiness|GREEN|YELLOW|RED/i);
 });
 
-test('every reader is scoped to the session organization and this athlete', async () => {
+test('the route passes the session organization and this athlete to every reader', async () => {
   await readAs({}, 'athlete_id=ath-1&organization_id=org-2');
   const reads = mockQuery.mock.calls.map((call) => (call[1] as unknown[]).slice(0, 2));
   expect(reads).toHaveLength(3);
@@ -217,16 +232,28 @@ test('athlete, parent, platform_owner and board are refused before any read', as
   }
 });
 
-test('another gym, a soft-deleted athlete and an unknown id are refused alike, with no record read', async () => {
-  const crossOrg = await readAs({ organizationId: 'org-2' }, 'athlete_id=ath-1');
-  const otherGym = await readAs({}, 'athlete_id=ath-other-gym');
-  const deleted = await readAs({}, 'athlete_id=ath-deleted');
-  const nobody = await readAs({}, 'athlete_id=ath-nobody');
-  expect([crossOrg.status, otherGym.status, deleted.status, nobody.status]).toEqual([403, 403, 403, 403]);
-  expect(deleted.payload).toEqual(nobody.payload);
-  expect(otherGym.payload).toEqual(nobody.payload);
-  expect(JSON.stringify(deleted.payload)).not.toContain('deleted athlete note');
-  expect(recordReads()).toHaveLength(0);
+test('another gym, a soft-deleted athlete and an unknown id are refused alike for every staff role, with no record read', async () => {
+  for (const role of ['coach', 'organization_admin', 'admin'] as const) {
+    statements = [];
+    const crossOrg = await readAs({ role, organizationId: 'org-2' }, 'athlete_id=ath-1');
+    const otherGym = await readAs({ role }, 'athlete_id=ath-other-gym');
+    const deleted = await readAs({ role }, 'athlete_id=ath-deleted');
+    const nobody = await readAs({ role }, 'athlete_id=ath-nobody');
+    expect({ role, statuses: [crossOrg.status, otherGym.status, deleted.status, nobody.status] })
+      .toEqual({ role, statuses: [403, 403, 403, 403] });
+    expect(deleted.payload).toEqual(nobody.payload);
+    expect(otherGym.payload).toEqual(nobody.payload);
+    expect(JSON.stringify(deleted.payload)).not.toContain('deleted athlete note');
+    expect(recordReads()).toHaveLength(0);
+  }
+});
+
+test('independent marks are read through the staff variant only', async () => {
+  const spy = jest.spyOn(independentExecutions, 'listIndependentExecutions');
+  await readAs({});
+  expect(spy).toHaveBeenCalledTimes(1);
+  expect(spy).toHaveBeenCalledWith('org-1', 'ath-1', 'staff');
+  spy.mockRestore();
 });
 
 test('a missing athlete_id is a 400 and reads nothing', async () => {
