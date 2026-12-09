@@ -464,6 +464,15 @@ describe('timed tests (ATHL-1)', () => {
     expect(jumpMock).not.toHaveBeenCalled();
   });
 
+  test.each(['organization_admin', 'admin'] as const)('the %s role records a time behind the same gate, in its own role', async (role) => {
+    principalMock.mockResolvedValue(principal(role));
+    timedMock.mockResolvedValue([]);
+    const response = await POST(postRequest(sprint));
+    expect(response.status).toBe(201);
+    expect(accessMock).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org-1', role }), 'ath-1');
+    expect(timedMock).toHaveBeenCalledWith({ organizationId: 'org-1', accountId: 'acct-coach', role }, expect.anything());
+  });
+
   test.each(['athlete', 'parent', 'board', 'platform_owner'] as const)('the %s role is refused before the gate and any write', async (role) => {
     principalMock.mockResolvedValue(principal(role));
     const response = await POST(postRequest(sprint));
