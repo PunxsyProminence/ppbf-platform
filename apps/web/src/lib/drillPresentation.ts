@@ -1,8 +1,10 @@
 // Presentation helpers for drill instruction (OD-2026-09-19-001).
 //
-// Pure and client-safe: no server imports. They change how stored values READ,
+// Pure and client-safe: no server imports but types. They change how stored values READ,
 // never what is stored -- contact levels stay their CHECK-constrained enum in
 // the database, and prose stays the text the author wrote.
+
+import type { ReferenceLifecycleState } from '@/src/server/pilot/drillLibraryV3';
 
 const CONTACT_LEVEL_LABELS: Record<string, string> = {
   none: 'No contact',
@@ -160,3 +162,22 @@ export function setupAndEquipment(
   }
   return { setup: setupText, equipment: equipmentLabel(equipmentText, drillId, lineageId) };
 }
+
+/**
+ * Where a reference drill stands in this gym (W-D4C), as the server derives it
+ * from durable rows on every read. Worded for the coach deciding what to do.
+ * Read by /coach/drills and the Constraint Library, so the two say it alike.
+ */
+export const LIFECYCLE_LABELS: Record<ReferenceLifecycleState, string> = {
+  available: 'Not adopted',
+  operational: 'Operational in this gym',
+  retired: 'Retired in this gym',
+  superseded: 'A newer version exists',
+  unavailable: 'Withdrawn',
+  // The current version of a drill this gym adopted at an earlier version.
+  // The browse lists current versions only, so this is the card a coach
+  // running v1 sees for v2.
+  newer_version_available: "Newer version of this gym's drill",
+  // The same, when the gym retired its drill and Restore can bring it back.
+  newer_version_retired: 'Newer version of a drill this gym retired',
+};
