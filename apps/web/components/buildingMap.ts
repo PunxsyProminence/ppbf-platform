@@ -524,6 +524,10 @@ export const BUILDING: readonly Door[] = [
   { href: '/coach/stopped-coming', label: 'Stopped Coming', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'stopped coming absent not seen gone retention',
     hint: 'Athletes who have come before but not for the gym\u2019s number of days, longest gone first.' },
+  /* Lane BARRIER-1b (CAP-AD-006; OVERWATCH: GO on #2518): grouped figures only, beside Stopped Coming. */
+  { href: '/coach/barriers-and-attendance', label: 'Barriers and attendance', room: 'floor', roles: ['coach', 'admin'],
+    keywords: 'barrier barriers home transport ride attendance gym-wide quarter families reported',
+    hint: 'For the whole gym, one quarter at a time: attendance beside the barriers families reported. Names no one.' },
   { href: '/coach/passbook-gaps', label: 'Passbook Gaps', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'passbook gap retention absent last seen queue triage book athlete record',
     hint: 'Open gaps in your athletes\u2019 books, worst attendance first \u2014 last seen, and absent days since.' },
@@ -536,6 +540,12 @@ export const BUILDING: readonly Door[] = [
   { href: '/coach/cue-library', label: 'Cue Library', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'cues coaching cues external focus analogy constraint families',
     hint: 'Every cue written into the drill library, searchable in one place. Read-only.' },
+  { href: '/coach/constraint-library', label: 'Constraint Library', room: 'floor', roles: ['coach', 'admin'],
+    keywords: 'constraints constraint scale levels easier standard harder drill levels',
+    hint: 'Every constraint written into a drill scale level, searchable in one place. Read-only.' },
+  { href: '/coach/regression-library', label: 'Regression Library', room: 'floor', roles: ['coach', 'admin'],
+    keywords: 'regression regressions easier option scale level difficulty band prerequisite drill',
+    hint: 'For one drill, what the drill library records about easier options. Read-only.' },
   { href: '/coach/doctrine', label: 'Coach Doctrine', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'doctrine principles rules philosophy how we coach gym method standards written',
     hint: 'The principles and rules this gym coaches by, written by its coaches and admins.' },
@@ -564,6 +574,10 @@ export const BUILDING: readonly Door[] = [
   { href: '/coach/transfer-check', label: 'Transfer Check', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'transfer false progress practice live sparring holds breaks honesty',
     hint: 'Does what holds in practice hold live? Flags with raw counts, never a verdict.' },
+  // Lane PRESS-1b (CAP-G-009): beside the Transfer Check, which reads the same attempts.
+  { href: '/coach/pressure-contact-steps', label: 'Practice to Live', room: 'floor', roles: ['coach', 'admin'],
+    keywords: 'practice live sparring pressure contact steps context attempts drills controlled',
+    hint: 'One measure, context by context, from controlled practice to live sparring. Counts as recorded, never a verdict.' },
   /* roles: ['coach', 'admin'], NOT ADMIN_GATE. Same reasoning as the Floor
      Hours Ledger above: a row here must never advertise a door the page then
      bounces you off. /api/pilot/coach/athlete-intelligence runs a role check
