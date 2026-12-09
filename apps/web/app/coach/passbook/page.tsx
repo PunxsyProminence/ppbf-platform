@@ -7,6 +7,7 @@ import AthleteRecordLinks from '@/components/AthleteRecordLinks';
 import BehaviourPatternReview from '@/components/BehaviourPatternReview';
 import BehaviourReportsList from '@/components/BehaviourReportsList';
 import FrustrationResponses from '@/components/FrustrationResponses';
+import ResetEntries from '@/components/ResetEntries';
 import { GoalDetail, SessionDetail } from '@/components/RecordDetails';
 import { PASSBOOK_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
@@ -373,6 +374,9 @@ export default function CoachPassbookPage() {
 
             {/* A coach's entries on how this athlete responded to frustration, staff only (FRUST-1c). */}
             <FrustrationResponses key={`frustration-${book.athlete.athlete_id}`} athleteId={book.athlete.athlete_id} />
+
+            {/* A coach's entries on how this athlete reset after a setback, staff only (RESET-1c). */}
+            <ResetEntries key={`reset-${book.athlete.athlete_id}`} athleteId={book.athlete.athlete_id} />
 
             {/* Those reports' recurring patterns at a dated review point, read only and staff only
                 (lane FPR-1, CAP-O-018; OD-2026-11-21-004 LL-Q2 A). */}
