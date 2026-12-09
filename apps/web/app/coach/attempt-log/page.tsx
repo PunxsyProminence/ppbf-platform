@@ -8,6 +8,7 @@ import { refusalWords } from '@/src/lib/serverRefusalWords';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
 import CoachAttemptRecovery from '@/components/CoachAttemptRecovery';
+import CoachMissToMake from '@/components/CoachMissToMake';
 
 // The attempt log (owner decision 2026-08-16): quick entry for every
 // attempt -- made OR failed -- because the failed ones are the point. "One
@@ -628,6 +629,7 @@ export default function AttemptLogPage() {
             )
           )}
           {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachAttemptRecovery attempts={attempts} />}
+          {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachMissToMake key={athleteId} athleteId={athleteId} attempts={attempts} />}
 
           <div className="mt-[var(--s5)]">
             <BackHome />

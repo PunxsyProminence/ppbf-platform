@@ -1,4 +1,4 @@
-STATUS: WAITING-FOR-OVERWATCH
+STATUS: BUILDING
 
 # CHANGED-1 plan: after a miss that was later made, what was recorded differently (CAP-G-017)
 
@@ -82,7 +82,7 @@ Empty state: *"No missed attempt in this athlete's newest 50 was made again at t
 | `apps/web/app/coach/attempt-log/page.test.tsx` | only if its fetch mock needs the two new URLs answered | test |
 | `docs/current/CHANGED1_PLAN.md` | this plan | doc |
 
-**Size:** about 310 changed lines of code outside tests and this plan. No migration, no route, no role or gate change, no navigation file, no shared add-a-line file.
+**Size:** about 310 changed lines of code outside tests and this plan (as built: 361, `missToMake.ts` 137, `CoachMissToMake.tsx` 222, page +2). No migration, no route, no role or gate change, no navigation file, no shared add-a-line file.
 
 **The named test (pass/fail):** `npx jest src/lib/missToMake.test.ts components/CoachMissToMake.test.tsx app/coach/attempt-log src/lib/attemptRecovery.test.ts` from `apps/web`. It passes when: a miss later made at an easier target only is not shown; a miss made at the same or a harder target is shown with each differing line marked "recorded differently" and equal lines "same"; an intervention or hold outside the time between is not listed and one overlapping it is; a row for another athlete is dropped; a failed read says "could not be read"; no forbidden word ("because", "fixed", "caused", "improved", "score") is rendered; RECOVER-1's own test passes unchanged. Each guard is watched to fail under a mutation before READY.
 
