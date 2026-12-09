@@ -10,7 +10,18 @@ It builds the one step SKREG-1 left out (`docs/current/SKREG1_PLAN.md` section 5
 Read on `origin/main` at `4a24727` (SKREG-1 merged as `22e0c938`). Every
 file:line below was re-read there and is OBSERVED unless marked. This file is
 the plan. OVERWATCH: GO for SKREG-2a (storage only) on #2506, 2026-12-08;
-question 1 goes to Jason and holds only 2b's page placement.
+SKREG-2a merged as `f5e8ed3b` on 2026-12-09. Question 1 was answered by Jason
+on 2026-12-09, "A for both" (relayed by OVERWATCH on #2506): a reviewed line
+stays where it is (section 10).
+
+**Re-read for SKREG-2b on `origin/main` at `fda7f4f` (2026-12-09).** Since
+`4a24727`, none of 2b's files changed except `apiRouteInventory.json` (four
+add-a-line entries: OUTCOME-1b, FRUST-1b, RESET-1b, CONF-1b; the two
+`/api/pilot/coach/assessments` entries are at :4843 and :4873). The section 1
+citations hold at `fda7f4f` (`present` :240-252, `raterRoleWord` :125-129,
+route `requireRole` :77/:127, `assertActorCanAccessAthlete` :79/:132, the went-back
+read :85-91, page `allowedRoles` :339, the pair `<li>` :518). The table exists
+on main (`f5e8ed3b`); 2b adds no migration.
 
 `docs/content-review/w4-sizing/W4_SIZING.md` has no section for CAP-F-009 or
 SKREG (grep for `CAP-F-009|SKREG|skill regression`, OBSERVED); the sources are
@@ -175,7 +186,8 @@ About 320 changed lines outside tests (plan file not counted).
    stand and `skill_rating_reviews_unavailable: true` is set (the mobility and
    went-back pattern). POST gains `kind: 'skill_rating_pair_review'` behind the
    same `requireRole` + `assertActorCanAccessAthlete`. About 35 lines.
-4. `page.tsx`: under each pair, "Reviewed by {who} on {date}" with the note,
+4. `page.tsx` (Q1 = A, Jason 2026-12-09: the line stays in place, nothing
+   moves when a coach marks one): under each pair, "Reviewed by {who} on {date}" with the note,
    earlier marks beneath ("earlier: ..."); a "Mark reviewed" button opening a
    short optional note field ("What do you make of it? For example a hard day,
    a different standard or a real change.") and Save; after a mark the button
@@ -184,7 +196,11 @@ About 320 changed lines outside tests (plan file not counted).
    classes, no alert role, no colour state. Wording PROPOSED; Jason may change
    it. About 90 lines.
 5. `apiRouteInventory.json`: notes on the GET and POST entries only.
-6. Carried from SKREG-2a's reviews: the writer's role is `principal.role`
+6. Until Overwatch applies the migration in an environment, the reviews read
+   fails there; the pairs still show and the page says "Could not load
+   whether this was reviewed." (item 3's unavailable flag), and a POST
+   answers 503 with no rating touched. Nothing else on the page changes.
+7. Carried from SKREG-2a's reviews: the writer's role is `principal.role`
    unchanged (the membership's own role, `auth.ts` selects `om.role`; the
    guard matches it exactly, not through `roleEquals`); every lookup filters
    by `organization_id` as well as `review_id` (the key is per gym); and a pg
@@ -223,6 +239,7 @@ PR SKREG-2b:
 | `apps/web/app/coach/assessments/page.tsx` | edit |
 | `apps/web/app/coach/assessments/page.test.tsx` | test |
 | `apps/web/src/server/pilot/apiRouteInventory.json` | registration, notes only |
+| `docs/current/SKREG2_PLAN.md` | this plan (2b re-read, Q1 answer) |
 
 `infra/azure/` and `apps/web/src/server/pilot/` are migration-path prefixes in
 `scripts/ci-classify-paths.mjs` (:148-149), so both PRs touch a path that runs
@@ -265,7 +282,15 @@ files (`package.json`, `apply-migrations.yml`, `migrationDispatchCoverage.test.t
 and keep both sides. No file of PMD-1, OUTCOME-1 or FRUST-1 is in either
 allowlist.
 
+For 2b, re-checked with `gh api` on 2026-12-09: open PRs #2479 (PMD-1), #2408
+(FLOORCARD), #2364 (PUNCH-0) touch none of 2b's files. Only
+`apiRouteInventory.json` is shared with other lanes (add-a-line); I merge
+origin/main in before READY and keep both sides.
+
 ## 10. Questions
+
+**ANSWERED: Jason, 2026-12-09, "A for both" (relayed by OVERWATCH on #2506,
+2026-12-09T01:37Z). 2b builds A.**
 
 **QUESTION FOR App Overwatch (design, the brief asks for it): where does a
 reviewed line go?**
