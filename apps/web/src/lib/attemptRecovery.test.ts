@@ -205,6 +205,27 @@ describe('RECOVER-1 attemptRecovery', () => {
     expect(buildRecoveryEntries([miss, make])[0].madeAgain?.daysLater).toBe(1);
   });
 
+  test('5b. direction is part of the key; numbers are compared as numbers', () => {
+    const miss = row({ ...at('2026-12-01T17:00:00Z'), metric_kind: 'time_seconds', direction: 'at_most', target: '90', achieved: '92' });
+    const otherDirection = row({ ...at('2026-12-01T17:01:00Z'), metric_kind: 'time_seconds', direction: 'at_least', target: '90', achieved: '95' });
+    const [entry] = buildRecoveryEntries([miss, otherDirection]).filter((e) => e.miss.row.attempt_id === miss.attempt_id);
+    expect(entry.next).toBeNull();
+    // "10.0" is the same target as "10".
+    const rMiss = row({ ...at('2026-12-01T17:00:00Z'), target: '10', achieved: '8' });
+    const rMake = row({ ...at('2026-12-01T17:01:00Z'), target: '10.0', achieved: '10.0' });
+    expect(buildRecoveryEntries([rMiss, rMake])[0].madeAgain?.attemptsLater).toBe(1);
+    // Partly done and disputed together: still neither.
+    expect(classifyAttempt({ ...row({ achieved: '12' }), review_state: 'disputed', effective_made: null, partial_held: 'a', partial_did_not_hold: 'b' }).outcome)
+      .toBe('partly_done');
+  });
+
+  test('8b. gym days across the spring and autumn clock changes', () => {
+    // 2026-03-08 02:00 EST -> EDT. 23:30 EST on Mar 7 to 00:30 EDT on Mar 9: 2 days.
+    expect(gymDaysBetween('2026-03-08T04:30:00Z', '2026-03-09T04:30:00Z')).toBe(2);
+    // 2026-11-01 02:00 EDT -> EST. 00:30 EDT Nov 1 to 23:30 EST Nov 1: same day (24 hours apart).
+    expect(gymDaysBetween('2026-11-01T04:30:00Z', '2026-11-02T04:30:00Z')).toBe(0);
+  });
+
   test('9. input order does not matter; an exact tie is ordered by attempt id', () => {
     const miss = row({ ...at('2026-12-01T17:00:00Z') });
     const a = row({ ...at('2026-12-01T17:05:00Z'), achieved: '9' });

@@ -85,6 +85,14 @@ describe('CoachAttemptRecovery', () => {
     expect(screen.queryByText(/^Missed ·/)).toBeNull();
   });
 
+  test('rows without the reviewed result are not read as "no missed attempts"', () => {
+    const row = attempt({});
+    delete (row as Record<string, unknown>).effective_made;
+    render(<CoachAttemptRecovery attempts={[row]} />);
+    expect(screen.getByText('Not shown: these attempts came without their reviewed result.')).toBeTruthy();
+    expect(screen.queryByText(/No missed attempts/)).toBeNull();
+  });
+
   test('no score, rate, average or ranking words', () => {
     const { container } = render(
       <CoachAttemptRecovery

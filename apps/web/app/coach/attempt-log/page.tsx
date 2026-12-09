@@ -627,7 +627,7 @@ export default function AttemptLogPage() {
               </ul>
             )
           )}
-          {athleteId && !listLoading && attempts.length > 0 && <CoachAttemptRecovery attempts={attempts} />}
+          {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachAttemptRecovery attempts={attempts} />}
 
           <div className="mt-[var(--s5)]">
             <BackHome />
