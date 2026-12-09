@@ -6208,6 +6208,36 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/regression-library/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/regression-library",
+    "gate": "requirePrincipal + requireRole(COACHING_CONTENT_READER_ROLES) + requireRole([coach, organization_admin])",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": false,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Reads what the drill library records about easier options for one drill: its own Easier (A) level, and, named as what they are, the current drills of its primary skill at an earlier difficulty band, and its skill family's registry prerequisites (reference content, no athlete data). Coach and organization admin only, the Constraint Library's gate; lane REGLAD-1.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...COACHING_CONTENT_READER_ROLES]>",
+        "coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/cue-library/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/cue-library",
