@@ -54,7 +54,7 @@ describe('CoachBeyondBest', () => {
     expect(screen.getByText(/From this athlete's newest 50 attempts: a best recorded before them is not counted\./)).toBeTruthy();
     expect(screen.getByText('Missed · 8 reps (target 10 reps) · Open floor · Dec 3, 2026, 4:10 PM')).toBeTruthy();
     // Both misses (Dec 3 and Dec 5) have the Dec 1 attempt as the best before them.
-    expect(screen.getAllByText(/^Best recorded before this miss: hardest target made 9 reps \(Dec 1.*\) · best result 9 reps \(Dec 1.*\)$/)).toHaveLength(2);
+    expect(screen.getAllByText(/^Best recorded before this miss in these attempts: hardest target made 9 reps \(Dec 1.*\) · best result 9 reps \(Dec 1.*\)$/)).toHaveLength(2);
     expect(screen.getByText(
       'Went beyond the best recorded before this miss: harder target made and better result · 12 reps (target 12 reps) · Dec 7, 2026, 4:00 PM · 2 attempts later, 4 days later',
     )).toBeTruthy();

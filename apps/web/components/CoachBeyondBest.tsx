@@ -70,7 +70,7 @@ function bestLine(entry: BeyondBestEntry): string {
   const result = bestResult && bestResult.achieved !== null
     ? `${withUnit(bestResult, bestResult.achieved)} (${day(bestResult)})`
     : 'none recorded';
-  return `Best recorded before this miss: hardest target made ${target} · best result ${result}`;
+  return `Best recorded before this miss in these attempts: hardest target made ${target} · best result ${result}`;
 }
 
 function beyondLine(entry: BeyondBestEntry): string {
