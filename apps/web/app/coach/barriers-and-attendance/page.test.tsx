@@ -146,3 +146,29 @@ it('a failure or an answer of the wrong shape shows no figures', async () => {
   await screen.findByText('Could not read barriers and attendance, so no figures are shown.');
   expect(screen.queryByText('Family reported it')).toBeNull();
 });
+
+it.each([
+  ['an available group under 5 athletes', { kinds: [
+    { kind: 'home_barrier', status: 'available',
+      reported: { athletes: 2, days_present_per_athlete: 3, present_share: 0.5 },
+      not_reported: { athletes: 31, days_present_per_athlete: 9, present_share: 0.81 } },
+    { kind: 'transportation_barrier', status: 'insufficient_data', reported: null, not_reported: null },
+  ] }],
+  ['a minimum group under 5', { minimum_group_size: 3 }],
+  ['an unknown kind', { kinds: [
+    { kind: 'home_barrier', status: 'insufficient_data', reported: null, not_reported: null },
+    { kind: 'something_else', status: 'insufficient_data', reported: null, not_reported: null },
+  ] }],
+  ['a kind twice', { kinds: [
+    { kind: 'home_barrier', status: 'insufficient_data', reported: null, not_reported: null },
+    { kind: 'home_barrier', status: 'insufficient_data', reported: null, not_reported: null },
+  ] }],
+  ['a scope other than the gym-wide one', { scope: 'athlete' }],
+])('%s is not shown: the page reads it as a failed read', async (_label, change) => {
+  fetchMock.mockImplementation(() => respond(200, { ...answer('2026-Q3'), ...change }));
+  await act(async () => { render(<BarriersAndAttendancePage />); });
+
+  await screen.findByText('Could not read barriers and attendance, so no figures are shown.');
+  expect(screen.queryByText('Family reported it')).toBeNull();
+  expect(screen.queryByText('2')).toBeNull();
+});

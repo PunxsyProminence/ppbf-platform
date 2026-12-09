@@ -60,22 +60,35 @@ function completePastQuarters(today: string, count: number): string[] {
   return quarters;
 }
 
-function isGroup(value: unknown): value is GroupFigures {
+// The minimum group (boardSummary.ts BOARD_MINIMUM_COHORT_SIZE). The page holds it too, so a
+// server regression or a crafted answer cannot put a number for a smaller group on screen.
+const MINIMUM_GROUP = 5;
+
+function isGroup(value: unknown, minimum: number): value is GroupFigures {
   const group = value as Partial<GroupFigures> | null;
   return typeof group === 'object' && group !== null && typeof group.athletes === 'number'
+    && Number.isInteger(group.athletes) && group.athletes >= minimum
     && typeof group.days_present_per_athlete === 'number' && typeof group.present_share === 'number';
 }
 
-/** The answer has the shape the route sends, or the page says it could not read it. */
+/**
+ * The answer has the shape the route sends, or the page says it could not read it: the gym-wide
+ * scope, a minimum group of at least 5, each of the two known kinds once, and figures only for a
+ * kind whose two groups are both at or above the minimum.
+ */
 function isBarrierAttendance(value: unknown): value is BarrierAttendance {
-  const answer = value as Partial<BarrierAttendance> | null;
-  return typeof answer === 'object' && answer !== null && typeof answer.quarter === 'string'
-    && typeof answer.minimum_group_size === 'number' && Array.isArray(answer.kinds)
-    && answer.kinds.every((kind: Partial<KindFigures>) => typeof kind.kind === 'string'
-      && (kind.status === 'available'
-        ? isGroup(kind.reported) && isGroup(kind.not_reported)
-        : (kind.status === 'unavailable' || kind.status === 'insufficient_data')
-          && kind.reported === null && kind.not_reported === null));
+  const answer = value as Partial<BarrierAttendance> & { scope?: unknown } | null;
+  if (typeof answer !== 'object' || answer === null || answer.scope !== 'organization_aggregate'
+    || typeof answer.quarter !== 'string' || typeof answer.minimum_group_size !== 'number'
+    || answer.minimum_group_size < MINIMUM_GROUP || !Array.isArray(answer.kinds)) return false;
+  const minimum = answer.minimum_group_size;
+  const kinds = answer.kinds.map((kind: Partial<KindFigures>) => kind.kind);
+  return kinds.length === Object.keys(KIND_WORDS).length
+    && Object.keys(KIND_WORDS).every((known) => kinds.filter((kind) => kind === known).length === 1)
+    && answer.kinds.every((kind: Partial<KindFigures>) => (kind.status === 'available'
+      ? isGroup(kind.reported, minimum) && isGroup(kind.not_reported, minimum)
+      : (kind.status === 'unavailable' || kind.status === 'insufficient_data')
+        && kind.reported === null && kind.not_reported === null));
 }
 
 function GroupColumn({ title, group }: { title: string; group: GroupFigures }) {
@@ -101,7 +114,7 @@ function GroupColumn({ title, group }: { title: string; group: GroupFigures }) {
 }
 
 function KindCard({ figures, minimum }: { figures: KindFigures; minimum: number }) {
-  const name = KIND_WORDS[figures.kind] ?? figures.kind;
+  const name = KIND_WORDS[figures.kind];
   return (
     <li className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
       <h2 className="font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]">{name}</h2>
