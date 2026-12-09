@@ -54,16 +54,28 @@ type Result = { key: string; readout?: Readout; failure?: 'refused' | 'failed' }
 
 const PERIODS = [30, 60, 90] as const;
 
-const MEASURES: Record<string, { name: string; unit: string }> = {
-  reps: { name: 'Reps', unit: 'reps' },
+const MEASURES: Record<string, { name: string; unit: string; unitOne?: string }> = {
+  reps: { name: 'Reps', unit: 'reps', unitOne: 'rep' },
   time_seconds: { name: 'Time', unit: 's' },
   distance_m: { name: 'Distance', unit: 'm' },
   load_kg: { name: 'Load', unit: 'kg' },
-  rounds: { name: 'Rounds', unit: 'rounds' },
+  rounds: { name: 'Rounds', unit: 'rounds', unitOne: 'round' },
   hold_seconds: { name: 'Hold', unit: 's' },
 };
 
 const num = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 2 });
+// A difference never prints as 0 unless it is 0: below 0.005, two significant digits.
+const diffNum = (value: number) =>
+  value !== 0 && Math.abs(value) < 0.005
+    ? value.toLocaleString('en-US', { maximumSignificantDigits: 2 })
+    : num(value);
+
+function isComparison(value: unknown): value is Comparison {
+  const c = value as Comparison | null;
+  return !!c && Array.isArray(c.first) && Array.isArray(c.last) && c.first.length > 0 && c.last.length > 0
+    && typeof c.difference === 'number' && typeof c.first_average === 'number' && typeof c.last_average === 'number'
+    && !!c.first_tally && !!c.last_tally;
+}
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 function sideWords(label: string, side: Attempt[], average: number): string {
@@ -73,12 +85,14 @@ function sideWords(label: string, side: Attempt[], average: number): string {
   return `${label}${when}: ${side.map((a) => num(a.achieved)).join(', ')} (average ${num(average)}).`;
 }
 
-function changeWords(c: Comparison, unit: string): string {
+function changeWords(c: Comparison, measure: { unit: string; unitOne?: string }): string {
   const better = c.direction === 'at_most' ? 'lower' : 'higher';
   if (c.reading === 'same') return 'The end matched the start.';
   const way = c.difference > 0 ? 'higher' : 'lower';
   const verdict = c.reading === 'better' ? 'the end was better than the start' : 'the end was not as good as the start';
-  return `The last 3 were ${num(Math.abs(c.difference))} ${unit} ${way}. For this measure, ${better} is better, so ${verdict}.`;
+  const size = Math.abs(c.difference);
+  const unit = size === 1 && measure.unitOne ? measure.unitOne : measure.unit;
+  return `The last 3 were ${[diffNum(size), unit].filter(Boolean).join(' ')} ${way}. For this measure, ${better} is better, so ${verdict}.`;
 }
 
 function ComparisonItem({ c }: { c: Comparison }) {
@@ -93,7 +107,7 @@ function ComparisonItem({ c }: { c: Comparison }) {
       </p>
       <p className="t-body mt-[var(--s2)]">{sideWords('First 3', c.first, c.first_average)}</p>
       <p className="t-body">{sideWords('Last 3', c.last, c.last_average)}</p>
-      <p className="t-body mt-[var(--s2)]">{changeWords(c, measure.unit)}</p>
+      <p className="t-body mt-[var(--s2)]">{changeWords(c, measure)}</p>
       {targeted && (
         <p className="t-body">
           Targets met: first 3, {c.first_tally.met} of {c.first_tally.targeted}; last 3, {c.last_tally.met} of {c.last_tally.targeted}.
@@ -131,7 +145,9 @@ export default function SessionStartEndPanel({ athleteId }: { athleteId: string 
         if (!response.ok) throw new Error('failed');
         const readout = (await response.json()) as Partial<Readout> | null;
         // An answer of the wrong shape is a failed read, never "not enough attempts".
-        if (!readout || !Array.isArray(readout.comparisons)) throw new Error('failed');
+        if (!readout || !Array.isArray(readout.comparisons) || !readout.comparisons.every(isComparison)) {
+          throw new Error('failed');
+        }
         if (!controller.signal.aborted) setResult({ key, readout: readout as Readout });
       } catch {
         if (!controller.signal.aborted) setResult({ key, failure: 'failed' });
@@ -163,7 +179,7 @@ export default function SessionStartEndPanel({ athleteId }: { athleteId: string 
         </ul>
         {tooSmall > 0 && (
           <p className="t-body mt-[var(--s2)]">
-            {tooSmall === 1 ? '1 other measure in a session had' : `${tooSmall} other measures in a session had`} fewer than 6 attempts.
+            In this period, {tooSmall === 1 ? '1 other measure in a session had' : `${tooSmall} other measures in a session had`} fewer than 6 attempts.
           </p>
         )}
       </>
@@ -178,7 +194,7 @@ export default function SessionStartEndPanel({ athleteId }: { athleteId: string 
       </p>
       <div className="field my-[var(--s3)] md:max-w-sm">
         <label className="t-label" htmlFor="session-start-end-period">Period</label>
-        <select id="session-start-end-period" className="select" value={days}
+        <select id="session-start-end-period" className="select input--kiosk" value={days}
           onChange={(e) => setDays(Number(e.target.value))}>
           {PERIODS.map((p) => <option key={p} value={p}>Last {p} days</option>)}
         </select>

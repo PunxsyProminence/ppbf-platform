@@ -69,7 +69,7 @@ test('reads once for this athlete and the default 60 days, writes nothing, and s
   expect(screen.getByText('Targets met: first 3, 3 of 3; last 3, 0 of 3.')).toBeTruthy();
   expect(screen.getByText('1 attempt left out: under dispute.')).toBeTruthy();
   expect(screen.getByText('1 partly done, counted as neither met nor missed.')).toBeTruthy();
-  expect(screen.getByText('2 other measures in a session had fewer than 6 attempts.')).toBeTruthy();
+  expect(screen.getByText('In this period, 2 other measures in a session had fewer than 6 attempts.')).toBeTruthy();
   expect(screen.queryByText(/Recorded session/)).toBeNull();
 });
 
@@ -132,4 +132,20 @@ test('an answer for another athlete is not drawn', async () => {
   });
   expect(screen.queryByText(/Session attempts on/)).toBeNull();
   expect(screen.getByText(/^Not enough attempts in one session yet\./)).toBeTruthy();
+});
+
+test('a small difference never prints as 0, and one rep is singular', async () => {
+  answer = () => ({ status: 200, body: readout({ too_small_groups: 0, comparisons: [
+    comparison({ first_average: 10.003333, last_average: 10, difference: -0.003333, reading: 'better', disputed_count: 0, partly_done_count: 0 }),
+    comparison({ metric_kind: 'reps', direction: 'at_least', difference: 1, reading: 'better', disputed_count: 0, partly_done_count: 0 }),
+  ] }) });
+  await renderFor();
+  expect(screen.getByText('The last 3 were 0.0033 s lower. For this measure, lower is better, so the end was better than the start.')).toBeTruthy();
+  expect(screen.getByText(/^The last 3 were 1 rep higher\./)).toBeTruthy();
+});
+
+test('a comparison of the wrong shape is a failed read, not a blank page', async () => {
+  answer = () => ({ status: 200, body: readout({ comparisons: [{ metric_kind: 'reps' }] }) });
+  await renderFor();
+  expect(screen.getByRole('alert').textContent).toMatch(/could not be loaded/);
 });
