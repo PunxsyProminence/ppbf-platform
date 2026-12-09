@@ -208,3 +208,16 @@ files (add-a-line).
 See the PR body: QUESTION FOR Jason Q1 (order inside live sparring) and Q2 (a new
 contact-level field on an attempt). With A on both, 1a and 1b build as written;
 neither answer changes 1a's route, roles or gates.
+
+## 11. Build state
+
+- **GO:** "OVERWATCH: GO for PRESS-1a (server half) as planned at ec1da633" (PR
+  #2523 comment 7555538164), built on the A answers. It also asked for a
+  `.pg.test.ts` that runs the SQL against the real
+  `pilot.v_training_attempts_effective` view before READY. So 1a's allowlist adds
+  `apps/web/src/server/pilot/pressureContactSteps.pg.test.ts` and its one
+  `test:migrations:pressure-contact-steps` line in `apps/web/package.json` (a
+  shared add-a-line file; `scripts/run-migration-suites.mjs` finds a pg suite only
+  through that script line). `scripts/ci-classify-paths.mjs` needs no line: it
+  already sends `apps/web/src/server/pilot/` and `apps/web/app/api/` to the pg job.
+- **1b** waits for Jason's answers to Q1 and Q2 (OVERWATCH, same comment).
