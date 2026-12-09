@@ -7300,6 +7300,93 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/confidence-entries/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/confidence-entries",
+    "gate": "requirePrincipal + requireRole(CONFIDENCE_ENTRY_ROLES) + assertConfidenceAccess in listConfidenceEntries",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lists one athlete's live confidence entries (CONF-1b, CAP-J-003), newest day first, 100 a page with a more flag; author by display name, never an account id; nothing computed (no score, count or trend). Staff only (OD-2026-10-10-003 ruling 3): active staff membership here + assertActorCanAccessAthlete via sessionStaffNotes.ts staffRoleReachingAthlete; out of reach answers the hidden not-found.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...CONFIDENCE_ENTRY_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/confidence-entries/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/coach/confidence-entries",
+    "gate": "requirePrincipal + requireRole(CONFIDENCE_ENTRY_ROLES) + assertConfidenceAccess, then lockStaffMembership + lockLiveAthlete in recordConfidenceEntry",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Records one entry in the caller's own name (CONF-1b); access re-checked inside the transaction under lockStaffMembership + lockLiveAthlete; audit row with ids only (shadow_mirror false). Staff only; hidden not-found outside reach.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...CONFIDENCE_ENTRY_ROLES]>"
+      ]
+    }
+  },
+  {
+    "id": "app/api/pilot/coach/confidence-entries/route.ts#DELETE",
+    "method": "DELETE",
+    "path": "/api/pilot/coach/confidence-entries",
+    "gate": "requirePrincipal + requireRole(CONFIDENCE_ENTRY_ROLES) + assertConfidenceAccess, then lockStaffMembership + lockLiveAthlete in hideConfidenceEntry",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Hides one of the caller's OWN entries (CONF-1b); author-only in the UPDATE's own WHERE and in the table's guard trigger; access re-checked under lock; audit row with ids only.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole"
+      ],
+      "roleLiterals": [
+        "<[...CONFIDENCE_ENTRY_ROLES]>"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/injuries/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/injuries",

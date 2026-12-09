@@ -700,6 +700,24 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     enforcedBy: ['resetEntries.ts#assertResetAccess'],
     note: 'How the athlete reset, in the coach\'s words; the same entry and rule as reset_entries.what_happened.',
   },
+  'confidence_entries.what_showed_it': {
+    tier: 'organization',
+    enforcedBy: [
+      '../../../app/api/pilot/coach/confidence-entries/route.ts#GET',
+      'confidenceEntries.ts#assertConfidenceAccess',
+    ],
+    note:
+      'A coach\'s words on what they saw of how sure of themselves one athlete looked at one moment (CONF-1; CAP-J-003). '
+      + 'Staff only: an active coach, organization_admin or admin membership here AND assertActorCanAccessAthlete, run '
+      + 'with the membership role; the athlete, parent, volunteer, board and platform_owner roles are refused '
+      + '(OD-2026-10-10-003 ruling 3); a guardian who also holds a staff seat here reads as staff, as for the sibling '
+      + 'records (QUESTION FOR Jason on #2513). Never scored, counted, trended or labelled. The list returns no account id.',
+  },
+  'confidence_entries.context_note': {
+    tier: 'organization',
+    enforcedBy: ['confidenceEntries.ts#assertConfidenceAccess'],
+    note: 'What was going on, in the coach\'s words; the same entry and rule as confidence_entries.what_showed_it.',
+  },
   'workout_issue_steps.coach_note': {
     tier: 'athlete_record',
     enforcedBy: [

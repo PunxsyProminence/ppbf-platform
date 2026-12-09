@@ -20,7 +20,15 @@
 //   5. the table stands alone: its only foreign keys point at the gym, the
 //      athlete and the accounts, nothing else points at it, and its guard
 //      fires on no other table (read from the catalog), so no existing table
-//      or reader is changed by it.
+//      or reader is changed by it;
+//   6. (CONF-1b) through the REAL route on the full production schema: coach,
+//      organization_admin and admin record, read and hide their own; athlete,
+//      parent, volunteer, board and platform_owner are refused on GET, POST and
+//      DELETE and nothing is written; a coach of another gym, a lapsed seat and a
+//      removed child get the hidden not-found; no response carries an account id
+//      or anything computed; only the author hides; the audit row holds ids only;
+//      existing readers (the athlete's check-ins, FRUST-1's and RESET-1's lists,
+//      behaviour reports, behaviour notes) return the same rows with entries present.
 //
 // Spins up the same disposable, local-only embedded Postgres the other
 // migration suites use. It NEVER connects to production or staging.
@@ -34,7 +42,55 @@ import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
+import { NextRequest } from 'next/server';
 import { Client } from 'pg';
+// Section 6 only: the module's queries go to the full-schema database the
+// section opened (withTransaction is a real BEGIN/COMMIT/ROLLBACK), and only the
+// session lookup is replaced. Sections 1-5 use their own clients and never this.
+let activeClient: Client | null = null;
+
+jest.mock('./db', () => ({
+  ...jest.requireActual('./db'),
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows;
+  }),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows[0] ?? null;
+  }),
+  withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    const c = activeClient;
+    await c.query('BEGIN');
+    try {
+      const result = await fn({ query: (text: string, values?: unknown[]) => c.query(text, values) });
+      await c.query('COMMIT');
+      return result;
+    } catch (error) {
+      await c.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+  }),
+}));
+
+jest.mock('./http', () => ({
+  ...jest.requireActual('./http'),
+  requirePrincipal: jest.fn(),
+}));
+
+import { POST as postAuditGet } from '@/app/api/pilot/audit/get/route';
+import { GET as getBehaviourReports } from '@/app/api/pilot/coach/behaviour-observations/route';
+import { DELETE as deleteEntry, GET as getEntries, POST as postEntry } from '@/app/api/pilot/coach/confidence-entries/route';
+import type { PilotPrincipal } from './auth';
+import { listBehaviourNotes } from './behaviourNotes';
+import { withTransaction } from './db';
+import { listFrustrationResponses, recordFrustrationResponse } from './frustrationResponses';
+import { listRecentCheckIns } from './athleteCheckIns';
+import { hideConfidenceEntry, listConfidenceEntries, recordConfidenceEntry } from './confidenceEntries';
+import { listResetEntries, recordResetEntry } from './resetEntries';
+import type { PilotRole } from './contracts';
+import { requirePrincipal } from './http';
 
 jest.setTimeout(180_000);
 
@@ -579,5 +635,468 @@ describe('5. the table stands alone', () => {
         where tgfoid = 'pilot.confidence_entries_guard()'::regprocedure`,
     );
     expect(guardedTables).toEqual([{ t: 'pilot.confidence_entries' }]);
+  });
+});
+
+describe('6. through the route (CONF-1b), on the full production schema', () => {
+  const ROUTE_DB = 'confidence_routes';
+  const FULL_SCHEMA_HELPER_PATH = path.resolve(__dirname, '../../../scripts/lib/full-schema.mjs');
+  const URL_BASE = 'http://localhost/api/pilot/coach/confidence-entries';
+  const R = {
+    org: 'org-cfr',
+    otherOrg: 'org-cfr-elsewhere',
+    coach: 'acct-cfr-coach',
+    orgAdmin: 'acct-cfr-org-admin',
+    admin: 'acct-cfr-admin',
+    secondCoach: 'acct-cfr-second-coach',
+    lapsedCoach: 'acct-cfr-lapsed-coach',
+    foreignCoach: 'acct-cfr-foreign-coach',
+    selfCoach: 'acct-cfr-self-coach',
+    coachParent: 'acct-cfr-coach-parent',
+    athleteAccount: 'acct-cfr-athlete',
+    parent: 'acct-cfr-parent',
+    volunteer: 'acct-cfr-volunteer',
+    board: 'acct-cfr-board',
+    owner: 'acct-cfr-owner',
+    athlete: 'ath-cfr-1',
+    removedAthlete: 'ath-cfr-removed',
+    foreignAthlete: 'ath-cfr-elsewhere',
+  };
+  const ACCOUNT_IDS = Object.entries(R).filter(([key]) => !/^(org|otherOrg|athlete|removedAthlete|foreignAthlete)$/.test(key)).map(([, id]) => id);
+  const mockPrincipal = requirePrincipal as jest.Mock;
+  let routeClient: Client;
+
+  function as(accountId: string, role: PilotRole, organizationId = R.org, athleteId: string | null = null): void {
+    mockPrincipal.mockResolvedValue({
+      accountId, role, organizationId, athleteId, sessionToken: 'token', authProvider: 'microsoft',
+    } as PilotPrincipal);
+  }
+
+  async function call(response: Promise<Response>): Promise<{ status: number; body: Record<string, unknown>; raw: string }> {
+    const settled = await response;
+    const raw = await settled.text();
+    return { status: settled.status, body: JSON.parse(raw) as Record<string, unknown>, raw };
+  }
+
+  const list = (athleteId = R.athlete, before?: string) =>
+    call(getEntries(new NextRequest(`${URL_BASE}?athleteId=${athleteId}${before ? `&before=${before}` : ''}`)));
+  const record = (body: Record<string, unknown>) =>
+    call(postEntry(new NextRequest(URL_BASE, { method: 'POST', body: JSON.stringify({
+      athleteId: R.athlete, moment: 'before_sparring', looked: 'looked_unsure',
+      whatShowedIt: 'Kept checking the door before the first round', contextNote: 'First spar back', ...body,
+    }) })));
+  const remove = (entryId: string) => call(deleteEntry(new NextRequest(`${URL_BASE}?entryId=${entryId}`, { method: 'DELETE' })));
+  // Entries and their audit rows together: a refusal writes neither.
+  const rowCount = async () => Number((await routeClient.query(
+    `select (select count(*) from ${T}) + (select count(*) from pilot.audit_events where entity_type = 'confidence_entry') as n`,
+  )).rows[0].n);
+  // Exactly the shared hidden not-found: no code, no other field, so it cannot be told from a missing id.
+  const HIDDEN = { status: 404, body: { error: 'Not found' } };
+  const isHidden = (response: { status: number; body: Record<string, unknown> }) =>
+    expect({ status: response.status, body: response.body }).toEqual(HIDDEN);
+
+  beforeAll(async () => {
+    const admin = new Client({ connectionString: connectionStringFor('postgres') });
+    await admin.connect();
+    await admin.query(`drop database if exists ${ROUTE_DB}`);
+    await admin.query(`create database ${ROUTE_DB}`);
+    await admin.end();
+    routeClient = new Client({ connectionString: connectionStringFor(ROUTE_DB) });
+    await routeClient.connect();
+    const fullSchema = await nativeDynamicImport(pathToFileURL(FULL_SCHEMA_HELPER_PATH).href);
+    await (fullSchema.applyFullSchema as (c: Client, o: { infraDir: string }) => Promise<unknown>)(routeClient, { infraDir: INFRA_DIR });
+
+    for (const org of [R.org, R.otherOrg]) {
+      await routeClient.query(
+        `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`, [org]);
+    }
+    const seats: Array<[string, string, string]> = [
+      [R.coach, 'coach', R.org], [R.orgAdmin, 'organization_admin', R.org], [R.admin, 'admin', R.org],
+      [R.secondCoach, 'coach', R.org], [R.lapsedCoach, 'coach', R.org], [R.foreignCoach, 'coach', R.otherOrg],
+      [R.selfCoach, 'coach', R.org], [R.coachParent, 'coach', R.org], [R.athleteAccount, 'athlete', R.org], [R.parent, 'parent', R.org],
+      [R.volunteer, 'volunteer', R.org], [R.board, 'board', R.org], [R.owner, 'platform_owner', R.org],
+    ];
+    for (const [accountId, role, org] of seats) {
+      await routeClient.query(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider) values ($1, $2, $3, 'microsoft')`,
+        [accountId, role, org]);
+      await routeClient.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag) values ($1, $2, $3, true)`,
+        [accountId, org, role]);
+    }
+    await routeClient.query(`update pilot.organization_memberships set active_flag = false where account_id = $1`, [R.lapsedCoach]);
+    for (const [org, athleteId, coachId] of [
+      [R.org, R.athlete, R.coach], [R.org, R.removedAthlete, R.coach], [R.otherOrg, R.foreignAthlete, R.foreignCoach],
+    ]) {
+      await routeClient.query(
+        `insert into pilot.athletes
+           (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, 'Route Athlete', '2012-01-01', '100', 'active', 'contact', true, $3, now(), now())`,
+        [org, athleteId, coachId]);
+    }
+    await routeClient.query(`update pilot.athletes set deleted_at = now() where athlete_id = $1`, [R.removedAthlete]);
+    // One login per athlete record (accounts_organization_id_athlete_id_key): the self coach holds it,
+    // and the athlete caller is a plain athlete login, refused by role before any lookup.
+    await routeClient.query(`update pilot.accounts set athlete_id = $1 where account_id = $2`, [R.athlete, R.selfCoach]);
+    // A coach seat whose account is also the athlete's guardian (the QUESTION FOR Jason on #2513).
+    await routeClient.query(
+      `insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, 'par-cfr-1', $2, 'Route Parent')`,
+      [R.org, R.coachParent]);
+    await routeClient.query(
+      `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, 'par-cfr-1', $2, 'parent')`,
+      [R.org, R.athlete]);
+  });
+
+  beforeEach(() => {
+    activeClient = routeClient;
+    mockPrincipal.mockReset();
+  });
+
+  afterEach(() => {
+    activeClient = null;
+  });
+
+  afterAll(async () => {
+    await routeClient.end();
+  });
+
+  it.each([
+    ['coach', R.coach],
+    ['organization_admin', R.orgAdmin],
+    ['admin', R.admin],
+  ] as const)('a %s records, reads and hides their own entry; no response carries an account id', async (role, accountId) => {
+    as(accountId, role);
+    const recorded = await record({ observedOn: '2026-01-05' });
+    expect(recorded.status).toBe(201);
+    const entryId = (recorded.body.entry as { entry_id: string }).entry_id;
+    expect(recorded.body.entry).toEqual({
+      entry_id: entryId, athlete_id: R.athlete, observed_on: '2026-01-05', moment: 'before_sparring',
+      looked: 'looked_unsure', what_showed_it: 'Kept checking the door before the first round', context_note: 'First spar back',
+      author_name: expect.any(String), author_role: role, created_at: expect.any(String), own: true,
+    });
+
+    const listed = await list();
+    expect(listed.status).toBe(200);
+    // Nothing computed rides along: no score, count, trend, streak or summary field.
+    expect(Object.keys(listed.body).sort()).toEqual(['entries', 'more', 'ok', 'text_max', 'words']);
+    expect((listed.body.entries as Array<{ entry_id: string }>).map((e) => e.entry_id)).toContain(entryId);
+    for (const response of [recorded, listed]) {
+      for (const id of ACCOUNT_IDS) expect(response.raw).not.toContain(id);
+    }
+
+    expect((await remove(entryId)).status).toBe(200);
+    expect((await list()).body.entries).not.toContainEqual(expect.objectContaining({ entry_id: entryId }));
+    isHidden(await remove(entryId));
+    const kept = (await routeClient.query(`select removed_at, removed_by_account_id from ${T} where entry_id = $1`, [entryId])).rows[0];
+    expect(kept).toEqual({ removed_at: expect.any(Date), removed_by_account_id: accountId });
+  });
+
+  it('records today when no day is given, and lists newest day first', async () => {
+    as(R.coach, 'coach');
+    const older = await record({ observedOn: '2025-06-01' });
+    const today = await record({ whatShowedIt: null, contextNote: '' });
+    expect(today.status).toBe(201);
+    const shown = today.body.entry as Record<string, unknown>;
+    const now = (await routeClient.query(`select to_char(current_date, 'YYYY-MM-DD') as d`)).rows[0].d;
+    expect(shown).toMatchObject({ observed_on: now, what_showed_it: null, context_note: null });
+    const ids = ((await list()).body.entries as Array<{ entry_id: string }>).map((e) => e.entry_id);
+    expect(ids.indexOf(shown.entry_id as string)).toBeLessThan(ids.indexOf((older.body.entry as { entry_id: string }).entry_id));
+  });
+
+  it.each([
+    ['athlete', R.athleteAccount, R.athlete],
+    ['parent', R.parent, null],
+    ['volunteer', R.volunteer, null],
+    ['board', R.board, null],
+    ['platform_owner', R.owner, null],
+  ] as const)('a %s is refused on GET, POST and DELETE, and nothing is written', async (role, accountId, athleteId) => {
+    as(R.coach, 'coach');
+    const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    const before = await rowCount();
+    as(accountId, role, R.org, athleteId);
+    for (const response of [await list(), await record({}), await remove(existing)]) {
+      expect(response.status).toBe(403);
+      expect(response.raw).not.toContain('Kept checking the door');
+    }
+    expect(await rowCount()).toBe(before);
+    expect((await routeClient.query(`select removed_at from ${T} where entry_id = $1`, [existing])).rows[0].removed_at).toBeNull();
+  });
+
+  it.each([
+    ['a coach of another gym', () => as(R.foreignCoach, 'coach', R.otherOrg), R.athlete],
+    ['a coach whose seat here has ended', () => as(R.lapsedCoach, 'coach'), R.athlete],
+    ['a coach asking about another gym\'s child', () => as(R.coach, 'coach'), R.foreignAthlete],
+    ['a coach asking about a removed child', () => as(R.coach, 'coach'), R.removedAthlete],
+    ['a coach asking about no child at all', () => as(R.coach, 'coach'), 'ath-cfr-nobody'],
+  ])('%s gets the hidden not-found on GET, POST and DELETE; nothing is written', async (_label, signIn, athleteId) => {
+    as(R.coach, 'coach');
+    const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    const before = await rowCount();
+    signIn();
+    isHidden(await list(athleteId));
+    isHidden(await record({ athleteId }));
+    if (athleteId === R.athlete) isHidden(await remove(existing));
+    expect(await rowCount()).toBe(before);
+    expect((await routeClient.query(`select removed_at from ${T} where entry_id = $1`, [existing])).rows[0].removed_at).toBeNull();
+  });
+
+  it('only the author hides an entry; another coach and an org admin are refused and it stays listed', async () => {
+    as(R.coach, 'coach');
+    const entryId = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    for (const [accountId, role] of [[R.secondCoach, 'coach'], [R.orgAdmin, 'organization_admin']] as const) {
+      as(accountId, role);
+      expect(await remove(entryId)).toMatchObject({ status: 403, body: { code: 'CONFIDENCE_ENTRY_AUTHOR_ONLY' } });
+      const seen = ((await list()).body.entries as Array<{ entry_id: string; own: boolean }>).find((e) => e.entry_id === entryId);
+      expect(seen).toMatchObject({ own: false });
+    }
+  });
+
+  it.each([
+    ['a moment word outside the seven', { moment: 'during_a_test' }],
+    ['no moment word', { moment: undefined }],
+    ['a "looked" word outside the five', { looked: 'anxious' }],
+    ['a number for how they looked', { looked: 3 }],
+    ['no "looked" word', { looked: undefined }],
+    ['what you saw that is not text', { whatShowedIt: 123 }],
+    ['what you saw over 500 characters', { whatShowedIt: 'x'.repeat(501) }],
+    ['what was going on, over 500 characters', { contextNote: 'x'.repeat(501) }],
+    ['a day that is not a date', { observedOn: '2026-02-30' }],
+    ['the day after tomorrow', { observedOn: 'later' }],
+    ['a NUL in the text', { whatShowedIt: 'bad\u0000text' }],
+  ])('%s is refused as a bad request and nothing is written', async (_label, body) => {
+    as(R.coach, 'coach');
+    const resolved = { ...body } as Record<string, unknown>;
+    if (resolved.observedOn === 'later') {
+      resolved.observedOn = (await routeClient.query(`select to_char(current_date + 2, 'YYYY-MM-DD') as d`)).rows[0].d;
+    }
+    const before = await rowCount();
+    expect((await record(resolved)).status).toBe(400);
+    expect(await rowCount()).toBe(before);
+  });
+
+  it('a coach whose login is the athlete\'s own record reads, writes and hides nothing about themselves', async () => {
+    as(R.coach, 'coach');
+    const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    const before = await rowCount();
+    // The session carries no athleteId here: the account row alone must decide it.
+    as(R.selfCoach, 'coach');
+    isHidden(await list());
+    isHidden(await record({}));
+    isHidden(await remove(existing));
+    as(R.selfCoach, 'coach', R.org, R.athlete);
+    isHidden(await list());
+    expect(await rowCount()).toBe(before);
+  });
+
+  it('the module itself refuses a caller whose session claims a staff role their seat here does not hold', async () => {
+    as(R.coach, 'coach');
+    const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    const before = await rowCount();
+    for (const accountId of [R.parent, R.athleteAccount, R.volunteer, R.board, R.owner, R.lapsedCoach]) {
+      const actor = { accountId, role: 'coach' as PilotRole, organizationId: R.org, athleteId: null };
+      await expect(listConfidenceEntries(actor, R.athlete)).rejects.toMatchObject({ code: 'CONFIDENCE_ENTRY_NOT_FOUND' });
+      await expect(recordConfidenceEntry({ actor, athleteId: R.athlete, moment: 'in_training', looked: 'looked_sure' }))
+        .rejects.toMatchObject({ code: 'CONFIDENCE_ENTRY_NOT_FOUND' });
+      await expect(hideConfidenceEntry(actor, existing)).rejects.toMatchObject({ code: 'CONFIDENCE_ENTRY_NOT_FOUND' });
+    }
+    expect(await rowCount()).toBe(before);
+    // The module's own rows carry no account id either: the route's field-by-field copy is a second wall, not the only one.
+    const listed = await listConfidenceEntries({ accountId: R.coach, role: 'coach', organizationId: R.org, athleteId: null }, R.athlete);
+    for (const id of ACCOUNT_IDS) expect(JSON.stringify(listed)).not.toContain(id);
+  });
+
+  it.each([
+    ['the writer\'s seat ends', `update pilot.organization_memberships set active_flag = false where account_id = '${R.secondCoach}'`,
+      `update pilot.organization_memberships set active_flag = true where account_id = '${R.secondCoach}'`],
+    ['the child is removed', `update pilot.athletes set deleted_at = now() where athlete_id = '${R.athlete}'`,
+      `update pilot.athletes set deleted_at = null where athlete_id = '${R.athlete}'`],
+  ])('when %s between the first check and the write, nothing is written or hidden', async (_label, change, undo) => {
+    as(R.secondCoach, 'coach');
+    const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    const before = await rowCount();
+    const transaction = withTransaction as jest.Mock;
+    const real = transaction.getMockImplementation() as (fn: unknown) => Promise<unknown>;
+    transaction.mockImplementation(async (fn: unknown) => {
+      await routeClient.query(change);
+      return real(fn);
+    });
+    try {
+      isHidden(await record({}));
+      isHidden(await remove(existing));
+    } finally {
+      transaction.mockImplementation(real);
+      await routeClient.query(undo);
+    }
+    expect(await rowCount()).toBe(before);
+    expect((await routeClient.query(`select removed_at from ${T} where entry_id = $1`, [existing])).rows[0].removed_at).toBeNull();
+  });
+
+  it('a cursor naming another child\'s or another gym\'s entry gives an empty page', async () => {
+    const elsewhere = '00000000-0000-4000-8000-00000000f0f0';
+    await routeClient.query(
+      `insert into ${T} (organization_id, entry_id, athlete_id, observed_on, moment, looked, what_showed_it, author_account_id, author_role)
+       values ($1, $2, $3, current_date, 'in_training', 'looked_sure', 'Elsewhere', $4, 'coach')`,
+      [R.otherOrg, elsewhere, R.foreignAthlete, R.foreignCoach]);
+    as(R.coach, 'coach');
+    expect((await list(R.athlete, elsewhere)).body).toMatchObject({ entries: [], more: false });
+  });
+
+  it('the audit rows hold ids only, and no shadow event is mirrored', async () => {
+    as(R.coach, 'coach');
+    const entryId = ((await record({})).body.entry as { entry_id: string }).entry_id;
+    await remove(entryId);
+    const audit = await routeClient.query(
+      `select event_type, actor_account_id, actor_role, details from pilot.audit_events
+        where entity_type = 'confidence_entry' and entity_id = $1 order by event_type`, [entryId]);
+    expect(audit.rows).toEqual([
+      { event_type: 'create', actor_account_id: R.coach, actor_role: 'coach', details: { athlete_id: R.athlete } },
+      { event_type: 'update', actor_account_id: R.coach, actor_role: 'coach', details: { athlete_id: R.athlete, removed: true } },
+    ]);
+    const mirrored = await routeClient.query(
+      `select count(*) from pilot.shadow_events where entity_type = 'confidence_entry' or entity_id = $1 or payload::text like $2`,
+      [entryId, `%${entryId}%`]);
+    expect(Number(mirrored.rows[0].count)).toBe(0);
+  });
+
+  it('lists 100 a page with a more flag, and the next page from the last entry shown', async () => {
+    await routeClient.query(`update ${T} set removed_at = now(), removed_by_account_id = author_account_id
+      where athlete_id = $1 and removed_at is null and author_account_id is not null`, [R.athlete]);
+    await routeClient.query(
+      `insert into ${T} (organization_id, entry_id, athlete_id, observed_on, moment, looked, what_showed_it, author_account_id, author_role)
+       select $1, gen_random_uuid(), $2, current_date - n, 'in_training', 'looked_settled', 'Round ' || n, $3, 'coach' from generate_series(1, 101) n`,
+      [R.org, R.athlete, R.coach]);
+    as(R.secondCoach, 'coach');
+    const first = await list();
+    const firstIds = (first.body.entries as Array<{ entry_id: string; what_showed_it: string }>);
+    expect(firstIds).toHaveLength(100);
+    expect(first.body.more).toBe(true);
+    expect(firstIds[0].what_showed_it).toBe('Round 1');
+    const second = await list(R.athlete, firstIds[99].entry_id);
+    expect(second.body).toMatchObject({ more: false, entries: [expect.objectContaining({ what_showed_it: 'Round 101' })] });
+    expect(second.body.entries).toHaveLength(1);
+  });
+
+  it('existing readers -- the athlete\'s check-ins, FRUST-1\'s and RESET-1\'s lists among them -- return the same rows with entries present (the table is joined by none of them)', async () => {
+    as(R.coach, 'coach');
+    await routeClient.query(
+      `insert into pilot.coach_observations (organization_id, note_id, athlete_id, coach_account_id, note_type, note_text)
+       values ($1, gen_random_uuid(), $2, $3, 'behavior_standard', 'Waited for the whistle')`, [R.org, R.athlete, R.coach]);
+    // One behaviour report too, so the reports comparison compares a row, not an empty list.
+    await routeClient.query(
+      `insert into pilot.behaviour_keys (organization_id, behaviour_key, label, skill_id, created_by_account_id)
+       values ($1, 'bk_confidence_fixture', 'Fixture behaviour', 'SK-JAB-01', $2)`, [R.org, R.coach]);
+    await routeClient.query(
+      `insert into pilot.behaviour_observations
+         (organization_id, athlete_id, behaviour_key, episode_id, session_key, task_context_key, task_constraint,
+          polarity, attribution_target, attribution_certainty, source_type, source_quality, interpretation,
+          observer_account_id, author_role, note, observed_at)
+       values ($1, $2, 'bk_confidence_fixture', 'ep:00000000-0000-4000-8000-0000000e5e70', 'day:2026-12-01', 'context:session', 'controlled',
+               'occurrence', 'athlete', 'probable', 'coach_tag', 'moderate', 'human_observed', $3, 'coach',
+               'Kept the jab long', '2026-12-01T22:00:00.000Z')`, [R.org, R.athlete, R.coach]);
+    const reportsBefore = await call(getBehaviourReports(new NextRequest(`http://localhost/api/pilot/coach/behaviour-observations?athleteId=${R.athlete}`)));
+    const notesBefore = await listBehaviourNotes(R.org, { athleteId: R.athlete });
+    const coachActor = { accountId: R.coach, role: 'coach' as PilotRole, organizationId: R.org, athleteId: null };
+    await recordFrustrationResponse({ actor: coachActor, athleteId: R.athlete, setOffBy: 'Missed the slip', responseWord: 'went_quiet' });
+    const frustrationBefore = await listFrustrationResponses(coachActor, R.athlete);
+    expect(frustrationBefore.entries).toHaveLength(1);
+    await recordResetEntry({ actor: coachActor, athleteId: R.athlete, setback: 'lost_round', resetHow: 'breath' });
+    const resetBefore = await listResetEntries(coachActor, R.athlete);
+    expect(resetBefore.entries).toHaveLength(1);
+    // The athlete's own check-in for today: the record this lane deliberately does not touch.
+    await routeClient.query(
+      `insert into pilot.athlete_check_ins (organization_id, check_in_id, athlete_id, checked_in_on, energy, soreness, mood, stress)
+       values ($1, 'chk-cfr-1', $2, current_date, 4, 2, 4, 2)`, [R.org, R.athlete]);
+    const checkInsBefore = await listRecentCheckIns(R.org, R.athlete);
+    expect(checkInsBefore).toHaveLength(1);
+    expect(notesBefore.items).toHaveLength(1);
+    const recorded = await record({});
+    expect(recorded.status).toBe(201);
+    // After the write (the 'create' audit row) and again after the hide (the 'update' one).
+    for (const step of ['after the write', 'after the hide'] as const) {
+      if (step === 'after the hide') {
+        expect((await remove((recorded.body.entry as { entry_id: string }).entry_id)).status).toBe(200);
+      }
+      expect(await listFrustrationResponses(coachActor, R.athlete)).toEqual(frustrationBefore);
+      expect(await listResetEntries(coachActor, R.athlete)).toEqual(resetBefore);
+      expect(await listRecentCheckIns(R.org, R.athlete)).toEqual(checkInsBefore);
+      const reportsAfter = await call(getBehaviourReports(new NextRequest(`http://localhost/api/pilot/coach/behaviour-observations?athleteId=${R.athlete}`)));
+      expect(reportsAfter).toEqual(reportsBefore);
+      expect(reportsAfter.status).toBe(200);
+      expect((reportsAfter.body.observations as unknown[]).length).toBeGreaterThan(0);
+      expect(await listBehaviourNotes(R.org, { athleteId: R.athlete })).toEqual(notesBefore);
+    }
+  });
+
+  it('the general audit reader: a coach gets no confidence_entry row and may not ask for the type; an organization admin gets them with ids only (the two audit readers that do see these writes, with sessionAutoClose.ts signal 8, as for reset and frustration entries)', async () => {
+    // An allow-listed row about the same athlete, written first: the coach's page then holds a row, and the
+    // newer confidence_entry rows sit inside the coach's window, so only the type gate keeps them out.
+    await routeClient.query(
+      `insert into pilot.audit_events (event_type, actor_account_id, actor_role, organization_id, entity_type, entity_id, details)
+       values ('create', $1, 'coach', $2, 'goal', 'goal-cfr-1', jsonb_build_object('athlete_id', $3::text))`,
+      [R.coach, R.org, R.athlete]);
+    as(R.coach, 'coach');
+    const recorded = await record({});
+    expect(recorded.status).toBe(201);
+    const entryId = (recorded.body.entry as { entry_id: string }).entry_id;
+    expect((await remove(entryId)).status).toBe(200);
+    const auditGet = (body: Record<string, unknown>) =>
+      call(postAuditGet(new NextRequest('http://localhost/api/pilot/audit/get', { method: 'POST', body: JSON.stringify(body) })));
+
+    const coachAll = await auditGet({ limit: 100 });
+    expect(coachAll.status).toBe(200);
+    expect((coachAll.body.events as Array<{ entity_id: string }>).map((e) => e.entity_id)).toContain('goal-cfr-1');
+    expect((coachAll.body.events as Array<{ entity_type: string }>).filter((e) => e.entity_type === 'confidence_entry')).toEqual([]);
+    expect(coachAll.raw).not.toContain(entryId);
+    const coachTyped = await auditGet({ entity_type: 'confidence_entry' });
+    expect(coachTyped.status).toBe(403);
+    expect(coachTyped.raw).not.toContain(entryId);
+
+    as(R.orgAdmin, 'organization_admin');
+    const adminRows = (await auditGet({ entity_type: 'confidence_entry', entity_id: entryId })).body.events as Array<{ event_type: string; details: Record<string, unknown> }>;
+    expect(adminRows.map((row) => row.event_type).sort()).toEqual(['create', 'update']);
+    for (const row of adminRows) expect(Object.keys(row.details).sort()).toEqual(row.event_type === 'create' ? ['athlete_id'] : ['athlete_id', 'removed']);
+  });
+
+  it('a hidden entry cannot serve as a list cursor: it answers exactly as an unknown id does', async () => {
+    as(R.coach, 'coach');
+    expect((await record({ observedOn: '2026-01-02' })).status).toBe(201);
+    const recorded = await record({ observedOn: '2026-01-07' });
+    const entryId = (recorded.body.entry as { entry_id: string }).entry_id;
+    expect((await list(R.athlete, entryId)).body.entries).not.toEqual([]);
+    expect((await remove(entryId)).status).toBe(200);
+    const unknown = await list(R.athlete, '00000000-0000-4000-8000-00000000c0f1');
+    expect(unknown.status).toBe(200);
+    expect(await list(R.athlete, entryId)).toEqual(unknown);
+  });
+
+  it('today\'s rule (A) for the QUESTION FOR Jason on #2513, pinned: a coach seat whose account is also the athlete\'s guardian reads and writes as staff, until a follow-up lane changes it for every sibling record', async () => {
+    as(R.coachParent, 'coach');
+    expect((await record({})).status).toBe(201);
+    const listed = await list();
+    expect(listed.status).toBe(200);
+    expect((listed.body.entries as unknown[]).length).toBeGreaterThan(0);
+  });
+
+  it('another gym\'s child with the same athlete id: no list, cursor or hide reaches across the two gyms', async () => {
+    // pilot.athletes is keyed on (organization_id, athlete_id), so two gyms may hold the same athlete id.
+    await routeClient.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Twin Athlete', '2012-01-01', '100', 'active', 'contact', true, $3, now(), now())
+       on conflict do nothing`,
+      [R.otherOrg, R.athlete, R.foreignCoach]);
+    const twin = '00000000-0000-4000-8000-00000000f1f1';
+    await routeClient.query(
+      `insert into ${T} (organization_id, entry_id, athlete_id, observed_on, moment, looked, what_showed_it, author_account_id, author_role)
+       values ($1, $2, $3, current_date + 1, 'in_training', 'looked_sure', 'Other gym twin', $4, 'coach')`,
+      [R.otherOrg, twin, R.athlete, R.foreignCoach]);
+    as(R.coach, 'coach');
+    const page = await list();
+    expect(page.status).toBe(200);
+    expect(page.raw).not.toContain('Other gym twin');
+    expect(page.raw).not.toContain(twin);
+    expect((await list(R.athlete, twin)).body).toMatchObject({ entries: [], more: false });
+    isHidden(await remove(twin));
+    expect((await routeClient.query(`select removed_at from ${T} where entry_id = $1`, [twin])).rows[0].removed_at).toBeNull();
   });
 });
