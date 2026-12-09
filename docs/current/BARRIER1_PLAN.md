@@ -157,6 +157,16 @@ Add a line or entry:
 Size: about 350-400 changed lines outside tests. If the measured diff passes 400,
 it splits before push: BARRIER-1a server module + route, BARRIER-1b page + nav.
 
+**Split, as measured after the GO.** The full build measured 493 changed code lines
+outside tests (`git diff --numstat` against `a448f67`, test files, this doc and the
+inventory JSON left out), so it splits as written above:
+- **BARRIER-1a (this PR):** `barrierAttendance.ts`, the route, their tests, the
+  pg suite and its `test:migrations:barrier-attendance` line in `package.json`,
+  one `apiRouteInventory.json` entry.
+- **BARRIER-1b (a new draft PR after 1a merges):** the page, its test, and the
+  `buildingMap.ts`, `roomPlaces.ts`, `ClusterNav.tsx` lines (and
+  `clusterNav.test.tsx`, which lists the cluster's pages).
+
 ## 5. Tests
 
 Named pass/fail test: `npx jest src/server/pilot/barrierAttendance.test.ts`
