@@ -6,10 +6,11 @@ import RefusalStamp from '@/components/RefusalStamp';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
 import { apiBase } from '@/lib/apiBase';
+import { formatCalendarDay } from '@/lib/calendarDay';
 import { gymDayIso } from '@/src/lib/gymTime';
 
 // BARRIERS AND ATTENDANCE -- the page over `/api/pilot/coach/barrier-attendance`
-// (lane BARRIER-1a, CAP-AD-006; OVERWATCH: GO on #2518).
+// (lane BARRIER-1b, CAP-AD-006; OVERWATCH: GO on #2518).
 //
 // For the whole gym, one complete past quarter at a time: for each barrier a
 // family can report, the attendance of athletes whose family reported it that
@@ -126,7 +127,7 @@ function KindCard({ figures, minimum }: { figures: KindFigures; minimum: number 
       ) : (
         <p className="t-body mt-[var(--s4)] text-[length:var(--t-md)]">
           {figures.status === 'unavailable'
-            ? 'No register marks in this quarter.'
+            ? 'No athlete has a present or absent day in this quarter.'
             : `Fewer than ${minimum} athletes in a group, so no figures are shown for this barrier.`}
         </p>
       )}
@@ -156,6 +157,7 @@ export default function BarriersAndAttendancePage() {
         }
         if (!response.ok) throw new Error('read failed');
         const payload: unknown = await response.json();
+        if (controller.signal.aborted) return;
         if (!isBarrierAttendance(payload) || payload.quarter !== quarter) throw new Error('unexpected answer');
         setAnswer(payload);
       } catch {
@@ -182,7 +184,7 @@ export default function BarriersAndAttendancePage() {
           <label className="t-body block text-[length:var(--t-md)]" htmlFor="barrier-quarter">Quarter</label>
           <select
             id="barrier-quarter"
-            className="select mt-[var(--s2)] mb-[var(--s5)] min-h-[var(--tap)] text-[length:var(--t-md)]"
+            className="select input--kiosk mt-[var(--s2)] mb-[var(--s5)] min-h-[var(--tap)] text-[length:var(--t-md)]"
             value={quarter}
             onChange={(event) => {
               setAnswer(null);
@@ -209,23 +211,31 @@ export default function BarriersAndAttendancePage() {
                 <p className="alert-msg">Could not read barriers and attendance, so no figures are shown.</p>
               </div>
             </div>
-          ) : !answer ? (
+          ) : !answer || answer.quarter !== quarter ? (
             <div className="flex justify-center py-[var(--s7)]">
-              <span className="working">Reading the registers...</span>
+              <span className="working">Reading the attendance record...</span>
             </div>
           ) : (
-            <ul className="space-y-[var(--s4)]">
-              {answer.kinds.map((figures) => (
-                <KindCard key={figures.kind} figures={figures} minimum={answer.minimum_group_size} />
-              ))}
-            </ul>
+            <>
+              <p className="t-body mb-[var(--s4)] text-[length:var(--t-md)]">
+                Calendar quarter: {formatCalendarDay(answer.from)} to {formatCalendarDay(answer.to)}.
+              </p>
+              <ul className="space-y-[var(--s4)]">
+                {answer.kinds.map((figures) => (
+                  <KindCard key={figures.kind} figures={figures} minimum={answer.minimum_group_size} />
+                ))}
+              </ul>
+            </>
           )}
 
           <p className="t-body mt-[var(--s5)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
             This shows what went together, not what caused what. It names no one and changes no plan.
-            Counted: athletes with at least one present or absent day in the quarter; excused days are left
-            out. &ldquo;Present on marked days&rdquo; is the group&rsquo;s present days over all its present and
-            absent days together. A family&rsquo;s report counts in the quarter it was sent. An athlete whose family reported a
+            Counted: athletes with at least one present or absent day in the quarter in the gym&rsquo;s
+            attendance record; excused days are left out, and open-gym &ldquo;here&rdquo; taps are not counted
+            here (they count as coming on Stopped Coming only). &ldquo;Present on marked days&rdquo; is the group&rsquo;s present days over all its present and
+            absent days together. A family&rsquo;s report counts in the quarter it was sent; a barrier note staff
+            wrote is left out, though an older one saved before the app recorded who wrote a note cannot be told
+            apart and counts. An athlete whose family reported a
             barrier but who has no present or absent day in the quarter is in neither group.
           </p>
 

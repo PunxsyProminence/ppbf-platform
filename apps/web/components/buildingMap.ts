@@ -524,7 +524,7 @@ export const BUILDING: readonly Door[] = [
   { href: '/coach/stopped-coming', label: 'Stopped Coming', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'stopped coming absent not seen gone retention',
     hint: 'Athletes who have come before but not for the gym\u2019s number of days, longest gone first.' },
-  /* Lane BARRIER-1a (CAP-AD-006; OVERWATCH: GO on #2518): grouped figures only, beside Stopped Coming. */
+  /* Lane BARRIER-1b (CAP-AD-006; OVERWATCH: GO on #2518): grouped figures only, beside Stopped Coming. */
   { href: '/coach/barriers-and-attendance', label: 'Barriers and attendance', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'barrier barriers home transport ride attendance gym-wide quarter families reported',
     hint: 'For the whole gym, one quarter at a time: attendance beside the barriers families reported. Names no one.' },

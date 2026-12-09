@@ -120,7 +120,7 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
     '/coach/locker',
     // Lane W4-6, SC-2: Overwatch's W4-6 Q5 A, with four of the five other "Who needs you" pages.
     '/coach/stopped-coming',
-    // Lane BARRIER-1a: beside Stopped Coming.
+    // Lane BARRIER-1b: beside Stopped Coming.
     '/coach/barriers-and-attendance',
     // Lane PRIV: the coach's portrait review (OD-2026-12-03-015, "A: Build the coach screen").
     '/coach/portrait-review',

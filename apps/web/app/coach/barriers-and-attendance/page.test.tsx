@@ -3,7 +3,7 @@
  */
 
 // Barriers and attendance -- the page over `/api/pilot/coach/barrier-attendance`
-// (lane BARRIER-1a, CAP-AD-006; OVERWATCH: GO on #2518). What these pin: the
+// (lane BARRIER-1b, CAP-AD-006; OVERWATCH: GO on #2518). What these pin: the
 // latest complete past quarter is asked for first, and choosing another asks
 // for that one; a kind with figures shows both groups side by side in the
 // coach workspace's words; a held-back kind says "Fewer than 5 athletes" and
@@ -103,7 +103,7 @@ it('an empty quarter is not shown as zero', async () => {
   }));
   await act(async () => { render(<BarriersAndAttendancePage />); });
 
-  expect(await screen.findAllByText('No register marks in this quarter.')).toHaveLength(2);
+  expect(await screen.findAllByText('No athlete has a present or absent day in this quarter.')).toHaveLength(2);
   expect(screen.queryByText('0')).toBeNull();
   expect(screen.queryByText('0%')).toBeNull();
 });
@@ -113,6 +113,10 @@ it('says what went together, not what caused it', async () => {
   await act(async () => { render(<BarriersAndAttendancePage />); });
 
   expect(screen.getByText(/This shows what went together, not what caused what\. It names no one and changes no plan\./)).toBeTruthy();
+  // Which marks count, beside Stopped Coming's meaning of "came" (reviewer on #2525).
+  expect(screen.getByText(/open-gym .here. taps are not counted\s+here/)).toBeTruthy();
+  // The figures name their calendar quarter.
+  expect(await screen.findByText(/Calendar quarter: .+ to .+\./)).toBeTruthy();
 });
 
 it('offers only complete past quarters, and choosing one asks for it', async () => {

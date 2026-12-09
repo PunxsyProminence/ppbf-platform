@@ -31,7 +31,7 @@ export const COACH_CLUSTERS = {
     '/coach/passbook-gaps',
     // Lane W4-6, SC-2 (Overwatch, W4-6 Q5 A).
     '/coach/stopped-coming',
-    // Lane BARRIER-1a (CAP-AD-006).
+    // Lane BARRIER-1b (CAP-AD-006).
     '/coach/barriers-and-attendance',
     '/coach/athlete-intelligence',
     '/coach/decision-loop',
