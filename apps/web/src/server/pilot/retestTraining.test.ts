@@ -5,7 +5,7 @@ import { addDays, buildRetestPairs, type RetestInput } from './retestTraining';
 function r(day: string, value: number, extra: Partial<RetestInput> = {}): RetestInput {
   return {
     protocol_id: 'ppbf-jump-cmj-height', test_name: 'Countermovement jump height', kind: 'jump', side: 'none', unit: 'cm',
-    administered_on: day, value, shuttle: null, method: null, recorded_at: `${day}T15:00:00.000Z`, ...extra,
+    administered_on: day, value, shuttle: null, method: null, recorded_at: `${day}T15:00:00.000Z`, order_id: `asm-${day}-${value}`, ...extra,
   };
 }
 
@@ -53,4 +53,22 @@ test('a result with no usable date or value is left out rather than paired', () 
   const [group] = buildRetestPairs([r('2026-10-01', 29), r('', 30), r('2026-10-09', Number.NaN)]);
   expect(group.results).toBe(1);
   expect(group.pairs).toEqual([]);
+});
+
+test('a timed result with no recorded method is not compared, as ATHL-1b does', () => {
+  const timed = { protocol_id: 'ppbf-sprint-10m', kind: 'timed' as const, unit: 's' };
+  const [group] = buildRetestPairs([
+    r('2026-10-01', 2.2, { ...timed, method: null }),
+    r('2026-10-09', 2.1, { ...timed, method: 'stopwatch' }),
+  ]);
+  expect(group.pairs[0].difference).toEqual({ kind: 'not_compared' });
+});
+
+test('two results with the same day and recorded time keep one order, by record', () => {
+  const at = '2026-10-01T15:00:00.000Z';
+  const pairOf = (rows: RetestInput[]) => buildRetestPairs(rows)[0].pairs[0];
+  const a = r('2026-10-01', 29, { recorded_at: at, order_id: 'asm-a' });
+  const b = r('2026-10-01', 31, { recorded_at: at, order_id: 'asm-b' });
+  expect(pairOf([a, b])).toEqual(pairOf([b, a]));
+  expect(pairOf([b, a]).earlier.value).toBe(29);
 });

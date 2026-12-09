@@ -1,6 +1,6 @@
 import { GYM_TIME_ZONE } from '@/src/lib/gymTime';
 
-import type { ActorIdentity } from './access';
+import { type ActorIdentity, athleteIdsForCoach } from './access';
 import { listAthleteAssessmentHistory, PPBF_ASSESSMENT_PROTOCOLS } from './assessmentResults';
 import { listAthleteAttendanceDays } from './attendancePrecedence';
 import { query } from './db';
@@ -54,6 +54,8 @@ export interface RetestInput extends RetestResult {
   side: RetestSide;
   unit: string;
   recorded_at: string;
+  /** Breaks a tie on recorded_at, as the mobility read does; never returned. */
+  order_id: string;
 }
 
 export type RetestDifference =
@@ -62,7 +64,9 @@ export type RetestDifference =
   | { kind: 'not_compared' }
   | { kind: 'not_computed' };
 
-export type Part<T> = { status: 'read'; value: T } | { status: 'unavailable' };
+/** 'not_on_roster': rest marks for a coach's athlete who is neither assigned to nor covered by them,
+ *  whom the rest-marks list does not show them either (rest-marks route, athleteIdsForCoach). */
+export type Part<T> = { status: 'read'; value: T } | { status: 'unavailable' } | { status: 'not_on_roster' };
 
 export interface DaysBetween {
   first_day: string;
@@ -70,6 +74,7 @@ export interface DaysBetween {
   days: number;
   register: Part<{ present: number; absent: number; excused: number }>;
   attempts: Part<{ total: number; by_measure: { metric_kind: string; count: number }[] }>;
+  /** last_day is null while a hold is still on, including one with a future expiry. */
   holds: Part<{ scope: string; first_day: string; last_day: string | null }[]>;
   rest_marks: Part<{ kind: string; first_day: string; last_day: string }[]>;
 }
@@ -113,7 +118,8 @@ function dayCount(first: string, last: string): number {
 
 function difference(earlier: RetestInput, later: RetestInput): RetestDifference {
   if (later.kind === 'shuttle') return { kind: 'not_computed' };
-  if (earlier.method && later.method && earlier.method !== later.method) return { kind: 'not_compared' };
+  // As ATHL-1b's timedTestChanges: a strict comparison, so a missing method is not compared either.
+  if ((later.kind === 'timed' || later.kind === 'mobility') && earlier.method !== later.method) return { kind: 'not_compared' };
   const amount = Math.round(Math.abs(later.value - earlier.value) * 100) / 100;
   if (amount === 0) return { kind: 'same' };
   return { kind: later.value > earlier.value ? 'more' : 'less', amount };
@@ -134,7 +140,8 @@ export function buildRetestPairs(results: readonly RetestInput[]): Array<RetestG
   const groups: Array<RetestGroup & { windows: Array<[string, string] | null> }> = [];
   for (const rows of byKey.values()) {
     const ordered = [...rows].sort((a, b) =>
-      a.administered_on.localeCompare(b.administered_on) || a.recorded_at.localeCompare(b.recorded_at));
+      a.administered_on.localeCompare(b.administered_on) || a.recorded_at.localeCompare(b.recorded_at)
+      || a.order_id.localeCompare(b.order_id));
     const pairs: RetestPair[] = [];
     const windows: Array<[string, string] | null> = [];
     for (let i = ordered.length - 1; i > 0; i -= 1) {
@@ -175,12 +182,14 @@ async function readResults(organizationId: string, athleteId: string): Promise<{
       shuttle: e.kind === 'shuttle' ? e.shuttle : null,
       method: e.kind === 'timed' ? e.timing?.method || null : null,
       recorded_at: e.recorded_at,
+      order_id: e.assessment_id,
     });
   }
   for (const m of mobility.readings) {
     results.push({
       protocol_id: m.protocol_id, test_name: m.test_name, kind: 'mobility', side: m.side, unit: m.unit,
       administered_on: m.administered_on, value: m.value, shuttle: null, method: m.method || null, recorded_at: m.recorded_at,
+      order_id: m.assessment_id,
     });
   }
   return { results, truncated: history.truncated || mobility.truncated };
@@ -201,11 +210,13 @@ export async function readAttemptDays(organizationId: string, athleteId: string,
   );
 }
 
-/** Holds overlapping the gym days from..to: scope and gym days only. Read-only (no expiry sweep). */
+/** Holds overlapping the gym days from..to: scope and gym days only; end_day null while still on
+ *  (a future expiry is not an end yet). Read-only (no expiry sweep). */
 export async function readHolds(organizationId: string, athleteId: string, from: string, to: string) {
   return query<{ scope: string; placed_day: string; end_day: string | null }>(
     `select h.scope, ((h.placed_at at time zone '${TZ}')::date)::text as placed_day,
-            ((least(h.lifted_at, h.expires_at) at time zone '${TZ}')::date)::text as end_day
+            case when least(h.lifted_at, h.expires_at) <= now()
+                 then ((least(h.lifted_at, h.expires_at) at time zone '${TZ}')::date)::text end as end_day
      from pilot.training_holds h
      where h.organization_id = $1 and h.athlete_id = $2
        and (h.placed_at at time zone '${TZ}')::date <= $4::date
@@ -223,6 +234,18 @@ async function settle<T>(work: () => Promise<T>): Promise<T | null> {
     console.error('retest training: a training read failed', error instanceof Error ? error.name : 'unknown');
     return null;
   }
+}
+
+/**
+ * The rest-marks list shows a coach only their assigned and covered athletes (rest-marks route,
+ * athleteIdsForCoach); an admin, the whole gym. The same here: a coach's other athletes get
+ * 'not_on_roster', and listRestMarks keeps its own membership check.
+ */
+async function readRestMarks(actor: ActorIdentity, athleteId: string, from: string, to: string) {
+  if (actor.role === 'coach' && !(await athleteIdsForCoach(actor.organizationId, actor.accountId)).includes(athleteId)) {
+    return 'not_on_roster' as const;
+  }
+  return listRestMarks(actor, [athleteId], from, to);
 }
 
 const inWindow = (day: string, [first, last]: [string, string]) => day >= first && day <= last;
@@ -245,7 +268,7 @@ export async function getRetestTraining(actor: ActorIdentity, athleteId: string)
     settle(() => listAthleteAttendanceDays(organizationId, athleteId, { from, to })),
     settle(() => readAttemptDays(organizationId, athleteId, from, to)),
     settle(() => readHolds(organizationId, athleteId, from, to)),
-    settle(() => listRestMarks(actor, [athleteId], from, to)),
+    settle(() => readRestMarks(actor, athleteId, from, to)),
   ]);
 
   const groups = built.map(({ windows: groupWindows, ...group }) => ({
@@ -275,7 +298,7 @@ export async function getRetestTraining(actor: ActorIdentity, athleteId: string)
           holds: holds ? { status: 'read', value: holds
             .filter((h) => overlaps(h.placed_day, h.end_day, w))
             .map((h) => ({ scope: h.scope, first_day: h.placed_day, last_day: h.end_day })) } : { status: 'unavailable' },
-          rest_marks: marks ? { status: 'read', value: marks
+          rest_marks: marks === 'not_on_roster' ? { status: 'not_on_roster' } : marks ? { status: 'read', value: marks
             .filter((m) => overlaps(m.first_day, m.last_day, w))
             .map((m) => ({ kind: m.kind, first_day: m.first_day, last_day: m.last_day })) } : { status: 'unavailable' },
         },

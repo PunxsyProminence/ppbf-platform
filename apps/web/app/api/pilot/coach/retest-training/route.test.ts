@@ -79,11 +79,14 @@ interface Fixture {
   holds?: Row[] | Error;
   marks?: Row[] | Error;
   membership?: Row | null;
+  /** The coach's assigned and covered athletes (athleteIdsForCoach). */
+  roster?: string[];
 }
 
 function route(fx: Fixture) {
   const answer = (value: Row[] | Error | undefined) => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value ?? []));
   mockQuery.mockImplementation((sql: string) => {
+    if (sql.includes('pilot.coach_coverage')) return Promise.resolve((fx.roster ?? ['ath-1']).map((athlete_id) => ({ athlete_id })));
     if (sql.includes('starts_with(a.protocol_id')) return Promise.resolve(fx.mobility ?? []);
     if (sql.includes('from pilot.assessments a')) return Promise.resolve(fx.history ?? []);
     if (sql.includes('pilot.attendance_reconciled')) return answer(fx.attendance);
@@ -153,14 +156,18 @@ test('coach, organization_admin and admin read it; every read is bound to their 
     mockQueryOne.mockClear();
     mockRequirePrincipal.mockResolvedValue(principal({ role, organizationId: 'org-7' }));
     mockAccess.mockResolvedValue(undefined);
-    route({ history: [jump('2026-10-01', 29), jump('2026-10-20', 31)], membership: { role } });
+    route({ history: [jump('2026-10-01', 29), jump('2026-10-20', 31)], membership: { role }, roster: ['ath-9'] });
     const response = await GET(getRequest('athlete_id=ath-9'));
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     expect(mockAccess).toHaveBeenLastCalledWith(expect.objectContaining({ role, organizationId: 'org-7' }), 'ath-9');
-    // assessments, mobility, attendance, attempts, holds, rest marks
-    expect(mockQuery).toHaveBeenCalledTimes(6);
-    for (const [sql, params] of mockQuery.mock.calls) {
+    // assessments, mobility, attendance, attempts, holds, rest marks (+ the coach's roster)
+    const rosterCalls = mockQuery.mock.calls.filter(([sql]) => String(sql).includes('pilot.coach_coverage'));
+    expect(rosterCalls).toHaveLength(role === 'coach' ? 1 : 0);
+    for (const [, params] of rosterCalls) expect(params).toEqual(['org-7', 'acct-1']);
+    const recordCalls = mockQuery.mock.calls.filter(([sql]) => !String(sql).includes('pilot.coach_coverage'));
+    expect(recordCalls).toHaveLength(6);
+    for (const [sql, params] of recordCalls) {
       expect(params[0]).toBe('org-7');
       expect(params[1] === 'ath-9' || (Array.isArray(params[1]) && params[1].length === 1 && params[1][0] === 'ath-9')).toBe(true);
       expect(sql).toMatch(/organization_id = \$1/);
@@ -320,4 +327,23 @@ test('a history cut at its limit says so', async () => {
   const many = Array.from({ length: 501 }, (_, i) => jump(`2026-0${1 + Math.floor(i / 100)}-${String(1 + (i % 28)).padStart(2, '0')}`, 30));
   const body = await readout({ history: many });
   expect(body.truncated).toBe(true);
+});
+
+test('rest marks follow the rest-marks list: a coach sees them for assigned and covered athletes only; an admin, the gym', async () => {
+  const fx = {
+    history: [jump('2026-10-01', 29), jump('2026-10-10', 31)],
+    marks: [{ mark_id: 'm', athlete_id: 'ath-1', kind: 'rest', first_day: '2026-10-03', last_day: '2026-10-04', marked_at: 'x' }],
+    roster: ['ath-other'],
+  };
+  const coach = await readout(fx);
+  expect(coach.groups[0].pairs[0].between.rest_marks).toEqual({ status: 'not_on_roster' });
+  expect(mockQuery.mock.calls.some(([sql]) => String(sql).includes('pilot.athlete_rest_marks'))).toBe(false);
+  // The other parts still read for the coach.
+  expect(coach.groups[0].pairs[0].between.register.status).toBe('read');
+  mockQuery.mockClear();
+  const admin = await readout({ ...fx, membership: { role: 'organization_admin' } }, { role: 'organization_admin' });
+  expect(admin.groups[0].pairs[0].between.rest_marks).toEqual({
+    status: 'read', value: [{ kind: 'rest', first_day: '2026-10-03', last_day: '2026-10-04' }],
+  });
+  expect(mockQuery.mock.calls.some(([sql]) => String(sql).includes('pilot.coach_coverage'))).toBe(false);
 });

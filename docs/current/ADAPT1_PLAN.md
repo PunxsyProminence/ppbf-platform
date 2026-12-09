@@ -266,8 +266,26 @@ assessments page) merges, gives `RetestTrainingPanel` its own key (for example
 
 **ADAPT-1a (#2534, this PR), as built:** `src/server/pilot/retestTraining.ts` (286
 lines), `app/api/pilot/coach/retest-training/route.ts` (49), the
-`apiRouteInventory.json` entry (30) and the `package.json` pg line (1): 366 changed
-lines outside tests and docs, under 400 (the module came out about 50 lines over its
-estimate). Tests: `route.test.ts` (the named test), `retestTraining.test.ts` (the
+`apiRouteInventory.json` entry (30) and the `package.json` pg line (1); 389 changed
+lines outside tests and docs after the review fixes, under 400 (the module came out
+about 70 lines over its estimate). Tests: `route.test.ts` (the named test), `retestTraining.test.ts` (the
 pairing), `retestTraining.pg.test.ts` (the attempt-count and hold SQL on the real
 schema; CI only, no Postgres here). No screen calls the route until 1b.
+
+**Review fixes (two fresh-context reviewers, nothing blocking):**
+
+- *Rest marks reached further than the rest-marks list.* `GET /api/pilot/coach/rest-marks`
+  shows a coach marks only for their assigned and covered athletes (`athleteIdsForCoach`);
+  an admin sees the gym. This route now does the same: for a coach's other athletes the
+  rest-mark part is `not_on_roster` and `listRestMarks` is not called; every other part
+  is unchanged (the athlete gate is whole-gym for a coach, issue #1480). Days: the
+  rest-marks list reads about 5 weeks around today; this reads marks inside each window
+  between two tests, which can be older. Same audience, same kind and days only.
+- *Method rule as ATHL-1b's.* A timed or mobility pair is compared only when both methods
+  are equal, so a missing method is "not compared" too (strict comparison, as
+  `timedTestChanges`).
+- *A hold still on with a future expiry* returns no end day (it read as ended before);
+  pg case added.
+- *Ties within a day* are broken by the record id, as the mobility read does.
+- Noted for 1b: a window with no register rows comes back read with all three counts 0;
+  the panel says "No register marks in these days.", never "absent on 0".

@@ -86,6 +86,13 @@ async function findFreePort(): Promise<number> {
   });
 }
 
+/** A calendar day `n` days after the gym's today (YYYY-MM-DD). */
+function addDaysFromToday(n: number): string {
+  const d = new Date(`${gymToday}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
 /** A calendar day `n` days before the gym's today (YYYY-MM-DD). */
 function daysAgo(n: number): string {
   const d = new Date(`${gymToday}T00:00:00Z`);
@@ -288,5 +295,11 @@ describe('readHolds on the real table', () => {
     ]);
     const after = await client.query('select hold_id, status, updated_at::text from pilot.training_holds order by hold_id');
     expect(after.rows).toEqual(before.rows);
+  });
+
+  test('a hold still on with its expiry ahead shows no end yet', async () => {
+    await hold({ placed: `${daysAgo(11)} 09:00:00`, expires: `${addDaysFromToday(5)} 09:00:00`, status: 'active', scope: 'all_training' });
+    const rows = await readHolds(ORG, ATHLETE, daysAgo(20), daysAgo(1));
+    expect(rows).toEqual([{ scope: 'all_training', placed_day: daysAgo(11), end_day: null }]);
   });
 });
