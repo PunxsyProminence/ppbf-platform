@@ -243,3 +243,15 @@ Read over REST at plan time: #2523 (PRESS-1: its route, lib, tests,
 time. None touches a file above except the shared add-a-line files
 (`package.json`, `apiRouteInventory.json`, `buildingMap.ts`, `roomPlaces.ts`).
 Before READY this lane merges origin/main in and keeps both sides.
+
+## 9. Build notes (after "OVERWATCH: GO", 2026-12-09)
+
+- Overwatch picked option A of the section 7 question, and asked that a band
+  carry its AI-draft label wherever the drill page shows it: the chosen drill's
+  band and each listed drill's band carry the drill page's draft mark (or "draft
+  status not checked" when no label row records it).
+- `scripts/ci-classify-paths.mjs` is not changed: `apps/web/src/server/pilot/`
+  is already a pg-suite path there.
+- Size as built: about 525 changed lines outside tests (module about 190, page
+  about 250, route about 40, registration and nav about 35, module doc 9), over
+  the planned 410. Said in the PR.
