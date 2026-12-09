@@ -10,8 +10,9 @@
 //   2. the effective interpretation: a correction's values and verdict count, a
 //      dispute is left out and counted, a partly-done mark is neither met nor
 //      missed, a time keeps its stored at_most verdict;
-//   3. the period starts at the gym's midnight N days ago: an attempt older than
-//      the period is not read, and a wider period reads it;
+//   3. the period is the Transfer Check's rolling window: an attempt just older
+//      than N days is not read, one just inside is, and a wider period reads both;
+//      and a step's met and missed counts equal the Transfer Check's own counts;
 //   4. through the real route with the real athlete-access check: each staff role
 //      reads its own gym's athlete; an athlete account is refused; a coach of
 //      another gym reads only its own gym's athlete of that id; an erased athlete
@@ -71,6 +72,8 @@ const ORG_ADMIN_ID = 'acct-press-org-admin';
 const ADMIN_ID = 'acct-press-admin';
 const ATHLETE_ACCOUNT_ID = 'acct-press-athlete';
 const FOREIGN_COACH_ID = 'acct-press-foreign-coach';
+const PARENT_ACCOUNT_ID = 'acct-press-parent';
+const PARENT_ID = 'par-press-1';
 // The same athlete id exists in both gyms, so only the organization filter keeps them apart.
 const ATHLETE_ID = 'ath-press-1';
 const SAME_GYM_OTHER_ATHLETE_ID = 'ath-press-2';
@@ -113,6 +116,15 @@ async function client(): Promise<Client> {
   return c;
 }
 
+async function rows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+  const c = await client();
+  try {
+    return (await c.query(sql, params)).rows as T[];
+  } finally {
+    await c.end();
+  }
+}
+
 async function exec(sql: string, params: unknown[] = []): Promise<void> {
   const c = await client();
   try {
@@ -134,9 +146,9 @@ async function seedTenancy(c: Client): Promise<void> {
     `insert into pilot.accounts (account_id, role, organization_id, auth_provider)
      values ($1, 'coach', $2, 'microsoft'), ($3, 'organization_admin', $2, 'microsoft'),
             ($4, 'admin', $2, 'microsoft'), ($5, 'athlete', $2, 'microsoft'),
-            ($6, 'coach', $7, 'microsoft')
+            ($6, 'coach', $7, 'microsoft'), ($8, 'parent', $2, 'microsoft')
      on conflict do nothing`,
-    [COACH_ID, ORG_ID, ORG_ADMIN_ID, ADMIN_ID, ATHLETE_ACCOUNT_ID, FOREIGN_COACH_ID, OTHER_ORG_ID],
+    [COACH_ID, ORG_ID, ORG_ADMIN_ID, ADMIN_ID, ATHLETE_ACCOUNT_ID, FOREIGN_COACH_ID, OTHER_ORG_ID, PARENT_ACCOUNT_ID],
   );
   const athletes: Array<[string, string, string]> = [
     [ORG_ID, ATHLETE_ID, COACH_ID],
@@ -157,7 +169,20 @@ async function seedTenancy(c: Client): Promise<void> {
     `update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`,
     [ORG_ID, ERASED_ATHLETE_ID],
   );
+  // A guardian linked to the athlete: the one family principal the real
+  // athlete-access check admits, so only the route's role gate keeps it out.
+  await c.query(
+    `insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, $2, $3, 'Guardian')`,
+    [ORG_ID, PARENT_ID, PARENT_ACCOUNT_ID],
+  );
+  await c.query(
+    `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete)
+     values ($1, $2, $3, 'guardian')`,
+    [ORG_ID, PARENT_ID, ATHLETE_ID],
+  );
 }
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
 async function record(input: {
   context: import('./trainingAttempts').AttemptContextType;
@@ -170,6 +195,7 @@ async function record(input: {
   organizationId?: string;
   recorder?: string;
   daysAgo?: number;
+  hoursAgo?: number;
 }): Promise<string> {
   const row = await attempts.recordAttempt({
     organizationId: input.organizationId ?? ORG_ID,
@@ -184,11 +210,11 @@ async function record(input: {
     recordedByAccountId: input.recorder ?? COACH_ID,
   });
   if (!row) throw new Error('setup: attempt not recorded');
-  if (input.daysAgo !== undefined) {
+  if (input.daysAgo !== undefined || input.hoursAgo !== undefined) {
     await exec(
-      `update pilot.training_attempts set attempted_at = now() - make_interval(days => $3)
+      `update pilot.training_attempts set attempted_at = now() - make_interval(days => $3, hours => $4)
         where organization_id = $1 and attempt_id = $2`,
-      [input.organizationId ?? ORG_ID, row.attempt_id, input.daysAgo],
+      [input.organizationId ?? ORG_ID, row.attempt_id, input.daysAgo ?? 0, input.hoursAgo ?? 0],
     );
   }
   return row.attempt_id;
@@ -306,8 +332,31 @@ describe('1. only the asked athlete, only the caller\'s gym', () => {
     expect(lineOf(readout, 'open_sparring').shown.map((a) => a.achieved)).toEqual([4]);
     expect(readout.steps!.map((s) => s.attempts)).toEqual([1, 1]);
 
+    // A partly-done mark in the other gym on an attempt with the SAME attempt id as
+    // this gym's session attempt: only the subquery's organization match keeps it
+    // from marking this gym's attempt.
+    const ownSession = await rows<{ attempt_id: string }>(
+      `select attempt_id from pilot.training_attempts where organization_id = $1 and athlete_id = $2 and context_type = 'session'`,
+      [ORG_ID, ATHLETE_ID],
+    );
+    await exec(
+      `insert into pilot.training_attempts
+         (organization_id, attempt_id, athlete_id, context_type, metric_kind, direction, target_value, achieved_value, made, recorded_by_account_id)
+       values ($1, $2, $3, 'assessment', 'distance_m', 'at_least', 10, 3, false, $4)`,
+      [OTHER_ORG_ID, ownSession[0].attempt_id, ATHLETE_ID, FOREIGN_COACH_ID],
+    );
+    await exec(
+      `insert into pilot.training_attempt_partials (organization_id, attempt_id, held, did_not_hold, marked_by_account_id)
+       values ($1, $2, 'held elsewhere', 'did not hold elsewhere', $3)`,
+      [OTHER_ORG_ID, ownSession[0].attempt_id, FOREIGN_COACH_ID],
+    );
+    const again = await steps.getPressureContactSteps(ORG_ID, ATHLETE_ID, 'reps', 60);
+    expect(lineOf(again, 'session')).toMatchObject({ attempts: 1, met: 1, partly_done: 0 });
+
     const elsewhere = await steps.getPressureContactSteps(OTHER_ORG_ID, ATHLETE_ID, 'reps', 60);
-    expect(elsewhere.measures).toEqual([{ metric_kind: 'load_kg', attempts: 1 }, { metric_kind: 'reps', attempts: 1 }]);
+    expect(elsewhere.measures).toEqual([
+      { metric_kind: 'distance_m', attempts: 1 }, { metric_kind: 'load_kg', attempts: 1 }, { metric_kind: 'reps', attempts: 1 },
+    ]);
     expect(lineOf(elsewhere, 'session').shown.map((a) => a.achieved)).toEqual([16]);
     expect(lineOf(elsewhere, 'open_sparring').attempts).toBe(0);
   });
@@ -349,14 +398,38 @@ describe('2. the effective interpretation, as every attempt reader reads it', ()
 });
 
 describe('3. the period', () => {
-  it('an attempt older than the period is not read; the 90-day period reads it', async () => {
-    await record({ context: 'technical_sparring', achieved: 12, daysAgo: 2 });
-    await record({ context: 'technical_sparring', achieved: 8, daysAgo: 75 });
+  it('just inside N days is read, just outside is not; the 90-day period reads both', async () => {
+    await record({ context: 'technical_sparring', achieved: 12, daysAgo: 59, hoursAgo: 23 });
+    await record({ context: 'technical_sparring', achieved: 8, daysAgo: 60, hoursAgo: 1 });
     const sixty = await steps.getPressureContactSteps(ORG_ID, ATHLETE_ID, 'reps', 60);
     expect(lineOf(sixty, 'technical_sparring').shown.map((a) => a.achieved)).toEqual([12]);
+    expect(sixty.measures).toEqual([{ metric_kind: 'reps', attempts: 1 }]);
     const ninety = await steps.getPressureContactSteps(ORG_ID, ATHLETE_ID, 'reps', 90);
     expect(lineOf(ninety, 'technical_sparring').shown.map((a) => a.achieved)).toEqual([12, 8]);
     expect(ninety.measures).toEqual([{ metric_kind: 'reps', attempts: 2 }]);
+  });
+
+  it('a step\'s met and missed counts are the Transfer Check\'s own counts', async () => {
+    const { getTransferReadout } = await import('./falseProgress');
+    for (const [context, achieved] of [
+      ['session', 12], ['drill_assignment', 7], ['assessment', 11], ['sparring_drills', 4],
+      ['open_sparring', 3], ['sparring_games', 10], ['open_floor', 12], ['film_study', 2],
+    ] as const) await record({ context, achieved });
+    await record({ context: 'session', achieved: 13, partial: true });
+    await record({ context: 'technical_sparring', achieved: 2, daysAgo: 60, hoursAgo: 2 });
+    const disputed = await record({ context: 'open_sparring', achieved: 12 });
+    await attempts.recordReview({
+      organizationId: ORG_ID, attemptId: disputed, reviewState: 'disputed',
+      reason: 'not sure this was the drill asked for', reviewedByAccountId: COACH_ID,
+    });
+
+    const readout = await steps.getPressureContactSteps(ORG_ID, ATHLETE_ID, 'reps', 60);
+    const [transfer] = await getTransferReadout(ORG_ID, ATHLETE_ID, 60);
+    const sum = (i: number, key: 'met' | 'missed') => readout.steps![i].contexts.reduce((n, l) => n + l[key], 0);
+    expect([sum(0, 'met'), sum(0, 'missed'), sum(1, 'met'), sum(1, 'missed')]).toEqual([
+      transfer.controlled_makes, transfer.controlled_misses, transfer.live_makes, transfer.live_misses,
+    ]);
+    expect([transfer.controlled_makes, transfer.controlled_misses, transfer.live_makes, transfer.live_misses]).toEqual([2, 1, 1, 2]);
   });
 });
 
@@ -376,6 +449,7 @@ describe('4. through the real route and the real athlete-access check', () => {
     const body = (await response.json()) as Readout;
     expect(lineOf(body, 'session').shown.map((a) => a.achieved)).toEqual([12]);
     expect(JSON.stringify(body)).not.toMatch(/private|acct-|Press Athlete|ath-press/);
+    expect(JSON.stringify(body)).not.toMatch(UUID);
   });
 
   it('an athlete account is refused', async () => {
@@ -383,6 +457,14 @@ describe('4. through the real route and the real athlete-access check', () => {
       { role: 'athlete', accountId: ATHLETE_ACCOUNT_ID, athleteId: ATHLETE_ID },
       `athlete_id=${ATHLETE_ID}&metric_kind=reps`,
     );
+    expect(response.status).toBe(403);
+  });
+
+  it('a guardian linked to the athlete passes the real access check, and the route still refuses them', async () => {
+    const { assertActorCanAccessAthlete } = await import('./access');
+    const guardian = principal({ role: 'parent', accountId: PARENT_ACCOUNT_ID });
+    await expect(assertActorCanAccessAthlete(guardian, ATHLETE_ID)).resolves.toBeUndefined();
+    const response = await viaRoute({ role: 'parent', accountId: PARENT_ACCOUNT_ID }, `athlete_id=${ATHLETE_ID}&metric_kind=reps`);
     expect(response.status).toBe(403);
   });
 
@@ -404,8 +486,13 @@ describe('4. through the real route and the real athlete-access check', () => {
     expect([403, 404]).toContain(response.status);
   });
 
-  it('an erased athlete is refused', async () => {
-    const response = await viaRoute({}, `athlete_id=${ERASED_ATHLETE_ID}&metric_kind=reps`);
-    expect([403, 404]).toContain(response.status);
+  it.each([
+    ['coach', COACH_ID],
+    ['admin', ADMIN_ID],
+  ] as const)('an erased or unknown athlete is refused for %s', async (role, accountId) => {
+    for (const athleteId of [ERASED_ATHLETE_ID, 'ath-press-unknown']) {
+      const response = await viaRoute({ role, accountId }, `athlete_id=${athleteId}&metric_kind=reps`);
+      expect([403, 404]).toContain(response.status);
+    }
   });
 });

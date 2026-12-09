@@ -100,8 +100,8 @@ Transfer Check's window, `falseProgress.ts:23`):
   `Sparring drills · 7 attempts · with a target: 4 met, 2 missed · 1 partly done ·
   0 without a target · 1 disputed, left out`, then the attempts newest first (at
   most 10 shown, "and N more"): `12 / 15 reps · missed · 2026-12-02`; a time reads
-  `48 / 45 s · missed` with the stored direction shown once per measure ("lower is
-  the target for this measure" for `at_most`).
+  `48 / 45 s · missed`, each attempt carrying its own stored direction (one measure
+  can hold both, so the page never states one direction for a whole measure).
 - Under each step: "This step rests on N attempts."
 - One line under both: "N attempts in open floor or film study are not placed on a
   step (the Transfer Check leaves them out the same way)."
@@ -111,8 +111,10 @@ Transfer Check's window, `falseProgress.ts:23`):
   state, verdict or label ("breaks under pressure" or any like it never appears).
   An empty line reads "No attempts recorded here in this period", never 0 of 0 as
   a result. No AI.
-- If the read hits its row limit (2000 newest attempts of this measure), the page
-  says "Only the newest 2000 attempts were read."
+- If more than 2000 attempts of this measure exist in the period, the page says
+  "Only the newest 2000 attempts were read." (`read_limit_hit`).
+- The period is the Transfer Check's own rolling window (now minus N days), so a
+  step's met and missed counts are the counts that check flags from.
 
 ## 3. Who reads and who writes
 
@@ -132,10 +134,11 @@ Transfer Check's window, `falseProgress.ts:23`):
 ## 4. What will be built (two PRs, under 3)
 
 **PRESS-1a (server):**
-- `src/server/pilot/pressureContactSteps.ts` (new): one read of
-  `pilot.v_training_attempts_effective` for one athlete, one measure, the period;
-  pure grouping into the two steps and their lines; returns
-  `{ days, metric_kind, direction_note, steps, not_placed, measures, read_full }`
+- `src/server/pilot/pressureContactSteps.ts` (new): two reads of
+  `pilot.v_training_attempts_effective` for one athlete over the period (the
+  measures with their counts; then one measure's attempts); pure grouping into the
+  two steps and their lines; returns `{ days, measures, metric_kind, context_order,
+  steps, not_placed, not_placed_disputed, read_limit_hit }`, direction on each attempt
   (`measures`: the measures this athlete has attempts in for the period, with
   counts, for the picker).
 - `app/api/pilot/coach/pressure-contact-steps/route.ts` (new):
@@ -221,3 +224,8 @@ neither answer changes 1a's route, roles or gates.
   through that script line). `scripts/ci-classify-paths.mjs` needs no line: it
   already sends `apps/web/src/server/pilot/` and `apps/web/app/api/` to the pg job.
 - **1b** waits for Jason's answers to Q1 and Q2 (OVERWATCH, same comment).
+- **Reviews** (two fresh-context subagents, on `417647f`): nothing blocking; every
+  finding fixed or answered in the PR (window now the Transfer Check's exactly, the
+  read-limit flag renamed and exact, pg cases added for a linked guardian, a
+  same-id partly-done mark in another gym, the period edges and equality with the
+  Transfer Check's counts).

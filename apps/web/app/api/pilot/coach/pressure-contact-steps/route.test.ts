@@ -140,8 +140,8 @@ test('coach, organization_admin and admin read it, both reads bound to their org
       expect(params.slice(0, 3)).toEqual(['org-7', 'ath-9', PRESSURE_DEFAULT_DAYS]);
       expect(sql).toMatch(/v\.organization_id = \$1 and v\.athlete_id = \$2/);
       expect(sql).toMatch(/pilot\.v_training_attempts_effective v/);
-      // The period starts at the gym's midnight N days ago, so the oldest day is read whole.
-      expect(sql).toMatch(/now\(\) at time zone 'America\/New_York'\)::date - \$3::int\)::timestamp at time zone 'America\/New_York'/);
+      // The Transfer Check's own rolling window (falseProgress.getTransferReadout).
+      expect(sql).toMatch(/v\.attempted_at >= now\(\) - make_interval\(days => \$3\)/);
       expect(sql).not.toMatch(/\bnote\b|review_reason|did_not_hold|\bheld\b|recorded_by|athlete_name|full_name/);
     }
     const [, stepParams] = mockQuery.mock.calls[1];
@@ -237,10 +237,15 @@ test('ten attempts are shown per line, newest first as read, the rest counted; t
   expect(technical.shown[0].gym_day).toBe('2026-12-03');
 });
 
-test('a full read says so', async () => {
-  const rows = Array.from({ length: 2000 }, () => row('session', 10));
-  expect((await readout(rows)).read_full).toBe(true);
-  expect((await readout(rows.slice(1))).read_full).toBe(false);
+test('the limit is hit only when more than 2000 attempts exist; the extra row is never counted', async () => {
+  const rows = Array.from({ length: 2001 }, () => row('session', 10));
+  const hit = await readout(rows);
+  expect(hit.read_limit_hit).toBe(true);
+  expect(line(hit, 'session').attempts).toBe(2000);
+  expect(mockQuery.mock.calls[1][1][4]).toBe(2001);
+  const exact = await readout(rows.slice(1));
+  expect(exact.read_limit_hit).toBe(false);
+  expect(line(exact, 'session').attempts).toBe(2000);
 });
 
 test('nothing but the whitelist leaves the server: no rate, difference, verdict, note, id or name', async () => {
@@ -248,7 +253,7 @@ test('nothing but the whitelist leaves the server: no rate, difference, verdict,
   const allowed = new Set([
     'days', 'measures', 'metric_kind', 'attempts', 'context_order', 'steps', 'step', 'contexts', 'context_type',
     'met', 'missed', 'partly_done', 'no_target', 'disputed', 'shown', 'more', 'attempted_at', 'gym_day',
-    'achieved', 'target', 'direction', 'outcome', 'not_placed', 'not_placed_disputed', 'read_full',
+    'achieved', 'target', 'direction', 'outcome', 'not_placed', 'not_placed_disputed', 'read_limit_hit',
   ]);
   const keys = keysDeep(body);
   expect([...keys].filter((key) => !allowed.has(key))).toEqual([]);

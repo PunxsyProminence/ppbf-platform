@@ -1,4 +1,4 @@
-import { GYM_TIME_ZONE, gymDayIso } from '@/src/lib/gymTime';
+import { gymDayIso } from '@/src/lib/gymTime';
 
 import { query } from './db';
 import { CONTROLLED_CONTEXTS, LIVE_CONTEXTS, TRANSFER_WINDOW_DAYS } from './falseProgress';
@@ -23,7 +23,12 @@ import type { AttemptDirection, AttemptMetricKind } from './trainingAttempts';
 // Reads the EFFECTIVE interpretation (BASE-06), as every attempt reader does: a
 // correction's values count; a disputed attempt has no effective value and is
 // left out and counted. A partly-done attempt is neither met nor missed (FAIL-1,
-// the transfer check's rule). Met and missed are the writer's stored verdict,
+// the transfer check's rule). An attempt both disputed and partly done counts as
+// disputed: it has no effective value to show (the Transfer Check drops it either way).
+//
+// The period is the Transfer Check's own rolling window (now() minus N days,
+// falseProgress.getTransferReadout), so a step's met and missed counts are the
+// counts that check flags from. Met and missed are the writer's stored verdict,
 // never recomputed here, so a time (at_most) keeps its own direction.
 //
 // One athlete at a time, their own attempts only, org-scoped. NO cross-athlete
@@ -115,8 +120,9 @@ export interface PressureReadout {
   not_placed: number;
   /** Disputed attempts in contexts on neither step. */
   not_placed_disputed: number;
-  /** True when the read hit PRESSURE_READ_LIMIT, so older attempts were not read. */
-  read_full: boolean;
+  /** True only when more than PRESSURE_READ_LIMIT attempts of the measure exist in
+   * the period: the oldest were not read, so the lines count fewer than measures[]. */
+  read_limit_hit: boolean;
 }
 
 function iso(value: string | Date): string {
@@ -187,8 +193,8 @@ export function placeOnSteps(rows: readonly PressureRow[]): {
   return { steps, not_placed: notPlaced, not_placed_disputed: notPlacedDisputed };
 }
 
-// From the gym's midnight N days ago, so the oldest day is read whole.
-const PERIOD_START = `((now() at time zone '${GYM_TIME_ZONE}')::date - $3::int)::timestamp at time zone '${GYM_TIME_ZONE}'`;
+// The Transfer Check's window, exactly (falseProgress.getTransferReadout).
+const PERIOD_START = 'now() - make_interval(days => $3)';
 
 /** One athlete's attempts of one measure over the period, placed on the steps. */
 export async function getPressureContactSteps(
@@ -210,7 +216,7 @@ export async function getPressureContactSteps(
 
   const base = { days, measures, metric_kind: metricKind, context_order: 'list_order' as const };
   if (metricKind === null) {
-    return { ...base, steps: null, not_placed: 0, not_placed_disputed: 0, read_full: false };
+    return { ...base, steps: null, not_placed: 0, not_placed_disputed: 0, read_limit_hit: false };
   }
 
   const rows = await query<PressureRow>(
@@ -226,7 +232,10 @@ export async function getPressureContactSteps(
        and v.attempted_at >= ${PERIOD_START}
      order by v.attempted_at desc, v.attempt_id desc
      limit $5`,
-    [organizationId, athleteId, days, metricKind, PRESSURE_READ_LIMIT],
+    // One row past the limit says whether the limit was hit; that row is not used.
+    [organizationId, athleteId, days, metricKind, PRESSURE_READ_LIMIT + 1],
   );
-  return { ...base, ...placeOnSteps(rows), read_full: rows.length >= PRESSURE_READ_LIMIT };
+  const readLimitHit = rows.length > PRESSURE_READ_LIMIT;
+  const kept = readLimitHit ? rows.slice(0, PRESSURE_READ_LIMIT) : rows;
+  return { ...base, ...placeOnSteps(kept), read_limit_hit: readLimitHit };
 }
