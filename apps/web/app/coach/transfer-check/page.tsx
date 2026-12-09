@@ -5,6 +5,7 @@ import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import BackHome from '@/components/BackHome';
+import SessionStartEndPanel from '@/components/SessionStartEndPanel';
 
 // Transfer check (module 053): the honesty check on gains. A rep that
 // holds in drills and vanishes in sparring is not progress yet. Every flag
@@ -186,6 +187,8 @@ export default function TransferCheckPage() {
               </ul>
             )
           )}
+
+          {athleteId && <SessionStartEndPanel athleteId={athleteId} />}
 
           <div className="mt-[var(--s5)]">
             <Link href="/coach/attempt-log" className="btn btn--ghost">Attempt Log</Link>{' '}
