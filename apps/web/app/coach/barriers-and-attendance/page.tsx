@@ -1,0 +1,226 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import RoleSessionGate from '@/components/RoleSessionGate';
+import RefusalStamp from '@/components/RefusalStamp';
+import BackHome from '@/components/BackHome';
+import ClusterNav from '@/components/ClusterNav';
+import { apiBase } from '@/lib/apiBase';
+import { gymDayIso } from '@/src/lib/gymTime';
+
+// BARRIERS AND ATTENDANCE -- the page over `/api/pilot/coach/barrier-attendance`
+// (lane BARRIER-1a, CAP-AD-006; OVERWATCH: GO on #2518).
+//
+// For the whole gym, one complete past quarter at a time: for each barrier a
+// family can report, the attendance of athletes whose family reported it that
+// quarter beside athletes whose family did not. Grouped figures only: what is
+// counted and held back is the server's (barrierAttendance.ts). A barrier whose
+// groups are not both 5 or more reads "Fewer than 5 athletes" and shows no
+// figure. The page names no one, links to no athlete, and says the figures went
+// together, not that one caused the other. Nothing here writes.
+
+const KIND_WORDS: Record<string, string> = {
+  // The coach workspace's words for the two kinds (CoachWorkspace.tsx).
+  home_barrier: 'Something at home',
+  transportation_barrier: 'Getting to the gym',
+};
+
+const QUARTERS_OFFERED = 8;
+
+interface GroupFigures {
+  athletes: number;
+  days_present_per_athlete: number;
+  present_share: number;
+}
+
+interface KindFigures {
+  kind: string;
+  status: 'available' | 'unavailable' | 'insufficient_data';
+  reported: GroupFigures | null;
+  not_reported: GroupFigures | null;
+}
+
+interface BarrierAttendance {
+  quarter: string;
+  from: string;
+  to: string;
+  minimum_group_size: number;
+  kinds: KindFigures[];
+}
+
+/** The last complete calendar quarters before `today`, newest first, as YYYY-Qn. */
+function completePastQuarters(today: string, count: number): string[] {
+  const year = Number(today.slice(0, 4));
+  const current = Math.floor((Number(today.slice(5, 7)) - 1) / 3);
+  const quarters: string[] = [];
+  for (let back = 1; back <= count; back += 1) {
+    const index = year * 4 + current - back;
+    quarters.push(`${Math.floor(index / 4)}-Q${(index % 4) + 1}`);
+  }
+  return quarters;
+}
+
+function isGroup(value: unknown): value is GroupFigures {
+  const group = value as Partial<GroupFigures> | null;
+  return typeof group === 'object' && group !== null && typeof group.athletes === 'number'
+    && typeof group.days_present_per_athlete === 'number' && typeof group.present_share === 'number';
+}
+
+/** The answer has the shape the route sends, or the page says it could not read it. */
+function isBarrierAttendance(value: unknown): value is BarrierAttendance {
+  const answer = value as Partial<BarrierAttendance> | null;
+  return typeof answer === 'object' && answer !== null && typeof answer.quarter === 'string'
+    && typeof answer.minimum_group_size === 'number' && Array.isArray(answer.kinds)
+    && answer.kinds.every((kind: Partial<KindFigures>) => typeof kind.kind === 'string'
+      && (kind.status === 'available'
+        ? isGroup(kind.reported) && isGroup(kind.not_reported)
+        : (kind.status === 'unavailable' || kind.status === 'insufficient_data')
+          && kind.reported === null && kind.not_reported === null));
+}
+
+function GroupColumn({ title, group }: { title: string; group: GroupFigures }) {
+  return (
+    <div>
+      <h3 className="t-eyebrow">{title}</h3>
+      <dl className="mt-[var(--s3)] space-y-[var(--s3)]">
+        <div>
+          <dt className="t-body text-[length:var(--t-md)] text-[color:var(--bone-300)]">Athletes</dt>
+          <dd className="t-data t-data--lg">{group.athletes}</dd>
+        </div>
+        <div>
+          <dt className="t-body text-[length:var(--t-md)] text-[color:var(--bone-300)]">Days present per athlete</dt>
+          <dd className="t-data t-data--lg">{group.days_present_per_athlete.toFixed(1)}</dd>
+        </div>
+        <div>
+          <dt className="t-body text-[length:var(--t-md)] text-[color:var(--bone-300)]">Present on marked days</dt>
+          <dd className="t-data t-data--lg">{Math.round(group.present_share * 100)}%</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+function KindCard({ figures, minimum }: { figures: KindFigures; minimum: number }) {
+  const name = KIND_WORDS[figures.kind] ?? figures.kind;
+  return (
+    <li className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]">
+      <h2 className="font-semibold text-[length:var(--t-lg)] text-[color:var(--bone-100)]">{name}</h2>
+      {figures.status === 'available' && figures.reported && figures.not_reported ? (
+        <div className="mt-[var(--s4)] grid gap-[var(--s5)] sm:grid-cols-2">
+          <GroupColumn title="Family reported it" group={figures.reported} />
+          <GroupColumn title="Did not report it" group={figures.not_reported} />
+        </div>
+      ) : (
+        <p className="t-body mt-[var(--s4)] text-[length:var(--t-md)]">
+          {figures.status === 'unavailable'
+            ? 'No register marks in this quarter.'
+            : `Fewer than ${minimum} athletes in a group, so no figures are shown for this barrier.`}
+        </p>
+      )}
+    </li>
+  );
+}
+
+export default function BarriersAndAttendancePage() {
+  // Read once, when the page opens: the gym's day decides which quarters are complete.
+  const [quarters] = useState(() => completePastQuarters(gymDayIso() ?? new Date().toISOString().slice(0, 10), QUARTERS_OFFERED));
+  const [quarter, setQuarter] = useState(quarters[0]);
+  const [answer, setAnswer] = useState<BarrierAttendance | null>(null);
+  const [refused, setRefused] = useState<'signed_out' | 'wrong_door' | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const response = await fetch(
+          `${apiBase()}/api/pilot/coach/barrier-attendance?quarter=${encodeURIComponent(quarter)}`,
+          { credentials: 'include', signal: controller.signal },
+        );
+        if (response.status === 401 || response.status === 403) {
+          setRefused(response.status === 401 ? 'signed_out' : 'wrong_door');
+          return;
+        }
+        if (!response.ok) throw new Error('read failed');
+        const payload: unknown = await response.json();
+        if (!isBarrierAttendance(payload) || payload.quarter !== quarter) throw new Error('unexpected answer');
+        setAnswer(payload);
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    })();
+    return () => controller.abort();
+  }, [quarter]);
+
+  return (
+    <RoleSessionGate allowedRoles={['coach', 'admin']}>
+      <main className="room room--floor min-h-screen bg-[var(--hide-950)] p-[var(--s5)] text-[color:var(--bone-200)]">
+        <div className="mx-auto w-full max-w-4xl">
+          <header className="mb-[var(--s5)]">
+            <p className="t-eyebrow">Coach Workspace</p>
+            <h1 className="t-command mt-[var(--s3)]" style={{ fontSize: 'var(--t-xl)' }}>Barriers and attendance</h1>
+            <ClusterNav cluster="who-needs-me" />
+            <p className="t-body mt-[var(--s3)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+              For the whole gym, one quarter at a time: attendance of athletes whose family reported a barrier
+              that quarter, beside athletes whose family did not.
+            </p>
+          </header>
+
+          <label className="t-body block text-[length:var(--t-md)]" htmlFor="barrier-quarter">Quarter</label>
+          <select
+            id="barrier-quarter"
+            className="select mt-[var(--s2)] mb-[var(--s5)] min-h-[var(--tap)] text-[length:var(--t-md)]"
+            value={quarter}
+            onChange={(event) => {
+              setAnswer(null);
+              setFailed(false);
+              setQuarter(event.target.value);
+            }}
+          >
+            {quarters.map((option) => <option key={option} value={option}>{option.replace('-', ' ')}</option>)}
+          </select>
+
+          {refused ? (
+            <RefusalStamp
+              kind={refused}
+              detail={refused === 'signed_out'
+                ? 'sign in again to read barriers and attendance'
+                : 'barriers and attendance are read by a coach or the gym admin of this gym'}
+              className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]"
+            />
+          ) : failed ? (
+            <div className="alert alert--warning" role="alert">
+              <span className="alert-icon" aria-hidden="true">▲</span>
+              <div className="alert-body">
+                <p className="alert-title">Failed</p>
+                <p className="alert-msg">Could not read barriers and attendance, so no figures are shown.</p>
+              </div>
+            </div>
+          ) : !answer ? (
+            <div className="flex justify-center py-[var(--s7)]">
+              <span className="working">Reading the registers...</span>
+            </div>
+          ) : (
+            <ul className="space-y-[var(--s4)]">
+              {answer.kinds.map((figures) => (
+                <KindCard key={figures.kind} figures={figures} minimum={answer.minimum_group_size} />
+              ))}
+            </ul>
+          )}
+
+          <p className="t-body mt-[var(--s5)] text-[length:var(--t-md)] text-[color:var(--bone-300)]">
+            This shows what went together, not what caused what. It names no one and changes no plan.
+            Counted: athletes with at least one present or absent day in the quarter; excused days are left
+            out. &ldquo;Present on marked days&rdquo; is the group&rsquo;s present days over all its present and
+            absent days together. A family&rsquo;s report counts in the quarter it was sent. An athlete whose family reported a
+            barrier but who has no present or absent day in the quarter is in neither group.
+          </p>
+
+          <div className="mt-[var(--s5)]">
+            <BackHome className="btn btn--ghost min-h-[var(--tap)] text-[length:var(--t-md)]" />
+          </div>
+        </div>
+      </main>
+    </RoleSessionGate>
+  );
+}
