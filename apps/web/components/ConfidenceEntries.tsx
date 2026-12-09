@@ -145,16 +145,28 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
   });
 
   const remove = (entryId: string) => hold('remove', async () => {
-    const response = await fetch(`${base}?entryId=${encodeURIComponent(entryId)}`, { method: 'DELETE', credentials: 'include' });
-    if (!response.ok) return refusedWith(response);
+    const response = await fetch(`${base}?entryId=${encodeURIComponent(entryId)}`, { method: 'DELETE', credentials: 'include' })
+      .catch(() => null);
+    // A refusal (400, 403, 404) is answered before anything is changed; a lost answer or a 5xx may
+    // come after the entry was hidden, so it never says "nothing was changed": it reads the list again.
+    if (response && !response.ok && response.status < 500) return refusedWith(response);
     setRemoving(null);
+    if (!response || !response.ok) {
+      setRefusal('It is not known whether that was removed. Check the list before removing again.');
+      const next = await page().catch((): Read => ({ state: 'unavailable' }));
+      if (next.state === 'loaded') setHeld((now) => (now && now.athleteId === athleteId ? { athleteId, read: next } : now));
+      return;
+    }
     // A hidden entry is not a cursor the route will page from (it answers as an unknown id), so
     // the last entry still shown takes its place. With none left and older entries unread, the
     // first page is read again: the server now lists only entries that are still there.
     if (read.state === 'loaded' && read.more && read.entries.every((e) => e.entry_id === entryId)) {
       const next = await page().catch((): Read => ({ state: 'unavailable' }));
-      setHeld((now) => (now && now.athleteId === athleteId ? { athleteId, read: next } : now));
-      return;
+      if (next.state === 'loaded') {
+        setHeld((now) => (now && now.athleteId === athleteId ? { athleteId, read: next } : now));
+        return;
+      }
+      setRefusal('Removed. Older entries could not be read just now; open this athlete’s book again to see them.');
     }
     setHeld((now) => {
       if (!now || now.athleteId !== athleteId || now.read.state !== 'loaded') return now;
@@ -231,7 +243,8 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
 
         {refusal ? <p role="alert" className="t-body font-semibold text-[color:var(--restricted-ink)]"><span aria-hidden="true">▲ </span>{refusal}</p> : null}
 
-        {entries.length === 0 ? <p className="t-body">No confidence entries recorded yet.</p> : (
+        {/* Empty with older entries unread is never "none": the alert above says why they are not shown. */}
+        {entries.length === 0 ? (more ? null : <p className="t-body">No confidence entries recorded yet.</p>) : (
           <ul className="space-y-[var(--s3)]" aria-label="Confidence entries, newest day first">
             {entries.map((entry) => (
               <li key={entry.entry_id} className="space-y-[var(--s1)]">
