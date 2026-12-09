@@ -332,3 +332,29 @@ Read over REST at plan time: #2522 (ATHL-1, `docs/current/ATHL1_PLAN.md`),
 None touches a file above. Shared add-a-line files (`package.json`,
 `apply-migrations.yml`, `migrationDispatchCoverage.test.ts`,
 `apiRouteInventory.json`): origin/main merged in before READY, both sides kept.
+
+## 8. Build notes, PR 1a (after "OVERWATCH: GO", 2026-12-09T19:08Z)
+
+- Overwatch answered both section 6 questions **A**: links join reference
+  drills of the gym's own library, both current when written (hand-written
+  `pilot.drills` are a later step if Jason asks); an entry shows one step, the
+  links recorded on that drill, and no read follows links further.
+- **The guard names the writer roles itself.** The first pg run showed that a
+  seat check written only as "a seat of the row's role" admitted a parent seat
+  writing as `parent`; only the role CHECK stopped it (BEFORE triggers run
+  ahead of CHECK constraints). Both seat checks now also require
+  `om.role in ('coach', 'organization_admin', 'admin')`.
+- **Finding, not this lane's to fix:** on the full migrated schema,
+  `pilot-duplicate-reference-drills.mjs` already refuses every run with
+  `UNKNOWN_TRIGGER` naming `independent_executions.trg_independent_executions_guard`
+  (a DELETE trigger on a table keyed to `pilot.drills`, merged before this
+  lane; the tool's rule at `:186-193`). OBSERVED in this lane's pg suite on
+  embedded PostgreSQL, not checked on staging or production. The pg suite
+  proves a link leaves that answer exactly as it was, and, with that one
+  trigger dropped and restored inside the disposable database, that the tool
+  counts a link (live or removed) as a read of the copy it names: that copy is
+  refused, an unread copy is still deleted.
+- Size as built: migration 207 lines (most of them comments), runner 178,
+  registration 5; about 390 changed lines outside tests, over the planned 305
+  because of the comment blocks the migration and runner carry, as goal-links'
+  do.

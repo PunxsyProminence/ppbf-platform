@@ -523,6 +523,13 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // Its guard reads accounts.deleted_at and athletes.deleted_at
     // (data-retention-deletion) when a row is written.
     expect(at('skill-rating-pair-reviews')).toBeGreaterThan(at('data-retention-deletion'));
+    // drill-easier-links keys both its drills to pilot.drill_library rows by
+    // (organization_id, drill_id) (drill-library-v3) and its writer to
+    // organization_memberships (multiorg); its guard reads
+    // accounts.deleted_at (data-retention-deletion) when a row is written.
+    expect(at('drill-easier-links')).toBeGreaterThan(at('drill-library-v3'));
+    expect(at('drill-easier-links')).toBeGreaterThan(at('multiorg'));
+    expect(at('drill-easier-links')).toBeGreaterThan(at('data-retention-deletion'));
     // frustration-responses checks the writer against pilot.accounts.deleted_at,
     // which data-retention-deletion adds; its SQL refuses to run without it.
     expect(at('frustration-responses')).toBeGreaterThan(at('data-retention-deletion'));
