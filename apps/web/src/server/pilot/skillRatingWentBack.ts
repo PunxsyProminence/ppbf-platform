@@ -50,6 +50,7 @@ import { SKILL_FAMILY_IDS, SKILL_FAMILY_NAMES, type SkillFamilyId } from './skil
 export type WentBackComparison = 'rating_before' | 'same_rater_before';
 
 export interface WentBackRating {
+  assessment_id: string;
   level: number;
   label: string;
   administered_on: string;
@@ -243,6 +244,7 @@ export async function listSkillRatingsWentBack(
     // Only active-here raters were looked up above, so an absent entry is a role word.
     const name = account === null ? null : names.get(account) ?? null;
     return {
+      assessment_id: rating.assessment_id,
       level: rating.level,
       label: SKILL_RATING_LEVELS[rating.level - 1].label,
       administered_on: rating.administered_on,

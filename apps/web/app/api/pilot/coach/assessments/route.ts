@@ -24,6 +24,7 @@ import {
   setMobilityTestActive,
 } from '@/src/server/pilot/mobilityTests';
 import { SKILL_FAMILY_IDS, SKILL_FAMILY_NAMES } from '@/src/server/pilot/skillFamilies';
+import { listSkillRatingPairReviews, recordSkillRatingPairReview } from '@/src/server/pilot/skillRatingPairReviews';
 import { listSkillRatingsWentBack } from '@/src/server/pilot/skillRatingWentBack';
 
 export const runtime = 'nodejs';
@@ -51,6 +52,13 @@ export const dynamic = 'force-dynamic';
 // principal's organization, carrying no account id. Information for the
 // coach, not an alert. A failed read leaves the history standing and sets
 // skill_ratings_went_back_unavailable instead.
+//
+// MARKED REVIEWED (lane SKREG-2b, skillRatingPairReviews.ts): each shown pair
+// carries `reviews` (who, when, the note; no account id). A failed reviews
+// read leaves the pairs standing with `reviews` absent and sets
+// skill_rating_reviews_unavailable. POST kind 'skill_rating_pair_review'
+// records one mark on a pair shown now, behind the same gate; it changes no
+// rating.
 
 const ASSESSMENT_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
@@ -83,7 +91,13 @@ export async function GET(request: NextRequest) {
     const { entries, truncated } = await listAthleteAssessmentHistory(principal.organizationId, athleteId);
     // SKREG-1: started now, so it runs beside the mobility read rather than after it.
     const wentBackRead = listSkillRatingsWentBack(principal.organizationId, athleteId, principal.accountId).then(
-      (items) => ({ skill_ratings_went_back: items }),
+      (items) => listSkillRatingPairReviews(principal.organizationId, athleteId, items, principal.accountId).then(
+        (reviewed) => ({ skill_ratings_went_back: reviewed }),
+        (error: unknown) => {
+          console.error('coach assessments: reviews read failed', error instanceof Error ? error.name : 'unknown');
+          return { skill_ratings_went_back: items, skill_rating_reviews_unavailable: true };
+        },
+      ),
       (error: unknown) => {
         console.error('coach assessments: went-back read failed', error instanceof Error ? error.name : 'unknown');
         return { skill_ratings_went_back_unavailable: true };
@@ -156,6 +170,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, test }, { status: body.kind === 'mobility_test_add' ? 201 : 200 });
     }
 
+    if (body.kind === 'skill_rating_pair_review') {
+      await recordSkillRatingPairReview(writer, {
+        athleteId,
+        earlierAssessmentId: body.earlier_assessment_id,
+        newerAssessmentId: body.newer_assessment_id,
+        note: body.note,
+      });
+      return NextResponse.json({ ok: true }, { status: 201 });
+    }
+
     await ensurePpbfAssessmentProtocols(principal.organizationId);
 
     if (body.kind === 'jump') {
@@ -180,7 +204,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true, recorded: entries }, { status: 201 });
     }
     throw new ValidationError(
-      "kind must be 'jump', 'skill_ratings', 'mobility_readings', 'mobility_test_add' or 'mobility_test_active'.",
+      "kind must be 'jump', 'skill_ratings', 'skill_rating_pair_review', 'mobility_readings', 'mobility_test_add' or 'mobility_test_active'.",
       'ASSESSMENT_KIND_INVALID',
     );
   } catch (error) {

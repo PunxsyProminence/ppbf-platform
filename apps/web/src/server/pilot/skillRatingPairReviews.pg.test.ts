@@ -38,6 +38,24 @@ import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
+// Section 6 only (SKREG-2b): the modules' queries go to the database that
+// section opened. Sections 1-5 use their own clients and never this.
+let mockActiveClient: Client | null = null;
+jest.mock('./db', () => ({
+  ...jest.requireActual('./db'),
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!mockActiveClient) throw new Error('test bug: no active embedded client');
+    return (await mockActiveClient.query(text, params)).rows;
+  }),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!mockActiveClient) throw new Error('test bug: no active embedded client');
+    return (await mockActiveClient.query(text, params)).rows[0] ?? null;
+  }),
+}));
+
+import { listSkillRatingPairReviews, recordSkillRatingPairReview } from './skillRatingPairReviews';
+import { listSkillRatingsWentBack } from './skillRatingWentBack';
+
 jest.setTimeout(240_000);
 
 const PG_USER = 'postgres';
@@ -666,6 +684,151 @@ describe('5. the runner', () => {
       await apply('select 1');
       await client.query(`create or replace function pilot.skill_rating_pair_reviews_guard() returns trigger language plpgsql as $f$ begin return new; end $f$`);
       await expect(apply('select 1')).rejects.toThrow(/SKILL_RATING_PAIR_REVIEWS_NOT_READY:.*guard_ready/);
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+/*
+  SKREG-2b (plan section 5, item 7): the module on a real database. Every pair
+  SKREG-1's listSkillRatingsWentBack returns can be marked through
+  recordSkillRatingPairReview -- so the guard admits each pair SKREG-1 shows --
+  by each of the three staff roles; what is not shown, or not this gym's
+  staff, is refused; no rating changes.
+*/
+describe('6. the module, on the pairs SKREG-1 shows (SKREG-2b)', () => {
+  const SKILL_3 = 'ppbf-skill-rating-skill-03';
+  const S3 = {
+    coachFirst: '00000000-0000-4000-8000-0000000000e1', // KID_A skill 3, COACH 4, 1 Nov
+    admin: '00000000-0000-4000-8000-0000000000e2', // KID_A skill 3, ORG_ADMIN 3, 5 Nov
+    coachLate: '00000000-0000-4000-8000-0000000000e3', // KID_A skill 3, COACH 2, 1 Dec
+  };
+
+  async function addRating(client: Client, id: string, kid: string, protocolId: string, on: string, level: number, rater: string, role: string) {
+    await client.query(
+      `insert into pilot.assessments
+         (organization_id, assessment_id, athlete_id, assessor_account_id, assessment_type, result,
+          protocol_id, protocol_version, administration_kind, administered_on, assessor_role, created_at)
+       values ($1, $2, $3, $4, 'skill_rubric', $5, $6, 1, 'ad_hoc', $7, $8, $9)`,
+      [ORG, id, kid, rater, JSON.stringify({ level, scale: SCALE, skill_family_id: protocolId.slice('ppbf-skill-rating-'.length) }),
+        protocolId, on, role, `${on}T18:00:00Z`],
+    );
+  }
+
+  async function moduleDatabase(name: string): Promise<Client> {
+    const client = await seededDatabase(name);
+    await client.query(
+      `insert into pilot.assessment_protocols
+         (organization_id, protocol_id, protocol_version, name, measure_kind, quality_measured, protocol_summary)
+       values ($1, $2, 1, 'Skill three', 'skill_rubric', 'test', 'test')`,
+      [ORG, SKILL_3],
+    );
+    await addRating(client, S3.coachFirst, KID_A, SKILL_3, '2026-11-01', 4, COACH, 'coach');
+    await addRating(client, S3.admin, KID_A, SKILL_3, '2026-11-05', 3, ORG_ADMIN, 'organization_admin');
+    await addRating(client, S3.coachLate, KID_A, SKILL_3, '2026-12-01', 2, COACH, 'coach');
+    mockActiveClient = client;
+    return client;
+  }
+
+  afterEach(() => {
+    mockActiveClient = null;
+  });
+
+  test('every pair shown can be marked by a coach, an organization admin and a gym admin; marks read back per pair; no rating changes', async () => {
+    const client = await moduleDatabase('srr_module_every_pair');
+    try {
+      const before = await ratings(client);
+      const shown = {
+        [KID_A]: await listSkillRatingsWentBack(ORG, KID_A, COACH),
+        [KID_B]: await listSkillRatingsWentBack(ORG, KID_B, COACH),
+      };
+      // Same-instant order, "the rating before" and "the same rater's own before" are all here.
+      expect(shown[KID_A].map((p) => [p.skill_family_id, p.compared_with, p.earlier.assessment_id, p.newer.assessment_id])).toEqual([
+        ['SKILL-01', 'rating_before', R.a1SameDayFirst, R.a1SameDaySecond],
+        ['SKILL-03', 'rating_before', S3.admin, S3.coachLate],
+        ['SKILL-03', 'same_rater_before', S3.coachFirst, S3.coachLate],
+      ]);
+      expect(shown[KID_B].map((p) => [p.earlier.assessment_id, p.newer.assessment_id])).toEqual([[R.b1, R.b1Late]]);
+
+      const writers = [
+        { organizationId: ORG, accountId: COACH, role: 'coach' },
+        { organizationId: ORG, accountId: ORG_ADMIN, role: 'organization_admin' },
+        { organizationId: ORG, accountId: GYM_ADMIN, role: 'admin' },
+      ];
+      for (const kid of [KID_A, KID_B] as const) {
+        for (const p of shown[kid]) {
+          for (const writer of writers) {
+            await recordSkillRatingPairReview(writer, {
+              athleteId: kid, earlierAssessmentId: p.earlier.assessment_id, newerAssessmentId: p.newer.assessment_id,
+              note: ` ${writer.role} on ${p.skill_family_id} ${p.compared_with} `,
+            });
+          }
+        }
+      }
+      expect(await count(client)).toBe(4 * 3);
+
+      const read = await listSkillRatingPairReviews(ORG, KID_A, shown[KID_A], COACH);
+      expect(read).toHaveLength(3);
+      for (const p of read) {
+        expect(p.reviews.map((r) => r.note).sort()).toEqual(
+          writers.map((w) => `${w.role} on ${p.skill_family_id} ${p.compared_with}`).sort());
+        expect(p.reviews.filter((r) => r.reviewed_by_you).map((r) => r.reviewed_by)).toEqual(['you']);
+        // Newest first, stamped by the database.
+        const times = p.reviews.map((r) => r.reviewed_at);
+        expect([...times].sort().reverse()).toEqual(times);
+      }
+      // Another child's marks are not this child's.
+      expect((await listSkillRatingPairReviews(ORG, KID_B, shown[KID_B], COACH))[0].reviews).toHaveLength(3);
+      const text = JSON.stringify(read);
+      for (const account of [COACH, ORG_ADMIN, GYM_ADMIN]) expect(text).not.toContain(account);
+
+      expect(await ratings(client)).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('refused: a pair not shown now, another gym\'s coach, a seat in another role; a replaced pair keeps its marks unseen; no table is a 503', async () => {
+    const client = await moduleDatabase('srr_module_refused');
+    try {
+      const before = await ratings(client);
+      const mark = (writer: { accountId: string; role: string }, earlier: string, newer: string) =>
+        recordSkillRatingPairReview({ organizationId: ORG, ...writer }, {
+          athleteId: KID_A, earlierAssessmentId: earlier, newerAssessmentId: newer, note: '',
+        });
+      const coach = { accountId: COACH, role: 'coach' };
+
+      // A valid pair for the table, but not one SKREG-1 shows now: 409, nothing written.
+      await expect(mark(coach, R.a1Early, R.a1Late)).rejects.toMatchObject({ status: 409 });
+      // Another gym's coach, a coach-at-home whose seat here is 'parent', a gym admin claiming the other admin role.
+      await expect(mark({ accountId: OTHER_COACH, role: 'coach' }, R.a1SameDayFirst, R.a1SameDaySecond))
+        .rejects.toMatchObject({ status: 403, code: 'SKILL_RATING_REVIEW_WRITER' });
+      await expect(mark({ accountId: DEMOTED, role: 'coach' }, R.a1SameDayFirst, R.a1SameDaySecond))
+        .rejects.toMatchObject({ status: 403, code: 'SKILL_RATING_REVIEW_WRITER' });
+      await expect(mark({ accountId: GYM_ADMIN, role: 'organization_admin' }, R.a1SameDayFirst, R.a1SameDaySecond))
+        .rejects.toMatchObject({ status: 403, code: 'SKILL_RATING_REVIEW_WRITER' });
+      expect(await count(client)).toBe(0);
+
+      // A mark, then a newer, higher rating: the pair is no longer shown, its mark stays stored and unseen.
+      await mark(coach, R.a1SameDayFirst, R.a1SameDaySecond);
+      await addRating(client, '00000000-0000-4000-8000-0000000000e4', KID_A, SKILL_1, '2026-12-11', 5, COACH, 'coach');
+      const now = await listSkillRatingsWentBack(ORG, KID_A, COACH);
+      expect(now.map((p) => p.skill_family_id)).toEqual(['SKILL-03', 'SKILL-03']);
+      expect((await listSkillRatingPairReviews(ORG, KID_A, now, COACH)).flatMap((p) => p.reviews)).toEqual([]);
+      expect(await count(client)).toBe(1);
+      await expect(mark(coach, R.a1SameDayFirst, R.a1SameDaySecond)).rejects.toMatchObject({ status: 409 });
+
+      const withNewRating = await ratings(client);
+      expect(withNewRating).toHaveLength(before.length + 1);
+      expect(withNewRating).toEqual(expect.arrayContaining(before as never[]));
+
+      // Before the migration is applied somewhere: the read fails (the route keeps the pairs), the write is a 503.
+      await client.query(`drop table ${T}`);
+      await expect(listSkillRatingPairReviews(ORG, KID_A, now, COACH)).rejects.toMatchObject({ code: '42P01' });
+      await expect(mark(coach, now[0].earlier.assessment_id, now[0].newer.assessment_id))
+        .rejects.toMatchObject({ status: 503, code: 'SKILL_RATING_REVIEWS_UNAVAILABLE' });
+      expect(await ratings(client)).toEqual(withNewRating);
     } finally {
       await client.end();
     }

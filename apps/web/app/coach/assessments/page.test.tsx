@@ -492,7 +492,9 @@ describe('lower than an earlier rating (SKREG-1)', () => {
     await chooseAthlete();
     const ratings = screen.getByRole('heading', { name: 'Skill ratings for Ana Boxer' }).closest('section')!;
     expect(ratings.contains(block())).toBe(true);
-    const items = within(block()).getAllByRole('listitem').map((li) => li.textContent ?? '');
+    expect(within(block()).getAllByRole('listitem')).toHaveLength(2);
+    // The pair's own line (SKREG-2b puts the marks under it, in the same item).
+    const items = within(block()).getAllByTestId('went-back-pair').map((line) => line.textContent ?? '');
     expect(items).toHaveLength(2);
     expect(items[0]).toMatch(/^Jab System: 4 Applies on .+ \(Alex\), then 2 Developing on .+ \(you\)$/);
     expect(items[1]).toMatch(/^Stance \/ Guard \/ Reset, against the same rater's earlier rating: 5 Sharp on .+ \(a coach\), then 3 Solid on .+ \(a coach\)$/);
@@ -542,5 +544,118 @@ describe('lower than an earlier rating (SKREG-1)', () => {
     serve({ skill_ratings_went_back: PAIRS }, PAYLOAD.history.filter((h) => h.kind !== 'skill_rating'));
     await chooseAthlete();
     expect(within(block()).getAllByRole('listitem')).toHaveLength(2);
+  });
+});
+
+// SKREG-2b, Jason's Q1 = A: a coach marks a pair reviewed; the line stays where it is.
+describe('marked reviewed (SKREG-2b)', () => {
+  const side = (id: string, level: number, label: string, on: string, by: string) =>
+    ({ assessment_id: id, level, label, administered_on: on, rated_by: by, rated_by_you: by === 'you' });
+  const REVIEWED = {
+    skill_family_id: 'SKILL-02',
+    skill_family_name: 'Jab System',
+    compared_with: 'rating_before',
+    earlier: side('r-jab-early', 4, 'Applies', '2026-11-03', 'Alex'),
+    newer: side('r-jab-late', 2, 'Developing', '2026-12-01', 'you'),
+    reviews: [
+      { reviewed_by: 'Alex', reviewed_by_you: false, reviewed_at: '2026-12-09T15:00:00.000Z', note: 'Different standard.' },
+      { reviewed_by: 'you', reviewed_by_you: true, reviewed_at: '2026-12-08T15:00:00.000Z', note: '' },
+    ],
+  };
+  const UNREVIEWED = {
+    skill_family_id: 'SKILL-01',
+    skill_family_name: 'Stance / Guard / Reset',
+    compared_with: 'rating_before',
+    earlier: side('r-guard-early', 5, 'Sharp', '2026-10-01', 'a coach'),
+    newer: side('r-guard-late', 3, 'Solid', '2026-12-01', 'a coach'),
+    reviews: [],
+  };
+
+  let served: Record<string, unknown>;
+  beforeEach(() => {
+    served = { skill_ratings_went_back: [REVIEWED, UNREVIEWED] };
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('assessments?athlete_id=ath-1') && init?.method !== 'POST') {
+        return { ok: true, status: 200, json: async () => ({ ...PAYLOAD, ...served }) } as Response;
+      }
+      return original(input, init);
+    });
+  });
+
+  const block = () => screen.getByTestId('skill-ratings-went-back');
+  const items = () => within(block()).getAllByRole('listitem');
+  const lines = () => within(block()).getAllByTestId('went-back-pair').map((line) => line.textContent ?? '');
+
+  test('a reviewed line stays in place with who, when and the note, newest first; an unreviewed one offers the mark', async () => {
+    await chooseAthlete();
+    // Same order the server gave, reviewed or not: nothing moves.
+    expect(lines()[0]).toMatch(/^Jab System: /);
+    expect(lines()[1]).toMatch(/^Stance \/ Guard \/ Reset: /);
+    const [jab, guard] = items();
+    expect(jab.textContent).toMatch(/Reviewed by Alex on December 9, 2026: Different standard\./);
+    expect(jab.textContent).toMatch(/Earlier: reviewed by you on December 8, 2026(?!:)/);
+    expect(within(jab).getByRole('button', { name: 'Add another review' })).toBeTruthy();
+    expect(guard.textContent).not.toMatch(/Reviewed/);
+    expect(within(guard).getByRole('button', { name: 'Mark reviewed' })).toBeTruthy();
+    // Information only: no alert, no colour state, no count.
+    expect(within(block()).queryByRole('alert')).toBeNull();
+    expect(block().innerHTML).not.toMatch(/--locked|restricted-ink|danger|--red/);
+    expect(block().textContent).not.toMatch(/\b\d+ (reviewed|unreviewed|reviews)\b|score|total/i);
+    for (const button of within(block()).getAllByRole('button')) expect(button.className).toContain('min-h-[var(--tap)]');
+  });
+
+  test('marking sends the pair and the optional note, then reloads; the line stays where it was', async () => {
+    await chooseAthlete();
+    await act(async () => {
+      fireEvent.click(within(items()[1]).getByRole('button', { name: 'Mark reviewed' }));
+    });
+    const note = within(items()[1]).getByLabelText(/What do you make of it\? For example a hard day, a different standard or a real change\./);
+    served = {
+      skill_ratings_went_back: [REVIEWED, { ...UNREVIEWED, reviews: [
+        { reviewed_by: 'you', reviewed_by_you: true, reviewed_at: '2026-12-09T16:00:00.000Z', note: 'A hard day.' },
+      ] }],
+    };
+    await act(async () => {
+      fireEvent.change(note, { target: { value: 'A hard day.' } });
+    });
+    await act(async () => {
+      fireEvent.click(within(items()[1]).getByRole('button', { name: 'Save' }));
+    });
+
+    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === 'POST')!;
+    expect(JSON.parse(String((post[1] as RequestInit).body))).toEqual({
+      athlete_id: 'ath-1',
+      kind: 'skill_rating_pair_review',
+      earlier_assessment_id: 'r-guard-early',
+      newer_assessment_id: 'r-guard-late',
+      note: 'A hard day.',
+    });
+    expect(screen.getByRole('status').textContent).toBe('Marked reviewed.');
+    expect(lines()[1]).toMatch(/^Stance \/ Guard \/ Reset: /);
+    expect(items()[1].textContent).toMatch(/Reviewed by you on December 9, 2026: A hard day\./);
+    expect(within(items()[1]).getByRole('button', { name: 'Add another review' })).toBeTruthy();
+  });
+
+  test('a refused mark says why and keeps the note open', async () => {
+    postResponse = { status: 409, body: { error: 'This pair is no longer shown as lower than an earlier rating. Reload to see the current list.' } };
+    await chooseAthlete();
+    await act(async () => {
+      fireEvent.click(within(items()[1]).getByRole('button', { name: 'Mark reviewed' }));
+    });
+    await act(async () => {
+      fireEvent.click(within(items()[1]).getByRole('button', { name: 'Save' }));
+    });
+    expect(screen.getByRole('alert').textContent).toContain('no longer shown');
+    expect(within(items()[1]).getByRole('button', { name: 'Save' })).toBeTruthy();
+  });
+
+  test('marks the server could not read: the pairs stand, each says so, and nothing can be marked', async () => {
+    const withoutMarks = (pair: Record<string, unknown>) => Object.fromEntries(Object.entries(pair).filter(([key]) => key !== 'reviews'));
+    served = { skill_ratings_went_back: [withoutMarks(REVIEWED), withoutMarks(UNREVIEWED)], skill_rating_reviews_unavailable: true };
+    await chooseAthlete();
+    expect(lines()).toHaveLength(2);
+    for (const item of items()) expect(item.textContent).toContain('Could not load whether this was reviewed.');
+    expect(within(block()).queryAllByRole('button')).toHaveLength(0);
   });
 });
