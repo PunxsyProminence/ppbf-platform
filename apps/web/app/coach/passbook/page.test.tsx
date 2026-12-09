@@ -108,6 +108,8 @@ let frustrationAnswers: Record<string, { status: number; body: unknown }>;
 let holdAnaFrustration: Promise<void> | null;
 let resetAnswers: Record<string, { status: number; body: unknown }>;
 let holdAnaReset: Promise<void> | null;
+let confidenceAnswers: Record<string, { status: number; body: unknown }>;
+let holdAnaConfidence: Promise<void> | null;
 
 beforeEach(() => {
   holdAna = null;
@@ -119,6 +121,8 @@ beforeEach(() => {
   holdAnaFrustration = null;
   resetAnswers = {};
   holdAnaReset = null;
+  confidenceAnswers = {};
+  holdAnaConfidence = null;
   behaviourAnswers = {};
   passbookResponses = {
     'ath-1': { status: 200, body: { passbook: book('ath-1', 'Ana Boxer') } },
@@ -168,6 +172,13 @@ beforeEach(() => {
     if (reset) {
       if (reset[1] === 'ath-1' && holdAnaReset) await holdAnaReset;
       const r = resetAnswers[decodeURIComponent(reset[1])] ?? { status: 200, body: { ok: true, words: { setback: [], reset_how: [], back_on_task: [] }, text_max: 500, entries: [], more: false } };
+      return respond(r.status, r.body);
+    }
+    // The confidence-entry panel beside them (CONF-1c): no entries by default.
+    const confidence = /\/api\/pilot\/coach\/confidence-entries\?athleteId=([^&]+)$/.exec(url);
+    if (confidence) {
+      if (confidence[1] === 'ath-1' && holdAnaConfidence) await holdAnaConfidence;
+      const r = confidenceAnswers[decodeURIComponent(confidence[1])] ?? { status: 200, body: { ok: true, words: { moment: [], looked: [] }, text_max: 500, entries: [], more: false } };
       return respond(r.status, r.body);
     }
     // The pattern review under the reports (lane FPR-1): none to show by default.
@@ -756,5 +767,68 @@ describe('reset entries on the book (lane RESET-1c)', () => {
     expect(screen.getAllByRole('button', { name: 'Save reset entry' })).toHaveLength(1);
     expect(screen.getAllByLabelText('Day')).toHaveLength(1);
     expect(screen.getAllByLabelText('Day of the setback')).toHaveLength(1);
+  });
+});
+
+describe('confidence entries on the book (lane CONF-1c)', () => {
+  const confidenceCalls = () => fetchMock.mock.calls
+    .filter(([url]) => String(url).includes('/api/pilot/coach/confidence-entries'))
+    .map(([url, init]) => ({ url: String(url), method: (init as RequestInit | undefined)?.method ?? 'GET' }));
+  const words = { moment: [{ word: 'before_sparring', shown: 'Before sparring' }], looked: [{ word: 'looked_unsure', shown: 'Looked unsure' }] };
+
+  test('nothing is read before an athlete is chosen, or for a book that is not loaded', async () => {
+    render(<CoachPassbookPage />);
+    await act(async () => {});
+    expect(confidenceCalls()).toEqual([]);
+    passbookResponses['ath-1'] = { status: 403, body: { error: 'Forbidden' } };
+    await act(async () => { fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } }); });
+    expect(confidenceCalls()).toEqual([]);
+    expect(screen.queryByRole('region', { name: 'Confidence entries' })).toBeNull();
+  });
+
+  test('a loaded book reads that athlete\'s entries once, by GET, beside the reset entries', async () => {
+    confidenceAnswers['ath-1'] = { status: 200, body: { ok: true, words, text_max: 500, entries: [{
+      entry_id: '00000000-0000-4000-8000-000000000001', athlete_id: 'ath-1', observed_on: '2026-12-01', moment: 'before_sparring',
+      looked: 'looked_unsure', what_showed_it: 'Kept checking the door', context_note: null, author_name: 'Coach Rivera', own: false,
+    }], more: false } };
+    await open();
+    expect(confidenceCalls()).toEqual([{ url: expect.stringMatching(/confidence-entries\?athleteId=ath-1$/), method: 'GET' }]);
+    const panel = screen.getByRole('region', { name: 'Confidence entries' });
+    expect(panel.textContent).toContain('Kept checking the door');
+    expect(screen.getByRole('region', { name: 'Reset entries' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Frustration responses' })).toBeTruthy();
+  });
+
+  test('switching athlete drops the draft, and the previous athlete\'s late entries never show', async () => {
+    const anaEntry = {
+      entry_id: '00000000-0000-4000-8000-000000000001', athlete_id: 'ath-1', observed_on: '2026-12-01', moment: 'before_sparring',
+      looked: 'looked_unsure', what_showed_it: 'Kept checking the door', context_note: null, author_name: 'Coach Rivera', own: true,
+    };
+    confidenceAnswers['ath-1'] = { status: 200, body: { ok: true, words, text_max: 500, entries: [anaEntry], more: false } };
+    confidenceAnswers['ath-2'] = { status: 200, body: { ok: true, words, text_max: 500, entries: [], more: false } };
+    await open();
+    fireEvent.change(screen.getByLabelText('What was going on (optional)'), { target: { value: 'A draft about the first athlete' } });
+    let release!: () => void;
+    holdAnaConfidence = new Promise<void>((resolve) => { release = resolve; });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-2' } });
+    });
+    await act(async () => { release(); });
+    expect(screen.getByRole('heading', { name: 'Ben Boxer' })).toBeTruthy();
+    expect(confidenceCalls().map((call) => call.url.split('athleteId=')[1])).toEqual(['ath-1', 'ath-2']);
+    const panel = screen.getByRole('region', { name: 'Confidence entries' });
+    expect(panel.textContent).toContain('No confidence entries recorded yet.');
+    expect(panel.textContent).not.toContain('Kept checking the door');
+    expect((screen.getByLabelText('What was going on (optional)') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  test('its controls are named apart from the frustration and reset panels\'', async () => {
+    await open();
+    expect(screen.getAllByRole('button', { name: 'Save entry' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Save reset entry' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Save confidence entry' })).toHaveLength(1);
+    expect(screen.getAllByLabelText('Day')).toHaveLength(1);
+    expect(screen.getAllByLabelText('Day of the setback')).toHaveLength(1);
+    expect(screen.getAllByLabelText('Day you saw it')).toHaveLength(1);
   });
 });
