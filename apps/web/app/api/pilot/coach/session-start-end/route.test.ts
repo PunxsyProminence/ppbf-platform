@@ -106,8 +106,8 @@ function keysDeep(value: unknown, into = new Set<string>()): Set<string> {
   return into;
 }
 
-test('athletes, families, board and platform owner have no path, and nothing is read', async () => {
-  for (const role of ['athlete', 'parent', 'board', 'platform_owner'] as const) {
+test('athletes, families, board, platform owner, volunteers and other staff have no path, and nothing is read', async () => {
+  for (const role of ['athlete', 'parent', 'board', 'platform_owner', 'volunteer', 'staff'] as const) {
     mockRequirePrincipal.mockResolvedValue(principal({ role }));
     expect((await GET(getRequest())).status).toBe(403);
   }
@@ -133,7 +133,8 @@ test('coach, organization_admin and admin read it, bound to their organization a
 
 test('an athlete the caller cannot reach is refused before anything is read', async () => {
   mockRequirePrincipal.mockResolvedValue(principal());
-  mockAccess.mockRejectedValue(new Error('Forbidden: coach not assigned to athlete'));
+  // What assertAthleteBelongsToOrganization throws for a missing, deleted or other-gym athlete.
+  mockAccess.mockRejectedValue(new Error('Forbidden: athlete does not belong to organization'));
   expect((await GET(getRequest())).status).toBe(403);
   expect(mockQuery).not.toHaveBeenCalled();
 });

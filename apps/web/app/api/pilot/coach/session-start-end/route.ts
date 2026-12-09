@@ -18,8 +18,9 @@ export const runtime = 'nodejs';
 //
 // The same gate as the transfer check, which reads the same ledger: the role
 // gate says a staff member may read this; assertActorCanAccessAthlete says
-// WHICH athlete (a coach only athletes they hold). The gym is always the
-// caller's own organization. Athletes and families have no path here.
+// WHICH athlete: a live athlete of the caller's own gym, for a coach as for an
+// admin (a coach's reach is the whole gym, issue #1480, access.ts). The gym is
+// always the caller's own organization. Athletes and families have no path.
 
 const START_END_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 

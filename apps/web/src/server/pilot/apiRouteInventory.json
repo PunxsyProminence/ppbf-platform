@@ -8501,7 +8501,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "FATIGUE-1 (CAP-D-021): read-only start and end of a session over one athlete's own session attempts (getSessionStartEnd). Role gate line 29, athlete gate line 33.",
+    "notes": "FATIGUE-1 (CAP-D-021): read-only start and end of a session over one athlete's own session attempts (getSessionStartEnd). Role gate line 30, athlete gate line 34.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
