@@ -75,16 +75,25 @@ export function classifyAttempt(row: RecoveryAttemptRow): ClassifiedAttempt {
   return { ...base, outcome: 'measurement' };
 }
 
-function sameThingKey(row: RecoveryAttemptRow): string {
+export function sameThingKey(row: RecoveryAttemptRow): string {
   return JSON.stringify([row.athlete_id ?? null, row.metric_kind, row.direction, row.context_type, row.context_id ?? null]);
+}
+
+/** How a compares with b by the stored direction: positive when a is the
+ * harder target or the better result (higher for at_least, lower for at_most),
+ * 0 when equal, negative otherwise; null for a missing value or an unknown
+ * direction. (GAIN-1 reads results with it too.) */
+export function byDirection(direction: string, a: number | null, b: number | null): number | null {
+  if (a === null || b === null) return null;
+  if (direction === 'at_least') return Math.sign(a - b);
+  if (direction === 'at_most') return Math.sign(b - a);
+  return null;
 }
 
 /** A make at the same target as the miss, or a harder one read by direction. */
 function atSameOrHarderTarget(make: ClassifiedAttempt, miss: ClassifiedAttempt): boolean {
-  if (make.target === null || miss.target === null) return false;
-  if (miss.row.direction === 'at_least') return make.target >= miss.target;
-  if (miss.row.direction === 'at_most') return make.target <= miss.target;
-  return false;
+  const comparison = byDirection(miss.row.direction, make.target, miss.target);
+  return comparison !== null && comparison >= 0;
 }
 
 /** Whole gym calendar days between two instants (America/New_York). */

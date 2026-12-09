@@ -739,3 +739,22 @@ describe('partly done', () => {
     expect(screen.getByText(/Coach correction: 10 reps \/ target 10 reps — made — miscount confirmed on film/)).toBeTruthy();
   });
 });
+
+// GAIN-1 (CAP-G-013): "After a miss: beyond the best recorded before it" sits on
+// the page for the athlete on screen, from the rows the page loaded, and calls
+// nothing the page did not already call.
+test('the beyond-the-best section renders from the loaded rows and fetches nothing of its own', async () => {
+  const fetchMock = mockFetch({ posts: [] }) as unknown as jest.Mock;
+  global.fetch = fetchMock as unknown as typeof fetch;
+
+  await act(async () => {
+    render(<AttemptLogPage />);
+  });
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } });
+  });
+
+  expect(await screen.findByRole('heading', { name: 'After a miss: beyond the best recorded before it' })).toBeTruthy();
+  const urls = fetchMock.mock.calls.map(([input]) => String(input));
+  expect(urls.every((url) => url.includes('/athletes/list') || url.includes('/training-attempts?athlete_id=ath-1'))).toBe(true);
+});
