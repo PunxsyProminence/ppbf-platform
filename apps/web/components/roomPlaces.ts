@@ -128,6 +128,8 @@ export const ROOM_PLACE_DOORS: Readonly<Record<RoomPlace, readonly string[]>> = 
   book: [
     '/coach/passbook-gaps', '/coach/transfer-check', '/coach/credentials', '/coach/development-blocks',
     '/coach/development', '/coach/cohorts', '/coach/passbook',
+    // Lane PRESS-1b (CAP-G-009): beside the Transfer Check.
+    '/coach/pressure-contact-steps',
   ],
   clinic: [
     '/admin/feedback', '/admin/safety-flags', '/admin/escalations', '/admin/athlete-consent', '/admin/waiver-status',

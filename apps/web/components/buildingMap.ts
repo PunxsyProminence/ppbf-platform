@@ -571,6 +571,10 @@ export const BUILDING: readonly Door[] = [
   { href: '/coach/transfer-check', label: 'Transfer Check', room: 'floor', roles: ['coach', 'admin'],
     keywords: 'transfer false progress practice live sparring holds breaks honesty',
     hint: 'Does what holds in practice hold live? Flags with raw counts, never a verdict.' },
+  // Lane PRESS-1b (CAP-G-009): beside the Transfer Check, which reads the same attempts.
+  { href: '/coach/pressure-contact-steps', label: 'Practice to Live', room: 'floor', roles: ['coach', 'admin'],
+    keywords: 'practice live sparring pressure contact steps context attempts drills controlled',
+    hint: 'One measure, context by context, from controlled practice to live sparring. Counts as recorded, never a verdict.' },
   /* roles: ['coach', 'admin'], NOT ADMIN_GATE. Same reasoning as the Floor
      Hours Ledger above: a row here must never advertise a door the page then
      bounces you off. /api/pilot/coach/athlete-intelligence runs a role check
