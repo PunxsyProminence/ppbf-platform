@@ -9,7 +9,7 @@ import { NextRequest } from 'next/server';
 
 import { GET } from './route';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { query } from '@/src/server/pilot/db';
+import { query, queryOne } from '@/src/server/pilot/db';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import type { PilotRole } from '@/src/server/pilot/contracts';
 
@@ -25,6 +25,7 @@ jest.mock('@/src/server/pilot/db', () => ({
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockQuery = query as jest.Mock;
+const mockQueryOne = queryOne as jest.Mock;
 
 function principal(role: PilotRole, organizationId = 'org-1'): PilotPrincipal {
   return {
@@ -89,6 +90,7 @@ describe('who may read', () => {
 
       expect((await GET(request())).status).toBe(403);
       expect(mockQuery).not.toHaveBeenCalled();
+      expect(mockQueryOne).not.toHaveBeenCalled();
     },
   );
 
@@ -114,6 +116,11 @@ test('every read takes the caller organization, never one from the request', asy
   }
   // The scale-level read is current versions only, the set the drill pages show a coach.
   const levelsSql = (mockQuery.mock.calls as [string][]).map(([sql]) => sql).find((sql) => sql.includes('drill_scale_levels'));
+  // Drill ids are per-organization keys: the join matches the drill in the SAME gym, not any gym's drill of that id.
+  expect(levelsSql).toMatch(/on d\.organization_id = s\.organization_id and d\.drill_id = s\.drill_id/);
+  // The label read is filtered by the caller's organization itself, not only through its lineage ids.
+  const labelsSql = (mockQuery.mock.calls as [string][]).map(([sql]) => sql).find((sql) => sql.includes('content_record_labels'));
+  expect(labelsSql).toMatch(/l\.organization_id = \$1/);
   expect(levelsSql).toMatch(/d\.active = true/);
   expect(levelsSql).toMatch(/d\.superseded_at is null/);
 });
