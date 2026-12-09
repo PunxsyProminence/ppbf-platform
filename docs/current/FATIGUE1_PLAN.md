@@ -293,3 +293,26 @@ on Dec 3" and a recorded one "Recorded session, Dec 3".
 attempts of one measure" would be wrong when the same session has a comparison
 for another measure, so 1b says "N other measures in a session had fewer than
 6 attempts."
+
+## 9. FATIGUE-1b
+
+FATIGUE-1a merged as `6c55d7f6` (OVERWATCH on #2520, comment 7554681199), with a
+condition for 1b READY: "since 1b is the first screen that calls this route, add
+the `.pg.test.ts` your reviewer suggested (note 8) that runs the sessionStartEnd
+SQL against the real `pilot.v_training_attempts_effective` view, and keep the
+label "Session attempts on <date>" for day-grouped results."
+
+1b, restarted from `origin/main` at `6c55d7f6` under the same branch name:
+
+- `components/SessionStartEndPanel.tsx` and its test (new): the panel, words as
+  in section 2 and section 8. A gym-day group reads "Session attempts on Dec 3";
+  a recorded one "Recorded session, Dec 3". An answer of the wrong shape is a
+  failed read, never "not enough attempts" (found when the Transfer Check page
+  suite's fetch mock answered the new path with transfer-check data).
+- `app/coach/transfer-check/page.tsx`: one import and one element, under the
+  transfer list.
+- `src/server/pilot/sessionStartEnd.pg.test.ts` (new): the module's real SQL on
+  the real view, built by the full schema; registered as
+  `test:migrations:session-start-end` in `apps/web/package.json` (shared
+  add-a-line file). `sessionStartEnd.ts` and `gymTime.ts` are already inside
+  `scripts/ci-classify-paths.mjs`'s pg predicate, so no classify change.
