@@ -5,7 +5,6 @@ import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import BackHome from '@/components/BackHome';
 import { apiBase } from '@/lib/apiBase';
-import { formatGymDayShort } from '@/src/lib/gymTime';
 
 // Practice to Live (lane PRESS-1, CAP-G-009; plan docs/current/PRESS1_PLAN.md,
 // OVERWATCH GO for 1b on #2523, Jason "A and A"). For one athlete and one
@@ -99,7 +98,8 @@ const OUTCOME_WORDS: Record<Outcome, string> = {
   no_target: 'no target',
 };
 
-const NUMBER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+// Values as stored: no rounding (the column is unbounded numeric).
+const NUMBER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 20 });
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const measureOf = (kind: string) => MEASURES[kind] ?? { name: kind.replaceAll('_', ' '), unit: '' };
 
@@ -113,8 +113,8 @@ function attemptWords(a: Attempt, kind: string): string {
   const target = a.target === null
     ? ''
     : `, target ${a.direction === 'at_most' ? 'at most' : 'at least'} ${amount(a.target, kind)}`;
-  const day = formatGymDayShort(a.attempted_at) ?? a.gym_day;
-  return `${amount(a.achieved, kind)}${target} · ${OUTCOME_WORDS[a.outcome]} · ${day}`;
+  // The gym's calendar day, with its year: a 90-day period can span two years.
+  return `${amount(a.achieved, kind)}${target} · ${OUTCOME_WORDS[a.outcome]} · ${a.gym_day}`;
 }
 
 function lineWords(line: ContextLine): string {
@@ -128,6 +128,15 @@ function lineWords(line: ContextLine): string {
     + ` · ${line.partly_done} partly done · ${line.no_target} without a target${disputed}`;
 }
 
+function notPlacedWords(placed: number, disputed: number): string {
+  const tail = 'not placed on a step: the Transfer Check leaves them out the same way.';
+  if (placed === 0) {
+    return `${plural(disputed, 'disputed attempt', 'disputed attempts')} in open floor or film study, left out, and ${tail}`;
+  }
+  const also = disputed > 0 ? ` (and ${disputed} disputed, left out)` : '';
+  return `${plural(placed, 'attempt', 'attempts')} in open floor or film study${also} ${placed === 1 ? 'is' : 'are'} ${tail}`;
+}
+
 function isReadout(value: unknown): value is Readout {
   const r = value as Readout | null;
   return !!r && Array.isArray(r.measures) && (r.steps === null || Array.isArray(r.steps));
@@ -139,6 +148,7 @@ export default function PressureContactStepsPage() {
   const [metricKind, setMetricKind] = useState('');
   const [days, setDays] = useState<number>(60);
   const [result, setResult] = useState<Result | null>(null);
+  const [listFailed, setListFailed] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -148,11 +158,15 @@ export default function PressureContactStepsPage() {
           credentials: 'include',
           signal: controller.signal,
         });
-        if (!response.ok) return;
+        if (!response.ok) {
+          if (!controller.signal.aborted) setListFailed(true);
+          return;
+        }
         const payload = (await response.json()) as { items?: AthleteOption[] };
         if (!controller.signal.aborted) setAthletes(payload.items ?? []);
       } catch {
-        // Silent: the picker degrades to empty.
+        // A failed list is said, so it never reads as a gym with no athletes.
+        if (!controller.signal.aborted) setListFailed(true);
       }
     })();
     return () => controller.abort();
@@ -211,6 +225,16 @@ export default function PressureContactStepsPage() {
             </p>
           </header>
 
+          {listFailed && (
+            <div className="alert alert--warning mb-[var(--s4)]" role="alert">
+              <span className="alert-icon" aria-hidden="true">▲</span>
+              <div className="alert-body">
+                <p className="alert-title">Not read</p>
+                <p className="alert-msg">The athlete list could not be read, so the athlete picker is empty.</p>
+              </div>
+            </div>
+          )}
+
           <div className="mb-[var(--s5)] grid gap-[var(--s3)] md:grid-cols-3">
             <div className="field">
               <label className="t-label" htmlFor="press-athlete">Athlete</label>
@@ -227,12 +251,16 @@ export default function PressureContactStepsPage() {
               <select id="press-measure" className="select" value={metricKind} disabled={!athleteId}
                 onChange={(e) => setMetricKind(e.target.value)}>
                 <option value="">Choose a measure</option>
+                {/* A count shows only from an answer for this choice. The chosen measure
+                    stays listed while a read is pending or failed, with no count, so an
+                    unread value never looks like zero. */}
                 {(metricKind && !measures.some((m) => m.metric_kind === metricKind)
-                  ? [...measures, { metric_kind: metricKind, attempts: 0 }]
+                  ? [...measures, { metric_kind: metricKind, attempts: null as number | null }]
                   : measures
                 ).map((m) => (
                   <option key={m.metric_kind} value={m.metric_kind}>
-                    {measureOf(m.metric_kind).name} ({plural(m.attempts, 'attempt', 'attempts')})
+                    {measureOf(m.metric_kind).name}
+                    {m.attempts === null ? '' : ` (${plural(m.attempts, 'attempt', 'attempts')}, all contexts)`}
                   </option>
                 ))}
               </select>
@@ -281,7 +309,7 @@ export default function PressureContactStepsPage() {
             <p className="t-body">Choose a measure to see its attempts, context by context.</p>
           )}
 
-          {readout?.steps && readout.metric_kind && (
+          {readout?.steps && readout.metric_kind && measures.length > 0 && (
             <section aria-label={`${measureOf(readout.metric_kind).name}, last ${readout.days} days`}>
               <p className="t-body mb-[var(--s3)] text-[color:var(--bone-300)]">
                 Inside each step, the contexts are in the Attempt Log’s list order, not an order of contact.
@@ -316,11 +344,7 @@ export default function PressureContactStepsPage() {
                 </div>
               ))}
               {(readout.not_placed > 0 || readout.not_placed_disputed > 0) && (
-                <p className="t-body">
-                  {plural(readout.not_placed, 'attempt', 'attempts')} in open floor or film study
-                  {readout.not_placed_disputed > 0 ? ` (and ${readout.not_placed_disputed} disputed)` : ''} not
-                  placed on a step: the Transfer Check leaves them out the same way.
-                </p>
+                <p className="t-body">{notPlacedWords(readout.not_placed, readout.not_placed_disputed)}</p>
               )}
             </section>
           )}

@@ -19,9 +19,13 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import PressureContactStepsPage from './page';
 
+const gateRoles: string[][] = [];
 jest.mock('@/components/RoleSessionGate', () => ({
   __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  default: ({ allowedRoles, children }: { allowedRoles: string[]; children: React.ReactNode }) => {
+    gateRoles.push([...allowedRoles]);
+    return <>{children}</>;
+  },
 }));
 jest.mock('@/components/BackHome', () => ({ __esModule: true, default: () => null }));
 
@@ -108,10 +112,16 @@ test('reads only by GET, for exactly the athlete, measure and period chosen', as
   expect(stepsCalls().at(-1)?.url).toContain('athlete_id=ath-1&days=90&metric_kind=reps');
 });
 
-test('the measure picker lists the measures with their counts', async () => {
+test('the page gate is the Transfer Check\'s: coach and admin (admin covers organization_admin), nobody else', async () => {
   await open();
-  expect(screen.getByRole('option', { name: 'Reps (9 attempts)' })).toBeTruthy();
-  expect(screen.getByRole('option', { name: 'Time (2 attempts)' })).toBeTruthy();
+  expect(gateRoles.length).toBeGreaterThan(0);
+  expect(new Set(gateRoles.map((roles) => [...roles].sort().join(',')))).toEqual(new Set(['admin,coach']));
+});
+
+test('the measure picker lists the measures with their counts across all contexts', async () => {
+  await open();
+  expect(screen.getByRole('option', { name: 'Reps (9 attempts, all contexts)' })).toBeTruthy();
+  expect(screen.getByRole('option', { name: 'Time (2 attempts, all contexts)' })).toBeTruthy();
 });
 
 test('both steps and every line show counts and values as recorded, with what each step rests on', async () => {
@@ -120,14 +130,33 @@ test('both steps and every line show counts and values as recorded, with what ea
   expect(screen.getByRole('heading', { name: 'Step 2 · Live sparring' })).toBeTruthy();
   expect(screen.getByText('2 attempts · with a target: 1 met, 1 missed · 0 partly done · 0 without a target', { exact: false })).toBeTruthy();
   expect(screen.getByText(/4 attempts · with a target: 1 met, 1 missed · 1 partly done · 1 without a target · 1 disputed, left out/)).toBeTruthy();
-  expect(screen.getByText('12 reps, target at least 10 reps · met · Dec 3')).toBeTruthy();
-  expect(screen.getByText('1 rep, target at least 10 reps · missed · Dec 2')).toBeTruthy();
+  expect(screen.getByText('12 reps, target at least 10 reps · met · 2026-12-03')).toBeTruthy();
+  expect(screen.getByText('1 rep, target at least 10 reps · missed · 2026-12-02')).toBeTruthy();
   expect(screen.getByText('This step rests on 2 attempts.')).toBeTruthy();
   expect(screen.getByText('This step rests on 4 attempts.')).toBeTruthy();
   // An empty line says nothing was recorded; a line with only disputed attempts says so.
   expect(screen.getAllByText(/No attempts recorded here in this period/)).toHaveLength(4);
   expect(screen.getByText(/No attempts with a value here in this period · 1 disputed, left out/)).toBeTruthy();
-  expect(screen.getByText(/2 attempts in open floor or film study/)).toBeTruthy();
+  expect(screen.getByText('2 attempts in open floor or film study are not placed on a step: the Transfer Check leaves them out the same way.')).toBeTruthy();
+});
+
+test('values show as stored, unrounded; more than ten say how many more; disputed-only not-placed leads with the dispute', async () => {
+  answer = (url) => url.includes('/athletes/list')
+    ? { status: 200, body: { items: [{ athlete_id: 'ath-1', full_name: 'First Athlete' }] } }
+    : { status: 200, body: readout({ measures: [{ metric_kind: 'hold_seconds', attempts: 12 }], metric_kind: 'hold_seconds', steps: [
+      { step: 'controlled_practice', attempts: 12, contexts: [line('assessment', { attempts: 12, no_target: 12, more: 11, shown: [
+        { attempted_at: at(3), gym_day: '2026-12-03', achieved: 12.345, target: null, direction: 'at_least', outcome: 'no_target' },
+      ] })] },
+      { step: 'live_sparring', attempts: 0, contexts: [line('open_sparring')] },
+    ], not_placed: 0, not_placed_disputed: 1 }) };
+  await act(async () => {
+    render(<PressureContactStepsPage />);
+  });
+  await choose('press-athlete', 'ath-1');
+  await choose('press-measure', 'hold_seconds');
+  expect(screen.getByText('12.345 s · no target · 2026-12-03')).toBeTruthy();
+  expect(screen.getByText('and 11 more')).toBeTruthy();
+  expect(screen.getByText('1 disputed attempt in open floor or film study, left out, and not placed on a step: the Transfer Check leaves them out the same way.')).toBeTruthy();
 });
 
 test('the order inside a step is said to be list order, not contact order, in the list order itself', async () => {
@@ -140,21 +169,25 @@ test('the order inside a step is said to be list order, not contact order, in th
   ]);
 });
 
-test('a time keeps its own direction, and nothing on the page is a rate, verdict or label', async () => {
+test('a time keeps its own direction, and nothing on the page is a rate, verdict, comparison or label', async () => {
   answer = (url) => url.includes('/athletes/list')
     ? { status: 200, body: { items: [{ athlete_id: 'ath-1', full_name: 'First Athlete' }] } }
-    : { status: 200, body: readout({ metric_kind: 'reps', steps: [
+    : { status: 200, body: readout({ measures: [{ metric_kind: 'time_seconds', attempts: 1 }], metric_kind: 'time_seconds', steps: [
       { step: 'controlled_practice', attempts: 1, contexts: [line('session', { attempts: 1, met: 1, shown: [
         { attempted_at: at(3), gym_day: '2026-12-03', achieved: 42, target: 45, direction: 'at_most', outcome: 'met' },
       ] })] },
       { step: 'live_sparring', attempts: 0, contexts: [line('open_sparring')] },
     ] }) };
-  await open();
-  expect(screen.getByText(/42 reps, target at most 45 reps · met · Dec 3/)).toBeTruthy();
+  await act(async () => {
+    render(<PressureContactStepsPage />);
+  });
+  await choose('press-athlete', 'ath-1');
+  await choose('press-measure', 'time_seconds');
+  expect(screen.getByText('42 s, target at most 45 s · met · 2026-12-03')).toBeTruthy();
   // The readout itself (the header's own words say it is not a score).
   const text = document.querySelector('section')?.textContent ?? '';
   expect(text).not.toBe('');
-  expect(text).not.toMatch(/%|rate|score|transferring|breaks|fails under|weak|strong|better|worse/i);
+  expect(text).not.toMatch(/%|rate|score|transferring|breaks|fails|weak|strong|better|worse|than|drop|rise|pressure|under|holds up/i);
 });
 
 test('the read limit is said when hit', async () => {
@@ -182,6 +215,52 @@ test('a refused or failed read never reads as no attempts', async () => {
   await choose('press-period', '30');
   expect(screen.getByText(/Unable to read the attempts/)).toBeTruthy();
   expect(screen.queryByText(/No attempts recorded/)).toBeNull();
+});
+
+test('with a measure chosen, a refused or failed read shows no count in the picker, never 0 attempts', async () => {
+  await open();
+  for (const status of [403, 500]) {
+    answer = (url) => url.includes('/athletes/list')
+      ? { status: 200, body: { items: [] } }
+      : { status, body: { error: 'no' } };
+    await choose('press-period', status === 403 ? '30' : '90');
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Reps' })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/0 attempts/);
+  }
+});
+
+test('a failed athlete list is said, never an empty gym', async () => {
+  answer = () => ({ status: 500, body: { error: 'boom' } });
+  await act(async () => {
+    render(<PressureContactStepsPage />);
+  });
+  expect(screen.getByText('The athlete list could not be read, so the athlete picker is empty.')).toBeTruthy();
+});
+
+test('a period with no attempts at all shows one empty card, not seven empty lines', async () => {
+  await open();
+  answer = () => ({ status: 200, body: readout({ measures: [], steps: [
+    { step: 'controlled_practice', attempts: 0, contexts: [line('session')] },
+    { step: 'live_sparring', attempts: 0, contexts: [line('open_sparring')] },
+  ], not_placed: 0 }) });
+  await choose('press-period', '30');
+  expect(screen.getByText('No attempts recorded in this period')).toBeTruthy();
+  expect(screen.queryByRole('heading', { name: 'Step 1 · Controlled practice' })).toBeNull();
+});
+
+test('a late answer for an earlier period or measure is not drawn', async () => {
+  const pending: Array<{ url: string; resolve: (a: Answer) => void }> = [];
+  await open();
+  answer = (url) => new Promise<Answer>((resolve) => { pending.push({ url, resolve }); });
+  await choose('press-period', '30');
+  await choose('press-measure', 'time_seconds');
+  const late = pending.find((p) => p.url.includes('days=30&metric_kind=reps'))!;
+  await act(async () => {
+    late.resolve({ status: 200, body: readout({ days: 30, read_limit_hit: true }) });
+  });
+  expect(screen.queryByText('Only the newest 2000 attempts were read.')).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Step 1 · Controlled practice' })).toBeNull();
 });
 
 test('an answer for another athlete is not drawn, and switching athlete clears the measure', async () => {
