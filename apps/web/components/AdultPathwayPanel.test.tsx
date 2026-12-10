@@ -297,6 +297,19 @@ describe('AdultPathwayPanel', () => {
     expect(posts).toHaveLength(1);
   });
 
+  it('a lost reply and a failed re-read: no claim that the saved state is shown', async () => {
+    serve(ADULT);
+    await openPanel();
+    (global.fetch as jest.Mock).mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') throw new TypeError('connection lost');
+      return { ok: false, json: async () => ({}) } as Response;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tick: Aerobic base' }));
+    expect(await screen.findByText('This athlete’s pathway could not be read just now.')).toBeInTheDocument();
+    expect(screen.getByText('The reply was lost, so this may or may not have saved.')).toBeInTheDocument();
+    expect(screen.queryByText(/This is what is saved now/)).toBeNull();
+  });
+
   it("shows the server's refusal, and re-reads", async () => {
     serve(MINOR, { ok: false, body: { error: 'This athlete is under 18.', code: 'PATHWAY_REASON_REQUIRED' } });
     await openPanel();

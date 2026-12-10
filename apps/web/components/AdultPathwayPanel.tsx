@@ -111,7 +111,7 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
 
   // `keepChoice` re-reads after a refused save without resetting the stage
   // and lane the coach picked, so the refusal still refers to their choice.
-  const read = useCallback(async (quiet = false, keepChoice = false) => {
+  const read = useCallback(async (quiet = false, keepChoice = false): Promise<boolean> => {
     const mine = ++ticket.current;
     if (!quiet) setReading({ state: 'loading' });
     try {
@@ -121,16 +121,18 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
       });
       if (!res.ok) throw new Error('read');
       const data = (await res.json()) as PathwayReading;
-      if (mine !== ticket.current) return;
+      if (mine !== ticket.current) return false;
       setReading({ state: 'loaded', data });
       if (!keepChoice) {
         setStage(data.current?.stage_key ?? '');
         setLane(data.current?.lane ?? 'standard');
       }
+      return true;
     } catch {
       // Quiet or not: never leave controls on screen that no longer match
       // the server (after a save, a stale "Tick" would invite a repeat).
       if (mine === ticket.current) setReading({ state: 'unavailable' });
+      return false;
     }
   }, [athleteId]);
 
@@ -159,8 +161,10 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
         // The reply was lost; the save may still have landed. Read what is
         // saved and say so. The server refuses a repeated place or tick, so a
         // retry cannot duplicate, and the controls follow the read.
-        setError('The reply was lost, so this may or may not have saved. This is what is saved now.');
-        await read(true, true);
+        setError('The reply was lost, so this may or may not have saved.');
+        if (await read(true, true)) {
+          setError('The reply was lost, so this may or may not have saved. This is what is saved now.');
+        }
       } finally {
         setBusy(false);
       }
@@ -201,7 +205,7 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
           {reading.state === 'unavailable' ? (
             <div className="mt-[var(--s2)]" role="alert">
               <p className="t-body">This athlete’s pathway could not be read just now.</p>
-              <button type="button" className="btn btn--ghost mt-[var(--s2)]" onClick={() => void read()}>
+              <button type="button" className="btn btn--ghost mt-[var(--s2)]" onClick={() => { setError(''); void read(); }}>
                 Check again
               </button>
             </div>
