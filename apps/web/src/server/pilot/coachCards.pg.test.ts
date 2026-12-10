@@ -98,6 +98,14 @@ const RETENTION_MIGRATION_FILE = 'pilot_slice_postgres_data_retention_deletion_m
 const DRILLS_MIGRATION_FILE = 'pilot_slice_postgres_drills_migration.sql';
 const MEMBERSHIPS_MIGRATION_FILE = 'pilot_slice_postgres_program_memberships_migration.sql';
 const PROGRAMS_MIGRATION_FILE = 'pilot_slice_postgres_programs_migration.sql';
+// Completing a card recomputes its progress, which asks whether a workout issue made the card
+// (17B-F1), so the workout issue tables, and what they stand on, must exist. In deploy order.
+const WORKOUT_ISSUE_MIGRATION_FILES = [
+  'pilot_slice_postgres_drill_versioning_migration.sql',
+  'pilot_slice_postgres_drill_library_v3_migration.sql',
+  'pilot_slice_postgres_workout_templates_v2_migration.sql',
+  'pilot_slice_postgres_workout_issues_migration.sql',
+];
 const MIGRATION_RUNNER_PATH = path.resolve(
   __dirname,
   '../../../scripts/pilot-apply-coach-cards-migration.mjs',
@@ -151,6 +159,7 @@ let progressionMigrationSql: string;
 let drillsMigrationSql: string;
 let membershipsMigrationSql: string;
 let programsMigrationSql: string;
+let workoutIssueMigrationSql: string[];
 let applyMigrationTransaction: (client: Client, sql: string) => Promise<void>;
 
 function connectionStringFor(database: string): string {
@@ -252,6 +261,7 @@ async function freshDatabase(name: string): Promise<Client> {
   await client.query(drillsMigrationSql);
   await client.query(membershipsMigrationSql);
   await client.query(programsMigrationSql);
+  for (const sql of workoutIssueMigrationSql) await client.query(sql);
   await client.query(migrationSql);
   await seedDrills(client);
   return client;
@@ -327,6 +337,9 @@ beforeAll(async () => {
   drillsMigrationSql = await fs.readFile(path.join(INFRA_DIR, DRILLS_MIGRATION_FILE), 'utf8');
   membershipsMigrationSql = await fs.readFile(path.join(INFRA_DIR, MEMBERSHIPS_MIGRATION_FILE), 'utf8');
   programsMigrationSql = await fs.readFile(path.join(INFRA_DIR, PROGRAMS_MIGRATION_FILE), 'utf8');
+  workoutIssueMigrationSql = await Promise.all(
+    WORKOUT_ISSUE_MIGRATION_FILES.map((file) => fs.readFile(path.join(INFRA_DIR, file), 'utf8')),
+  );
 
   const runnerModule = await nativeDynamicImport(pathToFileURL(MIGRATION_RUNNER_PATH).href);
   applyMigrationTransaction = runnerModule.applyMigrationTransaction as (

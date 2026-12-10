@@ -45,6 +45,9 @@ const MIGRATIONS = [
   'pilot_slice_postgres_training_attempts_migration.sql',
   'pilot_slice_postgres_sparring_attempt_contexts_migration.sql',
   'pilot_slice_postgres_training_attempt_reviews_migration.sql',
+  // The exposure's contact level reads the coach's per-step level (17B-F2).
+  'pilot_slice_postgres_workout_templates_v2_migration.sql',
+  'pilot_slice_postgres_workout_issues_migration.sql',
 ];
 
 const ORG_ID = 'org-exposure';
@@ -167,6 +170,31 @@ async function assignment(input: {
   return assignmentId;
 }
 
+// An assignment that a workout issue made: one issue, one step carrying the coach's contact level.
+async function issueStep(assignmentId: string, contactLevel: string): Promise<void> {
+  seq += 1;
+  const templateId = `tpl-${seq}`;
+  const issueId = `00000000-0000-4000-8000-${String(seq).padStart(12, '0')}`;
+  await client.query(
+    `insert into pilot.workout_templates (organization_id, template_id, lineage_id, name, session_type,
+                                          duration_minutes, intent)
+     values ($1, $2, $2, $2, 'technical', 30, 'intent')`,
+    [ORG_ID, templateId],
+  );
+  await client.query(
+    `insert into pilot.workout_issues (organization_id, issue_id, athlete_id, template_id, template_name,
+                                       template_version, issued_by_account_id)
+     values ($1, $2, $3, $4, 'Workout', 1, $5)`,
+    [ORG_ID, issueId, ATHLETE_ID, templateId, COACH_ID],
+  );
+  await client.query(
+    `insert into pilot.workout_issue_steps (organization_id, issue_id, ordinal, block, contact_level,
+                                            template_item_id, assignment_id)
+     values ($1, $2, 1, 'main', $3, $4, $5)`,
+    [ORG_ID, issueId, contactLevel, `item-${seq}`, assignmentId],
+  );
+}
+
 async function completion(assignmentId: string, input: {
   org?: string;
   athleteId?: string;
@@ -287,8 +315,10 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await client.query(`truncate pilot.training_attempt_reviews, pilot.training_attempts,
+  await client.query(`truncate pilot.workout_issue_steps, pilot.workout_issues,
+                               pilot.training_attempt_reviews, pilot.training_attempts,
                                pilot.assignment_completions, pilot.drill_assignments, pilot.progression_gaps`);
+  await client.query('delete from pilot.workout_templates');
   await client.query('update pilot.athletes set deleted_at = null');
 });
 
@@ -327,6 +357,29 @@ test('completions total by contact level and skill family, with reps and planned
     // drill-handmade has no library link: not the same gap as a library drill with no skill code.
     ['not_recorded', 'Drill not linked to the library', 1],
   ]);
+});
+
+// 17B-F2: the contact level the coach set on an issued workout step is the one that counts, in
+// both directions; a plain assignment still takes its library drill's level.
+test('an issued step counts at the coach-set contact level, not the library drill level', async () => {
+  const stepUp = await assignment({ drillId: 'drill-stance', minutes: 10 }); // library says none
+  const stepUpToo = await assignment({ drillId: 'drill-stance', minutes: 10 });
+  const stepDown = await assignment({ drillId: 'drill-spar', minutes: 10 }); // library says controlled_sparring
+  const plain = await assignment({ drillId: 'drill-spar', minutes: 10 });
+  await issueStep(stepUp, 'controlled_sparring');
+  await issueStep(stepUpToo, 'controlled_sparring');
+  await issueStep(stepDown, 'none');
+  await completion(stepUp, { at: '2026-09-02T22:00:00Z' });
+  await completion(stepUpToo, { at: '2026-09-02T23:00:00Z' });
+  await completion(stepDown, { at: '2026-09-03T22:00:00Z' });
+  await completion(plain, { at: '2026-09-04T22:00:00Z' });
+
+  const { drillSessions } = await read();
+  const byLevel = Object.fromEntries(drillSessions.byContactLevel.map((b) => [b.key, b.sessions]));
+  // Library levels alone would give none: 2, controlled_sparring: 2 (two steps up, one down, one plain).
+  expect(byLevel).toEqual({ none: 1, controlled_sparring: 3 });
+  // The skill family still comes from the library drill; only the contact level moved.
+  expect(drillSessions.total.sessions).toBe(4);
 });
 
 test('a library drill with no skill code is its own bucket, apart from an unlinked drill', async () => {
