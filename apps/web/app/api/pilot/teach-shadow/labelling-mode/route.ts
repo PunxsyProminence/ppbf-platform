@@ -52,7 +52,9 @@ async function auditSessionEvent(event: Parameters<typeof writePilotAuditEvent>[
   } catch (error) {
     const rawCode = error && typeof error === 'object' && 'code' in error ? (error as { code: unknown }).code : undefined;
     const code = sanitizedSqlState(rawCode);
-    console.error({ event: 'pilot-labelling-mode-audit-write-failed', ...(code ? { code } : {}) });
+    // Which lost row: the route's own fixed action word (start, switch, end), never a person.
+    const action = typeof event.details.action === 'string' ? event.details.action : undefined;
+    console.error({ event: 'pilot-labelling-mode-audit-write-failed', ...(action ? { action } : {}), ...(code ? { code } : {}) });
   }
 }
 

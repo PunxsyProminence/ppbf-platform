@@ -160,9 +160,12 @@ describe('POST: start labelling mode', () => {
     mockAudit.mockRejectedValueOnce(Object.assign(new Error('db down'), { code: '08006' }));
     const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const response = await POST(request('POST'));
+    const logged = error.mock.calls.map((call) => call[0]);
     error.mockRestore();
     expect(response.status).toBe(200);
     expect(response.cookies.get(PILOT_SESSION_COOKIE)?.value).toBe('new-labelling-token');
+    // Says which row was lost, so a lost start is not read as a lost end.
+    expect(logged).toEqual([{ event: 'pilot-labelling-mode-audit-write-failed', action: 'labelling_mode_start', code: '08006' }]);
   });
 
   it.each(REFUSED_ROLES)('refuses a %s', async (role) => {
@@ -388,7 +391,8 @@ describe('DELETE: end labelling mode', () => {
     expect(await response.json()).toEqual({ ok: true });
     expect(response.cookies.get(PILOT_SESSION_COOKIE)).toMatchObject({ value: '', httpOnly: true, path: '/', maxAge: 0 });
     expectPrivateNoStore(response);
-    expect(logged).toEqual([{ event: 'pilot-labelling-mode-audit-write-failed', code: '08006' }]);
+    expect(logged).toEqual([{ event: 'pilot-labelling-mode-audit-write-failed', action: 'labelling_mode_end', code: '08006' }]);
+    expect(JSON.stringify(logged)).not.toContain('coach-a');
   });
 
   it('when another end got there first and nothing was left to revoke, still answers 200 and clears the cookie, with no audit row', async () => {
