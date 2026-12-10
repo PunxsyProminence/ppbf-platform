@@ -137,3 +137,37 @@ QUESTION FOR App Overwatch: Q1. For 17E-F2, may the background Heavy Bag job row
 Checked, not answered in: `docs/current/OWNER_DECISIONS.md` ("Stored job payloads" 18637-18660, DRET-Q1 3880 table, "Heavy Bag", "shadow_jobs"), `docs/research/` (grep "shadow_jobs", "conversationHistory": no match), this brief, `docs/content-review/w4-sizing/W4_SIZING.md` (grep "17E", "SHADOW-1": no match), this PR's comments (none yet).
 
 A GO without an answer to Q1 is read as A.
+
+## As built (after the GO)
+
+Q1 A and Q2 A ruled by App Overwatch on #2545. Commits `84f4b9c` (17E-F6, 17H-X1, 17E-F2 worker), `0537b53` (route tests, GO condition 3), `36ea697` (17E-F2 enqueue, contract 52 to 53), `b7420e9` (reviewer nit: the log line names the action), `5faf4f2` (reviewer finding: the stored turns always fit in the job row).
+
+- **17E-F2**: as planned, plus the byte fit. `MAX_JOB_PAYLOAD_BYTES` (`shadowJobQueue.ts:418`) counts UTF-8 bytes, while the inline budget counts characters. When the inline turns would overflow the row beside the question and context (a three-byte script near every limit), the job keeps the newest whole turns that fit, down to none, rather than failing after the question is stored. Every Latin-script case measured fits whole. `shadowJobQueue.ts`: version 53, one dated comment line, one fingerprint, nothing else (Q2 A).
+- **17E-F6**: as planned. **Behaviour change, named:** Quick is the default selection, so coach / admin / organization admin / platform owner no longer move up to Heavy Bag automatically on a complex question; they get it by picking Full session. Athletes and parents: unchanged (no choice shown, no tier sent). Matches Q-CHAT-1, *"quick round with the option to go heavy"*.
+- **17H-X1**: as planned. A failed audit write on start, switch or end now logs the action word with the SQLSTATE (never an account).
+
+**Deploy note:** v52 jobs still queued when this deploys are refused as STALE by the new worker (the contract mechanism). The production deploy already refuses to run while any job waits (`apps/web/scripts/pilot-check-shadow-job-queue.mjs`); drain staging the same way.
+
+**Not fixed here, INFORMATION for App Overwatch (outside the allowlist):**
+- `app/api/pilot/auth/logout/route.ts:38` and `logout-all/route.ts:63` call `writePilotAuditEvent` after revoking, without a safe wrapper; a lost row withholds the cookie clear (the 17H-X1 class; `logout` also ends labelling mode).
+- `apps/web/scripts/pilot-cleanup-deleted-data.mjs:383-386` deletes `shadow_jobs` only by owning account, so another account's queued job about a deleted athlete stays until it ends or expires (pre-existing; this PR adds that account's own turns to such a row; no new reader).
+
+## Evidence
+
+Named test, at the PR head:
+
+```bash
+cd apps/web && npx jest src/server/pilot/shadowHeavyBag.test.ts src/server/pilot/shadowJobProcessor.test.ts src/client/shadowSessions.test.ts app/api/pilot/teach-shadow/labelling-mode/route.test.ts app/shadow/page.test.tsx app/api/pilot/shadow/chat/route.test.ts src/server/pilot/shadowContextContract.test.ts
+```
+
+Result at `5faf4f2`: 7 suites, 533 tests passed (this container, 2026-12-10). `npm run typecheck` clean; `eslint` on the changed files clean. Full `npm test` not run here (OOM in this sandbox); CI's `unit` runs it.
+
+Negative control (tests from the branch, source from origin/main `458a0286` unless named):
+- 12 cases fail: page "Quick answer sends quick_round" (2), shadowSessions `tierChoiceShown` true sends quick_round (1), worker sends stored turns in order (1), malformed or over-budget turns refused (6), exactly-the-budget accepted (1), labelling-mode DELETE lost audit row (1).
+- 3 enqueue cases fail against main's `shadowHeavyBag.ts` (turns stored with their conversation, budgeted as inline, empty list when none).
+- 2 byte-fit cases fail against `36ea697`'s `shadowHeavyBag.ts` (newest whole turns that fit; none rather than lost).
+- Passing on main as they should (positive controls): Full session sends heavy_bag; an athlete sends no tier; a job with no turns is answered as before; the answer is appended only to the job's own conversation; scout report, board summary and unbound jobs store no turns; the route-test provenance cases (they pin GO condition 3, not the fix).
+
+## Reviews (two fresh-context reviewer subagents, at `36ea697`)
+
+Findings and dispositions: #2545 comment 7601138215. Reviewer 1 (fix against finding, edge cases): one should-fix (the byte cap), fixed in `5faf4f2`; three nits answered or recorded; Quick's default behaviour stated above. Reviewer 2 (roles, gates, readers, consent, audit rows across roles and organizations): no blocking or should-fix; one nit fixed in `b7420e9`; two pre-existing gaps recorded above.
