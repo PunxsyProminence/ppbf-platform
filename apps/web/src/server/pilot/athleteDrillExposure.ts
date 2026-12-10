@@ -136,6 +136,9 @@ export function resolveExposureWindow(
 interface CompletionGroupRow {
   verification_status: string;
   contact_level: string | null;
+  // True when a library drill was reached. The contact level above can come from an issued step
+  // instead, so it can no longer say that.
+  library_linked: boolean;
   skill_id: string | null;
   sessions: string;
   reps: string | null;
@@ -169,10 +172,11 @@ function contactKey(row: CompletionGroupRow): { key: string; label: string } {
 }
 
 function familyKey(row: CompletionGroupRow): { key: string; label: string } {
-  // contact_level is NOT NULL on drill_library, so NULL here means no library row was reached (a
-  // hand-authored drill or a legacy assignment). That is a different gap from a library drill
-  // with no skill code, and the two are kept apart.
-  if (!row.contact_level) return { key: NO_DRILL_LINK, label: 'Drill not linked to the library' };
+  // contact_level is NOT NULL on drill_library, so no library row reached (a hand-authored drill or
+  // a legacy assignment) is its own gap, different from a library drill with no skill code; the two
+  // are kept apart. Asked of the library row itself: an issued step's coach-set contact level does
+  // not make a drill library-linked.
+  if (!row.library_linked) return { key: NO_DRILL_LINK, label: 'Drill not linked to the library' };
   if (!row.skill_id) return { key: NO_SKILL, label: 'No skill recorded' };
   const family = CODE_TO_FAMILY.get(row.skill_id);
   if (!family) return { key: FAMILY_NOT_MAPPED, label: 'Skill family not mapped yet' };
@@ -199,6 +203,7 @@ export async function getAthleteDrillExposure(input: {
   const completionRows = await query<CompletionGroupRow>(
     `select c.verification_status,
             coalesce(ws.contact_level, dl.contact_level) as contact_level,
+            (dl.contact_level is not null)             as library_linked,
             dl.skill_id,
             count(*)                                   as sessions,
             sum(c.reps_completed)                      as reps,
@@ -223,7 +228,7 @@ export async function getAthleteDrillExposure(input: {
       where c.organization_id = $1
         and c.athlete_id = $2
         and (c.completed_at at time zone $5)::date between $3::date and $4::date
-      group by c.verification_status, coalesce(ws.contact_level, dl.contact_level), dl.skill_id`,
+      group by c.verification_status, coalesce(ws.contact_level, dl.contact_level), (dl.contact_level is not null), dl.skill_id`,
     params,
   );
 

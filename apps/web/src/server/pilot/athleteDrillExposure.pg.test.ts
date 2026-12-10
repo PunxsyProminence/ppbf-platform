@@ -382,6 +382,16 @@ test('an issued step counts at the coach-set contact level, not the library dril
   expect(drillSessions.total.sessions).toBe(4);
 });
 
+test('an issued step on a drill with no library link keeps the "not linked" skill bucket', async () => {
+  const step = await assignment({ drillId: 'drill-handmade', minutes: 10 });
+  await issueStep(step, 'controlled_sparring');
+  await completion(step, { at: '2026-09-02T22:00:00Z' });
+
+  const { drillSessions } = await read();
+  expect(drillSessions.byContactLevel.map((b) => [b.key, b.sessions])).toEqual([['controlled_sparring', 1]]);
+  expect(drillSessions.bySkillFamily.map((b) => [b.key, b.sessions])).toEqual([['not_recorded', 1]]);
+});
+
 test('a library drill with no skill code is its own bucket, apart from an unlinked drill', async () => {
   const noskill = await assignment({ drillId: 'drill-noskill' });
   const handmade = await assignment({ drillId: 'drill-handmade' });
