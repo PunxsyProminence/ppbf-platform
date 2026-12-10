@@ -888,3 +888,59 @@ test('a dropped connection on a decision shows the plain line, never the browser
   expect(await screen.findByText(/The connection dropped\. It is not known whether your decision was recorded\./)).toBeInTheDocument();
   expect(screen.queryByText(/Failed to fetch/)).toBeNull();
 });
+
+/* CONSENTFIX-1, 3D-F2: the "Include video" box and the value Grant sends are
+   one source. The box used to be uncontrolled (defaultChecked) while the sent
+   value came from state, so untick + Grant, Withdraw, then Grant again showed
+   the box ticked and sent covers_video: false. */
+test('after grant and withdraw, the video box shows exactly what Grant sends', async () => {
+  window.confirm = jest.fn(() => true);
+  let row: Record<string, unknown> = { you: true, status: null, covers_video: null, public_use_allowed: null, signed_at: null };
+  const posts: Array<Record<string, unknown>> = [];
+  const fetchMock = jest.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      posts.push(body);
+      row =
+        body.decision === 'grant'
+          ? { you: true, status: 'signed', covers_video: body.covers_video, public_use_allowed: false, signed_at: '2026-08-01T00:00:00Z' }
+          : { you: true, status: 'withdrawn', covers_video: null, public_use_allowed: null, signed_at: '2026-08-01T00:00:00Z' };
+      return jsonResponse({ ok: true });
+    }
+    const signed = row.status === 'signed';
+    return jsonResponse({
+      ok: true,
+      items: [{ athlete_id: 'ath-1', consent_ok: signed, guardian_count: 1, missing_guardian_count: signed ? 0 : 1, per_guardian: [row] }],
+    });
+  });
+  global.fetch = fetchMock as unknown as typeof fetch;
+
+  render(<GuardianMediaConsentPage />);
+  await screen.findByText('Consent needed');
+
+  // Untick, grant photos only.
+  fireEvent.click(screen.getByRole('checkbox', { name: /Include video/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Grant Consent' }));
+  await screen.findByRole('button', { name: 'Withdraw Consent' });
+  expect(posts[0]).toMatchObject({ decision: 'grant', covers_video: false });
+
+  // Withdraw: the box comes back.
+  fireEvent.click(screen.getByRole('button', { name: 'Withdraw Consent' }));
+  await screen.findByRole('button', { name: 'Grant Consent' });
+
+  // The box reads what the next Grant would send: unticked, false.
+  const box = screen.getByRole('checkbox', { name: /Include video/ }) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Grant Consent' }));
+  await screen.findByRole('button', { name: 'Withdraw Consent' });
+  expect(posts[2]).toMatchObject({ decision: 'grant', covers_video: false });
+
+  // Withdraw again, tick the box: Grant sends true, and the box shows ticked.
+  fireEvent.click(screen.getByRole('button', { name: 'Withdraw Consent' }));
+  await screen.findByRole('button', { name: 'Grant Consent' });
+  fireEvent.click(screen.getByRole('checkbox', { name: /Include video/ }));
+  expect((screen.getByRole('checkbox', { name: /Include video/ }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Grant Consent' }));
+  await screen.findByRole('button', { name: 'Withdraw Consent' });
+  expect(posts[4]).toMatchObject({ decision: 'grant', covers_video: true });
+});

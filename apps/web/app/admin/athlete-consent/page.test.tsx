@@ -4,7 +4,7 @@
 
 import type { ReactNode } from 'react';
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import AthleteConsentAuditPage from './page';
 
@@ -422,4 +422,226 @@ test.each([
   const badge = within(rowEl).getByText(words);
   expect(badge.closest('.badge')?.className).toContain('badge--restricted');
   expect(badge.closest('.badge')?.textContent).toContain('▲');
+});
+
+/* CONSENTFIX-1, 8C-F4: a paper decision filled in for one guardian is never
+   saved on another. Changing the Guardian select used to change only the
+   guardian, so guardian A's decision, video, public use, date and notes were
+   recorded on guardian B, and a carried-over withdraw ran B's takedown. */
+test("changing the guardian clears the previous guardian's paper decision; Record saves only the defaults on the new one", async () => {
+  const posts: Array<Record<string, unknown>> = [];
+  global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return jsonResponse({ ok: true });
+    }
+    return jsonResponse({ ok: true, items: ITEMS });
+  }) as unknown as typeof fetch;
+
+  render(<AthleteConsentAuditPage />);
+  await screen.findByText('Partial Athlete');
+  fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+
+  const picker = (await screen.findByRole('combobox', { name: /Guardian/ })) as HTMLSelectElement;
+  // Preselected: the guardian still missing consent.
+  expect(picker.value).toBe('par-paper-3b');
+
+  // Guardian A's paper: photos only, public use, a date, a note, then withdrawn.
+  fireEvent.click(screen.getByRole('checkbox', { name: 'The form covers video' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'The form allows public use' }));
+  fireEvent.change(screen.getByLabelText(/Date on the form/), { target: { value: '2026-07-04' } });
+  fireEvent.change(screen.getByLabelText(/Where the paper is held/), { target: { value: 'Blue folder' } });
+  fireEvent.change(screen.getByRole('combobox', { name: /Decision/ }), { target: { value: 'withdraw' } });
+
+  // Switch to guardian B.
+  fireEvent.change(picker, { target: { value: 'p-3a' } });
+
+  expect((screen.getByRole('combobox', { name: /Decision/ }) as HTMLSelectElement).value).toBe('grant');
+  expect((screen.getByRole('checkbox', { name: 'The form covers video' }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole('checkbox', { name: 'The form allows public use' }) as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByLabelText(/Date on the form/) as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText(/Where the paper is held/) as HTMLInputElement).value).toBe('');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts).toEqual([
+    { athlete_id: 'ath-3', parent_id: 'p-3a', decision: 'grant', covers_video: true, public_use_allowed: false },
+  ]);
+});
+
+/* CONSENTFIX-1, review of PR a: what a re-read or a late save answer does to
+   the open recorder. */
+describe('the open recorder after a re-read or a late save (CONSENTFIX-1)', () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((r) => { resolve = r; });
+    return { promise, resolve };
+  }
+  const WITHOUT_LEE = [
+    ITEMS[0],
+    ITEMS[1],
+    { ...ITEMS[2], guardian_count: 1, missing_guardian_count: 0, consent_ok: true, per_guardian: [ITEMS[2].per_guardian[0]] },
+  ];
+
+  test("removing the guardian the recorder names re-opens it on the guardian who remains, with the defaults", async () => {
+    sessionRole = 'admin';
+    let items: unknown[] = ITEMS;
+    const posts: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        items = WITHOUT_LEE;
+        return jsonResponse({ ok: true });
+      }
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({ ok: true, items });
+    }) as unknown as typeof fetch;
+
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Partial Athlete');
+    fireEvent.click(screen.getByRole('button', { name: 'All athletes' }));
+    fireEvent.click(within(screen.getByText('Partial Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
+    expect(((await screen.findByRole('combobox', { name: /Guardian/ })) as HTMLSelectElement).value).toBe('par-paper-3b');
+    fireEvent.change(screen.getByRole('combobox', { name: /Decision/ }), { target: { value: 'withdraw' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Lee Paper as a guardian of Partial Athlete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm remove Lee Paper' }));
+    await screen.findByText('Lee Paper is no longer a guardian of Partial Athlete.');
+
+    await waitFor(() => expect((screen.getByRole('combobox', { name: /Guardian/ }) as HTMLSelectElement).value).toBe('p-3a'));
+    expect((screen.getByRole('combobox', { name: /Decision/ }) as HTMLSelectElement).value).toBe('grant');
+    const form = screen.getByRole('combobox', { name: /Guardian/ }).closest('td') as HTMLElement;
+    fireEvent.click(within(form).getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ athlete_id: 'ath-3', parent_id: 'p-3a', decision: 'grant' });
+  });
+
+  test("a refusal for a guardian unlinked meanwhile is still shown, under that guardian's name, in the reopened recorder", async () => {
+    let items: unknown[] = ITEMS;
+    const posts: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        // Someone else unlinked this guardian before the press.
+        items = WITHOUT_LEE;
+        return jsonResponse({ error: 'That guardian is not linked to this athlete.' }, false);
+      }
+      return jsonResponse({ ok: true, items });
+    }) as unknown as typeof fetch;
+
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Partial Athlete');
+    fireEvent.click(screen.getByRole('button', { name: 'All athletes' }));
+    fireEvent.click(within(screen.getByText('Partial Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
+    const picker = (await screen.findByRole('combobox', { name: /Guardian/ })) as HTMLSelectElement;
+    fireEvent.change(screen.getByRole('combobox', { name: /Decision/ }), { target: { value: 'withdraw' } });
+    fireEvent.click(within(picker.closest('td') as HTMLElement).getByRole('button', { name: 'Record' }));
+
+    await waitFor(() => expect((screen.getByRole('combobox', { name: /Guardian/ }) as HTMLSelectElement).value).toBe('p-3a'));
+    expect(posts[0]).toMatchObject({ parent_id: 'par-paper-3b', decision: 'withdraw' });
+    expect(
+      screen.getByText('Not recorded for Lee Paper (paper only): That guardian is not linked to this athlete.'),
+    ).toBeTruthy();
+    expect((screen.getByRole('combobox', { name: /Decision/ }) as HTMLSelectElement).value).toBe('grant');
+  });
+
+  test("a refusal because the athlete turned 18 keeps the recorder open with the refusal on it", async () => {
+    let items: unknown[] = ITEMS;
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        items = [ITEMS[0], ITEMS[1], { ...ITEMS[2], consent_basis: 'own', own_state: 'none' }];
+        return jsonResponse({ error: 'Guardian access has ended: this athlete is 18 or over.' }, false);
+      }
+      return jsonResponse({ ok: true, items });
+    }) as unknown as typeof fetch;
+
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Partial Athlete');
+    fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+    const picker = (await screen.findByRole('combobox', { name: /Guardian/ })) as HTMLSelectElement;
+    fireEvent.click(within(picker.closest('td') as HTMLElement).getByRole('button', { name: 'Record' }));
+
+    await screen.findByText('Guardian access has ended: this athlete is 18 or over.');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText('Guardian access has ended: this athlete is 18 or over.')).toBeTruthy();
+  });
+
+  test("a save that fails after the guardian is switched shows its error under that guardian only", async () => {
+    const save = deferred<Response>();
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? save.promise : jsonResponse({ ok: true, items: ITEMS }),
+    ) as unknown as typeof fetch;
+
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Partial Athlete');
+    fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+    const picker = (await screen.findByRole('combobox', { name: /Guardian/ })) as HTMLSelectElement;
+    const form = picker.closest('td') as HTMLElement;
+    fireEvent.click(within(form).getByRole('button', { name: 'Record' }));
+    fireEvent.change(picker, { target: { value: 'p-3a' } });
+    await act(async () => {
+      save.resolve(jsonResponse({ error: 'Refused for the first guardian' }, false));
+    });
+
+    await waitFor(() => expect(within(form).getByRole('button', { name: 'Record' })).toBeTruthy());
+    // Under the other guardian it names the guardian it was for, never read as theirs.
+    await screen.findByText('Not recorded for Lee Paper (paper only): Refused for the first guardian');
+    expect(screen.queryByText('Refused for the first guardian')).toBeNull();
+    fireEvent.change(picker, { target: { value: 'par-paper-3b' } });
+    expect(screen.getByText('Refused for the first guardian')).toBeTruthy();
+  });
+
+  test("a refusal that answers after another athlete's recorder was opened shows when the first athlete's recorder is opened again", async () => {
+    const save = deferred<Response>();
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? save.promise : jsonResponse({ ok: true, items: ITEMS }),
+    ) as unknown as typeof fetch;
+
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Partial Athlete');
+    fireEvent.click(screen.getByRole('button', { name: 'All athletes' }));
+    fireEvent.click(within(screen.getByText('Partial Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
+    const firstForm = (await screen.findByRole('combobox', { name: /Guardian/ })).closest('td') as HTMLElement;
+    fireEvent.click(within(firstForm).getByRole('button', { name: 'Record' }));
+    fireEvent.click(within(screen.getByText('Cleared Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
+    await act(async () => {
+      save.resolve(jsonResponse({ error: 'Refused for the partial athlete' }, false));
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    // Not under the other athlete.
+    expect(screen.queryByText(/Refused for the partial athlete/)).toBeNull();
+
+    fireEvent.click(within(screen.getByText('Partial Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
+    expect(await screen.findByText('Refused for the partial athlete')).toBeTruthy();
+  });
+
+  test("a save that succeeds after another athlete's recorder was opened leaves that recorder open", async () => {
+    const save = deferred<Response>();
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? save.promise : jsonResponse({ ok: true, items: ITEMS }),
+    ) as unknown as typeof fetch;
+
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Partial Athlete');
+    fireEvent.click(screen.getByRole('button', { name: 'All athletes' }));
+    fireEvent.click(within(screen.getByText('Partial Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
+    const firstForm = (await screen.findByRole('combobox', { name: /Guardian/ })).closest('td') as HTMLElement;
+    fireEvent.click(within(firstForm).getByRole('button', { name: 'Record' }));
+
+    // Meanwhile, the recorder for another athlete is opened.
+    fireEvent.click(within(screen.getByText('Cleared Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
+    expect(((await screen.findByRole('combobox', { name: /Guardian/ })) as HTMLSelectElement).value).toBe('p-2');
+
+    await act(async () => {
+
+      save.resolve(jsonResponse({ ok: true }));
+
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect((screen.getByRole('combobox', { name: /Guardian/ }) as HTMLSelectElement).value).toBe('p-2');
+  });
 });

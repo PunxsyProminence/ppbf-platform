@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 
 import ConsentPage from './page';
@@ -477,5 +477,218 @@ describe('Waiver Compliance (lane AS-10)', () => {
     render(<ConsentPage />);
     await screen.findByText('Sample Athlete One');
     expect(screen.queryByRole('link', { name: 'Waiver Compliance' })).toBeNull();
+  });
+});
+
+/* CONSENTFIX-1, 8C-F2 and 8C-F3: after a change of athlete, nothing typed or
+   loaded for the previous athlete is saved or shown under the new one. */
+describe('a change of athlete (CONSENTFIX-1)', () => {
+  const B_WAIVER = { ...WAIVER_ON_FILE, waiver_id: 'w-b', athlete_id: 'ath-002', signed_by_name: 'B Guardian', notes: 'B folder' };
+  const A_WAIVER = { ...WAIVER_ON_FILE, waiver_id: 'w-a', signed_by_name: 'A Signer', notes: 'A folder' };
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((r) => { resolve = r; });
+    return { promise, resolve };
+  }
+
+  test("a waiver typed for one athlete is cleared when another is picked, and nothing of it is sent", async () => {
+    const fetchMock = mockApi();
+    await renderAndPickAthlete(fetchMock);
+
+    fireEvent.change(screen.getByLabelText('What was signed'), { target: { value: 'medical_release' } });
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'A Signer' } });
+    fireEvent.change(screen.getByLabelText('In what capacity'), { target: { value: 'athlete' } });
+    fireEvent.change(screen.getByLabelText('Date signed'), { target: { value: '2026-07-04' } });
+    fireEvent.change(screen.getByLabelText('Consent version'), { target: { value: 'v9' } });
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'withdrawn' } });
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'A folder' } });
+
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
+
+    expect((screen.getByLabelText('What was signed') as HTMLSelectElement).value).toBe('general');
+    expect((screen.getByLabelText('Who signed') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('In what capacity') as HTMLSelectElement).value).toBe('guardian');
+    expect((screen.getByLabelText('Date signed') as HTMLInputElement).value).not.toBe('2026-07-04');
+    expect((screen.getByLabelText('Consent version') as HTMLInputElement).value).toBe('v1');
+    expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('signed');
+    expect((screen.getByLabelText('Notes') as HTMLTextAreaElement).value).toBe('');
+    // Nothing to send for the new athlete until a signer is typed.
+    expect((screen.getByRole('button', { name: /record consent for sample athlete two/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/domain-upsert'))).toBe(false);
+    // Let the newly picked athlete's register read answer inside the test.
+    await screen.findByText('Nothing filed yet.');
+  });
+
+  test("one athlete's \"Recorded.\" does not show under another, even when the save answers after the change", async () => {
+    const upsert = deferred<Response>();
+    const base = mockApi();
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) =>
+      String(url).includes('/domain-upsert') ? upsert.promise : base(url, init),
+    );
+    await renderAndPickAthlete(fetchMock);
+
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'A Signer' } });
+    fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
+    await act(async () => {
+      upsert.resolve(jsonResponse({ ok: true, entity_id: 'waiver-1' }));
+    });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /record consent for sample athlete two/i })).toBeTruthy());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText('Recorded.')).toBeNull();
+    // The save went to the athlete it was typed for.
+    const sent = fetchMock.mock.calls.filter(([u]) => String(u).includes('/domain-upsert'));
+    expect(JSON.parse(String(sent[0][1]?.body)).athlete_id).toBe('ath-001');
+    // Let the newly picked athlete's register read answer inside the test.
+    await screen.findByText('Nothing filed yet.');
+  });
+
+  test("a save that fails after the desk moved on still says Not recorded when that athlete is picked again", async () => {
+    const upsert = deferred<Response>();
+    const base = mockApi();
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) =>
+      String(url).includes('/domain-upsert') ? upsert.promise : base(url, init),
+    );
+    await renderAndPickAthlete(fetchMock);
+
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'A Signer' } });
+    fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
+    await act(async () => {
+      upsert.resolve(jsonResponse({ error: 'Refused for athlete one' }, false));
+    });
+
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: /record consent for sample athlete two/i }) as HTMLButtonElement).disabled).toBe(true),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText('Refused for athlete one')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-001' } });
+    expect(screen.getByText('Refused for athlete one')).toBeTruthy();
+    expect(screen.getByText('Not recorded')).toBeTruthy();
+    // Let the newly picked athlete's register read answer inside the test.
+    await screen.findByText('Nothing filed yet.');
+  });
+
+  test("a save for another athlete does not erase this athlete's refusal", async () => {
+    const upsertA = deferred<Response>();
+    const base = mockApi();
+    let upserts = 0;
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/domain-upsert')) {
+        upserts += 1;
+        return upserts === 1 ? upsertA.promise : jsonResponse({ ok: true, entity_id: 'waiver-2' });
+      }
+      return base(url, init);
+    });
+    await renderAndPickAthlete(fetchMock);
+
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'A Signer' } });
+    fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
+    await act(async () => {
+      upsertA.resolve(jsonResponse({ error: 'Refused for athlete one' }, false));
+    });
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: /record consent for sample athlete two/i }) as HTMLButtonElement).disabled).toBe(true),
+    );
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'B Signer' } });
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: /record consent for sample athlete two/i }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /record consent for sample athlete two/i }));
+    await screen.findByText('Recorded.');
+
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-001' } });
+    expect(screen.getByText('Refused for athlete one')).toBeTruthy();
+    // Let the newly picked athlete's register read answer inside the test.
+    await screen.findByText('Nothing filed yet.');
+  });
+
+  test("a save that answers after the form was started again does not wipe the waiver typed since", async () => {
+    const upsert = deferred<Response>();
+    const base = mockApi();
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) =>
+      String(url).includes('/domain-upsert') ? upsert.promise : base(url, init),
+    );
+    await renderAndPickAthlete(fetchMock);
+
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'First Signer' } });
+    fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-001' } });
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'Second Signer' } });
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Second paper' } });
+
+    await act(async () => {
+
+      upsert.resolve(jsonResponse({ ok: true, entity_id: 'waiver-1' }));
+
+    });
+    await screen.findByText('Recorded.');
+    expect((screen.getByLabelText('Who signed') as HTMLInputElement).value).toBe('Second Signer');
+    expect((screen.getByLabelText('Notes') as HTMLTextAreaElement).value).toBe('Second paper');
+  });
+
+  test("one athlete's records never show under another's name, and a late read for the previous athlete is dropped", async () => {
+    const reads: Record<string, ReturnType<typeof deferred<Response>>> = {
+      'ath-001': deferred<Response>(),
+      'ath-002': deferred<Response>(),
+    };
+    const base = mockApi();
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/domain-get')) {
+        const id = JSON.parse(String(init?.body)).athlete_id as string;
+        return reads[id].promise;
+      }
+      return base(url, init);
+    });
+    await renderAndPickAthlete(fetchMock);
+
+    // A's read is still out; pick B, B answers first.
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
+    await act(async () => {
+      reads['ath-002'].resolve(jsonResponse({ ok: true, waivers: [B_WAIVER] }));
+    });
+    await screen.findByText('B Guardian');
+    expect(screen.getByText(/Consent records for Sample Athlete Two/)).toBeTruthy();
+
+    // A's late read lands last: dropped.
+    await act(async () => {
+      reads['ath-001'].resolve(jsonResponse({ ok: true, waivers: [A_WAIVER] }));
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText('A Signer')).toBeNull();
+    expect(screen.getByText('B Guardian')).toBeTruthy();
+  });
+
+  test("between the change and the new athlete's answer, the previous athlete's records are not shown", async () => {
+    const bRead = deferred<Response>();
+    const base = mockApi({ waivers: [A_WAIVER] });
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/domain-get') && JSON.parse(String(init?.body)).athlete_id === 'ath-002') {
+        return bRead.promise;
+      }
+      return base(url, init);
+    });
+    await renderAndPickAthlete(fetchMock);
+    await screen.findByText('A Signer');
+
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
+    expect(screen.queryByText('A Signer')).toBeNull();
+    expect(screen.queryByText(/Consent records for Sample Athlete Two/)).toBeNull();
+    // Not loaded is not "nothing on file".
+    expect(screen.queryByText('Nothing filed yet.')).toBeNull();
+
+    await act(async () => {
+
+      bRead.resolve(jsonResponse({ ok: true, waivers: [] }));
+
+    });
+    await screen.findByText('Nothing filed yet.');
   });
 });

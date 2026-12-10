@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { apiBase } from '@/lib/apiBase';
@@ -99,7 +99,19 @@ export default function AthleteConsentAuditPage() {
   const [signedAt, setSignedAt] = useState('');
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
-  const [formError, setFormError] = useState('');
+  // Held with the athlete and guardian it was for, and shown only while that
+  // guardian is the one in the open recorder (CONSENTFIX-1).
+  // Keyed by athlete, and naming the guardian it was for: a refused save
+  // shows in that athlete's recorder until that athlete's next press, even if
+  // the desk opened another recorder or guardian while it ran.
+  const [formErrors, setFormErrors] = useState<Record<string, { parentId: string; guardianName: string; text: string }>>({});
+  /* The recorder as it stands now, for code that answers after an await: a
+     save or a re-read that returns once the desk has moved to another athlete
+     or guardian must not close, or write into, that other one's form. */
+  const recorderRef = useRef<{ athleteId: string | null; parentId: string }>({ athleteId: null, parentId: '' });
+  useEffect(() => {
+    recorderRef.current = { athleteId: openAthleteId, parentId: selectedParentId };
+  }, [openAthleteId, selectedParentId]);
 
   /* THE PAPER-ONLY GUARDIAN (Jason 2026-10-07, OD-2026-10-07-009, "Yes, name
      and relationship"): a guardian record with no login, so a family that
@@ -157,12 +169,47 @@ export default function AthleteConsentAuditPage() {
     const preferred = preferParentId ? item.per_guardian.find((g) => g.parent_id === preferParentId) : undefined;
     const missing = item.per_guardian.find((g) => !g.consented);
     setSelectedParentId((preferred ?? missing ?? item.per_guardian[0])?.parent_id ?? '');
+    resetPaperDecision();
+  }
+
+  /* The paper decision's defaults, in one place. Run on opening the recorder
+     AND on every change of guardian (CONSENTFIX-1, 8C-F4): a decision filled
+     in for one guardian must never be recorded on another. Before this, the
+     Guardian select changed only the guardian, so guardian A's grant or
+     withdrawal, video, public use, date and notes were saved on guardian B,
+     and a carried-over withdrawal ran the takedown of B's published media. */
+  function resetPaperDecision() {
     setDecision('grant');
     setCoversVideo(true);
     setPublicUseAllowed(false);
     setSignedAt('');
     setNotes('');
-    setFormError('');
+    // A refusal is not cleared here: it is held per athlete and named by
+    // guardian (formErrors), and cleared only by that athlete's next press.
+  }
+
+  /* After a re-read: if the guardian the open recorder names is no longer
+     linked (removed here, or by someone else), the form would send that
+     guardian's id under another guardian's name with the old decision. It is
+     opened again on the guardians that remain, with the defaults; closed if
+     nobody remains to record against. After a REFUSED save it is never
+     closed: the refusal shows inside the recorder, and closing it would hide
+     that nothing was recorded (an athlete who turned 18, say). If nobody
+     remains, the guardian is cleared, so Record cannot send the old id. */
+  function reconcileRecorder(fresh: OrganizationConsentRow[] | null, afterRefusal = false) {
+    const current = recorderRef.current;
+    if (!fresh || current.athleteId === null) return;
+    const row = fresh.find((candidate) => candidate.athlete_id === current.athleteId);
+    if (!row || row.consent_basis === 'own' || row.per_guardian.length === 0) {
+      if (!afterRefusal) setOpenAthleteId(null);
+      else if (row && row.per_guardian.length === 0) setSelectedParentId('');
+      return;
+    }
+    if (!row.per_guardian.some((guardian) => guardian.parent_id === current.parentId)) {
+      // A refusal for the guardian who is gone is kept: it shows, under that
+      // guardian's name, in the recorder opened on the ones that remain.
+      openRecorder(row);
+    }
   }
 
   function openGuardianForm(item: OrganizationConsentRow) {
@@ -253,7 +300,7 @@ export default function AthleteConsentAuditPage() {
       }
       setRemoveArmed(null);
       setAddNotice(`${guardian.parent_name} is no longer a guardian of ${item.athlete_name}.`);
-      await load();
+      reconcileRecorder(await load());
     } catch (error) {
       setRemoveError({
         athleteId: item.athlete_id,
@@ -265,8 +312,16 @@ export default function AthleteConsentAuditPage() {
   }
 
   async function submitConsent(athleteId: string) {
+    // The guardian this save is for, fixed at the press.
+    const parentId = selectedParentId;
+    const pressedGuardian = items?.find((row) => row.athlete_id === athleteId)?.per_guardian.find((g) => g.parent_id === parentId);
+    const guardianName = pressedGuardian ? guardianLabel(pressedGuardian) : 'This guardian';
     setIsSaving(true);
-    setFormError('');
+    setFormErrors((previous) => {
+      const next = { ...previous };
+      delete next[athleteId];
+      return next;
+    });
     try {
       const response = await fetch(`${apiBase()}/api/pilot/admin/athlete-consent`, {
         method: 'POST',
@@ -274,7 +329,7 @@ export default function AthleteConsentAuditPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           athlete_id: athleteId,
-          parent_id: selectedParentId,
+          parent_id: parentId,
           decision,
           // Real booleans, never strings: the API refuses a string by design,
           // because the string "false" once stored as full video consent.
@@ -291,18 +346,27 @@ export default function AthleteConsentAuditPage() {
       if (!response.ok) {
         throw new Error(payload.error || 'That could not be recorded.');
       }
-      setOpenAthleteId(null);
+      // Close the recorder only if it is still this guardian's: one opened
+      // meanwhile on another athlete or guardian keeps what was typed there.
+      const current = recorderRef.current;
+      if (current.athleteId === athleteId && current.parentId === parentId) {
+        setOpenAthleteId(null);
+        // Said now, not at the next commit: the re-read below must not find
+        // this recorder still open.
+        recorderRef.current = { athleteId: null, parentId: '' };
+      }
       // Re-read rather than patching local state: whether this athlete is now
       // cleared depends on EVERY guardian (under 18), which only the server knows.
-      await load();
+      reconcileRecorder(await load());
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'That could not be recorded.');
+      const text = error instanceof Error ? error.message : 'That could not be recorded.';
+      setFormErrors((previous) => ({ ...previous, [athleteId]: { parentId, guardianName, text } }));
       // RE-READ EVEN ON FAILURE. A consent change and its takedown of published
       // video now commit together or not at all, so a 500 normally means
       // nothing changed; re-reading anyway keeps the table on what the server
       // holds rather than on what this screen assumed. The refusals that wrote
       // nothing simply re-read the same state.
-      await load();
+      reconcileRecorder(await load(), true);
     } finally {
       setIsSaving(false);
     }
@@ -642,7 +706,10 @@ export default function AthleteConsentAuditPage() {
                                 <select
                                   className="input"
                                   value={selectedParentId}
-                                  onChange={(event) => setSelectedParentId(event.target.value)}
+                                  onChange={(event) => {
+                                    setSelectedParentId(event.target.value);
+                                    resetPaperDecision();
+                                  }}
                                 >
                                   {item.per_guardian.map((guardian) => (
                                     <option key={guardian.parent_id} value={guardian.parent_id}>
@@ -718,12 +785,20 @@ export default function AthleteConsentAuditPage() {
                                 </p>
                               ) : null}
 
-                              {formError ? (
+                              {/* This athlete's last refusal, until their next press.
+                                  Under another guardian than the one it was for, it
+                                  names that guardian, so it is never read as the
+                                  selected guardian's and never lost. */}
+                              {formErrors[item.athlete_id] ? (
                                 <div role="alert" className="alert alert--warning">
                                   <span className="alert-icon" aria-hidden="true">▲</span>
                                   <div className="alert-body">
                                     <p className="alert-title">Attention</p>
-                                    <p className="alert-msg">{formError}</p>
+                                    <p className="alert-msg">
+                                      {formErrors[item.athlete_id].parentId === selectedParentId
+                                        ? formErrors[item.athlete_id].text
+                                        : `Not recorded for ${formErrors[item.athlete_id].guardianName}: ${formErrors[item.athlete_id].text}`}
+                                    </p>
                                   </div>
                                 </div>
                               ) : null}

@@ -134,10 +134,23 @@ function ConsentConsole() {
   const [roster, setRoster] = useState<RosterAthlete[]>([]);
   const [rosterError, setRosterError] = useState('');
   const [athleteId, setAthleteId] = useState('');
+  /* ONE ATHLETE AT A TIME (CONSENTFIX-1, 8C-F2 and 8C-F3). The athlete now
+     picked, for code that answers after an await: a read or a save that
+     returns once the desk has moved on to another athlete must not land on
+     that athlete. Set only where the pick changes (changeAthlete). */
+  const pickedRef = useRef('');
+  // Each register read is numbered; only the newest one's answer is applied.
+  const readSeq = useRef(0);
+  // Counts every fresh start of the form (each change of athlete). A save
+  // clears the signer and notes it sent only if the form has not been started
+  // again since the press, so it never wipes a waiver typed afterwards.
+  const formStarts = useRef(0);
 
-  const [waivers, setWaivers] = useState<WaiverRow[]>([]);
-  const [waiversLoaded, setWaiversLoaded] = useState(false);
-  const [waiversError, setWaiversError] = useState('');
+  /* The register is held WITH the athlete it was read for, and shown only
+     while that athlete is picked. Before this, one athlete's rows stayed under
+     "Consent records for <the next athlete>" until the next read answered, and
+     for good when the earlier read answered last. */
+  const [register, setRegister] = useState<{ athleteId: string; rows: WaiverRow[]; error: string } | null>(null);
 
   const [waiverType, setWaiverType] = useState('general');
   const [signedByName, setSignedByName] = useState('');
@@ -147,9 +160,12 @@ function ConsentConsole() {
   const [status, setStatus] = useState('signed');
   const [notes, setNotes] = useState('');
 
-  const [isSaving, setIsSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
-  const [saved, setSaved] = useState('');
+  // The athlete a save is running for; null when none is. The outcome of a
+  // save is held with its athlete too, and shown only under that athlete.
+  const [savingFor, setSavingFor] = useState<string | null>(null);
+  // Keyed by athlete: a save for one athlete never replaces or clears
+  // another athlete's outcome.
+  const [outcomes, setOutcomes] = useState<Record<string, { tone: 'saved' | 'refused'; text: string }>>({});
 
   // The empty register's invite has to land somewhere on THIS page: an empty
   // state that only tells you to go and do it elsewhere is not a front desk.
@@ -186,9 +202,12 @@ function ConsentConsole() {
   }, []);
 
   const loadWaivers = useCallback(async (forAthlete: string) => {
+    const seq = ++readSeq.current;
+    // An answer for an athlete no longer picked, or overtaken by a newer
+    // read, is dropped.
+    const stale = () => seq !== readSeq.current || forAthlete !== pickedRef.current;
     if (!forAthlete) {
-      setWaivers([]);
-      setWaiversLoaded(false);
+      setRegister(null);
       return;
     }
     try {
@@ -205,13 +224,15 @@ function ConsentConsole() {
       if (!response.ok) {
         throw new Error(payload.error || 'What is already on file could not be loaded.');
       }
-      setWaivers(payload.waivers ?? []);
-      setWaiversError('');
+      if (stale()) return;
+      setRegister({ athleteId: forAthlete, rows: payload.waivers ?? [], error: '' });
     } catch (error) {
-      setWaivers([]);
-      setWaiversError(error instanceof Error ? error.message : 'What is already on file could not be loaded.');
-    } finally {
-      setWaiversLoaded(true);
+      if (stale()) return;
+      setRegister({
+        athleteId: forAthlete,
+        rows: [],
+        error: error instanceof Error ? error.message : 'What is already on file could not be loaded.',
+      });
     }
   }, []);
 
@@ -232,12 +253,47 @@ function ConsentConsole() {
     [roster, athleteId],
   );
 
-  const canSave = athleteId !== '' && signedByName.trim() !== '' && signedAt !== '' && !isSaving;
+  // What the register shows: only the picked athlete's own read. Until that
+  // read answers, nothing (not "nothing on file").
+  const shownRegister = register !== null && register.athleteId === athleteId ? register : null;
+  const waivers = shownRegister?.rows ?? [];
+  const waiversLoaded = shownRegister !== null;
+  const waiversError = shownRegister?.error ?? '';
+
+  const isSaving = savingFor !== null && savingFor === athleteId;
+  const canSave = athleteId !== '' && signedByName.trim() !== '' && signedAt !== '' && savingFor === null;
+
+  /* A change of athlete starts the form again (CONSENTFIX-1, 8C-F2). Before
+     this, a waiver typed for one athlete (what was signed, who, capacity,
+     date, version, status, notes) stayed in the form and was saved on the
+     next athlete picked, and the first athlete's "Recorded." stayed under the
+     next one's name. A save's outcome is not cleared here: it is held with its
+     athlete and shows only under that athlete, so a save that fails after the
+     desk has moved on still says "Not recorded" when that athlete is picked
+     again. */
+  function changeAthlete(next: string) {
+    pickedRef.current = next;
+    formStarts.current += 1;
+    setAthleteId(next);
+    setWaiverType('general');
+    setSignedByName('');
+    setSignedByRole('guardian');
+    setSignedAt(todayValue());
+    setConsentVersion('v1');
+    setStatus('signed');
+    setNotes('');
+  }
 
   async function recordConsent() {
-    setIsSaving(true);
-    setSaveError('');
-    setSaved('');
+    // The athlete this save is for, fixed at the press.
+    const forAthlete = athleteId;
+    const formStart = formStarts.current;
+    setSavingFor(forAthlete);
+    setOutcomes((previous) => {
+      const next = { ...previous };
+      delete next[forAthlete];
+      return next;
+    });
     try {
       const response = await fetch(`${apiBase()}/api/pilot/intake/domain-upsert`, {
         method: 'POST',
@@ -245,7 +301,7 @@ function ConsentConsole() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           entity_type: 'waiver',
-          athlete_id: athleteId,
+          athlete_id: forAthlete,
           payload: {
             waiver_type: waiverType,
             signed_by_name: signedByName.trim(),
@@ -265,14 +321,21 @@ function ConsentConsole() {
       if (!response.ok) {
         throw new Error(payload.error || 'That could not be recorded.');
       }
-      setSaved('Recorded.');
-      setSignedByName('');
-      setNotes('');
-      await loadWaivers(athleteId);
+      setOutcomes((previous) => ({ ...previous, [forAthlete]: { tone: 'saved', text: 'Recorded.' } }));
+      // Only if the desk is still on this athlete: otherwise the form already
+      // belongs to the next one, and the next one's register is being read.
+      if (pickedRef.current === forAthlete) {
+        if (formStarts.current === formStart) {
+          setSignedByName('');
+          setNotes('');
+        }
+        await loadWaivers(forAthlete);
+      }
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : 'That could not be recorded.');
+      const text = error instanceof Error ? error.message : 'That could not be recorded.';
+      setOutcomes((previous) => ({ ...previous, [forAthlete]: { tone: 'refused', text } }));
     } finally {
-      setIsSaving(false);
+      setSavingFor(null);
     }
   }
 
@@ -345,7 +408,7 @@ function ConsentConsole() {
             <select
               id="consent-athlete"
               value={athleteId}
-              onChange={(event) => setAthleteId(event.target.value)}
+              onChange={(event) => changeAthlete(event.target.value)}
               className="select"
             >
               <option value="">Choose an athlete</option>
@@ -477,16 +540,16 @@ function ConsentConsole() {
                   which is why #514 moved the needs-review cell onto one, and
                   the glyph plus the uppercase label keep Law 3. The two alerts
                   on this page that ARE .alert both stand on the wall. */}
-              {saveError ? (
+              {outcomes[athleteId]?.tone === 'refused' ? (
                 <div role="alert" className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
                   <span className="badge badge--restricted"><i aria-hidden="true">▲</i>Not recorded</span>
-                  <p className="t-body">{saveError}</p>
+                  <p className="t-body">{outcomes[athleteId].text}</p>
                 </div>
               ) : null}
-              {saved ? (
+              {outcomes[athleteId]?.tone === 'saved' ? (
                 <div role="status" className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
                   <span className="badge badge--cleared"><i aria-hidden="true">✓</i>On file</span>
-                  <p className="t-body">{saved}</p>
+                  <p className="t-body">{outcomes[athleteId].text}</p>
                 </div>
               ) : null}
             </>
