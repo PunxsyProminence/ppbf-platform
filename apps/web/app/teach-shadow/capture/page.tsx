@@ -239,11 +239,37 @@ export default function TeachShadowCapturePage() {
   const [resumedFrom, setResumedFrom] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /* The take "Add an angle from a file" was pressed on. The file goes to it,
+     never to whichever take is current when the picker returns (WRONGREC-1
+     PR c, 11E-F9): a take that closed meanwhile is refused by the server. */
+  const pickerTakeRef = useRef<string | null>(null);
+  /* Bumped each time this page puts a session on screen or takes it off
+     (start, join, resume, Next take, Finish). A re-read begun before then
+     answers about a session or take no longer shown, and is dropped
+     (WRONGREC-1 PR c, 11E-F4 / 17G-F7). */
+  const sessionTicketRef = useRef(0);
+  /* Re-reads in the order they were sent. A change made on another phone
+     moves no ticket here, so an older poll answering after a newer one would
+     put the old take (or an open session finished elsewhere) back: it is
+     dropped instead. */
+  const readsSentRef = useRef(0);
+  const readAppliedRef = useRef(0);
+  const showSession = useCallback((next: SessionState | null) => {
+    sessionTicketRef.current += 1;
+    setSession(next);
+    // Nothing said about the session before belongs to this one.
+    setResumedFrom(null);
+    setAnglesUnreadable(false);
+  }, []);
 
   /* Never throws. A re-read that fails after an upload used to surface as
      the UPLOAD failing ("could not be added"), for a file the server had. */
   const refresh = useCallback(async (recordingSessionId: string) => {
     const savesAtStart = marksSavesRef.current;
+    const ticketAtStart = sessionTicketRef.current;
+    readsSentRef.current += 1;
+    const readNumber = readsSentRef.current;
+    const stillShown = () => sessionTicketRef.current === ticketAtStart && readNumber > readAppliedRef.current;
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/video/capture-session?recording_session_id=${encodeURIComponent(recordingSessionId)}`,
@@ -251,9 +277,13 @@ export default function TeachShadowCapturePage() {
       );
       const payload = (await response.json().catch(() => ({}))) as { session?: SessionState; error?: string };
       if (!response.ok) throw new Error(payload.error || 'Unable to read the recording session.');
+      if (!stillShown()) return;
+      readAppliedRef.current = readNumber;
       const next = payload.session;
       if (next) {
         setSession((current) => {
+          // Only the session on screen is refreshed: a Finish since leaves it off.
+          if (!current || current.recording_session_id !== next.recording_session_id) return current;
           const sameTake =
             current?.current_take && next.current_take?.capture_take_id === current.current_take.capture_take_id;
           return marksSavesRef.current !== savesAtStart && sameTake && current.current_take?.marks
@@ -263,7 +293,7 @@ export default function TeachShadowCapturePage() {
       }
       setAnglesUnreadable(false);
     } catch {
-      setAnglesUnreadable(true);
+      if (stillShown()) setAnglesUnreadable(true);
     }
   }, []);
 
@@ -346,7 +376,7 @@ export default function TeachShadowCapturePage() {
         clearTimeout(timer);
         gaveUp = true;
         if (payload.session) {
-          setSession(payload.session);
+          showSession(payload.session);
           setResumedFrom(payload.session.created_at ?? 'earlier');
         }
         setResuming(false);
@@ -360,7 +390,7 @@ export default function TeachShadowCapturePage() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [setErrorMessage]);
+  }, [setErrorMessage, showSession]);
 
   /*
    * NO ROSTER IS READ HERE, and that absence is the point of the slice.
@@ -610,7 +640,7 @@ export default function TeachShadowCapturePage() {
                   disabled={busy || resuming}
                   onClick={() => guarded(async () => {
                     const payload = await post({ action: 'create', training_context: trainingContext });
-                    setSession(payload.session as SessionState);
+                    showSession(payload.session as SessionState);
                   })}
                 >
                   Start recording session
@@ -642,7 +672,7 @@ export default function TeachShadowCapturePage() {
                   disabled={busy || resuming || !joinCodeInput.trim()}
                   onClick={() => guarded(async () => {
                     const payload = await post({ action: 'join', join_code: joinCodeInput });
-                    setSession(payload.session as SessionState);
+                    showSession(payload.session as SessionState);
                   })}
                 >
                   Join session
@@ -657,6 +687,13 @@ export default function TeachShadowCapturePage() {
                     Picked up your open session
                     {formatGymDateTime(resumedFrom) ? `, started ${formatGymDateTime(resumedFrom)}` : ''}
                     . If this is not the one you meant, press Finish session.
+                  </p>
+                ) : null}
+                {/* 17G-F8 (OVERWATCH Q2 A): only a re-read puts a closed
+                    session here, since this phone's own Finish takes it off. */}
+                {session.state !== 'open' ? (
+                  <p role="status" className="t-body mb-[var(--s3)]" data-testid="session-finished-elsewhere">
+                    This session was finished on another phone. Press Finish session to leave it.
                   </p>
                 ) : null}
                 <p className="t-eyebrow">Join code</p>
@@ -684,7 +721,11 @@ export default function TeachShadowCapturePage() {
                         : current,
                     );
                   }}
-                  onStale={() => void refresh(session.recording_session_id)}
+                  openTakeOnly
+                  onStale={(closedWords) => {
+                    if (closedWords) setErrorMessage(closedWords);
+                    void refresh(session.recording_session_id);
+                  }}
                 />
               ) : null}
 
@@ -784,7 +825,10 @@ export default function TeachShadowCapturePage() {
                     type="button"
                     className="btn btn--ghost"
                     disabled={phase !== 'idle' || busy || !take}
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => {
+                      pickerTakeRef.current = take?.capture_take_id ?? null;
+                      fileInputRef.current?.click();
+                    }}
                   >
                     {attaching ? 'Adding…' : 'Add an angle from a file'}
                   </button>
@@ -796,16 +840,18 @@ export default function TeachShadowCapturePage() {
                     onChange={(event) => {
                       const chosen = event.target.files?.[0];
                       event.target.value = '';
-                      if (chosen && take) void uploadExistingFile(chosen, take.capture_take_id);
+                      const forTake = pickerTakeRef.current;
+                      pickerTakeRef.current = null;
+                      if (chosen && forTake) void uploadExistingFile(chosen, forTake);
                     }}
                   />
                   <button
                     type="button"
                     className="btn btn--ghost"
-                    disabled={busy || phase !== 'idle'}
+                    disabled={busy || phase !== 'idle' || session.state !== 'open'}
                     onClick={() => guarded(async () => {
                       const payload = await post({ action: 'advance_take', recording_session_id: session.recording_session_id });
-                      setSession(payload.session as SessionState);
+                      showSession(payload.session as SessionState);
                       recorder.dismissLimitNotice();
                     })}
                   >
@@ -817,7 +863,7 @@ export default function TeachShadowCapturePage() {
                     disabled={busy || phase !== 'idle'}
                     onClick={() => guarded(async () => {
                       await post({ action: 'close', recording_session_id: session.recording_session_id });
-                      setSession(null);
+                      showSession(null);
                     })}
                   >
                     Finish session

@@ -197,7 +197,7 @@ export async function POST(request: NextRequest) {
      * take again (takeMarks.ts setTakeMarks).
      */
     if (action === 'set_take_marks') {
-      refuseOtherFields(body, ['capture_take_id', 'fighter_1', 'fighter_2', 'adults_only', 'shown']);
+      refuseOtherFields(body, ['capture_take_id', 'fighter_1', 'fighter_2', 'adults_only', 'shown', 'open_take_only']);
       const captureTakeId = typeof body?.capture_take_id === 'string' ? body.capture_take_id.trim() : '';
       if (!captureTakeId) throw new Error('Missing capture_take_id');
       const shown = body?.shown;
@@ -217,6 +217,10 @@ export async function POST(request: NextRequest) {
               fighter2BoxerGroupId: shownFields.fighter_2,
               adultsOnlyConfirmed: shownFields.adults_only_confirmed,
             }) as ShownTakeMarks,
+        // Sent by the capture screen only: a take closed since it was read is
+        // refused there (WRONGREC-1 PR c, OVERWATCH Q1 A). The cut screen
+        // sends nothing and marks closed takes as before.
+        ...(body?.open_take_only === true ? { requireOpenTake: true } : {}),
       });
       if (marks === 'not_applied') throw new ConflictError(MARKS_NOT_AVAILABLE);
       return NextResponse.json({ ok: true, capture_take_id: captureTakeId, marks: takeMarksWire(marks) });
