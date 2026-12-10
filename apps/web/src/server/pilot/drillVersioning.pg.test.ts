@@ -616,7 +616,7 @@ describe('drillVersioning.ts against real Postgres', () => {
 
   // TRAIN-1, 17A-F1: after an adopt the old id is an inactive earlier version. A Retire aimed at it
   // used to match that row, change nothing live and answer success while the new version stayed in use.
-  test('retiring the earlier version after an adopt is refused and the new version stays live; retiring the newest works', async () => {
+  test('retiring the inactive earlier version after an adopt is refused and the new version stays live; retiring the newest works', async () => {
     const client = await freshDatabase('ppbf_test_drillver_retire_superseded');
     activeClient = client;
     try {
@@ -657,9 +657,12 @@ describe('drillVersioning.ts against real Postgres', () => {
       const retired = await updateDrill({ organizationId: ORG_A, drillId: newDrillVersion.drill_id, active: false });
       expect(retired).toMatchObject({ drill_id: newDrillVersion.drill_id, active: false });
       expect(await activeIds()).toEqual([]);
-      // The newest version, already retired, retires again as before (idempotent).
+      // The newest version, already retired, retires again as before (idempotent); and with no
+      // version of the lineage live any more, so does the inactive earlier one (nothing is hidden).
       await expect(updateDrill({ organizationId: ORG_A, drillId: newDrillVersion.drill_id, active: false }))
         .resolves.toMatchObject({ active: false });
+      await expect(updateDrill({ organizationId: ORG_A, drillId: 'drill-jab', active: false }))
+        .resolves.toMatchObject({ drill_id: 'drill-jab', active: false });
       // Edits that do not retire are not judged by the new guard.
       await expect(updateDrill({ organizationId: ORG_A, drillId: 'drill-jab', focus: 'Edited focus' }))
         .resolves.toMatchObject({ drill_id: 'drill-jab' });

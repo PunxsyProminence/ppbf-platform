@@ -3350,7 +3350,7 @@ describe('retire after an adopt from the lineage panel', () => {
   });
 
   it('says the server refused a retire of an earlier version and never says "Retired."', async () => {
-    const refusal = 'A newer version of this drill replaced this one. Reload the page; retire the newer version instead.';
+    const refusal = 'Another version of this drill is the one in use now. Reload the page; retire that version instead.';
     global.fetch = serverThatAdopts(() => jsonResponse({ error: refusal, code: 'superseded_version' }, false, 409)) as unknown as typeof fetch;
     render(<CoachDrillLibraryPage />);
     const detail = await openReference();
