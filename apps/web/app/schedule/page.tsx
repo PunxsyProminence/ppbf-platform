@@ -1707,6 +1707,10 @@ export default function SchedulerPage() {
                           familyChildName
                             ? `${familyChildName} is marked here. Their coach can see it.`
                             : isFamily ? 'Checked in. Your coach can see you are here.' : 'Attendance saved.',
+                          // No clear after a save (OVERWATCH: B, WRONGREC-1 PR b): the
+                          // form keeps showing the mark just stored, so a second
+                          // press does not turn an Absent into Present. A switch of
+                          // athlete or class still empties it (12B-F2, 12B-F5).
                         );
                       }}
                       disabled={actionInFlight}

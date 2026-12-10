@@ -187,11 +187,16 @@ export async function POST(request: NextRequest) {
       if ((await assertCanPlaceOnPlan(principal, planId, athleteId)) === 'plan_missing') return hiddenNotFound();
       await refuseCancelledClass(principal.organizationId, (await getPlan(principal.organizationId, planId))?.class_id);
 
+      // Optional: the group the screen showed the athlete in. When sent, only
+      // that placement is removed, and none answers not found (WRONGREC-1).
+      const groupId = text(body.group_id)?.trim() || null;
       const groups = await removeAthlete({
         organizationId: principal.organizationId,
         planId,
         athleteId,
+        groupId,
       });
+      if (!groups) return hiddenNotFound();
       return NextResponse.json({ groups });
     }
 

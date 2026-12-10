@@ -167,19 +167,31 @@ export async function GET(request: NextRequest) {
         // clips are staff film study only and cannot be published (owner,
         // 2026-10-03), so the console mints no playback link for one.
         const taggedClip = clipTags.length > 0;
+        // WRONGREC-1 (10B-F1): the child on screen is the one the video is
+        // attributed to. A row drafted before create refused a mismatch
+        // (f8729bf4) can name another child; the queue then names, and checks
+        // consent for (OD-2026-10-05-016), the filmed child, never the named
+        // one. Approve still refuses the mismatch below (VIDEO_ATHLETE_MISMATCH).
+        const filmedAthleteId = videoSession?.athlete_id && videoSession.athlete_id !== publication.athlete_id
+          ? videoSession.athlete_id
+          : null;
+        const onScreenAthleteId = filmedAthleteId ?? publication.athlete_id;
+        const onScreenAthlete = filmedAthleteId
+          ? await getAthleteById(principal.organizationId, filmedAthleteId)
+          : athlete;
         // Only a 'ready' video session has bytes worth streaming -- see
         // GET /api/pilot/video/[videoId], whose SAS-url pattern this reuses
         // directly rather than round-tripping through that route.
         const playback = videoSession && videoSession.status === 'ready' && !taggedClip
-          ? await mintQueuePlayback(principal.organizationId, publication.athlete_id, videoSession.blob_path)
+          ? await mintQueuePlayback(principal.organizationId, onScreenAthleteId, videoSession.blob_path)
           : { stream_url: null, playback_blocked: null };
 
         return {
           publication_id: publication.publication_id,
           title: publication.title,
           description: publication.description,
-          athlete_id: publication.athlete_id,
-          athlete_name: athlete?.full_name ?? null,
+          athlete_id: onScreenAthleteId,
+          athlete_name: onScreenAthlete?.full_name ?? null,
           uploader_account_id: publication.submitted_by_account_id,
           // No "display name" field exists on pilot.accounts -- getSubjectIdentity
           // falls back to a formatted login_email, or the raw account id if

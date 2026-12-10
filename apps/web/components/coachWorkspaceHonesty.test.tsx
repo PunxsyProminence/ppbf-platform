@@ -2777,4 +2777,27 @@ describe('WRONGREC-1 the review form belongs to the session it was written for',
     });
     expect(screen.queryByText('Coach review saved.')).toBeNull();
   });
+
+  test('WRONGREC-1 PR b notes typed while a save is out are kept when it lands', async () => {
+    let answer: (response: Response) => void = () => {};
+    await renderWorkspace({
+      ...routes,
+      coachReviews: () => new Promise<Response>((resolve) => { answer = resolve; }),
+    });
+    openTab('Athlete Reviews');
+    await pickReviewAthlete('ath_1');
+    await typeReview('session_a1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save Coach Review/i }));
+    });
+    fireEvent.change(screen.getByLabelText('Review notes'), { target: { value: 'A second thought, not yet sent' } });
+    await act(async () => {
+      answer(jsonResponse({ ok: true }));
+    });
+    await screen.findByText('Coach review saved.');
+
+    expect((screen.getByLabelText('Review notes') as HTMLTextAreaElement).value).toBe('A second thought, not yet sent');
+    // The decision stays with the notes it was written beside.
+    expect((screen.getByLabelText('Decision') as HTMLSelectElement).value).toBe('follow_up');
+  });
 });

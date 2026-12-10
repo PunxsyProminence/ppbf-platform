@@ -309,6 +309,68 @@ describe('pilot_activity_adj_reason', () => {
   });
 });
 
+describe('WRONGREC-1 PR b: a correction that names a person lands only on that person\'s session', () => {
+  test('WRONGREC-1 PR b a session that is not the named person\'s is refused, and nothing is written', async () => {
+    const client = await freshDatabase('ppbf_test_floorhours_wrong_person');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      await insertActivity(client, 'activity-1', 60);
+
+      await expect(
+        recordActivityAdjustment({
+          organizationId: ORG_A,
+          activityId: 'activity-1',
+          personAccountId: COACH_A,
+          deltaMinutes: -10,
+          reason: 'Corrected from the class roster sheet.',
+          adjustedByAccountId: COACH_A,
+          adjustedByRole: 'coach',
+        }),
+      ).rejects.toMatchObject({ status: 409, code: 'ACTIVITY_PERSON_MISMATCH' });
+
+      const { rows } = await client.query(
+        `select count(*)::int as n from pilot.activity_log_adjustments where organization_id = $1`,
+        [ORG_A],
+      );
+      expect(rows[0].n).toBe(0);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
+  test('WRONGREC-1 PR b the session\'s own person, or no person named, is recorded as before', async () => {
+    const client = await freshDatabase('ppbf_test_floorhours_right_person');
+    try {
+      await applyMigrationTransaction(client, migrationSql);
+      await insertActivity(client, 'activity-1', 60);
+
+      const named = await recordActivityAdjustment({
+        organizationId: ORG_A,
+        activityId: 'activity-1',
+        personAccountId: ATHLETE_A,
+        deltaMinutes: -10,
+        reason: 'Corrected from the class roster sheet.',
+        adjustedByAccountId: COACH_A,
+        adjustedByRole: 'coach',
+      });
+      expect(named.activity_id).toBe('activity-1');
+      const unnamed = await recordActivityAdjustment({
+        organizationId: ORG_A,
+        activityId: 'activity-1',
+        deltaMinutes: 5,
+        reason: 'Second look at the roster sheet.',
+        adjustedByAccountId: COACH_A,
+        adjustedByRole: 'coach',
+      });
+      expect(unnamed.delta_minutes).toBe(5);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+});
+
 describe('pilot.v_floor_hours_public exposes no person-identifying column', () => {
   test('information_schema.columns confirms no person_account_id or athlete_id column', async () => {
     const client = await freshDatabase('ppbf_test_floorhours_public_no_pii');

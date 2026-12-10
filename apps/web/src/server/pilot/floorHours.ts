@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { BOARD_MINIMUM_COHORT_SIZE } from './boardSummary';
 import { query, queryOne } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
+import { ConflictError } from './errors';
 
 // pilot.activity_log_adjustments, pilot.v_activity_effective_minutes,
 // pilot.v_floor_hours_public and pilot.v_floor_hours_admin are owned by
@@ -42,6 +43,10 @@ export interface RecordActivityAdjustmentInput {
   reason: string;
   adjustedByAccountId: string;
   adjustedByRole: string;
+  /** The person the caller had this session listed under. When given, a
+   * session that is not theirs is refused (WRONGREC-1, 9A-F1). Optional, so a
+   * caller that names no person keeps its meaning. */
+  personAccountId?: string | null;
 }
 
 /**
@@ -58,6 +63,24 @@ export async function recordActivityAdjustment(
   }
   if (input.reason.trim().length < MIN_REASON_LENGTH) {
     throw new Error(`ACTIVITY_ADJUSTMENT_REASON_TOO_SHORT: reason must be at least ${MIN_REASON_LENGTH} characters`);
+  }
+  if (input.personAccountId) {
+    // A session's person is fixed when it is logged, so a check before the
+    // insert cannot be outrun by a change to it. Read through the same view
+    // listPersonActivities lists a person's sessions from, so the check is
+    // "this session is listed under the person you have open" and no new
+    // reader of the raw attendance table is added (CT-13).
+    const owned = await queryOne<{ activity_id: string }>(
+      `select activity_id from pilot.v_activity_effective_minutes
+       where organization_id = $1 and activity_id = $2 and person_account_id = $3`,
+      [input.organizationId, input.activityId, input.personAccountId],
+    );
+    if (!owned) {
+      throw new ConflictError(
+        'That session is not on the record of the person you have open, so the correction was not recorded.',
+        'ACTIVITY_PERSON_MISMATCH',
+      );
+    }
   }
 
   const adjustmentId = randomUUID();

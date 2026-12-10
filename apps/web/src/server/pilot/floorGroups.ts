@@ -188,17 +188,24 @@ export async function placeAthlete(input: {
   return listGroups(input.organizationId, input.planId);
 }
 
+/** Takes an athlete off this plan. With `groupId` (the group the screen
+ * showed them in), only a placement in that group of this plan is removed,
+ * and null answers that nothing matched (WRONGREC-1, 13F-F1); without it,
+ * any placement on the plan is removed, as before. */
 export async function removeAthlete(input: {
   organizationId: string;
   planId: string;
   athleteId: string;
-}): Promise<FloorGroupRow[]> {
-  await queryOne(
+  groupId?: string | null;
+}): Promise<FloorGroupRow[] | null> {
+  const removed = await queryOne<{ athlete_id: string }>(
     `delete from pilot.floor_plan_members
      where organization_id = $1 and plan_id = $2 and athlete_id = $3
+       and ($4::text is null or group_id = $4)
      returning athlete_id`,
-    [input.organizationId, input.planId, input.athleteId],
+    [input.organizationId, input.planId, input.athleteId, input.groupId ?? null],
   );
+  if (input.groupId && !removed) return null;
   return listGroups(input.organizationId, input.planId);
 }
 

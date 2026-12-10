@@ -400,8 +400,36 @@ describe('the real floor-group lifecycle against real rows', () => {
       await placeAthlete({ organizationId: ORG_ID, planId: plan!.plan_id, groupId: bags!.group_id, athleteId: ATHLETE_ID });
 
       const after = await removeAthlete({ organizationId: ORG_ID, planId: plan!.plan_id, athleteId: ATHLETE_ID });
-      expect(after.find((g) => g.group_id === bags!.group_id)!.members).toEqual([]);
+      expect(after!.find((g) => g.group_id === bags!.group_id)!.members).toEqual([]);
     } finally {
+      await client.end();
+    }
+  });
+
+  test('WRONGREC-1 PR b a remove naming a group removes only a placement in that group of that plan', async () => {
+    const client = await freshDatabase('floor_remove_named_group');
+    activeClient = client;
+    try {
+      await client.query(migrationSql);
+      const plan = await createPlan({ organizationId: ORG_ID, planOn: '2026-08-10', createdByAccountId: ADMIN_ID });
+      const bags = await addGroup({ organizationId: ORG_ID, planId: plan!.plan_id, groupName: 'Bags' });
+      const pads = await addGroup({ organizationId: ORG_ID, planId: plan!.plan_id, groupName: 'Pads' });
+      await placeAthlete({ organizationId: ORG_ID, planId: plan!.plan_id, groupId: bags!.group_id, athleteId: ATHLETE_ID });
+
+      // A stale screen names Pads; the athlete stands in Bags: nothing is removed.
+      const refused = await removeAthlete({
+        organizationId: ORG_ID, planId: plan!.plan_id, athleteId: ATHLETE_ID, groupId: pads!.group_id,
+      });
+      expect(refused).toBeNull();
+      const still = await listGroups(ORG_ID, plan!.plan_id);
+      expect(still.find((g) => g.group_id === bags!.group_id)!.members.map((m) => m.athlete_id)).toEqual([ATHLETE_ID]);
+
+      const removed = await removeAthlete({
+        organizationId: ORG_ID, planId: plan!.plan_id, athleteId: ATHLETE_ID, groupId: bags!.group_id,
+      });
+      expect(removed!.find((g) => g.group_id === bags!.group_id)!.members).toEqual([]);
+    } finally {
+      activeClient = null;
       await client.end();
     }
   });

@@ -216,3 +216,30 @@ describe('WRONGREC-1 an answer for the athlete chosen before', () => {
     expect(screen.queryByText(/Attendance saved\./)).toBeNull();
   });
 });
+
+// WRONGREC-1 PR b (12B-F2; OVERWATCH: B, 2026-12-10T17:09Z): after a save the
+// form keeps showing the mark just stored for that athlete and class, so a
+// second press stores the same mark; switching athlete still empties it.
+describe('WRONGREC-1 PR b a saved register mark stays on screen', () => {
+  test('WRONGREC-1 PR b after a save, the status and note stay, and a second press sends the same mark', async () => {
+    const { athletePicker } = await openAsCoach();
+    fireEvent.change(statusBox(), { target: { value: 'absent' } });
+    fireEvent.change(noteBox(), { target: { value: 'Called in sick' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    await screen.findByText('Attendance saved.');
+    expect(statusBox().value).toBe('absent');
+    expect(noteBox().value).toBe('Called in sick');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toMatchObject({ athlete_id: 'athlete-1', status: 'absent', note: 'Called in sick' });
+
+    fireEvent.change(athletePicker, { target: { value: 'athlete-2' } });
+    expect(statusBox().value).toBe('present');
+    expect(noteBox().value).toBe('');
+  });
+});
