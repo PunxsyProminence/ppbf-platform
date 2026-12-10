@@ -1270,6 +1270,28 @@ export default function AthleteWorkspace() {
   const [trainingCardUnavailable, setTrainingCardUnavailable] = useState(false);
 
   const [showGoalForm, setShowGoalForm] = useState(false);
+  // Adult or not, from the answer the athlete already gets for their own media
+  // consent (is_adult). Missing, failed or not yet read counts as a minor, so
+  // the guardian clause stays (OD-2026-10-04-010).
+  const [isAdultAthlete, setIsAdultAthlete] = useState(false);
+  useEffect(() => {
+    let live = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setIsAdultAthlete(false);
+    if (!backendAthleteId) return undefined;
+    void (async () => {
+      try {
+        const response = await fetch(`${apiBase()}/api/pilot/athlete/media-consent`, { credentials: 'include' });
+        const payload = (await response.json().catch(() => null)) as { is_adult?: unknown } | null;
+        if (live && response.ok && payload?.is_adult === true) setIsAdultAthlete(true);
+      } catch {
+        // Stays a minor.
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [backendAthleteId]);
   const [isCreatingGoal, setIsCreatingGoal] = useState(false);
   const [savingGoalProgressId, setSavingGoalProgressId] = useState<string | null>(null);
   const [newGoalTitle, setNewGoalTitle] = useState('');
@@ -4107,7 +4129,7 @@ export default function AthleteWorkspace() {
                   {WEIGHT_GOAL_CATEGORIES.includes(newGoalCategory) && (
                     <p className="t-muted">
                       Making weight is a plan you build with your coach — bring this to them and
-                      they will set it up with your guardian.
+                      they will set it up{isAdultAthlete ? '.' : ' with your guardian.'}
                     </p>
                   )}
                   <div className="flex gap-[var(--s3)]">

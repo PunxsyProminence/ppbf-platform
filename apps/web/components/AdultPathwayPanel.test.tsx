@@ -276,6 +276,40 @@ describe('AdultPathwayPanel', () => {
     expect(screen.queryByText('Set stage', { selector: 'label' })).toBeNull();
   });
 
+  it('a save whose reply was lost re-reads, says what is saved, and a second press cannot send the same tick (16G-F6)', async () => {
+    const saved = { ...ADULT, checkpoints: [...(ADULT.checkpoints as unknown[]), { stage_key: 'foundation', goal_key: 'aerobic_base', confirmed_by_name: 'Coach A', confirmed_at: '2026-10-03T15:00:00Z' }] };
+    serve(ADULT);
+    await openPanel();
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)));
+        throw new TypeError('connection lost');
+      }
+      gets.push(url);
+      return { ok: true, json: async () => saved } as Response;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tick: Aerobic base' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This is what is saved now.');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('That was not saved');
+    await waitFor(() => expect(gets).toHaveLength(2));
+    // The read shows the tick as saved: no Tick button left to press twice.
+    expect(screen.queryByRole('button', { name: 'Tick: Aerobic base' })).toBeNull();
+    expect(posts).toHaveLength(1);
+  });
+
+  it('a lost reply and a failed re-read: no claim that the saved state is shown', async () => {
+    serve(ADULT);
+    await openPanel();
+    (global.fetch as jest.Mock).mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') throw new TypeError('connection lost');
+      return { ok: false, json: async () => ({}) } as Response;
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tick: Aerobic base' }));
+    expect(await screen.findByText('This athlete’s pathway could not be read just now.')).toBeInTheDocument();
+    expect(screen.getByText('The reply was lost, so this may or may not have saved.')).toBeInTheDocument();
+    expect(screen.queryByText(/This is what is saved now/)).toBeNull();
+  });
+
   it("shows the server's refusal, and re-reads", async () => {
     serve(MINOR, { ok: false, body: { error: 'This athlete is under 18.', code: 'PATHWAY_REASON_REQUIRED' } });
     await openPanel();

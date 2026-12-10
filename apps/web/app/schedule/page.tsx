@@ -73,6 +73,8 @@ type SchedulerRegistration = {
   athlete_id: string;
   requested_by_role: SchedulerRole;
   parent_reviewed: boolean;
+  /** False only for an adult's own registration (the server decides); missing counts as true. */
+  parent_review_applies?: boolean;
   status: 'registered' | 'waitlisted' | 'cancelled';
   created_at: string;
 };
@@ -147,6 +149,8 @@ type SchedulerResponse = {
   ok: boolean;
   role: SchedulerRole;
   athlete_id?: string | null;
+  /** An athlete reading their own schedule and is an adult (the server decides). */
+  viewer_is_adult?: boolean;
   classes: SchedulerClass[];
   registrations: SchedulerRegistration[];
   coaching_requests: SchedulerCoachingRequest[];
@@ -376,6 +380,8 @@ const PREVIOUS_CHILD_SEND_FAILED =
 export default function SchedulerPage() {
   const [role, setRole] = useState<SchedulerRole | null>(null);
   const [athleteId, setAthleteId] = useState<string>('');
+  // An adult athlete on their own schedule: no parent-review box (the server decides; unknown is false).
+  const [viewerIsAdult, setViewerIsAdult] = useState(false);
   const [athletes, setAthletes] = useState<AthleteRow[]>([]);
   // An athlete reads no roster (F-117): only their own record, so their own
   // rows carry their name and every other id stays as it is.
@@ -530,6 +536,7 @@ export default function SchedulerPage() {
 
       setClasses(scheduler.classes || []);
       setRegistrations(scheduler.registrations || []);
+      setViewerIsAdult(scheduler.viewer_is_adult === true);
       setCoachingRequests(scheduler.coaching_requests || []);
       setAttendance(scheduler.attendance || []);
       schedulerRead = true;
@@ -1753,11 +1760,12 @@ export default function SchedulerPage() {
                   ) : null}
                 </article>
 
+                {viewerIsAdult && !schedulerFailed && registrations.length === 0 && attendance.length === 0 ? null : (
                 <article className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
                   {/* Titled by what it lists for staff (CF-26; Overwatch Q2 = A on #2043):
                       a coach has nothing to review here. The family title is unchanged. */}
                   <h3 className="t-command" style={{ fontSize: 'var(--t-md)' }}>
-                    {isFamily ? 'Parent Review and Records' : 'Registrations and attendance'}
+                    {isFamily && !viewerIsAdult ? 'Parent Review and Records' : 'Registrations and attendance'}
                   </h3>
                   <div className="mt-3 space-y-2 max-h-[340px] overflow-y-auto">
                     {schedulerFailed ? (
@@ -1775,8 +1783,10 @@ export default function SchedulerPage() {
                             item.status,
                           )}
                         </p>
-                        <p className="text-[color:var(--bone-300)]">Parent reviewed: {item.parent_reviewed ? 'Yes' : 'No'}</p>
-                        {roleCanManageParents(role) && !item.parent_reviewed ? (
+                        {item.parent_review_applies === false ? null : (
+                          <p className="text-[color:var(--bone-300)]">Parent reviewed: {item.parent_reviewed ? 'Yes' : 'No'}</p>
+                        )}
+                        {item.parent_review_applies !== false && roleCanManageParents(role) && !item.parent_reviewed ? (
                           <button
                             type="button"
                             onClick={() =>
@@ -1805,6 +1815,7 @@ export default function SchedulerPage() {
                     ))}
                   </div>
                 </article>
+                )}
               </section>
 
               <section className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] p-[var(--s5)]">
