@@ -27,6 +27,7 @@ import { Client } from 'pg';
 
 import type { PilotPrincipal } from './auth';
 import { requirePrincipal } from '@/src/server/pilot/http';
+import { deletePilotVideoFile, uploadPilotVideoFile } from '@/src/server/pilot/blob';
 import { POST as uploadPOST } from '@/app/api/pilot/video/upload/route';
 import { GET as capGET, POST as capPOST } from '@/app/api/pilot/video/capture-session/route';
 
@@ -545,6 +546,109 @@ describe('before the capture-take-marks migration', () => {
       expect(take).toEqual({ status: 409, body: { error: 'Take marks are not available until the database is updated' } });
       const file = await cap({ action: 'set_file_marks', video_session_id: up.body.video_session_id, camera_angle: 'side' });
       expect(file).toEqual({ status: 409, body: { error: 'Take marks are not available until the database is updated' } });
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('WRONGREC-1 PR c: a closed take gets no file and, from the capture screen, no marks', () => {
+  const takeRows = (client: Client) =>
+    client.query(`select count(*)::int as n from pilot.video_sessions where capture_take_id = 'take-marks'`);
+
+  test('WRONGREC-1 PR c from the capture screen a closed take\'s marks are refused (409 TAKE_CLOSED) and left as they were', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const a = await newBoxer();
+      expect((await cap({ action: 'advance_take', recording_session_id: 'rs-marks' })).status).toBe(200);
+      const refused = await cap({
+        action: 'set_take_marks', capture_take_id: 'take-marks', fighter_1: a, fighter_2: null, adults_only: true,
+        shown: SHOWN_NOTHING, open_take_only: true,
+      });
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({
+        error: 'That take has closed, so these marks were not saved. The screen now shows the current take.',
+        code: 'TAKE_CLOSED',
+      });
+      const { rows } = await client.query(
+        `select fighter_1_boxer_group_id, adults_only_confirmed_at from pilot.capture_takes where capture_take_id = 'take-marks'`,
+      );
+      expect(rows).toEqual([{ fighter_1_boxer_group_id: null, adults_only_confirmed_at: null }]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('WRONGREC-1 PR c from the cut screen (no open_take_only) a closed take is marked as before (PUNCH-1 Q3 A)', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const a = await newBoxer();
+      expect((await cap({ action: 'advance_take', recording_session_id: 'rs-marks' })).status).toBe(200);
+      const saved = await cap({
+        action: 'set_take_marks', capture_take_id: 'take-marks', fighter_1: a, fighter_2: null, adults_only: true, shown: SHOWN_NOTHING,
+      });
+      expect(saved.status).toBe(200);
+      const { rows } = await client.query(
+        `select fighter_1_boxer_group_id, adults_only_confirmed_at is not null as confirmed from pilot.capture_takes where capture_take_id = 'take-marks'`,
+      );
+      expect(rows).toEqual([{ fighter_1_boxer_group_id: a, confirmed: true }]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('WRONGREC-1 PR c a take closed while the bytes were stored gets no row, a 409, and the bytes removed', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      (uploadPilotVideoFile as jest.Mock).mockImplementationOnce(async () => {
+        // Next take on another phone, while this file was on its way to storage.
+        mockRequirePrincipal.mockResolvedValueOnce(COACH_A);
+        await capPOST(jsonRequest({ action: 'advance_take', recording_session_id: 'rs-marks' }));
+      });
+      (deletePilotVideoFile as jest.Mock).mockClear();
+      const { status, body } = await upload({ camera_angle: 'front_45' });
+      expect(status).toBe(409);
+      expect(body).toEqual({ error: 'That attempt is already closed. Start the next take and record again.' });
+      expect((await takeRows(client)).rows).toEqual([{ n: 0 }]);
+      expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('WRONGREC-1 PR c an upload that meets a Next take still in progress waits for it, then is refused', async () => {
+    const client = await freshDatabase(FULL);
+    const closer = new Client({ connectionString: connectionStringFor(`ppbf_marks_routes_${databaseCount}`) });
+    await closer.connect();
+    try {
+      let committed = false;
+      (uploadPilotVideoFile as jest.Mock).mockImplementationOnce(async () => {
+        // The order advanceTake takes: the session row, then the take. Not yet committed.
+        await closer.query('begin');
+        await closer.query(`select 1 from pilot.recording_sessions where recording_session_id = 'rs-marks' for update`);
+        await closer.query(`update pilot.capture_takes set state = 'closed', closed_at = now() where capture_take_id = 'take-marks'`);
+        setTimeout(() => {
+          committed = true;
+          void closer.query('commit');
+        }, 400);
+      });
+      const { status } = await upload({});
+      expect(committed).toBe(true);
+      expect(status).toBe(409);
+      expect((await takeRows(client)).rows).toEqual([{ n: 0 }]);
+    } finally {
+      await closer.end();
+      await client.end();
+    }
+  });
+
+  test('WRONGREC-1 PR c a take still open when the row goes in stores the file on it, with its facts, as before', async () => {
+    const client = await freshDatabase(FULL);
+    try {
+      const { status, body } = await upload({ camera_angle: 'front_45' });
+      expect(status).toBe(202);
+      expect(body.file_marks).toEqual({ camera_angle: 'saved', camera_height: 'not_sent', frame_size: 'not_sent' });
+      expect((await takeRows(client)).rows).toEqual([{ n: 1 }]);
     } finally {
       await client.end();
     }

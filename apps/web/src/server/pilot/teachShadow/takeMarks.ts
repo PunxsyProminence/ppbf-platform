@@ -316,8 +316,14 @@ export async function setTakeMarks(input: {
   fighter2BoxerGroupId: string | null;
   adultsOnly: boolean;
   shown: ShownTakeMarks;
+  /** The capture screen marks only the take it is filming (WRONGREC-1 PR c,
+   * OVERWATCH Q1 A): a take that has closed since its screen last read it is
+   * refused, so this pair's boxers never land on the pair before. The cut
+   * screen sends nothing and goes on marking closed takes (PUNCH-1 Q3 A). */
+  requireOpenTake?: boolean;
 }): Promise<TakeMarks | NotApplied> {
   const { principal, captureTakeId, fighter1BoxerGroupId: fighter1, fighter2BoxerGroupId: fighter2, adultsOnly, shown } = input;
+  const requireOpenTake = input.requireOpenTake === true;
   if (!isBoxerId(fighter1) || !isBoxerId(fighter2)) throw new ValidationError('A boxer is chosen from the gym list');
   if (fighter2 !== null && fighter1 === null) throw new ValidationError('Fighter 2 needs a Fighter 1');
   if (fighter2 !== null && fighter2 === fighter1) throw new ValidationError('Fighter 1 and Fighter 2 are different boxers');
@@ -367,6 +373,7 @@ export async function setTakeMarks(input: {
             and fighter_1_boxer_group_id is not distinct from $6::text
             and fighter_2_boxer_group_id is not distinct from $7::text
             and (adults_only_confirmed_at is not null) = $8::boolean
+            and ($9::boolean is not true or state = 'open')
           returning coalesce(adults_only_confirmed_at = now(), false) as confirmed_in_this_write`,
         [
           principal.organizationId,
@@ -377,14 +384,21 @@ export async function setTakeMarks(input: {
           shown.fighter1BoxerGroupId,
           shown.fighter2BoxerGroupId,
           shown.adultsOnlyConfirmed,
+          requireOpenTake,
         ],
       );
       if (updated.rows.length !== 1) {
-        const take = await client.query(
-          'select 1 from pilot.capture_takes where organization_id = $1 and capture_take_id = $2',
+        const take = await client.query<{ state: string }>(
+          'select state from pilot.capture_takes where organization_id = $1 and capture_take_id = $2',
           [principal.organizationId, captureTakeId],
         );
         if (take.rows.length === 0) throw new NotFoundError('Not found');
+        if (requireOpenTake && take.rows[0].state !== 'open') {
+          throw new ConflictError(
+            'That take has closed, so these marks were not saved. The screen now shows the current take.',
+            'TAKE_CLOSED',
+          );
+        }
         throw new ConflictError('These marks were changed on another screen. Reload them and try again.');
       }
       const read = await client.query<TakeMarksRow>(

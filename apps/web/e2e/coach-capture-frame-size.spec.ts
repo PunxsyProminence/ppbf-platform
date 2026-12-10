@@ -169,7 +169,9 @@ test('a chosen portrait file is uploaded with the size it was drawn at, sides th
     return btoa(binary);
   });
 
-  await page.locator('input[type="file"]').setInputFiles({
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Add an angle from a file' }).click();
+  await (await chooser).setFiles({
     name: 'portrait.webm',
     mimeType: 'video/webm',
     buffer: Buffer.from(base64, 'base64'),
