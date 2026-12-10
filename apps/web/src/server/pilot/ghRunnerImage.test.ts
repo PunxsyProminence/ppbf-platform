@@ -65,9 +65,9 @@ function ctx(entry: string, over: Record<string, string> = {}): Record<string, s
 }
 
 describe('job-started-guard.sh: allows exactly our jobs', () => {
-  it('lists the 26 database jobs', () => {
-    expect(allowed).toHaveLength(26);
-    expect(new Set(allowed).size).toBe(26);
+  it('lists the 28 database jobs', () => {
+    expect(allowed).toHaveLength(28);
+    expect(new Set(allowed).size).toBe(28);
   });
 
   it.each(allowed)('allows %s on workflow_dispatch and on schedule', (entry) => {
