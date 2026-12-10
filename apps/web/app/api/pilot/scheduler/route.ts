@@ -14,7 +14,8 @@ import {
 import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
 import { gymDayIso, parseInstantAsGymTime } from '@/src/lib/gymTime';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
-import { sanitizedSqlState } from '@/src/server/pilot/db';
+import { query, sanitizedSqlState } from '@/src/server/pilot/db';
+import { isMinor } from '@/src/lib/minorAge';
 import { ForbiddenError, ValidationError } from '@/src/server/pilot/errors';
 import { guardianAthleteIds } from '@/src/server/pilot/guardianAccess';
 import { getSafetyGateDefinition, recordSafetyGateEvaluation } from '@/src/server/pilot/safetyGateMatrix';
@@ -700,6 +701,31 @@ function filterStateForActor(
   return { classes, registrations: [], coaching_requests: [], attendance: [] };
 }
 
+/**
+ * Which of these athletes are adults, by date of birth read here and never
+ * returned (the same pattern as athleteTrackStart.ts). Same organization and
+ * the same athletes the caller's registrations already name; an athlete not
+ * found, or with no usable date of birth, is NOT in the set (treated as a
+ * minor, OD-2026-10-04-010). A failed read answers the same way, so the
+ * parent-review line stays.
+ */
+async function adultAthleteIds(organizationId: string, athleteIds: string[]): Promise<Set<string>> {
+  const adults = new Set<string>();
+  if (athleteIds.length === 0) return adults;
+  try {
+    const rows = await query<{ athlete_id: string; dob: string | null }>(
+      `select athlete_id, to_char(dob, 'YYYY-MM-DD') as dob from pilot.athletes
+        where organization_id = $1 and athlete_id = any($2::text[]) and deleted_at is null`,
+      [organizationId, athleteIds],
+    );
+    const now = new Date();
+    for (const row of rows) if (!isMinor(row.dob, now)) adults.add(row.athlete_id);
+  } catch {
+    // Unknown counts as a minor: nothing is hidden on a failed read.
+  }
+  return adults;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -736,13 +762,24 @@ export async function GET(request: NextRequest) {
     // earlier would have taken the coach's own ownership test away from it.
     const family = isFamilyReader(actor);
     const cancellable = family ? new Set<string>() : await cancellableClassIds(actor, classes);
+    // parent_review_applies: false only for an adult's own registration, where
+    // a parent's review has no meaning. viewer_is_adult: an athlete reading
+    // their own schedule. Booleans only; no date of birth leaves the server.
+    const adults = await adultAthleteIds(actor.organizationId, [
+      ...new Set([...filtered.registrations.map((row) => row.athlete_id), ...(actor.role === 'athlete' && actor.athleteId ? [actor.athleteId] : [])]),
+    ]);
+    const registrations = (family ? filtered.registrations.map(familyRegistration) : filtered.registrations).map((row) => ({
+      ...row,
+      parent_review_applies: !adults.has(row.athlete_id),
+    }));
 
     return NextResponse.json({
       ok: true,
       role: actor.role,
       athlete_id: actor.athleteId,
+      viewer_is_adult: actor.role === 'athlete' && actor.athleteId ? adults.has(actor.athleteId) : false,
       classes: family ? classes.map(familyClass) : classes.map((item) => ({ ...item, can_cancel: cancellable.has(item.class_id) })),
-      registrations: family ? filtered.registrations.map(familyRegistration) : filtered.registrations,
+      registrations,
       coaching_requests: family
         ? filtered.coaching_requests.map((row) => familyCoachingRequest(row, actor))
         : filtered.coaching_requests,

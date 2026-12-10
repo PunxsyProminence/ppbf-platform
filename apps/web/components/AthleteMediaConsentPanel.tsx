@@ -4,7 +4,7 @@ import { useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 
-import { ADULT_MEDIA_FRAMES_WORDS } from './mediaConsentWords';
+import { ADULT_MEDIA_FRAMES_WORDS, ADULT_PLAYBACK_WORDS } from './mediaConsentWords';
 
 // The adult athlete's own photo and video consent (OD-2026-10-08-015: at 18 a
 // guardian's consent stops counting for anything new, and the athlete decides
@@ -213,7 +213,7 @@ export default function AthleteMediaConsentPanel() {
                 </label>
                 {coversVideo === false && (
                   <p style={{ fontSize: 'var(--t-sm)', color: 'var(--bone-300)' }}>
-                    Photos only takes down any video of you that is already published.
+                    Photos only takes down any video of you that is already published. {ADULT_PLAYBACK_WORDS}
                   </p>
                 )}
               </fieldset>
@@ -229,7 +229,7 @@ export default function AthleteMediaConsentPanel() {
               {view.consent?.status.trim().toLowerCase() !== 'withdrawn' && (
                 confirmWithdraw ? (
                   <div className="space-y-[var(--s2)]" role="group" aria-label="Say no to photos and video">
-                    <p className="t-data">Saying no takes down your published videos, and nothing new of you is published.</p>
+                    <p className="t-data">Saying no takes down your published videos, and nothing new of you is published. {ADULT_PLAYBACK_WORDS}</p>
                     <div className="flex gap-[var(--s2)]">
                       <button type="button" className="btn btn--danger" disabled={busy} onClick={() => void send({ decision: 'withdraw' })}>
                         Say no and take them down
