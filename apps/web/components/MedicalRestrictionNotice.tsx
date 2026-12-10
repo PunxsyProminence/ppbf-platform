@@ -130,11 +130,10 @@ export default function MedicalRestrictionNotice() {
       if (signal.aborted) return;
       // Not this member's own view: signed out (401), not an athlete (403),
       // or no live record (404). The mounts are athlete-only, so these are
-      // edge cases; there is no member's restriction to report, so none is shown.
-      if (response.status === 401 || response.status === 403 || response.status === 404) {
-        setRead(null);
-        return;
-      }
+      // edge cases; there is no member's restriction to report. As on the first
+      // read, these leave the screen as it is: an expired session on return is
+      // not a statement that no restriction is in force.
+      if (response.status === 401 || response.status === 403 || response.status === 404) return;
       if (!response.ok) {
         setRead({ kind: 'unread' });
         return;

@@ -524,11 +524,15 @@ function OwnBodyMass({ onCorrected }: { onCorrected: () => void }) {
 
   // Read on mount and again when the screen comes back into view, so a coach's
   // body-mass correction reaches an open panel (REREAD-1). The newest read wins.
+  // Only the newest answer lands: a read begun before a correction must not
+  // put the pre-correction weight back.
+  const newest = useRef(0);
   const readAgain = useCallback(async (signal: AbortSignal) => {
+    const mine = ++newest.current;
     try {
       const response = await fetch(`${apiBase()}${path}`, { method: 'GET', credentials: 'include', signal });
       const payload = response?.ok ? ((await response.json()) as { body_mass?: unknown }) : null;
-      if (!signal.aborted) accept(payload?.body_mass ?? null);
+      if (!signal.aborted && mine === newest.current) accept(payload?.body_mass ?? null);
     } catch {
       // No weight shown.
     }
@@ -549,6 +553,7 @@ function OwnBodyMass({ onCorrected }: { onCorrected: () => void }) {
           const result = await postBodyMassCorrection(path, { observation_id: entry.observation_id }, value, unit);
           if (result.ok) {
             onCorrected();
+            newest.current += 1;
             if (result.payload) accept(result.payload.body_mass ?? null);
           }
           return result;

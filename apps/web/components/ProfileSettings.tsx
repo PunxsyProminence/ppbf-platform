@@ -75,10 +75,14 @@ export default function ProfileSettings() {
   // replace a card they can see with an error for a failed background read.
   const savedNickname = useRef('');
   const loadedOnce = useRef(false);
+  // Only the newest read lands: a background read begun before a save must not
+  // put back what the save's own read has already replaced.
+  const loadSeq = useRef(0);
 
   // Called with a signal by the re-read hook (mount, screen back in view), and
   // with none by "Try again" and after a save.
   const load = useCallback(async (signal?: AbortSignal) => {
+    const mine = ++loadSeq.current;
     try {
       if (!signal) setLoadError(null);
       const response = await fetch(`${apiBase()}/api/pilot/profile/me`, { credentials: 'include', signal });
@@ -87,7 +91,7 @@ export default function ProfileSettings() {
         settings?: ProfileSettingsPayload;
         card?: FightCardPayload | null;
       };
-      if (signal?.aborted) return;
+      if (signal?.aborted || mine !== loadSeq.current) return;
       setLoadError(null);
       if (payload.settings) {
         const previousSaved = savedNickname.current;
@@ -99,7 +103,7 @@ export default function ProfileSettings() {
       setCard(payload.card ?? null);
       loadedOnce.current = true;
     } catch (error) {
-      if (signal?.aborted) return;
+      if (signal?.aborted || mine !== loadSeq.current) return;
       // A failed background re-read keeps the card the person is looking at.
       if (signal && loadedOnce.current) return;
       setLoadError(error instanceof Error ? error.message : 'Could not load your card.');

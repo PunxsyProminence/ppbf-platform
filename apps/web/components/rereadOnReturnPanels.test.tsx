@@ -125,6 +125,15 @@ describe('20G-F2: the medical restriction notice', () => {
     expect(screen.queryByTestId('restricted-mark')).toBeNull();
   });
 
+  test('an expired session on return (401) leaves a restriction on screen, never "none"', async () => {
+    serve({ ok: true, medical_restriction: IN_FORCE });
+    await mount(<MedicalRestrictionNotice />);
+    expect(screen.getByTestId('restricted-mark')).toBeInTheDocument();
+    global.fetch = jest.fn(async () => ({ ok: false, status: 401, json: async () => ({}) }) as unknown as Response) as unknown as typeof fetch;
+    await comeBack();
+    expect(screen.getByTestId('restricted-mark')).toBeInTheDocument();
+  });
+
   test('a read that then fails shows the one neutral line, never "none"', async () => {
     serve({ ok: true, medical_restriction: IN_FORCE });
     await mount(<MedicalRestrictionNotice />);
@@ -224,6 +233,80 @@ describe('20B-F6: the check-in panel body mass', () => {
     answer = read(152.4);
     await comeBack();
     expect(screen.getByTestId('own-body-mass').textContent).toContain('Your latest body mass: 152.4 lb');
+  });
+});
+
+describe('a write is not undone by a re-read that started before it', () => {
+  const entry = (id: string, pounds: number) => ({ observation_id: id, kilograms: 0, pounds, observed_at: '2026-10-04T17:00:00.000Z' });
+  const body = (pounds: number) => ({ body_mass: { latest: entry('obs-1', pounds), correctable_entries: [entry('obs-1', pounds)] } });
+  const today = {
+    check_in_id: 'ci-1', athlete_id: 'ath-1', organization_id: 'org-1', checked_in_on: '2026-10-04',
+    energy: null, soreness: null, focus: null, sleep_hours: null, hydration: null, motivation: null,
+    mental_clarity: null, stress: null, nutrition_compliance: null, note: '', created_at: '2026-10-04T17:00:00.000Z',
+  };
+
+  test('a slow body-mass read answering after the correction does not put the old weight back', async () => {
+    let slow: ((value: unknown) => void) | null = null;
+    let reads = 0;
+    global.fetch = jest.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ corrected: {}, ...body(152.4) }) } as unknown as Response);
+      }
+      reads += 1;
+      if (reads === 2) {
+        return new Promise<Response>((resolve) => {
+          slow = (value) => resolve({ ok: true, status: 200, json: async () => value } as unknown as Response);
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => body(15.2) } as unknown as Response);
+    }) as unknown as typeof fetch;
+    await mount(<AthleteCheckInPanel today={today as never} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />);
+    await screen.findByTestId('own-body-mass');
+    await comeBack(); // read 2 is now in flight and slow
+    fireEvent.click(screen.getByRole('button', { name: /^Correct the 15.2 lb entry/ }));
+    fireEvent.change(screen.getByLabelText('Correct weight'), { target: { value: '152.4' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save correction' }));
+    });
+    expect(screen.getByTestId('own-body-mass').textContent).toContain('152.4 lb');
+    await act(async () => {
+      slow!(body(15.2));
+    });
+    expect(screen.getByTestId('own-body-mass').textContent).toContain('152.4 lb');
+    expect(screen.getByTestId('own-body-mass').textContent).not.toContain('15.2 lb');
+  });
+
+  test('a slow profile read answering after a save does not put the pre-save card back', async () => {
+    const card = (state: string, hasPhoto: boolean) => ({
+      settings: { nickname: null, nickname_locked: false, corner: 'red', program: 'fitness', has_photo: hasPhoto, photo_review_state: state },
+      card: null,
+    });
+    let slow: ((value: unknown) => void) | null = null;
+    let gets = 0;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response);
+      // The alert switches on the page read their own routes; only the card read counts.
+      if (!String(input).endsWith('/api/pilot/profile/me')) return Promise.resolve({ ok: true, status: 200, json: async () => ({}) } as unknown as Response);
+      gets += 1;
+      if (gets === 2) {
+        return new Promise<Response>((resolve) => {
+          slow = (value) => resolve({ ok: true, status: 200, json: async () => value } as unknown as Response);
+        });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => (gets === 1 ? card('pending_review', true) : card('none', false)) } as unknown as Response);
+    }) as unknown as typeof fetch;
+    await mount(<ProfileSettings />);
+    await screen.findByText(/Only you can see this until/);
+    await comeBack(); // read 2 in flight and slow
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove photo' }));
+    });
+    expect(screen.queryByText(/Only you can see this until/)).toBeNull();
+    await act(async () => {
+      slow!(card('pending_review', true));
+    });
+    expect(screen.queryByText(/Only you can see this until/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove photo' })).toBeNull();
   });
 });
 
