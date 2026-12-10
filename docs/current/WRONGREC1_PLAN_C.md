@@ -75,6 +75,7 @@ Tests:
 - `src/server/pilot/captureMarksRoutes.pg.test.ts`
 - `src/server/pilot/intakeCasePrimaryAthlete.pg.test.ts`
 - `app/api/pilot/intake/review-action/route.test.ts`
+- `e2e/coach-capture-frame-size.spec.ts` (added on OVERWATCH: A, issuecomment-7598909255: its one file case now presses "Add an angle from a file" and chooses the file through the file chooser, because the picker binding no longer takes a file set on the hidden input; what the case checks is unchanged)
 
 Docs: `docs/current/WRONGREC1_PLAN_C.md` (this plan).
 
