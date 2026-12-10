@@ -2619,6 +2619,34 @@
     }
   },
   {
+    "id": "app/api/pilot/athlete/assessments/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/athlete/assessments",
+    "gate": "requirePrincipal + requireRole(athlete) + assertActorCanAccessAthlete + adult by stored dob (isMinor)",
+    "rolesAdmitted": [
+      "athlete"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "An adult athlete's own assessment results, read only (20D-F1 A, ADULTTESTS-1). Athlete id from session; an athlete_id parameter other than the caller's own is refused. Then assertActorCanAccessAthlete, then the stored dob through isMinor (unknown = minor, OD-2026-10-04-010). A minor, an unknown age, another athlete, another gym or no record all get one identical 403. Results only by an allowlist: no staff note, assessor, record id or account id; the dob is never returned.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "athlete"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/athlete/chat/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/athlete/chat",
