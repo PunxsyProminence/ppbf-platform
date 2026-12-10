@@ -4,7 +4,7 @@
 
 import type { ReactNode } from 'react';
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import AthleteConsentAuditPage from './page';
 
@@ -581,7 +581,9 @@ describe('the open recorder after a re-read or a late save (CONSENTFIX-1)', () =
     const form = picker.closest('td') as HTMLElement;
     fireEvent.click(within(form).getByRole('button', { name: 'Record' }));
     fireEvent.change(picker, { target: { value: 'p-3a' } });
-    save.resolve(jsonResponse({ error: 'Refused for the first guardian' }, false));
+    await act(async () => {
+      save.resolve(jsonResponse({ error: 'Refused for the first guardian' }, false));
+    });
 
     await waitFor(() => expect(within(form).getByRole('button', { name: 'Record' })).toBeTruthy());
     // Under the other guardian it names the guardian it was for, never read as theirs.
@@ -604,7 +606,9 @@ describe('the open recorder after a re-read or a late save (CONSENTFIX-1)', () =
     const firstForm = (await screen.findByRole('combobox', { name: /Guardian/ })).closest('td') as HTMLElement;
     fireEvent.click(within(firstForm).getByRole('button', { name: 'Record' }));
     fireEvent.click(within(screen.getByText('Cleared Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
-    save.resolve(jsonResponse({ error: 'Refused for the partial athlete' }, false));
+    await act(async () => {
+      save.resolve(jsonResponse({ error: 'Refused for the partial athlete' }, false));
+    });
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
     // Not under the other athlete.
@@ -631,7 +635,11 @@ describe('the open recorder after a re-read or a late save (CONSENTFIX-1)', () =
     fireEvent.click(within(screen.getByText('Cleared Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
     expect(((await screen.findByRole('combobox', { name: /Guardian/ })) as HTMLSelectElement).value).toBe('p-2');
 
-    save.resolve(jsonResponse({ ok: true }));
+    await act(async () => {
+
+      save.resolve(jsonResponse({ ok: true }));
+
+    });
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
     expect((screen.getByRole('combobox', { name: /Guardian/ }) as HTMLSelectElement).value).toBe('p-2');

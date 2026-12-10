@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { ReactNode } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 
 import ConsentPage from './page';
@@ -516,6 +516,8 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
     // Nothing to send for the new athlete until a signer is typed.
     expect((screen.getByRole('button', { name: /record consent for sample athlete two/i }) as HTMLButtonElement).disabled).toBe(true);
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/domain-upsert'))).toBe(false);
+    // Let the newly picked athlete's register read answer inside the test.
+    await screen.findByText('Nothing filed yet.');
   });
 
   test("one athlete's \"Recorded.\" does not show under another, even when the save answers after the change", async () => {
@@ -529,7 +531,9 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
     fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'A Signer' } });
     fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
-    upsert.resolve(jsonResponse({ ok: true, entity_id: 'waiver-1' }));
+    await act(async () => {
+      upsert.resolve(jsonResponse({ ok: true, entity_id: 'waiver-1' }));
+    });
 
     await waitFor(() => expect(screen.getByRole('button', { name: /record consent for sample athlete two/i })).toBeTruthy());
     await new Promise((r) => setTimeout(r, 0));
@@ -537,6 +541,8 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
     // The save went to the athlete it was typed for.
     const sent = fetchMock.mock.calls.filter(([u]) => String(u).includes('/domain-upsert'));
     expect(JSON.parse(String(sent[0][1]?.body)).athlete_id).toBe('ath-001');
+    // Let the newly picked athlete's register read answer inside the test.
+    await screen.findByText('Nothing filed yet.');
   });
 
   test("a save that fails after the desk moved on still says Not recorded when that athlete is picked again", async () => {
@@ -550,7 +556,9 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
     fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'A Signer' } });
     fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
-    upsert.resolve(jsonResponse({ error: 'Refused for athlete one' }, false));
+    await act(async () => {
+      upsert.resolve(jsonResponse({ error: 'Refused for athlete one' }, false));
+    });
 
     await waitFor(() =>
       expect((screen.getByRole('button', { name: /record consent for sample athlete two/i }) as HTMLButtonElement).disabled).toBe(true),
@@ -561,6 +569,8 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-001' } });
     expect(screen.getByText('Refused for athlete one')).toBeTruthy();
     expect(screen.getByText('Not recorded')).toBeTruthy();
+    // Let the newly picked athlete's register read answer inside the test.
+    await screen.findByText('Nothing filed yet.');
   });
 
   test("a save for another athlete does not erase this athlete's refusal", async () => {
@@ -579,7 +589,9 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
     fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'A Signer' } });
     fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
-    upsertA.resolve(jsonResponse({ error: 'Refused for athlete one' }, false));
+    await act(async () => {
+      upsertA.resolve(jsonResponse({ error: 'Refused for athlete one' }, false));
+    });
     await waitFor(() =>
       expect((screen.getByRole('button', { name: /record consent for sample athlete two/i }) as HTMLButtonElement).disabled).toBe(true),
     );
@@ -592,6 +604,8 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
 
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-001' } });
     expect(screen.getByText('Refused for athlete one')).toBeTruthy();
+    // Let the newly picked athlete's register read answer inside the test.
+    await screen.findByText('Nothing filed yet.');
   });
 
   test("a save that answers after the form was started again does not wipe the waiver typed since", async () => {
@@ -609,7 +623,11 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
     fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'Second Signer' } });
     fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Second paper' } });
 
-    upsert.resolve(jsonResponse({ ok: true, entity_id: 'waiver-1' }));
+    await act(async () => {
+
+      upsert.resolve(jsonResponse({ ok: true, entity_id: 'waiver-1' }));
+
+    });
     await screen.findByText('Recorded.');
     expect((screen.getByLabelText('Who signed') as HTMLInputElement).value).toBe('Second Signer');
     expect((screen.getByLabelText('Notes') as HTMLTextAreaElement).value).toBe('Second paper');
@@ -632,12 +650,16 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
 
     // A's read is still out; pick B, B answers first.
     fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
-    reads['ath-002'].resolve(jsonResponse({ ok: true, waivers: [B_WAIVER] }));
+    await act(async () => {
+      reads['ath-002'].resolve(jsonResponse({ ok: true, waivers: [B_WAIVER] }));
+    });
     await screen.findByText('B Guardian');
     expect(screen.getByText(/Consent records for Sample Athlete Two/)).toBeTruthy();
 
     // A's late read lands last: dropped.
-    reads['ath-001'].resolve(jsonResponse({ ok: true, waivers: [A_WAIVER] }));
+    await act(async () => {
+      reads['ath-001'].resolve(jsonResponse({ ok: true, waivers: [A_WAIVER] }));
+    });
     await new Promise((r) => setTimeout(r, 0));
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByText('A Signer')).toBeNull();
@@ -662,7 +684,11 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
     // Not loaded is not "nothing on file".
     expect(screen.queryByText('Nothing filed yet.')).toBeNull();
 
-    bRead.resolve(jsonResponse({ ok: true, waivers: [] }));
+    await act(async () => {
+
+      bRead.resolve(jsonResponse({ ok: true, waivers: [] }));
+
+    });
     await screen.findByText('Nothing filed yet.');
   });
 });
