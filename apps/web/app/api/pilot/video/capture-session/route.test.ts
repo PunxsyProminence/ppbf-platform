@@ -765,3 +765,45 @@ describe('the take marks: what reaches the module, and reads that fail', () => {
     }
   });
 });
+
+describe('WRONGREC-1 PR c: the capture screen asks for an open take (OVERWATCH Q1 A)', () => {
+  const body = (extra: Record<string, unknown>) =>
+    jsonRequest({
+      action: 'set_take_marks',
+      capture_take_id: 'take-1',
+      fighter_1: 'g-a',
+      fighter_2: null,
+      adults_only: false,
+      shown: { fighter_1: null, fighter_2: null, adults_only_confirmed: false },
+      ...extra,
+    });
+  const MARKED = { captureTakeId: 'take-1', fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null };
+
+  test('WRONGREC-1 PR c open_take_only: true reaches the module as requireOpenTake', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    mockSetMarks.mockResolvedValueOnce(MARKED);
+    const response = await POST(body({ open_take_only: true }));
+    expect(response.status).toBe(200);
+    expect(mockSetMarks.mock.calls[0][0]).toMatchObject({ captureTakeId: 'take-1', requireOpenTake: true });
+  });
+
+  test.each([['absent', undefined], ['the string "true"', 'true'], ['false', false]])(
+    'WRONGREC-1 PR c open_take_only %s passes no requireOpenTake, so a closed take is marked as before',
+    async (_label, value) => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+      mockSetMarks.mockResolvedValueOnce(MARKED);
+      const response = await POST(body(value === undefined ? {} : { open_take_only: value }));
+      expect(response.status).toBe(200);
+      expect(mockSetMarks.mock.calls[0][0]).not.toHaveProperty('requireOpenTake');
+    },
+  );
+
+  test('WRONGREC-1 PR c a closed take refused by the module answers 409 with its code and words', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
+    const words = 'That take has closed, so these marks were not saved. The screen now shows the current take.';
+    mockSetMarks.mockRejectedValueOnce(new ConflictError(words, 'TAKE_CLOSED'));
+    const response = await POST(body({ open_take_only: true }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: words, code: 'TAKE_CLOSED' });
+  });
+});

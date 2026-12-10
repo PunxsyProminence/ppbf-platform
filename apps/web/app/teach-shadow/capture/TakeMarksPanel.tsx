@@ -99,6 +99,7 @@ export default function TakeMarksPanel({
   disabled,
   onSaved,
   onStale,
+  openTakeOnly = false,
 }: {
   captureTakeId: string;
   trainingContext: string;
@@ -106,7 +107,13 @@ export default function TakeMarksPanel({
   lastTakeMarks: TakeMarksWire | null;
   disabled: boolean;
   onSaved: (marks: TakeMarksWire) => void;
-  onStale: () => void;
+  /** `closedWords`: the server's sentence when the take had closed. The
+   * re-read moves this panel to the new take, so the page shows it. */
+  onStale: (closedWords?: string) => void;
+  /** The capture screen's panel: a take that has closed since it was read is
+   * refused rather than marked (WRONGREC-1 PR c). The cut screen leaves this
+   * off and marks closed takes as before (PUNCH-1 Q3 A). */
+  openTakeOnly?: boolean;
 }) {
   const [boxers, setBoxers] = useState<BoxerOption[] | null>(null);
   const [listUnread, setListUnread] = useState(false);
@@ -167,12 +174,14 @@ export default function TakeMarksPanel({
             fighter_2: marks.fighter2?.boxerGroupId ?? null,
             adults_only_confirmed: marks.adultsOnlyConfirmedAt !== null,
           },
+          ...(openTakeOnly ? { open_take_only: true } : {}),
         }),
       });
-      const payload = (await response.json().catch(() => ({}))) as { marks?: TakeMarksWire; error?: string };
+      const payload = (await response.json().catch(() => ({}))) as { marks?: TakeMarksWire; error?: string; code?: string };
       if (response.status === 409) {
-        setMessage(STALE_MESSAGE);
-        onStale();
+        const closedWords = payload.code === 'TAKE_CLOSED' && payload.error ? payload.error : undefined;
+        setMessage(closedWords ?? STALE_MESSAGE);
+        onStale(closedWords);
         return;
       }
       if (!response.ok || !payload.marks) throw new Error(payload.error || 'The marks could not be saved.');
