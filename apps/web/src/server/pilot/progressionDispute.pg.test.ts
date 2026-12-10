@@ -307,6 +307,83 @@ describe('disputed completions (real database)', () => {
   });
 });
 
+// ISSUED WORKOUT STEPS (TRAIN-1, 17B-F1; owner ruling 2026-12-10 "A: One log"). An assignment that
+// a workout issue made completes on one counted log; a plain assignment keeps its four.
+async function makeIssuedStep(key: string, assignmentId: string): Promise<void> {
+  const templateId = `tpl-dispute-${key}`;
+  const issueId = `00000000-0000-4000-8000-${String(Math.abs(hashKey(key))).padStart(12, '0').slice(0, 12)}`;
+  await seededClient.query(
+    `insert into pilot.workout_templates (organization_id, template_id, lineage_id, name, session_type,
+                                          duration_minutes, intent)
+     values ($1, $2, $2, $2, 'technical', 30, 'intent')`,
+    [ORG_ID, templateId],
+  );
+  await seededClient.query(
+    `insert into pilot.workout_issues (organization_id, issue_id, athlete_id, template_id, template_name,
+                                       template_version, issued_by_account_id)
+     values ($1, $2, $3, $4, 'Workout', 1, $5)`,
+    [ORG_ID, issueId, ATHLETE_ID, templateId, COACH_ID],
+  );
+  await seededClient.query(
+    `insert into pilot.workout_issue_steps (organization_id, issue_id, ordinal, block, contact_level,
+                                            template_item_id, assignment_id)
+     values ($1, $2, 1, 'main', 'none', $3, $4)`,
+    [ORG_ID, issueId, `item-${key}`, assignmentId],
+  );
+}
+
+function hashKey(key: string): number {
+  let h = 0;
+  for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) % 999_999_999;
+  return h;
+}
+
+describe('an issued workout step completes on one log (real database)', () => {
+  test('one pending log on an issued step with no frequency completes it', async () => {
+    const assignmentId = await seedOpenAssignment('step-one');
+    await makeIssuedStep('step-one', assignmentId);
+    await logCompletion(assignmentId);
+
+    expect(await progress(assignmentId)).toEqual({ completion_percentage: 100, status: 'completed' });
+  });
+
+  test('CONTROL: the same one log on a plain assignment with no frequency is 25% and in progress', async () => {
+    const assignmentId = await seedOpenAssignment('plain-one');
+    await logCompletion(assignmentId);
+
+    expect(await progress(assignmentId)).toEqual({ completion_percentage: 25, status: 'in_progress' });
+  });
+
+  test('CONTROL: a plain assignment still needs its fourth log to complete', async () => {
+    const assignmentId = await seedOpenAssignment('plain-four');
+    for (let i = 0; i < 3; i += 1) await logCompletion(assignmentId);
+    expect(await progress(assignmentId)).toEqual({ completion_percentage: 75, status: 'in_progress' });
+    await logCompletion(assignmentId);
+    expect(await progress(assignmentId)).toEqual({ completion_percentage: 100, status: 'completed' });
+  });
+
+  test('disputing the only log of an issued step reopens it; verifying it completes it again', async () => {
+    const assignmentId = await seedOpenAssignment('step-dispute');
+    await makeIssuedStep('step-dispute', assignmentId);
+    const completionId = await logCompletion(assignmentId);
+
+    await verifyCompletion(completionId, COACH_ID, false, ORG_ID);
+    expect(await progress(assignmentId)).toEqual({ completion_percentage: 0, status: 'assigned' });
+
+    await verifyCompletion(completionId, COACH_ID, true, ORG_ID);
+    expect(await progress(assignmentId)).toEqual({ completion_percentage: 100, status: 'completed' });
+  });
+
+  test("another assignment's step does not make this one an issued step", async () => {
+    const stepId = await seedOpenAssignment('step-other');
+    await makeIssuedStep('step-other', stepId);
+    const plainId = await seedOpenAssignment('plain-beside-step');
+    await logCompletion(plainId);
+
+    expect(await progress(plainId)).toEqual({ completion_percentage: 25, status: 'in_progress' });
+  });
+});
+
 // RECOVERY HOMEWORK (lane REC-1, CAP-L-008). is_recovery is computed in SQL
 // from the gap behind the work, so only a real database proves it: every read
 // path that uses ASSIGNMENT_FIELDS (the list, the by-id read the completions
