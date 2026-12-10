@@ -248,9 +248,18 @@ export default function TeachShadowCapturePage() {
      answers about a session or take no longer shown, and is dropped
      (WRONGREC-1 PR c, 11E-F4 / 17G-F7). */
   const sessionTicketRef = useRef(0);
+  /* Re-reads in the order they were sent. A change made on another phone
+     moves no ticket here, so an older poll answering after a newer one would
+     put the old take (or an open session finished elsewhere) back: it is
+     dropped instead. */
+  const readsSentRef = useRef(0);
+  const readAppliedRef = useRef(0);
   const showSession = useCallback((next: SessionState | null) => {
     sessionTicketRef.current += 1;
     setSession(next);
+    // Nothing said about the session before belongs to this one.
+    setResumedFrom(null);
+    setAnglesUnreadable(false);
   }, []);
 
   /* Never throws. A re-read that fails after an upload used to surface as
@@ -258,7 +267,9 @@ export default function TeachShadowCapturePage() {
   const refresh = useCallback(async (recordingSessionId: string) => {
     const savesAtStart = marksSavesRef.current;
     const ticketAtStart = sessionTicketRef.current;
-    const stillShown = () => sessionTicketRef.current === ticketAtStart;
+    readsSentRef.current += 1;
+    const readNumber = readsSentRef.current;
+    const stillShown = () => sessionTicketRef.current === ticketAtStart && readNumber > readAppliedRef.current;
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/video/capture-session?recording_session_id=${encodeURIComponent(recordingSessionId)}`,
@@ -267,6 +278,7 @@ export default function TeachShadowCapturePage() {
       const payload = (await response.json().catch(() => ({}))) as { session?: SessionState; error?: string };
       if (!response.ok) throw new Error(payload.error || 'Unable to read the recording session.');
       if (!stillShown()) return;
+      readAppliedRef.current = readNumber;
       const next = payload.session;
       if (next) {
         setSession((current) => {

@@ -1887,12 +1887,15 @@ export async function assertIntakeCaseStillApproved(
    * waiver, assessment, attendance, readiness, coach note and document rows
    * of an intake that now names B. Those rows cannot be told apart from ones
    * written since, so they are not moved: the promotion is refused, before any
-   * write. Kept: a first promotion (the case and its documents name nobody
-   * while pending), a re-run onto the same athlete (re-provisioning), and a
-   * re-run off an athlete whose record is withdrawn onto a new athlete_id
-   * (OD-2026-09-30-004 e1). The case's column and its documents' owner are
-   * both read, because a case promoted before the column was written may
-   * carry only the second.
+   * write. The case's column and its documents' owners are both read, because
+   * a case promoted before the column was written may carry only the second.
+   *
+   * Kept as before: a first promotion (nobody is named while pending); a
+   * re-run onto an athlete the case already names (re-provisioning, and a
+   * legacy case whose documents name two athletes); and, when every athlete
+   * the case names is withdrawn or purged, a re-run onto a NEW athlete_id, one
+   * with no record yet (OD-2026-09-30-004 e1: a returning athlete is
+   * re-enrolled under a new athlete_id).
    */
   const named = await client.query<{ athlete_id: string }>(
     `select $3::text as athlete_id where $3::text is not null
@@ -1902,14 +1905,16 @@ export async function assertIntakeCaseStillApproved(
         and owner_entity_type = 'athlete' and owner_entity_id is not null`,
     [organizationId, intakeCaseId, row.rows[0].primary_athlete_id],
   );
-  const others = named.rows.map((r) => r.athlete_id).filter((id) => Boolean(id) && id !== promotingAthleteId);
-  if (others.length === 0) return;
-  const withdrawn = await client.query<{ athlete_id: string }>(
-    `select athlete_id from pilot.athletes
-      where organization_id = $1 and athlete_id = any($2::text[]) and deleted_at is not null`,
-    [organizationId, others],
+  const namedIds = named.rows.map((r) => r.athlete_id).filter((id) => Boolean(id));
+  if (namedIds.length === 0 || namedIds.includes(promotingAthleteId)) return;
+  const records = await client.query<{ athlete_id: string; live: boolean }>(
+    `select athlete_id, deleted_at is null as live from pilot.athletes
+      where organization_id = $1 and athlete_id = any($2::text[])`,
+    [organizationId, [...namedIds, promotingAthleteId]],
   );
-  if (withdrawn.rows.length < others.length) {
+  const namedLive = records.rows.some((r) => r.athlete_id !== promotingAthleteId && r.live);
+  const targetExists = records.rows.some((r) => r.athlete_id === promotingAthleteId);
+  if (namedLive || targetExists) {
     throw new ConflictError(
       'This intake case was promoted to another athlete. Re-running it can only re-promote that athlete. '
       + "To put this intake on a different athlete, correct the first athlete's records and start a new intake case.",

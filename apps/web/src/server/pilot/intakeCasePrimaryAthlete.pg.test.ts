@@ -653,7 +653,11 @@ describe('WRONGREC-1 PR c: one intake case, one child', () => {
     docsOnly: '00000000-0000-4000-8000-0000000000c2',
     offWithdrawn: '00000000-0000-4000-8000-0000000000c3',
     first: '00000000-0000-4000-8000-0000000000c4',
+    twoLegacy: '00000000-0000-4000-8000-0000000000c5',
+    purged: '00000000-0000-4000-8000-0000000000c6',
   } as const;
+  // Named by a case but with no athlete record: purged after its retention period.
+  const PURGED = 'ATH-WR1C-PURGED';
   const promotedAthlete = (athleteId: string) => ({
     athlete_id: athleteId,
     full_name: athleteId,
@@ -689,6 +693,9 @@ describe('WRONGREC-1 PR c: one intake case, one child', () => {
     await approvedAgain(CASES.docsOnly, [FIRST], null);
     await approvedAgain(CASES.offWithdrawn, [WITHDRAWN], WITHDRAWN);
     await approvedAgain(CASES.first, [null], null);
+    // Promoted before the column existed, its documents naming two athletes.
+    await approvedAgain(CASES.twoLegacy, [FIRST, OTHER], null);
+    await approvedAgain(CASES.purged, [PURGED], PURGED);
   });
 
   test('WRONGREC-1 PR c promoting it to another athlete is refused (409) before the athlete record is written', async () => {
@@ -712,6 +719,20 @@ describe('WRONGREC-1 PR c: one intake case, one child', () => {
 
   test('WRONGREC-1 PR c re-promoting off a withdrawn athlete onto a new athlete_id passes (OD-2026-09-30-004 e1)', async () => {
     await expect(check(CASES.offWithdrawn, NEW_ID)).resolves.toBeUndefined();
+  });
+
+  test('WRONGREC-1 PR c moving off a withdrawn athlete onto another athlete who already has a record is refused', async () => {
+    await expect(check(CASES.offWithdrawn, OTHER)).rejects.toMatchObject({ code: 'INTAKE_CASE_PROMOTED_TO_OTHER_ATHLETE' });
+  });
+
+  test('WRONGREC-1 PR c moving off a purged athlete onto a new athlete_id passes, as for a withdrawn one', async () => {
+    await expect(check(CASES.purged, NEW_ID)).resolves.toBeUndefined();
+  });
+
+  test('WRONGREC-1 PR c a legacy case whose documents name two athletes re-runs onto either, and onto no third', async () => {
+    await expect(check(CASES.twoLegacy, FIRST)).resolves.toBeUndefined();
+    await expect(check(CASES.twoLegacy, OTHER)).resolves.toBeUndefined();
+    await expect(check(CASES.twoLegacy, NEW_ID)).rejects.toMatchObject({ code: 'INTAKE_CASE_PROMOTED_TO_OTHER_ATHLETE' });
   });
 
   test('WRONGREC-1 PR c a first promotion (nothing bound yet) passes for any athlete, as before', async () => {

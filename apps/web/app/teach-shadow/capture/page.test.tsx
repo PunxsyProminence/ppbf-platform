@@ -1162,6 +1162,75 @@ describe('WRONGREC-1 PR c: a re-read or a picked file lands only on the take it 
     expect(screen.getByRole('button', { name: 'Next take' })).toBeEnabled();
   });
 
+  test('WRONGREC-1 PR c an older poll answering after a newer one does not put the last take back (Next take on another phone)', async () => {
+    await openSession();
+    heldReads = [];
+    const held = heldReads;
+    await poll();
+    expect(held).toHaveLength(1);
+    heldReads = null;
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    await poll();
+    expect(screen.getByText(/Take 2 ·/)).toBeInTheDocument();
+    await act(async () => {
+      held[0]!();
+    });
+    expect(screen.getByText(/Take 2 ·/)).toBeInTheDocument();
+  });
+
+  test('WRONGREC-1 PR c an older poll does not reopen a session finished on another phone', async () => {
+    await openSession();
+    heldReads = [];
+    const held = heldReads;
+    await poll();
+    heldReads = null;
+    mutable.state = 'closed';
+    mutable.current_take = null;
+    await poll();
+    expect(screen.getByTestId('session-finished-elsewhere')).toBeInTheDocument();
+    await act(async () => {
+      held[0]!();
+    });
+    expect(screen.getByTestId('session-finished-elsewhere')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next take' })).toBeDisabled();
+  });
+
+  test('WRONGREC-1 PR c "Picked up your open session" is not shown on the next session started', async () => {
+    resumableSession = JSON.parse(JSON.stringify(SESSION)) as typeof SESSION;
+    await renderPage();
+    expect(screen.getByTestId('session-resumed')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Finish session' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start recording session' }));
+    });
+    expect(await screen.findByText('H7K2QP')).toBeInTheDocument();
+    expect(screen.queryByTestId('session-resumed')).toBeNull();
+  });
+
+  test('WRONGREC-1 PR c a failed re-read of the last take is not shown under the next one', async () => {
+    await openSession();
+    const base = global.fetch;
+    let failReads = true;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (failReads && url.includes('capture-session?recording_session_id') && init?.method !== 'POST') {
+        return { ok: false, status: 503, json: async () => ({ error: 'wifi' }) } as Response;
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await poll();
+    expect(screen.getByTestId('angles-unreadable')).toBeInTheDocument();
+    failReads = false;
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next take' }));
+    });
+    expect(screen.getByText(/Take 2 ·/)).toBeInTheDocument();
+    expect(screen.queryByTestId('angles-unreadable')).toBeNull();
+  });
+
   test('WRONGREC-1 PR c the capture screen marks only an open take, and a closed take says so', async () => {
     mutable.marks_available = true;
     (SESSION.current_take as Record<string, unknown>).marks = { fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null };
