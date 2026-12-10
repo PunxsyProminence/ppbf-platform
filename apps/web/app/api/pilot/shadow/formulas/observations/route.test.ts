@@ -1231,7 +1231,7 @@ describe('OBS-1: the answer says what was stored', () => {
       observation: expect.objectContaining({ observationId: 'observation-1' }),
       recalculatedResultCount: 0,
       autoCalculatedResultCount: null,
-      calculation: { failed: true, message: 'The entry saved. Its calculations did not run.' },
+      calculation: { failed: true, steps: ['auto_calculation'], message: 'The entry saved. Its calculations did not run.' },
     }));
     expect(errorLog).toHaveBeenCalledWith('[formula-observations] calculation after save failed', {
       step: 'auto_calculation',
@@ -1253,12 +1253,33 @@ describe('OBS-1: the answer says what was stored', () => {
       ok: true,
       recalculatedResultCount: null,
       autoCalculatedResultCount: 1,
-      calculation: { failed: true, message: 'The entry saved. Its calculations did not run.' },
+      // Names only the step that failed: auto-calculation ran (first reviewer, finding 4).
+      calculation: { failed: true, steps: ['recalculation'], message: 'The entry saved. Results it corrects were not recalculated.' },
     }));
     expect(errorLog).toHaveBeenCalledWith('[formula-observations] calculation after save failed', expect.objectContaining({
       step: 'recalculation',
       observationId: 'observation-1',
     }));
+  });
+
+  test('19A-F10: both steps failing names both', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockRecalculate.mockRejectedValueOnce(new Error('recalculation unavailable'));
+    mockAutoCalculate.mockRejectedValueOnce(new Error('calculation store unavailable'));
+
+    const body = await (await postObservation(jsonRequest({ ...nonContactObservationBody, supersedesObservationId: 'observation-0' }))).json();
+
+    expect(body).toEqual(expect.objectContaining({
+      ok: true,
+      recalculatedResultCount: null,
+      autoCalculatedResultCount: null,
+      calculation: {
+        failed: true,
+        steps: ['recalculation', 'auto_calculation'],
+        message: 'The entry saved. Results it corrects were not recalculated. Its calculations did not run.',
+      },
+    }));
+    expect(errorLog).toHaveBeenCalledTimes(2);
   });
 
   test('a calculation that runs reports no failure', async () => {

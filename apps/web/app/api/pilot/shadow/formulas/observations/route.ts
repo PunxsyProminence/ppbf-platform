@@ -143,9 +143,21 @@ async function coachAlertedButNotSavedResponse(error: unknown, severity: string 
  * here. No names, notes or values in the log: the step, the stored
  * observation's id and the error's first line.
  */
-const CALCULATION_FAILED_MESSAGE = 'The entry saved. Its calculations did not run.';
+type CalculationStep = 'recalculation' | 'auto_calculation';
 
-function logCalculationFailure(step: 'recalculation' | 'auto_calculation', observationId: string, error: unknown) {
+// One sentence per step that failed, so the answer never says more failed
+// than did (first reviewer, finding 4): a correction whose recalculation
+// failed may still have calculated what it completes.
+const CALCULATION_FAILED_SENTENCES: Record<CalculationStep, string> = {
+  recalculation: 'Results it corrects were not recalculated.',
+  auto_calculation: 'Its calculations did not run.',
+};
+
+function calculationFailedMessage(steps: readonly CalculationStep[]): string {
+  return ['The entry saved.', ...steps.map((step) => CALCULATION_FAILED_SENTENCES[step])].join(' ');
+}
+
+function logCalculationFailure(step: CalculationStep, observationId: string, error: unknown) {
   console.error('[formula-observations] calculation after save failed', {
     step,
     observationId,
@@ -432,7 +444,7 @@ export async function POST(request: NextRequest) {
       if (!painAlert.raised) throw error;
       return coachAlertedButNotSavedResponse(error, painAlert.severity);
     }
-    let calculationFailed = false;
+    const failedSteps: CalculationStep[] = [];
 
     // A correction re-runs the calculations the replaced observation was
     // actually used in, which knows more than re-detecting the context can:
@@ -450,7 +462,7 @@ export async function POST(request: NextRequest) {
         })).length;
       } catch (error) {
         recalculatedResultCount = null;
-        calculationFailed = true;
+        failedSteps.push('recalculation');
         logCalculationFailure('recalculation', observation.observationId, error);
       }
     }
@@ -499,7 +511,7 @@ export async function POST(request: NextRequest) {
         })).length;
       } catch (error) {
         autoCalculatedResultCount = null;
-        calculationFailed = true;
+        failedSteps.push('auto_calculation');
         logCalculationFailure('auto_calculation', observation.observationId, error);
       }
     }
@@ -509,7 +521,9 @@ export async function POST(request: NextRequest) {
       observation,
       recalculatedResultCount,
       autoCalculatedResultCount,
-      ...(calculationFailed ? { calculation: { failed: true, message: CALCULATION_FAILED_MESSAGE } } : {}),
+      ...(failedSteps.length > 0
+        ? { calculation: { failed: true, steps: failedSteps, message: calculationFailedMessage(failedSteps) } }
+        : {}),
       // Surfaced rather than silent: whoever logged this should know a review
       // was raised, and the sparring page displays this back to them.
       ...(clearance.flagged

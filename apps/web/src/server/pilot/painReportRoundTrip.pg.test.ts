@@ -602,4 +602,14 @@ describe('OBS-1: one pain report, one alert, however often it is sent', () => {
 
     expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 1, auditEntries: 1 });
   });
+
+  // More disclosing reports at once than the pool has connections (db.ts:
+  // max 10, no acquire timeout). Each note escalation check holds one
+  // connection while its filing takes another; run side by side they hung
+  // the pool for good (first reviewer, finding 1). One at a time, they finish.
+  test('sixteen different disclosing reports at once all finish, each with one note escalation', async () => {
+    await Promise.all(Array.from({ length: 16 }, (_, i) => send({ note: DISCLOSING_NOTE, requestKey: `pool-${i}` })));
+
+    expect(await written()).toMatchObject({ nearMisses: 16, events: 16, noteEscalations: 16 });
+  }, 30_000);
 });
