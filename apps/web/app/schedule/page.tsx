@@ -824,10 +824,14 @@ export default function SchedulerPage() {
         setCheckInHold(warned ? { athleteId: String(payload.athlete_id ?? ''), hold: warned } : null);
       }
       if (movedOn()) {
-        // The athlete chosen now is someone else: only the plain line the
-        // press was made with, nothing read about the athlete (membership,
-        // waitlist, walk-in) that would stand under the new one's name.
-        setActionMessage(successMessage);
+        // The athlete chosen now is someone else. Only the plain line the
+        // press was made with, and only when it is the whole truth: nothing
+        // read about the athlete before (membership, waitlist, walk-in, a
+        // register already taken) stands under the new one's name, and a
+        // line that would claim more than happened is not shown at all.
+        if (message === successMessage && !(result.membership_flags && result.membership_flags.length > 0)) {
+          setActionMessage(successMessage);
+        }
       } else if (result.membership_flags && result.membership_flags.length > 0) {
         const summary = result.membership_flags
           .map((flag) => `${flag.program_name} (${flag.status})`)

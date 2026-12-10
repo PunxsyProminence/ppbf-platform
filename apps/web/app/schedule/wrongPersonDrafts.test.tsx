@@ -202,8 +202,16 @@ describe('WRONGREC-1 an answer for the athlete chosen before', () => {
       release({ ok: true, method: 'walk_in', membership_flags: [{ program_name: 'Youth', status: 'lapsed' }] });
       await held;
     });
-    expect(await screen.findByText(/Attendance saved\./)).toBeInTheDocument();
+    await waitFor(() => expect(posts).toHaveLength(1));
+    // Not the walk-in line, not the membership note, and not a plain "saved"
+    // that would hide that this answer was a walk-in.
     expect(screen.queryByText(/walk-in/)).toBeNull();
     expect(screen.queryByText(/membership is not active/)).toBeNull();
+    expect(screen.queryByText(/Attendance saved\./)).toBeNull();
+  });
+
+  test('WRONGREC-1 a plain success after the switch shows only its plain line', async () => {
+    await saveThenSwitch({ ok: true });
+    expect(await screen.findByText(/Attendance saved\./)).toBeInTheDocument();
   });
 });
