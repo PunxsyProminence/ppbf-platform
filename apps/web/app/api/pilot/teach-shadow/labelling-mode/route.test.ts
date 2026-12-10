@@ -370,6 +370,27 @@ describe('DELETE: end labelling mode', () => {
     expectPrivateNoStore(response);
   });
 
+  // SHADOW-1 17H-X1: the rows are revoked before the audit write, so a lost
+  // audit row must not leave the tablet holding the revoked token.
+  it('a lost audit row does not withhold the sign-out: rows revoked, 200, cookie cleared, SQLSTATE logged only', async () => {
+    mockResolveLabelling.mockResolvedValue(labelling());
+    mockEnd.mockResolvedValue(2);
+    mockAudit.mockRejectedValueOnce(Object.assign(new Error('db down for coach-a'), { code: '08006' }));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const response = await DELETE(request('DELETE'));
+    const logged = error.mock.calls.map((call) => call[0]);
+    error.mockRestore();
+
+    expect(mockEnd).toHaveBeenCalledTimes(1);
+    expect(mockAudit).toHaveBeenCalledTimes(1);
+    expect(mockAudit.mock.calls[0][0]).toMatchObject({ event_type: 'logout', details: { action: 'labelling_mode_end' } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)).toMatchObject({ value: '', httpOnly: true, path: '/', maxAge: 0 });
+    expectPrivateNoStore(response);
+    expect(logged).toEqual([{ event: 'pilot-labelling-mode-audit-write-failed', code: '08006' }]);
+  });
+
   it('when another end got there first and nothing was left to revoke, still answers 200 and clears the cookie, with no audit row', async () => {
     mockResolveLabelling.mockResolvedValue(labelling());
     mockEnd.mockResolvedValue(0);
