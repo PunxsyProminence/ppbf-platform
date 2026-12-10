@@ -65,6 +65,8 @@ export default function GuardianMediaConsentPage() {
   const [actionMessage, setActionMessage] = useState<ActionMessage | null>(null);
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [videoByAthlete, setVideoByAthlete] = useState<Record<string, boolean>>({});
+  // The one read of the video choice: the box shows it and Grant sends it.
+  const videoChoice = (athleteId: string): boolean => videoByAthlete[athleteId] ?? true;
 
   const load = useCallback(async () => {
     try {
@@ -162,7 +164,7 @@ export default function GuardianMediaConsentPage() {
           athlete_id: athleteId,
           // Photos only is a grant that leaves video out.
           decision: decision === 'withdraw' ? 'withdraw' : 'grant',
-          covers_video: decision === 'grant' ? (videoByAthlete[athleteId] ?? true) : decision === 'photos_only' ? false : undefined,
+          covers_video: decision === 'grant' ? videoChoice(athleteId) : decision === 'photos_only' ? false : undefined,
           /* A-Q14 (OD-2026-10-08-005, "Hide until used"): the "Allow public
              use" box is not shown. The API field stays and a grant always
              sends false. Public use is recorded only from a guardian's own
@@ -328,11 +330,17 @@ export default function GuardianMediaConsentPage() {
                             checked box is a non-text mark (3:1), and
                             --brass-600 computes to 3.16:1 at the panel's top
                             and 2.61:1 at its foot; --brass-700 is 4.36:1 to
-                            3.6:1. */}
+                            3.6:1.
+
+                            CONTROLLED, from the same value Grant sends
+                            (CONSENTFIX-1, 3D-F2). It used to be defaultChecked
+                            while the send read state: after untick + Grant
+                            and a Withdraw, the box came back ticked and Grant
+                            sent photos only. Starts ticked, as before. */}
                         <label className="t-body flex min-h-[var(--tap)] cursor-pointer items-center gap-[var(--s3)]">
                           <input
                             type="checkbox"
-                            defaultChecked
+                            checked={videoChoice(item.athlete_id)}
                             className="h-[var(--s5)] w-[var(--s5)] accent-[var(--brass-700)]"
                             onChange={(event) => setVideoByAthlete((prev) => ({ ...prev, [item.athlete_id]: event.target.checked }))}
                           />

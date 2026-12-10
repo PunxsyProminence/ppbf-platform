@@ -157,6 +157,16 @@ export default function AthleteConsentAuditPage() {
     const preferred = preferParentId ? item.per_guardian.find((g) => g.parent_id === preferParentId) : undefined;
     const missing = item.per_guardian.find((g) => !g.consented);
     setSelectedParentId((preferred ?? missing ?? item.per_guardian[0])?.parent_id ?? '');
+    resetPaperDecision();
+  }
+
+  /* The paper decision's defaults, in one place. Run on opening the recorder
+     AND on every change of guardian (CONSENTFIX-1, 8C-F4): a decision filled
+     in for one guardian must never be recorded on another. Before this, the
+     Guardian select changed only the guardian, so guardian A's grant or
+     withdrawal, video, public use, date and notes were saved on guardian B,
+     and a carried-over withdrawal ran the takedown of B's published media. */
+  function resetPaperDecision() {
     setDecision('grant');
     setCoversVideo(true);
     setPublicUseAllowed(false);
@@ -642,7 +652,10 @@ export default function AthleteConsentAuditPage() {
                                 <select
                                   className="input"
                                   value={selectedParentId}
-                                  onChange={(event) => setSelectedParentId(event.target.value)}
+                                  onChange={(event) => {
+                                    setSelectedParentId(event.target.value);
+                                    resetPaperDecision();
+                                  }}
                                 >
                                   {item.per_guardian.map((guardian) => (
                                     <option key={guardian.parent_id} value={guardian.parent_id}>

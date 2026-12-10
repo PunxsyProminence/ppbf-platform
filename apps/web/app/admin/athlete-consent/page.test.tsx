@@ -4,7 +4,7 @@
 
 import type { ReactNode } from 'react';
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import AthleteConsentAuditPage from './page';
 
@@ -422,4 +422,49 @@ test.each([
   const badge = within(rowEl).getByText(words);
   expect(badge.closest('.badge')?.className).toContain('badge--restricted');
   expect(badge.closest('.badge')?.textContent).toContain('▲');
+});
+
+/* CONSENTFIX-1, 8C-F4: a paper decision filled in for one guardian is never
+   saved on another. Changing the Guardian select used to change only the
+   guardian, so guardian A's decision, video, public use, date and notes were
+   recorded on guardian B, and a carried-over withdraw ran B's takedown. */
+test("changing the guardian clears the previous guardian's paper decision; Record saves only the defaults on the new one", async () => {
+  const posts: Array<Record<string, unknown>> = [];
+  global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return jsonResponse({ ok: true });
+    }
+    return jsonResponse({ ok: true, items: ITEMS });
+  }) as unknown as typeof fetch;
+
+  render(<AthleteConsentAuditPage />);
+  await screen.findByText('Partial Athlete');
+  fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+
+  const picker = (await screen.findByRole('combobox', { name: /Guardian/ })) as HTMLSelectElement;
+  // Preselected: the guardian still missing consent.
+  expect(picker.value).toBe('par-paper-3b');
+
+  // Guardian A's paper: photos only, public use, a date, a note, then withdrawn.
+  fireEvent.click(screen.getByRole('checkbox', { name: 'The form covers video' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'The form allows public use' }));
+  fireEvent.change(screen.getByLabelText(/Date on the form/), { target: { value: '2026-07-04' } });
+  fireEvent.change(screen.getByLabelText(/Where the paper is held/), { target: { value: 'Blue folder' } });
+  fireEvent.change(screen.getByRole('combobox', { name: /Decision/ }), { target: { value: 'withdraw' } });
+
+  // Switch to guardian B.
+  fireEvent.change(picker, { target: { value: 'p-3a' } });
+
+  expect((screen.getByRole('combobox', { name: /Decision/ }) as HTMLSelectElement).value).toBe('grant');
+  expect((screen.getByRole('checkbox', { name: 'The form covers video' }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByRole('checkbox', { name: 'The form allows public use' }) as HTMLInputElement).checked).toBe(false);
+  expect((screen.getByLabelText(/Date on the form/) as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText(/Where the paper is held/) as HTMLInputElement).value).toBe('');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts).toEqual([
+    { athlete_id: 'ath-3', parent_id: 'p-3a', decision: 'grant', covers_video: true, public_use_allowed: false },
+  ]);
 });
