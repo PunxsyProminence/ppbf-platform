@@ -1,13 +1,18 @@
 import { getStaffDisplayName } from '../achievements';
-import { query } from '../db';
+import type { PoolClient } from 'pg';
+
+import { query, withTransaction } from '../db';
 import {
   filePainNoteEscalation,
+  painNoteVerdict,
   painNoteVerdictFor,
   storePainNote,
+  type PainNoteVerdict,
 } from '../painReportNotes';
 import { emitShadowEvent } from '../shadowEvents';
 import { flagNearMiss } from '../shadowNearMisses';
-import type { ShadowNearMissSeverity } from '../shadowNearMisses';
+import type { ShadowNearMissRow, ShadowNearMissSeverity } from '../shadowNearMisses';
+import { deterministicKey } from './identity';
 
 /**
  * The observation kind an athlete's pain report arrives as.
@@ -175,9 +180,82 @@ function describe(
 }
 
 export interface PainReportAlertOutcome {
-  /** True when a coach-visible record was raised for this pain report. */
+  /**
+   * True when a coach-visible record exists for this pain report: raised by
+   * this call, or by an earlier send of the same report (a retry).
+   */
   readonly raised: boolean;
   readonly severity?: ShadowNearMissSeverity;
+}
+
+/**
+ * Thrown when the coach's near miss committed but a later write of the alert
+ * failed: the coach has the report, the observation was not stored, and a
+ * retry of the same report completes it without a second alert (OBS-1,
+ * 19A-F2). `cause` is the failure, for the caller's error answer.
+ */
+export class PainReportAlertIncompleteError extends Error {
+  constructor(readonly severity: ShadowNearMissSeverity, readonly cause: unknown) {
+    super('The pain report reached a coach, but its alert was not completed.');
+    this.name = 'PainReportAlertIncompleteError';
+  }
+}
+
+/**
+ * Files the note's escalation for one pain-report near miss, at most once
+ * (Overwatch's condition on OBS-1 PR a): a lock on the near miss, then a
+ * look for its escalation (filePainNoteEscalation writes `channel` and
+ * `near_miss_id` into the escalation's metadata), and a filing only when
+ * there is none. The lock is held until that filing has committed (it runs
+ * on its own connection), so two sends at once file one.
+ *
+ * A TRY-lock, so a send never waits holding a connection: one that finds
+ * the lock taken leaves the filing to the send that holds it, which either
+ * finds the escalation or files it. Waiting instead could hold every pooled
+ * connection while the holder needs one more to file (db.ts sets no acquire
+ * timeout).
+ *
+ * Never throws, like filePainNoteEscalation: the athlete's answer must not
+ * depend on it. If the look itself fails, a NEW near miss's escalation is
+ * filed anyway (a near miss created by this call can have no escalation yet,
+ * so that cannot be a second one); a retry's is left to the next retry, so
+ * it is never filed twice.
+ */
+async function filePainNoteEscalationOnce(
+  near: { organizationId: string; athleteId: string; nearMissId: string },
+  verdict: PainNoteVerdict,
+  created: boolean,
+): Promise<void> {
+  if (!verdict.disclosure) return;
+  try {
+    await withTransaction(async (client) => {
+      const lock = await client.query<{ locked: boolean }>(
+        `select pg_try_advisory_xact_lock(hashtextextended('pilot.pain_report_note_escalation|' || $1 || '|' || $2, 0)) as locked`,
+        [near.organizationId, near.nearMissId],
+      );
+      if (lock.rows[0]?.locked !== true) return;
+      const filed = await client.query(
+        `select 1 from pilot.safety_escalations
+         where organization_id = $1
+           and metadata->>'channel' = 'pain_report_note'
+           and metadata->>'near_miss_id' = $2
+         limit 1`,
+        [near.organizationId, near.nearMissId],
+      );
+      if (filed.rows.length === 0) {
+        await filePainNoteEscalation(near, verdict);
+      }
+    });
+  } catch (error) {
+    console.error('[pain-report-note] escalation check failed', {
+      nearMissId: near.nearMissId,
+      filedAnyway: created,
+      error: error instanceof Error ? error.message.split('\n')[0] : String(error),
+    });
+    if (created) {
+      await filePainNoteEscalation(near, verdict);
+    }
+  }
 }
 
 /**
@@ -192,7 +270,18 @@ export interface PainReportAlertOutcome {
  * Fails toward alerting, matching contactClearanceGate.ts: callers run this
  * BEFORE persisting the observation, so a database problem here aborts the
  * whole request instead of storing pain nobody was told about. The observation
- * write is idempotency-keyed, so the athlete's retry is safe.
+ * write is idempotency-keyed, and so is this alert (OBS-1, 19A-F1): a retry of
+ * the same report finds the near miss already raised and raises nothing more.
+ *
+ * WHAT COMMITS TOGETHER: the near miss, its audit entry, the note, the shadow
+ * event and the automatic escalation, in one transaction -- except that a
+ * failed event insert is rolled back alone (a savepoint), so it can never take
+ * a disclosure in the note down with it (PR 2 reviewer A;
+ * painReportNotes.pg.test.ts). Then the note's escalation. The event and the
+ * note escalation are each written at most once per report, so a retry
+ * completes whichever a failed first send left out. When the event failed,
+ * this throws PainReportAlertIncompleteError after the rest committed: the
+ * coach already has the report, and the caller says so (19A-F2).
  */
 export async function alertCoachToPainReport(input: {
   organizationId: string;
@@ -204,6 +293,14 @@ export async function alertCoachToPainReport(input: {
   actorRole: string;
   contextId: string;
   observedAt: string;
+  /**
+   * The sender's idempotency key for this report (the observation's). With
+   * everything else that makes it the same report, it decides whether this
+   * call is a retry of an alert already raised (OBS-1, 19A-F1). The
+   * observations route always sends it; without one, the rest of the
+   * identity below decides alone.
+   */
+  requestKey?: string;
   /**
    * The athlete's own note (DR-25), already trimmed and length-checked by the
    * route, or null. Stored on the near miss only -- never in the description,
@@ -224,15 +321,107 @@ export async function alertCoachToPainReport(input: {
     ? null
     : await painNoteVerdictFor(note, { organizationId: input.organizationId, athleteId: input.athleteId });
 
+  // What makes two sends the same report: everything the observation store
+  // compares for the same entry (repository.ts observationIdentity), from the
+  // same account under the same key. A sha256, so nothing in it can be read
+  // back. The note is deliberately NOT in it (a digest of a short note could
+  // be guessed by a reader of the metadata); sameAs compares it instead.
+  const dedupeKey = deterministicKey('pain-report-alert', {
+    organizationId: input.organizationId,
+    athleteId: input.athleteId,
+    actorAccountId: input.actorAccountId,
+    requestKey: input.requestKey ?? null,
+    contextId: input.contextId,
+    value,
+    dimensions: input.dimensions,
+    observedAt: input.observedAt,
+  });
+  // The stored note's admin-only flag, read by sameAs on a retry: the retry's
+  // escalation is filed as the stored note was, not as a fresh scan would
+  // route it now (painNoteVerdictFor reads earlier notes, this one included).
+  let storedNoteAdminOnly = false;
+
+  // 'PENDING' is load-bearing: shadowReadModels.toReviewState reads it out of
+  // the event name to show the coach that this item is still unreviewed.
+  const event: Parameters<typeof emitShadowEvent>[0] = {
+    organizationId: input.organizationId,
+    eventName: PAIN_REPORT_PENDING_REVIEW_EVENT_NAME,
+    entityType: 'athlete',
+    entityId: input.athleteId,
+    actorAccountId: input.actorAccountId,
+    actorRole: input.actorRole,
+    payload: {
+      athlete_id: input.athleteId,
+      severity_1_10: value,
+      near_miss_severity: severity,
+      location: input.dimensions.location ?? null,
+      pain_type: input.dimensions.painType ?? null,
+      context_id: input.contextId,
+      observed_at: input.observedAt,
+      // Carried on the payload as well as in actor_role, so a projection can
+      // label the event without joining, and so the classification the coach
+      // sees is the one that was computed at write time.
+      reporter_role: reporter,
+      // The near miss's dedupe key (a sha256): how a retry knows the event
+      // was already written (OBS-1, 19A-F1).
+      alert_key: dedupeKey,
+    },
+  };
+  // The event, written once per report, on the near miss's own transaction
+  // and under its lock: by the first send, and by a retry when the first
+  // send's failed. Behind a savepoint, so a failed event insert never takes
+  // the near miss, its note or its escalations with it -- a disclosure in the
+  // note still reaches a person (PR 2 reviewer A; painReportNotes.pg.test.ts)
+  // -- and the athlete is told the coach has the report (19A-F2).
+  let eventError: unknown = null;
+  const writeEventOnce = async (client: PoolClient) => {
+    await client.query('savepoint pain_report_event');
+    try {
+      const written = await client.query(
+        `select 1 from pilot.shadow_events
+         where organization_id = $1 and event_name = $2 and entity_id = $3 and payload->>'alert_key' = $4
+         limit 1`,
+        [input.organizationId, PAIN_REPORT_PENDING_REVIEW_EVENT_NAME, input.athleteId, dedupeKey],
+      );
+      if (written.rows.length === 0) {
+        await emitShadowEvent(event, client);
+      }
+      await client.query('release savepoint pain_report_event');
+    } catch (error) {
+      await client.query('rollback to savepoint pain_report_event');
+      eventError = error;
+    }
+  };
+
   const nearMiss = await flagNearMiss({
-    withinTransaction: note === null || verdict === null
-      ? undefined
-      : (client, row) => storePainNote(
-        client,
-        { organizationId: input.organizationId, nearMissId: row.near_miss_id },
-        note,
-        verdict,
-      ),
+    dedupe: {
+      key: dedupeKey,
+      // A resend with a different note is a different report: it raises its
+      // own alert rather than losing the second note.
+      sameAs: async (client, row) => {
+        const stored = await client.query<{ athlete_note: string | null; athlete_note_admin_only: boolean | null }>(
+          `select athlete_note, athlete_note_admin_only from pilot.shadow_near_misses
+           where organization_id = $1 and near_miss_id = $2::uuid`,
+          [input.organizationId, row.near_miss_id],
+        );
+        const found = stored.rows[0];
+        if ((found?.athlete_note ?? null) !== note) return false;
+        storedNoteAdminOnly = found?.athlete_note_admin_only === true;
+        return true;
+      },
+      onFound: (client) => writeEventOnce(client),
+    },
+    withinTransaction: async (client, row: ShadowNearMissRow) => {
+      if (note !== null && verdict !== null) {
+        await storePainNote(
+          client,
+          { organizationId: input.organizationId, nearMissId: row.near_miss_id },
+          note,
+          verdict,
+        );
+      }
+      await writeEventOnce(client);
+    },
     organizationId: input.organizationId,
     athleteId: input.athleteId,
     description: describe(input.athleteId, value, input.dimensions, reporter),
@@ -264,40 +453,29 @@ export async function alertCoachToPainReport(input: {
     },
   });
 
-  // Straight after the near miss commits, BEFORE the shadow event: if that
-  // insert fails, a disclosure must already have reached a person (PR 2
-  // reviewer A). Never throws: see filePainNoteEscalation for why the
-  // athlete's response must not depend on it.
-  if (verdict !== null) {
-    await filePainNoteEscalation(
-      { organizationId: input.organizationId, athleteId: input.athleteId, nearMissId: nearMiss.near_miss_id },
-      verdict,
-    );
+  const created = nearMiss.reused !== true;
+
+  // Straight after the near miss commits. Never throws: see
+  // filePainNoteEscalation for why the athlete's response must not depend on
+  // it. A retry files it too when the first send committed the near miss but
+  // never filed the escalation, and never files a second one (Overwatch's
+  // condition on OBS-1 PR a).
+  if (note !== null) {
+    const noteVerdict = created
+      ? verdict
+      : { adminOnly: storedNoteAdminOnly, disclosure: painNoteVerdict(note).disclosure };
+    if (noteVerdict !== null) {
+      await filePainNoteEscalationOnce(
+        { organizationId: input.organizationId, athleteId: input.athleteId, nearMissId: nearMiss.near_miss_id },
+        noteVerdict,
+        created,
+      );
+    }
   }
 
-  // 'PENDING' is load-bearing: shadowReadModels.toReviewState reads it out of
-  // the event name to show the coach that this item is still unreviewed.
-  await emitShadowEvent({
-    organizationId: input.organizationId,
-    eventName: PAIN_REPORT_PENDING_REVIEW_EVENT_NAME,
-    entityType: 'athlete',
-    entityId: input.athleteId,
-    actorAccountId: input.actorAccountId,
-    actorRole: input.actorRole,
-    payload: {
-      athlete_id: input.athleteId,
-      severity_1_10: value,
-      near_miss_severity: severity,
-      location: input.dimensions.location ?? null,
-      pain_type: input.dimensions.painType ?? null,
-      context_id: input.contextId,
-      observed_at: input.observedAt,
-      // Carried on the payload as well as in actor_role, so a projection can
-      // label the event without joining, and so the classification the coach
-      // sees is the one that was computed at write time.
-      reporter_role: reporter,
-    },
-  });
+  if (eventError !== null) {
+    throw new PainReportAlertIncompleteError(severity, eventError);
+  }
 
   return { raised: true, severity };
 }

@@ -213,17 +213,13 @@ export function detectSatisfiedFormulaInputs(
  * same observations -- same calculationKey, same provenance, same validation
  * state.
  *
- * FAILURE COUPLING, stated because it is a real consequence and an owner
- * decision rather than an oversight: this is called after the observation has
- * committed, and it does not swallow errors. A failure here therefore fails a
- * request whose observation is already stored. That is the same coupling
- * recalculateForSupersededObservation has carried at the same call site since
- * it was written, and swallowing the error instead would mean an orchestration
- * that silently stops orchestrating -- which is the failure this module exists
- * to end, arriving by a different route. What is genuinely different is blast
- * radius: the supersession path runs only when a caller deliberately corrects
- * a record, and this one runs on every observation POST. Whether that trade is
- * the right one is the owner's call.
+ * FAILURE: this is called after the observation has committed, and it does
+ * not swallow errors -- swallowing here would be an orchestration that
+ * silently stops orchestrating. The observations route catches what it throws
+ * (and recalculateForSupersededObservation's) and answers success for the
+ * stored observation with `calculation.failed`, logging the failure: never a
+ * request error after the commit and never silent (Overwatch's technical
+ * ruling on OBS-1 19A-F10, 2026-12-10).
  */
 export async function autoCalculateForObservationContext(input: {
   organizationId: string;

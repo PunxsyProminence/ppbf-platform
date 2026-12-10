@@ -449,3 +449,156 @@ describe('what is not a pain report', () => {
     expect(rows[0].n).toBe('0');
   });
 });
+
+/**
+ * OBS-1 PR a (REVIEW-3P 19A-F1, Overwatch Q2 A): one pain report raises one
+ * coach alert however often it is sent, against a real lock. A retry is the
+ * same report from the same account under the same key; the observations
+ * route sends its idempotency key as requestKey.
+ */
+describe('OBS-1: one pain report, one alert, however often it is sent', () => {
+  // A disclosure that names no one at the gym (painReportNotes.pg.test.ts's,
+  // from shadowDisclosureRoute.pg.test.ts), so the note files an escalation.
+  const DISCLOSING_NOTE = 'My dad hits me';
+
+  function send(overrides: { requestKey?: string; note?: string | null; value?: number } = {}) {
+    return painReport.alertCoachToPainReport({
+      organizationId: ORG_A,
+      athleteId: ATHLETE_A,
+      kind: painReport.PAIN_REPORT_KIND,
+      value: overrides.value ?? 6,
+      dimensions: { location: 'left knee', painType: 'sharp', injuryFlag: true },
+      actorAccountId: COACH_A,
+      actorRole: 'athlete',
+      contextId: 'pain_1765400000000',
+      observedAt: '2026-12-10T18:00:00.000Z',
+      requestKey: overrides.requestKey ?? 'pain_1765400000000-pain_report',
+      note: overrides.note ?? null,
+    });
+  }
+
+  async function written() {
+    const nearMissRows = await db.query<{ near_miss_id: string }>(
+      `select near_miss_id from pilot.shadow_near_misses where organization_id = $1 and athlete_id = $2`,
+      [ORG_A, ATHLETE_A],
+    );
+    const ids = nearMissRows.map((row) => row.near_miss_id);
+    const [events, escalations, noteEscalations, audit] = await Promise.all([
+      db.query(`select 1 from pilot.shadow_events where organization_id = $1 and event_name = $2`, [ORG_A, painReport.PAIN_REPORT_PENDING_REVIEW_EVENT_NAME]),
+      db.query(`select 1 from pilot.safety_escalations where organization_id = $1 and source_type = 'near_miss'`, [ORG_A]),
+      db.query(`select 1 from pilot.safety_escalations where organization_id = $1 and metadata->>'channel' = 'pain_report_note'`, [ORG_A]),
+      db.query(`select 1 from pilot.shadow_audit_entries where organization_id = $1 and entity_type = 'near_miss' and entity_id = any($2::text[])`, [ORG_A, ids]),
+    ]);
+    return {
+      nearMisses: ids.length,
+      events: events.length,
+      escalations: escalations.length,
+      noteEscalations: noteEscalations.length,
+      auditEntries: audit.length,
+    };
+  }
+
+  test('the same report sent three times: one near miss, one event, one escalation, one audit entry', async () => {
+    expect(await send()).toEqual({ raised: true, severity: 'high' });
+    expect(await send()).toEqual({ raised: true, severity: 'high' });
+    expect(await send()).toEqual({ raised: true, severity: 'high' });
+
+    expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 0, auditEntries: 1 });
+    // The coach's list shows it once.
+    const page = await painReport.listPainReportsForAthletes(ORG_A, [ATHLETE_A], { limit: 20, viewerReadsAdminOnlyNotes: false });
+    expect(page.reports).toHaveLength(1);
+  });
+
+  test('five sends at once still raise one alert', async () => {
+    const outcomes = await Promise.all([send(), send(), send(), send(), send()]);
+
+    expect(outcomes).toEqual(Array(5).fill({ raised: true, severity: 'high' }));
+    expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 0, auditEntries: 1 });
+  });
+
+  test('a different request key, or a different value, is a different report', async () => {
+    await send();
+    await send({ requestKey: 'pain_1765400000001-pain_report' });
+    await send({ value: 7 });
+
+    expect((await written()).nearMisses).toBe(3);
+  });
+
+  test('a resend with a different note raises its own alert; the same note again does not', async () => {
+    await send({ note: 'clicks when I squat' });
+    await send({ note: 'clicks when I squat' });
+    expect((await written()).nearMisses).toBe(1);
+
+    await send({ note: 'swells after running' });
+    await send({ note: 'swells after running' });
+    expect((await written()).nearMisses).toBe(2);
+    const notes = await db.query<{ athlete_note: string }>(
+      `select athlete_note from pilot.shadow_near_misses where organization_id = $1 order by created_at`,
+      [ORG_A],
+    );
+    expect(notes.map((row) => row.athlete_note)).toEqual(['clicks when I squat', 'swells after running']);
+  });
+
+  test('Overwatch condition: a first send that committed its near miss but no note escalation; the retry files exactly one, a second retry none', async () => {
+    await send({ note: DISCLOSING_NOTE });
+    expect((await written()).noteEscalations).toBe(1);
+    // The state the first send leaves when it dies between the near miss's
+    // commit and filePainNoteEscalation: the near miss and its note, no
+    // note escalation.
+    await db.query(`delete from pilot.safety_escalations where organization_id = $1 and metadata->>'channel' = 'pain_report_note'`, [ORG_A]);
+    expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 0, auditEntries: 1 });
+
+    await send({ note: DISCLOSING_NOTE });
+    expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 1, auditEntries: 1 });
+
+    await send({ note: DISCLOSING_NOTE });
+    expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 1, auditEntries: 1 });
+
+    // The retry's escalation points at the stored near miss and carries no words of the note.
+    const [escalation] = await db.query<{ metadata: Record<string, unknown>; reason: string }>(
+      `select metadata, reason from pilot.safety_escalations where organization_id = $1 and metadata->>'channel' = 'pain_report_note'`,
+      [ORG_A],
+    );
+    const [nearMiss] = await db.query<{ near_miss_id: string }>(`select near_miss_id from pilot.shadow_near_misses where organization_id = $1`, [ORG_A]);
+    expect(escalation!.metadata).toEqual({ channel: 'pain_report_note', near_miss_id: nearMiss!.near_miss_id });
+    expect(escalation!.reason).not.toMatch(/dad|hits/i);
+  });
+
+  test('19A-F2: an event insert that fails keeps the near miss; the retry writes the event, once', async () => {
+    const shadowEvents = await import('./shadowEvents');
+    const failing = jest.spyOn(shadowEvents, 'emitShadowEvent').mockRejectedValueOnce(new Error('event insert failed'));
+    try {
+      await expect(send()).rejects.toBeInstanceOf(painReport.PainReportAlertIncompleteError);
+      expect(await written()).toEqual({ nearMisses: 1, events: 0, escalations: 1, noteEscalations: 0, auditEntries: 1 });
+    } finally {
+      failing.mockRestore();
+    }
+
+    expect(await send()).toEqual({ raised: true, severity: 'high' });
+    expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 0, auditEntries: 1 });
+    expect(await send()).toEqual({ raised: true, severity: 'high' });
+    expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 0, auditEntries: 1 });
+  });
+
+  test('19A-F2: a real database error on the event insert rolls back to its savepoint, and the near miss still commits', async () => {
+    // Every new pain-report event is refused by the database itself while this constraint stands.
+    await db.query(`alter table pilot.shadow_events add constraint obs1_refuse_pain_event
+                    check (event_name <> 'SHADOW_ATHLETE_PAIN_REPORT_PENDING_REVIEW') not valid`);
+    try {
+      await expect(send({ note: DISCLOSING_NOTE })).rejects.toBeInstanceOf(painReport.PainReportAlertIncompleteError);
+      // The near miss, its note, its automatic escalation and the note's escalation all committed.
+      expect(await written()).toEqual({ nearMisses: 1, events: 0, escalations: 1, noteEscalations: 1, auditEntries: 1 });
+    } finally {
+      await db.query('alter table pilot.shadow_events drop constraint obs1_refuse_pain_event');
+    }
+
+    expect(await send({ note: DISCLOSING_NOTE })).toEqual({ raised: true, severity: 'high' });
+    expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 1, auditEntries: 1 });
+  });
+
+  test('three sends at once with a disclosing note file one note escalation', async () => {
+    await Promise.all([send({ note: DISCLOSING_NOTE }), send({ note: DISCLOSING_NOTE }), send({ note: DISCLOSING_NOTE })]);
+
+    expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 1, auditEntries: 1 });
+  });
+});

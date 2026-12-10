@@ -1374,6 +1374,43 @@ describe('athlete safety reporting', () => {
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  // OBS-1 PR a (REVIEW-3P 19A-F2): the coach is alerted before the report is
+  // stored, so a failed save can come back saying the coach already has it.
+  // The athlete is told exactly that, not "did not save" alone, and a retry
+  // sends the same report (the server raises no second alert for it).
+  test('a failed save the server says reached a coach says so, and the retry is the same report', async () => {
+    painObservationResponse = {
+      ok: false,
+      status: 500,
+      json: async () => ({ ok: false, error: 'x', painReport: { coachNotified: true, severity: 'high', observationSaved: false } }),
+    } as unknown as Response;
+    await openPainReport();
+
+    const alert = await screen.findByTestId('pain-modal-alert');
+    expect(alert.textContent).toBe('A coach has been told about this pain, but it did not save to your record. Press Save to try again.');
+    expect(screen.queryByTestId('pain-reported-indicator')).toBeNull();
+    expect(screen.queryByText(/last report:/i)).toBeNull();
+
+    painObservationResponse = jsonResponse({ ok: true, painReport: { coachNotified: true, severity: 'high' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/flagged for a coach to look at/);
+    const [first, retry] = postedTo('/api/pilot/shadow/formulas/observations');
+    expect(retry!.body).toEqual(first!.body);
+  });
+
+  test('a failed save whose answer does not say a coach was told keeps "did not save"', async () => {
+    painObservationResponse = {
+      ok: false,
+      status: 409,
+      json: async () => ({ ok: false, error: 'Formula observation conflicts with an immutable record.' }),
+    } as unknown as Response;
+    await openPainReport();
+
+    const alert = await screen.findByTestId('pain-modal-alert');
+    expect(alert.textContent).toMatch(/did not save\. Report it again/);
+    expect(alert.textContent).not.toMatch(/a coach has been told/i);
+  });
+
   test('a rejected pain report lights NO indicator and leaves NO last-report line', async () => {
     painObservationResponse = jsonResponse({}, false);
     await openPainReport();

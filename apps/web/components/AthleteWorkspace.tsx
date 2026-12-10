@@ -2795,7 +2795,15 @@ export default function AthleteWorkspace() {
 
       if (!response.ok) {
         // The server answered with an error status: known not to have saved.
-        setPainSaveMessage(PAIN_REPORT_DID_NOT_SAVE_LINE);
+        // But the coach may already have it (OBS-1, 19A-F2): the server says
+        // so with painReport.coachNotified, and pressing Save again with the
+        // same answers raises no second alert.
+        const refused = (await response.json().catch(() => ({}))) as {
+          painReport?: { coachNotified?: boolean };
+        };
+        setPainSaveMessage(refused.painReport?.coachNotified === true
+          ? 'A coach has been told about this pain, but it did not save to your record. Press Save to try again.'
+          : PAIN_REPORT_DID_NOT_SAVE_LINE);
         return;
       }
 

@@ -6,7 +6,7 @@ import { queryOne } from '@/src/server/pilot/db';
 import {
   autoCalculateForObservationContext,
 } from '@/src/server/pilot/formulas/autoCalculation';
-import { saveFormulaObservation } from '@/src/server/pilot/formulas/repository';
+import { FormulaRepositoryError, saveFormulaObservation } from '@/src/server/pilot/formulas/repository';
 import { recalculateForSupersededObservation } from '@/src/server/pilot/formulas/runner';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import {
@@ -1100,5 +1100,174 @@ describe('P22b: the medical restriction gate on the sparring log', () => {
     expect((await postObservation(jsonRequest({ ...correction, value: 5, observedAt: '2026-08-20T18:00:00.000Z' }))).status).toBe(200);
     expect(mockAssert).toHaveBeenCalledTimes(2);
     expect(mockAssert).toHaveBeenLastCalledWith(expect.objectContaining({ entryDay: '2026-08-20' }));
+  });
+});
+
+/**
+ * OBS-1 PR a (REVIEW-3P 19A-F2 and 19A-F10). Every answer says what was
+ * stored. The coach alert is written BEFORE the observation, so a save that
+ * fails after it answers its error AND that the coach has the report; and a
+ * calculation that fails AFTER the observation committed answers success for
+ * the stored observation with the failure reported and logged (Overwatch's
+ * technical ruling, 2026-12-10), never an error.
+ */
+describe('OBS-1: the answer says what was stored', () => {
+  const painBody = {
+    athleteId: 'athlete-1',
+    contextId: 'pain_1765400000000',
+    kind: 'pain_report',
+    value: 5,
+    unit: 'severity_1_10',
+    dimensions: { location: 'Knee', painType: 'Sharp', injuryFlag: true },
+    observedAt: '2026-12-10T18:00:00.000Z',
+    idempotencyKey: 'pain_1765400000000-pain_report',
+  };
+  let errorLog: jest.SpyInstance;
+
+  beforeEach(() => {
+    // Reset, not just cleared: a once-only answer a case did not use must not
+    // reach the next case.
+    mockRecalculate.mockReset();
+    mockRecalculate.mockResolvedValue([]);
+    mockAutoCalculate.mockReset();
+    mockAutoCalculate.mockResolvedValue([]);
+    mockRequirePrincipal.mockResolvedValue(principal({ accountId: 'athlete-account-1', role: 'athlete', athleteId: 'athlete-1' }));
+    errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    errorLog.mockRestore();
+  });
+
+  test('19A-F1: the alert is keyed to the request, so a retry of the same report is the same alert', async () => {
+    await postObservation(jsonRequest(painBody));
+    await postObservation(jsonRequest(painBody));
+    expect(mockFlagNearMiss).toHaveBeenCalledTimes(2);
+    const [first, second] = mockFlagNearMiss.mock.calls.map(([input]) => input.dedupe?.key);
+    expect(first).toEqual(expect.stringMatching(/^pain-report-alert_[0-9a-f]{64}$/));
+    expect(second).toBe(first);
+
+    await postObservation(jsonRequest({ ...painBody, idempotencyKey: 'pain_1765400000001-pain_report', contextId: 'pain_1765400000001' }));
+    expect(mockFlagNearMiss.mock.calls[2]![0].dedupe?.key).not.toBe(first);
+  });
+
+  test('19A-F2: a save that fails after the alert answers its error and that the coach has the report', async () => {
+    mockSaveObservation.mockRejectedValueOnce(new Error('observation store unavailable'));
+
+    const response = await postObservation(jsonRequest(painBody));
+
+    expect(mockFlagNearMiss).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(500);
+    const body = await response.json();
+    expect(body).toEqual(expect.objectContaining({
+      ok: false,
+      painReport: { coachNotified: true, severity: 'high', observationSaved: false },
+    }));
+    expect(typeof body.error).toBe('string');
+  });
+
+  test('19A-F2: a conflicting save after the alert keeps its 409 and says the coach has the report', async () => {
+    mockSaveObservation.mockRejectedValueOnce(new FormulaRepositoryError('IDEMPOTENCY_CONFLICT', 'conflict'));
+
+    const response = await postObservation(jsonRequest(painBody));
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      ok: false,
+      error: 'Formula observation conflicts with an immutable record.',
+      painReport: { coachNotified: true, severity: 'high', observationSaved: false },
+    });
+  });
+
+  test('19A-F2: when the alert itself fails nothing was stored, and the answer claims no coach was told', async () => {
+    mockFlagNearMiss.mockRejectedValueOnce(new Error('near miss store unavailable'));
+
+    const response = await postObservation(jsonRequest(painBody));
+
+    expect(response.status).toBe(500);
+    expect(mockSaveObservation).not.toHaveBeenCalled();
+    expect(await response.json()).not.toHaveProperty('painReport');
+  });
+
+  test('19A-F2: an alert whose event insert failed after the near miss committed answers that the coach has it, and saves nothing', async () => {
+    // The near miss commits and the event insert behind its savepoint fails:
+    // the writer runs the alert's callback, which records the failure.
+    mockFlagNearMiss.mockImplementationOnce(async (input) => {
+      mockEmitShadowEvent.mockRejectedValueOnce(new Error('event insert failed'));
+      await input.withinTransaction?.({ query: jest.fn().mockResolvedValue({ rows: [] }) }, { near_miss_id: 'near-miss-1' });
+      return { near_miss_id: 'near-miss-1' };
+    });
+
+    const response = await postObservation(jsonRequest(painBody));
+
+    expect(response.status).toBe(500);
+    expect(mockSaveObservation).not.toHaveBeenCalled();
+    await expect(response.json()).resolves.toEqual(expect.objectContaining({
+      ok: false,
+      painReport: { coachNotified: true, severity: 'high', observationSaved: false },
+    }));
+  });
+
+  test('a failed save of an observation that raised no alert is the plain error it was', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockSaveObservation.mockRejectedValueOnce(new Error('observation store unavailable'));
+
+    const response = await postObservation(jsonRequest(nonContactObservationBody));
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).not.toHaveProperty('painReport');
+  });
+
+  test('19A-F10: a failed auto-calculation answers success for the stored observation, reported and logged', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockAutoCalculate.mockRejectedValueOnce(new Error('calculation store unavailable\nstack detail'));
+
+    const response = await postObservation(jsonRequest(nonContactObservationBody));
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toEqual(expect.objectContaining({
+      ok: true,
+      observation: expect.objectContaining({ observationId: 'observation-1' }),
+      recalculatedResultCount: 0,
+      autoCalculatedResultCount: null,
+      calculation: { failed: true, message: 'The entry saved. Its calculations did not run.' },
+    }));
+    expect(errorLog).toHaveBeenCalledWith('[formula-observations] calculation after save failed', {
+      step: 'auto_calculation',
+      observationId: 'observation-1',
+      error: 'calculation store unavailable',
+    });
+  });
+
+  test('19A-F10: a failed recalculation after a correction is answered the same way (Overwatch Q3 A)', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockRecalculate.mockRejectedValueOnce(new Error('recalculation unavailable'));
+    mockAutoCalculate.mockResolvedValueOnce([{ resultId: 'result-1' }] as never);
+
+    const response = await postObservation(jsonRequest({ ...nonContactObservationBody, supersedesObservationId: 'observation-0' }));
+
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toEqual(expect.objectContaining({
+      ok: true,
+      recalculatedResultCount: null,
+      autoCalculatedResultCount: 1,
+      calculation: { failed: true, message: 'The entry saved. Its calculations did not run.' },
+    }));
+    expect(errorLog).toHaveBeenCalledWith('[formula-observations] calculation after save failed', expect.objectContaining({
+      step: 'recalculation',
+      observationId: 'observation-1',
+    }));
+  });
+
+  test('a calculation that runs reports no failure', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+
+    const body = await (await postObservation(jsonRequest(nonContactObservationBody))).json();
+
+    expect(body).not.toHaveProperty('calculation');
+    expect(body.autoCalculatedResultCount).toBe(0);
+    expect(errorLog).not.toHaveBeenCalled();
   });
 });

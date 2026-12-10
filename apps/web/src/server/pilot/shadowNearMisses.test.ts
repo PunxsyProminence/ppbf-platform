@@ -214,3 +214,91 @@ describe('findNearMissByTriggerContext', () => {
     ).resolves.toBeNull();
   });
 });
+
+/**
+ * OBS-1 PR a (REVIEW-3P 19A-F1): one alert however often its sender retries.
+ * The lock and the lookup run inside the insert's transaction; a stored near
+ * miss with the key is returned and nothing is written. The two-at-once case
+ * needs a real lock and runs against PostgreSQL in painReportRoundTrip.pg.test.ts.
+ */
+describe('flagNearMiss with dedupe', () => {
+  const input = {
+    organizationId: 'org-1',
+    athleteId: 'athlete-1',
+    description: 'Athlete reported pain.',
+    severity: 'high' as const,
+    detectedBy: 'system' as const,
+    detectedByAccountId: 'athlete-account-1',
+    detectedByRole: 'athlete',
+    metadata: { trigger: 'athlete_pain_report' },
+  };
+
+  function client(stored: Array<ReturnType<typeof nearMissRow>>) {
+    const clientQuery = jest.fn<Promise<{ rows: unknown[] }>, [string, unknown[]?]>(async (text) => {
+      if (/^\s*select pg_advisory_xact_lock/.test(text)) return { rows: [] };
+      if (/metadata->>'dedupe_key' = \$3/.test(text)) return { rows: stored };
+      return { rows: [nearMissRow({ severity: 'high' })] };
+    });
+    mockWithTransaction.mockImplementation(async (callback) => callback({ query: clientQuery } as never));
+    return clientQuery;
+  }
+
+  test('a first send locks on the key, finds nothing, and inserts with the key in the metadata', async () => {
+    const clientQuery = client([]);
+    const withinTransaction = jest.fn().mockResolvedValue(undefined);
+
+    const row = await flagNearMiss({ ...input, withinTransaction, dedupe: { key: 'key-1' } });
+
+    expect(row.reused).toBeUndefined();
+    const texts = clientQuery.mock.calls.map(([text]) => text);
+    expect(texts[0]).toMatch(/pg_advisory_xact_lock\(hashtextextended\('pilot\.shadow_near_misses\|'/);
+    expect(clientQuery.mock.calls[0]![1]).toEqual(['org-1', 'key-1']);
+    expect(texts[1]).toMatch(/metadata->>'dedupe_key' = \$3/);
+    expect(clientQuery.mock.calls[1]![1]).toEqual(['org-1', 'athlete-1', 'key-1']);
+    const insert = clientQuery.mock.calls.find(([text]) => /insert into pilot\.shadow_near_misses/.test(text))!;
+    expect(JSON.parse((insert[1] as unknown[])[7] as string)).toEqual({ trigger: 'athlete_pain_report', dedupe_key: 'key-1' });
+    expect(mockWriteAudit).toHaveBeenCalledTimes(1);
+    expect(withinTransaction).toHaveBeenCalledTimes(1);
+    expect(mockFileEscalation).toHaveBeenCalledTimes(1);
+  });
+
+  test('a retry returns the stored near miss and writes nothing: no row, audit entry, callback or escalation', async () => {
+    const stored = nearMissRow({ near_miss_id: 'nm-stored', severity: 'high', metadata: { dedupe_key: 'key-1' } });
+    const clientQuery = client([stored]);
+    const withinTransaction = jest.fn().mockResolvedValue(undefined);
+    const onFound = jest.fn().mockResolvedValue(undefined);
+
+    const row = await flagNearMiss({ ...input, withinTransaction, dedupe: { key: 'key-1', onFound } });
+
+    expect(row).toEqual({ ...stored, reused: true });
+    // Inside the lock, on the same transaction, with the stored row.
+    expect(onFound).toHaveBeenCalledWith(expect.objectContaining({ query: clientQuery }), stored);
+    expect(clientQuery.mock.calls.some(([text]) => /insert into/.test(text))).toBe(false);
+    expect(mockWriteAudit).not.toHaveBeenCalled();
+    expect(withinTransaction).not.toHaveBeenCalled();
+    expect(mockFileEscalation).not.toHaveBeenCalled();
+  });
+
+  test('a stored near miss that sameAs refuses is not this one, so a new one is raised', async () => {
+    const stored = nearMissRow({ near_miss_id: 'nm-stored', severity: 'high' });
+    const clientQuery = client([stored]);
+    const sameAs = jest.fn().mockResolvedValue(false);
+
+    const row = await flagNearMiss({ ...input, dedupe: { key: 'key-1', sameAs } });
+
+    expect(sameAs).toHaveBeenCalledWith(expect.anything(), stored);
+    expect(row.reused).toBeUndefined();
+    expect(clientQuery.mock.calls.some(([text]) => /insert into pilot\.shadow_near_misses/.test(text))).toBe(true);
+    expect(mockWriteAudit).toHaveBeenCalledTimes(1);
+  });
+
+  test('without dedupe nothing is locked or looked up: every other caller is unchanged', async () => {
+    const clientQuery = client([]);
+
+    await flagNearMiss(input);
+
+    expect(clientQuery.mock.calls.some(([text]) => /pg_advisory_xact_lock|dedupe_key/.test(text))).toBe(false);
+    const insert = clientQuery.mock.calls.find(([text]) => /insert into pilot\.shadow_near_misses/.test(text))!;
+    expect(JSON.parse((insert[1] as unknown[])[7] as string)).toEqual({ trigger: 'athlete_pain_report' });
+  });
+});
