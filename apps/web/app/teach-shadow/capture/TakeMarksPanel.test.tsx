@@ -410,3 +410,56 @@ test('the panel is a gym-floor surface (55 px targets, 19.1 px text)', async () 
   await renderPanel();
   expect(screen.getByTestId('take-marks')).toHaveAttribute('data-surface', 'kiosk');
 });
+
+describe('WRONGREC-1 PR c: the capture screen marks only an open take (OVERWATCH Q1 A)', () => {
+  const CLOSED_WORDS = 'That take has closed, so these marks were not saved. The screen now shows the current take.';
+
+  test('WRONGREC-1 PR c with openTakeOnly the save asks for an open take', async () => {
+    await renderPanel({ openTakeOnly: true });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Fighter 1/), { target: { value: A.boxerGroupId } });
+    });
+    expect(takePosts()).toEqual([
+      {
+        action: 'set_take_marks',
+        capture_take_id: 'take-1',
+        fighter_1: A.boxerGroupId,
+        fighter_2: null,
+        adults_only: false,
+        shown: { fighter_1: null, fighter_2: null, adults_only_confirmed: false },
+        open_take_only: true,
+      },
+    ]);
+  });
+
+  test('WRONGREC-1 PR c without it (the cut screen) the save is as before, with no open_take_only', async () => {
+    await renderPanel();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Fighter 1/), { target: { value: A.boxerGroupId } });
+    });
+    expect(takePosts()[0]).not.toHaveProperty('open_take_only');
+  });
+
+  test('WRONGREC-1 PR c a take that has closed says so in the server\'s words and hands them to the page', async () => {
+    takeAnswer = { status: 409, body: { error: CLOSED_WORDS, code: 'TAKE_CLOSED' } };
+    const { onSaved, onStale } = await renderPanel({ openTakeOnly: true });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Fighter 1/), { target: { value: B.boxerGroupId } });
+    });
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onStale).toHaveBeenCalledWith(CLOSED_WORDS);
+    expect(screen.getByTestId('take-marks-status')).toHaveTextContent(CLOSED_WORDS);
+  });
+
+  test('WRONGREC-1 PR c a 409 for marks changed elsewhere keeps its own words and hands the page none', async () => {
+    takeAnswer = { status: 409, body: { error: 'These marks were changed on another screen. Reload them and try again.' } };
+    const { onStale } = await renderPanel({ openTakeOnly: true });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Fighter 1/), { target: { value: B.boxerGroupId } });
+    });
+    expect(onStale).toHaveBeenCalledWith(undefined);
+    expect(screen.getByTestId('take-marks-status')).toHaveTextContent(
+      'These marks were changed on another screen. They have been read again.',
+    );
+  });
+});
