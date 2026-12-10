@@ -6,7 +6,7 @@ import '@testing-library/jest-dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import AthleteMediaConsentPanel from './AthleteMediaConsentPanel';
-import { ADULT_MEDIA_FRAMES_WORDS } from './mediaConsentWords';
+import { ADULT_MEDIA_FRAMES_WORDS, ADULT_PLAYBACK_WORDS } from './mediaConsentWords';
 
 // The adult athlete's own photo and video consent (OD-2026-10-08-015).
 
@@ -278,6 +278,7 @@ test('photos only warns that published video comes down, and reports how many di
   await renderPanel();
   await act(async () => { fireEvent.click(screen.getByRole('radio', { name: 'Photos only' })); });
   expect(screen.getByText(/Photos only takes down any video of you that is already published/)).toBeInTheDocument();
+  expect(screen.getByText(/cannot be played back in the gym's app.*private one-to-one film your coach released.*up to an hour/)).toBeInTheDocument();
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save my answer' })); });
   expect(screen.getByRole('status')).toHaveTextContent('Saved. 2 published videos were taken down.');
 });
@@ -288,6 +289,7 @@ test('saying no takes one confirm, and only the confirm sends it', async () => {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Say no to all photos and video' })); });
   expect(posted(fetchMock)).toEqual([]);
   expect(screen.getByText(/Saying no takes down your published videos/)).toBeInTheDocument();
+  expect(screen.getByText(/cannot be played back in the gym's app.*private one-to-one film your coach released.*up to an hour/)).toBeInTheDocument();
 
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Keep my answer' })); });
   expect(posted(fetchMock)).toEqual([]);
@@ -326,4 +328,12 @@ test('a read that fails says so and can be tried again', async () => {
   expect(screen.getByRole('alert')).toHaveTextContent("That didn't load.");
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
   expect(screen.getByTestId('media-consent-current')).toHaveTextContent(/You haven't decided yet/);
+});
+
+test('Photos and video says nothing about playback stopping; only the two choices that stop it do', async () => {
+  installFetch(VIDEO_GYM, () => respond({ ...VIDEO_GYM, ok: true }));
+  await renderPanel();
+  await act(async () => { fireEvent.click(screen.getByRole('radio', { name: 'Photos and video' })); });
+  expect(screen.queryByText(/cannot be played back/)).toBeNull();
+  expect(ADULT_PLAYBACK_WORDS).toMatch(/photos only, or if you say no/);
 });
