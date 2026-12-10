@@ -358,6 +358,8 @@ test('an angle chosen from a file joins the same take, and says it was not recor
 
   const input = document.querySelector('input[type="file"]') as HTMLInputElement;
   await act(async () => {
+    // As a coach does: the picker opens from the button, for the take on screen (WRONGREC-1 PR c).
+    fireEvent.click(screen.getByRole('button', { name: 'Add an angle from a file' }));
     fireEvent.change(input, {
       target: { files: [new File(['x'], 'angle.mp4', { type: 'video/mp4' })] },
     });
@@ -391,6 +393,8 @@ test('a take that cannot be re-read after an upload says so, never "Nothing reco
   await openSession();
   const input = document.querySelector('input[type="file"]') as HTMLInputElement;
   await act(async () => {
+    // As a coach does: the picker opens from the button, for the take on screen (WRONGREC-1 PR c).
+    fireEvent.click(screen.getByRole('button', { name: 'Add an angle from a file' }));
     fireEvent.change(input, {
       target: { files: [new File(['x'], 'angle.mp4', { type: 'video/mp4' })] },
     });
@@ -813,6 +817,8 @@ describe('with take marks available', () => {
     fireEvent.change(screen.getByLabelText(/This phone.s angle/), { target: { value: 'rear_45' } });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     await act(async () => {
+      // As a coach does: the picker opens from the button, for the take on screen (WRONGREC-1 PR c).
+      fireEvent.click(screen.getByRole('button', { name: 'Add an angle from a file' }));
       fireEvent.change(input, { target: { files: [new File(['x'], 'angle.mp4', { type: 'video/mp4' })] } });
     });
     await waitFor(() => expect(uploads).toHaveLength(1));
@@ -999,6 +1005,8 @@ describe('with take marks available', () => {
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     for (const name of ['one.mp4', 'two.mp4']) {
       await act(async () => {
+        // As a coach does: the picker opens from the button, for the take on screen (WRONGREC-1 PR c).
+        fireEvent.click(screen.getByRole('button', { name: 'Add an angle from a file' }));
         fireEvent.change(input, { target: { files: [new File(['x'], name, { type: 'video/mp4' })] } });
       });
     }
@@ -1048,5 +1056,131 @@ describe('with take marks available', () => {
     const line = screen.getByText(/side on · Ready/);
     expect(line.closest('ul')).not.toHaveAttribute('data-surface');
     expect(line.textContent).toBe('side on · Ready');
+  });
+});
+
+/*
+ * WRONGREC-1 PR c (11E-F9, 11E-F4 / 17G-F7, 17G-F8). What the page sends and
+ * shows after the session or take on screen changes: a file goes to the take
+ * it was picked for, a re-read begun before Finish or Next take does not put
+ * the old session or take back, and a session finished on another phone
+ * stops offering Next take.
+ */
+describe('WRONGREC-1 PR c: a re-read or a picked file lands only on the take it was for', () => {
+  const mutable = SESSION as unknown as Record<string, unknown>;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    mutable.state = 'open';
+    delete mutable.marks_available;
+    SESSION.current_take = { capture_take_id: 'take-1', take_number: 1, state: 'open', files: [] };
+  });
+
+  async function poll() {
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+  }
+
+  test('WRONGREC-1 PR c a file picked while the take advanced goes to the take the picker was opened on', async () => {
+    await openSession();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add an angle from a file' }));
+    });
+    // Another phone pressed Next take; this phone's poll sees it while the picker is open.
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    await poll();
+    expect(screen.getByText(/Take 2 ·/)).toBeInTheDocument();
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File(['x'], 'pair-one.mp4', { type: 'video/mp4' })] } });
+    });
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(uploads[0]!.get('capture_take_id')).toBe('take-1');
+  });
+
+  test('WRONGREC-1 PR c a re-read begun before Finish does not bring the session back', async () => {
+    await openSession();
+    heldReads = [];
+    const held = heldReads;
+    await poll();
+    expect(held).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Finish session' }));
+    });
+    expect(screen.getByRole('button', { name: 'Start recording session' })).toBeInTheDocument();
+    await act(async () => {
+      held[0]!();
+    });
+    expect(screen.queryByText('H7K2QP')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Start recording session' })).toBeInTheDocument();
+  });
+
+  test('WRONGREC-1 PR c a re-read begun before Next take does not bring the last take back', async () => {
+    await openSession();
+    heldReads = [];
+    const held = heldReads;
+    await poll();
+    expect(held).toHaveLength(1);
+    heldReads = null;
+    SESSION.current_take = { capture_take_id: 'take-2', take_number: 2, state: 'open', files: [] };
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next take' }));
+    });
+    expect(screen.getByText(/Take 2 ·/)).toBeInTheDocument();
+    // The held read answers with take 1, as it was when it began.
+    await act(async () => {
+      held[0]!();
+    });
+    expect(screen.getByText(/Take 2 ·/)).toBeInTheDocument();
+    expect(screen.queryByText(/Take 1 ·/)).toBeNull();
+  });
+
+  test('WRONGREC-1 PR c a session finished on another phone disables Next take and says why; Finish still works', async () => {
+    await openSession();
+    mutable.state = 'closed';
+    mutable.current_take = null;
+    await poll();
+    expect(screen.getByTestId('session-finished-elsewhere')).toHaveTextContent(
+      'This session was finished on another phone. Press Finish session to leave it.',
+    );
+    expect(screen.getByRole('button', { name: 'Next take' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Finish session' })).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Finish session' }));
+    });
+    expect(screen.getByRole('button', { name: 'Start recording session' })).toBeInTheDocument();
+  });
+
+  test('WRONGREC-1 PR c an open session shows no finished line and keeps Next take', async () => {
+    await openSession();
+    await poll();
+    expect(screen.queryByTestId('session-finished-elsewhere')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Next take' })).toBeEnabled();
+  });
+
+  test('WRONGREC-1 PR c the capture screen marks only an open take, and a closed take says so', async () => {
+    mutable.marks_available = true;
+    (SESSION.current_take as Record<string, unknown>).marks = { fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null };
+    const base = global.fetch;
+    const closedWords = 'That take has closed, so these marks were not saved. The screen now shows the current take.';
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && String(init.body).includes('"set_take_marks"')) {
+        sessionPosts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return { ok: false, status: 409, json: async () => ({ error: closedWords, code: 'TAKE_CLOSED' }) } as Response;
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await openSession();
+    await act(async () => {
+      fireEvent.change(await screen.findByLabelText(/^Fighter 1/), { target: { value: 'g-a' } });
+    });
+    const saves = sessionPosts.filter((post) => post.action === 'set_take_marks');
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({ capture_take_id: 'take-1', open_take_only: true });
+    expect(await screen.findByRole('alert')).toHaveTextContent(closedWords);
   });
 });

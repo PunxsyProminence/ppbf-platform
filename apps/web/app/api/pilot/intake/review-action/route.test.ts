@@ -111,6 +111,11 @@ const mockAthleteAccount = createOrUpdateAthleteAccountWithClient as jest.Mocked
 let txClient: { query: (sql: string, params: unknown[]) => Promise<{ rows: unknown[] }> };
 // What the intake case row reads as under the transaction's row lock.
 let caseStatusInTx: string;
+// WRONGREC-1 PR c: who the case and its documents were last promoted to, and
+// which athlete records are withdrawn, as the re-promotion check reads them.
+let caseAthleteInTx: string | null;
+let documentOwnersInTx: string[];
+let withdrawnInTx: string[];
 const mockGetIntakeCase = getIntakeCaseById as jest.MockedFunction<typeof getIntakeCaseById>;
 const mockAuthority = assertActorCanAccessIntakeCase as jest.MockedFunction<typeof assertActorCanAccessIntakeCase>;
 const mockUpdateStatus = updateIntakeCaseStatus as jest.MockedFunction<typeof updateIntakeCaseStatus>;
@@ -225,9 +230,19 @@ beforeEach(() => {
   // The athlete-record checks run on writePromotedAthleteRecord's transaction
   // client; it answers from the same stubbed lookups as queryOne.
   caseStatusInTx = 'approved';
+  caseAthleteInTx = null;
+  documentOwnersInTx = [];
+  withdrawnInTx = [];
   txClient = {
     query: async (sql: string, params: unknown[]) => {
-      if (sql.includes('from pilot.intake_cases')) return { rows: [{ status: caseStatusInTx }] };
+      if (sql.includes('from pilot.intake_cases')) return { rows: [{ status: caseStatusInTx, primary_athlete_id: caseAthleteInTx }] };
+      if (sql.includes('from pilot.intake_documents')) {
+        const named = new Set([...(caseAthleteInTx ? [caseAthleteInTx] : []), ...documentOwnersInTx]);
+        return { rows: [...named].map((athlete_id) => ({ athlete_id })) };
+      }
+      if (sql.includes('athlete_id = any($2::text[]) and deleted_at is not null')) {
+        return { rows: (params[1] as string[]).filter((id) => withdrawnInTx.includes(id)).map((athlete_id) => ({ athlete_id })) };
+      }
       const row = await mockQueryOne(sql, params);
       return { rows: row ? [row] : [] };
     },
@@ -1512,5 +1527,38 @@ describe('approve cannot un-promote a case', () => {
 
     const body = (await response.json()) as { error?: string };
     expect(body.error ?? '').not.toContain('already promoted');
+  });
+});
+
+describe('WRONGREC-1 PR c: a case promoted to one athlete is not promoted to another (10A-F1)', () => {
+  test('WRONGREC-1 PR c promoting a case last promoted to another athlete answers 409 and writes nothing', async () => {
+    caseAthleteInTx = 'ath-first';
+    const response = await POST(promoteRequest(undefined));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: 'INTAKE_CASE_PROMOTED_TO_OTHER_ATHLETE' });
+    expectNothingWritten();
+  });
+
+  test('WRONGREC-1 PR c a case whose documents alone name another athlete is refused the same way', async () => {
+    documentOwnersInTx = ['ath-first'];
+    const response = await POST(promoteRequest(undefined));
+    expect(response.status).toBe(409);
+    expectNothingWritten();
+  });
+
+  test('WRONGREC-1 PR c re-promoting to the same athlete goes ahead, as before', async () => {
+    caseAthleteInTx = 'ath-1';
+    documentOwnersInTx = ['ath-1'];
+    const response = await POST(promoteRequest(undefined));
+    expect(response.status).toBe(200);
+    expect(mockUpsertAthlete).toHaveBeenCalledTimes(1);
+  });
+
+  test('WRONGREC-1 PR c moving off a withdrawn athlete onto a new athlete_id goes ahead (OD-2026-09-30-004 e1)', async () => {
+    caseAthleteInTx = 'ath-old';
+    withdrawnInTx = ['ath-old'];
+    const response = await POST(promoteRequest(undefined));
+    expect(response.status).toBe(200);
+    expect(mockUpsertAthlete).toHaveBeenCalledTimes(1);
   });
 });
