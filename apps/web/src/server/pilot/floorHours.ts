@@ -66,9 +66,12 @@ export async function recordActivityAdjustment(
   }
   if (input.personAccountId) {
     // A session's person is fixed when it is logged, so a check before the
-    // insert cannot be outrun by a change to it.
+    // insert cannot be outrun by a change to it. Read through the same view
+    // listPersonActivities lists a person's sessions from, so the check is
+    // "this session is listed under the person you have open" and no new
+    // reader of the raw attendance table is added (CT-13).
     const owned = await queryOne<{ activity_id: string }>(
-      `select activity_id from pilot.activity_log
+      `select activity_id from pilot.v_activity_effective_minutes
        where organization_id = $1 and activity_id = $2 and person_account_id = $3`,
       [input.organizationId, input.activityId, input.personAccountId],
     );
