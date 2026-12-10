@@ -292,6 +292,10 @@ const OMITTED: Record<SourceFile, Record<string, string>> = {
     'Set up Node For The Gate':
       'deploy-staging needs it because its gate runs in a job of its own (lane RUNNER-1). Here the gate '
       + 'runs in the staging job, after "Set up Node For The Schema Check", so node is already set up.',
+    'Check The Database Is Reachable From This Runner':
+      'deploy-staging needs it because its gate runs in a job of its own (lane RUNNER-1), and each job probes '
+      + 'after its first fetch of the connection string. Here the gate runs in the staging job, whose first fetch '
+      + '(the schema check) is already probed on the same runner.',
     'Report Gate Athlete Fixture Still Live':
       'Replaced by "Refuse Promotion While The Gate Athlete Fixture May Be Live", which fails the job '
       + 'instead of reporting, so production is never offered while a gate credential may be live.',
