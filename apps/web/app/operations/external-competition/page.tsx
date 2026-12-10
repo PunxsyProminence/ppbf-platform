@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
@@ -70,6 +70,11 @@ const COMPETITION_ACTIONS: Record<string, Array<{ status: string; label: string 
   cancelled: [{ status: 'planned', label: 'Reopen' }],
 };
 
+// WRONGREC-1 (12E-F2): each entry is one athlete's. The result form opens
+// empty for every entry and Cancel empties it, so a result and lesson typed
+// for one athlete are never saved on another's entry.
+const EMPTY_RESULT_FORM = { result: 'won', lesson_note: '' };
+
 export default function ExternalCompetitionPlatformPage() {
   const [competitions, setCompetitions] = useState<CompetitionRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,7 +93,10 @@ export default function ExternalCompetitionPlatformPage() {
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [entryAthleteId, setEntryAthleteId] = useState('');
   const [resultFor, setResultFor] = useState<string | null>(null);
-  const [resultForm, setResultForm] = useState({ result: 'won', lesson_note: '' });
+  const [resultForm, setResultForm] = useState(EMPTY_RESULT_FORM);
+  // WRONGREC-1 (12E-F2): the competition whose entries are open, read when a
+  // list answers. An answer for a competition no longer open is dropped.
+  const openCompetition = useRef<string | null>(null);
 
   const reloadCompetitions = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch(`${apiBase()}/api/pilot/operations/external-competition/competitions`, {
@@ -127,6 +135,7 @@ export default function ExternalCompetitionPlatformPage() {
     );
     if (!response.ok) throw new Error('Unable to load the entry list.');
     const payload = (await response.json()) as { items?: EntryRow[] };
+    if (openCompetition.current !== competitionId) return;
     setEntries(payload.items ?? []);
     setEntriesFailed(false);
   }, []);
@@ -290,7 +299,7 @@ export default function ExternalCompetitionPlatformPage() {
         throw new Error(err.error || `Result failed (${response.status})`);
       }
       setResultFor(null);
-      setResultForm({ result: 'won', lesson_note: '' });
+      setResultForm(EMPTY_RESULT_FORM);
       await reloadEntries(selectedCompetitionId);
       setErrorMessage(null);
     } catch (error) {
@@ -441,8 +450,15 @@ export default function ExternalCompetitionPlatformPage() {
                           {competition.sanctioning_body ? ` · ${competition.sanctioning_body}` : ''}
                         </span>
                         <button type="button" className="btn btn--ghost" onClick={() => {
+                          const next = selected ? null : competition.competition_id;
                           setEntriesLoading(!selected);
-                          setSelectedCompetitionId(selected ? null : competition.competition_id);
+                          // WRONGREC-1: nothing typed or picked for one
+                          // competition's entries is carried to another's.
+                          openCompetition.current = next;
+                          setResultFor(null);
+                          setResultForm(EMPTY_RESULT_FORM);
+                          setEntryAthleteId('');
+                          setSelectedCompetitionId(next);
                         }}>
                           {selected ? 'Close entries' : 'Open entries'}
                         </button>
@@ -478,7 +494,7 @@ export default function ExternalCompetitionPlatformPage() {
                                       )}
                                       {entry.status === 'entered' && resultFor !== entry.entry_id && (
                                         <button type="button" className="btn btn--ghost" disabled={busy}
-                                          onClick={() => setResultFor(entry.entry_id)}>
+                                          onClick={() => { setResultFor(entry.entry_id); setResultForm(EMPTY_RESULT_FORM); }}>
                                           {entry.result ? 'Correct result' : 'Record result'}
                                         </button>
                                       )}
@@ -518,7 +534,7 @@ export default function ExternalCompetitionPlatformPage() {
                                             Record
                                           </button>
                                           <button type="button" className="btn btn--ghost" disabled={busy}
-                                            onClick={() => setResultFor(null)}>
+                                            onClick={() => { setResultFor(null); setResultForm(EMPTY_RESULT_FORM); }}>
                                             Cancel
                                           </button>
                                         </span>

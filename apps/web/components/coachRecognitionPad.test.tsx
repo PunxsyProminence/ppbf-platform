@@ -267,3 +267,60 @@ it('tells the page who it was sent to, only once the server took it (F-071 read-
   expect(onSent).toHaveBeenCalledTimes(1);
   expect(onSent).toHaveBeenCalledWith('ath_1');
 });
+
+// WRONGREC-1 (7D-F1): the optional word is written to one athlete, and
+// athletes read these. It never goes out with another athlete's recognition.
+describe('WRONGREC-1 the note belongs to the athlete it was written to', () => {
+  it('WRONGREC-1 choosing another name empties the note; the next send carries none of it', async () => {
+    await renderPad();
+    fireEvent.click(screen.getByRole('button', { name: 'Ada Rivera' }));
+    fireEvent.click(await screen.findByRole('button', { name: /add a word/i }));
+    fireEvent.change(screen.getByLabelText(/in your own words/i), { target: { value: 'Only for the first athlete' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Marcus Bell' }));
+    expect(screen.queryByLabelText(/in your own words/i)).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Showed up anyway' }));
+    });
+    const posted = calls.filter((call) => call.method === 'POST');
+    expect(posted).toHaveLength(1);
+    expect(posted[0].body).toEqual({ athlete_id: 'ath_2', kind: 'showed_up_hard_day', note: '' });
+  });
+
+  it('WRONGREC-1 a send that fails after the coach moved on says so in the ruled words', async () => {
+    let release: (ok: boolean) => void = () => {};
+    const answer = new Promise<boolean>((resolve) => { release = resolve; });
+    const rosterFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/achievements/recognition')) {
+        const ok = await answer;
+        return jsonResponse(ok ? { ok: true } : { error: 'That did not send. Try it again.' }, ok);
+      }
+      return rosterFetch(input, init);
+    }) as unknown as typeof fetch;
+
+    await renderPad();
+    fireEvent.click(screen.getByRole('button', { name: 'Ada Rivera' }));
+    fireEvent.click(await screen.findByRole('button', { name: /add a word/i }));
+    fireEvent.change(screen.getByLabelText(/in your own words/i), { target: { value: 'Only for the first athlete' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Helped someone' }));
+    });
+    // Moved on while it was in flight, and started a word for the next one.
+    fireEvent.click(screen.getByRole('button', { name: 'Marcus Bell' }));
+    fireEvent.click(await screen.findByRole('button', { name: /add a word/i }));
+    fireEvent.change(screen.getByLabelText(/in your own words/i), { target: { value: 'For the second athlete' } });
+    await act(async () => {
+      release(false);
+      await answer;
+    });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(
+      'Something you submitted for the athlete you were on before did not go through. Go back to them and check.',
+    );
+    // The second athlete's own word is still theirs.
+    expect((screen.getByLabelText(/in your own words/i) as HTMLInputElement).value).toBe('For the second athlete');
+  });
+});

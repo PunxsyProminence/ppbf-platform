@@ -397,6 +397,12 @@ const PARENT_HUB_TABS: readonly { id: TabID; label: string }[] = [
 ];
 const ADDRESSABLE_TABS: readonly TabID[] = PARENT_HUB_TABS.map((tab) => tab.id);
 
+// WRONGREC-1: a send for the child the parent was on before that failed after
+// they chose another child. OD-2026-10-01-003 item 3 (A), with "child" for
+// "athlete" on this parent screen (OVERWATCH: GO on #2537).
+const PREVIOUS_CHILD_SEND_FAILED =
+  'Something you submitted for the child you were on before did not go through. Go back to them and check.';
+
 export default function ParentHub() {
   /* The open tab is kept in the address (`?tab=`), so "Back to Parent Hub"
      and the job bar's tab items open the tab, not Overview (app scrub FAM-06;
@@ -888,10 +894,26 @@ export default function ParentHub() {
   // none existed before. Rides on pilot.coach_observations via a new
   // parent-only route -- see api/pilot/parent/barrier-report/route.ts for
   // why this is its own route rather than widening intake/domain-upsert.
-  const [barrierType, setBarrierType] = useState<'home' | 'transportation'>('home');
-  const [barrierDescription, setBarrierDescription] = useState('');
-  // UXB-23: a sent report and a failed one must not look alike.
-  const [barrierMessage, setBarrierMessage] = useState<{ tone: 'sent' | 'failed'; text: string } | null>(null);
+  // WRONGREC-1 (3D-F1): the draft belongs to the child it was typed for.
+  // Choosing another child shows an empty form, and only a draft typed for
+  // the chosen child is ever sent, so one child's report cannot be filed on
+  // a sibling's record.
+  const [barrierDraft, setBarrierDraft] = useState<{
+    childId: string | null;
+    type: 'home' | 'transportation';
+    description: string;
+  }>({ childId: null, type: 'home', description: '' });
+  const barrierDraftIsCurrent = barrierDraft.childId === activeChildId;
+  const barrierType = barrierDraftIsCurrent ? barrierDraft.type : 'home';
+  const barrierDescription = barrierDraftIsCurrent ? barrierDraft.description : '';
+  const setBarrierType = (type: 'home' | 'transportation') =>
+    setBarrierDraft({ childId: activeChildId, type, description: barrierDescription });
+  const setBarrierDescription = (description: string) =>
+    setBarrierDraft({ childId: activeChildId, type: barrierType, description });
+  // UXB-23: a sent report and a failed one must not look alike. The line
+  // carries the child it was about (WRONGREC-1): it is shown only under that
+  // child; a failure seen after switching away reads as the ruled line below.
+  const [barrierMessage, setBarrierMessage] = useState<{ tone: 'sent' | 'failed'; text: string; childId: string } | null>(null);
   const [barrierSubmitting, setBarrierSubmitting] = useState(false);
   // One report per press (#1529): a ref, because two presses in one tick both
   // read the same `barrierSubmitting` and both got through.
@@ -899,7 +921,8 @@ export default function ParentHub() {
 
   async function handleReportBarrier(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!activeChildId || !barrierDescription.trim() || barrierSubmitting || barrierSubmittingRef.current) return;
+    if (!activeChildId || !barrierDraftIsCurrent || !barrierDescription.trim() || barrierSubmitting || barrierSubmittingRef.current) return;
+    const sentFor = activeChildId;
     barrierSubmittingRef.current = true;
     setBarrierMessage(null);
     setBarrierSubmitting(true);
@@ -909,7 +932,7 @@ export default function ParentHub() {
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          athleteId: activeChildId,
+          athleteId: sentFor,
           barrierType,
           description: barrierDescription,
         }),
@@ -918,10 +941,11 @@ export default function ParentHub() {
       if (!response.ok || payload.ok === false) {
         throw new Error(payload.error || 'Failed to send the report.');
       }
-      setBarrierDescription('');
-      setBarrierMessage({ tone: 'sent', text: 'Sent to your child\'s coach.' });
+      // Cleared only if the draft on hand is still the one that was sent.
+      setBarrierDraft((draft) => (draft.childId === sentFor ? { ...draft, description: '' } : draft));
+      setBarrierMessage({ tone: 'sent', text: 'Sent to your child\'s coach.', childId: sentFor });
     } catch (error) {
-      setBarrierMessage({ tone: 'failed', text: error instanceof Error ? error.message : 'Failed to send the report.' });
+      setBarrierMessage({ tone: 'failed', text: error instanceof Error ? error.message : 'Failed to send the report.', childId: sentFor });
     } finally {
       barrierSubmittingRef.current = false;
       setBarrierSubmitting(false);
@@ -1869,12 +1893,12 @@ export default function ParentHub() {
                   Let your child&apos;s coach know if something at home, or getting here, is getting in the way of training.
                 </p>
 
-                {barrierMessage && (
+                {barrierMessage && (barrierMessage.childId === activeChildId || barrierMessage.tone === 'failed') && (
                   <p
                     role={barrierMessage.tone === 'failed' ? 'alert' : 'status'}
                     className={barrierMessage.tone === 'failed' ? 't-body font-bold text-[var(--restricted-ink)]' : 't-body'}
                   >
-                    {barrierMessage.text}
+                    {barrierMessage.childId === activeChildId ? barrierMessage.text : PREVIOUS_CHILD_SEND_FAILED}
                   </p>
                 )}
 

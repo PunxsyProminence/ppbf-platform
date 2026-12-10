@@ -919,3 +919,81 @@ describe('summary tile honesty', () => {
 afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
+
+// WRONGREC-1 (3D-F1): a barrier report typed about one child is never filed
+// on a sibling's record. Choosing another child shows an empty form; a send
+// that answers after the switch is not shown as the new child's.
+describe('WRONGREC-1 the barrier report belongs to the child it was typed for', () => {
+  async function openParentFloor() {
+    await act(async () => {
+      render(<ParentHub />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Parent Floor' }));
+    });
+  }
+
+  test('WRONGREC-1 switching child empties the form, and the next send carries nothing of the first', async () => {
+    const fetchMock = installFetch();
+    await openParentFloor();
+    fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'transportation' } });
+    fireEvent.change(screen.getByLabelText("What's going on"), { target: { value: 'About the first child.' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Second Child' }));
+    });
+    expect((screen.getByLabelText('Type') as HTMLSelectElement).value).toBe('home');
+    expect((screen.getByLabelText("What's going on") as HTMLTextAreaElement).value).toBe('');
+
+    // Send pressed now sends nothing: the form for the second child is empty.
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Coach' }));
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/api/pilot/parent/barrier-report'))).toBe(false);
+
+    fireEvent.change(screen.getByLabelText("What's going on"), { target: { value: 'About the second child.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send to Coach' }));
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/api/pilot/parent/barrier-report'))).toBe(true);
+    });
+    const call = fetchMock.mock.calls.find((c) => String(c[0]).includes('/api/pilot/parent/barrier-report'));
+    expect(JSON.parse(String((call?.[1] as RequestInit).body))).toEqual({
+      athleteId: 'ath_2', barrierType: 'home', description: 'About the second child.',
+    });
+  });
+
+  test('WRONGREC-1 a send that answers after the switch: a success is not shown, a failure says so in the ruled words', async () => {
+    let finish: ((value: Response) => void) | null = null;
+    installFetch(undefined, undefined, () => new Promise<Response>((resolve) => { finish = resolve; }));
+    await openParentFloor();
+    const card = () => within(screen.getByText('Report a Barrier').closest('div') as HTMLElement);
+
+    fireEvent.change(card().getByLabelText("What's going on"), { target: { value: 'About the first child.' } });
+    await act(async () => {
+      fireEvent.click(card().getByRole('button', { name: 'Send to Coach' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Second Child' }));
+    });
+    await act(async () => {
+      finish?.(jsonResponse({ error: 'Forbidden' }, false));
+    });
+    expect((await card().findByRole('alert')).textContent).toBe(
+      'Something you submitted for the child you were on before did not go through. Go back to them and check.',
+    );
+
+    // A success for the first child never reads as sent for the second.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'First Child' }));
+    });
+    fireEvent.change(card().getByLabelText("What's going on"), { target: { value: 'Again, first child.' } });
+    await act(async () => {
+      fireEvent.click(card().getByRole('button', { name: 'Send to Coach' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Second Child' }));
+    });
+    await act(async () => {
+      finish?.(jsonResponse({ ok: true, note_id: 'note-2' }));
+    });
+    expect(card().queryByText("Sent to your child's coach.")).toBeNull();
+  });
+});

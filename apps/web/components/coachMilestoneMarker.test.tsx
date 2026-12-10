@@ -163,3 +163,72 @@ it('shows one athlete at a time and never two side by side', async () => {
   expect(reads).toHaveLength(1);
   expect(reads[0].url).toContain('athlete_id=ath_1');
 });
+
+// WRONGREC-1 (7D-F2): one athlete's programme and awards are never shown
+// under another's name -- not while the next read is out, not after it
+// fails, and not when an older read answers late -- and no mark button is
+// drawn from somebody else's list.
+describe('WRONGREC-1 what is shown belongs to the athlete picked', () => {
+  const FIRST_AWARD = { milestone_key: 'conditioning.first_full_round', awarded_at: '2026-05-01' };
+
+  function athleteFetch(answers: Record<string, () => Promise<Response>>) {
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? 'GET', body: {} });
+      const id = new URL(url, 'http://local').searchParams.get('athlete_id') ?? '';
+      return answers[id]!();
+    }) as unknown as typeof fetch;
+  }
+
+  async function choose(id: string) {
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Who'), { target: { value: id } });
+    });
+  }
+
+  it('WRONGREC-1 a failed read for the next athlete shows nothing of the first', async () => {
+    athleteFetch({
+      ath_1: async () => jsonResponse({ ok: true, program: 'competitive', completed_sessions: 6, items: [FIRST_AWARD] }),
+      ath_2: async () => jsonResponse({ error: 'unavailable' }, false),
+    });
+    render(<CoachMilestoneMarker roster={ROSTER} />);
+    await choose('ath_1');
+    expect(await screen.findByRole('button', { name: 'First round of sparring' })).toBeTruthy();
+    expect(screen.getAllByText(/already has/i).length).toBeGreaterThan(0);
+
+    await choose('ath_2');
+    expect(await screen.findByText('That did not load.')).toBeTruthy();
+    expect(screen.queryByText('Competition')).toBeNull();
+    expect(screen.queryByText(/already has/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'A full round without stopping' })).toBeNull();
+  });
+
+  it('WRONGREC-1 a late read for the first athlete is dropped', async () => {
+    let releaseFirst: () => void = () => {};
+    const firstHeld = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    let firstReads = 0;
+    athleteFetch({
+      ath_1: async () => {
+        firstReads += 1;
+        if (firstReads === 1) await firstHeld;
+        return jsonResponse({ ok: true, program: 'competitive', completed_sessions: 6, items: [FIRST_AWARD] });
+      },
+      ath_2: async () => jsonResponse({ ok: true, program: 'fitness', completed_sessions: 1, items: [] }),
+    });
+    render(<CoachMilestoneMarker roster={ROSTER} />);
+    await choose('ath_1');
+    await choose('ath_2');
+    expect(await screen.findByRole('button', { name: 'A full round without stopping' })).toBeTruthy();
+
+    await act(async () => {
+      releaseFirst();
+      await firstHeld;
+    });
+    expect(screen.queryByText('Competition')).toBeNull();
+    // The first athlete's award is not shown as the second's, and the second
+    // can still be marked for it.
+    expect(screen.queryAllByText(/already has/i).some((node) => node.textContent?.includes('A full round without stopping')))
+      .toBe(false);
+    expect(screen.getByRole('button', { name: 'A full round without stopping' })).toBeTruthy();
+  });
+});

@@ -1082,6 +1082,11 @@ function taskStatusTone(status: CoachTask['status']): BadgeTone {
   return 'cleared';
 }
 
+// WRONGREC-1: a coach review that failed after the coach moved to another
+// session or athlete. The ruled words, OD-2026-10-01-003 item 3 (A).
+const PREVIOUS_ATHLETE_SEND_FAILED =
+  'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
+
 export default function CoachWorkspace() {
   const [activeTab, setActiveTab] = useState<TabID>('dashboard');
   const activeTabLabel = COACH_TABS.find((tab) => tab.id === activeTab)?.label ?? 'Dashboard';
@@ -2493,6 +2498,13 @@ export default function CoachWorkspace() {
   }, []);
 
   function selectReviewSession(sessionId: string) {
+    // WRONGREC-1 (4A-F2): notes and a decision written about one session do
+    // not ride onto another. Picking the first session keeps what was typed.
+    if (reviewSessionRef.current && reviewSessionRef.current !== sessionId) {
+      setReviewDecision('approved');
+      setReviewNotes('');
+      setReviewSyncMessage('');
+    }
     setReviewSessionId(sessionId);
     reviewSessionRef.current = sessionId;
     if (sessionId) {
@@ -2515,6 +2527,10 @@ export default function CoachWorkspace() {
     setSessionReviews([]);
     setSessionReviewsState('idle');
     setReviewSyncMessage('');
+    // WRONGREC-1 (4A-F2): the review form belongs to the athlete it was
+    // written for, so it starts empty for the next one.
+    setReviewDecision('approved');
+    setReviewNotes('');
     if (athleteId) {
       void loadReviewSessions(athleteId);
     } else {
@@ -2546,6 +2562,15 @@ export default function CoachWorkspace() {
 
     const now = new Date().toISOString();
     const reviewId = `review_${Date.now()}`;
+    const submittedSession = reviewSessionId.trim();
+    // WRONGREC-1: an answer that lands after the coach moved to another
+    // session or athlete is not shown as theirs. A failure says so in the
+    // ruled words (OD-2026-10-01-003 item 3, A); a success shows nothing.
+    const stillOnSubmitted = () => reviewSessionRef.current === submittedSession;
+    const showResult = (text: string, failed: boolean) => {
+      if (stillOnSubmitted()) setReviewSyncMessage(text);
+      else if (failed) setReviewSyncMessage(PREVIOUS_ATHLETE_SEND_FAILED);
+    };
 
     setReviewSubmitting(true);
     try {
@@ -2557,7 +2582,7 @@ export default function CoachWorkspace() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             review_id: reviewId,
-            session_id: reviewSessionId.trim(),
+            session_id: submittedSession,
             coach_id: coachAccountId,
             decision: reviewDecision,
             notes: reviewNotes || 'Coach review from Coach Workspace',
@@ -2567,22 +2592,22 @@ export default function CoachWorkspace() {
           }),
         });
       } catch {
-        setReviewSyncMessage('Network error -- coach review was not saved. Please try again.');
+        showResult('Network error -- coach review was not saved. Please try again.', true);
         return;
       }
 
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({ error: 'Coach review was not saved.' }))) as { error?: string };
-        setReviewSyncMessage(refusalWords({ error: payload.error }, {}, 'Coach review was not saved.'));
+        showResult(refusalWords({ error: payload.error }, {}, 'Coach review was not saved.'), true);
         return;
       }
 
       // The review's id is the database's business, not the coach's (F-072).
-      setReviewSyncMessage('Coach review saved.');
+      showResult('Coach review saved.', false);
       // Close the loop: the review just written comes back from the server's
       // own read, so the panel shows what was actually stored, not what this
-      // tab believes it sent.
-      void loadSessionReviews(reviewSessionId.trim());
+      // tab believes it sent. Only while that session is still the one open.
+      if (stillOnSubmitted()) void loadSessionReviews(submittedSession);
     } finally {
       setReviewSubmitting(false);
     }

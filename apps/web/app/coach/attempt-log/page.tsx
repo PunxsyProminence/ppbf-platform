@@ -343,6 +343,8 @@ function AttemptCard({ attempt, canReview, onReviewed }: { attempt: AttemptRow; 
   );
 }
 
+const EMPTY_ATTEMPT_FORM = { metric_kind: 'reps', context_type: 'open_floor', target_value: '', achieved_value: '', note: '' };
+
 export default function AttemptLogPage() {
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [athleteId, setAthleteId] = useState('');
@@ -350,7 +352,7 @@ export default function AttemptLogPage() {
   const [listLoading, setListLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ metric_kind: 'reps', context_type: 'open_floor', target_value: '', achieved_value: '', note: '' });
+  const [form, setForm] = useState(EMPTY_ATTEMPT_FORM);
   // FAIL-1: "partly done" and its two parts. Cleared with the form after a save.
   const [partly, setPartly] = useState(false);
   const [held, setHeld] = useState('');
@@ -393,6 +395,12 @@ export default function AttemptLogPage() {
 
   const selectAthlete = (id: string) => {
     currentAthlete.current = id;
+    // WRONGREC-1 (14E-F1): what was typed for the previous athlete is not
+    // carried to this one; the form and its partly-done parts start empty.
+    setForm(EMPTY_ATTEMPT_FORM);
+    setPartly(false);
+    setHeld('');
+    setDidNotHold('');
     setAttempts([]);
     setErrorMessage(null);
     setListLoading(id !== '');
@@ -486,10 +494,14 @@ export default function AttemptLogPage() {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(refusalWords({ error: err.error, status: response.status }, {}, 'The attempt was not recorded. Try again.'));
       }
-      setForm((f) => ({ ...f, target_value: '', achieved_value: '', note: '' }));
-      setPartly(false);
-      setHeld('');
-      setDidNotHold('');
+      // Cleared only while the coach is still on that athlete: once they have
+      // moved on, the form on screen is the next athlete's (WRONGREC-1).
+      if (currentAthlete.current === athleteId) {
+        setForm((f) => ({ ...f, target_value: '', achieved_value: '', note: '' }));
+        setPartly(false);
+        setHeld('');
+        setDidNotHold('');
+      }
       await reloadAttempts(athleteId);
       setErrorMessage(null);
     } catch (error) {

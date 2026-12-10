@@ -758,3 +758,45 @@ test('the beyond-the-best section renders from the loaded rows and fetches nothi
   const urls = fetchMock.mock.calls.map(([input]) => String(input));
   expect(urls.every((url) => url.includes('/athletes/list') || url.includes('/training-attempts?athlete_id=ath-1'))).toBe(true);
 });
+
+// WRONGREC-1 (14E-F1): what a coach typed for one athlete is never saved on
+// the next. Switching athlete starts the form, partly-done parts included,
+// from empty.
+describe('WRONGREC-1 the record form belongs to one athlete', () => {
+  test('WRONGREC-1 values typed for one athlete are not posted for the next', async () => {
+    const posts: Array<Record<string, unknown>> = [];
+    global.fetch = mockRosterFetch({ listFor: () => okJson({ items: [] }), posts });
+    await act(async () => { render(<AttemptLogPage />); });
+    await pick('ath-1');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Metric'), { target: { value: 'time_seconds' } });
+      fireEvent.change(screen.getByLabelText(/^Target/), { target: { value: '10' } });
+      fireEvent.change(screen.getByLabelText('Achieved'), { target: { value: '12' } });
+      fireEvent.change(screen.getByLabelText(/^Note/), { target: { value: 'first athlete gassed' } });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Partly done' })); });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('What held'), { target: { value: 'first athlete feet' } });
+      fireEvent.change(screen.getByLabelText('What did not hold'), { target: { value: 'first athlete hands' } });
+    });
+
+    await pick('ath-2');
+
+    expect((screen.getByLabelText('Metric') as HTMLSelectElement).value).toBe('reps');
+    expect((screen.getByLabelText(/^Target/) as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Achieved') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText(/^Note/) as HTMLInputElement).value).toBe('');
+    expect(screen.getByRole('button', { name: 'Partly done' }).getAttribute('aria-pressed')).toBe('false');
+
+    // Pressing Record now sends nothing of the first athlete's.
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); });
+    expect(posts).toHaveLength(0);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Achieved'), { target: { value: '7' } });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ athlete_id: 'ath-2', metric_kind: 'reps', target_value: null, achieved_value: 7, note: '' });
+    expect(posts[0]).not.toHaveProperty('partial');
+  });
+});

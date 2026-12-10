@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { RosterAthlete } from './CoachRecognitionPad';
 import { apiBase } from '@/lib/apiBase';
@@ -45,13 +45,29 @@ export interface CoachMilestoneMarkerProps {
   roster: readonly RosterAthlete[];
 }
 
+// WRONGREC-1: a mark that failed after the coach picked another athlete. The
+// ruled words, OD-2026-10-01-003 item 3 (A).
+const PREVIOUS_ATHLETE_SEND_FAILED =
+  'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
+
 export default function CoachMilestoneMarker({ roster }: CoachMilestoneMarkerProps) {
   const [athleteId, setAthleteId] = useState('');
-  const [program, setProgram] = useState<Program>(DEFAULT_PROGRAM);
-  const [completedSessions, setCompletedSessions] = useState(0);
-  const [awards, setAwards] = useState<AwardRow[]>([]);
-  const [message, setMessage] = useState('');
+  // WRONGREC-1 (7D-F2): what was read is held with the athlete it was read
+  // for. The tracks and the mark buttons are drawn only from a finished read
+  // of the athlete now picked, and an answer for anyone else is dropped, so
+  // one athlete's programme and awards never stand under another's name --
+  // not while the next read is on its way and not after it fails.
+  const [read, setRead] = useState<{
+    athleteId: string;
+    state: 'loading' | 'loaded' | 'failed';
+    program: Program;
+    completedSessions: number;
+    awards: AwardRow[];
+  } | null>(null);
+  // The status line is about one athlete too.
+  const [message, setMessage] = useState<{ athleteId: string; text: string } | null>(null);
   const [busyKey, setBusyKey] = useState('');
+  const currentAthlete = useRef('');
 
   const named = useMemo(
     () => [...roster].sort((a, b) => (a.full_name ?? '').localeCompare(b.full_name ?? '')),
@@ -59,10 +75,7 @@ export default function CoachMilestoneMarker({ roster }: CoachMilestoneMarkerPro
   );
 
   const load = useCallback(async (id: string) => {
-    if (!id) {
-      setAwards([]);
-      return;
-    }
+    if (!id) return;
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/achievements/milestones?athlete_id=${encodeURIComponent(id)}`,
@@ -74,14 +87,27 @@ export default function CoachMilestoneMarker({ roster }: CoachMilestoneMarkerPro
         completed_sessions?: number;
         items?: AwardRow[];
       };
-      setProgram(isProgram(body.program) ? body.program : DEFAULT_PROGRAM);
-      setCompletedSessions(Number(body.completed_sessions) || 0);
-      setAwards(body.items ?? []);
+      if (currentAthlete.current !== id) return;
+      setRead({
+        athleteId: id,
+        state: 'loaded',
+        program: isProgram(body.program) ? body.program : DEFAULT_PROGRAM,
+        completedSessions: Number(body.completed_sessions) || 0,
+        awards: body.items ?? [],
+      });
     } catch {
-      setAwards([]);
-      setMessage('That did not load.');
+      if (currentAthlete.current !== id) return;
+      setRead({ athleteId: id, state: 'failed', program: DEFAULT_PROGRAM, completedSessions: 0, awards: [] });
+      setMessage({ athleteId: id, text: 'That did not load.' });
     }
   }, []);
+
+  const choose = (id: string) => {
+    currentAthlete.current = id;
+    setAthleteId(id);
+    setRead(id ? { athleteId: id, state: 'loading', program: DEFAULT_PROGRAM, completedSessions: 0, awards: [] } : null);
+    setMessage(null);
+  };
 
   useEffect(() => {
     // Deferred behind an await so no state is set while the effect body runs.
@@ -90,34 +116,49 @@ export default function CoachMilestoneMarker({ roster }: CoachMilestoneMarkerPro
     })();
   }, [athleteId, load]);
 
+  const shown = read && read.athleteId === athleteId && read.state === 'loaded' ? read : null;
+  const shownMessage = message && message.athleteId === athleteId ? message.text : '';
+
   const tracks = useMemo(
-    () => pathProgress(program, {
-      completedSessions,
-      awardedKeys: awards.map((award) => award.milestone_key),
-    }),
-    [program, completedSessions, awards],
+    () => (shown
+      ? pathProgress(shown.program, {
+        completedSessions: shown.completedSessions,
+        awardedKeys: shown.awards.map((award) => award.milestone_key),
+      })
+      : []),
+    [shown],
   );
 
   const mark = useCallback(async (milestoneKey: string) => {
     if (!athleteId || busyKey) return;
+    const markedFor = athleteId;
     setBusyKey(milestoneKey);
-    setMessage('');
+    setMessage(null);
+    // An answer after the coach moved on: a success is not shown under the
+    // next athlete; a failure says so in the ruled words.
+    const say = (text: string) => {
+      if (currentAthlete.current === markedFor) setMessage({ athleteId: markedFor, text });
+    };
+    const fail = (text: string) => {
+      if (currentAthlete.current === markedFor) say(text);
+      else setMessage({ athleteId: currentAthlete.current, text: PREVIOUS_ATHLETE_SEND_FAILED });
+    };
     try {
       const response = await fetch(`${apiBase()}/api/pilot/achievements/milestones`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ athlete_id: athleteId, milestone_key: milestoneKey }),
+        body: JSON.stringify({ athlete_id: markedFor, milestone_key: milestoneKey }),
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
-        setMessage(payload.error || 'That did not save.');
+        fail(payload.error || 'That did not save.');
         return;
       }
-      setMessage('Marked. It is on their record and it stays there.');
-      await load(athleteId);
+      say('Marked. It is on their record and it stays there.');
+      await load(markedFor);
     } catch {
-      setMessage('That did not save.');
+      fail('That did not save.');
     } finally {
       setBusyKey('');
     }
@@ -139,7 +180,7 @@ export default function CoachMilestoneMarker({ roster }: CoachMilestoneMarkerPro
         <select
           id="milestone-athlete"
           value={athleteId}
-          onChange={(event) => setAthleteId(event.target.value)}
+          onChange={(event) => choose(event.target.value)}
           className="select input--kiosk"
         >
           <option value="">Pick somebody</option>
@@ -151,8 +192,8 @@ export default function CoachMilestoneMarker({ roster }: CoachMilestoneMarkerPro
         </select>
       </div>
 
-      {message && (
-        <p className="t-body mt-[var(--s3)] text-[color:var(--bone-200)]" role="status">{message}</p>
+      {shownMessage && (
+        <p className="t-body mt-[var(--s3)] text-[color:var(--bone-200)]" role="status">{shownMessage}</p>
       )}
 
       {athleteId && tracks.map((track) => {

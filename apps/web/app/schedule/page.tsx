@@ -429,8 +429,9 @@ export default function SchedulerPage() {
 
   const [selectedClassId, setSelectedClassId] = useState('');
   const [selectedAthleteId, setSelectedAthleteId] = useState('');
-  const [coachingPreferredAt, setCoachingPreferredAt] = useState('');
-  const [coachingGoals, setCoachingGoals] = useState('');
+  // WRONGREC-1 (12B-F1): the coaching request draft belongs to the athlete it
+  // was typed for; it is shown and sent only while that athlete is chosen.
+  const [coachingDraft, setCoachingDraft] = useState({ athleteId: '', preferredAt: '', goals: '' });
   // Per-request, keyed by request_id: two pending requests must not share
   // one coach field, or approving the second silently reuses the first's
   // coach.
@@ -444,8 +445,15 @@ export default function SchedulerPage() {
   const [confirmRestoreClassId, setConfirmRestoreClassId] = useState('');
   // A request whose Withdraw was pressed once: the second press withdraws it.
   const [confirmWithdrawRequestId, setConfirmWithdrawRequestId] = useState('');
-  const [attendanceStatus, setAttendanceStatus] = useState<'present' | 'absent' | 'excused'>('present');
-  const [attendanceNote, setAttendanceNote] = useState('');
+  // WRONGREC-1 (12B-F2, 12B-F5): a staff mark's status and note belong to one
+  // athlete in one class; shown and sent only while both are still chosen,
+  // and cleared once that mark is saved.
+  const [attendanceDraft, setAttendanceDraft] = useState<{
+    classId: string;
+    athleteId: string;
+    status: 'present' | 'absent' | 'excused';
+    note: string;
+  }>({ classId: '', athleteId: '', status: 'present', note: '' });
   // The moment the page opened: what "today" and "has this class ended" are
   // measured from (#1524). Read once, so a render never asks the clock.
   const [nowMs] = useState(() => Date.now());
@@ -832,6 +840,23 @@ export default function SchedulerPage() {
   const targetAthleteForAthleteRole = athleteId;
   const targetAthleteForOthers = selectedAthleteId;
   const targetAthlete = role === 'athlete' ? targetAthleteForAthleteRole : targetAthleteForOthers;
+
+  // The drafts as this render shows them: empty unless typed for who (and
+  // which class) is chosen now. Typing stamps the draft with that choice.
+  const coachingDraftIsCurrent = coachingDraft.athleteId === targetAthlete;
+  const coachingPreferredAt = coachingDraftIsCurrent ? coachingDraft.preferredAt : '';
+  const coachingGoals = coachingDraftIsCurrent ? coachingDraft.goals : '';
+  const setCoachingPreferredAt = (preferredAt: string) =>
+    setCoachingDraft({ athleteId: targetAthlete, preferredAt, goals: coachingGoals });
+  const setCoachingGoals = (goals: string) =>
+    setCoachingDraft({ athleteId: targetAthlete, preferredAt: coachingPreferredAt, goals });
+  const attendanceDraftIsCurrent = attendanceDraft.classId === selectedClassId && attendanceDraft.athleteId === targetAthlete;
+  const attendanceStatus = attendanceDraftIsCurrent ? attendanceDraft.status : 'present';
+  const attendanceNote = attendanceDraftIsCurrent ? attendanceDraft.note : '';
+  const setAttendanceStatus = (status: 'present' | 'absent' | 'excused') =>
+    setAttendanceDraft({ classId: selectedClassId, athleteId: targetAthlete, status, note: attendanceNote });
+  const setAttendanceNote = (note: string) =>
+    setAttendanceDraft({ classId: selectedClassId, athleteId: targetAthlete, status: attendanceStatus, note });
 
   /* FAMILY CHECK-IN (Jason 2026-10-12, issue #1524: "Self check-in, same day
      only"). An athlete or parent sees one control, "I'm here", and only on the
@@ -1500,8 +1525,10 @@ export default function SchedulerPage() {
                         },
                         'Coaching request submitted.',
                         () => {
-                          setCoachingGoals('');
-                          setCoachingPreferredAt('');
+                          // Cleared only if the draft on hand is still the one sent.
+                          setCoachingDraft((draft) => (draft.athleteId === targetAthlete
+                            ? { athleteId: targetAthlete, preferredAt: '', goals: '' }
+                            : draft));
                         },
                       );
                     }}
@@ -1649,6 +1676,16 @@ export default function SchedulerPage() {
                           familyChildName
                             ? `${familyChildName} is marked here. Their coach can see it.`
                             : isFamily ? 'Checked in. Your coach can see you are here.' : 'Attendance saved.',
+                          // WRONGREC-1 (12B-F2): a saved mark's status and note do not
+                          // stay for the next athlete; cleared only if still this draft.
+                          () => {
+                            const markedClass = selectedClassId;
+                            const markedAthlete = targetAthlete;
+                            setAttendanceDraft((draft) => (
+                              draft.classId === markedClass && draft.athleteId === markedAthlete
+                                ? { classId: markedClass, athleteId: markedAthlete, status: 'present', note: '' }
+                                : draft));
+                          },
                         );
                       }}
                       disabled={actionInFlight}

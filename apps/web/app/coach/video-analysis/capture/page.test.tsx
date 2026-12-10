@@ -78,7 +78,12 @@ function mockFetch() {
       return {
         ok: athleteListStatus === 200,
         status: athleteListStatus,
-        json: async () => ({ items: [{ athlete_id: 'ath-1', full_name: 'Neeko Neale' }] }),
+        json: async () => ({
+          items: [
+            { athlete_id: 'ath-1', full_name: 'Neeko Neale' },
+            { athlete_id: 'ath-2', full_name: 'Second Athlete' },
+          ],
+        }),
       } as Response;
     }
     if (url.includes('/api/pilot/video/upload')) {
@@ -204,6 +209,9 @@ test('a file chosen from the device is not called an in-app recording', async ()
   await renderPage();
   fireEvent.change(screen.getByLabelText(/which athlete/i), { target: { value: 'ath-1' } });
 
+  // The file input is hidden; the button opens it and fixes whose footage it
+  // is (WRONGREC-1), so the test goes the way a coach does.
+  fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
   const input = document.querySelector('input[type="file"]') as HTMLInputElement;
   await act(async () => {
     fireEvent.change(input, {
@@ -225,4 +233,63 @@ test('a refused athlete list is reported, not left as an empty required picker',
 
   await screen.findByText('The athlete list could not be loaded, so recording is unavailable.');
   expect(screen.queryByRole('option', { name: 'Neeko Neale' })).toBeNull();
+});
+
+describe('WRONGREC-1 (10D-F11): footage, its athlete and its title stay together', () => {
+  test('WRONGREC-1 the athlete and title are fixed at Record; the boxes are held; the title clears after', async () => {
+    await renderPage();
+    const picker = screen.getByLabelText(/which athlete/i) as HTMLSelectElement;
+    const titleBox = screen.getByLabelText(/what this is/i) as HTMLInputElement;
+    fireEvent.change(picker, { target: { value: 'ath-1' } });
+    fireEvent.change(titleBox, { target: { value: 'Footage of the first athlete' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record for Film Study' }));
+    });
+
+    // While the camera runs, neither box can move to somebody else.
+    expect(picker).toBeDisabled();
+    expect(titleBox).toBeDisabled();
+    // And even a value forced into them does not reach the upload.
+    fireEvent.change(titleBox, { target: { value: 'Footage of the second athlete' } });
+    fireEvent.change(picker, { target: { value: 'ath-2' } });
+
+    const recorder = recorderInstances[0]!;
+    await act(async () => {
+      recorder.ondataavailable?.({ data: new Blob(['x']) });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    });
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(uploads[0]!.get('athlete_id')).toBe('ath-1');
+    expect(uploads[0]!.get('title')).toBe('Footage of the first athlete');
+    await waitFor(() => expect(titleBox.value).toBe(''));
+  });
+
+  test('WRONGREC-1 choosing another athlete empties the title', async () => {
+    await renderPage();
+    const picker = screen.getByLabelText(/which athlete/i) as HTMLSelectElement;
+    const titleBox = screen.getByLabelText(/what this is/i) as HTMLInputElement;
+    fireEvent.change(picker, { target: { value: 'ath-1' } });
+    fireEvent.change(titleBox, { target: { value: 'Footage of the first athlete' } });
+    fireEvent.change(picker, { target: { value: 'ath-2' } });
+    expect(titleBox.value).toBe('');
+  });
+
+  test('WRONGREC-1 a chosen file goes to the athlete and title it was opened for', async () => {
+    await renderPage();
+    const picker = screen.getByLabelText(/which athlete/i) as HTMLSelectElement;
+    fireEvent.change(picker, { target: { value: 'ath-1' } });
+    fireEvent.change(screen.getByLabelText(/what this is/i), { target: { value: 'First athlete, bag work' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Choose a file instead' }));
+    // The picker moves while the device's file dialog is still open.
+    fireEvent.change(picker, { target: { value: 'ath-2' } });
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File(['x'], 'clip.mp4', { type: 'video/mp4' })] } });
+    });
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    expect(uploads[0]!.get('athlete_id')).toBe('ath-1');
+    expect(uploads[0]!.get('title')).toBe('First athlete, bag work');
+  });
 });

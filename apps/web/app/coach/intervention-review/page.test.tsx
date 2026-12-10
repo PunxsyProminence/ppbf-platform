@@ -8,7 +8,7 @@
 // three SEPARATE answers with no score field anywhere; and counterevidence
 // renders as evidence, not hidden.
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { PASSBOOK_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
@@ -638,5 +638,108 @@ describe('a review that is saved, and the reload after it brings a newer verdict
     await review('Re-review (supersedes)', 'having read theirs');
     expect(posts).toHaveLength(2);
     expect(posts[1]).toHaveProperty('expected_review_id', 'rev-theirs');
+  });
+});
+
+// WRONGREC-1 (6B-F2): every execution is one athlete's. A review or an
+// evidence link typed for one athlete's execution is never recorded on
+// another's: each form opens empty, and Cancel empties it.
+describe('WRONGREC-1 a form belongs to the execution it was opened for', () => {
+  const FIRST_ITEM = {
+    ...CHAIN_ITEM,
+    execution: { ...CHAIN_ITEM.execution, execution_id: 'ex-a', athlete_id: 'ath-a', athlete_name: 'First Athlete' },
+    evidence: [],
+  };
+  const SECOND_ITEM = {
+    ...CHAIN_ITEM,
+    execution: { ...CHAIN_ITEM.execution, execution_id: 'ex-b', athlete_id: 'ath-b', athlete_name: 'Second Athlete' },
+    evidence: [],
+  };
+
+  function twoAthletesFetch(capture: { posts: Array<Record<string, unknown>> }) {
+    return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/intervention-review') && init?.method === 'POST') {
+        capture.posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return { ok: true, json: async () => ({ item: {} }) } as Response;
+      }
+      return { ok: true, json: async () => ({ items: [FIRST_ITEM, SECOND_ITEM] }) } as Response;
+    }) as unknown as typeof fetch;
+  }
+
+  const itemOf = (name: string) => screen.getAllByText(name)[0]!.closest('li') as HTMLElement;
+
+  async function typeReviewForFirst() {
+    await act(async () => {
+      fireEvent.click(within(itemOf('First Athlete')).getByRole('button', { name: 'Review outcome' }));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('What happened'), { target: { value: 'declined' } });
+      fireEvent.change(screen.getByLabelText('What happened, in your words (required)'), {
+        target: { value: 'About the first athlete' },
+      });
+      fireEvent.change(screen.getByLabelText('Learning notes'), { target: { value: 'First athlete learning' } });
+    });
+  }
+
+  test('WRONGREC-1 a review typed for one athlete opens empty on the next and is not recorded there', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    global.fetch = twoAthletesFetch(capture);
+    await act(async () => { render(<InterventionReviewPage />); });
+    await screen.findAllByText('First Athlete');
+    await typeReviewForFirst();
+
+    await act(async () => {
+      fireEvent.click(within(itemOf('Second Athlete')).getByRole('button', { name: 'Review outcome' }));
+    });
+    expect((screen.getByLabelText('What happened') as HTMLSelectElement).value).toBe('unknown');
+    expect((screen.getByLabelText('What happened, in your words (required)') as HTMLTextAreaElement).value).toBe('');
+    expect((screen.getByLabelText('Learning notes') as HTMLInputElement).value).toBe('');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record review' }));
+    });
+    // Whatever the server says of an empty review, nothing of the first athlete's went with it.
+    for (const posted of capture.posts) {
+      expect(posted.execution_id).toBe('ex-b');
+      expect(JSON.stringify(posted)).not.toMatch(/first athlete/i);
+    }
+  });
+
+  test('WRONGREC-1 Cancel empties the review form', async () => {
+    global.fetch = twoAthletesFetch({ posts: [] });
+    await act(async () => { render(<InterventionReviewPage />); });
+    await screen.findAllByText('First Athlete');
+    await typeReviewForFirst();
+    await act(async () => {
+      fireEvent.click(within(itemOf('First Athlete')).getByRole('button', { name: 'Cancel' }));
+    });
+    await act(async () => {
+      fireEvent.click(within(itemOf('First Athlete')).getByRole('button', { name: 'Review outcome' }));
+    });
+    expect((screen.getByLabelText('What happened, in your words (required)') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  test('WRONGREC-1 an evidence link typed for one athlete is not linked on the next', async () => {
+    const capture = { posts: [] as Array<Record<string, unknown>> };
+    global.fetch = twoAthletesFetch(capture);
+    await act(async () => { render(<InterventionReviewPage />); });
+    await screen.findAllByText('First Athlete');
+    await act(async () => {
+      fireEvent.click(within(itemOf('First Athlete')).getByRole('button', { name: 'Link evidence' }));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Source record id'), { target: { value: 'first-athlete-attempt' } });
+      fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'First athlete note' } });
+    });
+    await act(async () => {
+      fireEvent.click(within(itemOf('Second Athlete')).getByRole('button', { name: 'Link evidence' }));
+    });
+    expect((screen.getByLabelText('Source record id') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Note') as HTMLInputElement).value).toBe('');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Link it' }));
+    });
+    // An empty source is refused on the page, so nothing is linked at all.
+    expect(capture.posts).toHaveLength(0);
   });
 });
