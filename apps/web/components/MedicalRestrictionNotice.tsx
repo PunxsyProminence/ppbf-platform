@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 /**
  * What a member and their parent see of a USA Boxing medical restriction
@@ -118,33 +119,36 @@ export default function MedicalRestrictionNotice() {
   // null while reading: nothing is shown until the read has an answer.
   const [read, setRead] = useState<FamilyRestrictionRead | null>(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/athlete/medical-restriction`, {
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        // Not this member's own view: signed out (401), not an athlete (403),
-        // or no live record (404). The mounts are athlete-only, so these are
-        // edge cases; there is no member's restriction to report.
-        if (response.status === 401 || response.status === 403 || response.status === 404) return;
-        if (!response.ok) {
-          setRead({ kind: 'unread' });
-          return;
-        }
-        const payload = (await response.json()) as { ok?: unknown; medical_restriction?: unknown } | null;
-        if (controller.signal.aborted) return;
-        const answered = payload?.ok === true && Object.prototype.hasOwnProperty.call(payload, 'medical_restriction');
-        setRead(familyRestrictionRead(answered ? payload.medical_restriction : undefined, !answered));
-      } catch {
-        // Unmounted: nothing to update. Unreachable, or not JSON: not read.
-        if (!controller.signal.aborted) setRead({ kind: 'unread' });
+  // Read on mount and again when the screen comes back into view, so a
+  // restriction placed, changed or ended reaches an open notice (REREAD-1).
+  const readAgain = useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athlete/medical-restriction`, {
+        credentials: 'include',
+        signal,
+      });
+      if (signal.aborted) return;
+      // Not this member's own view: signed out (401), not an athlete (403),
+      // or no live record (404). The mounts are athlete-only, so these are
+      // edge cases; there is no member's restriction to report, so none is shown.
+      if (response.status === 401 || response.status === 403 || response.status === 404) {
+        setRead(null);
+        return;
       }
-    })();
-    return () => controller.abort();
+      if (!response.ok) {
+        setRead({ kind: 'unread' });
+        return;
+      }
+      const payload = (await response.json()) as { ok?: unknown; medical_restriction?: unknown } | null;
+      if (signal.aborted) return;
+      const answered = payload?.ok === true && Object.prototype.hasOwnProperty.call(payload, 'medical_restriction');
+      setRead(familyRestrictionRead(answered ? payload.medical_restriction : undefined, !answered));
+    } catch {
+      // Unmounted or superseded: nothing to update. Unreachable, or not JSON: not read.
+      if (!signal.aborted) setRead({ kind: 'unread' });
+    }
   }, []);
+  useRereadOnReturn(readAgain);
 
   return read ? <MedicalRestrictionFromRead read={read} /> : null;
 }
