@@ -75,8 +75,12 @@ describe('getReadinessBoard', () => {
 
     // The range is applied to the row the SQL picked as latest; it is not a
     // SQL filter that would let an older in-range row stand in for it.
+    // The WHERE clause names no score at all: any score predicate there
+    // (between, >=, <=) would let an older in-range row win distinct on.
     const [sql] = mockQuery.mock.calls[0] as [string, unknown[]];
-    expect(sql).not.toMatch(/score\s+between/i);
+    const whereClause = sql.slice(sql.toLowerCase().indexOf('where'), sql.toLowerCase().indexOf('order by'));
+    expect(whereClause).toContain('organization_id = $1');
+    expect(whereClause).not.toMatch(/score/i);
     expect(board).toEqual([
       { athlete_id: 'ath-low', status: 'RED', score: 1, measured_at: '2026-08-15T12:00:00.000Z' },
       { athlete_id: 'ath-top', status: 'GREEN', score: 10, measured_at: '2026-08-15T12:00:00.000Z' },

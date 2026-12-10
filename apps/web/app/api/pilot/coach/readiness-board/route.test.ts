@@ -127,8 +127,18 @@ test('an admin reads the organization roster', async () => {
   expect(payload.items).toHaveLength(1);
 });
 
+test("the legacy 'admin' role reads the organization roster, as before", async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({ role: 'admin' }));
+  mockByOrg.mockResolvedValue([{ athlete_id: 'ath-1' }]);
+  mockBoard.mockResolvedValue([]);
+
+  expect((await GET(getRequest())).status).toBe(200);
+  expect(mockByOrg).toHaveBeenCalledWith('org-1');
+  expect(mockBoard).toHaveBeenCalledWith('org-1', ['ath-1']);
+});
+
 test('a parent or athlete gets no readiness board at all', async () => {
-  for (const role of ['parent', 'athlete', 'platform_owner'] as const) {
+  for (const role of ['parent', 'athlete', 'platform_owner', 'board', 'staff', 'volunteer'] as const) {
     mockRequirePrincipal.mockResolvedValue(principal({ role }));
     expect((await GET(getRequest())).status).toBeGreaterThanOrEqual(400);
   }
