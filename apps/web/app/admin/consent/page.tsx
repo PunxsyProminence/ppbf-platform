@@ -141,6 +141,10 @@ function ConsentConsole() {
   const pickedRef = useRef('');
   // Each register read is numbered; only the newest one's answer is applied.
   const readSeq = useRef(0);
+  // Counts every fresh start of the form (each change of athlete). A save
+  // clears the signer and notes it sent only if the form has not been started
+  // again since the press, so it never wipes a waiver typed afterwards.
+  const formStarts = useRef(0);
 
   /* The register is held WITH the athlete it was read for, and shown only
      while that athlete is picked. Before this, one athlete's rows stayed under
@@ -262,9 +266,13 @@ function ConsentConsole() {
      this, a waiver typed for one athlete (what was signed, who, capacity,
      date, version, status, notes) stayed in the form and was saved on the
      next athlete picked, and the first athlete's "Recorded." stayed under the
-     next one's name. */
+     next one's name. A save's outcome is not cleared here: it is held with its
+     athlete and shows only under that athlete, so a save that fails after the
+     desk has moved on still says "Not recorded" when that athlete is picked
+     again. */
   function changeAthlete(next: string) {
     pickedRef.current = next;
+    formStarts.current += 1;
     setAthleteId(next);
     setWaiverType('general');
     setSignedByName('');
@@ -273,13 +281,12 @@ function ConsentConsole() {
     setConsentVersion('v1');
     setStatus('signed');
     setNotes('');
-    setSaveError(null);
-    setSaved(null);
   }
 
   async function recordConsent() {
     // The athlete this save is for, fixed at the press.
     const forAthlete = athleteId;
+    const formStart = formStarts.current;
     setSavingFor(forAthlete);
     setSaveError(null);
     setSaved(null);
@@ -314,8 +321,10 @@ function ConsentConsole() {
       // Only if the desk is still on this athlete: otherwise the form already
       // belongs to the next one, and the next one's register is being read.
       if (pickedRef.current === forAthlete) {
-        setSignedByName('');
-        setNotes('');
+        if (formStarts.current === formStart) {
+          setSignedByName('');
+          setNotes('');
+        }
         await loadWaivers(forAthlete);
       }
     } catch (error) {

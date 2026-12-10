@@ -336,7 +336,9 @@ export default function GuardianMediaConsentPage() {
                             (CONSENTFIX-1, 3D-F2). It used to be defaultChecked
                             while the send read state: after untick + Grant
                             and a Withdraw, the box came back ticked and Grant
-                            sent photos only. Starts ticked, as before. */}
+                            sent photos only. Ticked on first view, as before;
+                            after that it keeps this guardian's last choice
+                            for the child, which is what Grant sends. */}
                         <label className="t-body flex min-h-[var(--tap)] cursor-pointer items-center gap-[var(--s3)]">
                           <input
                             type="checkbox"

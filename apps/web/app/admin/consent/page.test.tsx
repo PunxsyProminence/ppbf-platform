@@ -539,6 +539,51 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
     expect(JSON.parse(String(sent[0][1]?.body)).athlete_id).toBe('ath-001');
   });
 
+  test("a save that fails after the desk moved on still says Not recorded when that athlete is picked again", async () => {
+    const upsert = deferred<Response>();
+    const base = mockApi();
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) =>
+      String(url).includes('/domain-upsert') ? upsert.promise : base(url, init),
+    );
+    await renderAndPickAthlete(fetchMock);
+
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'A Signer' } });
+    fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
+    upsert.resolve(jsonResponse({ error: 'Refused for athlete one' }, false));
+
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: /record consent for sample athlete two/i }) as HTMLButtonElement).disabled).toBe(true),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText('Refused for athlete one')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-001' } });
+    expect(screen.getByText('Refused for athlete one')).toBeTruthy();
+    expect(screen.getByText('Not recorded')).toBeTruthy();
+  });
+
+  test("a save that answers after the form was started again does not wipe the waiver typed since", async () => {
+    const upsert = deferred<Response>();
+    const base = mockApi();
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) =>
+      String(url).includes('/domain-upsert') ? upsert.promise : base(url, init),
+    );
+    await renderAndPickAthlete(fetchMock);
+
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'First Signer' } });
+    fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-001' } });
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'Second Signer' } });
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Second paper' } });
+
+    upsert.resolve(jsonResponse({ ok: true, entity_id: 'waiver-1' }));
+    await screen.findByText('Recorded.');
+    expect((screen.getByLabelText('Who signed') as HTMLInputElement).value).toBe('Second Signer');
+    expect((screen.getByLabelText('Notes') as HTMLTextAreaElement).value).toBe('Second paper');
+  });
+
   test("one athlete's records never show under another's name, and a late read for the previous athlete is dropped", async () => {
     const reads: Record<string, ReturnType<typeof deferred<Response>>> = {
       'ath-001': deferred<Response>(),
