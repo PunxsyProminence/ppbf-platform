@@ -324,7 +324,7 @@ export const SHADOW_CONTEXT_CONTRACT_FINGERPRINTS: readonly { version: number; s
   { version: 51, sha256: 'b579b669d216fb3e9592bb0c7168223e0bd47cc9f8a1eb609fa6431d2a671ae5' },
   // FIX-PRIV item 3 (Q3 A on #2458): recent topics withheld from prompts while locked.
   { version: 52, sha256: 'f8f74e11f52e21fdc1dd94b40cfb52edd308b0a4cd24c006a8b8dc20a25041c1' },
-  { version: 53, sha256: 'd9abf7239248467512658c30ee780db401bd1dc6d3d9d1a6f9b2ea3bef2f4832' },
+  { version: 53, sha256: '7b32844fdadec0bac2047031f294bba9968eea8b428831edb5013f67ccc56651' },
 ];
 
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';

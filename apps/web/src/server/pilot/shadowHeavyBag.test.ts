@@ -3,7 +3,10 @@
 // the inline path would send for the same question, under the same budget, and
 // only for a conversation-bound Heavy Bag.
 
-import { executeHeavyBagAsync, type HeavyBagInput } from './shadowHeavyBag';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { executeHeavyBagAsync, HEAVY_BAG_JOB_PAYLOAD_BYTES, type HeavyBagInput } from './shadowHeavyBag';
 import { enqueueJob } from './shadowJobQueue';
 import { budgetConversationHistory } from './shadowConversationHistory';
 
@@ -84,4 +87,51 @@ test('a bound job with no earlier turns stores an empty list', async () => {
   await executeHeavyBagAsync(input({ conversationHistory: undefined }));
 
   expect(storedPayload().conversationHistory).toEqual([]);
+});
+
+/* Reviewer finding (#2545): the inline budget counts characters, the job row's
+   cap counts UTF-8 bytes. In a three-byte script the full budget beside a long
+   question and context overflowed the row; enqueueJob threw after the route had
+   stored the question, so it was never answered. The job now keeps the newest
+   whole turns that fit. */
+describe('the stored turns fit in the job row', () => {
+  const CJK = '拳';
+
+  test('the cap used here is the cap enqueueJob enforces', () => {
+    const source = readFileSync(join(__dirname, 'shadowJobQueue.ts'), 'utf8');
+    const match = source.match(/const MAX_JOB_PAYLOAD_BYTES = ([\d_]+);/);
+    expect(match).not.toBeNull();
+    expect(Number(match![1].replace(/_/g, ''))).toBe(HEAVY_BAG_JOB_PAYLOAD_BYTES);
+  });
+
+  test('a long three-byte conversation keeps the newest whole turns that fit, and the job is queued', async () => {
+    const turns = Array.from({ length: 10 }, (_, index) => ({
+      role: index % 2 === 0 ? 'user' as const : 'assistant' as const,
+      content: `${index}:${CJK.repeat(2_390)}`,
+    }));
+    await executeHeavyBagAsync(input({
+      message: CJK.repeat(12_000),
+      contextOutput: { context: CJK.repeat(12_000) } as HeavyBagInput['contextOutput'],
+      conversationHistory: turns,
+    }));
+
+    const payload = storedPayload();
+    expect(Buffer.byteLength(JSON.stringify(payload), 'utf8')).toBeLessThanOrEqual(HEAVY_BAG_JOB_PAYLOAD_BYTES);
+    const stored = payload.conversationHistory as typeof turns;
+    expect(stored.length).toBeGreaterThan(0);
+    expect(stored.length).toBeLessThan(turns.length);
+    // The newest turns, in order, whole: the tail of the inline turns, starting on a question.
+    expect(stored).toEqual(turns.slice(turns.length - stored.length));
+    expect(stored[0].role).toBe('user');
+  });
+
+  test('when even one turn cannot fit, the job is queued with none rather than lost', async () => {
+    await executeHeavyBagAsync(input({
+      message: CJK.repeat(12_000),
+      contextOutput: { context: CJK.repeat(12_000) } as HeavyBagInput['contextOutput'],
+      conversationHistory: [{ role: 'user', content: CJK.repeat(24_000) }],
+    }));
+
+    expect(storedPayload().conversationHistory).toEqual([]);
+  });
 });
