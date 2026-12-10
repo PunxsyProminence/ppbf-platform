@@ -587,14 +587,36 @@ describe('WRONGREC-1 PR b one person\'s sessions never stand under another', () 
   });
 
   it('WRONGREC-1 PR b another session cannot be opened while a correction is out, so the list never sticks on loading', async () => {
-    const fetchPlan = installTwoPeople({ holdPost: true });
+    let releasePost: (response: Response) => void = () => undefined;
+    const postHeld = new Promise<Response>((resolve) => { releasePost = resolve; });
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+      if (init?.method === 'POST') return postHeld;
+      if (String(url).includes('person_account_id=coach-1')) {
+        return ok({
+          floor_hours: [totalsRow()],
+          activities: {
+            rows: [
+              activityRow({ activity_id: 'act-a', occurred_on: '2026-08-01' }),
+              activityRow({ activity_id: 'act-a2', occurred_on: '2026-08-02' }),
+            ],
+            total: 2,
+            limit: 200,
+          },
+          adjustments: [],
+        });
+      }
+      return ok({ floor_hours: [totalsRow()], activities: null, adjustments: null });
+    }) as never;
     await act(async () => {
       render(<AdminFloorHoursPage />);
     });
     await act(async () => {
       fireEvent.click(openButtons()[0]);
     });
-    await openCorrection();
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: /Correct the session on/ })[0]);
+    });
     fireEvent.change(screen.getByLabelText('Minutes to add or subtract'), { target: { value: '-30' } });
     fireEvent.change(screen.getByLabelText('Why this correction is being made'), {
       target: { value: 'Recorded twice at the door terminal.' },
@@ -602,10 +624,15 @@ describe('WRONGREC-1 PR b one person\'s sessions never stand under another', () 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'File the correction' }));
     });
-    const correctButtons = screen.queryAllByRole('button', { name: /Correct the session on/ }) as HTMLButtonElement[];
-    expect(correctButtons.every((button) => button.disabled)).toBe(true);
+    // The other session's button is there, and held.
+    const others = screen.getAllByRole('button', { name: /Correct the session on/ }) as HTMLButtonElement[];
+    expect(others).toHaveLength(1);
+    expect(others[0].disabled).toBe(true);
     await act(async () => {
-      fetchPlan.releasePost({ ok: true, body: { adjustment: { adjustment_id: 'adj-1', activity_id: 'act-a', delta_minutes: -30 } } });
+      fireEvent.click(others[0]);
+    });
+    await act(async () => {
+      releasePost({ ok: true, status: 201, json: async () => ({ adjustment: { adjustment_id: 'adj-1', activity_id: 'act-a', delta_minutes: -30 } }) } as Response);
     });
     expect(screen.queryByText('Loading sessions...')).toBeNull();
     expect(screen.getByText(/Correction recorded/)).not.toBeNull();
