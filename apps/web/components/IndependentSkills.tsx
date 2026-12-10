@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import { formatCalendarDay } from '@/lib/calendarDay';
 
 /**
@@ -49,28 +50,27 @@ export default function IndependentSkills({ athleteId, audience = 'athlete' }: {
   const [state, setState] = useState<LoadState>('loading');
   const isFamily = audience === 'family';
 
-  const load = useCallback(async () => {
+  // Read on mount and again when the screen comes back into view, so a skill
+  // awarded or withdrawn reaches an open screen (REREAD-1). A new athleteId
+  // makes a new read; the hook drops the previous person's late answer.
+  const load = useCallback(async (signal: AbortSignal) => {
     if (!athleteId) return;
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/achievements/independent?athlete_id=${encodeURIComponent(athleteId)}`,
-        { method: 'GET', credentials: 'include' },
+        { method: 'GET', credentials: 'include', signal },
       );
       if (!response.ok) throw new Error('unavailable');
       const body = (await response.json()) as { items?: unknown } | null;
+      if (signal.aborted) return;
       if (!body || !Array.isArray(body.items)) throw new Error('unavailable');
       setItems(body.items as IndependentSkill[]);
       setState('ready');
     } catch {
-      setState('unavailable');
+      if (!signal.aborted) setState('unavailable');
     }
   }, [athleteId]);
-
-  useEffect(() => {
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  useRereadOnReturn(load);
 
   if (!athleteId || state === 'loading') return null;
 

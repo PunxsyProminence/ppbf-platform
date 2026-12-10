@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { roleRoutes } from '@/components/roleRoutes';
 import { formatGymCustom } from '@/src/lib/gymTime';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 // Mirrors the closed vocabularies in src/server/pilot/announcements.ts and the
 // check constraints behind them. Declared here as well because this module is
@@ -150,52 +151,51 @@ export default function AnnouncementBanner({
 }: Readonly<AnnouncementBannerProps>) {
   const [items, setItems] = useState<AnnouncementItem[]>([]);
 
-  useEffect(() => {
-    const controller = new AbortController();
+  // Read on mount and again when the screen comes back into view, so a retired
+  // or expired notice leaves an open screen (REREAD-1). The lifecycle filter
+  // below runs on every read.
+  const read = useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = source === 'public'
+        ? await fetch(`${apiBase()}/api/pilot/announcements/public?limit=${limit}`, {
+          method: 'GET',
+          credentials: 'include',
+          signal,
+        })
+        : await fetch(`${apiBase()}/api/pilot/announcements/get`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ placement, kind, limit }),
+          signal,
+        });
 
-    void (async () => {
-      try {
-        const response = source === 'public'
-          ? await fetch(`${apiBase()}/api/pilot/announcements/public?limit=${limit}`, {
-            method: 'GET',
-            credentials: 'include',
-            signal: controller.signal,
-          })
-          : await fetch(`${apiBase()}/api/pilot/announcements/get`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ placement, kind, limit }),
-            signal: controller.signal,
-          });
-
-        if (!response.ok) {
-          setItems([]);
-          return;
-        }
-
-        const payload = (await response.json()) as { ok?: boolean; announcements?: AnnouncementItem[] };
-        if (payload.ok !== true) {
-          setItems([]);
-          return;
-        }
-
-        setItems(
-          (payload.announcements ?? []).filter(
-            (item) => announcementReachesPlacement(item, placement)
-              && item.kind === kind
-              && announcementLifecycle(item) === 'live',
-          ),
-        );
-      } catch {
-        // A banner is decoration on top of whatever the page is really for.
-        // It stays silent and empty rather than reporting its own failure.
-        setItems([]);
+      if (!response.ok) {
+        if (!signal.aborted) setItems([]);
+        return;
       }
-    })();
 
-    return () => controller.abort();
+      const payload = (await response.json()) as { ok?: boolean; announcements?: AnnouncementItem[] };
+      if (signal.aborted) return;
+      if (payload.ok !== true) {
+        setItems([]);
+        return;
+      }
+
+      setItems(
+        (payload.announcements ?? []).filter(
+          (item) => announcementReachesPlacement(item, placement)
+            && item.kind === kind
+            && announcementLifecycle(item) === 'live',
+        ),
+      );
+    } catch {
+      // A banner is decoration on top of whatever the page is really for.
+      // It stays silent and empty rather than reporting its own failure.
+      if (!signal.aborted) setItems([]);
+    }
   }, [placement, kind, limit, source]);
+  useRereadOnReturn(read);
 
   if (items.length === 0) {
     return null;

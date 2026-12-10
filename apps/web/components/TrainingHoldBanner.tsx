@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import RefusalStamp from './RefusalStamp';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 /**
  * The athlete-facing face of a training hold (capability #82).
@@ -74,42 +75,43 @@ export default function TrainingHoldBanner() {
   // with no hold is the one state in which rendering nothing means "no hold".
   const [readState, setReadState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/training-holds`, {
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        if (!response.ok) {
-          setReadState('unavailable');
-          return;
-        }
-        const payload = (await response.json()) as { ok?: unknown; hold?: AthleteFacingHold | null } | null;
-        // The route's success is `{ ok: true, hold }`, hold null or the hold.
-        // A 200 that does not say ok, or does not carry the key, answered some
-        // other question, and is not a statement that there is no hold.
-        if (!payload || typeof payload !== 'object' || payload.ok !== true || !('hold' in payload)) {
-          setReadState('unavailable');
-          return;
-        }
-        // Null is "no hold". Anything else has to BE a hold: every field the
-        // stamp renders, present and of the right type.
-        if (payload.hold !== null && !isAthleteFacingHold(payload.hold)) {
-          setReadState('unavailable');
-          return;
-        }
-        if (payload.hold) setHold(payload.hold);
-        setReadState('loaded');
-      } catch {
-        // An unreachable API is not a hold -- and not "no hold" either. The
-        // abort on unmount is neither: nobody is left to tell.
-        if (!controller.signal.aborted) setReadState('unavailable');
+  // Read on mount and again when the screen comes back into view, so a hold the
+  // coach places or lifts reaches an open banner (REREAD-1).
+  const read = useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/training-holds`, {
+        credentials: 'include',
+        signal,
+      });
+      if (!response.ok) {
+        if (!signal.aborted) setReadState('unavailable');
+        return;
       }
-    })();
-    return () => controller.abort();
+      const payload = (await response.json()) as { ok?: unknown; hold?: AthleteFacingHold | null } | null;
+      if (signal.aborted) return;
+      // The route's success is `{ ok: true, hold }`, hold null or the hold.
+      // A 200 that does not say ok, or does not carry the key, answered some
+      // other question, and is not a statement that there is no hold.
+      if (!payload || typeof payload !== 'object' || payload.ok !== true || !('hold' in payload)) {
+        setReadState('unavailable');
+        return;
+      }
+      // Null is "no hold". Anything else has to BE a hold: every field the
+      // stamp renders, present and of the right type.
+      if (payload.hold !== null && !isAthleteFacingHold(payload.hold)) {
+        setReadState('unavailable');
+        return;
+      }
+      // A re-read that finds no hold clears the one on screen: a lift lands.
+      setHold(payload.hold ?? null);
+      setReadState('loaded');
+    } catch {
+      // An unreachable API is not a hold -- and not "no hold" either. The
+      // abort (unmount, or a newer read) is neither: nobody is left to tell.
+      if (!signal.aborted) setReadState('unavailable');
+    }
   }, []);
+  useRereadOnReturn(read);
 
   if (readState === 'unavailable') {
     return (
