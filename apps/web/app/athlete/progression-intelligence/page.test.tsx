@@ -1770,3 +1770,62 @@ describe('your skill path', () => {
     expect(await screen.findByText(/Your skill path did not load/)).toBeTruthy();
   });
 });
+
+// 16C-F1: verifyCompletion stamps verified_at for a dispute too. The athlete must
+// read a dispute as a dispute, never "Verified on <date>" under a Disputed badge.
+describe('a disputed completion is shown as disputed', () => {
+  const ASSIGNMENT = {
+    assignment_id: 'asg-d-1',
+    gap_id: null,
+    drill_name: 'Shadowbox',
+    drill_description: 'Rounds.',
+    drill_display_name: 'Shadowbox',
+    drill_display_description: 'Rounds.',
+    drill_difficulty: 'intermediate',
+    frequency_per_week: null,
+    completion_percentage: 0,
+    status: 'in_progress',
+    created_at: '2026-08-20T10:00:00.000Z',
+  };
+  const completion = (id: string, verification_status: string) => ({
+    completion_id: id,
+    assignment_id: 'asg-d-1',
+    completed_at: '2026-08-21T15:00:00.000Z',
+    verification_status,
+    verified_at: '2026-08-22T15:00:00.000Z',
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function mockWith(items: unknown[]) {
+    return jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(SESSION_PATH)) {
+        return { ok: true, json: async () => ({ authenticated: true, athlete_id: 'athlete-001' }) } as Response;
+      }
+      if (url.includes('/progression/assignments')) {
+        return { ok: true, json: async () => ({ items: [ASSIGNMENT] }) } as Response;
+      }
+      if (url.includes('/progression/completions')) {
+        return { ok: true, json: async () => ({ items }) } as Response;
+      }
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    });
+  }
+
+  test('a disputed log says Disputed on the date and never Verified on', async () => {
+    global.fetch = mockWith([completion('c1', 'disputed')]) as unknown as typeof fetch;
+    render(<AthleteProgressionIntelligencePage />);
+    expect(await screen.findByText(/Disputed on/)).toBeTruthy();
+    expect(screen.queryByText(/Verified on/)).toBeNull();
+  });
+
+  test('a verified log still says Verified on and not Disputed on', async () => {
+    global.fetch = mockWith([completion('c2', 'verified')]) as unknown as typeof fetch;
+    render(<AthleteProgressionIntelligencePage />);
+    expect(await screen.findByText(/Verified on/)).toBeTruthy();
+    expect(screen.queryByText(/Disputed on/)).toBeNull();
+  });
+});
