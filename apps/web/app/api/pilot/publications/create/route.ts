@@ -108,11 +108,18 @@ export async function GET(request: NextRequest) {
     // media consent now stands withdrawn is one publish refuses
     // (publish/route.ts, assertConsentCoversVideo); the takedown retracts only
     // what is published, so the row would still read "ready". Asked only for
-    // those rows, of the athletes this list already returns; the caller learns
-    // nothing a publish refusal or a playback refusal for the same athlete
-    // does not already tell them. A consent fault fails the read, as a consent
-    // read must, rather than answering "not withdrawn".
-    const cleared = (pub: (typeof publications)[number]) => pub.status === 'approved' && pub.compliance_check_status === 'passed';
+    // those rows, and only for athletes in this caller's own scope
+    // (athleteIds: every athlete for an org admin, a coach's reachable ones).
+    // Those are athletes whose playback refusal already tells the caller the
+    // same thing (videoPlaybackConsent.ts), so nothing new is learned. A
+    // coach's own draft for an athlete outside their reach (orSubmittedBy)
+    // gets no mark: playback answers not-found there, and for an adult the
+    // publish refusal names no withdrawal (review finding on #2539). A consent
+    // fault fails the read, as a consent read must, rather than answering
+    // "not withdrawn".
+    const inScope = (athleteId: string) => athleteIds === undefined || athleteIds.includes(athleteId);
+    const cleared = (pub: (typeof publications)[number]) =>
+      pub.status === 'approved' && pub.compliance_check_status === 'passed' && inScope(pub.athlete_id);
     const withdrawn = await withdrawnConsentAthleteIds(
       principal.organizationId,
       publications.filter(cleared).map((pub) => pub.athlete_id),

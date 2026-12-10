@@ -348,6 +348,26 @@ describe('GET /api/pilot/publications/create -- a coach reads only their own ath
     expect(params).toContain('acct-1');
   });
 
+  // CONSENTFIX-1 10E-F2, review finding on #2539: the withdrawal mark is asked
+  // only for athletes in the coach's own reach, whose playback refusal already
+  // says the same. Their own draft for an athlete outside it gets no mark.
+  test("a coach's withdrawal mark is asked only for athletes they reach, never for their own draft outside it", async () => {
+    const clearedMine = { ...OWN_PUBLICATION, status: 'approved', compliance_check_status: 'passed' };
+    const clearedOwnOutside = { ...clearedMine, publication_id: 'pub-own-gym', athlete_id: 'ath-gym' };
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', accountId: 'acct-1' }));
+    mockQuery.mockImplementation(databaseWithReachableAthletes(['ath-mine'], [clearedMine, clearedOwnOutside]));
+    mockWithdrawn.mockResolvedValueOnce(new Set(['ath-mine', 'ath-gym']));
+
+    const res = await GET(getRequest());
+    const { items } = (await res.json()) as { items: Array<{ publication_id: string; consent_withdrawn: boolean }> };
+
+    expect(mockWithdrawn).toHaveBeenCalledWith('org-1', ['ath-mine']);
+    expect(items.map((item) => [item.publication_id, item.consent_withdrawn])).toEqual([
+      ['pub-mine', true],
+      ['pub-own-gym', false],
+    ]);
+  });
+
   // Org-scoping IS the gate for this role, so the reach is unchanged and no
   // relationship table is consulted. Both spellings of the role, since legacy
   // 'admin' rows are still migrating.
