@@ -1,4 +1,6 @@
-STATUS: WAITING-FOR-OVERWATCH
+STATUS: (the live STATUS line is line 1 of the PR body)
+
+Overwatch: GO on PR a, Q1 A with conditions (#2545, 2026-12-10 20:41Z). Q2 (contract bump, `shadowJobQueue.ts`) posted 20:52Z, open.
 
 # SHADOW-1, PR a plan: Heavy Bag background history, Quick answer honoured, labelling mode ends on a lost audit row
 
@@ -42,7 +44,26 @@ Rulings checked (`docs/current/OWNER_DECISIONS.md` on `458a0286`, searched "Heav
 1. `src/server/pilot/shadowHeavyBag.ts`, `executeHeavyBagAsync`: for a conversation-bound Heavy Bag job (`sessionType === 'heavy_bag'` and a `conversationId`), the payload also carries `conversationHistory: budgetConversationHistory(input.conversationHistory ?? [])`: the same turns, under the same budget, that the inline path sends. Scout report and board summary jobs carry none (unchanged).
 2. `src/server/pilot/shadowJobProcessor.ts`: a strict parse of `payload.conversationHistory`. Absent: no history (a job queued before this ships answers as today). Present: an array of at most 10 entries, each `{ role: 'user' | 'assistant', content: string }`, at most 24,000 characters in all; anything else fails the job with the existing `SHADOW_JOB_CONTEXT_INVALID` and no provider call. `callAI` takes the history as an optional argument and sends it between the system prompt and the question, in order, as the inline path does. Only `executeHeavyBagJob` passes it; other job types are unchanged.
 - What does not change: the system prompt (recomposed from the re-validated role, `:865-882`), the evidence boundary and validation of the answer, the actor re-check (`:193-198`), where the answer is written. The history is the enqueuing user's own conversation, read under `assertConversationAccess` at ask time (`route.ts:1354`); no new reader.
-- Stored data (Q1): the job row gains up to 24,000 characters of the user's own earlier turns. It goes when the row goes: 30 days after the job ends (`shadowJobQueue.ts:589-599`), at once on a terminal failure (`input_payload = '{}'`, `shadowJobQueue.ts:636`, `:654-657`, `:844`), and with the conversation on de-identification (`shadowConversationDeidentify.ts:285-293`).
+- Stored data (Q1 A, ruled): the job row gains up to 24,000 characters of the asker's own earlier turns, as `input_payload.conversationHistory`. Where they live and die is the next section.
+
+### Where the turns live and die (Overwatch GO condition 2)
+
+Every place below acts on the whole `input_payload` (or the whole row), the same field the context (`authorizedContext`) is stored in, so the turns go with the context at each, with no code change. Read at `458a0286`, OBSERVED:
+
+| When | Where (`src/server/pilot/` unless named) | What happens to the context, and so to the turns |
+|---|---|---|
+| Job completes | `shadowJobQueue.ts:738-747` (`completeJob`) | `input_payload = '{}'` at completion |
+| Terminal failure (non-retryable, or retries spent) | `shadowJobQueue.ts:776-792` (`failJob`) | `input_payload = '{}'` |
+| Lease expired, retries spent | `shadowJobQueue.ts:651-657` (`claimNextJob`, stale_running) | `input_payload = '{}'` |
+| Pending past its expiry | `shadowJobQueue.ts:633-636` (`claimNextJob`, expired_pending) | `input_payload = '{}'` |
+| Cancelled by the asker or an admin | `shadowJobQueue.ts:830-844` (`cancelJobForActor`) | `input_payload = '{}'` |
+| 30 days after any terminal state | `shadowJobQueue.ts:589-599` (`purgeTerminalShadowJobs`) | row deleted |
+| Conversation de-identified | `shadowConversationDeidentify.ts:286-293` | every job of that conversation and account deleted |
+| Member deleted | `apps/web/scripts/pilot-cleanup-deleted-data.mjs:894-898` (`clearMemberChat`) | same delete, same keys |
+| Status poll | `shadowJobQueue.ts:478-492` (`toStatusResult`) | never returns `input_payload`, so the turns are never sent back to any client |
+| Context rules changed | `SHADOW_CONTEXT_CONTRACT_VERSION` (Q2) | a job stamped older is refused; one stamped newer waits for a current worker, so no old worker answers a job without its turns |
+
+A retryable failure keeps the payload for the retry (`failJob`, as for the context), which is what lets the retry answer with the turns.
 
 **17E-F6**:
 1. `src/client/shadowSessions.ts`: `ShadowChatRequestInput` gains `tierChoiceShown?: boolean`. `buildShadowChatRequest` sends `tier: 'heavy_bag'` for Full, `'quick_round'` for Quick **when the choice was shown**, and no tier otherwise.
@@ -66,16 +87,18 @@ Tests:
 - `src/server/pilot/shadowJobProcessor.test.ts`
 - `src/client/shadowSessions.test.ts`
 - `app/api/pilot/teach-shadow/labelling-mode/route.test.ts`
-- `app/shadow/page.test.tsx` only if an existing assertion pins the request body without a tier (to be checked when building)
+- `app/shadow/page.test.tsx` (no existing assertion pinned the body; four new page-level cases)
+- `app/api/pilot/shadow/chat/route.test.ts` (added after the GO, for its condition 3: where the turns come from; the brief names `chat/route.ts`, so its test file is in the brief's allowlist)
+- Pending Q2: `src/server/pilot/shadowJobQueue.ts` (contract version 52 to 53 and one fingerprint), needed by any edit to `shadowHeavyBag.ts`
 
-Read, not changed: `app/api/pilot/shadow/chat/route.ts`, `src/server/pilot/shadowClassifier.ts` (the brief names them; neither needs a change).
+Read, not changed: `app/api/pilot/shadow/chat/route.ts` (source), `src/server/pilot/shadowClassifier.ts` (the brief names them; neither needs a change).
 
 Plus this plan file, `docs/current/SHADOW1_PLAN_A.md` (removed before READY if Overwatch prefers).
 
 ## Named test (pass/fail) and negative control
 
 ```bash
-cd apps/web && npx jest src/server/pilot/shadowHeavyBag.test.ts src/server/pilot/shadowJobProcessor.test.ts src/client/shadowSessions.test.ts app/api/pilot/teach-shadow/labelling-mode/route.test.ts
+cd apps/web && npx jest src/server/pilot/shadowHeavyBag.test.ts src/server/pilot/shadowJobProcessor.test.ts src/client/shadowSessions.test.ts app/api/pilot/teach-shadow/labelling-mode/route.test.ts app/shadow/page.test.tsx app/api/pilot/shadow/chat/route.test.ts src/server/pilot/shadowContextContract.test.ts
 ```
 
 New cases:
