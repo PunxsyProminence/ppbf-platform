@@ -159,6 +159,8 @@ describe('routing: each database job of the release path takes its runner from a
     const build = jobText(text[STAGING], 'build');
     const header = jobHeader(text[STAGING], 'build');
     expect(header).toContain('    runs-on: ubuntu-latest');
+    // No job-level `if:` (an `always()` here would build after a refused gate).
+    expect(header.filter((line) => /^ {4}if:/.test(line))).toEqual([]);
     expect(header).toContain('    needs: schema-check');
     expect(header).toContain('      digest: ${{ steps.build-image.outputs.digest }}');
     expect(build).toContain('uses: docker/build-push-action@v7');
@@ -229,6 +231,7 @@ describe('layout: deploy-staging split into three jobs without dropping a step',
     ],
     build: [
       'Checkout Source Code',
+      'Verify Exact Tested SHA And Schema Gate',
       'Authenticate via Azure OIDC',
       'Set up Docker Buildx',
       'Log in to Azure Container Registry',
@@ -239,6 +242,7 @@ describe('layout: deploy-staging split into three jobs without dropping a step',
     'deploy-and-gate': [
       'Checkout Source Code',
       'Verify Exact Tested SHA And Schema Gate',
+      'Check The Built Digest Reached This Job',
       'Validate Staging AI Configuration',
       'Authenticate via Azure OIDC',
       'Deploy to Azure Container App',
@@ -271,19 +275,29 @@ describe('layout: deploy-staging split into three jobs without dropping a step',
       expect(copies).toHaveLength(3);
       expect(new Set(copies).size).toBe(1);
     }
-    // The SHA gate opens schema-check and, again, deploy-and-gate: a partial
-    // re-run of the deploy job must meet the same refusal the one job met.
+    // The SHA gate opens every staging job: a partial re-run of any one of
+    // them must meet the same refusal the one job met, before it acts.
     const gates = all.filter((s) => s.name === 'Verify Exact Tested SHA And Schema Gate').map((s) => s.text);
-    expect(gates).toHaveLength(2);
+    expect(gates).toHaveLength(3);
     expect(new Set(gates).size).toBe(1);
     const names = all.map((s) => s.name);
     expect(names.filter((name, i) => names.indexOf(name) !== i).sort())
-      .toEqual(['Authenticate via Azure OIDC', 'Authenticate via Azure OIDC', 'Checkout Source Code', 'Checkout Source Code', 'Verify Exact Tested SHA And Schema Gate']);
+      .toEqual([
+        'Authenticate via Azure OIDC', 'Authenticate via Azure OIDC', 'Checkout Source Code', 'Checkout Source Code',
+        'Verify Exact Tested SHA And Schema Gate', 'Verify Exact Tested SHA And Schema Gate',
+      ]);
   });
 
-  test('the digest reaches the deploy job only as the build job\'s output', () => {
+  test('the digest reaches the deploy job only as the build job\'s output, and is checked on arrival', () => {
     const deploy = jobText(text[STAGING], 'deploy-and-gate');
     expect(deploy).not.toContain('steps.build-image');
+    const check = step(STAGING, 'deploy-and-gate', 'Check The Built Digest Reached This Job').text;
+    expect(check).toContain('DIGEST: ${{ needs.build.outputs.digest }}');
+    expect(check).toContain("grep -Eq '^sha256:[0-9a-f]{64}$'");
+    expect(check).toMatch(/^ {12}exit 1$/m);
+    expect(check).not.toMatch(/continue-on-error|if:/);
+    const names = stepsOf(deploy).map((s) => s.name);
+    expect(names.indexOf('Check The Built Digest Reached This Job')).toBeLessThan(names.indexOf('Deploy to Azure Container App'));
     expect(step(STAGING, 'deploy-and-gate', 'Deploy to Azure Container App').text)
       .toContain('--image "${ACR_LOGIN_SERVER}/ppbf-frontend@${{ needs.build.outputs.digest }}"');
     expect(step(STAGING, 'deploy-and-gate', 'Report Release Digest Last').text)
@@ -375,11 +389,13 @@ describe('unchanged: SHA checks, digest steps and environment lines', () => {
     expect(jobHeader(text[STAGING], 'deploy-and-gate')).toContain('    needs: [build, launch-deploy-and-gate]');
     const first = stepsOf(jobText(text[STAGING], 'schema-check')).map((s) => s.name);
     expect(first.indexOf('Verify Exact Tested SHA And Schema Gate')).toBe(1);
-    // And again in deploy-and-gate, before its deploy, held to the pinned text.
-    const deploy = stepsOf(jobText(text[STAGING], 'deploy-and-gate')).map((s) => s.name);
-    expect(deploy.indexOf('Verify Exact Tested SHA And Schema Gate')).toBe(1);
-    expect(deploy.indexOf('Verify Exact Tested SHA And Schema Gate')).toBeLessThan(deploy.indexOf('Deploy to Azure Container App'));
-    expect(sha256(step(STAGING, 'deploy-and-gate', 'Verify Exact Tested SHA And Schema Gate').text))
-      .toBe(sha256(step(STAGING, 'schema-check', 'Verify Exact Tested SHA And Schema Gate').text));
+    // And again as the first step after the checkout of build and of
+    // deploy-and-gate, held to the pinned text.
+    for (const job of ['build', 'deploy-and-gate']) {
+      const names = stepsOf(jobText(text[STAGING], job)).map((s) => s.name);
+      expect({ job, at: names.indexOf('Verify Exact Tested SHA And Schema Gate') }).toEqual({ job, at: 1 });
+      expect(sha256(step(STAGING, job, 'Verify Exact Tested SHA And Schema Gate').text))
+        .toBe(sha256(step(STAGING, 'schema-check', 'Verify Exact Tested SHA And Schema Gate').text));
+    }
   });
 });

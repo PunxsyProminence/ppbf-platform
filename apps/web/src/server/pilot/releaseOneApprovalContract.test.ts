@@ -115,8 +115,7 @@ const production = stepsOf(jobText(release, 'production'));
  * deploy-staging.yml runs as three jobs since lane RUNNER-1 (schema-check on
  * the Azure runner, build on GitHub's, deploy-and-gate on the Azure runner).
  * Their steps, in job order, are the source. The split repeats three steps (a
- * checkout and an Azure login open each job, and the SHA gate opens
- * deploy-and-gate as well as schema-check); each repeat must be byte-equal
+ * checkout, the SHA gate and an Azure login open each job); each repeat must be byte-equal
  * to its first copy, which is the one compared, and the test below holds that.
  */
 const STAGING_SOURCE_JOBS = ['schema-check', 'build', 'deploy-and-gate'];
@@ -287,6 +286,9 @@ const OMITTED: Record<SourceFile, Record<string, string>> = {
     'Install Web Dependencies For Gate':
       'A second `npm ci` in the same job. "Install Locked Dependencies" has already run and nothing '
       + 'between the two removes the install.',
+    'Check The Built Digest Reached This Job':
+      'deploy-staging hands the digest from its build job to its deploy job and checks it on arrival. Here '
+      + 'build and deploy are one job; the production job checks the handed-on digest in "Verify The Staged Digest Was Handed On".',
     'Set up Node For The Gate':
       'deploy-staging needs it because its gate runs in a job of its own (lane RUNNER-1). Here the gate '
       + 'runs in the staging job, after "Set up Node For The Schema Check", so node is already set up.',
