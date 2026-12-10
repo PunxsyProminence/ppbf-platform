@@ -1095,7 +1095,8 @@ export default function CoachSparringExposurePage() {
                         {/* 20H-F7: the partner this segment was saved with, named from the
                             roster this page already reads; never shown by id. */}
                         {entry.partner_athlete_id
-                          ? ` · partner ${athletes.find((a) => a.athlete_id === entry.partner_athlete_id)?.full_name ?? 'not on your list'}`
+                          ? ` · partner ${athletes.find((a) => a.athlete_id === entry.partner_athlete_id)?.full_name
+                            ?? (rosterState === 'loaded' ? 'not on your list' : 'named')}`
                           : ''}
                       </p>
                       <p>

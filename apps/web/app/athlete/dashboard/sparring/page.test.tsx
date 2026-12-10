@@ -1272,22 +1272,58 @@ describe('SPAR-2', () => {
       expect(new Set(storedKeys).size).toBe(storedKeys.length);
     });
 
-    test('a box already stored and then changed is not resent, and is named', async () => {
+    test('the partial line says how to send the rest', async () => {
+      const { container } = install({ answer: (body) => ({ ok: body.kind !== 'punch_landed' }) });
+      await ready();
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(status().textContent)
+        .toMatch(/Press Log This Session again without changing anything to send the rest\./));
+    });
+
+    test('a changed box after a partial save is a new entry: stored numbers are never mixed with edited ones', async () => {
       let firstTry = true;
       const { container } = install({
         answer: (body) => ({ ok: !(firstTry && body.kind === 'punch_landed') }),
       });
       await ready();
-      fireEvent.change(box('Thrown'), { target: { value: '40' } });
+      fireEvent.change(box('Thrown'), { target: { value: '10' } });
       fireEvent.submit(container.querySelector('form') as HTMLFormElement);
       await screen.findByText(/Some of it saved, some did not/);
-      const firstCount = posts.length;
+      const first = [...posts];
 
       firstTry = false;
-      fireEvent.change(box('Thrown'), { target: { value: '41' } });
+      fireEvent.change(box('Thrown'), { target: { value: '20' } });
+      fireEvent.change(box('Landed'), { target: { value: '15' } });
       fireEvent.submit(container.querySelector('form') as HTMLFormElement);
-      await waitFor(() => expect(status().textContent).toMatch(/not sent again: Thrown/));
-      expect(posts.slice(firstCount).map((post) => post.kind)).not.toContain('punch_attempted');
+      await screen.findByText('Saved to your training record.');
+      const second = posts.slice(first.length);
+      // The whole entry goes, under its own context: 15 landed is never filed beside the stored 10 thrown.
+      expect(second).toHaveLength(first.length);
+      expect(new Set(second.map((post) => post.contextId)).has(first[0].contextId)).toBe(false);
+      expect(second.find((post) => post.kind === 'punch_attempted')?.value).toBe(20);
+    });
+
+    test('an unfinished try from another gym day is not continued', async () => {
+      jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'nextTick', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'performance', 'hrtime'] });
+      try {
+        jest.setSystemTime(new Date('2026-10-17T16:00:00.000Z'));
+        let firstTry = true;
+        const { container } = install({ answer: (body) => ({ ok: !(firstTry && body.kind === 'punch_landed') }) });
+        await ready();
+        fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+        await screen.findByText(/Some of it saved, some did not/);
+        const first = [...posts];
+
+        firstTry = false;
+        jest.setSystemTime(new Date('2026-10-18T16:00:00.000Z'));
+        fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+        await screen.findByText('Saved to your training record.');
+        const second = posts.slice(first.length);
+        expect(second).toHaveLength(first.length);
+        expect(second[0].observedAt).toBe('2026-10-18T16:00:00.000Z');
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     test('after nothing saved, the retry keeps the entry, so an answer lost in transit is not stored twice', async () => {
@@ -1328,6 +1364,26 @@ describe('SPAR-2', () => {
 
     fireEvent.submit(container.querySelector('form') as HTMLFormElement);
     await screen.findByText('Saved to your training record.');
+    await waitFor(() => expect(gets).toHaveLength(2));
+  });
+
+  test('20H-F4: a save that lands while the list is loading is read in once that read is done', async () => {
+    let releaseFirstRead: () => void = () => {};
+    const firstRead = new Promise<void>((resolve) => { releaseFirstRead = resolve; });
+    const { container } = install();
+    const realFetch = global.fetch;
+    let reads = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'GET' && reads++ === 0) await firstRead;
+      return realFetch(input, init);
+    }) as unknown as typeof fetch;
+    const show = () => screen.getByRole('button', { name: /Show recent entries|Loading/ }) as HTMLButtonElement;
+    await waitFor(() => expect(show().disabled).toBe(false));
+    fireEvent.click(show());
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await screen.findByText('Saved to your training record.');
+    expect(gets).toHaveLength(0);
+    releaseFirstRead();
     await waitFor(() => expect(gets).toHaveLength(2));
   });
 
@@ -1380,14 +1436,23 @@ describe('SPAR-2', () => {
       expect(posts.map((post) => post.kind)).toEqual(['round_count']);
     });
 
-    test('a contact rounds the route refuses for a medical restriction stops the fix before the rounds change, and says why', async () => {
+    test('a contact rounds the route refuses for a medical restriction is named, and the rounds still change', async () => {
       const section = await fixRounds('8', {
         entries: [entryWith(6)],
         answer: (body) => (body.kind === 'contact_rounds'
           ? { ok: false, status: 403, payload: { ok: false, code: 'MEDICAL_RESTRICTION', error: 'Not saved: restriction.' } }
           : {}),
       });
-      await within(section).findByText(/That fix did not save: a USA Boxing medical restriction is on file/);
+      await within(section).findByText(/Fixed\. .*Contact rounds stay as they were: a USA Boxing medical restriction is on file/);
+      expect(posts.map((post) => post.kind)).toEqual(['contact_rounds', 'round_count']);
+    });
+
+    test('a lost connection on contact rounds stops before the rounds change', async () => {
+      const section = await fixRounds('4', {
+        entries: [entryWith(6)],
+        answer: (body) => (body.kind === 'contact_rounds' ? { ok: false, status: 500 } : {}),
+      });
+      await within(section).findByText(/That fix did not save/);
       expect(posts.map((post) => post.kind)).toEqual(['contact_rounds']);
     });
   });
