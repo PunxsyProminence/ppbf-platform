@@ -1707,18 +1707,10 @@ export default function SchedulerPage() {
                           familyChildName
                             ? `${familyChildName} is marked here. Their coach can see it.`
                             : isFamily ? 'Checked in. Your coach can see you are here.' : 'Attendance saved.',
-                          // WRONGREC-1 (12B-F2, as WRONGREC1_PLAN.md promises): a
-                          // saved mark's status and note are cleared, only while
-                          // the draft is still the one that was sent.
-                          isFamily ? undefined : (() => {
-                            const sent = { classId: selectedClassId, athleteId: targetAthlete, status: attendanceStatus, note: attendanceNote };
-                            return () => setAttendanceDraft((draft) => (
-                              draft.classId === sent.classId && draft.athleteId === sent.athleteId
-                                && draft.status === sent.status && draft.note === sent.note
-                                ? { classId: '', athleteId: '', status: 'present', note: '' }
-                                : draft
-                            ));
-                          })(),
+                          // No clear after a save (OVERWATCH: B, WRONGREC-1 PR b): the
+                          // form keeps showing the mark just stored, so a second
+                          // press does not turn an Absent into Present. A switch of
+                          // athlete or class still empties it (12B-F2, 12B-F5).
                         );
                       }}
                       disabled={actionInFlight}
