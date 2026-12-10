@@ -2710,6 +2710,41 @@ describe('WRONGREC-1 the review form belongs to the session it was written for',
     expect((screen.getByLabelText('Review notes') as HTMLTextAreaElement).value).toBe('Typed before any athlete');
   });
 
+  test('WRONGREC-1 16D-F2: after a save the form is emptied, so a second press does not repeat the notes', async () => {
+    const fetchMock = await renderWorkspace(routes);
+    openTab('Athlete Reviews');
+    await pickReviewAthlete('ath_1');
+    await typeReview('session_a1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save Coach Review/i }));
+    });
+    await screen.findByText('Coach review saved.');
+    expect((screen.getByLabelText('Review notes') as HTMLTextAreaElement).value).toBe('');
+    expect((screen.getByLabelText('Decision') as HTMLSelectElement).value).toBe('approved');
+    const posts = reviewPosts(fetchMock);
+    expect(posts[0]).toMatchObject({ session_id: 'session_a1', decision: 'follow_up', notes: 'About the first athlete' });
+  });
+
+  test('WRONGREC-1 16D-F3: a save that finishes after a switch leaves no "Checking for existing reviews" behind', async () => {
+    let answer: (response: Response) => void = () => {};
+    await renderWorkspace({
+      ...routes,
+      coachReviews: () => new Promise<Response>((resolve) => { answer = resolve; }),
+    });
+    openTab('Athlete Reviews');
+    await pickReviewAthlete('ath_1');
+    await typeReview('session_a1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save Coach Review/i }));
+    });
+    await pickReviewAthlete('ath_2');
+    await act(async () => {
+      answer(jsonResponse({ ok: true }));
+    });
+    expect(screen.queryByText('Checking for existing reviews...')).toBeNull();
+    expect(screen.queryByText('Coach review saved.')).toBeNull();
+  });
+
   test('WRONGREC-1 a save that fails after the coach moved on says so in the ruled words; a late success says nothing', async () => {
     let answer: (response: Response) => void = () => {};
     await renderWorkspace({

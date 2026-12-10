@@ -2463,6 +2463,9 @@ export default function CoachWorkspace() {
   // session->athlete access check server-side; a refusal or failure here is
   // shown as such, never as "no reviews yet".
   const loadSessionReviews = useCallback(async (sessionId: string) => {
+    // A read for a session that is no longer open would raise "Checking..."
+    // under whatever is open now and never lower it (16D-F3).
+    if (reviewSessionRef.current !== sessionId) return;
     setSessionReviewsState('loading');
     setSessionReviews([]);
     try {
@@ -2609,8 +2612,14 @@ export default function CoachWorkspace() {
       showResult('Coach review saved.', false);
       // Close the loop: the review just written comes back from the server's
       // own read, so the panel shows what was actually stored, not what this
-      // tab believes it sent. Only while that session is still the one open.
-      if (stillOnSubmitted()) void loadSessionReviews(submittedSession);
+      // tab believes it sent. Only while that session is still the one open;
+      // then the form is emptied too, so a second press does not repeat the
+      // same notes (16D-F2).
+      if (stillOnSubmitted()) {
+        setReviewDecision('approved');
+        setReviewNotes('');
+        void loadSessionReviews(submittedSession);
+      }
     } finally {
       setReviewSubmitting(false);
     }
