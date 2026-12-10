@@ -210,8 +210,9 @@ describe('WRONGREC-1 an answer for the athlete chosen before', () => {
     expect(screen.queryByText(/Attendance saved\./)).toBeNull();
   });
 
-  test('WRONGREC-1 a plain success after the switch shows only its plain line', async () => {
+  test('WRONGREC-1 a plain success after the switch shows nothing under the new athlete', async () => {
     await saveThenSwitch({ ok: true });
-    expect(await screen.findByText(/Attendance saved\./)).toBeInTheDocument();
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByText(/Attendance saved\./)).toBeNull();
   });
 });

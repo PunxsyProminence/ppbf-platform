@@ -750,8 +750,7 @@ export default function SchedulerPage() {
     const actedFor = typeof payload.athlete_id === 'string' ? payload.athlete_id : null;
     const movedOn = () => actedFor !== null && chosenAthleteRef.current !== actedFor;
     // A failure after the switch says so in the ruled words (OD-2026-10-01-003
-    // item 3, A; "child" for a parent); a success after it shows only its
-    // plain line (see below).
+    // item 3, A; "child" for a parent); a success after it shows nothing.
     const previousFailed = () => showError(role === 'parent' ? PREVIOUS_CHILD_SEND_FAILED : PREVIOUS_ATHLETE_SEND_FAILED);
 
     try {
@@ -824,14 +823,9 @@ export default function SchedulerPage() {
         setCheckInHold(warned ? { athleteId: String(payload.athlete_id ?? ''), hold: warned } : null);
       }
       if (movedOn()) {
-        // The athlete chosen now is someone else. Only the plain line the
-        // press was made with, and only when it is the whole truth: nothing
-        // read about the athlete before (membership, waitlist, walk-in, a
-        // register already taken) stands under the new one's name, and a
-        // line that would claim more than happened is not shown at all.
-        if (message === successMessage && !(result.membership_flags && result.membership_flags.length > 0)) {
-          setActionMessage(successMessage);
-        }
+        // The athlete chosen now is someone else: a success for the one
+        // before is not shown under the new one's name (Overwatch GO on
+        // WRONGREC-1; answer A at 13:38Z).
       } else if (result.membership_flags && result.membership_flags.length > 0) {
         const summary = result.membership_flags
           .map((flag) => `${flag.program_name} (${flag.status})`)

@@ -189,7 +189,7 @@ describe('attendance check-in on a held athlete', () => {
     const picker = button.closest('article')!.querySelectorAll('select')[1];
     fireEvent.change(picker, { target: { value: 'athlete-2' } });
     releasePost(await jsonResponse({ ok: true, class_id: 'class-1', athlete_id: 'athlete-1', hold_warning: HOLD_WARNING }));
-    await screen.findByText('Attendance saved.');
+    await waitFor(() => expect(button).toBeEnabled());
 
     // A's hold is not on B's screen...
     expect(screen.queryByText('Active Training Hold')).toBeNull();
