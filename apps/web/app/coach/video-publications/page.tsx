@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { usePilotSession } from '@/components/usePilotSession';
@@ -129,7 +129,14 @@ export default function CoachVideoPublicationsPage() {
      picker empty under "No videos linked to an athlete yet". */
   const [videosUnreadable, setVideosUnreadable] = useState(false);
 
+  /* Each read of the list takes a ticket, and only the newest applies. Two
+     publishes in flight each re-read the list (16G-F3); without this the
+     older read could land last and put a withdrawn row back to "Ready" or a
+     published one back to Publish (review finding on #2539). */
+  const listTicket = useRef(0);
+
   const loadPublications = async () => {
+    const mine = ++listTicket.current;
     let res: Response;
     try {
       res = await fetch(`${apiBase()}/api/pilot/publications/create`, { credentials: 'include' });
@@ -137,7 +144,7 @@ export default function CoachVideoPublicationsPage() {
       // A reload that never came back is unreadable too, not a thrown error
       // for the caller: after a create, that throw used to report the
       // create itself as failed.
-      setPublicationsUnreadable(true);
+      if (mine === listTicket.current) setPublicationsUnreadable(true);
       return;
     }
     if (!res.ok) {
@@ -145,10 +152,11 @@ export default function CoachVideoPublicationsPage() {
       // list empty and saying nothing. On this page that reads as "you have
       // published nothing", and the natural response is to publish a minor's
       // footage that may already be published.
-      setPublicationsUnreadable(true);
+      if (mine === listTicket.current) setPublicationsUnreadable(true);
       return;
     }
     const data = (await res.json()) as { items?: VideoPublication[] };
+    if (mine !== listTicket.current) return;
     setPublications(data.items ?? []);
     setPublicationsUnreadable(false);
   };
@@ -156,6 +164,7 @@ export default function CoachVideoPublicationsPage() {
   // Load publications and videos
   useEffect(() => {
     void (async () => {
+      const mine = ++listTicket.current;
       try {
         const [pubRes, vidRes] = await Promise.all([
           fetch(`${apiBase()}/api/pilot/publications/create`, { credentials: 'include' }),
@@ -164,9 +173,11 @@ export default function CoachVideoPublicationsPage() {
 
         if (pubRes.ok) {
           const pubData = (await pubRes.json()) as { items?: VideoPublication[] };
-          setPublications(pubData.items ?? []);
-          setPublicationsUnreadable(false);
-        } else {
+          if (mine === listTicket.current) {
+            setPublications(pubData.items ?? []);
+            setPublicationsUnreadable(false);
+          }
+        } else if (mine === listTicket.current) {
           setPublicationsUnreadable(true);
         }
 
@@ -185,7 +196,7 @@ export default function CoachVideoPublicationsPage() {
            red it -- so it is not carried. */
         setErrorMessage('');
       } catch (error) {
-        setPublicationsUnreadable(true);
+        if (mine === listTicket.current) setPublicationsUnreadable(true);
         setVideosUnreadable(true);
         setErrorMessage(error instanceof Error ? error.message : 'Unable to load data.');
       }

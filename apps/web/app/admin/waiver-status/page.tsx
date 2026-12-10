@@ -438,7 +438,7 @@ export default function WaiverComplianceAuditPage() {
               photo &amp; media, travel -- so a missing waiver is visible without looking up athletes one at a
               time. Photo &amp; media consent has its own dedicated audit with guardian-level detail; that link
               is below. For an athlete 18 or over, the photo &amp; media column is their own consent to photos and
-              video: a guardian&apos;s no longer counts.
+              video: a guardian&apos;s no longer counts for a new publication.
             </p>
             {/* Lane AS-10, OFF-19: the waiver this page marks is the same record Waivers & Consent
                 keeps (both POST domain-upsert, entity_type 'waiver'). */}

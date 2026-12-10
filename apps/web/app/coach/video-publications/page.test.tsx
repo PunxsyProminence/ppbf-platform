@@ -6,7 +6,7 @@
 // Offering it on an uncleared publication produces a refusal the coach cannot
 // act on; withholding the reason for a refusal is just as unusable.
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import CoachVideoPublicationsPage from './page';
@@ -346,6 +346,56 @@ test('a refused publish reads the list again, so the row shows why and loses its
   expect(reads).toHaveLength(2);
   expect(screen.getByText('Blocked: a guardian of this athlete has withdrawn media consent.')).toBeTruthy();
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull());
+});
+
+// Review finding on #2539: two publishes in flight each re-read the list; the
+// older read landing last must not put a withdrawn row back to "Ready" or a
+// published one back to Publish.
+test('of two list reads in flight, only the newer one is applied', async () => {
+  const releases: Array<() => void> = [];
+  let listReads = 0;
+  const pubA = publication({ publication_id: 'pub-a', title: 'A clip' });
+  const pubB = publication({ publication_id: 'pub-b', title: 'B clip', video_session_id: 'vid-b' });
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith(SESSION_PATH)) {
+      return { ok: true, json: async () => ({ authenticated: true, role: 'coach', account_id: 'coach-1', organization_id: 'org-1' }) } as Response;
+    }
+    if (url.includes('/publications/publish')) {
+      const which = JSON.parse(String(init?.body)).publication_id;
+      return which === 'pub-a'
+        ? ({ ok: false, status: 409, json: async () => ({ error: 'Blocked: withdrawn.' }) } as Response)
+        : ({ ok: true, json: async () => ({ ok: true, library_id: 'lib-1' }) } as Response);
+    }
+    if (url.includes('/publications/create')) {
+      listReads += 1;
+      if (listReads === 1) return { ok: true, json: async () => ({ items: [pubA, pubB] }) } as Response;
+      // Reads after the publishes: the first is the stale one, the second current.
+      const items = listReads === 2
+        ? [pubA, pubB]
+        : [{ ...pubA, consent_withdrawn: true }, { ...pubB, status: 'published' }];
+      await new Promise<void>((resolve) => { releases.push(resolve); });
+      return { ok: true, json: async () => ({ items }) } as Response;
+    }
+    return { ok: true, json: async () => ({ items: [] }) } as Response;
+  }) as unknown as typeof fetch;
+
+  render(<CoachVideoPublicationsPage />);
+  const [publishA, publishB] = await screen.findAllByRole('button', { name: 'Publish' });
+  fireEvent.click(publishA);
+  await waitFor(() => expect(releases).toHaveLength(1));
+  fireEvent.click(publishB);
+  await waitFor(() => expect(releases).toHaveLength(2));
+
+  // The newer read lands first, then the stale one.
+  await act(async () => { releases[1](); });
+  await screen.findByText("This athlete's media consent has been withdrawn, so this cannot be published.");
+  await act(async () => { releases[0](); });
+
+  expect(screen.getByText("This athlete's media consent has been withdrawn, so this cannot be published.")).toBeTruthy();
+  expect(screen.getByText('Published to the research library.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
+  expect(screen.queryByText('Compliance checks passed. Ready for you to publish.')).toBeNull();
 });
 
 /*

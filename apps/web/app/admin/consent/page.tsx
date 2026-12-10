@@ -128,8 +128,11 @@ function labelFor(options: { value: string; label: string }[], value: string): s
 /*
  * WHAT THE MEDIA GATES MAKE OF A photo_media ROW, said on the row so Signed is
  * not misread (CONSENTFIX-1 8C-F5). guardianConsent.ts decides; this mirrors it:
- *   - parent_id set: a guardian's consent. The gates read each linked
- *     guardian's latest row (currentConsentByGuardian, parent_id is not null).
+ *   - parent_id set: a guardian's consent. For a minor the gates read each
+ *     linked guardian's latest row (currentConsentByGuardian, parent_id is not
+ *     null). For an athlete 18 or older a new publication never reads it, and
+ *     their own decision outranks it (OD-2026-10-08-015); this page does not
+ *     know the age, so the words say "under 18".
  *   - parent_id null, signed_by_role 'athlete_self' (ATHLETE_SELF_SIGNED_BY_ROLE):
  *     an adult athlete's own, counted when recorded by their own sign-in
  *     (readOwnMediaConsent, ownConsentCoversNewPublication).
@@ -142,7 +145,7 @@ function labelFor(options: { value: string; label: string }[], value: string): s
 function mediaRowNote(waiver: WaiverRow): ReactNode {
   const audit = <Link href="/admin/athlete-consent" className="underline">Media Consent Audit</Link>;
   if (waiver.parent_id) {
-    return <>guardian consent · the media gates read each linked guardian&apos;s latest · {audit}</>;
+    return <>guardian consent · for an athlete under 18 the media gates read each linked guardian&apos;s latest · {audit}</>;
   }
   if (waiver.signed_by_role === 'athlete_self') {
     return <>the athlete&apos;s own consent · counts for an athlete 18 or older who recorded it themselves</>;

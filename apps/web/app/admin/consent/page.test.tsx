@@ -461,7 +461,7 @@ it('labels a guardian\'s photo_media row as the consent the gates read, not as n
 
   expect(await screen.findByText('Photo and media')).toBeTruthy();
   expect(screen.queryByText(/not counted/)).toBeNull();
-  const note = screen.getByText(/guardian consent · the media gates read each linked guardian's latest/).closest('span') as HTMLElement;
+  const note = screen.getByText(/guardian consent · for an athlete under 18 the media gates read each linked guardian's latest/).closest('span') as HTMLElement;
   expect(within(note).getByRole('link', { name: 'Media Consent Audit' }).getAttribute('href')).toBe('/admin/athlete-consent');
 });
 

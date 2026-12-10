@@ -5,6 +5,10 @@ PR a (consent saved on the person the screen names) merged as #2538. This is
 PR b: consent shown differently from what the gates enforce. Findings are
 re-read at origin/main `95d8be2` (OBSERVED, read in code unless marked).
 
+**After the GO (Overwatch comment 7592302896):** 8C-F1 is IN, answered by
+OD-2026-10-08-015 (option A: an adult's column follows their own consent). See
+"Changes after the GO" at the end; the sections below are the plan as GO'd.
+
 **Nothing here changes a gate, a takedown or a publish rule.** Every change is
 words, or a read-only answer the server already computes for another screen.
 No migration, no new route, no role or permission line.
@@ -235,3 +239,30 @@ and eslint on the changed files.
 About 150-200 changed lines outside tests (8C-F5 ~30, 10E-F2 ~60 across
 helper, route and page, 16G-F1/F3 ~10, 10D-F10 ~30, 16G-F7 ~20, 16C-F7 ~10).
 Tests about 300-400.
+
+## Changes after the GO
+
+- **8C-F1 included** (Overwatch: answered by OD-2026-10-08-015, option A). For
+  an athlete 18 or older, `readOrganizationWaiverRoster` fills the Photo &
+  media column from their own consent (`adultOwnMediaConsentAsWaiverStatus`:
+  signed only when `ownConsentCoversNewPublication`, withdrawn when they
+  withdrew, otherwise missing); a minor's stays the guardian check. The column,
+  its Missing / All signed filter and the gym-setup checklist line follow it.
+  Playback and Film Study are not touched. `clearedTonight.test.ts` no longer
+  pins the split.
+- **Allowlist additions, beyond Overwatch's three files:**
+  `src/server/pilot/waiverCompliance.test.ts` (the rule's own tests);
+  `src/server/pilot/waiverStatusFailsClosed.test.ts` (the repo's guard requires
+  every file comparing a consent status to be registered with the direction it
+  fails; one entry for waiverCompliance.ts, which fails closed). Both test
+  files.
+- **Review fixes:**
+  - the withdrawal mark on the list is asked only for athletes in the caller's
+    own scope, not for a coach's own draft outside their reach;
+  - the list reads take a ticket, so the older of two reads cannot land last;
+  - the guardian-row label says "for an athlete under 18";
+  - the waiver-status line says "no longer counts for a new publication";
+  - a refusal that lands after the adult panel was closed is not shown on the
+    next open.
+- **Named test** also runs `src/server/pilot/waiverCompliance.test.ts` and
+  `src/server/pilot/clearedTonight.test.ts`.

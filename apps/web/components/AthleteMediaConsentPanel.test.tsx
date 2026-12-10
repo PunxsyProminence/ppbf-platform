@@ -246,6 +246,23 @@ describe('a late read from before a close, a reopen or a save is dropped', () =>
   });
 });
 
+// Review finding on #2539: a refusal that lands after the panel was closed is
+// not left waiting to show on the next open.
+test('a refusal landing after the panel was closed is not shown when it is opened again', async () => {
+  let refuse!: (r: Response) => void;
+  global.fetch = jest.fn((_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return new Promise<Response>((resolve) => { refuse = resolve; });
+    return Promise.resolve(respond(VIDEO_GYM));
+  }) as unknown as typeof fetch;
+  await renderPanel();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save my answer' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: TOGGLE })); });
+  await act(async () => { refuse(respond({ code: 'NOT_OWN_LOGIN' }, 403)); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: TOGGLE })); });
+  expect(screen.getByTestId('media-consent-current')).toHaveTextContent(/photos and video/);
+  expect(screen.queryByText(/Only you, signed in as yourself/)).toBeNull();
+});
+
 test('saying yes to photos and video sends that, and says it saved', async () => {
   const fetchMock = installFetch(NONE, () => respond({ ...VIDEO_GYM, ok: true }));
   await renderPanel();

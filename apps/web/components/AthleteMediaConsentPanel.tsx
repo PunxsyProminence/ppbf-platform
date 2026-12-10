@@ -132,14 +132,16 @@ export default function AthleteMediaConsentPanel() {
         body: JSON.stringify(body),
       });
       const payload = (await response.json().catch(() => null)) as (ConsentView & { code?: unknown }) | null;
+      // Closed while saving: no message is left waiting for the next open
+      // (review finding on #2539). The next open reads what is on file.
       if (response.status >= 400 && response.status < 500) {
-        setError(refusalWords(payload));
+        if (openRef.current) setError(refusalWords(payload));
         await load();
         return;
       }
       if (!response.ok || payload === null) {
         // A 5xx or a lost reply: whether it saved is unknown, so say so and read again.
-        setError("We couldn't confirm that was saved. Check what's shown below before trying again.");
+        if (openRef.current) setError("We couldn't confirm that was saved. Check what's shown below before trying again.");
         await load();
         return;
       }
@@ -153,7 +155,7 @@ export default function AthleteMediaConsentPanel() {
       setSaved(`Saved.${taken > 0 ? ` ${taken} published video${taken === 1 ? ' was' : 's were'} taken down.` : ''}`);
       toggleRef.current?.focus();
     } catch {
-      setError("We couldn't confirm that was saved. Check what's shown below before trying again.");
+      if (openRef.current) setError("We couldn't confirm that was saved. Check what's shown below before trying again.");
       await load();
     } finally {
       setBusy(false);
