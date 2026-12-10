@@ -182,6 +182,9 @@ export default function AdminFloorHoursPage() {
   const loadPerson = useCallback(async (personAccountId: string, activityId?: string) => {
     const isOpen = () => openRef.current.person === personAccountId
       && openRef.current.activity === (activityId ?? null);
+    // A read for someone no longer open is not started, so it can never leave
+    // the panel on "Loading sessions...".
+    if (!isOpen()) return;
     setActivitiesState('loading');
     try {
       const params = new URLSearchParams({ person_account_id: personAccountId });
@@ -224,13 +227,15 @@ export default function AdminFloorHoursPage() {
   }
 
   function openActivity(row: ActivityLedgerRow) {
-    openRef.current = { person: row.person_account_id, activity: row.activity_id };
+    // Read under the person the screen has open, whose name heads the list.
+    const person = openRef.current.person ?? row.person_account_id;
+    openRef.current = { person, activity: row.activity_id };
     setOpenActivityId(row.activity_id);
     setDeltaMinutes('');
     setReason('');
     setFormError('');
     setNotice('');
-    void loadPerson(row.person_account_id, row.activity_id);
+    void loadPerson(person, row.activity_id);
   }
 
   async function fileCorrection(row: ActivityLedgerRow) {
@@ -259,9 +264,10 @@ export default function AdminFloorHoursPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           activity_id: row.activity_id,
-          // The person this session was listed under: the server refuses the
-          // correction if the session is not theirs (WRONGREC-1, 9A-F1).
-          person_account_id: row.person_account_id,
+          // The person this screen has open, under whose name the session is
+          // listed: the server refuses the correction if the session is not
+          // theirs (WRONGREC-1, 9A-F1).
+          person_account_id: selectedPerson ?? row.person_account_id,
           delta_minutes: delta,
           reason: reason.trim(),
         }),
@@ -285,7 +291,7 @@ export default function AdminFloorHoursPage() {
          are computed by the view from the recorded row plus every adjustment,
          and a screen that did that arithmetic itself would be a second
          definition of the figure the public clock publishes. */
-      await loadPerson(row.person_account_id, row.activity_id);
+      await loadPerson(selectedPerson ?? row.person_account_id, row.activity_id);
       await loadTotals();
     } catch {
       setFormError('Network error -- nothing was recorded. Please try again.');
@@ -519,7 +525,10 @@ export default function AdminFloorHoursPage() {
                               type="button"
                               aria-label={`Correct the session on ${formatGymDateNumeric(row.occurred_on) ?? row.occurred_on}`}
                               onClick={() => openActivity(row)}
-                              className="btn btn--ghost mt-[var(--s2)]"
+                              // Held while a correction is out, so its answer and
+                              // re-read land on the session it was for (WRONGREC-1).
+                              disabled={busy}
+                              className="btn btn--ghost mt-[var(--s2)] disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               Correct this session
                             </button>

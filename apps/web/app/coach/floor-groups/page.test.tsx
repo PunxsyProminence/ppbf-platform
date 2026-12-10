@@ -281,4 +281,72 @@ describe('WRONGREC-1 PR b one day\'s groups never stand under another', () => {
     expect((screen.getByLabelText('Floor plan') as HTMLSelectElement).disabled).toBe(false);
     expect(plan.posts).toEqual([{ action: 'remove', plan_id: 'p-2', group_id: 'g-2a', athlete_id: 'ath-2' }]);
   });
+
+  test('WRONGREC-1 PR b a refused remove reads the list again, and the picked athlete does not carry to another day', async () => {
+    const posts: Array<Record<string, unknown>> = [];
+    let plan2Reads = 0;
+    const moved = [{ ...PLAN_2_GROUPS[0], members: [] }];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) } as Response;
+      }
+      if (url.includes('plan_id=p-2')) {
+        plan2Reads += 1;
+        return ok({ groups: plan2Reads === 1 ? PLAN_2_GROUPS : moved });
+      }
+      if (url.includes('plan_id=p-1')) return ok({ groups: PLAN_1_GROUPS });
+      if (url.includes('/floor-groups')) return ok({ plans: TWO_PLANS });
+      if (url.includes('/athletes/list')) return ok({ items: [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }, { athlete_id: 'ath-2', full_name: 'Casey S.' }] });
+      return ok({ items: [] });
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<FloorGroupsPage />);
+    });
+    await pick('p-2');
+    expect(await screen.findByText('Casey S.')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'remove' }));
+    });
+    expect(posts[0]).toMatchObject({ action: 'remove', plan_id: 'p-2', group_id: 'g-2a', athlete_id: 'ath-2' });
+    expect(plan2Reads).toBe(2);
+    expect(screen.queryByRole('button', { name: 'remove' })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Athlete to place'), { target: { value: 'ath-1' } });
+    await pick('p-1');
+    expect((screen.getByLabelText('Athlete to place') as HTMLSelectElement).value).toBe('');
+  });
+
+  test('WRONGREC-1 PR b an older read for the same day never replaces a newer one', async () => {
+    let releaseFirst: (body: unknown) => void = () => undefined;
+    const firstHeld = new Promise<unknown>((resolve) => { releaseFirst = resolve; });
+    let reads = 0;
+    const withNew = [...PLAN_2_GROUPS, { group_id: 'g-2b', group_name: 'Thursday Pads', station_name: 'Pads', focus: '', rotation_order: 2, members: [] }];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+      if (init?.method === 'POST') return ok({ item: { group_id: 'g-2b' } });
+      if (url.includes('plan_id=p-2')) {
+        reads += 1;
+        return ok(reads === 1 ? await firstHeld : { groups: withNew });
+      }
+      if (url.includes('/floor-groups')) return ok({ plans: TWO_PLANS });
+      return ok({ items: [] });
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<FloorGroupsPage />);
+    });
+    await pick('p-2');
+    fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'Thursday Pads' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add group' }));
+    });
+    expect(await screen.findByText('Thursday Pads')).toBeTruthy();
+    await act(async () => {
+      releaseFirst({ groups: PLAN_2_GROUPS });
+    });
+    expect(screen.getByText('Thursday Pads')).toBeTruthy();
+  });
 });

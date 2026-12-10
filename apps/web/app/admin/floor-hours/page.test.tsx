@@ -546,6 +546,71 @@ describe('WRONGREC-1 PR b one person\'s sessions never stand under another', () 
     expect(screen.getAllByRole('button', { name: /Correct the session on/ })).toHaveLength(1);
   });
 
+  it('WRONGREC-1 PR b a correction names the person the screen has open, so the server can refuse a session that is not theirs', async () => {
+    // Whatever the list holds, the person sent is the one named in the
+    // heading: a row that came back carrying someone else is refused by the
+    // server rather than corrected on them.
+    const posts: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const text = String(url);
+      if (init?.method === 'POST') {
+        posts.push(JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>);
+        return { ok: false, status: 409, json: async () => ({ error: 'That session is not on the record of the person you have open, so the correction was not recorded.' }) } as Response;
+      }
+      if (text.includes('person_account_id=coach-2')) {
+        return { ok: true, status: 200, json: async () => personBody('coach-1', 'act-a') } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ floor_hours: [totalsRow(), totalsRow({ person_account_id: 'coach-2' })], activities: null, adjustments: null }),
+      } as Response;
+    }) as never;
+    await act(async () => {
+      render(<AdminFloorHoursPage />);
+    });
+    await act(async () => {
+      fireEvent.click(openButtons()[1]);
+    });
+    await openCorrection();
+    fireEvent.change(screen.getByLabelText('Minutes to add or subtract'), { target: { value: '-30' } });
+    fireEvent.change(screen.getByLabelText('Why this correction is being made'), {
+      target: { value: 'Recorded twice at the door terminal.' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'File the correction' }));
+    });
+
+    expect(posts[0]).toMatchObject({ activity_id: 'act-a', person_account_id: 'coach-2' });
+    expect(screen.getByText(/not on the record of the person you have open/)).not.toBeNull();
+    expect(screen.queryByText(/Correction recorded/)).toBeNull();
+  });
+
+  it('WRONGREC-1 PR b another session cannot be opened while a correction is out, so the list never sticks on loading', async () => {
+    const fetchPlan = installTwoPeople({ holdPost: true });
+    await act(async () => {
+      render(<AdminFloorHoursPage />);
+    });
+    await act(async () => {
+      fireEvent.click(openButtons()[0]);
+    });
+    await openCorrection();
+    fireEvent.change(screen.getByLabelText('Minutes to add or subtract'), { target: { value: '-30' } });
+    fireEvent.change(screen.getByLabelText('Why this correction is being made'), {
+      target: { value: 'Recorded twice at the door terminal.' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'File the correction' }));
+    });
+    const correctButtons = screen.queryAllByRole('button', { name: /Correct the session on/ }) as HTMLButtonElement[];
+    expect(correctButtons.every((button) => button.disabled)).toBe(true);
+    await act(async () => {
+      fetchPlan.releasePost({ ok: true, body: { adjustment: { adjustment_id: 'adj-1', activity_id: 'act-a', delta_minutes: -30 } } });
+    });
+    expect(screen.queryByText('Loading sessions...')).toBeNull();
+    expect(screen.getByText(/Correction recorded/)).not.toBeNull();
+  });
+
   it('WRONGREC-1 PR b another person cannot be opened while a correction is out', async () => {
     const fetchPlan = installTwoPeople({ holdPost: true });
     await act(async () => {

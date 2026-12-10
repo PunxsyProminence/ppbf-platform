@@ -58,12 +58,17 @@ export default function FloorGroupsPage() {
   // answer for another plan is dropped, success or failure, so one day's
   // groups never show, or get acted on, under another day.
   const pickedPlan = useRef<string | null>(null);
+  // Which groups answer is the newest: a read started earlier for the same
+  // plan never replaces a later read or a write's own answer.
+  const groupsAnswer = useRef(0);
   const pickPlan = (planId: string | null) => {
     pickedPlan.current = planId;
+    groupsAnswer.current += 1;
     setSelectedPlanId(planId);
     setGroups([]);
     setGroupsUnreadable(false);
     setGroupForm({ group_name: '', station_name: '', focus: '' });
+    setPlaceAthleteId('');
   };
 
   const reloadPlans = useCallback(async (signal?: AbortSignal) => {
@@ -77,17 +82,20 @@ export default function FloorGroupsPage() {
   }, []);
 
   const reloadGroups = useCallback(async (planId: string) => {
+    groupsAnswer.current += 1;
+    const ticket = groupsAnswer.current;
+    const current = () => pickedPlan.current === planId && groupsAnswer.current === ticket;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/floor-groups?plan_id=${encodeURIComponent(planId)}`, {
         credentials: 'include',
       });
       if (!response.ok) throw new Error('Unable to load groups.');
       const payload = (await response.json()) as { groups?: GroupRow[] };
-      if (pickedPlan.current !== planId) return;
+      if (!current()) return;
       setGroups(payload.groups ?? []);
       setGroupsUnreadable(false);
     } catch {
-      if (pickedPlan.current !== planId) return;
+      if (!current()) return;
       setGroups([]);
       setGroupsUnreadable(true);
     }
@@ -149,8 +157,16 @@ export default function FloorGroupsPage() {
     }, 'Unable to start the floor plan.');
     if (!result?.item?.plan_id) return;
     setPlanForm({ plan_on: today(), title: '', rotation_minutes: '' });
-    await reloadPlans();
-    pickPlan(result.item.plan_id);
+    // The coach may pick another day while the list re-reads; the new plan
+    // is chosen only if they have not (WRONGREC-1).
+    const pickedBefore = pickedPlan.current;
+    try {
+      await reloadPlans();
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to load floor plans.');
+      return;
+    }
+    if (pickedPlan.current === pickedBefore) pickPlan(result.item.plan_id);
   };
 
   const handleAddGroup = async () => {
@@ -180,7 +196,10 @@ export default function FloorGroupsPage() {
     const result = await post({
       action: 'place', plan_id: placedOn, group_id: groupId, athlete_id: placeAthleteId,
     }, 'Unable to place the athlete.');
-    if (result?.groups && pickedPlan.current === placedOn) setGroups(result.groups);
+    if (result?.groups && pickedPlan.current === placedOn) {
+      groupsAnswer.current += 1;
+      setGroups(result.groups);
+    }
     setPlaceAthleteId('');
   };
 
@@ -192,7 +211,15 @@ export default function FloorGroupsPage() {
     const result = await post({
       action: 'remove', plan_id: removedFrom, group_id: groupId, athlete_id: athleteId,
     }, 'Unable to remove the athlete.');
-    if (result?.groups && pickedPlan.current === removedFrom) setGroups(result.groups);
+    if (pickedPlan.current !== removedFrom) return;
+    if (result?.groups) {
+      groupsAnswer.current += 1;
+      setGroups(result.groups);
+    } else if (!result) {
+      // Refused (for example the athlete was moved on another screen): the
+      // error stays and the list is read again, so it shows where they are.
+      void reloadGroups(removedFrom);
+    }
   };
 
   const isCircuit = groups.some((group) => (group.station_name ?? '').trim() !== '');

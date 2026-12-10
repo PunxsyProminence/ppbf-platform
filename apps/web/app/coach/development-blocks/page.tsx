@@ -747,6 +747,9 @@ export default function CoachDevelopmentBlocksPage() {
       setProposalsState('idle');
       return;
     }
+    // A read for an athlete no longer chosen is not started, so it can never
+    // leave "Plans on record" on loading under the next one (WRONGREC-1).
+    if (blocksAthleteRef.current !== forAthleteId) return;
     setBlocksState('loading');
     try {
       const response = await fetch(
@@ -1097,6 +1100,15 @@ export default function CoachDevelopmentBlocksPage() {
     }));
   }
 
+  /* WRONGREC-1: while a save to one of this athlete's blocks is out (an
+     edit, a target, a session link, an objective, a review, an outcome), the
+     athlete cannot be changed, so its answer and re-read land under the
+     athlete it was for. A new block and a route change handle a switch
+     themselves (submitBlock, applyProposal), so they do not hold it. */
+  const blockWriteOut = editBusy || targetBusyId !== null || linkBusyBlockId !== null || objectiveBusy
+    || objectiveMovingId !== null || objectiveBusyKey !== null || reviewBusyBlockId !== null
+    || outcomeSavingKey !== null;
+
   function selectAthlete(nextId: string) {
     // Set BEFORE the read starts, so an answer for the previous athlete that
     // arrives afterwards can recognise itself as stale.
@@ -1370,7 +1382,7 @@ export default function CoachDevelopmentBlocksPage() {
               id="blockAthlete"
               value={athleteId}
               onChange={(event) => selectAthlete(event.target.value)}
-              disabled={rosterState !== 'loaded' || athletes.length === 0}
+              disabled={rosterState !== 'loaded' || athletes.length === 0 || blockWriteOut}
               className="select"
             >
               <option value="">{rosterState === 'loading' ? 'Loading your athletes...' : 'Choose an athlete'}</option>

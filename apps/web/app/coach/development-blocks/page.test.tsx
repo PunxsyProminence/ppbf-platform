@@ -2999,6 +2999,25 @@ describe('WRONGREC-1 PR b a block typed for one athlete stays with that athlete'
     expect(screen.queryByText('A development block cannot end before it begins.')).toBeNull();
   });
 
+  test('WRONGREC-1 PR b the athlete cannot be changed while an edit to their block is out', async () => {
+    let release: (() => void) | undefined;
+    await renderPage({
+      blocks: [blockRow()],
+      holdWrite: () => new Promise<void>((resolve) => { release = resolve; }),
+    });
+    await pickAthlete('ath-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit block' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    });
+    const picker = screen.getByLabelText('Which athlete') as HTMLSelectElement;
+    expect(picker.disabled).toBe(true);
+
+    await act(async () => { release?.(); });
+    expect(picker.disabled).toBe(false);
+    expect(picker.value).toBe('ath-1');
+  });
+
   test('WRONGREC-1 PR b text typed while a save is out stays after it lands', async () => {
     let release: (() => void) | undefined;
     await renderPage({ blocks: [], holdWrite: () => new Promise<void>((resolve) => { release = resolve; }) });
