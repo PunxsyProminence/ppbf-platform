@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 
 import DecisionLoopReviewPage from './page';
 import { handOffArrivalAthlete, POST_TO_FAMILY_SECTION, takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { gymDayIso } from '@/src/lib/gymTime';
 
 /* A PROBE ON EVERY COMMIT. WorkAxis sits at the foot of the page and renders
    whenever the page does. This stand-in records, after each commit and before
@@ -3792,5 +3793,63 @@ describe('dates and people read as the gym reads them (F-072)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Post to Family' }));
 
     expect(await screen.findByText("Posted to the family's page, due October 16, 2026.")).toBeTruthy();
+  });
+});
+
+// ADULTWORDS-1 (walk 20 "New 3"; OD-2026-10-07-008: the guardian link goes dormant at 18, so a post to an
+// adult's family page reaches no guardian). The post-to-family form is not offered for an adult athlete; the
+// read-only family panels stay. A missing or unreadable dob counts as a minor (OD-2026-10-04-010).
+describe('Post to the Family and an adult athlete (ADULTWORDS-1)', () => {
+  const todayIso = gymDayIso(new Date()) as string;
+  const [yearNow, monthDay] = [Number(todayIso.slice(0, 4)), todayIso.slice(5)];
+  const tomorrow = new Date(`${todayIso}T12:00:00Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const tomorrowMonthDay = tomorrow.toISOString().slice(5, 10);
+
+  function installWithDob(row: Record<string, unknown>) {
+    const fetchMock = installFetch();
+    const inner = global.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/list')) {
+        return jsonResponse({ items: TEST_ROSTER.map((a) => (a.athlete_id === 'ath-1' ? { ...a, ...row } : a)) });
+      }
+      return inner(url, init);
+    }) as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  test.each([
+    ['adult (30 years old)', { dob: `${yearNow - 30}-06-15` }],
+    ['turns 18 today', { dob: `${yearNow - 18}-${monthDay}` }],
+  ])('an adult athlete (%s) gets no post form, no Post to Family button and no post call; the read-only panels stay', async (_n, row) => {
+    const fetchMock = installWithDob(row);
+    await selectAthlete();
+    expect(screen.queryByRole('button', { name: 'Post to Family' })).toBeNull();
+    expect(screen.queryByLabelText('Message')).toBeNull();
+    expect(screen.queryByLabelText('Due by (optional)')).toBeNull();
+    expect(screen.getByRole('heading', { name: "Post to the Family's Page" })).toBeTruthy();
+    expect(screen.getByLabelText('Message to the athlete')).toBeTruthy();
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/api/pilot/intake/domain-upsert'))).toBe(false);
+  });
+
+  test.each([
+    ['a minor (12 years old)', { dob: `${yearNow - 12}-06-15` }],
+    ['turns 18 tomorrow', { dob: `${yearNow - 18}-${tomorrowMonthDay}` }],
+    ['an unknown age (no dob)', {}],
+    ['an unknown age (null dob)', { dob: null }],
+    ['an unknown age (unreadable dob)', { dob: 'not a date' }],
+  ])('%s keeps the post form', async (_n, row) => {
+    installWithDob(row);
+    await selectAthlete();
+    expect(screen.getByRole('button', { name: 'Post to Family' })).toBeTruthy();
+    expect(screen.getByLabelText('Message')).toBeTruthy();
+  });
+
+  test('moving from an adult to a minor in the picker brings the form back', async () => {
+    installWithDob({ dob: `${yearNow - 30}-06-15` });
+    await selectAthlete();
+    expect(screen.queryByRole('button', { name: 'Post to Family' })).toBeNull();
+    fireEvent.change(athletePicker(), { target: { value: 'ath-2' } });
+    expect(await screen.findByRole('button', { name: 'Post to Family' })).toBeTruthy();
   });
 });
