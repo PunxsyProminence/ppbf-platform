@@ -101,7 +101,10 @@ export default function AthleteConsentAuditPage() {
   const [isSaving, setIsSaving] = useState(false);
   // Held with the athlete and guardian it was for, and shown only while that
   // guardian is the one in the open recorder (CONSENTFIX-1).
-  const [formError, setFormError] = useState<{ athleteId: string; parentId: string; guardianName: string; text: string } | null>(null);
+  // Keyed by athlete, and naming the guardian it was for: a refused save
+  // shows in that athlete's recorder until that athlete's next press, even if
+  // the desk opened another recorder or guardian while it ran.
+  const [formErrors, setFormErrors] = useState<Record<string, { parentId: string; guardianName: string; text: string }>>({});
   /* The recorder as it stands now, for code that answers after an await: a
      save or a re-read that returns once the desk has moved to another athlete
      or guardian must not close, or write into, that other one's form. */
@@ -157,7 +160,7 @@ export default function AthleteConsentAuditPage() {
     })();
   }, [load]);
 
-  function openRecorder(item: OrganizationConsentRow, preferParentId?: string, keepFormError = false) {
+  function openRecorder(item: OrganizationConsentRow, preferParentId?: string) {
     setOpenAthleteId(item.athlete_id);
     setAddingForAthleteId(null);
     // Preselect the guardian just added, else the first guardian still
@@ -167,7 +170,6 @@ export default function AthleteConsentAuditPage() {
     const missing = item.per_guardian.find((g) => !g.consented);
     setSelectedParentId((preferred ?? missing ?? item.per_guardian[0])?.parent_id ?? '');
     resetPaperDecision();
-    if (!keepFormError) setFormError(null);
   }
 
   /* The paper decision's defaults, in one place. Run on opening the recorder
@@ -182,10 +184,8 @@ export default function AthleteConsentAuditPage() {
     setPublicUseAllowed(false);
     setSignedAt('');
     setNotes('');
-    // The form error is not cleared here: it is held with its guardian and
-    // shows only while that guardian is selected, so a save that failed after
-    // the desk switched guardian still says so when that guardian is picked
-    // again.
+    // A refusal is not cleared here: it is held per athlete and named by
+    // guardian (formErrors), and cleared only by that athlete's next press.
   }
 
   /* After a re-read: if the guardian the open recorder names is no longer
@@ -208,7 +208,7 @@ export default function AthleteConsentAuditPage() {
     if (!row.per_guardian.some((guardian) => guardian.parent_id === current.parentId)) {
       // A refusal for the guardian who is gone is kept: it shows, under that
       // guardian's name, in the recorder opened on the ones that remain.
-      openRecorder(row, undefined, true);
+      openRecorder(row);
     }
   }
 
@@ -317,7 +317,11 @@ export default function AthleteConsentAuditPage() {
     const pressedGuardian = items?.find((row) => row.athlete_id === athleteId)?.per_guardian.find((g) => g.parent_id === parentId);
     const guardianName = pressedGuardian ? guardianLabel(pressedGuardian) : 'This guardian';
     setIsSaving(true);
-    setFormError(null);
+    setFormErrors((previous) => {
+      const next = { ...previous };
+      delete next[athleteId];
+      return next;
+    });
     try {
       const response = await fetch(`${apiBase()}/api/pilot/admin/athlete-consent`, {
         method: 'POST',
@@ -355,7 +359,8 @@ export default function AthleteConsentAuditPage() {
       // cleared depends on EVERY guardian (under 18), which only the server knows.
       reconcileRecorder(await load());
     } catch (error) {
-      setFormError({ athleteId, parentId, guardianName, text: error instanceof Error ? error.message : 'That could not be recorded.' });
+      const text = error instanceof Error ? error.message : 'That could not be recorded.';
+      setFormErrors((previous) => ({ ...previous, [athleteId]: { parentId, guardianName, text } }));
       // RE-READ EVEN ON FAILURE. A consent change and its takedown of published
       // video now commit together or not at all, so a 500 normally means
       // nothing changed; re-reading anyway keeps the table on what the server
@@ -780,21 +785,19 @@ export default function AthleteConsentAuditPage() {
                                 </p>
                               ) : null}
 
-                              {/* Shown for the guardian it belongs to; and, when that
-                                  guardian is no longer linked, under their name, so
-                                  a refusal is never lost to the reopened form. */}
-                              {formError &&
-                              formError.athleteId === item.athlete_id &&
-                              (formError.parentId === selectedParentId ||
-                                !item.per_guardian.some((g) => g.parent_id === formError.parentId)) ? (
+                              {/* This athlete's last refusal, until their next press.
+                                  Under another guardian than the one it was for, it
+                                  names that guardian, so it is never read as the
+                                  selected guardian's and never lost. */}
+                              {formErrors[item.athlete_id] ? (
                                 <div role="alert" className="alert alert--warning">
                                   <span className="alert-icon" aria-hidden="true">▲</span>
                                   <div className="alert-body">
                                     <p className="alert-title">Attention</p>
                                     <p className="alert-msg">
-                                      {formError.parentId === selectedParentId
-                                        ? formError.text
-                                        : `Not recorded for ${formError.guardianName}: ${formError.text}`}
+                                      {formErrors[item.athlete_id].parentId === selectedParentId
+                                        ? formErrors[item.athlete_id].text
+                                        : `Not recorded for ${formErrors[item.athlete_id].guardianName}: ${formErrors[item.athlete_id].text}`}
                                     </p>
                                   </div>
                                 </div>

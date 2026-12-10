@@ -584,10 +584,34 @@ describe('the open recorder after a re-read or a late save (CONSENTFIX-1)', () =
     save.resolve(jsonResponse({ error: 'Refused for the first guardian' }, false));
 
     await waitFor(() => expect(within(form).getByRole('button', { name: 'Record' })).toBeTruthy());
-    await new Promise((r) => setTimeout(r, 0));
+    // Under the other guardian it names the guardian it was for, never read as theirs.
+    await screen.findByText('Not recorded for Lee Paper (paper only): Refused for the first guardian');
     expect(screen.queryByText('Refused for the first guardian')).toBeNull();
     fireEvent.change(picker, { target: { value: 'par-paper-3b' } });
     expect(screen.getByText('Refused for the first guardian')).toBeTruthy();
+  });
+
+  test("a refusal that answers after another athlete's recorder was opened shows when the first athlete's recorder is opened again", async () => {
+    const save = deferred<Response>();
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST' ? save.promise : jsonResponse({ ok: true, items: ITEMS }),
+    ) as unknown as typeof fetch;
+
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Partial Athlete');
+    fireEvent.click(screen.getByRole('button', { name: 'All athletes' }));
+    fireEvent.click(within(screen.getByText('Partial Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
+    const firstForm = (await screen.findByRole('combobox', { name: /Guardian/ })).closest('td') as HTMLElement;
+    fireEvent.click(within(firstForm).getByRole('button', { name: 'Record' }));
+    fireEvent.click(within(screen.getByText('Cleared Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
+    save.resolve(jsonResponse({ error: 'Refused for the partial athlete' }, false));
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    // Not under the other athlete.
+    expect(screen.queryByText(/Refused for the partial athlete/)).toBeNull();
+
+    fireEvent.click(within(screen.getByText('Partial Athlete').closest('tr') as HTMLElement).getByRole('button', { name: 'Record' }));
+    expect(await screen.findByText('Refused for the partial athlete')).toBeTruthy();
   });
 
   test("a save that succeeds after another athlete's recorder was opened leaves that recorder open", async () => {
