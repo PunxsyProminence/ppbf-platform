@@ -238,6 +238,7 @@ describe('layout: deploy-staging split into three jobs without dropping a step',
     ],
     'deploy-and-gate': [
       'Checkout Source Code',
+      'Verify Exact Tested SHA And Schema Gate',
       'Validate Staging AI Configuration',
       'Authenticate via Azure OIDC',
       'Deploy to Azure Container App',
@@ -270,6 +271,14 @@ describe('layout: deploy-staging split into three jobs without dropping a step',
       expect(copies).toHaveLength(3);
       expect(new Set(copies).size).toBe(1);
     }
+    // The SHA gate opens schema-check and, again, deploy-and-gate: a partial
+    // re-run of the deploy job must meet the same refusal the one job met.
+    const gates = all.filter((s) => s.name === 'Verify Exact Tested SHA And Schema Gate').map((s) => s.text);
+    expect(gates).toHaveLength(2);
+    expect(new Set(gates).size).toBe(1);
+    const names = all.map((s) => s.name);
+    expect(names.filter((name, i) => names.indexOf(name) !== i).sort())
+      .toEqual(['Authenticate via Azure OIDC', 'Authenticate via Azure OIDC', 'Checkout Source Code', 'Checkout Source Code', 'Verify Exact Tested SHA And Schema Gate']);
   });
 
   test('the digest reaches the deploy job only as the build job\'s output', () => {
@@ -366,5 +375,11 @@ describe('unchanged: SHA checks, digest steps and environment lines', () => {
     expect(jobHeader(text[STAGING], 'deploy-and-gate')).toContain('    needs: [build, launch-deploy-and-gate]');
     const first = stepsOf(jobText(text[STAGING], 'schema-check')).map((s) => s.name);
     expect(first.indexOf('Verify Exact Tested SHA And Schema Gate')).toBe(1);
+    // And again in deploy-and-gate, before its deploy, held to the pinned text.
+    const deploy = stepsOf(jobText(text[STAGING], 'deploy-and-gate')).map((s) => s.name);
+    expect(deploy.indexOf('Verify Exact Tested SHA And Schema Gate')).toBe(1);
+    expect(deploy.indexOf('Verify Exact Tested SHA And Schema Gate')).toBeLessThan(deploy.indexOf('Deploy to Azure Container App'));
+    expect(sha256(step(STAGING, 'deploy-and-gate', 'Verify Exact Tested SHA And Schema Gate').text))
+      .toBe(sha256(step(STAGING, 'schema-check', 'Verify Exact Tested SHA And Schema Gate').text));
   });
 });

@@ -242,6 +242,48 @@ jobs:
       - name: Checkout Source Code
         uses: actions/checkout@v7
 
+      # The same gate again, byte for byte, before anything deploys. A "Re-run
+      # failed jobs" of this job alone reuses schema-check's success and would
+      # otherwise reach the deploy without it -- and a re-run arrives with empty
+      # inputs (below), so every `if: inputs.enable_shadow_gate` step would be
+      # skipped and the run would go green with no gate. Before the split the
+      # one job always re-ran this check first and refused; this keeps that.
+      - name: Verify Exact Tested SHA And Schema Gate
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SCHEMA_MIGRATIONS_COMPLETE: ${{ inputs.schema_migrations_complete }}
+        run: |
+          # Both checks below used to be bare `test`, so a failure produced
+          # nothing but "exit code 1" and the operator had to read the step's
+          # env block to learn which one tripped. Run 30668081838 lost real
+          # time to exactly that: it was a RE-RUN, and GitHub does not
+          # re-supply workflow_dispatch inputs on a re-run, so expected_sha
+          # arrived empty and the gate refused a commit that was in fact
+          # correct. The refusal was right; the silence was not.
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+
+          if [ -z "$EXPECTED_SHA" ]; then
+            echo "expected_sha was empty."
+            echo "Re-running a previous run does NOT re-supply workflow_dispatch inputs."
+            echo "Dispatch a fresh run instead, with expected_sha=$ACTUAL_SHA"
+            exit 1
+          fi
+
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "Refusing to deploy a commit other than the one you named."
+            echo "  checked out: $ACTUAL_SHA"
+            echo "  expected:    $EXPECTED_SHA"
+            echo "Pass the FULL 40-character SHA -- an abbreviated one never matches."
+            exit 1
+          fi
+
+          if [ "$SCHEMA_MIGRATIONS_COMPLETE" != "CONFIRMED" ]; then
+            echo "schema_migrations_complete is '$SCHEMA_MIGRATIONS_COMPLETE', not CONFIRMED."
+            echo "Apply this commit's migrations first (apply-migrations, target=staging),"
+            echo "then dispatch again and attest CONFIRMED."
+            exit 1
+          fi
+
       - name: Validate Staging AI Configuration
         env:
           AZURE_AI_ENDPOINT: ${{ vars.AZURE_AI_ENDPOINT }}
@@ -946,10 +988,10 @@ jobs:
 
       # The digest, again, as the last thing this job says.
       #
-      # It is already captured at step 11 and uploaded as an artifact, and both
-      # are unreachable from an agent shell: artifact bodies live on Azure blob
-      # storage, which the agent proxy refuses (403), and step 11 sits twenty
-      # steps and a few thousand log lines above the end. deploy-production
+      # It is already captured in the build job and uploaded as an artifact, and
+      # both are unreachable from an agent shell: artifact bodies live on Azure
+      # blob storage, which the agent proxy refuses (403), and the capture sits in
+      # another job, a few thousand log lines away from the end. deploy-production
       # requires the literal string as an input, so the value that gates the
       # promote was the one value nobody could read without a browser.
       #

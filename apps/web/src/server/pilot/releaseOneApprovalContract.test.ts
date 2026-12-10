@@ -114,12 +114,13 @@ const production = stepsOf(jobText(release, 'production'));
 /**
  * deploy-staging.yml runs as three jobs since lane RUNNER-1 (schema-check on
  * the Azure runner, build on GitHub's, deploy-and-gate on the Azure runner).
- * Their steps, in job order, are the source. The split repeats two steps (a
- * checkout and an Azure login open each job); each repeat must be byte-equal
+ * Their steps, in job order, are the source. The split repeats three steps (a
+ * checkout and an Azure login open each job, and the SHA gate opens
+ * deploy-and-gate as well as schema-check); each repeat must be byte-equal
  * to its first copy, which is the one compared, and the test below holds that.
  */
 const STAGING_SOURCE_JOBS = ['schema-check', 'build', 'deploy-and-gate'];
-const STAGING_REPEATED = ['Checkout Source Code', 'Authenticate via Azure OIDC'];
+const STAGING_REPEATED = ['Checkout Source Code', 'Authenticate via Azure OIDC', 'Verify Exact Tested SHA And Schema Gate'];
 const stagingSourceAll = STAGING_SOURCE_JOBS.flatMap((job) => stepsOf(jobText(SOURCES['deploy-staging.yml'], job)));
 const sourceSteps: Record<SourceFile, Step[]> = {
   'deploy-staging.yml': stagingSourceAll.filter(
