@@ -156,7 +156,11 @@ export default function AdultPathwayPanel({ athleteId, athleteName }: { athleteI
         // this athlete since the last read.
         await read(true, refused);
       } catch {
-        setError('That was not saved. Try again.');
+        // The reply was lost; the save may still have landed. Read what is
+        // saved and say so. The server refuses a repeated place or tick, so a
+        // retry cannot duplicate, and the controls follow the read.
+        setError('The reply was lost, so this may or may not have saved. This is what is saved now.');
+        await read(true, true);
       } finally {
         setBusy(false);
       }
