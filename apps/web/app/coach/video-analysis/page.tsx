@@ -964,7 +964,7 @@ export default function CoachVideoAnalysisPage() {
                     </button>
                   </div>
                   {taggingVideoId === v.video_session_id ? (
-                    <ClipTagsPanel videoId={v.video_session_id} athletes={athletes} onTagsChanged={() => setClipTagsVersion((n) => n + 1)} />
+                    <ClipTagsPanel videoId={v.video_session_id} athletes={athletes} clipAthleteId={v.athlete_id} onTagsChanged={() => setClipTagsVersion((n) => n + 1)} />
                   ) : null}
                 </div>
               ))}

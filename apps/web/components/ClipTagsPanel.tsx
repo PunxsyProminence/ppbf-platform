@@ -55,13 +55,37 @@ export function athleteName(athletes: readonly ClipAthleteOption[], id: string):
   return athletes.find((a) => a.athlete_id === id)?.full_name ?? 'An athlete not on your roster';
 }
 
+/*
+ * WHAT A CONSENT BLOCK IS SAID TO COME FROM (CONSENTFIX-1 10D-F10). The route's
+ * consent_blocked counts the clip's own athlete as well as every tagged one
+ * (videoClipTags.ts blockedClipVideoIds), and says only yes or no. So the
+ * notice is worded by what can be the cause: a tag only when the clip has no
+ * athlete of its own, the clip's athlete only when nobody is tagged, and both
+ * when both are there. Only a tag can be removed, so only a tag's line says so.
+ */
+function consentBlockedNotice(clipHasAthlete: boolean, tagCount: number): string {
+  if (!clipHasAthlete) {
+    return "Consent blocked: a tagged athlete's media consent does not allow video, so no one can play this clip. "
+      + 'Notes are hidden. Only an organization admin can remove the tag that blocks it.';
+  }
+  if (tagCount === 0) {
+    return "Consent blocked: this clip's athlete's media consent does not allow video, so no one can play this clip. "
+      + 'Notes are hidden.';
+  }
+  return "Consent blocked: the media consent of this clip's athlete or of an athlete tagged on it does not allow video, "
+    + 'so no one can play this clip. Notes are hidden. If a tag is the cause, only an organization admin can remove it.';
+}
+
 export default function ClipTagsPanel({
   videoId,
   athletes,
+  clipAthleteId = null,
   onTagsChanged,
 }: {
   readonly videoId: string;
   readonly athletes: readonly ClipAthleteOption[];
+  /** The clip's own athlete (video_sessions.athlete_id), whose consent the block counts too. */
+  readonly clipAthleteId?: string | null;
   /** Told after a tag is added or removed, so a clip list can read again. */
   readonly onTagsChanged?: () => void;
 }) {
@@ -170,8 +194,7 @@ export default function ClipTagsPanel({
         <>
           {blocked ? (
             <p role="status" className="mt-[var(--s2)] text-[length:var(--t-xs)] text-[var(--restricted-ink)]">
-              Consent blocked: a tagged athlete&apos;s media consent does not allow video, so no one can play this clip.
-              Notes are hidden. Only an organization admin can remove the tag that blocks it.
+              {consentBlockedNotice(Boolean(clipAthleteId), tags.length)}
             </p>
           ) : null}
           {tags.length === 0 ? (

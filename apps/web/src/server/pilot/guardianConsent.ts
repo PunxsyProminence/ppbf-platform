@@ -226,12 +226,15 @@ export class GuardianConsentMissingError extends ConflictError {
     readonly athleteIsAdult = false,
   ) {
     super(
+      // The retained sentence names the adult too (CONSENTFIX-1 16C-F7): for an
+      // athlete 18 or older their own consent lifts it (Film Study reads it
+      // first, filmStudyConsent.ts) and no guardian can change consent any more.
       athleteIsAdult
         ? ADULT_CONSENT_NEEDED_MESSAGE
         : missingParentIds.length > 0
           ? `Blocked: guardian media consent is missing or withdrawn for ${missingParentIds.length} of this athlete's guardians. Every guardian must have a current, signed photo/video consent on file before this can be approved.`
           : retainedRestrictionCount > 0
-            ? 'Blocked: a former guardian of this athlete, whose account has since been deleted, did not consent to media of this athlete. That decision stands until a current guardian records a new photo/video consent.'
+            ? 'Blocked: a former guardian of this athlete, whose account has since been deleted, did not consent to media of this athlete. That decision stands until a current guardian records a new photo/video consent; an athlete who is 18 or older records their own instead.'
             : 'Blocked: this athlete has no guardians on file, so guardian media consent cannot be verified. Link a guardian before approving media of this athlete.',
       'GUARDIAN_CONSENT_MISSING',
     );

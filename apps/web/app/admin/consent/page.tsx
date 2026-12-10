@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
@@ -53,6 +53,9 @@ interface WaiverRow {
   consent_version: string;
   status: string;
   notes: string;
+  /** Set on a guardian's media consent row (the Media Consent desk names the
+   *  guardian); null on this register's own rows and on the adult's own. */
+  parent_id?: string | null;
 }
 
 /**
@@ -120,6 +123,34 @@ const STATUSES = [
  */
 function labelFor(options: { value: string; label: string }[], value: string): string {
   return options.find((option) => option.value === value)?.label ?? value;
+}
+
+/*
+ * WHAT THE MEDIA GATES MAKE OF A photo_media ROW, said on the row so Signed is
+ * not misread (CONSENTFIX-1 8C-F5). guardianConsent.ts decides; this mirrors it:
+ *   - parent_id set: a guardian's consent. For a minor the gates read each
+ *     linked guardian's latest row (currentConsentByGuardian, parent_id is not
+ *     null). For an athlete 18 or older a new publication never reads it, and
+ *     their own decision outranks it (OD-2026-10-08-015); this page does not
+ *     know the age, so the words say "under 18".
+ *   - parent_id null, signed_by_role 'athlete_self' (ATHLETE_SELF_SIGNED_BY_ROLE):
+ *     an adult athlete's own, counted when recorded by their own sign-in
+ *     (readOwnMediaConsent, ownConsentCoversNewPublication).
+ *   - any other parent_id-null row: this register's old entries, which no gate
+ *     reads -- except that a deleted guardian's row also loses its parent_id
+ *     (ON DELETE SET NULL) and its refusal is still kept by ruling
+ *     (retained_media_consent_restrictions). This page cannot tell the two
+ *     apart, so the words cover both.
+ */
+function mediaRowNote(waiver: WaiverRow): ReactNode {
+  const audit = <Link href="/admin/athlete-consent" className="underline">Media Consent Audit</Link>;
+  if (waiver.parent_id) {
+    return <>guardian consent · for an athlete under 18 the media gates read each linked guardian&apos;s latest · {audit}</>;
+  }
+  if (waiver.signed_by_role === 'athlete_self') {
+    return <>the athlete&apos;s own consent · counts for an athlete 18 or older who recorded it themselves</>;
+  }
+  return <>not counted, unless it is a deleted guardian&apos;s refusal the gates keep · record on the {audit}</>;
 }
 
 /** Today as a calendar day, for the date input's default. */
@@ -620,14 +651,8 @@ function ConsentConsole() {
                       <tr key={waiver.waiver_id}>
                         <td>
                           {labelFor(WAIVER_TYPE_LABELS, waiver.waiver_type)}
-                          {/* A row this register can no longer file, and that no
-                              media gate reads (it names no guardian). Said on
-                              the row, so Signed here is not read as consent. */}
                           {RETIRED_WAIVER_TYPES.some((option) => option.value === waiver.waiver_type) ? (
-                            <span className="ledger-id block">
-                              not counted · record on the{' '}
-                              <Link href="/admin/athlete-consent" className="underline">Media Consent Audit</Link>
-                            </span>
+                            <span className="ledger-id block">{mediaRowNote(waiver)}</span>
                           ) : null}
                         </td>
                         <td className="font-bold">{waiver.signed_by_name}</td>
