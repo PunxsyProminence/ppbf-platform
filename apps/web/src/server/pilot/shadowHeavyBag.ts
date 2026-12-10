@@ -182,6 +182,14 @@ export async function executeHeavyBagAsync(input: HeavyBagInput): Promise<HeavyB
       contextContractVersion: SHADOW_CONTEXT_CONTRACT_VERSION,
       profileTier: input.tierResult.tier,
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
+      // SHADOW-1 17E-F2: the turns the inline path sends for this question
+      // (route.ts loads them for the asker from this conversation; the
+      // synchronous path above budgets them the same way), so the background
+      // answer keeps the conversation. Only a conversation-bound Heavy Bag
+      // carries them; queue-only modes do not. They go when the row goes.
+      ...(input.sessionType === 'heavy_bag' && input.conversationId
+        ? { conversationHistory: budgetConversationHistory(input.conversationHistory ?? []) }
+        : {}),
       ...(input.evidenceSnapshot
         ? {
             evidenceSnapshot: {
