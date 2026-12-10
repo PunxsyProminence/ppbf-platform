@@ -2,6 +2,7 @@ import { query, withTransaction } from '../db';
 import { filePainNoteEscalation, painNoteVerdict } from '../painReportNotes';
 import { emitShadowEvent } from '../shadowEvents';
 import { flagNearMiss } from '../shadowNearMisses';
+import { deterministicKey } from './identity';
 import {
   PAIN_REPORT_ALERT_WINDOW_DAYS,
   alertCoachToPainReport,
@@ -486,8 +487,12 @@ describe('OBS-1: one alert per pain report', () => {
 
     expect(mockEmitShadowEvent).toHaveBeenCalledTimes(1);
     expect(mockEmitShadowEvent.mock.calls[0]![1]).toBe(transactionClient);
+    // One key per near miss, so a different-note resend (its own near miss) gets its own event.
     expect(mockEmitShadowEvent.mock.calls[0]![0].payload).toMatchObject({
-      alert_key: mockFlagNearMiss.mock.calls[0]![0].dedupe!.key,
+      alert_key: deterministicKey('pain-report-event', {
+        dedupeKey: mockFlagNearMiss.mock.calls[0]![0].dedupe!.key,
+        nearMissId: storedRow.near_miss_id,
+      }),
     });
     const texts = transactionClient.query.mock.calls.map(([text]) => text);
     expect(texts[0]).toBe('savepoint pain_report_event');
@@ -622,6 +627,42 @@ describe('OBS-1: one alert per pain report', () => {
       nearMissId: 'near-miss-1',
       filedAnyway: false,
     }));
+  });
+
+  test('a failure after the filing was tried (the commit) files no second one (second reviewer, finding 3)', async () => {
+    const clientQuery = escalationCheck(true, false);
+    mockWithTransaction.mockImplementation(async (callback) => {
+      await callback({ query: clientQuery } as never);
+      throw new Error('commit failed');
+    });
+
+    await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: DISCLOSING_NOTE });
+
+    expect(mockFileNoteEscalation).toHaveBeenCalledTimes(1);
+    expect(errorLog).toHaveBeenCalledWith('[pain-report-note] escalation check failed', expect.objectContaining({
+      filedAnyway: false,
+    }));
+  });
+
+  test('note escalation filings run one at a time, so they never hold the pool waiting on each other (second reviewer, finding 3)', async () => {
+    const clientQuery = escalationCheck(true, false);
+    let inside = 0;
+    let most = 0;
+    mockWithTransaction.mockImplementation(async (callback) => {
+      inside += 1;
+      most = Math.max(most, inside);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return await callback({ query: clientQuery } as never);
+      } finally {
+        inside -= 1;
+      }
+    });
+
+    await Promise.all([1, 2, 3, 4].map(() => alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: DISCLOSING_NOTE })));
+
+    expect(mockWithTransaction).toHaveBeenCalledTimes(4);
+    expect(most).toBe(1);
   });
 
   test('a note that discloses nothing opens no escalation check at all', async () => {

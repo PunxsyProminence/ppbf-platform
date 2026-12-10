@@ -531,7 +531,8 @@ describe('OBS-1: one pain report, one alert, however often it is sent', () => {
 
     await send({ note: 'swells after running' });
     await send({ note: 'swells after running' });
-    expect((await written()).nearMisses).toBe(2);
+    // Its own near miss and its own feed event (second reviewer, finding 1).
+    expect(await written()).toMatchObject({ nearMisses: 2, events: 2, escalations: 2 });
     const notes = await db.query<{ athlete_note: string }>(
       `select athlete_note from pilot.shadow_near_misses where organization_id = $1 order by created_at`,
       [ORG_A],

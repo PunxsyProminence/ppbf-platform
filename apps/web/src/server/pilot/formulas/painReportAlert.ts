@@ -215,18 +215,35 @@ export class PainReportAlertIncompleteError extends Error {
  * connection while the holder needs one more to file (db.ts sets no acquire
  * timeout).
  *
+ * One at a time in this process (the queue below), so these filings never
+ * hold more than one pooled connection between them while waiting for
+ * another: many disclosing sends at once cannot use up the pool.
+ *
  * Never throws, like filePainNoteEscalation: the athlete's answer must not
- * depend on it. If the look itself fails, a NEW near miss's escalation is
- * filed anyway (a near miss created by this call can have no escalation yet,
- * so that cannot be a second one); a retry's is left to the next retry, so
- * it is never filed twice.
+ * depend on it. If the look itself fails before a filing was tried, a NEW
+ * near miss's escalation is filed anyway (a near miss created by this call
+ * can have no escalation yet, so that cannot be a second one); a retry's is
+ * left to the next retry, so it is never filed twice.
  */
-async function filePainNoteEscalationOnce(
+let noteEscalationQueue: Promise<void> = Promise.resolve();
+
+function filePainNoteEscalationOnce(
   near: { organizationId: string; athleteId: string; nearMissId: string },
   verdict: PainNoteVerdict,
   created: boolean,
 ): Promise<void> {
-  if (!verdict.disclosure) return;
+  if (!verdict.disclosure) return Promise.resolve();
+  const run = noteEscalationQueue.then(() => filePainNoteEscalationNow(near, verdict, created));
+  noteEscalationQueue = run.catch(() => undefined);
+  return run;
+}
+
+async function filePainNoteEscalationNow(
+  near: { organizationId: string; athleteId: string; nearMissId: string },
+  verdict: PainNoteVerdict,
+  created: boolean,
+): Promise<void> {
+  let attempted = false;
   try {
     await withTransaction(async (client) => {
       const lock = await client.query<{ locked: boolean }>(
@@ -243,16 +260,18 @@ async function filePainNoteEscalationOnce(
         [near.organizationId, near.nearMissId],
       );
       if (filed.rows.length === 0) {
+        attempted = true;
         await filePainNoteEscalation(near, verdict);
       }
     });
   } catch (error) {
+    const fileAnyway = created && !attempted;
     console.error('[pain-report-note] escalation check failed', {
       nearMissId: near.nearMissId,
-      filedAnyway: created,
+      filedAnyway: fileAnyway,
       error: error instanceof Error ? error.message.split('\n')[0] : String(error),
     });
-    if (created) {
+    if (fileAnyway) {
       await filePainNoteEscalation(near, verdict);
     }
   }
@@ -278,7 +297,7 @@ async function filePainNoteEscalationOnce(
  * failed event insert is rolled back alone (a savepoint), so it can never take
  * a disclosure in the note down with it (PR 2 reviewer A;
  * painReportNotes.pg.test.ts). Then the note's escalation. The event and the
- * note escalation are each written at most once per report, so a retry
+ * note escalation are each written at most once per near miss, so a retry
  * completes whichever a failed first send left out. When the event failed,
  * this throws PainReportAlertIncompleteError after the rest committed: the
  * coach already has the report, and the caller says so (19A-F2).
@@ -362,29 +381,31 @@ export async function alertCoachToPainReport(input: {
       // label the event without joining, and so the classification the coach
       // sees is the one that was computed at write time.
       reporter_role: reporter,
-      // The near miss's dedupe key (a sha256): how a retry knows the event
-      // was already written (OBS-1, 19A-F1).
-      alert_key: dedupeKey,
     },
   };
-  // The event, written once per report, on the near miss's own transaction
+  // The event, written once per near miss, on the near miss's own transaction
   // and under its lock: by the first send, and by a retry when the first
   // send's failed. Behind a savepoint, so a failed event insert never takes
   // the near miss, its note or its escalations with it -- a disclosure in the
   // note still reaches a person (PR 2 reviewer A; painReportNotes.pg.test.ts)
   // -- and the athlete is told the coach has the report (19A-F2).
   let eventError: unknown = null;
-  const writeEventOnce = async (client: PoolClient) => {
+  const writeEventOnce = async (client: PoolClient, row: ShadowNearMissRow) => {
+    // One event per near miss (a sha256 over the report's key and the near
+    // miss): how a retry knows its event was already written (OBS-1, 19A-F1),
+    // while a resend with a different note, which is its own near miss, gets
+    // its own event.
+    const alertKey = deterministicKey('pain-report-event', { dedupeKey, nearMissId: row.near_miss_id });
     await client.query('savepoint pain_report_event');
     try {
       const written = await client.query(
         `select 1 from pilot.shadow_events
          where organization_id = $1 and event_name = $2 and entity_id = $3 and payload->>'alert_key' = $4
          limit 1`,
-        [input.organizationId, PAIN_REPORT_PENDING_REVIEW_EVENT_NAME, input.athleteId, dedupeKey],
+        [input.organizationId, PAIN_REPORT_PENDING_REVIEW_EVENT_NAME, input.athleteId, alertKey],
       );
       if (written.rows.length === 0) {
-        await emitShadowEvent(event, client);
+        await emitShadowEvent({ ...event, payload: { ...event.payload, alert_key: alertKey } }, client);
       }
       await client.query('release savepoint pain_report_event');
     } catch (error) {
@@ -409,7 +430,7 @@ export async function alertCoachToPainReport(input: {
         storedNoteAdminOnly = found?.athlete_note_admin_only === true;
         return true;
       },
-      onFound: (client) => writeEventOnce(client),
+      onFound: (client, row) => writeEventOnce(client, row),
     },
     withinTransaction: async (client, row: ShadowNearMissRow) => {
       if (note !== null && verdict !== null) {
@@ -420,7 +441,7 @@ export async function alertCoachToPainReport(input: {
           verdict,
         );
       }
-      await writeEventOnce(client);
+      await writeEventOnce(client, row);
     },
     organizationId: input.organizationId,
     athleteId: input.athleteId,
