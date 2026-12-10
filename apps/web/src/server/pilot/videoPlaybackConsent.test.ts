@@ -1,5 +1,11 @@
-import { checkGuardianMediaConsent, readAdultOwnMediaConsent, type ConsentCheckResult, type OwnMediaConsent } from './guardianConsent';
-import { assertConsentCoversVideo, coverageRefusalKind } from './videoPlaybackConsent';
+import {
+  checkGuardianMediaConsent,
+  GuardianConsentMissingError,
+  readAdultOwnMediaConsent,
+  type ConsentCheckResult,
+  type OwnMediaConsent,
+} from './guardianConsent';
+import { assertConsentCoversVideo, coverageRefusalKind, withdrawnConsentAthleteIds } from './videoPlaybackConsent';
 import { ConflictError } from './errors';
 
 jest.mock('./guardianConsent', () => ({
@@ -134,5 +140,74 @@ describe("coverageRefusalKind reads a guardian's refusal and an adult's own as t
   test('anything that is not a ConflictError is not a refusal', () => {
     const fault = Object.assign(new Error('boom'), { code: 'ADULT_OWN_CONSENT_WITHDRAWN' });
     expect(coverageRefusalKind(fault)).toBeNull();
+  });
+});
+
+// CONSENTFIX-1 16C-F7: a deleted guardian's kept refusal is lifted by a current
+// guardian for a minor, and by the athlete's own consent for an adult (whose
+// own consent is read first, and for whom no guardian can change consent any
+// more). The refusal says both; which one fires is unchanged.
+describe("a deleted guardian's kept refusal says who can lift it, the adult included", () => {
+  const retainedOnly = (status: string, coversVideo: boolean): ConsentCheckResult => ({
+    ...guardians(null, null),
+    guardianIds: [],
+    perGuardian: [],
+    retained: [{ parentId: 'former-1', status, coversVideo, publicUseAllowed: false, signedAt: null }],
+  });
+
+  test.each([
+    ['a withdrawal', retainedOnly('withdrawn', false), 'GUARDIAN_CONSENT_WITHDRAWN'],
+    ['a photo-only consent', retainedOnly('signed', false), 'GUARDIAN_CONSENT_EXCLUDES_VIDEO'],
+    ['an unreadable status', retainedOnly('active', true), 'GUARDIAN_CONSENT_UNREADABLE'],
+  ])('%s: same refusal, and it names the athlete 18 or older too', async (_label, consent, expected) => {
+    mockCheck.mockResolvedValue(consent);
+    mockAdultOwn.mockResolvedValue(null);
+    const error = await assertConsentCoversVideo('org-a', 'ath-1').then(() => null, (thrown: ConflictError) => thrown);
+    expect(error?.code).toBe(expected);
+    expect(error?.message).toContain('until a current guardian records a new consent that covers video');
+    expect(error?.message).toContain('an athlete who is 18 or older records their own instead');
+  });
+
+  test("the guardian check's kept-refusal sentence names the adult too", () => {
+    const error = new GuardianConsentMissingError('ath-1', [], 1);
+    expect(error.code).toBe('GUARDIAN_CONSENT_MISSING');
+    expect(error.message).toContain('until a current guardian records a new photo/video consent');
+    expect(error.message).toContain('an athlete who is 18 or older records their own instead');
+  });
+});
+
+// CONSENTFIX-1 10E-F2: the read behind the coach's publication list. It is the
+// publish route's own check, kept only where it refuses as a withdrawal.
+describe('withdrawnConsentAthleteIds', () => {
+  test("keeps exactly the athletes the check refuses as a withdrawal: a guardian's, a kept one, or an adult's own", async () => {
+    const byAthlete: Record<string, { consent: ConsentCheckResult; own: OwnMediaConsent | null }> = {
+      'ath-guardian-withdrew': { consent: guardians('withdrawn', false), own: null },
+      'ath-fine': { consent: guardians('signed', true), own: null },
+      'ath-photo-only': { consent: guardians('signed', false), own: null },
+      'ath-adult-withdrew': { consent: guardians('signed', true), own: own({ status: 'withdrawn', coversVideo: false }) },
+      'ath-kept-withdrawal': {
+        consent: { ...guardians(null, null), guardianIds: [], perGuardian: [], retained: [{ parentId: 'former-1', status: 'withdrawn', coversVideo: false, publicUseAllowed: false, signedAt: null }] },
+        own: null,
+      },
+    };
+    mockCheck.mockImplementation(async (_org: string, athleteId: string) => byAthlete[athleteId].consent);
+    mockAdultOwn.mockImplementation(async (_org: string, athleteId: string) => byAthlete[athleteId].own);
+
+    const withdrawn = await withdrawnConsentAthleteIds('org-a', [...Object.keys(byAthlete), 'ath-fine']);
+
+    expect([...withdrawn].sort()).toEqual(['ath-adult-withdrew', 'ath-guardian-withdrew', 'ath-kept-withdrawal']);
+    // Each athlete asked once, for this organization.
+    expect(mockCheck).toHaveBeenCalledTimes(5);
+    expect(mockCheck.mock.calls.every(([org]) => org === 'org-a')).toBe(true);
+  });
+
+  test('a fault is thrown, never read as "not withdrawn"', async () => {
+    mockCheck.mockRejectedValue(new Error('connection reset'));
+    await expect(withdrawnConsentAthleteIds('org-a', ['ath-1'])).rejects.toThrow('connection reset');
+  });
+
+  test('no athletes asks nothing', async () => {
+    await expect(withdrawnConsentAthleteIds('org-a', [])).resolves.toEqual(new Set());
+    expect(mockCheck).not.toHaveBeenCalled();
   });
 });

@@ -192,6 +192,77 @@ test('a reply that lands after the panel was closed is not kept or shown', async
   expect(screen.queryByText(/You said yes/)).toBeNull();
 });
 
+// CONSENTFIX-1 16G-F7: reads take a ticket, so only the newest is applied. A
+// read from before a close and reopen, or from before a save, is dropped when
+// it lands late -- its answer and its failure alike.
+describe('a late read from before a close, a reopen or a save is dropped', () => {
+  /** Each GET waits for its own release; a POST answers at once with `saved`. */
+  function deferredReads(saved?: View) {
+    const reads: Array<(r: Response) => void> = [];
+    global.fetch = jest.fn((_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return Promise.resolve(respond({ ...saved, ok: true }));
+      return new Promise<Response>((resolve) => { reads.push(resolve); });
+    }) as unknown as typeof fetch;
+    return reads;
+  }
+
+  async function closeAndReopen() {
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: TOGGLE })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: TOGGLE })); });
+  }
+
+  test("the first read landing after a reopen's newer read does not replace it", async () => {
+    const reads = deferredReads();
+    await renderPanel();
+    await closeAndReopen();
+    await act(async () => { reads[1](respond(WITHDRAWN)); });
+    expect(screen.getByTestId('media-consent-current')).toHaveTextContent('You said no.');
+    await act(async () => { reads[0](respond(VIDEO_GYM)); });
+    expect(screen.getByTestId('media-consent-current')).toHaveTextContent('You said no.');
+    expect(screen.queryByText(/You said yes/)).toBeNull();
+  });
+
+  test("the first read failing after a reopen's newer read does not take that answer away", async () => {
+    const reads = deferredReads();
+    await renderPanel();
+    await closeAndReopen();
+    await act(async () => { reads[1](respond(VIDEO_GYM)); });
+    await act(async () => { reads[0](respond({}, 500)); });
+    expect(screen.getByTestId('media-consent-current')).toHaveTextContent(/photos and video/);
+    expect(screen.queryByText("That didn't load.")).toBeNull();
+  });
+
+  test('a read from before the close landing after a save does not undo what the save shows', async () => {
+    const reads = deferredReads(VIDEO_GYM);
+    await renderPanel();
+    await closeAndReopen();
+    await act(async () => { reads[1](respond(NONE)); });
+    await act(async () => { fireEvent.click(screen.getByRole('radio', { name: 'Photos and video' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save my answer' })); });
+    expect(screen.getByTestId('media-consent-current')).toHaveTextContent(/You said yes to photos and video/);
+    await act(async () => { reads[0](respond(NONE)); });
+    expect(screen.getByTestId('media-consent-current')).toHaveTextContent(/You said yes to photos and video/);
+    expect(screen.queryByText("You haven't decided yet.", { exact: false })).toBeNull();
+  });
+});
+
+// Review finding on #2539: a refusal that lands after the panel was closed is
+// not left waiting to show on the next open.
+test('a refusal landing after the panel was closed is not shown when it is opened again', async () => {
+  let refuse!: (r: Response) => void;
+  global.fetch = jest.fn((_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return new Promise<Response>((resolve) => { refuse = resolve; });
+    return Promise.resolve(respond(VIDEO_GYM));
+  }) as unknown as typeof fetch;
+  await renderPanel();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save my answer' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: TOGGLE })); });
+  await act(async () => { refuse(respond({ code: 'NOT_OWN_LOGIN' }, 403)); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: TOGGLE })); });
+  expect(screen.getByTestId('media-consent-current')).toHaveTextContent(/photos and video/);
+  expect(screen.queryByText(/Only you, signed in as yourself/)).toBeNull();
+});
+
 test('saying yes to photos and video sends that, and says it saved', async () => {
   const fetchMock = installFetch(NONE, () => respond({ ...VIDEO_GYM, ok: true }));
   await renderPanel();

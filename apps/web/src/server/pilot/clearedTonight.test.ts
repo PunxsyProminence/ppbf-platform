@@ -365,15 +365,24 @@ describe('getOrganizationClearedTonight', () => {
   // OD-2026-10-08-015: at 18 a guardian's media consent stops counting for a
   // new publication and the adult's own cannot be recorded yet.
   test('an adult athlete with no consent of their own: none, and the guardian-era row is not reported as theirs', async () => {
-    mockRoster.mockResolvedValue([rosterEntry({ dob: '2008-10-11' })]);
+    // The roster as readOrganizationWaiverRoster now gives it for this adult:
+    // their column is their own consent, so nothing of theirs reads missing
+    // (OD-2026-10-08-015; CONSENTFIX-1 8C-F1; the rule itself is pinned in
+    // waiverCompliance.test.ts).
+    mockRoster.mockResolvedValue([rosterEntry({
+      dob: '2008-10-11',
+      waivers: { general: 'signed', medical_release: 'signed', photo_media: 'missing', travel: 'signed' },
+    })]);
     mockOwn.mockResolvedValue(null);
 
     const [row] = await getOrganizationClearedTonight('org-1', NOW);
 
     expect(row.tonight.media_consent).toEqual({ basis: 'adult_own_consent', own: 'none', outside_gym: false });
     expect(mockOwn).toHaveBeenCalledWith('org-1', 'ath-1');
-    // The worklist column is untouched by this lane.
-    expect(row.waivers.photo_media).toBe('signed');
+    // The worklist column and "Also on file" now say the same thing for an
+    // adult: no consent of their own (OD-2026-10-08-015). This used to pin the
+    // split ("untouched by this lane"), a lane's deferral, not a ruling.
+    expect(row.waivers.photo_media).toBe('missing');
     // A paper an adult signed for themselves is read like any other row.
     expect(row.tonight.waivers[0]).toEqual({ type: 'general', status: 'signed', recorded_on: '2026-09-02' });
     expect(row.tonight.answer).toBe('cleared');

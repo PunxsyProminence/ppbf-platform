@@ -14,6 +14,7 @@ import {
 import { ConflictError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, requirePrincipal, requireRole, jsonError, parseSafeLimit } from '@/src/server/pilot/http';
 import { assertVideoHasNoLiveClipTags } from '@/src/server/pilot/videoClipTags';
+import { withdrawnConsentAthleteIds } from '@/src/server/pilot/videoPlaybackConsent';
 import { getVideoSessionById } from '@/src/server/pilot/videoSessions';
 
 export const runtime = 'nodejs';
@@ -103,7 +104,30 @@ export async function GET(request: NextRequest) {
       orSubmittedBy: principal.role === 'coach' ? principal.accountId : undefined,
     });
 
-    return NextResponse.json({ items: publications });
+    // CONSENTFIX-1 10E-F2: an approved, passed publication whose athlete's
+    // media consent now stands withdrawn is one publish refuses
+    // (publish/route.ts, assertConsentCoversVideo); the takedown retracts only
+    // what is published, so the row would still read "ready". Asked only for
+    // those rows, and only for athletes in this caller's own scope
+    // (athleteIds: every athlete for an org admin, a coach's reachable ones).
+    // Those are athletes whose playback refusal already tells the caller the
+    // same thing (videoPlaybackConsent.ts), so nothing new is learned. A
+    // coach's own draft for an athlete outside their reach (orSubmittedBy)
+    // gets no mark: playback answers not-found there, and for an adult the
+    // publish refusal names no withdrawal (review finding on #2539). A consent
+    // fault fails the read, as a consent read must, rather than answering
+    // "not withdrawn".
+    const inScope = (athleteId: string) => athleteIds === undefined || athleteIds.includes(athleteId);
+    const cleared = (pub: (typeof publications)[number]) =>
+      pub.status === 'approved' && pub.compliance_check_status === 'passed' && inScope(pub.athlete_id);
+    const withdrawn = await withdrawnConsentAthleteIds(
+      principal.organizationId,
+      publications.filter(cleared).map((pub) => pub.athlete_id),
+    );
+
+    return NextResponse.json({
+      items: publications.map((pub) => ({ ...pub, consent_withdrawn: cleared(pub) && withdrawn.has(pub.athlete_id) })),
+    });
   } catch (error) {
     return jsonError(error);
   }

@@ -399,6 +399,15 @@ describe('every direct reader of a consent status is registered', () => {
         + "normalised value and only choose the words, and an unrecognised "
         + "status reads 'other' (or 'not_by_them'), never on file. Fails closed.",
     ],
+    [
+      'src/server/pilot/waiverCompliance.ts',
+      "adultOwnMediaConsentAsWaiverStatus: an adult's worklist column "
+        + '(CONSENTFIX-1 8C-F1, OD-2026-10-08-015). Reports only. Signed only '
+        + "when ownConsentCoversNewPublication, the publication gate's own test, "
+        + "passes; the `=== 'withdrawn'` line runs on a normalised value and only "
+        + "picks the word, and anything unrecognised reads 'missing', never "
+        + 'signed. Fails closed. Display only, no gate.',
+    ],
   ];
 
   function sourceFilesUnder(root: string): string[] {

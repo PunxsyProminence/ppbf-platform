@@ -76,6 +76,37 @@ test('a consent-blocked clip says so plainly and shows no note, even if one arri
   expect(screen.queryByText(/Keeps hands high/)).toBeNull();
 });
 
+// CONSENTFIX-1 10D-F10: the block also counts the clip's own athlete. The
+// notice says what can be the cause, and offers removing a tag only when a tag
+// can be it. The blocked state itself is unchanged.
+describe('a consent block is worded by what can cause it', () => {
+  test("a clip's own athlete with no tags: their consent, and no tag to remove", async () => {
+    mockFetch({ status: 200, body: { consent_blocked: true, items: [] } });
+    render(<ClipTagsPanel videoId="vid-1" athletes={ATHLETES} clipAthleteId="ath-2" />);
+    const notice = await screen.findByRole('status');
+    expect(notice.textContent).toContain("this clip's athlete's media consent does not allow video");
+    expect(notice.textContent).not.toMatch(/tag/i);
+    expect(screen.getByText('No athletes tagged on this clip yet.')).toBeTruthy();
+  });
+
+  test('no athlete of its own: a tagged athlete, and only an admin can remove the tag', async () => {
+    mockFetch({ status: 200, body: { consent_blocked: true, items: [TAG] } });
+    render(<ClipTagsPanel videoId="vid-1" athletes={ATHLETES} clipAthleteId={null} />);
+    const notice = await screen.findByRole('status');
+    expect(notice.textContent).toContain("a tagged athlete's media consent does not allow video");
+    expect(notice.textContent).toContain('Only an organization admin can remove the tag that blocks it.');
+  });
+
+  test("its own athlete and a tag: either can be the cause, and removing a tag is offered only as a maybe", async () => {
+    mockFetch({ status: 200, body: { consent_blocked: true, items: [TAG] } });
+    render(<ClipTagsPanel videoId="vid-1" athletes={ATHLETES} clipAthleteId="ath-2" />);
+    const notice = await screen.findByRole('status');
+    expect(notice.textContent).toContain("the media consent of this clip's athlete or of an athlete tagged on it");
+    expect(notice.textContent).toContain('If a tag is the cause, only an organization admin can remove it.');
+    expect(screen.queryByText(/Keeps hands high/)).toBeNull();
+  });
+});
+
 test('tagging posts the athlete and event, then reloads', async () => {
   mockFetch(
     { status: 200, body: { consent_blocked: false, items: [] } },

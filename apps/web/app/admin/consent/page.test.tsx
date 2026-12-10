@@ -452,6 +452,37 @@ it('still names an old photo_media row in the register, marked as not counted', 
   expect(within(note).getByRole('link', { name: 'Media Consent Audit' }).getAttribute('href')).toBe('/admin/athlete-consent');
 });
 
+// CONSENTFIX-1 8C-F5: a photo_media row is labelled by whether the media gates
+// count it (guardianConsent.ts), not "not counted" for every row.
+it('labels a guardian\'s photo_media row as the consent the gates read, not as not counted', async () => {
+  await renderAndPickAthlete(mockApi({
+    waivers: [{ ...WAIVER_ON_FILE, waiver_type: 'photo_media', status: 'signed', parent_id: 'par-1' }],
+  }));
+
+  expect(await screen.findByText('Photo and media')).toBeTruthy();
+  expect(screen.queryByText(/not counted/)).toBeNull();
+  const note = screen.getByText(/guardian consent · for an athlete under 18 the media gates read each linked guardian's latest/).closest('span') as HTMLElement;
+  expect(within(note).getByRole('link', { name: 'Media Consent Audit' }).getAttribute('href')).toBe('/admin/athlete-consent');
+});
+
+it('labels an adult athlete\'s own photo_media row as their own consent, not as not counted', async () => {
+  await renderAndPickAthlete(mockApi({
+    waivers: [{ ...WAIVER_ON_FILE, waiver_type: 'photo_media', status: 'signed', parent_id: null, signed_by_role: 'athlete_self' }],
+  }));
+
+  expect(await screen.findByText('Photo and media')).toBeTruthy();
+  expect(screen.queryByText(/not counted/)).toBeNull();
+  expect(screen.getByText(/the athlete's own consent · counts for an athlete 18 or older who recorded it themselves/)).toBeTruthy();
+});
+
+it('says a register-only photo_media row is not counted, and names the one exception it cannot rule out', async () => {
+  await renderAndPickAthlete(mockApi({
+    waivers: [{ ...WAIVER_ON_FILE, waiver_type: 'photo_media', status: 'signed', parent_id: null, signed_by_role: 'athlete' }],
+  }));
+
+  expect(await screen.findByText(/not counted, unless it is a deleted guardian's refusal the gates keep/)).toBeTruthy();
+});
+
 // Lane AS-10, AS10-5 (app scrub OFF-19): this page and Waiver Compliance write
 // the same waiver record; the page says so, and links it for an admin (Waiver
 // Compliance does not admit a coach).

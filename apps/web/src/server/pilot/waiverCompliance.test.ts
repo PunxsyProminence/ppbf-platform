@@ -7,13 +7,18 @@ jest.mock('./db', () => ({
    this one, and the point here is what the rollup does with the answer. */
 jest.mock('./guardianConsent', () => ({
   checkGuardianMediaConsent: jest.fn(),
+  readOwnMediaConsent: jest.fn(),
   MEDIA_CONSENT_WAIVER_TYPE: jest.requireActual('./guardianConsent').MEDIA_CONSENT_WAIVER_TYPE,
+  // The real rule, not a stand-in: the column must say exactly what the
+  // publish gate accepts.
+  ownConsentCoversNewPublication: jest.requireActual('./guardianConsent').ownConsentCoversNewPublication,
 }));
 
 import fs from 'node:fs';
 import path from 'node:path';
 
 import {
+  adultOwnMediaConsentAsWaiverStatus,
   getAthleteWaiverStatus,
   getOrganizationWaiverStatus,
   MEDIA_CONSENT_TRACKED_TYPE,
@@ -25,10 +30,17 @@ import {
   type WaiverStatus,
 } from './waiverCompliance';
 import { query } from './db';
-import { checkGuardianMediaConsent, MEDIA_CONSENT_WAIVER_TYPE, type ConsentCheckResult } from './guardianConsent';
+import {
+  checkGuardianMediaConsent,
+  MEDIA_CONSENT_WAIVER_TYPE,
+  readOwnMediaConsent,
+  type ConsentCheckResult,
+  type OwnMediaConsent,
+} from './guardianConsent';
 
 const mockQuery = jest.mocked(query);
 const mockMediaConsent = jest.mocked(checkGuardianMediaConsent);
+const mockOwnConsent = jest.mocked(readOwnMediaConsent);
 
 /** A consent answer with no guardians at all: the check's "unverifiable". */
 const NO_GUARDIANS: ConsentCheckResult = { ok: false, guardianIds: [], missingParentIds: [], perGuardian: [], retained: [] };
@@ -171,11 +183,70 @@ describe('getOrganizationWaiverStatus', () => {
       await expect(getOrganizationWaiverStatus('org-1')).rejects.toThrow('relation does not exist');
     });
 
+    // CONSENTFIX-1 8C-F1 (OD-2026-10-08-015, Overwatch GO on #2539): an
+    // adult's column is their own consent, as the publish rule reads it; a
+    // guardian's answer no longer decides it.
+    test("an adult's column is their own consent, and the guardian check is not asked for them", async () => {
+      mockQuery.mockResolvedValueOnce([
+        { athlete_id: 'ath-adult', full_name: 'Alex A.', active_flag: true, dob: '2000-01-01', waiver_type: null, status: null },
+        { athlete_id: 'ath-minor', full_name: 'Jordan T.', active_flag: true, dob: '2015-01-01', waiver_type: null, status: null },
+      ]);
+      // Guardian-era signed for the adult would have read Signed before.
+      mockMediaConsent.mockResolvedValue({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [guardian('signed')], retained: [] });
+      mockOwnConsent.mockResolvedValueOnce(null);
+
+      const [adult, minor] = await readOrganizationWaiverRoster('org-1');
+
+      expect(adult.waivers.photo_media).toBe('missing');
+      expect(minor.waivers.photo_media).toBe('signed');
+      expect(mockOwnConsent.mock.calls).toEqual([['org-1', 'ath-adult']]);
+      expect(mockMediaConsent.mock.calls).toEqual([['org-1', 'ath-minor']]);
+    });
+
+    test('an unknown date of birth reads as a minor, as everywhere else', async () => {
+      mockQuery.mockResolvedValueOnce([
+        { athlete_id: 'ath-1', full_name: 'Jordan T.', active_flag: true, dob: null, waiver_type: null, status: null },
+      ]);
+      mockMediaConsent.mockResolvedValueOnce({ ok: true, guardianIds: ['p1'], missingParentIds: [], perGuardian: [guardian('signed')], retained: [] });
+
+      const [entry] = await readOrganizationWaiverRoster('org-1');
+
+      expect(entry.waivers.photo_media).toBe('signed');
+      expect(mockOwnConsent).not.toHaveBeenCalled();
+    });
+
+    test("a failed read of an adult's own consent fails the rollup too", async () => {
+      mockQuery.mockResolvedValueOnce([
+        { athlete_id: 'ath-adult', full_name: 'Alex A.', active_flag: true, dob: '2000-01-01', waiver_type: null, status: null },
+      ]);
+      mockOwnConsent.mockRejectedValueOnce(new Error('relation does not exist'));
+
+      await expect(readOrganizationWaiverRoster('org-1')).rejects.toThrow('relation does not exist');
+    });
+
     // The two spellings of the waiver type live in two modules on purpose
     // (an import cycle, see MEDIA_CONSENT_TRACKED_TYPE); this is what keeps them equal.
     test('names the same waiver type the consent module does', () => {
       expect(MEDIA_CONSENT_TRACKED_TYPE).toBe(MEDIA_CONSENT_WAIVER_TYPE);
       expect(TRACKED_WAIVER_TYPES).toContain(MEDIA_CONSENT_TRACKED_TYPE);
+    });
+  });
+
+  describe('adultOwnMediaConsentAsWaiverStatus', () => {
+    const own = (over: Partial<OwnMediaConsent> = {}): OwnMediaConsent => ({
+      status: 'signed', coversVideo: true, publicUseAllowed: false, signedAt: '2026-10-01T00:00:00Z', recordedByOwnLogin: true, ...over,
+    });
+    const cases: Array<[string, OwnMediaConsent | null, WaiverStatus]> = [
+      ['their own video consent is signed', own(), 'signed'],
+      ['an untidy signature is still signed, as the gates normalise it', own({ status: ' Signed ' }), 'signed'],
+      ['nothing of their own is missing', null, 'missing'],
+      ['photos only is missing: a new video publication still needs their consent', own({ coversVideo: false }), 'missing'],
+      ['a signed row their own login did not record is missing', own({ recordedByOwnLogin: false }), 'missing'],
+      ['their own withdrawal is withdrawn', own({ status: 'withdrawn', coversVideo: false }), 'withdrawn'],
+      ['an unreadable status is missing, never signed', own({ status: 'declined' }), 'missing'],
+    ];
+    test.each(cases)('%s', (_label, value, expected) => {
+      expect(adultOwnMediaConsentAsWaiverStatus(value)).toBe(expected);
     });
   });
 

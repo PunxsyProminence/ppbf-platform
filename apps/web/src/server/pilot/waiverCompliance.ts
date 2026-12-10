@@ -1,7 +1,14 @@
 import type { PoolClient, QueryResultRow } from 'pg';
 
 import { query } from './db';
-import { checkGuardianMediaConsent, type ConsentCheckResult } from './guardianConsent';
+import { guardianLinkEnded } from './guardianAccess';
+import {
+  checkGuardianMediaConsent,
+  type ConsentCheckResult,
+  type OwnMediaConsent,
+  ownConsentCoversNewPublication,
+  readOwnMediaConsent,
+} from './guardianConsent';
 
 /**
  * Capability #151: an org-wide compliance rollup over pilot.waivers.
@@ -195,10 +202,23 @@ export async function readOrganizationWaiverRoster(organizationId: string): Prom
   // read above deliberately did not fetch photo_media, so nothing here can
   // fall back to a stored row if this read fails: it throws, as the header on
   // getAthleteWaiverStatus says a consent read must.
+  //
+  // AN ADULT'S COLUMN IS THEIR OWN CONSENT (OD-2026-10-08-015, Jason "A: adult
+  // consents for themselves (Recommended)"; CONSENTFIX-1 8C-F1, Overwatch GO
+  // on PR #2539). At 18 a guardian's consent stops counting for a new
+  // publication and no guardian can change it any more (guardianAccess.ts
+  // refuseGuardianLinkToAdult), so the worklist of consent still needed asks
+  // the adult: the same reading as the publish rule
+  // (assertNewPublicationConsentPath) and the "Also on file" line
+  // (clearedTonight.ts readAdultOwn). Age is guardianLinkEnded's, so an
+  // unknown date of birth reads as a minor, as everywhere else. Playback and
+  // Film Study, which the same ruling leaves on guardian-era rows, are not
+  // touched by this read.
   await Promise.all(
     entries.map(async (entry) => {
-      const consent = await checkGuardianMediaConsent(organizationId, entry.athleteId);
-      entry.waivers[MEDIA_CONSENT_TRACKED_TYPE] = mediaConsentAsWaiverStatus(consent);
+      entry.waivers[MEDIA_CONSENT_TRACKED_TYPE] = guardianLinkEnded(entry.dob)
+        ? adultOwnMediaConsentAsWaiverStatus(await readOwnMediaConsent(organizationId, entry.athleteId))
+        : mediaConsentAsWaiverStatus(await checkGuardianMediaConsent(organizationId, entry.athleteId));
     }),
   );
 
@@ -230,6 +250,23 @@ export function mediaConsentAsWaiverStatus(consent: ConsentCheckResult): WaiverS
     return 'declined';
   }
   return 'missing';
+}
+
+/**
+ * An adult's own media consent, as one word from this module's vocabulary.
+ *
+ * 'signed' only for what a new publication of them needs: their own consent,
+ * signed, covering video, recorded by their own login
+ * (ownConsentCoversNewPublication). 'withdrawn' when they withdrew. Anything
+ * else -- nothing of their own, photos only, a row their own login did not
+ * record, a status nobody can read -- is 'missing': consent still to ask them
+ * for. 'declined' never: the adult's own writer records no such answer.
+ */
+export function adultOwnMediaConsentAsWaiverStatus(own: OwnMediaConsent | null): WaiverStatus {
+  if (ownConsentCoversNewPublication(own)) {
+    return 'signed';
+  }
+  return normalizeWaiverStatusText(own?.status) === 'withdrawn' ? 'withdrawn' : 'missing';
 }
 
 /**
