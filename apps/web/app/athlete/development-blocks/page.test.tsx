@@ -238,3 +238,36 @@ describe('reading your own plan', () => {
     expect(screen.getByText('Winter technical block')).toBeTruthy();
   });
 });
+
+describe('what a block is preparing for (ADULTCOACH-1, 16E-F4)', () => {
+  const target = (overrides: Record<string, unknown> = {}) => ({
+    kind: 'competition',
+    name: 'Regional Open',
+    date: '2026-11-14',
+    location: 'Harbor Hall',
+    sanctioning_body: 'State Association',
+    status: 'planned',
+    ...overrides,
+  });
+
+  test('a block that names an event shows its name, date, place and body', async () => {
+    await renderPage({ blocks: [planBlock({ status: 'active', target: target() })] });
+    expect(screen.getByText('Preparing for')).toBeTruthy();
+    expect(screen.getByText('Regional Open')).toBeTruthy();
+    const detail = screen.getByText(/Competition ·/);
+    expect(detail.textContent).toContain('Harbor Hall');
+    expect(detail.textContent).toContain('State Association');
+    expect(detail.textContent).toContain('Winter technical block');
+    expect(screen.queryByText('This event was cancelled.')).toBeNull();
+  });
+
+  test('a cancelled event says so', async () => {
+    await renderPage({ blocks: [planBlock({ status: 'active', target: target({ status: 'cancelled' }) })] });
+    expect(screen.getByText('This event was cancelled.')).toBeTruthy();
+  });
+
+  test('no event named, or an answer without the field: no "Preparing for" section', async () => {
+    await renderPage({ blocks: [planBlock({ status: 'active', target: null }), planBlock({ block_id: 'blk-2', status: 'active' })] });
+    expect(screen.queryByText('Preparing for')).toBeNull();
+  });
+});

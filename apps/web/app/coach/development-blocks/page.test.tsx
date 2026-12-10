@@ -1136,6 +1136,70 @@ describe('a block list never lands under the wrong athlete', () => {
     expect(screen.queryByText(/could not be read/i)).toBeNull();
   });
 
+  // 16E-F3 (ADULTCOACH-1): a plan SAVE for athlete A that finishes after the
+  // coach has moved to B must never leave B's plans on "Loading plans...",
+  // whether it succeeds or fails, and whether it lands before or after B's read.
+  describe.each([
+    ['succeeds', true, 'before'],
+    ['succeeds', true, 'after'],
+    ['fails', false, 'before'],
+    ['fails', false, 'after'],
+  ])('a plan save that %s (%s) and finishes %s B\'s read', (_label, saveOk, order) => {
+    test("B's plans load and stay", async () => {
+      let finishSave: () => void = () => undefined;
+      let releaseB: () => void = () => undefined;
+      global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url.includes('/api/pilot/coach/athletes')) {
+          return { ok: true, status: 200, json: async () => ({ ok: true, items: ROSTER }) } as Response;
+        }
+        if (url.includes('targets=options')) {
+          return { ok: true, status: 200, json: async () => ({ ok: true, options: [] }) } as Response;
+        }
+        if (url.includes('/api/pilot/coach/development-blocks') && method === 'GET') {
+          const athlete = new URL(url, 'http://localhost').searchParams.get('athlete_id') ?? '';
+          const answer = {
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, blocks: [blockRow({ block_id: `blk-${athlete}`, athlete_id: athlete, title: `Plan for ${athlete}` })] }),
+          } as Response;
+          if (athlete !== 'ath-2') return answer;
+          return new Promise<Response>((resolve) => { releaseB = () => resolve(answer); });
+        }
+        if (url.includes('/api/pilot/coach/development-blocks') && method === 'POST') {
+          return new Promise<Response>((resolve) => {
+            finishSave = () => resolve({
+              ok: saveOk,
+              status: saveOk ? 200 : 500,
+              json: async () => (saveOk ? { ok: true, block: blockRow() } : { error: 'No.' }),
+            } as Response);
+          });
+        }
+        return { ok: true, status: 200, json: async () => ({}) } as Response;
+      }) as unknown as typeof fetch;
+
+      await act(async () => { render(<CoachDevelopmentBlocksPage />); });
+      await pickAthlete('ath-1');
+      fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'T' } });
+      fireEvent.change(screen.getByLabelText('Training emphasis'), { target: { value: 'E' } });
+      fireEvent.change(screen.getByLabelText('Starts on'), { target: { value: '2026-09-01' } });
+      fireEvent.change(screen.getByLabelText('Ends on'), { target: { value: '2026-10-13' } });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save plan' })); });
+
+      await pickAthlete('ath-2');
+      expect(screen.getByText('Loading plans...')).toBeTruthy();
+
+      if (order === 'before') await act(async () => { finishSave(); });
+      await act(async () => { releaseB(); });
+      if (order === 'after') await act(async () => { finishSave(); });
+
+      expect(screen.getByText('Plan for ath-2')).toBeTruthy();
+      expect(screen.queryByText('Loading plans...')).toBeNull();
+      expect(screen.queryByText('Plan for ath-1')).toBeNull();
+    });
+  });
+
   test('the previous list is off screen for the whole flight of the new read', async () => {
     /* The property that matters: while B's read is in flight, A's blocks are
        not on screen under B's name. It is the 'loading' state that provides

@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 
+import { resolveDevelopmentBlockTarget } from '@/src/server/pilot/athleteDevelopmentBlockTargets';
 import { GET } from './route';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import {
@@ -67,7 +68,16 @@ jest.mock('@/src/server/pilot/achievements', () => {
   return { ...actual, getCoachDisplayName: jest.fn() };
 });
 
+/* The event a block names (16E-F4). Resolved from pilot.external_competitions /
+   wrestling_league_events, which this file has no database for; the resolver's
+   own queries are tested in athleteDevelopmentBlockTargets*.test.ts. */
+jest.mock('@/src/server/pilot/athleteDevelopmentBlockTargets', () => {
+  const actual = jest.requireActual('@/src/server/pilot/athleteDevelopmentBlockTargets');
+  return { ...actual, resolveDevelopmentBlockTarget: jest.fn() };
+});
+
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
+const mockResolveTarget = resolveDevelopmentBlockTarget as jest.Mock;
 const mockCoachName = getCoachDisplayName as jest.Mock;
 const mockAssertAccess = assertActorCanAccessAthlete as jest.Mock;
 const mockListBlocks = listDevelopmentBlocksForAthlete as jest.Mock;
@@ -75,6 +85,7 @@ const mockListObjectives = listObjectivesForBlock as jest.Mock;
 
 beforeEach(() => {
   mockCoachName.mockResolvedValue('Coach J Rivera');
+  mockResolveTarget.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -470,7 +481,7 @@ describe('what the family actually sees', () => {
 
     expect(Object.keys(payload.blocks[0]).sort()).toEqual([
       'block_id', 'created_by_name', 'ends_on', 'objectives', 'starts_on',
-      'status', 'title', 'training_emphasis',
+      'status', 'target', 'title', 'training_emphasis',
     ]);
     expect(Object.keys(payload.blocks[0].objectives[0]).sort()).toEqual([
       'domain', 'objective', 'objective_id', 'status',
@@ -594,5 +605,49 @@ describe('who wrote the plan', () => {
 
     expect(serialized).not.toContain('acct-coach-a');
     expect(serialized).not.toContain('created_by_account_id');
+  });
+});
+
+describe('the event a block is preparing for (ADULTCOACH-1, 16E-F4)', () => {
+  const TARGET = {
+    kind: 'competition',
+    id: 'comp-1',
+    name: 'Regional Open',
+    date: '2026-11-14',
+    location: 'Harbor Hall',
+    sanctioning_body: 'State Association',
+    status: 'planned',
+  };
+
+  test.each(['athlete', 'parent'])('the %s reads the target of a block, named field by field, in their own organization', async (role) => {
+    mockRequirePrincipal.mockResolvedValue(principal({ role: role as PilotPrincipal['role'] }));
+    mockAssertAccess.mockResolvedValue(undefined);
+    mockListBlocks.mockResolvedValue([block({ target_competition_id: 'comp-1', target_wrestling_event_id: null })]);
+    mockListObjectives.mockResolvedValue([]);
+    mockResolveTarget.mockResolvedValue(TARGET);
+
+    const payload = await (await GET(getRequest(role === 'parent' ? '?athlete_id=ath-1' : ''))).json();
+
+    expect(mockResolveTarget).toHaveBeenCalledWith('org-1', expect.objectContaining({ block_id: 'blk-1' }));
+    // No id of the event and no other key travels.
+    expect(payload.blocks[0].target).toEqual({
+      kind: 'competition',
+      name: 'Regional Open',
+      date: '2026-11-14',
+      location: 'Harbor Hall',
+      sanctioning_body: 'State Association',
+      status: 'planned',
+    });
+  });
+
+  test('a block that names no event carries target: null', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockAssertAccess.mockResolvedValue(undefined);
+    mockListBlocks.mockResolvedValue([block()]);
+    mockListObjectives.mockResolvedValue([]);
+
+    const payload = await (await GET(getRequest())).json();
+
+    expect(payload.blocks[0].target).toBeNull();
   });
 });

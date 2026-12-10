@@ -36,7 +36,12 @@ export async function GET(request: NextRequest) {
       const goals = await getGoalsByAthlete(principal.organizationId, athleteId, { limit, smartOnly: true });
       return NextResponse.json({ items: toFamilySmartGoals(goals) });
     }
-    const goals = await getGoalsByAthlete(principal.organizationId, athleteId, { limit });
+    // A caller that only lists SMART goals (the coach's read-only goals panel)
+    // asks for them with smart_only=1, so the limit counts those rows and an
+    // older SMART goal is not pushed out by own-words ones. Same rows, minus
+    // own-words; without the parameter the answer is exactly as before.
+    const smartOnly = request.nextUrl.searchParams.get('smart_only') === '1';
+    const goals = await getGoalsByAthlete(principal.organizationId, athleteId, { limit, ...(smartOnly ? { smartOnly: true } : {}) });
     return NextResponse.json({ items: goals });
   } catch (error) {
     return jsonError(error);
