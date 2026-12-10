@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 /**
  * "I'M HERE" FOR TODAY'S CLASS, ON THE ATHLETE'S TODAY TAB (lane U2, audit
@@ -113,14 +114,13 @@ export function useTodaySchedulerRead(enabled: boolean): {
     }
   }, []);
 
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const controller = new AbortController();
-    // The read sets state when it lands, as every workspace read does.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load(controller.signal);
-    return () => controller.abort();
+  // Read on mount and again when the screen comes back into view, so the
+  // coach's attendance mark reaches an open check-in card (REREAD-1). `load`'s
+  // `latest` counter and the hook's abort both drop an older answer.
+  const readWhenEnabled = useCallback(async (signal: AbortSignal) => {
+    if (enabled) await load(signal);
   }, [enabled, load]);
+  useRereadOnReturn(readWhenEnabled);
 
   // No read without an athlete, whoever asks for one.
   const reload = useCallback(async () => {
