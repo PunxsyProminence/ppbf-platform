@@ -449,7 +449,10 @@ export default function ExternalCompetitionPlatformPage() {
                           {competition.location ? ` · ${competition.location}` : ''}
                           {competition.sanctioning_body ? ` · ${competition.sanctioning_body}` : ''}
                         </span>
-                        <button type="button" className="btn btn--ghost" onClick={() => {
+                        {/* Held while a write is in flight (WRONGREC-1), as the attempt
+                            log's athlete picker is: its answer, and the error or re-read
+                            after it, land under the competition it was for. */}
+                        <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => {
                           const next = selected ? null : competition.competition_id;
                           setEntriesLoading(!selected);
                           // WRONGREC-1: nothing typed or picked for one

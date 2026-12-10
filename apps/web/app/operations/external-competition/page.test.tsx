@@ -421,7 +421,7 @@ describe('WRONGREC-1 a result belongs to the entry it was typed for', () => {
     expect((screen.getByLabelText(/Lesson/) as HTMLInputElement).value).toBe('');
   });
 
-  test('WRONGREC-1 a late entry list for a competition no longer open is dropped', async () => {
+  test('WRONGREC-1 while a result and its re-read are out, the competition cannot be switched', async () => {
     const OTHER_COMPETITION = { ...COMPETITION, competition_id: 'comp-2', competition_name: 'Second Open' };
     let releaseLateRead: () => void = () => {};
     const lateRead = new Promise<void>((resolve) => { releaseLateRead = resolve; });
@@ -458,19 +458,21 @@ describe('WRONGREC-1 a result belongs to the entry it was typed for', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record' }));
     });
-    // While that re-read is out, the coach opens the other competition.
+    // Its answer and re-read land under the competition they were for.
+    expect((screen.getByRole('button', { name: 'Close entries' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Open entries' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      releaseLateRead();
+      await lateRead;
+    });
+    expect((screen.getByRole('button', { name: 'Open entries' }) as HTMLButtonElement).disabled).toBe(false);
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Close entries' }));
     });
     await act(async () => {
       fireEvent.click(screen.getAllByRole('button', { name: 'Open entries' })[1]!);
     });
-    await screen.findByText(/^Second Athlete ·/);
-    await act(async () => {
-      releaseLateRead();
-      await lateRead;
-    });
+    expect(await screen.findByText(/^Second Athlete ·/)).toBeTruthy();
     expect(screen.queryByText(/^First Athlete ·/)).toBeNull();
-    expect(screen.getByText(/^Second Athlete ·/)).toBeTruthy();
   });
 });

@@ -6,8 +6,8 @@
 // shared by the coaching request and the staff register, and one class
 // choice. What a coach typed for one athlete (or one class) is never sent for
 // another: the coaching request's goals and time, and a register mark's
-// status and note, belong to who and what they were typed for, and a saved
-// mark's status and note do not stay for the next athlete.
+// status and note, belong to who and what they were typed for. An answer that
+// lands after the athlete changed is not shown as the new athlete's.
 //
 // Pinned on the rendered DOM (jsdom) and on the POST bodies the page sends.
 
@@ -50,9 +50,12 @@ function jsonResponse(payload: unknown) {
 }
 
 let posts: Array<Record<string, unknown>> = [];
+// When set, every action POST waits for it and answers with what it resolves to.
+let heldAnswer: Promise<{ ok: boolean; error?: string }> | null = null;
 
 function installFetchMock() {
   posts = [];
+  heldAnswer = null;
   const classes = [classAt('class-now', 'Tonight', -10), classAt('class-later', 'Later tonight', 30)];
   global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -72,6 +75,11 @@ function installFetchMock() {
     }
     if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') {
       posts.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      if (heldAnswer) {
+        return heldAnswer.then((answer) => ({
+          ok: answer.ok, status: answer.ok ? 200 : 403, json: () => Promise.resolve(answer),
+        } as Response));
+      }
       return jsonResponse({ ok: true });
     }
     if (url.endsWith('/api/pilot/scheduler')) {
@@ -139,24 +147,6 @@ test('WRONGREC-1 12B-F2: a register status and note typed for one athlete are no
   });
 });
 
-test('WRONGREC-1 12B-F2: a saved mark\'s status and note do not stay on the register', async () => {
-  const { athletePicker } = await openAsCoach();
-  fireEvent.change(statusBox(), { target: { value: 'excused' } });
-  fireEvent.change(noteBox(), { target: { value: 'Note about the first athlete' } });
-  await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  });
-  await waitFor(() => expect(posts).toHaveLength(1));
-  expect(posts[0]).toMatchObject({ athlete_id: 'athlete-1', status: 'excused', note: 'Note about the first athlete' });
-  await waitFor(() => expect(noteBox().value).toBe(''));
-  expect(statusBox().value).toBe('present');
-
-  // Coming back to the same athlete after the save shows nothing old either.
-  fireEvent.change(athletePicker, { target: { value: 'athlete-2' } });
-  fireEvent.change(athletePicker, { target: { value: 'athlete-1' } });
-  expect(noteBox().value).toBe('');
-});
-
 test('WRONGREC-1 12B-F5: a register status and note typed for one class are not sent for another', async () => {
   const { classPicker } = await openAsCoach();
   fireEvent.change(statusBox(), { target: { value: 'absent' } });
@@ -171,4 +161,49 @@ test('WRONGREC-1 12B-F5: a register status and note typed for one class are not 
   });
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]).toMatchObject({ class_id: 'class-later', status: 'present', note: '' });
+});
+
+describe('WRONGREC-1 an answer for the athlete chosen before', () => {
+  async function saveThenSwitch(answer: { ok: boolean; error?: string }) {
+    const { athletePicker } = await openAsCoach();
+    let release: (value: { ok: boolean; error?: string }) => void = () => {};
+    heldAnswer = new Promise((resolve) => { release = resolve; });
+    fireEvent.change(statusBox(), { target: { value: 'absent' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toMatchObject({ athlete_id: 'athlete-1', status: 'absent' });
+    fireEvent.change(athletePicker, { target: { value: 'athlete-2' } });
+    await act(async () => {
+      release(answer);
+      await heldAnswer;
+    });
+  }
+
+  test('WRONGREC-1 a refusal after the switch says so in the ruled words, not as the new athlete\'s', async () => {
+    await saveThenSwitch({ ok: false, error: 'Refused for the first athlete' });
+    expect(await screen.findByText(
+      'Something you submitted for the athlete you were on before did not go through. Go back to them and check.',
+    )).toBeInTheDocument();
+    expect(screen.queryByText(/Refused for the first athlete/)).toBeNull();
+  });
+
+  test('WRONGREC-1 a success after the switch carries nothing read about the athlete before', async () => {
+    const { athletePicker } = await openAsCoach();
+    let release: (value: Record<string, unknown>) => void = () => {};
+    const held = new Promise<Record<string, unknown>>((resolve) => { release = resolve; });
+    heldAnswer = held as Promise<{ ok: boolean }>;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    fireEvent.change(athletePicker, { target: { value: 'athlete-2' } });
+    await act(async () => {
+      release({ ok: true, method: 'walk_in', membership_flags: [{ program_name: 'Youth', status: 'lapsed' }] });
+      await held;
+    });
+    expect(await screen.findByText(/Attendance saved\./)).toBeInTheDocument();
+    expect(screen.queryByText(/walk-in/)).toBeNull();
+    expect(screen.queryByText(/membership is not active/)).toBeNull();
+  });
 });

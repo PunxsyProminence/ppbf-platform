@@ -323,4 +323,42 @@ describe('WRONGREC-1 the note belongs to the athlete it was written to', () => {
     // The second athlete's own word is still theirs.
     expect((screen.getByLabelText(/in your own words/i) as HTMLInputElement).value).toBe('For the second athlete');
   });
+
+  it('WRONGREC-1 a success after the coach moved on is not shown under the next athlete', async () => {
+    let release: () => void = () => {};
+    const answered = new Promise<void>((resolve) => { release = resolve; });
+    const rosterFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/achievements/recognition')) {
+        await answered;
+        return jsonResponse({ ok: true });
+      }
+      return rosterFetch(input, init);
+    }) as unknown as typeof fetch;
+
+    await renderPad();
+    fireEvent.click(screen.getByRole('button', { name: 'Ada Rivera' }));
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Helped someone' }));
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Marcus Bell' }));
+    await act(async () => {
+      release();
+      await answered;
+    });
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByText(/What Marcus Bell did/)).toBeTruthy();
+  });
+
+  it('WRONGREC-1 a failure shown for one athlete does not stay up under the next', async () => {
+    postFails = true;
+    await renderPad();
+    fireEvent.click(screen.getByRole('button', { name: 'Ada Rivera' }));
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Helped someone' }));
+    });
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Marcus Bell' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });

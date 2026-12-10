@@ -2702,6 +2702,14 @@ describe('WRONGREC-1 the review form belongs to the session it was written for',
     expect((screen.getByLabelText('Review notes') as HTMLTextAreaElement).value).toBe('');
   });
 
+  test('WRONGREC-1 notes typed before the first athlete is picked stay for that athlete', async () => {
+    await renderWorkspace(routes);
+    openTab('Athlete Reviews');
+    fireEvent.change(screen.getByLabelText('Review notes'), { target: { value: 'Typed before any athlete' } });
+    await pickReviewAthlete('ath_1');
+    expect((screen.getByLabelText('Review notes') as HTMLTextAreaElement).value).toBe('Typed before any athlete');
+  });
+
   test('WRONGREC-1 a save that fails after the coach moved on says so in the ruled words; a late success says nothing', async () => {
     let answer: (response: Response) => void = () => {};
     await renderWorkspace({

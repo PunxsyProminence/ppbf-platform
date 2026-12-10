@@ -343,8 +343,6 @@ function AttemptCard({ attempt, canReview, onReviewed }: { attempt: AttemptRow; 
   );
 }
 
-const EMPTY_ATTEMPT_FORM = { metric_kind: 'reps', context_type: 'open_floor', target_value: '', achieved_value: '', note: '' };
-
 export default function AttemptLogPage() {
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [athleteId, setAthleteId] = useState('');
@@ -352,7 +350,7 @@ export default function AttemptLogPage() {
   const [listLoading, setListLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState(EMPTY_ATTEMPT_FORM);
+  const [form, setForm] = useState({ metric_kind: 'reps', context_type: 'open_floor', target_value: '', achieved_value: '', note: '' });
   // FAIL-1: "partly done" and its two parts. Cleared with the form after a save.
   const [partly, setPartly] = useState(false);
   const [held, setHeld] = useState('');
@@ -394,13 +392,17 @@ export default function AttemptLogPage() {
   const currentAthlete = useRef('');
 
   const selectAthlete = (id: string) => {
+    // WRONGREC-1 (14E-F1): the values typed for the athlete before (target,
+    // achieved, note, the partly-done parts) are not carried to this one. The
+    // metric and where it happened are the drill, not the athlete, and stay,
+    // as they do after a save; so does anything typed before the first pick.
+    if (currentAthlete.current && currentAthlete.current !== id) {
+      setForm((f) => ({ ...f, target_value: '', achieved_value: '', note: '' }));
+      setPartly(false);
+      setHeld('');
+      setDidNotHold('');
+    }
     currentAthlete.current = id;
-    // WRONGREC-1 (14E-F1): what was typed for the previous athlete is not
-    // carried to this one; the form and its partly-done parts start empty.
-    setForm(EMPTY_ATTEMPT_FORM);
-    setPartly(false);
-    setHeld('');
-    setDidNotHold('');
     setAttempts([]);
     setErrorMessage(null);
     setListLoading(id !== '');

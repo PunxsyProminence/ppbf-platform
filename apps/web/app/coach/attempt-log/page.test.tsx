@@ -760,8 +760,8 @@ test('the beyond-the-best section renders from the loaded rows and fetches nothi
 });
 
 // WRONGREC-1 (14E-F1): what a coach typed for one athlete is never saved on
-// the next. Switching athlete starts the form, partly-done parts included,
-// from empty.
+// the next. Switching athlete empties the values and the partly-done parts;
+// the metric and context (the drill, not the athlete) stay, as after a save.
 describe('WRONGREC-1 the record form belongs to one athlete', () => {
   test('WRONGREC-1 values typed for one athlete are not posted for the next', async () => {
     const posts: Array<Record<string, unknown>> = [];
@@ -782,7 +782,7 @@ describe('WRONGREC-1 the record form belongs to one athlete', () => {
 
     await pick('ath-2');
 
-    expect((screen.getByLabelText('Metric') as HTMLSelectElement).value).toBe('reps');
+    expect((screen.getByLabelText('Metric') as HTMLSelectElement).value).toBe('time_seconds');
     expect((screen.getByLabelText(/^Target/) as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText('Achieved') as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText(/^Note/) as HTMLInputElement).value).toBe('');
@@ -796,7 +796,17 @@ describe('WRONGREC-1 the record form belongs to one athlete', () => {
     });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record attempt' })); });
     expect(posts).toHaveLength(1);
-    expect(posts[0]).toMatchObject({ athlete_id: 'ath-2', metric_kind: 'reps', target_value: null, achieved_value: 7, note: '' });
+    expect(posts[0]).toMatchObject({ athlete_id: 'ath-2', metric_kind: 'time_seconds', target_value: null, achieved_value: 7, note: '' });
     expect(posts[0]).not.toHaveProperty('partial');
+  });
+
+  test('WRONGREC-1 values typed before the first athlete is picked are kept for that athlete', async () => {
+    global.fetch = mockRosterFetch({ listFor: () => okJson({ items: [] }) });
+    await act(async () => { render(<AttemptLogPage />); });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Achieved'), { target: { value: '12' } });
+    });
+    await pick('ath-1');
+    expect((screen.getByLabelText('Achieved') as HTMLInputElement).value).toBe('12');
   });
 });

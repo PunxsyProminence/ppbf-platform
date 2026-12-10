@@ -2516,6 +2516,13 @@ export default function CoachWorkspace() {
   }
 
   function selectReviewAthlete(athleteId: string) {
+    // WRONGREC-1 (4A-F2): the review form belongs to the athlete it was
+    // written for, so it starts empty for the next one. What was typed
+    // before the first athlete was picked stays.
+    if (reviewAthleteRef.current && reviewAthleteRef.current !== athleteId) {
+      setReviewDecision('approved');
+      setReviewNotes('');
+    }
     setReviewAthleteId(athleteId);
     reviewAthleteRef.current = athleteId;
     // A session belongs to exactly one athlete: switching athletes always
@@ -2527,10 +2534,6 @@ export default function CoachWorkspace() {
     setSessionReviews([]);
     setSessionReviewsState('idle');
     setReviewSyncMessage('');
-    // WRONGREC-1 (4A-F2): the review form belongs to the athlete it was
-    // written for, so it starts empty for the next one.
-    setReviewDecision('approved');
-    setReviewNotes('');
     if (athleteId) {
       void loadReviewSessions(athleteId);
     } else {

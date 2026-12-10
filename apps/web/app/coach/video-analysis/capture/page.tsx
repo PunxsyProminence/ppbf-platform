@@ -207,14 +207,18 @@ export default function FilmStudyCapturePage() {
               <label className="t-eyebrow flex flex-col gap-[var(--s2)]">
                 Which athlete is this of
                 {/* Held while a recording or upload is under way: the footage
-                    already belongs to the athlete it was started for. A new
-                    athlete starts with an empty title (WRONGREC-1). */}
+                    already belongs to the athlete it was started for (WRONGREC-1). */}
                 <select
                   className="input"
                   value={athleteId}
                   disabled={phase !== 'idle' || busy}
                   onChange={(e) => {
-                    if (e.target.value !== athleteId) setTitle('');
+                    // A title or an error about the athlete before is not left
+                    // for the next one; a title typed before the first pick stays.
+                    if (athleteId && e.target.value !== athleteId) {
+                      setTitle('');
+                      setErrorMessage('');
+                    }
                     setAthleteId(e.target.value);
                   }}
                 >

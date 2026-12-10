@@ -137,6 +137,9 @@ export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: s
     if (id !== selectedId) {
       setNote('');
       setShowNote(false);
+      // A line about the athlete before is not left under the next one. A
+      // send still in flight keeps its state (and its buttons held).
+      if (send.kind !== 'sending') setSend({ kind: 'idle' });
     }
     selectedRef.current = id;
     setSelectedId(id);
@@ -173,12 +176,11 @@ export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: s
          which is the default on every floor tablet, and the line of type below
          carries the whole message on its own. */
       play('stamp');
-      setSend({
-        kind: 'sent',
-        athleteId: selected.athlete_id,
-        name: selected.full_name ?? 'them',
-        said,
-      });
+      // A success that lands after the coach moved on is not shown under the
+      // next athlete (WRONGREC-1); the page is still told who it went to.
+      setSend(selectedRef.current === sentFor
+        ? { kind: 'sent', athleteId: sentFor, name: selected.full_name ?? 'them', said }
+        : { kind: 'idle' });
       onSent?.(selected.athlete_id);
       // Cleared so the next thing a coach does is pick the next athlete rather
       // than accidentally send a second one to the same person. Only if the
