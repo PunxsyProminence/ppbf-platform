@@ -68,6 +68,11 @@ type SendState =
   | { kind: 'sent'; athleteId: string; name: string; said: string }
   | { kind: 'failed'; message: string };
 
+// WRONGREC-1: a send that failed after the coach chose another athlete. The
+// ruled words, OD-2026-10-01-003 item 3 (A).
+const PREVIOUS_ATHLETE_SEND_FAILED =
+  'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
+
 export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: string) => void } = {}) {
   const [roster, setRoster] = useState<RosterAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'ready' | 'unavailable'>('loading');
@@ -81,6 +86,11 @@ export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: s
   // re-rendered the disabled button, and two identical recognitions a second
   // apart read as a glitch on the athlete's wall.
   const sendingRef = useRef(false);
+  // The athlete chosen now, read when a send answers (WRONGREC-1).
+  const selectedRef = useRef<string | null>(null);
+  useEffect(() => {
+    selectedRef.current = selectedId;
+  }, [selectedId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -120,8 +130,24 @@ export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: s
 
   const { play } = useGymSound();
 
+  // WRONGREC-1 (7D-F1): the optional note is written to one athlete, and
+  // athletes read these. Choosing another name (or none) empties it, so a
+  // note for one child never goes out with another child's recognition.
+  const choose = (id: string | null) => {
+    if (id !== selectedId) {
+      setNote('');
+      setShowNote(false);
+      // A line about the athlete before is not left under the next one. A
+      // send still in flight keeps its state (and its buttons held).
+      if (send.kind !== 'sending') setSend({ kind: 'idle' });
+    }
+    selectedRef.current = id;
+    setSelectedId(id);
+  };
+
   const sendRecognition = useCallback(async (kind: string, said: string) => {
     if (!selected || sendingRef.current) return;
+    const sentFor = selected.athlete_id;
 
     sendingRef.current = true;
     setSend({ kind: 'sending', athleteId: selected.athlete_id });
@@ -140,7 +166,8 @@ export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: s
 
       if (!response.ok) {
         const payload = (await response.json().catch(() => ({}))) as { error?: string };
-        setSend({ kind: 'failed', message: refusalWords({ error: payload.error, status: response.status }, {}, 'That did not send. Try it again.') });
+        const words = refusalWords({ error: payload.error, status: response.status }, {}, 'That did not send. Try it again.');
+        setSend({ kind: 'failed', message: selectedRef.current === sentFor ? words : PREVIOUS_ATHLETE_SEND_FAILED });
         return;
       }
 
@@ -149,20 +176,26 @@ export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: s
          which is the default on every floor tablet, and the line of type below
          carries the whole message on its own. */
       play('stamp');
-      setSend({
-        kind: 'sent',
-        athleteId: selected.athlete_id,
-        name: selected.full_name ?? 'them',
-        said,
-      });
+      // A success that lands after the coach moved on is not shown under the
+      // next athlete (WRONGREC-1); the page is still told who it went to.
+      setSend(selectedRef.current === sentFor
+        ? { kind: 'sent', athleteId: sentFor, name: selected.full_name ?? 'them', said }
+        : { kind: 'idle' });
       onSent?.(selected.athlete_id);
-      setNote('');
-      setShowNote(false);
       // Cleared so the next thing a coach does is pick the next athlete rather
-      // than accidentally send a second one to the same person.
-      setSelectedId(null);
+      // than accidentally send a second one to the same person. Only if the
+      // coach is still on that athlete: a note already being written for the
+      // next one is theirs and stays (WRONGREC-1).
+      if (selectedRef.current === sentFor) {
+        setNote('');
+        setShowNote(false);
+        setSelectedId(null);
+      }
     } catch {
-      setSend({ kind: 'failed', message: 'That did not send. Try it again.' });
+      setSend({
+        kind: 'failed',
+        message: selectedRef.current === sentFor ? 'That did not send. Try it again.' : PREVIOUS_ATHLETE_SEND_FAILED,
+      });
     } finally {
       sendingRef.current = false;
     }
@@ -229,7 +262,7 @@ export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: s
                 key={athlete.athlete_id}
                 type="button"
                 aria-pressed={chosen}
-                onClick={() => setSelectedId(chosen ? null : athlete.athlete_id)}
+                onClick={() => choose(chosen ? null : athlete.athlete_id)}
                 className={
                   'inline-flex min-h-[var(--tap)] items-center rounded-[var(--r-md)] border-2 px-[var(--s4)] text-[length:var(--t-md)] font-semibold transition focus-visible:outline-none focus-visible:shadow-[var(--focus)] '
                   + (chosen

@@ -365,6 +365,14 @@ function coachOptionRows(members: unknown[]): CoachOption[] {
   });
 }
 
+// WRONGREC-1: an action for the athlete (or child) chosen before that failed
+// after the choice changed. OD-2026-10-01-003 item 3 (A); "child" on a parent's
+// view (OVERWATCH: GO on #2537).
+const PREVIOUS_ATHLETE_SEND_FAILED =
+  'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
+const PREVIOUS_CHILD_SEND_FAILED =
+  'Something you submitted for the child you were on before did not go through. Go back to them and check.';
+
 export default function SchedulerPage() {
   const [role, setRole] = useState<SchedulerRole | null>(null);
   const [athleteId, setAthleteId] = useState<string>('');
@@ -386,6 +394,10 @@ export default function SchedulerPage() {
   const [refreshing, setRefreshing] = useState(false);
   const refreshesInFlight = useRef(0);
   const [actionMessage, setActionMessage] = useState('');
+  // WRONGREC-1: the athlete chosen on the page now, read when an action
+  // answers. The answer lines below carry no name, so an answer for the
+  // athlete chosen before is not shown as the new one's.
+  const chosenAthleteRef = useRef('');
   const [errorMessage, setErrorMessage] = useState('');
   // True when the scheduler read itself failed: the class, record and request
   // lists are then unread, and must not say "no classes" / "no requests".
@@ -429,8 +441,9 @@ export default function SchedulerPage() {
 
   const [selectedClassId, setSelectedClassId] = useState('');
   const [selectedAthleteId, setSelectedAthleteId] = useState('');
-  const [coachingPreferredAt, setCoachingPreferredAt] = useState('');
-  const [coachingGoals, setCoachingGoals] = useState('');
+  // WRONGREC-1 (12B-F1): the coaching request draft belongs to the athlete it
+  // was typed for; it is shown and sent only while that athlete is chosen.
+  const [coachingDraft, setCoachingDraft] = useState({ athleteId: '', preferredAt: '', goals: '' });
   // Per-request, keyed by request_id: two pending requests must not share
   // one coach field, or approving the second silently reuses the first's
   // coach.
@@ -444,8 +457,14 @@ export default function SchedulerPage() {
   const [confirmRestoreClassId, setConfirmRestoreClassId] = useState('');
   // A request whose Withdraw was pressed once: the second press withdraws it.
   const [confirmWithdrawRequestId, setConfirmWithdrawRequestId] = useState('');
-  const [attendanceStatus, setAttendanceStatus] = useState<'present' | 'absent' | 'excused'>('present');
-  const [attendanceNote, setAttendanceNote] = useState('');
+  // WRONGREC-1 (12B-F2, 12B-F5): a staff mark's status and note belong to one
+  // athlete in one class; shown and sent only while both are still chosen.
+  const [attendanceDraft, setAttendanceDraft] = useState<{
+    classId: string;
+    athleteId: string;
+    status: 'present' | 'absent' | 'excused';
+    note: string;
+  }>({ classId: '', athleteId: '', status: 'present', note: '' });
   // The moment the page opened: what "today" and "has this class ended" are
   // measured from (#1524). Read once, so a render never asks the clock.
   const [nowMs] = useState(() => Date.now());
@@ -728,6 +747,11 @@ export default function SchedulerPage() {
     setActionMessage('');
     setCheckInHold(null);
     showError('');
+    const actedFor = typeof payload.athlete_id === 'string' ? payload.athlete_id : null;
+    const movedOn = () => actedFor !== null && chosenAthleteRef.current !== actedFor;
+    // A failure after the switch says so in the ruled words (OD-2026-10-01-003
+    // item 3, A; "child" for a parent); a success after it shows nothing.
+    const previousFailed = () => showError(role === 'parent' ? PREVIOUS_CHILD_SEND_FAILED : PREVIOUS_ATHLETE_SEND_FAILED);
 
     try {
       const response = await fetch(`${apiBase()}/api/pilot/scheduler`, {
@@ -757,6 +781,10 @@ export default function SchedulerPage() {
         // A refusal carries its code beside its words (jsonError, src/server/pilot/http.ts:186-191).
         // Every refusal but CLASS_PLAN_NOT_FOUND is shown as the server words it, CLASS_PLAN_RETIRED's
         // approved text included (src/server/pilot/schedulerDb.ts:177-179).
+        if (movedOn()) {
+          previousFailed();
+          return;
+        }
         const words = result.code === 'CLASS_PLAN_NOT_FOUND' ? CLASS_PLAN_NOT_FOUND_WORDS : result.error;
         showError(words || 'That did not go through. Check the schedule before trying again.', holdRefusalDetailFrom(result));
         return;
@@ -794,7 +822,11 @@ export default function SchedulerPage() {
         const warned = checkInHoldWarningFrom(result.hold_warning);
         setCheckInHold(warned ? { athleteId: String(payload.athlete_id ?? ''), hold: warned } : null);
       }
-      if (result.membership_flags && result.membership_flags.length > 0) {
+      if (movedOn()) {
+        // The athlete chosen now is someone else: a success for the one
+        // before is not shown under the new one's name (Overwatch GO on
+        // WRONGREC-1; answer A at 13:38Z).
+      } else if (result.membership_flags && result.membership_flags.length > 0) {
         const summary = result.membership_flags
           .map((flag) => `${flag.program_name} (${flag.status})`)
           .join(', ');
@@ -809,6 +841,10 @@ export default function SchedulerPage() {
       onDone?.();
       await loadSchedulerState({ quiet: true });
     } catch (error) {
+      if (movedOn()) {
+        previousFailed();
+        return;
+      }
       showError(error instanceof Error && !(error instanceof TypeError) && error.message
         ? error.message
         : 'That did not go through. Check the schedule before trying again.');
@@ -832,6 +868,26 @@ export default function SchedulerPage() {
   const targetAthleteForAthleteRole = athleteId;
   const targetAthleteForOthers = selectedAthleteId;
   const targetAthlete = role === 'athlete' ? targetAthleteForAthleteRole : targetAthleteForOthers;
+  useEffect(() => {
+    chosenAthleteRef.current = targetAthlete;
+  }, [targetAthlete]);
+
+  // The drafts as this render shows them: empty unless typed for who (and
+  // which class) is chosen now. Typing stamps the draft with that choice.
+  const coachingDraftIsCurrent = coachingDraft.athleteId === targetAthlete;
+  const coachingPreferredAt = coachingDraftIsCurrent ? coachingDraft.preferredAt : '';
+  const coachingGoals = coachingDraftIsCurrent ? coachingDraft.goals : '';
+  const setCoachingPreferredAt = (preferredAt: string) =>
+    setCoachingDraft({ athleteId: targetAthlete, preferredAt, goals: coachingGoals });
+  const setCoachingGoals = (goals: string) =>
+    setCoachingDraft({ athleteId: targetAthlete, preferredAt: coachingPreferredAt, goals });
+  const attendanceDraftIsCurrent = attendanceDraft.classId === selectedClassId && attendanceDraft.athleteId === targetAthlete;
+  const attendanceStatus = attendanceDraftIsCurrent ? attendanceDraft.status : 'present';
+  const attendanceNote = attendanceDraftIsCurrent ? attendanceDraft.note : '';
+  const setAttendanceStatus = (status: 'present' | 'absent' | 'excused') =>
+    setAttendanceDraft({ classId: selectedClassId, athleteId: targetAthlete, status, note: attendanceNote });
+  const setAttendanceNote = (note: string) =>
+    setAttendanceDraft({ classId: selectedClassId, athleteId: targetAthlete, status: attendanceStatus, note });
 
   /* FAMILY CHECK-IN (Jason 2026-10-12, issue #1524: "Self check-in, same day
      only"). An athlete or parent sees one control, "I'm here", and only on the
@@ -1500,8 +1556,10 @@ export default function SchedulerPage() {
                         },
                         'Coaching request submitted.',
                         () => {
-                          setCoachingGoals('');
-                          setCoachingPreferredAt('');
+                          // Cleared only if the draft on hand is still the one sent.
+                          setCoachingDraft((draft) => (draft.athleteId === targetAthlete
+                            ? { athleteId: targetAthlete, preferredAt: '', goals: '' }
+                            : draft));
                         },
                       );
                     }}

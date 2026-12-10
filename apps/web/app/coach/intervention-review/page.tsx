@@ -110,22 +110,28 @@ function exposureText(exposure: Record<string, number>): string {
   return entries.map(([dimension, amount]) => `${words(dimension)}: ${amount}`).join(' · ');
 }
 
+// WRONGREC-1 (6B-F2): every execution is one athlete's, so each review or
+// link form opens empty and Cancel empties it. A review typed for one
+// athlete's execution is never recorded on another's.
+const EMPTY_REVIEW_FORM = {
+  performance_result: 'unknown', performance_notes: '',
+  hypothesis_result: 'unresolved', learning_signal: 'unresolved', learning_notes: '',
+};
+const EMPTY_LINK_FORM = { evidence_role: 'baseline', source_kind: 'training_attempt', source_id: '', note: '' };
+
 export default function InterventionReviewPage() {
   const [items, setItems] = useState<ChainItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [linkingFor, setLinkingFor] = useState<string | null>(null);
-  const [linkForm, setLinkForm] = useState({ evidence_role: 'baseline', source_kind: 'training_attempt', source_id: '', note: '' });
+  const [linkForm, setLinkForm] = useState(EMPTY_LINK_FORM);
   const [reviewingFor, setReviewingFor] = useState<string | null>(null);
   // The verdict this screen was showing when the review form opened (null:
   // none). It goes back with the review, so a verdict someone else recorded
   // since is not replaced unseen.
   const [reviewingOver, setReviewingOver] = useState<string | null>(null);
-  const [reviewForm, setReviewForm] = useState({
-    performance_result: 'unknown', performance_notes: '',
-    hypothesis_result: 'unresolved', learning_signal: 'unresolved', learning_notes: '',
-  });
+  const [reviewForm, setReviewForm] = useState(EMPTY_REVIEW_FORM);
   const [removingLink, setRemovingLink] = useState<string | null>(null);
   const [removeReason, setRemoveReason] = useState('');
 
@@ -240,7 +246,7 @@ export default function InterventionReviewPage() {
     }, 'Unable to link evidence.');
     if (ok) {
       setLinkingFor(null);
-      setLinkForm({ evidence_role: 'baseline', source_kind: 'training_attempt', source_id: '', note: '' });
+      setLinkForm(EMPTY_LINK_FORM);
     }
   };
 
@@ -264,10 +270,7 @@ export default function InterventionReviewPage() {
           : entry)));
       }
       setReviewingFor(null);
-      setReviewForm({
-        performance_result: 'unknown', performance_notes: '',
-        hypothesis_result: 'unresolved', learning_signal: 'unresolved', learning_notes: '',
-      });
+      setReviewForm(EMPTY_REVIEW_FORM);
     }
   };
 
@@ -447,7 +450,7 @@ export default function InterventionReviewPage() {
                     <div className="mt-[var(--s3)] flex flex-wrap gap-[var(--s2)]">
                       {linkingFor !== execution.execution_id && (
                         <button type="button" className="btn btn--ghost" disabled={busy}
-                          onClick={() => { setLinkingFor(execution.execution_id); setReviewingFor(null); }}>
+                          onClick={() => { setLinkingFor(execution.execution_id); setLinkForm(EMPTY_LINK_FORM); setReviewingFor(null); }}>
                           Link evidence
                         </button>
                       )}
@@ -455,6 +458,7 @@ export default function InterventionReviewPage() {
                         <button type="button" className="btn btn--ghost" disabled={busy}
                           onClick={() => {
                             setReviewingFor(execution.execution_id);
+                            setReviewForm(EMPTY_REVIEW_FORM);
                             setReviewingOver(review?.review_id ?? null);
                             setLinkingFor(null);
                           }}>
@@ -486,7 +490,7 @@ export default function InterventionReviewPage() {
                             onClick={() => void handleLink(execution.execution_id)}>
                             {busy ? 'Linking…' : 'Link it'}
                           </button>
-                          <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setLinkingFor(null)}>Cancel</button>
+                          <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setLinkingFor(null); setLinkForm(EMPTY_LINK_FORM); }}>Cancel</button>
                         </div>
                       </div>
                     )}
@@ -516,7 +520,7 @@ export default function InterventionReviewPage() {
                             onClick={() => void handleReview(execution.execution_id)}>
                             {busy ? 'Recording…' : 'Record review'}
                           </button>
-                          <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setReviewingFor(null)}>Cancel</button>
+                          <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setReviewingFor(null); setReviewForm(EMPTY_REVIEW_FORM); }}>Cancel</button>
                         </div>
                       </div>
                     )}

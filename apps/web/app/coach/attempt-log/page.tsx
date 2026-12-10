@@ -392,6 +392,16 @@ export default function AttemptLogPage() {
   const currentAthlete = useRef('');
 
   const selectAthlete = (id: string) => {
+    // WRONGREC-1 (14E-F1): the values typed for the athlete before (target,
+    // achieved, note, the partly-done parts) are not carried to this one. The
+    // metric and where it happened are the drill, not the athlete, and stay,
+    // as they do after a save; so does anything typed before the first pick.
+    if (currentAthlete.current && currentAthlete.current !== id) {
+      setForm((f) => ({ ...f, target_value: '', achieved_value: '', note: '' }));
+      setPartly(false);
+      setHeld('');
+      setDidNotHold('');
+    }
     currentAthlete.current = id;
     setAttempts([]);
     setErrorMessage(null);
@@ -486,10 +496,14 @@ export default function AttemptLogPage() {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(refusalWords({ error: err.error, status: response.status }, {}, 'The attempt was not recorded. Try again.'));
       }
-      setForm((f) => ({ ...f, target_value: '', achieved_value: '', note: '' }));
-      setPartly(false);
-      setHeld('');
-      setDidNotHold('');
+      // Cleared only while the coach is still on that athlete: once they have
+      // moved on, the form on screen is the next athlete's (WRONGREC-1).
+      if (currentAthlete.current === athleteId) {
+        setForm((f) => ({ ...f, target_value: '', achieved_value: '', note: '' }));
+        setPartly(false);
+        setHeld('');
+        setDidNotHold('');
+      }
       await reloadAttempts(athleteId);
       setErrorMessage(null);
     } catch (error) {

@@ -42,12 +42,20 @@ export default function FilmStudyCapturePage() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  async function sendToFilmStudy(file: File, subjectAthleteId: string, recordedAt: string | null, source: string) {
+  // WRONGREC-1 (10D-F11): the athlete AND the title are fixed when Record (or
+  // "Choose a file instead") is pressed, and the upload uses those, never
+  // what the boxes hold by the time the bytes are ready.
+  async function sendToFilmStudy(
+    file: File,
+    subject: { athleteId: string; title: string },
+    recordedAt: string | null,
+    source: string,
+  ) {
     const form = new FormData();
     form.append('file', file);
-    form.append('athlete_id', subjectAthleteId);
+    form.append('athlete_id', subject.athleteId);
     form.append('capture_source', source);
-    if (title.trim()) form.append('title', title.trim());
+    if (subject.title.trim()) form.append('title', subject.title.trim());
     if (recordedAt) form.append('recorded_at', recordedAt);
     // No capture_take_id, deliberately. See the note at the top of this file.
 
@@ -59,13 +67,16 @@ export default function FilmStudyCapturePage() {
     const payload = (await response.json().catch(() => ({}))) as { error?: string };
     if (!response.ok) throw new Error(payload.error || 'The recording could not be uploaded.');
     setUploaded((count) => count + 1);
+    // The title named that footage; the next recording starts without it,
+    // unless the coach has already typed a new one.
+    setTitle((current) => (current === subject.title ? '' : current));
   }
 
-  const recorder = useCameraRecorder<{ athleteId: string }>({
+  const recorder = useCameraRecorder<{ athleteId: string; title: string }>({
     unsupportedFormatMessage:
       'This browser cannot record a format the platform accepts. Use "Choose a file instead" to upload footage shot elsewhere.',
     onRecorded: async (file, { recordedAt, context }) => {
-      await sendToFilmStudy(file, context.athleteId, recordedAt, 'in_app_recording');
+      await sendToFilmStudy(file, context, recordedAt, 'in_app_recording');
     },
   });
 
@@ -101,10 +112,16 @@ export default function FilmStudyCapturePage() {
       setErrorMessage('Choose which athlete this is of before recording.');
       return;
     }
-    void recorder.start({ athleteId });
+    void recorder.start({ athleteId, title });
   }
 
+  // Fixed when the file picker is opened, for the same reason.
+  const fileSubject = useRef<{ athleteId: string; title: string } | null>(null);
+
   async function uploadExistingFile(chosen: File) {
+    const subject = fileSubject.current;
+    fileSubject.current = null;
+    if (!subject) return;
     setErrorMessage('');
     setAttaching(true);
     setBusy(true);
@@ -112,7 +129,7 @@ export default function FilmStudyCapturePage() {
       // capture_source says a file was chosen, not recorded. Calling a file
       // this app never recorded an in-app recording would be a false
       // provenance claim on somebody else's bytes.
-      await sendToFilmStudy(chosen, athleteId, null, 'file_upload');
+      await sendToFilmStudy(chosen, subject, null, 'file_upload');
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'That file could not be uploaded.');
     } finally {
@@ -189,7 +206,22 @@ export default function FilmStudyCapturePage() {
                   for a video that names an athlete. */}
               <label className="t-eyebrow flex flex-col gap-[var(--s2)]">
                 Which athlete is this of
-                <select className="input" value={athleteId} onChange={(e) => setAthleteId(e.target.value)}>
+                {/* Held while a recording or upload is under way: the footage
+                    already belongs to the athlete it was started for (WRONGREC-1). */}
+                <select
+                  className="input"
+                  value={athleteId}
+                  disabled={phase !== 'idle' || busy}
+                  onChange={(e) => {
+                    // A title or an error about the athlete before is not left
+                    // for the next one; a title typed before the first pick stays.
+                    if (athleteId && e.target.value !== athleteId) {
+                      setTitle('');
+                      setErrorMessage('');
+                    }
+                    setAthleteId(e.target.value);
+                  }}
+                >
                   <option value="">Choose an athlete</option>
                   {athletes.map((athlete) => (
                     <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
@@ -202,6 +234,7 @@ export default function FilmStudyCapturePage() {
                 <input
                   className="input"
                   value={title}
+                  disabled={phase !== 'idle' || busy}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Southpaw counter work"
                 />
@@ -258,7 +291,10 @@ export default function FilmStudyCapturePage() {
                   type="button"
                   className="btn btn--ghost"
                   disabled={phase !== 'idle' || busy || !athleteId}
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={() => {
+                    fileSubject.current = { athleteId, title };
+                    fileInputRef.current?.click();
+                  }}
                 >
                   {attaching ? 'Uploading…' : 'Choose a file instead'}
                 </button>

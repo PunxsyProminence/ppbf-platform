@@ -2634,3 +2634,147 @@ describe('coach home tabs read in a coach\'s words', () => {
     expect(screen.getByText('What SHADOW has noticed')).toBeTruthy();
   });
 });
+
+// WRONGREC-1 (4A-F2), the defect OD-2026-10-01-002 section 5 rules on
+// ("we need to fix this"): notes and a decision written about one athlete's
+// session are never filed on another athlete's session, and a late answer
+// for the session the coach left is not shown as the new one's.
+describe('WRONGREC-1 the review form belongs to the session it was written for', () => {
+  const routes = {
+    athletesList: () => jsonResponse({
+      items: [{ athlete_id: 'ath_1', full_name: 'First Athlete' }, { athlete_id: 'ath_2', full_name: 'Second Athlete' }],
+    }),
+    sessionsList: (athleteId: string) => jsonResponse({
+      items: athleteId === 'ath_1'
+        ? [sessionRow('session_a1'), sessionRow('session_a2', { created_at: '2026-08-11T18:00:00.000Z', date: '2026-08-11' })]
+        : [sessionRow('session_b1', { athlete_id: 'ath_2' })],
+    }),
+  };
+
+  async function typeReview(sessionId: string) {
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Session'), { target: { value: sessionId } });
+    });
+    fireEvent.change(screen.getByLabelText('Decision'), { target: { value: 'follow_up' } });
+    expect((screen.getByLabelText('Decision') as HTMLSelectElement).value).toBe('follow_up');
+    fireEvent.change(screen.getByLabelText('Review notes'), { target: { value: 'About the first athlete' } });
+  }
+
+  const reviewPosts = (fetchMock: jest.Mock) => fetchMock.mock.calls
+    .filter((call) => String(call[0]).includes('/api/pilot/coach-reviews') && !String(call[0]).includes('/list'))
+    .map((call) => JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>);
+
+  test('WRONGREC-1 switching athlete empties the notes and decision; the save carries none of them', async () => {
+    const fetchMock = await renderWorkspace(routes);
+    openTab('Athlete Reviews');
+    await pickReviewAthlete('ath_1');
+    await typeReview('session_a1');
+
+    await pickReviewAthlete('ath_2');
+    expect((screen.getByLabelText('Review notes') as HTMLTextAreaElement).value).toBe('');
+    expect((screen.getByLabelText('Decision') as HTMLSelectElement).value).toBe('approved');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Session'), { target: { value: 'session_b1' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save Coach Review/i }));
+    });
+    const posts = reviewPosts(fetchMock);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ session_id: 'session_b1', decision: 'approved', approved_flag: true });
+    expect(posts[0]!.notes).not.toBe('About the first athlete');
+  });
+
+  test('WRONGREC-1 moving to another session empties the form; the first pick keeps what was typed', async () => {
+    await renderWorkspace(routes);
+    openTab('Athlete Reviews');
+    await pickReviewAthlete('ath_1');
+    // Typed before any session was picked: picking the first one keeps it.
+    fireEvent.change(screen.getByLabelText('Review notes'), { target: { value: 'Typed before picking' } });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Session'), { target: { value: 'session_a1' } });
+    });
+    expect((screen.getByLabelText('Review notes') as HTMLTextAreaElement).value).toBe('Typed before picking');
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Session'), { target: { value: 'session_a2' } });
+    });
+    expect((screen.getByLabelText('Review notes') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  test('WRONGREC-1 notes typed before the first athlete is picked stay for that athlete', async () => {
+    await renderWorkspace(routes);
+    openTab('Athlete Reviews');
+    fireEvent.change(screen.getByLabelText('Review notes'), { target: { value: 'Typed before any athlete' } });
+    await pickReviewAthlete('ath_1');
+    expect((screen.getByLabelText('Review notes') as HTMLTextAreaElement).value).toBe('Typed before any athlete');
+  });
+
+  test('WRONGREC-1 16D-F2: after a save the form is emptied, so a second press does not repeat the notes', async () => {
+    const fetchMock = await renderWorkspace(routes);
+    openTab('Athlete Reviews');
+    await pickReviewAthlete('ath_1');
+    await typeReview('session_a1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save Coach Review/i }));
+    });
+    await screen.findByText('Coach review saved.');
+    expect((screen.getByLabelText('Review notes') as HTMLTextAreaElement).value).toBe('');
+    expect((screen.getByLabelText('Decision') as HTMLSelectElement).value).toBe('approved');
+    const posts = reviewPosts(fetchMock);
+    expect(posts[0]).toMatchObject({ session_id: 'session_a1', decision: 'follow_up', notes: 'About the first athlete' });
+  });
+
+  test('WRONGREC-1 16D-F3: a save that finishes after a switch leaves no "Checking for existing reviews" behind', async () => {
+    let answer: (response: Response) => void = () => {};
+    await renderWorkspace({
+      ...routes,
+      coachReviews: () => new Promise<Response>((resolve) => { answer = resolve; }),
+    });
+    openTab('Athlete Reviews');
+    await pickReviewAthlete('ath_1');
+    await typeReview('session_a1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save Coach Review/i }));
+    });
+    await pickReviewAthlete('ath_2');
+    await act(async () => {
+      answer(jsonResponse({ ok: true }));
+    });
+    expect(screen.queryByText('Checking for existing reviews...')).toBeNull();
+    expect(screen.queryByText('Coach review saved.')).toBeNull();
+  });
+
+  test('WRONGREC-1 a save that fails after the coach moved on says so in the ruled words; a late success says nothing', async () => {
+    let answer: (response: Response) => void = () => {};
+    await renderWorkspace({
+      ...routes,
+      coachReviews: () => new Promise<Response>((resolve) => { answer = resolve; }),
+    });
+    openTab('Athlete Reviews');
+    await pickReviewAthlete('ath_1');
+    await typeReview('session_a1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save Coach Review/i }));
+    });
+    await pickReviewAthlete('ath_2');
+    await act(async () => {
+      answer(jsonResponse({ error: 'Forbidden' }, { ok: false, status: 403 }));
+    });
+    expect(await screen.findByText(
+      'Something you submitted for the athlete you were on before did not go through. Go back to them and check.',
+    )).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Session'), { target: { value: 'session_b1' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save Coach Review/i }));
+    });
+    await pickReviewAthlete('ath_1');
+    await act(async () => {
+      answer(jsonResponse({ ok: true }));
+    });
+    expect(screen.queryByText('Coach review saved.')).toBeNull();
+  });
+});

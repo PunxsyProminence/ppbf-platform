@@ -367,3 +367,112 @@ test('Re-enter cannot be pressed twice while the first press is in flight', asyn
     open();
   });
 });
+
+// WRONGREC-1 (12E-F2): every entry is one athlete's. A result and lesson typed
+// for one athlete are never recorded on another's entry, and an entry list
+// read for one competition never stands under another.
+describe('WRONGREC-1 a result belongs to the entry it was typed for', () => {
+  const FIRST = { ...ENTRY, entry_id: 'entry-a', athlete_id: 'ath-a', athlete_name: 'First Athlete' };
+  const SECOND = { ...ENTRY, entry_id: 'entry-b', athlete_id: 'ath-b', athlete_name: 'Second Athlete' };
+
+  function rowOf(name: string) {
+    return screen.getByText(new RegExp(`^${name} ·`)).closest('li') as HTMLElement;
+  }
+
+  async function typeLossFor(name: string) {
+    await act(async () => {
+      fireEvent.click(within(rowOf(name)).getByRole('button', { name: 'Record result' }));
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Result'), { target: { value: 'lost' } });
+      fireEvent.change(screen.getByLabelText(/Lesson/), { target: { value: 'Lesson for the first athlete' } });
+    });
+  }
+
+  test('WRONGREC-1 opening another entry\'s form shows it empty and records nothing of the first', async () => {
+    const capture = { posts: [] as Array<{ url: string; body: unknown }> };
+    global.fetch = mockFetch({ capture, entries: [FIRST, SECOND] });
+    await openEntries();
+    await typeLossFor('First Athlete');
+
+    await act(async () => {
+      fireEvent.click(within(rowOf('Second Athlete')).getByRole('button', { name: 'Record result' }));
+    });
+    expect((screen.getByLabelText('Result') as HTMLSelectElement).value).toBe('won');
+    expect((screen.getByLabelText(/Lesson/) as HTMLInputElement).value).toBe('');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+    });
+    const patch = capture.posts.find((entry) => entry.url.includes('/entries'));
+    expect(patch?.body).toEqual({ entry_id: 'entry-b', result: 'won', lesson_note: '' });
+  });
+
+  test('WRONGREC-1 Cancel empties the form', async () => {
+    global.fetch = mockFetch({ entries: [FIRST, SECOND] });
+    await openEntries();
+    await typeLossFor('First Athlete');
+    await act(async () => {
+      fireEvent.click(within(rowOf('First Athlete')).getByRole('button', { name: 'Cancel' }));
+    });
+    await act(async () => {
+      fireEvent.click(within(rowOf('Second Athlete')).getByRole('button', { name: 'Record result' }));
+    });
+    expect((screen.getByLabelText('Result') as HTMLSelectElement).value).toBe('won');
+    expect((screen.getByLabelText(/Lesson/) as HTMLInputElement).value).toBe('');
+  });
+
+  test('WRONGREC-1 while a result and its re-read are out, the competition cannot be switched', async () => {
+    const OTHER_COMPETITION = { ...COMPETITION, competition_id: 'comp-2', competition_name: 'Second Open' };
+    let releaseLateRead: () => void = () => {};
+    const lateRead = new Promise<void>((resolve) => { releaseLateRead = resolve; });
+    let patched = false;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'PATCH') {
+        patched = true;
+        return { ok: true, json: async () => ({ item: {} }) } as Response;
+      }
+      if (url.includes('/external-competition/competitions')) {
+        return { ok: true, json: async () => ({ items: [COMPETITION, OTHER_COMPETITION] }) } as Response;
+      }
+      if (url.includes('/external-competition/entries')) {
+        if (url.includes('comp-2')) return { ok: true, json: async () => ({ items: [SECOND] }) } as Response;
+        // The first competition's re-read after its write answers late.
+        if (patched) await lateRead;
+        return { ok: true, json: async () => ({ items: [FIRST] }) } as Response;
+      }
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+
+    await act(async () => {
+      render(<ExternalCompetitionPlatformPage />);
+    });
+    const [openFirst] = await screen.findAllByRole('button', { name: 'Open entries' });
+    await act(async () => {
+      fireEvent.click(openFirst!);
+    });
+    await screen.findByText(/^First Athlete ·/);
+    await act(async () => {
+      fireEvent.click(within(rowOf('First Athlete')).getByRole('button', { name: 'Record result' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+    });
+    // Its answer and re-read land under the competition they were for.
+    expect((screen.getByRole('button', { name: 'Close entries' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Open entries' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      releaseLateRead();
+      await lateRead;
+    });
+    expect((screen.getByRole('button', { name: 'Open entries' }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Close entries' }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Open entries' })[1]!);
+    });
+    expect(await screen.findByText(/^Second Athlete ·/)).toBeTruthy();
+    expect(screen.queryByText(/^First Athlete ·/)).toBeNull();
+  });
+});
