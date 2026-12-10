@@ -1698,3 +1698,22 @@ describe('one segment entry, one key (P3, lane SAVEFAIL-P3)', () => {
     expect(minutes()).toBe('');
   });
 });
+
+// SPAR-2 (20H-F7): the recent list shows the partner a segment was saved with,
+// named from the roster the page already reads, and never by id.
+describe('SPAR-2 the recent list names the saved partner', () => {
+  test('a partner on the roster is named; one off it is "not on your list"; none adds nothing; never an id', async () => {
+    await renderAndPick({
+      entries: [
+        entry({ exposure_id: 'e1', segment_number: 1, partner_athlete_id: 'ath-2' }),
+        entry({ exposure_id: 'e2', segment_number: 2, partner_athlete_id: 'ath-gone' }),
+        entry({ exposure_id: 'e3', segment_number: 3, partner_athlete_id: null }),
+      ],
+    });
+    expect(screen.getByText(/segment 1 · Technical · 1:15 · 2 rounds · partner Marcus Webb/)).toBeTruthy();
+    expect(screen.getByText(/segment 2 · Technical · 1:15 · 2 rounds · partner not on your list/)).toBeTruthy();
+    const third = screen.getByText(/segment 3 · Technical/);
+    expect(third.textContent).not.toMatch(/partner/);
+    expect(document.body.textContent).not.toContain('ath-gone');
+  });
+});

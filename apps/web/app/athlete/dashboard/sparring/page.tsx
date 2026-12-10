@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort, formatGymTimeOfDay } from '@/src/lib/gymTime';
@@ -39,6 +39,41 @@ const PUNCH_TYPE_PLURAL: Record<PunchType, string> = {
   Other: 'other punches',
 };
 
+/* Walk 20 "New 2": the boxes speak to whoever is holding the page. The boxer
+   logging their own session reads "you"; a coach logging for an athlete reads
+   about the athlete, as the staff intro already does ("what they threw"). */
+const WORDS = {
+  athlete: {
+    rounds: 'Rounds you finished',
+    punchType: 'Punch you threw most',
+    taken: 'Punches you took',
+    takenMeaning: 'Every punch that touched you, blocked and glancing ones included.',
+    weight: 'Your weight (kg, if you want)',
+    focus: 'I did the thing we were working on',
+    notesPlaceholder: 'How you felt after, anything that hurt, anything you want to work on...',
+    landedOverThrown: 'You cannot land more than you threw. Check those two numbers.',
+    threw: 'you threw',
+    landed: 'you landed',
+    record: 'your record',
+    idle: 'Nothing logged yet. Fill this in after you spar.',
+  },
+  staff: {
+    rounds: 'Rounds they finished',
+    punchType: 'Punch they threw most',
+    taken: 'Punches they took',
+    takenMeaning: 'Every punch that touched them, blocked and glancing ones included.',
+    weight: 'Their weight (kg, if you want)',
+    focus: 'They did the thing we were working on',
+    notesPlaceholder: 'How they felt after, anything that hurt, anything to work on...',
+    landedOverThrown: 'They cannot land more than they threw. Check those two numbers.',
+    threw: 'they threw',
+    landed: 'they landed',
+    record: 'their record',
+    idle: 'Nothing logged yet. Fill this in after they spar.',
+  },
+} as const;
+type Words = (typeof WORDS)[keyof typeof WORDS];
+
 // Deep-Track: the rich data-entry path for athletes/coaches willing to take
 // the time to log a full sparring session, in exchange for the formula
 // engine actually being able to compute Accuracy, Connect Differential,
@@ -65,12 +100,50 @@ interface DeepTrackResult {
   restrictionRefused: boolean;
   onlyRestrictionRefused: boolean;
   restrictionMessage: string | undefined;
+  // How many observations this press sent (a retry sends only what is not stored).
+  sentCount: number;
+  // Every idempotency key now on record for this entry, with what was stored under it.
+  stored: ReadonlyMap<string, string>;
+  // Keys stored by an earlier try whose box now holds something else: not resent.
+  changedStored: string[];
 }
+
+/* 20H-F2: what a retry after a partial save carries. The same contextId and
+   observedAt give every observation the same idempotency key as the first
+   try, so a key already on record is not sent again, and one whose answer was
+   lost is answered by the route with the stored row (repository.ts, same key
+   and same identity) rather than stored twice. Bound to the athlete it was
+   started for. */
+interface PendingRetry {
+  athleteId: string;
+  contextId: string;
+  observedAt: string;
+  stored: ReadonlyMap<string, string>;
+}
+
+/* How a key stored by an earlier try is named when its box was changed
+   before the retry (keyed by the part after `<contextId>-`). */
+const STORED_KEY_LABEL: Record<string, string> = {
+  contact_level: 'contact',
+  contact_rounds: 'contact',
+  punch_attempted: 'Thrown',
+  punch_landed: 'Landed',
+  punch_absorbed: 'punches taken',
+  focus_achieved: 'the focus box',
+  punch_count: 'All punches thrown',
+  'punch_landed-session_total': 'All punches landed',
+  active_time: 'Minutes of actual work',
+  round_count: 'rounds',
+  body_weight: 'weight',
+  recovery_notes: 'notes',
+};
 
 async function submitDeepTrackObservations(input: {
   athleteId: string;
   contextId: string;
   observedAt: string;
+  /* Keys a partial save already stored for this contextId (empty on a first try). */
+  stored: ReadonlyMap<string, string>;
   /* Each null when left blank (or, for contact, when no level was chosen). */
   totalRoundsCompleted: number | null;
   contactLevel: number | null;
@@ -164,7 +237,18 @@ async function submitDeepTrackObservations(input: {
     });
   }
 
-  const results = await Promise.allSettled(observations.map(async (observation) => {
+  const keyed = observations.map((observation) => ({
+    ...observation,
+    key: observation.keySuffix
+      ? `${input.contextId}-${observation.kind}-${observation.keySuffix}`
+      : `${input.contextId}-${observation.kind}`,
+    print: JSON.stringify([observation.value, observation.unit, observation.dimensions ?? {}]),
+  }));
+  const changedStored = [...input.stored.keys()]
+    .filter((key) => keyed.find((observation) => observation.key === key)?.print !== input.stored.get(key));
+  const toSend = keyed.filter((observation) => !input.stored.has(observation.key));
+
+  const results = await Promise.allSettled(toSend.map(async (observation) => {
     const response = await fetch(`${apiBase()}/api/pilot/shadow/formulas/observations`, {
     method: 'POST',
     credentials: 'include',
@@ -177,9 +261,7 @@ async function submitDeepTrackObservations(input: {
       unit: observation.unit,
       dimensions: observation.dimensions ?? {},
       observedAt: input.observedAt,
-      idempotencyKey: observation.keySuffix
-        ? `${input.contextId}-${observation.kind}-${observation.keySuffix}`
-        : `${input.contextId}-${observation.kind}`,
+      idempotencyKey: observation.key,
     }),
     });
 
@@ -192,6 +274,8 @@ async function submitDeepTrackObservations(input: {
     const restrictionRefused = response.status === 403 && payload.code === 'MEDICAL_RESTRICTION';
     const noteMessage = payload.medical_restriction_note?.message;
     return {
+      key: observation.key,
+      print: observation.print,
       ok: response.ok,
       safetyReviewRaised: payload.safetyReview?.raised === true,
       safetyReviewLesson: payload.safetyReview?.lesson,
@@ -206,8 +290,15 @@ async function submitDeepTrackObservations(input: {
 
   const fulfilled = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
   const savedCount = fulfilled.filter((value) => value.ok).length;
+  const stored = new Map(input.stored);
+  for (const value of fulfilled) {
+    if (value.ok) stored.set(value.key, value.print);
+  }
 
   return {
+    sentCount: results.length,
+    stored,
+    changedStored,
     ok: savedCount === results.length,
     savedCount,
     // Any one of the contact observations tripping the gate is enough; they all
@@ -281,30 +372,51 @@ function entryLabel(entry: SparringEntry): string {
   return typeof punchType === 'string' ? `${when} · ${punchType}` : when;
 }
 
-function FixSparringEntry({ athleteId }: { athleteId: string | null }) {
+/** One athlete's recent entries from the observations route; null when the read fails. */
+async function readSparringEntries(subject: string): Promise<SparringEntry[] | null> {
+  try {
+    const response = await fetch(
+      `${apiBase()}/api/pilot/shadow/formulas/observations?athlete_id=${encodeURIComponent(subject)}&limit=5`,
+      { method: 'GET', credentials: 'include' },
+    );
+    if (!response.ok) return null;
+    const payload = (await response.json()) as { entries?: SparringEntry[] };
+    return payload.entries ?? [];
+  } catch {
+    return null;
+  }
+}
+
+function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string | null; words: Words; savedTick: number }) {
   const [entries, setEntries] = useState<SparringEntry[]>([]);
   const [listState, setListState] = useState<'idle' | 'loading' | 'loaded' | 'unavailable'>('idle');
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<Partial<Record<CorrectableField, string>>>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
+  const fieldLabel = (field: CorrectableField, label: string) => (field === 'rounds' ? words.rounds : label);
 
   async function loadEntries(subject: string) {
     setListState('loading');
-    try {
-      const response = await fetch(
-        `${apiBase()}/api/pilot/shadow/formulas/observations?athlete_id=${encodeURIComponent(subject)}&limit=5`,
-        { method: 'GET', credentials: 'include' },
-      );
-      if (!response.ok) throw new Error('entries');
-      const payload = (await response.json()) as { entries?: SparringEntry[] };
-      setEntries(payload.entries ?? []);
-      setListState('loaded');
-    } catch {
-      setEntries([]);
-      setListState('unavailable');
-    }
+    const found = await readSparringEntries(subject);
+    setEntries(found ?? []);
+    setListState(found ? 'loaded' : 'unavailable');
   }
+
+  /* 20H-F4: a session logged above while the list is open is read into it.
+     Only an open list is re-read; a closed one waits for its button. The tick
+     seen at mount is not a new save. The list stays on screen while it is read
+     again. */
+  const handledTick = useRef(savedTick);
+  useEffect(() => {
+    if (savedTick === handledTick.current) return;
+    handledTick.current = savedTick;
+    if (listState !== 'loaded' || !athleteId) return;
+    void readSparringEntries(athleteId).then((found) => {
+      setEntries(found ?? []);
+      setListState(found ? 'loaded' : 'unavailable');
+    });
+  }, [savedTick, listState, athleteId]);
 
   function startEditing(entry: SparringEntry) {
     const values: Partial<Record<CorrectableField, string>> = {};
@@ -341,7 +453,7 @@ function FixSparringEntry({ athleteId }: { athleteId: string | null }) {
     }
     // The log's own rounds box takes 1-12 (min/max on the input).
     if (changes.some(({ field, value }) => field === 'rounds' && value != null && (value < 1 || value > 12))) {
-      setMessage('Rounds you finished has to be between 1 and 12.');
+      setMessage(`${words.rounds} has to be between 1 and 12.`);
       return;
     }
     if (changes.some(({ field, value }) => field === 'minutesWorked' && value != null && (!Number.isFinite(value) || value < 1 || value > MINUTES_WORKED_MAX))) {
@@ -355,7 +467,7 @@ function FixSparringEntry({ athleteId }: { athleteId: string | null }) {
     const thrown = finalValue('thrown');
     const landed = finalValue('landed');
     if (thrown != null && landed != null && landed > thrown) {
-      setMessage('You cannot land more than you threw. Check those two numbers.');
+      setMessage(words.landedOverThrown);
       return;
     }
     const wholeThrown = finalValue('allThrown');
@@ -372,24 +484,43 @@ function FixSparringEntry({ athleteId }: { athleteId: string | null }) {
         : 'punches';
     })();
     if (wholeThrown != null && thrown != null && wholeThrown < thrown) {
-      setMessage(`All punches thrown can't be fewer than the ${typeName} you threw above. Check those numbers.`);
+      setMessage(`All punches thrown can't be fewer than the ${typeName} ${words.threw} above. Check those numbers.`);
       return;
     }
     if (wholeLanded != null && landed != null && wholeLanded < landed) {
-      setMessage(`All punches landed can't be fewer than the ${typeName} you landed above. Check those numbers.`);
+      setMessage(`All punches landed can't be fewer than the ${typeName} ${words.landed} above. Check those numbers.`);
       return;
     }
     if (changes.length === 0) {
       setMessage('Nothing changed.');
       return;
     }
+    /* 20H-F1: with contact, the log files the rounds twice -- round_count and
+       contact_rounds, the same number (submitDeepTrackObservations). A fixed
+       rounds number replaces both, contact rounds first, so a correction the
+       route refuses (a medical restriction on a raised contact count) stops
+       before the rounds change and the two never disagree. Only a contact
+       rounds equal to the rounds being replaced follows: a blank one cannot
+       be told apart from "contact not answered", whose pair stays blank. */
+    const roundsChange = changes.find((change) => change.field === 'rounds');
+    const contactRounds = entry.observations.find((observation) => observation.kind === 'contact_rounds');
+    const queue: Array<{ observation: SparringEntryObservation; value: number | null }> = changes.flatMap((change) => (
+      change === roundsChange
+        && contactRounds
+        && contactRounds.value != null
+        && contactRounds.value === change.observation.value
+        && contactRounds.value !== change.value
+        ? [{ observation: contactRounds, value: change.value }, change]
+        : [change]
+    ));
 
     const subject = athleteId;
     setSaving(true);
     let saved = 0;
     let safetyLesson: string | null | undefined;
+    let restrictionRefused = false;
     try {
-      for (const { observation, value } of changes) {
+      for (const { observation, value } of queue) {
         const response = await fetch(`${apiBase()}/api/pilot/shadow/formulas/observations`, {
           method: 'POST',
           credentials: 'include',
@@ -408,7 +539,13 @@ function FixSparringEntry({ athleteId }: { athleteId: string | null }) {
             supersedesObservationId: observation.observationId,
           }),
         }).catch(() => null);
-        if (!response?.ok) break;
+        if (!response?.ok) {
+          if (response?.status === 403) {
+            const refusal = (await response.json().catch(() => ({}))) as { code?: string };
+            restrictionRefused = refusal.code === 'MEDICAL_RESTRICTION';
+          }
+          break;
+        }
         saved += 1;
         // The route's contact gate runs on a correction exactly as on a new
         // entry; when it raises a review, say so the way the log above does.
@@ -422,11 +559,13 @@ function FixSparringEntry({ athleteId }: { athleteId: string | null }) {
     }
 
     setEditing(null);
-    const outcome = saved === changes.length
+    const outcome = saved === queue.length
       ? 'Fixed. The old number stays on record as replaced.'
-      : saved === 0
-        ? 'That fix did not save. Check your connection and try again.'
-        : 'Only part of that fix saved. The numbers below are what is on record now.';
+      : restrictionRefused
+        ? `${saved === 0 ? 'That fix did not save' : 'Only part of that fix saved'}: a USA Boxing medical restriction is on file, so a contact number cannot go up. The numbers below are what is on record now.`
+        : saved === 0
+          ? 'That fix did not save. Check your connection and try again.'
+          : 'Only part of that fix saved. The numbers below are what is on record now.';
     setMessage(safetyLesson !== undefined
       ? `${outcome} There is no current medical clearance on file for this athlete, so your coach has been asked to look at it.${safetyLesson ? ` ${safetyLesson}` : ''}`
       : outcome);
@@ -479,7 +618,7 @@ function FixSparringEntry({ athleteId }: { athleteId: string | null }) {
                     <div className="grid gap-[var(--s3)] sm:grid-cols-3">
                       {CORRECTABLE_FIELDS.filter(({ field }) => draft[field] !== undefined).map(({ field, label }) => (
                         <div key={field} className="field">
-                          <label htmlFor={`fix-${entry.contextId}-${field}`} className="t-label">{label}</label>
+                          <label htmlFor={`fix-${entry.contextId}-${field}`} className="t-label">{fieldLabel(field, label)}</label>
                           <input
                             id={`fix-${entry.contextId}-${field}`}
                             type="number"
@@ -505,7 +644,7 @@ function FixSparringEntry({ athleteId }: { athleteId: string | null }) {
                   <p className="t-data m-0 text-[length:var(--t-md)]">
                     {CORRECTABLE_FIELDS
                       .filter(({ field }) => entryObservation(entry, field))
-                      .map(({ field, label }) => `${label} ${entryObservation(entry, field)?.value ?? '—'}`)
+                      .map(({ field, label }) => `${fieldLabel(field, label)} ${entryObservation(entry, field)?.value ?? '—'}`)
                       .join(' · ')}
                   </p>
                 )}
@@ -577,7 +716,42 @@ export default function SparringTelemetryPage() {
   const [recoveryNotes, setRecoveryNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [lastSubmitted, setLastSubmitted] = useState('Nothing logged yet');
-  const [statusMessage, setStatusMessage] = useState('Nothing logged yet. Fill this in after you spar.');
+  /* null shows the not-yet-logged line in the words of whoever holds the page. */
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [retry, setRetry] = useState<PendingRetry | null>(null);
+  /* Bumped after any save that stored something, so an open Fix a number list
+     reads the new session in (20H-F4). */
+  const [savedTick, setSavedTick] = useState(0);
+  const words: Words = actor === 'staff' ? WORDS.staff : WORDS.athlete;
+
+  /* 20H-F3: every box back to how the page opens, and no retry pending.
+     Used for staff only: when the athlete changes and when a save finishes, so
+     one athlete's numbers can never be sent for another. */
+  function clearForm() {
+    setTotalRoundsCompleted('');
+    setOpponentStance('Orthodox');
+    setContactLevel(null);
+    setPunchType('Jab');
+    setPunchesAttempted('');
+    setPunchesLanded('');
+    setPunchesAbsorbed('');
+    setFocusAchieved(null);
+    setBodyWeightKg('');
+    setAllThrown('');
+    setAllLanded('');
+    setMinutesWorked('');
+    setRecoveryNotes('');
+    setRetry(null);
+  }
+
+  function chooseAthlete(next: string | null) {
+    if (isSubmitting) return;
+    setAthleteId(next);
+    clearForm();
+    // "Saved to <the last athlete>" never stands over the next one.
+    setStatusMessage(null);
+    setLastSubmitted('Nothing logged yet');
+  }
 
   useEffect(() => {
     void (async () => {
@@ -660,11 +834,11 @@ export default function SparringTelemetryPage() {
       return;
     }
     if (rounds != null && (!Number.isInteger(rounds) || rounds < 1 || rounds > 12)) {
-      setStatusMessage('Rounds you finished has to be between 1 and 12.');
+      setStatusMessage(`${words.rounds} has to be between 1 and 12.`);
       return;
     }
     if (thrown != null && landed != null && landed > thrown) {
-      setStatusMessage('You cannot land more than you threw. Check those two numbers.');
+      setStatusMessage(words.landedOverThrown);
       return;
     }
     if (wholeThrown != null && wholeLanded != null && wholeLanded > wholeThrown) {
@@ -672,11 +846,11 @@ export default function SparringTelemetryPage() {
       return;
     }
     if (wholeThrown != null && thrown != null && wholeThrown < thrown) {
-      setStatusMessage(`All punches thrown can't be fewer than the ${PUNCH_TYPE_PLURAL[punchType]} you threw above. Check those numbers.`);
+      setStatusMessage(`All punches thrown can't be fewer than the ${PUNCH_TYPE_PLURAL[punchType]} ${words.threw} above. Check those numbers.`);
       return;
     }
     if (wholeLanded != null && landed != null && wholeLanded < landed) {
-      setStatusMessage(`All punches landed can't be fewer than the ${PUNCH_TYPE_PLURAL[punchType]} you landed above. Check those numbers.`);
+      setStatusMessage(`All punches landed can't be fewer than the ${PUNCH_TYPE_PLURAL[punchType]} ${words.landed} above. Check those numbers.`);
       return;
     }
     if (wholeMinutes != null && (!Number.isFinite(wholeMinutes) || wholeMinutes < 1 || wholeMinutes > MINUTES_WORKED_MAX)) {
@@ -685,17 +859,25 @@ export default function SparringTelemetryPage() {
     }
 
     setIsSubmitting(true);
-    const contextId = `sparring_${Date.now()}`;
-    const observedAt = new Date().toISOString();
+    /* 20H-F2: a retry for the same athlete continues the entry the partial
+       save started, so nothing already stored is sent or stored again. */
+    const pending = retry && retry.athleteId === athleteId ? retry : null;
+    const contextId = pending?.contextId ?? `sparring_${Date.now()}`;
+    const observedAt = pending?.observedAt ?? new Date().toISOString();
+    /* The athlete this save is for, fixed now: the picker is locked while it
+       runs, and its "Saved to" line names this athlete whatever happens next. */
+    const subject = athleteId;
+    const savedForName = subjectName;
 
     try {
       const {
         ok, savedCount, safetyReviewRaised, safetyReviewLesson, restrictionRefused, onlyRestrictionRefused,
-        restrictionMessage,
+        restrictionMessage, sentCount, stored, changedStored,
       } = await submitDeepTrackObservations({
-        athleteId,
+        athleteId: subject,
         contextId,
         observedAt,
+        stored: pending?.stored ?? new Map(),
         totalRoundsCompleted: rounds,
         contactLevel,
         punchType,
@@ -711,11 +893,27 @@ export default function SparringTelemetryPage() {
         minutesWorked: wholeMinutes,
       });
 
-      if (savedCount === 0) {
-        setStatusMessage('Nothing saved. None of this got through -- check your connection '
-          + 'and put it in again.');
+      // Finished: everything is on record, or all that is not was refused for
+      // a medical restriction (the lines that say "do not put it in again").
+      const finished = ok || (restrictionRefused && onlyRestrictionRefused);
+      // Kept until finished, nothing-saved included: a POST whose answer was
+      // lost may still have stored, and the same key finds that row.
+      setRetry(finished ? null : { athleteId: subject, contextId, observedAt, stored });
+      if (savedCount > 0) setSavedTick((tick) => tick + 1);
+      const priorStored = (pending?.stored.size ?? 0) > 0;
+      const notResent = [...new Set(changedStored.map((key) => STORED_KEY_LABEL[key.slice(contextId.length + 1)] ?? 'a box'))];
+      const notResentLine = notResent.length > 0
+        ? ` Already on record from the first try, so not sent again: ${notResent.join(', ')}. A count can be changed with Fix a number below.`
+        : '';
+
+      if (savedCount === 0 && sentCount > 0 && !(priorStored && finished)) {
+        setStatusMessage((priorStored
+          ? `Some of it saved, some did not -- check your connection. What went through is on ${words.record}.`
+          : 'Nothing saved. None of this got through -- check your connection '
+            + 'and put it in again.') + notResentLine);
         return;
       }
+      if (finished && actor === 'staff') clearForm();
 
       const timestamp = formatGymTimeOfDay(new Date()) ?? '';
       setLastSubmitted(timestamp);
@@ -729,7 +927,7 @@ export default function SparringTelemetryPage() {
           + 'your coach has been asked to look at it. What you wrote is kept -- do not put it in again.'
           + (safetyReviewLesson ? ` ${safetyReviewLesson}` : '')
         : actor === 'staff'
-          ? `Saved to ${subjectName ?? 'this athlete'}'s training record.`
+          ? `Saved to ${savedForName ?? 'this athlete'}'s training record.`
           : 'Saved to your training record.';
 
       // P22b: a USA Boxing medical restriction refused the contact numbers
@@ -738,15 +936,16 @@ export default function SparringTelemetryPage() {
       if (restrictionRefused) {
         setStatusMessage('The contact numbers were not saved: a USA Boxing medical restriction is on file. '
           + (onlyRestrictionRefused
-            ? 'Everything else is on your record -- do not put it in again.'
-            : 'Some of the rest did not save either -- check your connection. What went through is on your record.')
-          + (restrictionMessage ? ` ${restrictionMessage}` : ''));
+            ? `Everything else is on ${words.record} -- do not put it in again.`
+            : `Some of the rest did not save either -- check your connection. What went through is on ${words.record}.`)
+          + (restrictionMessage ? ` ${restrictionMessage}` : '') + notResentLine);
         return;
       }
 
-      setStatusMessage(ok
+      setStatusMessage((ok
         ? savedMessage + (restrictionMessage ? ` ${restrictionMessage}` : '')
-        : 'Some of it saved, some did not -- check your connection. What went through is on your record.');
+        : `Some of it saved, some did not -- check your connection. What went through is on ${words.record}.`)
+        + notResentLine);
     } finally {
       setIsSubmitting(false);
     }
@@ -856,8 +1055,8 @@ export default function SparringTelemetryPage() {
                   <select
                     id="subjectAthlete"
                     value={athleteId ?? ''}
-                    onChange={(event) => setAthleteId(event.target.value || null)}
-                    disabled={rosterState !== 'loaded' || authorizedAthletes.length === 0}
+                    onChange={(event) => chooseAthlete(event.target.value || null)}
+                    disabled={isSubmitting || rosterState !== 'loaded' || authorizedAthletes.length === 0}
                     className="select input--kiosk"
                   >
                     <option value="">
@@ -890,7 +1089,7 @@ export default function SparringTelemetryPage() {
 
             <div className="grid gap-[var(--s5)] sm:grid-cols-2">
               <div className="field">
-                <label htmlFor="roundsCompleted" className="t-label">Rounds you finished</label>
+                <label htmlFor="roundsCompleted" className="t-label">{words.rounds}</label>
                 <input
                   id="roundsCompleted"
                   type="number"
@@ -946,7 +1145,7 @@ export default function SparringTelemetryPage() {
 
             <div className="grid gap-[var(--s5)] sm:grid-cols-3">
               <div className="field">
-                <label htmlFor="punchType" className="t-label">Punch you threw most</label>
+                <label htmlFor="punchType" className="t-label">{words.punchType}</label>
                 <select
                   id="punchType"
                   value={punchType}
@@ -986,7 +1185,7 @@ export default function SparringTelemetryPage() {
 
             <div className="grid gap-[var(--s5)] sm:grid-cols-2">
               <div className="field">
-                <label htmlFor="punchesAbsorbed" className="t-label">Punches you took</label>
+                <label htmlFor="punchesAbsorbed" className="t-label">{words.taken}</label>
                 <input
                   id="punchesAbsorbed"
                   type="number"
@@ -1000,11 +1199,11 @@ export default function SparringTelemetryPage() {
                 {/* What counts as taken (OD-2026-12-02-005 item 5): every
                     contact, blocked and glancing included. */}
                 <p id="punchesAbsorbedMeaning" className="m-0 text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
-                  Every punch that touched you, blocked and glancing ones included.
+                  {words.takenMeaning}
                 </p>
               </div>
               <div className="field">
-                <label htmlFor="bodyWeight" className="t-label">Your weight (kg, if you want)</label>
+                <label htmlFor="bodyWeight" className="t-label">{words.weight}</label>
                 <input
                   id="bodyWeight"
                   type="number"
@@ -1075,7 +1274,7 @@ export default function SparringTelemetryPage() {
                 onChange={(event) => setFocusAchieved(event.target.checked)}
                 className="h-[21px] w-[21px] accent-[var(--brass-600)]"
               />
-              <span>I did the thing we were working on</span>
+              <span>{words.focus}</span>
             </label>
 
             <div className="field">
@@ -1085,7 +1284,7 @@ export default function SparringTelemetryPage() {
                 value={recoveryNotes}
                 onChange={(event) => setRecoveryNotes(event.target.value)}
                 maxLength={RECOVERY_NOTES_MAX_LENGTH}
-                placeholder="How you felt after, anything that hurt, anything you want to work on..."
+                placeholder={words.notesPlaceholder}
                 className="textarea input--kiosk h-[89px]"
               />
             </div>
@@ -1102,7 +1301,7 @@ export default function SparringTelemetryPage() {
           <aside className="mat-leather grid gap-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s5)]">
             <div className="grid gap-[var(--s2)]">
               <p className="t-eyebrow m-0">Where this stands</p>
-              <p className="m-0 text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-200)]" role="status">{statusMessage}</p>
+              <p className="m-0 text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-200)]" role="status">{statusMessage ?? words.idle}</p>
             </div>
 
             <div className="grid gap-[var(--s4)] sm:grid-cols-2">
@@ -1137,7 +1336,7 @@ export default function SparringTelemetryPage() {
           so the previous child's entries -- including a list or a fix still
           in flight when the picker changed -- can never appear under the new
           one. A late response lands on the unmounted instance and is dropped. */}
-      <FixSparringEntry key={athleteId ?? 'no-athlete'} athleteId={athleteId} />
+      <FixSparringEntry key={athleteId ?? 'no-athlete'} athleteId={athleteId} words={words} savedTick={savedTick} />
 
       {/* Reuses PrintSheet's gym identity -- same fix as
           coach/environment/passbook-check/page.tsx, same reason. */}

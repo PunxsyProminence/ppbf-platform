@@ -1092,6 +1092,11 @@ export default function CoachSparringExposurePage() {
                         {entry.contact_stage ? ` · ${humanizeContactLevel(entry.contact_stage)}` : ''}
                         {' · '}{minSec(entry.time_under_impact_sec)}
                         {entry.round_equivalent ? ` · ${Number(entry.round_equivalent)} rounds` : ''}
+                        {/* 20H-F7: the partner this segment was saved with, named from the
+                            roster this page already reads; never shown by id. */}
+                        {entry.partner_athlete_id
+                          ? ` · partner ${athletes.find((a) => a.athlete_id === entry.partner_athlete_id)?.full_name ?? 'not on your list'}`
+                          : ''}
                       </p>
                       <p>
                         Intensity {label(INTENSITIES, entry.coach_observed_intensity)} · head contact{' '}

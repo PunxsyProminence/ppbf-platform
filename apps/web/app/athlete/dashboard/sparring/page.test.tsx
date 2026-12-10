@@ -1089,3 +1089,339 @@ describe('fix a number, clearing a box (Codex review on #1729; OD-2026-12-02-005
     expect(posts).toEqual([expect.objectContaining({ kind: 'punch_absorbed', value: 0, supersedesObservationId: 'obs-taken' })]);
   });
 });
+
+// SPAR-2 (REVIEW-3P round 20, walk 20; Overwatch GO on #2552). A coach can
+// never file one athlete's numbers on another (20H-F3); a retry after a partial
+// save stores each number once (20H-F2); an open recent-entries list shows what
+// was just saved (20H-F4); a rounds fix replaces contact rounds too (20H-F1);
+// the coach's form speaks about the athlete (walk 20 "New 2").
+describe('SPAR-2', () => {
+  const ROSTER = [
+    { athlete_id: 'ath-rosa', full_name: 'Rosa Delgado' },
+    { athlete_id: 'ath-marcus', full_name: 'Marcus Webb' },
+  ];
+  let posts: Array<Record<string, unknown>>;
+  let gets: string[];
+
+  /** The answer to one POST: by default ok. `hold` is awaited first. */
+  type Answer = { ok?: boolean; status?: number; payload?: Record<string, unknown>; hold?: Promise<void> };
+
+  function install(options: {
+    role?: 'athlete' | 'coach';
+    answer?: (body: Record<string, unknown>, index: number) => Answer;
+    entries?: unknown[];
+  } = {}) {
+    posts = [];
+    gets = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(SESSION_PATH)) {
+        return {
+          ok: true,
+          json: async () => (options.role === 'coach'
+            ? { authenticated: true, role: 'coach', athlete_id: null }
+            : { authenticated: true, role: 'athlete', athlete_id: 'athlete-001' }),
+        } as Response;
+      }
+      if (url.includes('/api/pilot/coach/athletes')) {
+        return { ok: true, json: async () => ({ ok: true, items: ROSTER }) } as Response;
+      }
+      if (init?.method === 'GET') {
+        gets.push(url);
+        return { ok: true, json: async () => ({ ok: true, entries: options.entries ?? [] }) } as Response;
+      }
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      const index = posts.length;
+      posts.push(body);
+      const answer = options.answer?.(body, index) ?? {};
+      if (answer.hold) await answer.hold;
+      return {
+        ok: answer.ok ?? true,
+        status: answer.status ?? (answer.ok === false ? 500 : 200),
+        json: async () => answer.payload ?? { ok: true },
+      } as Response;
+    }) as unknown as typeof fetch;
+    return render(<SparringTelemetryPage />);
+  }
+
+  const logButton = () => screen.getByRole('button', { name: /Log This Session|Saving/ }) as HTMLButtonElement;
+  const picker = () => screen.getByLabelText('Which athlete is this for') as HTMLSelectElement;
+  const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+  const status = () => screen.getByText((_, node) => node?.getAttribute('role') === 'status' && node.tagName === 'P'
+    && node.closest('aside') !== null);
+
+  async function ready() {
+    await waitFor(() => expect(logButton().disabled).toBe(false));
+  }
+
+  async function pickAthlete(id: string) {
+    fireEvent.change(picker(), { target: { value: id } });
+    await ready();
+  }
+
+  function fillCoachBoxes() {
+    fireEvent.change(box('Rounds they finished'), { target: { value: '6' } });
+    fireEvent.change(box('Thrown'), { target: { value: '40' } });
+    fireEvent.change(box('Landed'), { target: { value: '12' } });
+    fireEvent.change(box('Punches they took'), { target: { value: '9' } });
+    fireEvent.change(box('Their weight (kg, if you want)'), { target: { value: '61' } });
+    fireEvent.change(screen.getByLabelText('Notes on how it went'), { target: { value: 'Sore left hand' } });
+    fireEvent.click(screen.getByLabelText('Moderate'));
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  describe('20H-F3: one athlete\'s numbers are never filed on another', () => {
+    test('changing the athlete clears every box', async () => {
+      install({ role: 'coach' });
+      await screen.findByLabelText('Which athlete is this for');
+      await pickAthlete('ath-rosa');
+      fillCoachBoxes();
+      await pickAthlete('ath-marcus');
+
+      for (const label of ['Rounds they finished', 'Thrown', 'Landed', 'Punches they took', 'Their weight (kg, if you want)', 'Notes on how it went']) {
+        expect(box(label).value).toBe('');
+      }
+      expect((screen.getByLabelText('Moderate') as HTMLInputElement).checked).toBe(false);
+    });
+
+    test('after saving for one athlete, picking another and pressing Log sends none of the first one\'s numbers', async () => {
+      const { container } = install({ role: 'coach' });
+      await screen.findByLabelText('Which athlete is this for');
+      await pickAthlete('ath-rosa');
+      fillCoachBoxes();
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(status().textContent).toMatch(/Saved to Rosa Delgado's training record/));
+      // A finished save clears the numbers.
+      expect(box('Thrown').value).toBe('');
+      expect(box('Rounds they finished').value).toBe('');
+      const forRosa = posts.length;
+
+      await pickAthlete('ath-marcus');
+      // The line about the last athlete does not stand over the next one.
+      expect(status().textContent).not.toMatch(/Rosa/);
+      expect(screen.getByText('Nothing logged yet')).toBeTruthy();
+
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(status().textContent).toMatch(/Saved to Marcus Webb's training record/));
+      const forMarcus = posts.slice(forRosa);
+      expect(new Set(forMarcus.map((post) => post.athleteId))).toEqual(new Set(['ath-marcus']));
+      expect(forMarcus.filter((post) => post.value !== null && post.kind !== 'focus_achieved')).toEqual([]);
+      expect(forMarcus.map((post) => post.kind)).not.toEqual(expect.arrayContaining(['body_weight']));
+      expect(forMarcus.map((post) => post.kind)).not.toEqual(expect.arrayContaining(['recovery_notes']));
+    });
+
+    test('the picker is locked while a save runs, and the save lands on the athlete it started for', async () => {
+      let release: () => void = () => {};
+      const hold = new Promise<void>((resolve) => { release = resolve; });
+      const { container } = install({ role: 'coach', answer: () => ({ hold }) });
+      await screen.findByLabelText('Which athlete is this for');
+      await pickAthlete('ath-rosa');
+      fireEvent.change(box('Thrown'), { target: { value: '40' } });
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+
+      await waitFor(() => expect(picker().disabled).toBe(true));
+      fireEvent.change(picker(), { target: { value: 'ath-marcus' } });
+      expect(picker().value).toBe('ath-rosa');
+
+      release();
+      await waitFor(() => expect(status().textContent).toMatch(/Saved to Rosa Delgado's training record/));
+      expect(new Set(posts.map((post) => post.athleteId))).toEqual(new Set(['ath-rosa']));
+      expect(picker().disabled).toBe(false);
+    });
+
+    test('an athlete\'s own finished save keeps the numbers, as before', async () => {
+      const { container } = install();
+      await ready();
+      fireEvent.change(box('Thrown'), { target: { value: '40' } });
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await screen.findByText('Saved to your training record.');
+      expect(box('Thrown').value).toBe('40');
+    });
+  });
+
+  describe('20H-F2: a retry after a partial save stores each number once', () => {
+    test('the retry continues the same entry and sends only what was not stored', async () => {
+      let firstTry = true;
+      const { container } = install({
+        answer: (body) => ({ ok: !(firstTry && (body.kind === 'punch_landed' || body.kind === 'active_time')) }),
+      });
+      await ready();
+      fireEvent.change(box('Thrown'), { target: { value: '40' } });
+      fireEvent.change(box('Landed'), { target: { value: '12' } });
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await screen.findByText(/Some of it saved, some did not/);
+      const first = [...posts];
+      const failedKeys = first
+        .filter((post) => post.kind === 'punch_landed' || post.kind === 'active_time')
+        .map((post) => post.idempotencyKey);
+
+      firstTry = false;
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await screen.findByText('Saved to your training record.');
+      const second = posts.slice(first.length);
+
+      expect(second.map((post) => post.idempotencyKey).sort()).toEqual([...failedKeys].sort());
+      expect(new Set(second.map((post) => post.contextId))).toEqual(new Set([first[0].contextId]));
+      expect(new Set(second.map((post) => post.observedAt))).toEqual(new Set([first[0].observedAt]));
+      // Across both presses, every key went out until it was stored, and no stored key twice.
+      const storedKeys = [...first.filter((post) => !failedKeys.includes(post.idempotencyKey)), ...second]
+        .map((post) => post.idempotencyKey);
+      expect(new Set(storedKeys).size).toBe(storedKeys.length);
+    });
+
+    test('a box already stored and then changed is not resent, and is named', async () => {
+      let firstTry = true;
+      const { container } = install({
+        answer: (body) => ({ ok: !(firstTry && body.kind === 'punch_landed') }),
+      });
+      await ready();
+      fireEvent.change(box('Thrown'), { target: { value: '40' } });
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await screen.findByText(/Some of it saved, some did not/);
+      const firstCount = posts.length;
+
+      firstTry = false;
+      fireEvent.change(box('Thrown'), { target: { value: '41' } });
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(status().textContent).toMatch(/not sent again: Thrown/));
+      expect(posts.slice(firstCount).map((post) => post.kind)).not.toContain('punch_attempted');
+    });
+
+    test('after nothing saved, the retry keeps the entry, so an answer lost in transit is not stored twice', async () => {
+      let firstTry = true;
+      const { container } = install({ answer: () => ({ ok: !firstTry }) });
+      await ready();
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await screen.findByText(/Nothing saved/);
+      const first = [...posts];
+
+      firstTry = false;
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await screen.findByText('Saved to your training record.');
+      expect(posts.slice(first.length).map((post) => post.idempotencyKey).sort())
+        .toEqual(first.map((post) => post.idempotencyKey).sort());
+    });
+
+    test('a finished save starts the next press as a new entry', async () => {
+      const { container } = install();
+      await ready();
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await screen.findByText('Saved to your training record.');
+      const first = posts[0].contextId;
+      const firstCount = posts.length;
+      await new Promise((resolve) => { setTimeout(resolve, 5); });
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(posts.length).toBe(firstCount * 2));
+      expect(new Set(posts.slice(firstCount).map((post) => post.contextId)).has(first)).toBe(false);
+    });
+  });
+
+  test('20H-F4: an open recent-entries list is read again after a save', async () => {
+    const { container } = install();
+    const show = () => screen.getByRole('button', { name: 'Show recent entries' }) as HTMLButtonElement;
+    await waitFor(() => expect(show().disabled).toBe(false));
+    fireEvent.click(show());
+    await waitFor(() => expect(gets).toHaveLength(1));
+
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await screen.findByText('Saved to your training record.');
+    await waitFor(() => expect(gets).toHaveLength(2));
+  });
+
+  test('20H-F4: a closed list is not read by a save', async () => {
+    const { container } = install();
+    await ready();
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await screen.findByText('Saved to your training record.');
+    expect(gets).toHaveLength(0);
+  });
+
+  describe('20H-F1: fixing the rounds replaces contact rounds too', () => {
+    const at = '2026-10-17T15:00:00.000Z';
+    const entryWith = (contactRounds: number | null) => ({
+      contextId: 'sparring_1000',
+      observedAt: at,
+      observations: [
+        { observationId: 'obs-contact-rounds', kind: 'contact_rounds', value: contactRounds, unit: 'count', dimensions: { opponentStance: 'Orthodox' }, observedAt: at },
+        { observationId: 'obs-rounds', kind: 'round_count', value: 6, unit: 'count', dimensions: { scope: 'session_total' }, observedAt: at },
+        { observationId: 'obs-thrown', kind: 'punch_attempted', value: 10, unit: 'count', dimensions: { punchType: 'Jab' }, observedAt: at },
+      ],
+    });
+
+    async function fixRounds(value: string, options: Parameters<typeof install>[0]) {
+      install(options);
+      const show = () => screen.getByRole('button', { name: 'Show recent entries' }) as HTMLButtonElement;
+      await waitFor(() => expect(show().disabled).toBe(false));
+      fireEvent.click(show());
+      const section = screen.getByRole('region', { name: 'Fix a number' });
+      fireEvent.click(await within(section).findByRole('button', { name: 'Fix' }));
+      // Contact rounds is not a box of its own.
+      expect(within(section).getAllByRole('spinbutton')).toHaveLength(2);
+      fireEvent.change(within(section).getByLabelText('Rounds you finished'), { target: { value } });
+      fireEvent.click(within(section).getByRole('button', { name: 'Save fix' }));
+      return section;
+    }
+
+    test('contact rounds equal to the old rounds is replaced first, then the rounds', async () => {
+      const section = await fixRounds('4', { entries: [entryWith(6)] });
+      await within(section).findByText(/Fixed\./);
+      expect(posts).toEqual([
+        expect.objectContaining({ kind: 'contact_rounds', value: 4, supersedesObservationId: 'obs-contact-rounds', dimensions: { opponentStance: 'Orthodox' } }),
+        expect.objectContaining({ kind: 'round_count', value: 4, supersedesObservationId: 'obs-rounds' }),
+      ]);
+    });
+
+    test('a blank contact rounds (contact not answered, or rounds blank) stays as it is', async () => {
+      const section = await fixRounds('4', { entries: [entryWith(null)] });
+      await within(section).findByText(/Fixed\./);
+      expect(posts.map((post) => post.kind)).toEqual(['round_count']);
+    });
+
+    test('a contact rounds the route refuses for a medical restriction stops the fix before the rounds change, and says why', async () => {
+      const section = await fixRounds('8', {
+        entries: [entryWith(6)],
+        answer: (body) => (body.kind === 'contact_rounds'
+          ? { ok: false, status: 403, payload: { ok: false, code: 'MEDICAL_RESTRICTION', error: 'Not saved: restriction.' } }
+          : {}),
+      });
+      await within(section).findByText(/That fix did not save: a USA Boxing medical restriction is on file/);
+      expect(posts.map((post) => post.kind)).toEqual(['contact_rounds']);
+    });
+  });
+
+  describe('walk 20 "New 2": the coach\'s form speaks about the athlete', () => {
+    test('staff mode labels the boxes in the third person', async () => {
+      install({ role: 'coach' });
+      await screen.findByLabelText('Which athlete is this for');
+      for (const label of ['Rounds they finished', 'Punch they threw most', 'Punches they took', 'Their weight (kg, if you want)', 'They did the thing we were working on']) {
+        expect(screen.getByLabelText(label)).toBeTruthy();
+      }
+      expect(screen.getByText('Every punch that touched them, blocked and glancing ones included.')).toBeTruthy();
+      for (const label of ['Rounds you finished', 'Punch you threw most', 'Punches you took', 'Your weight (kg, if you want)', 'I did the thing we were working on']) {
+        expect(screen.queryByLabelText(label)).toBeNull();
+      }
+    });
+
+    test('staff mode checks speak about the athlete too', async () => {
+      const { container } = install({ role: 'coach' });
+      await screen.findByLabelText('Which athlete is this for');
+      await pickAthlete('ath-rosa');
+      fireEvent.change(box('Thrown'), { target: { value: '3' } });
+      fireEvent.change(box('Landed'), { target: { value: '5' } });
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(status().textContent).toBe('They cannot land more than they threw. Check those two numbers.'));
+      expect(posts).toEqual([]);
+    });
+
+    test('the athlete\'s own view keeps "you"', async () => {
+      install();
+      await ready();
+      for (const label of ['Rounds you finished', 'Punch you threw most', 'Punches you took', 'Your weight (kg, if you want)', 'I did the thing we were working on']) {
+        expect(screen.getByLabelText(label)).toBeTruthy();
+      }
+    });
+  });
+});
