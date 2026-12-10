@@ -57,7 +57,7 @@ One rule, the PR a rule: a read is held with the person (or plan) it was asked f
   - The drafts, published and retracted lists carry no playback and are unchanged.
 
 **Server binding (question below; A recommended).**
-- floor-hours: the POST takes an optional `person_account_id`. When given, `recordActivityAdjustment` inserts only if the activity is that person's (`insert … select … where exists (pilot.activity_log … person_account_id = $n)`); otherwise it refuses with the route's existing error path.
+- floor-hours: the POST takes an optional `person_account_id`. When given, `recordActivityAdjustment` inserts only if the activity is that person's (`insert … select … where exists (pilot.activity_log … person_account_id = $n)`); otherwise it refuses with the route's existing error path. *Built as:* a read before the insert, through `pilot.v_activity_effective_minutes` (the view the screen lists a person's sessions from), refused with 409 `ACTIVITY_PERSON_MISMATCH`. The raw table is not read, because the CT-13 guard (`attendancePrecedence.test.ts`) refuses a new reader of it.
 - floor-groups: `remove` takes an optional `group_id`. When given, the delete matches only that group of that plan, and nothing deleted answers the route's existing `hiddenNotFound()`.
 - Both are optional, so every existing caller's save keeps its meaning.
 
