@@ -163,8 +163,9 @@ function ConsentConsole() {
   // The athlete a save is running for; null when none is. The outcome of a
   // save is held with its athlete too, and shown only under that athlete.
   const [savingFor, setSavingFor] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<{ athleteId: string; text: string } | null>(null);
-  const [saved, setSaved] = useState<{ athleteId: string; text: string } | null>(null);
+  // Keyed by athlete: a save for one athlete never replaces or clears
+  // another athlete's outcome.
+  const [outcomes, setOutcomes] = useState<Record<string, { tone: 'saved' | 'refused'; text: string }>>({});
 
   // The empty register's invite has to land somewhere on THIS page: an empty
   // state that only tells you to go and do it elsewhere is not a front desk.
@@ -288,8 +289,11 @@ function ConsentConsole() {
     const forAthlete = athleteId;
     const formStart = formStarts.current;
     setSavingFor(forAthlete);
-    setSaveError(null);
-    setSaved(null);
+    setOutcomes((previous) => {
+      const next = { ...previous };
+      delete next[forAthlete];
+      return next;
+    });
     try {
       const response = await fetch(`${apiBase()}/api/pilot/intake/domain-upsert`, {
         method: 'POST',
@@ -317,7 +321,7 @@ function ConsentConsole() {
       if (!response.ok) {
         throw new Error(payload.error || 'That could not be recorded.');
       }
-      setSaved({ athleteId: forAthlete, text: 'Recorded.' });
+      setOutcomes((previous) => ({ ...previous, [forAthlete]: { tone: 'saved', text: 'Recorded.' } }));
       // Only if the desk is still on this athlete: otherwise the form already
       // belongs to the next one, and the next one's register is being read.
       if (pickedRef.current === forAthlete) {
@@ -328,7 +332,8 @@ function ConsentConsole() {
         await loadWaivers(forAthlete);
       }
     } catch (error) {
-      setSaveError({ athleteId: forAthlete, text: error instanceof Error ? error.message : 'That could not be recorded.' });
+      const text = error instanceof Error ? error.message : 'That could not be recorded.';
+      setOutcomes((previous) => ({ ...previous, [forAthlete]: { tone: 'refused', text } }));
     } finally {
       setSavingFor(null);
     }
@@ -535,16 +540,16 @@ function ConsentConsole() {
                   which is why #514 moved the needs-review cell onto one, and
                   the glyph plus the uppercase label keep Law 3. The two alerts
                   on this page that ARE .alert both stand on the wall. */}
-              {saveError?.athleteId === athleteId ? (
+              {outcomes[athleteId]?.tone === 'refused' ? (
                 <div role="alert" className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
                   <span className="badge badge--restricted"><i aria-hidden="true">▲</i>Not recorded</span>
-                  <p className="t-body">{saveError.text}</p>
+                  <p className="t-body">{outcomes[athleteId].text}</p>
                 </div>
               ) : null}
-              {saved?.athleteId === athleteId ? (
+              {outcomes[athleteId]?.tone === 'saved' ? (
                 <div role="status" className="mt-[var(--s4)] flex flex-wrap items-center gap-[var(--s3)]">
                   <span className="badge badge--cleared"><i aria-hidden="true">✓</i>On file</span>
-                  <p className="t-body">{saved.text}</p>
+                  <p className="t-body">{outcomes[athleteId].text}</p>
                 </div>
               ) : null}
             </>

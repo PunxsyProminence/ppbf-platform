@@ -101,7 +101,7 @@ export default function AthleteConsentAuditPage() {
   const [isSaving, setIsSaving] = useState(false);
   // Held with the athlete and guardian it was for, and shown only while that
   // guardian is the one in the open recorder (CONSENTFIX-1).
-  const [formError, setFormError] = useState<{ athleteId: string; parentId: string; text: string } | null>(null);
+  const [formError, setFormError] = useState<{ athleteId: string; parentId: string; guardianName: string; text: string } | null>(null);
   /* The recorder as it stands now, for code that answers after an await: a
      save or a re-read that returns once the desk has moved to another athlete
      or guardian must not close, or write into, that other one's form. */
@@ -157,7 +157,7 @@ export default function AthleteConsentAuditPage() {
     })();
   }, [load]);
 
-  function openRecorder(item: OrganizationConsentRow, preferParentId?: string) {
+  function openRecorder(item: OrganizationConsentRow, preferParentId?: string, keepFormError = false) {
     setOpenAthleteId(item.athlete_id);
     setAddingForAthleteId(null);
     // Preselect the guardian just added, else the first guardian still
@@ -167,7 +167,7 @@ export default function AthleteConsentAuditPage() {
     const missing = item.per_guardian.find((g) => !g.consented);
     setSelectedParentId((preferred ?? missing ?? item.per_guardian[0])?.parent_id ?? '');
     resetPaperDecision();
-    setFormError(null);
+    if (!keepFormError) setFormError(null);
   }
 
   /* The paper decision's defaults, in one place. Run on opening the recorder
@@ -192,17 +192,23 @@ export default function AthleteConsentAuditPage() {
      linked (removed here, or by someone else), the form would send that
      guardian's id under another guardian's name with the old decision. It is
      opened again on the guardians that remain, with the defaults; closed if
-     nobody remains to record against. */
-  function reconcileRecorder(fresh: OrganizationConsentRow[] | null) {
+     nobody remains to record against. After a REFUSED save it is never
+     closed: the refusal shows inside the recorder, and closing it would hide
+     that nothing was recorded (an athlete who turned 18, say). If nobody
+     remains, the guardian is cleared, so Record cannot send the old id. */
+  function reconcileRecorder(fresh: OrganizationConsentRow[] | null, afterRefusal = false) {
     const current = recorderRef.current;
     if (!fresh || current.athleteId === null) return;
     const row = fresh.find((candidate) => candidate.athlete_id === current.athleteId);
     if (!row || row.consent_basis === 'own' || row.per_guardian.length === 0) {
-      setOpenAthleteId(null);
+      if (!afterRefusal) setOpenAthleteId(null);
+      else if (row && row.per_guardian.length === 0) setSelectedParentId('');
       return;
     }
     if (!row.per_guardian.some((guardian) => guardian.parent_id === current.parentId)) {
-      openRecorder(row);
+      // A refusal for the guardian who is gone is kept: it shows, under that
+      // guardian's name, in the recorder opened on the ones that remain.
+      openRecorder(row, undefined, true);
     }
   }
 
@@ -308,6 +314,8 @@ export default function AthleteConsentAuditPage() {
   async function submitConsent(athleteId: string) {
     // The guardian this save is for, fixed at the press.
     const parentId = selectedParentId;
+    const pressedGuardian = items?.find((row) => row.athlete_id === athleteId)?.per_guardian.find((g) => g.parent_id === parentId);
+    const guardianName = pressedGuardian ? guardianLabel(pressedGuardian) : 'This guardian';
     setIsSaving(true);
     setFormError(null);
     try {
@@ -339,18 +347,21 @@ export default function AthleteConsentAuditPage() {
       const current = recorderRef.current;
       if (current.athleteId === athleteId && current.parentId === parentId) {
         setOpenAthleteId(null);
+        // Said now, not at the next commit: the re-read below must not find
+        // this recorder still open.
+        recorderRef.current = { athleteId: null, parentId: '' };
       }
       // Re-read rather than patching local state: whether this athlete is now
       // cleared depends on EVERY guardian (under 18), which only the server knows.
       reconcileRecorder(await load());
     } catch (error) {
-      setFormError({ athleteId, parentId, text: error instanceof Error ? error.message : 'That could not be recorded.' });
+      setFormError({ athleteId, parentId, guardianName, text: error instanceof Error ? error.message : 'That could not be recorded.' });
       // RE-READ EVEN ON FAILURE. A consent change and its takedown of published
       // video now commit together or not at all, so a 500 normally means
       // nothing changed; re-reading anyway keeps the table on what the server
       // holds rather than on what this screen assumed. The refusals that wrote
       // nothing simply re-read the same state.
-      reconcileRecorder(await load());
+      reconcileRecorder(await load(), true);
     } finally {
       setIsSaving(false);
     }
@@ -769,12 +780,22 @@ export default function AthleteConsentAuditPage() {
                                 </p>
                               ) : null}
 
-                              {formError && formError.athleteId === item.athlete_id && formError.parentId === selectedParentId ? (
+                              {/* Shown for the guardian it belongs to; and, when that
+                                  guardian is no longer linked, under their name, so
+                                  a refusal is never lost to the reopened form. */}
+                              {formError &&
+                              formError.athleteId === item.athlete_id &&
+                              (formError.parentId === selectedParentId ||
+                                !item.per_guardian.some((g) => g.parent_id === formError.parentId)) ? (
                                 <div role="alert" className="alert alert--warning">
                                   <span className="alert-icon" aria-hidden="true">▲</span>
                                   <div className="alert-body">
                                     <p className="alert-title">Attention</p>
-                                    <p className="alert-msg">{formError.text}</p>
+                                    <p className="alert-msg">
+                                      {formError.parentId === selectedParentId
+                                        ? formError.text
+                                        : `Not recorded for ${formError.guardianName}: ${formError.text}`}
+                                    </p>
                                   </div>
                                 </div>
                               ) : null}

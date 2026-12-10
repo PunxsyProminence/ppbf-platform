@@ -563,6 +563,37 @@ describe('a change of athlete (CONSENTFIX-1)', () => {
     expect(screen.getByText('Not recorded')).toBeTruthy();
   });
 
+  test("a save for another athlete does not erase this athlete's refusal", async () => {
+    const upsertA = deferred<Response>();
+    const base = mockApi();
+    let upserts = 0;
+    const fetchMock = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/domain-upsert')) {
+        upserts += 1;
+        return upserts === 1 ? upsertA.promise : jsonResponse({ ok: true, entity_id: 'waiver-2' });
+      }
+      return base(url, init);
+    });
+    await renderAndPickAthlete(fetchMock);
+
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'A Signer' } });
+    fireEvent.click(screen.getByRole('button', { name: /record consent/i }));
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-002' } });
+    upsertA.resolve(jsonResponse({ error: 'Refused for athlete one' }, false));
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: /record consent for sample athlete two/i }) as HTMLButtonElement).disabled).toBe(true),
+    );
+    fireEvent.change(screen.getByLabelText('Who signed'), { target: { value: 'B Signer' } });
+    await waitFor(() =>
+      expect((screen.getByRole('button', { name: /record consent for sample athlete two/i }) as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /record consent for sample athlete two/i }));
+    await screen.findByText('Recorded.');
+
+    fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-001' } });
+    expect(screen.getByText('Refused for athlete one')).toBeTruthy();
+  });
+
   test("a save that answers after the form was started again does not wipe the waiver typed since", async () => {
     const upsert = deferred<Response>();
     const base = mockApi();
