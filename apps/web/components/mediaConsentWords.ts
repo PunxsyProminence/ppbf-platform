@@ -40,6 +40,18 @@ export const ADULT_MEDIA_FRAMES_WORDS =
   + "such as a team video with no one tagged, a teaching video, or another athlete's video, can be sent whatever you "
   + 'choose here.';
 
+/**
+ * What "Photos only" and "No" do to playback, for the adult's own panel: the
+ * guardian header's playback sentence (GUARDIAN_PAGE_INTRO_WORDS) adapted to
+ * "you" (OD-2026-11-22-003 Q1b: the words say what the choice does). The gates
+ * are ADULT_OWN_CONSENT_WITHDRAWN and ADULT_OWN_CONSENT_EXCLUDES_VIDEO
+ * (videoPlaybackConsent.ts); they refuse in-app playback of video of the adult
+ * whoever released it. A link already issued is a 60-minute credential.
+ */
+export const ADULT_PLAYBACK_WORDS =
+  'With photos only, or if you say no, video you are filed under or tagged in cannot be played back in the gym\'s app, whoever released it, including private '
+  + 'one-to-one film your coach released; a link already given out can still play for up to an hour.';
+
 // THE ONE SENTENCE A CARD CAN LEAVE OUT. An admin can record a guardian's
 // public use from their signed paper form (OD-2026-10-09-003), and that card
 // already says "public use allowed" (app/parent/consent/page.tsx). On it, this
