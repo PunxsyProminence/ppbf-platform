@@ -27,6 +27,18 @@ export type OwnAssessmentsRead =
   | { state: 'failed' }
   | { state: 'readable'; data: OwnAssessmentsResponse };
 
+const KINDS: readonly string[] = ['jump', 'timed', 'shuttle', 'skill_rating', 'mobility'];
+
+/** Only a well-formed result is drawn; anything else is left out rather than crash the workspace. */
+function isDrawable(value: unknown): value is OwnAssessmentResult {
+  if (typeof value !== 'object' || value === null) return false;
+  const entry = value as Record<string, unknown>;
+  const number = entry.kind === 'shuttle' || entry.kind === 'skill_rating' ? entry.level : entry.value;
+  return typeof entry.kind === 'string' && KINDS.includes(entry.kind)
+    && typeof entry.test === 'string' && typeof entry.administered_on === 'string'
+    && typeof number === 'number' && Number.isFinite(number);
+}
+
 /** One read of the route per mount. A refusal and a failure both leave the tab hidden. */
 export function useOwnAssessmentResults(): OwnAssessmentsRead {
   const [read, setRead] = useState<OwnAssessmentsRead>({ state: 'loading' });
@@ -51,7 +63,14 @@ export function useOwnAssessmentResults(): OwnAssessmentsRead {
           setRead({ state: 'failed' });
           return;
         }
-        setRead({ state: 'readable', data: payload as OwnAssessmentsResponse });
+        setRead({
+          state: 'readable',
+          data: {
+            ...(payload as OwnAssessmentsResponse),
+            results: payload.results.filter(isDrawable),
+            mobility: payload.mobility.filter(isDrawable),
+          },
+        });
       } catch {
         if (!controller.signal.aborted) setRead({ state: 'failed' });
       }

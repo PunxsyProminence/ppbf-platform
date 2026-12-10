@@ -40,10 +40,14 @@ export const dynamic = 'force-dynamic';
  *
  * RESULTS ONLY, BY AN ALLOWLIST built below, never a spread of the module's
  * entry. Not sent: the staff note (conditions_note; staff-only by Jason's ATHL-1
- * Q2 ruling quoted at assessmentResults.ts and mobilityTests.ts, and by
- * intake.ts assessmentColumnsForReader), the assessor's role, ids and record
- * times, the coach's "lower than before" list and its review notes, the
- * catalog, and any account id.
+ * Q2 ruling, quoted at assessmentResults.ts and restated at mobilityTests.ts,
+ * and by intake.ts assessmentColumnsForReader), the assessor's role, ids and
+ * record times, the coach's "lower than before" list and its review notes, the
+ * catalog's protocols, methods and gym settings, and any account id. Sent on
+ * purpose: each result's test name. For a mobility reading that is the gym's
+ * own name for the test (pilot.assessment_protocols.name, one list per gym,
+ * not per athlete); a reading cannot be read without it. A result whose stored
+ * number is missing or unreadable is left out rather than shown as nothing.
  *
  * READ-ONLY. No verb writes; no audit row is written, as the sibling athlete
  * reads write none (skill-progression).
@@ -51,8 +55,19 @@ export const dynamic = 'force-dynamic';
 
 const REFUSAL_BODY = { error: 'Not available.', code: 'ASSESSMENTS_NOT_AVAILABLE' } as const;
 
+const NO_STORE = { 'Cache-Control': 'private, no-store' } as const;
+
 function refusal(): NextResponse {
-  return NextResponse.json(REFUSAL_BODY, { status: 403, headers: { 'Cache-Control': 'private, no-store' } });
+  return NextResponse.json(REFUSAL_BODY, { status: 403, headers: NO_STORE });
+}
+
+/** assertActorCanAccessAthlete refuses with an Error whose message starts "Forbidden"; anything else is a fault. */
+function isGateRefusal(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith('Forbidden');
+}
+
+function hasNumber(result: OwnAssessmentResult): boolean {
+  return Number.isFinite('value' in result ? result.value : result.level);
 }
 
 const PROTOCOL_NAMES = new Map(PPBF_ASSESSMENT_PROTOCOLS.map((p) => [p.protocol_id, p.name]));
@@ -153,14 +168,21 @@ export async function GET(request: NextRequest) {
 
     try {
       await assertActorCanAccessAthlete(principal, athleteId);
-    } catch {
-      return refusal();
+    } catch (gateError) {
+      // A refusal is the one refusal. A database fault is not a refusal: it goes
+      // to the 500 below, so an outage is not mistaken for "not an adult".
+      if (isGateRefusal(gateError)) return refusal();
+      throw gateError;
     }
     if (!(await isAdultHere(principal.organizationId, athleteId))) return refusal();
 
     const { entries, truncated } = await listAthleteAssessmentHistory(principal.organizationId, athleteId);
     const mobility = await listMobilityReadings(principal.organizationId, athleteId).then(
-      (read) => ({ mobility: read.readings.map(fromMobility), mobility_truncated: read.truncated, mobility_unavailable: false }),
+      (read) => ({
+        mobility: read.readings.map(fromMobility).filter(hasNumber),
+        mobility_truncated: read.truncated,
+        mobility_unavailable: false,
+      }),
       (error: unknown) => {
         console.error('athlete assessments: mobility read failed', error instanceof Error ? error.name : 'unknown');
         return { mobility: [], mobility_truncated: false, mobility_unavailable: true };
@@ -169,14 +191,14 @@ export async function GET(request: NextRequest) {
 
     const body: OwnAssessmentsResponse = {
       ok: true,
-      results: entries.map(fromHistory),
+      results: entries.map(fromHistory).filter(hasNumber),
       results_truncated: truncated,
       ...mobility,
     };
-    return NextResponse.json(body, { headers: { 'Cache-Control': 'private, no-store' } });
+    return NextResponse.json(body, { headers: NO_STORE });
   } catch (error) {
     // A database fault is not a refusal; it says nothing about the record either.
     console.error('athlete assessments: read failed', error instanceof Error ? error.name : 'unknown');
-    return NextResponse.json({ error: 'Unable to load assessment results.' }, { status: 500 });
+    return NextResponse.json({ error: 'Unable to load assessment results.' }, { status: 500, headers: NO_STORE });
   }
 }

@@ -451,7 +451,7 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     ],
     note:
       'Free text a staff member typed about the conditions of a test. Staff-only by Jason\'s ATHL-1 Q2 '
-      + 'ruling ("the note stays staff-only", quoted in assessmentResults.ts and mobilityTests.ts). The '
+      + 'ruling ("the note stays staff-only", quoted in assessmentResults.ts, restated in mobilityTests.ts). The '
       + 'athlete-record read selects it only for staff (assessmentColumnsForReader), and the adult athlete\'s '
       + 'own results route (20D-F1 A) builds its answer from an allowlist that leaves it out.',
   },

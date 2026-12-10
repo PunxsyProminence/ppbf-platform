@@ -152,6 +152,21 @@ describe('in the athlete workspace', () => {
     expect(await screen.findByRole('region', { name: 'Jumps' })).toBeTruthy();
   });
 
+  test('a malformed answer leaves out what cannot be drawn and keeps the workspace up', async () => {
+    assessments = {
+      status: 200,
+      body: { ...ADULT_BODY, results: [null, { kind: 'jump' }, 'x', ADULT_BODY.results[0]], mobility: [{ kind: 'mystery', test: 'x', administered_on: 'y', value: 1 }] },
+    };
+    await renderWorkspace();
+    openProgress();
+    fireEvent.click(await screen.findByRole('button', { name: 'Assessments' }));
+    const jumps = await screen.findByRole('region', { name: 'Jumps' });
+    expect(within(jumps).getAllByRole('listitem')).toHaveLength(1);
+    for (const other of ['Timed runs', '20-m shuttle', 'Skill ratings', 'Mobility']) {
+      expect(screen.queryByRole('region', { name: other })).toBeNull();
+    }
+  });
+
   test.each<[string, typeof assessments]>([
     ['refused (a minor, an unknown age, no record: one answer)', { status: 403, body: REFUSAL }],
     ['a server failure', { status: 500, body: { error: 'Unable to load assessment results.' } }],

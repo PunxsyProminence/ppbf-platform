@@ -197,7 +197,7 @@ describe('an adult reads their own results', () => {
     const { text } = await answer();
     expect(text).not.toContain(STAFF_NOTE);
     expect(text).not.toContain(ADULT_DOB);
-    expect(text).not.toContain('acct-');
+    expect(text).not.toContain('acct-'); // the caller's own account id (principal) is never echoed
     expect(text).not.toContain('asmt-');
     expect(text).not.toMatch(/"note"|"conditions_note"|"assessor_role"|"assessment_id"|"recorded_at"|"dob"|went_back|reviews/);
   });
@@ -207,9 +207,23 @@ describe('an adult reads their own results', () => {
     expect(status).toBe(200);
   });
 
-  test('on the 18th birthday (gym day) the athlete reads as an adult', async () => {
+  test('just after midnight in the gym on the 18th birthday the athlete reads as an adult; just before, not', async () => {
     mockQueryOne.mockResolvedValue({ dob: ADULT_DOB });
+    // 00:30 in New York on 2026-12-10.
+    jest.setSystemTime(new Date('2026-12-10T05:30:00.000Z'));
     expect((await answer()).status).toBe(200);
+    // 23:30 in New York on 2026-12-09 (already 2026-12-10 in UTC).
+    jest.setSystemTime(new Date('2026-12-10T04:30:00.000Z'));
+    expect((await answer()).status).toBe(403);
+  });
+
+  test('a result whose stored number is missing is left out, not sent as null', async () => {
+    mockHistory.mockResolvedValue({ entries: [{ ...HISTORY[0], value: Number.NaN }, HISTORY[1]], truncated: false });
+    mockMobility.mockResolvedValue({ readings: [{ ...MOBILITY[0], value: Number.NaN }], truncated: false });
+    const body = JSON.parse((await answer()).text);
+    expect(body.results.map((r: { kind: string }) => r.kind)).toEqual(['timed']);
+    expect(body.mobility).toEqual([]);
+    expect(JSON.stringify(body)).not.toContain('null');
   });
 
   test('a cut list says so', async () => {
@@ -284,10 +298,54 @@ describe('one refusal, the same for every cause', () => {
     expectNothingRead();
   });
 
+  test('an empty athlete_id is refused too (the page never sends one)', async () => {
+    const { status, text } = await answer('?athlete_id=');
+    expect(status).toBe(403);
+    expect(text).toBe(REFUSED);
+    expectNothingRead();
+  });
+
   test('another athlete\'s id is refused before any record is touched', async () => {
     await answer('?athlete_id=ath-2');
     expect(mockAssertAccess).not.toHaveBeenCalled();
     expect(mockQueryOne).not.toHaveBeenCalled();
+  });
+});
+
+describe('with the real access gate (only the database mocked)', () => {
+  const realGate = jest.requireActual('@/src/server/pilot/access').assertActorCanAccessAthlete;
+
+  beforeEach(() => {
+    mockAssertAccess.mockImplementation(realGate);
+  });
+
+  test('the caller\'s own live row in their own gym, an adult: 200; the gate looked in the caller\'s gym', async () => {
+    mockQueryOne.mockImplementation(async (sql: string) =>
+      (sql.includes('to_char(dob') ? { dob: ADULT_DOB } : { athlete_id: 'ath-1' }));
+    expect((await answer()).status).toBe(200);
+    expect(mockQueryOne).toHaveBeenCalledWith(expect.stringContaining('from pilot.athletes'), ['ath-1', 'org-1']);
+  });
+
+  test('no live row in the caller\'s gym: the one refusal, nothing read', async () => {
+    mockQueryOne.mockResolvedValue(null);
+    const { status, text } = await answer();
+    expect(status).toBe(403);
+    expect(text).toBe(JSON.stringify({ error: 'Not available.', code: 'ASSESSMENTS_NOT_AVAILABLE' }));
+    expectNothingRead();
+  });
+});
+
+describe('a database fault is not a refusal', () => {
+  test('a fault inside the gate is a 500 with no detail, not the 403 a minor gets', async () => {
+    mockAssertAccess.mockRejectedValue(new Error('connection terminated: secret detail'));
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { status, text, cache } = await answer();
+    errorSpy.mockRestore();
+    expect(status).toBe(500);
+    expect(text).not.toContain('secret detail');
+    expect(text).not.toContain('ASSESSMENTS_NOT_AVAILABLE');
+    expect(cache).toBe('private, no-store');
+    expectNothingRead();
   });
 });
 
@@ -322,9 +380,10 @@ describe('read only', () => {
   test('a database fault is a 500 that carries no detail', async () => {
     mockHistory.mockRejectedValue(new Error('relation pilot.assessments: secret detail'));
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
-    const { status, text } = await answer();
+    const { status, text, cache } = await answer();
     errorSpy.mockRestore();
     expect(status).toBe(500);
     expect(text).not.toContain('secret detail');
+    expect(cache).toBe('private, no-store');
   });
 });
