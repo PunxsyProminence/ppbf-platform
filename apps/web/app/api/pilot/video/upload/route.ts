@@ -4,7 +4,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { deletePilotVideoFile, uploadPilotVideoFile } from '@/src/server/pilot/blob';
-import { query, queryOne } from '@/src/server/pilot/db';
+import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
+import { ConflictError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { emitShadowEvent } from '@/src/server/pilot/shadowEvents';
 import {
@@ -21,6 +22,9 @@ import {
   validateVideoUploadSignature,
   validateVideoUploadTransport,
 } from '@/src/server/pilot/videoUploadPolicy';
+
+
+const TAKE_CLOSED_WORDS = 'That attempt is already closed. Start the next take and record again.';
 
 export const runtime = 'nodejs';
 
@@ -239,10 +243,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Not found: no such capture take' }, { status: 404 });
       }
       if (take[0].state !== 'open') {
-        return NextResponse.json(
-          { error: 'That attempt is already closed. Start the next take and record again.' },
-          { status: 409 },
-        );
+        return NextResponse.json({ error: TAKE_CLOSED_WORDS }, { status: 409 });
       }
       recordingSessionId = take[0].recording_session_id;
       captureTakeIdForRow = captureTakeId;
@@ -411,9 +412,10 @@ export async function POST(request: NextRequest) {
       captureSource,
     ];
     // The fact columns are named only when there are facts to try; a fact not in `keys` goes in as NULL.
-    const insertRow = (keys: readonly FactKey[]) =>
+    type RunInsert = (text: string, params: unknown[]) => Promise<unknown>;
+    const insertRow = (keys: readonly FactKey[], run: RunInsert) =>
       keys.length > 0
-        ? query(
+        ? run(
             `insert into pilot.video_sessions
                (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title, notes, blob_path, file_name, file_size_bytes, mime_type, status,
                 recording_session_id, capture_take_id, camera_view_id, camera_view, recorded_at, capture_source, created_at, updated_at,
@@ -429,7 +431,7 @@ export async function POST(request: NextRequest) {
               keys.includes('frame_size') ? facts.values.frameHeightPx : null,
             ],
           )
-        : query(
+        : run(
             `insert into pilot.video_sessions
                (video_session_id, organization_id, uploaded_by_account_id, athlete_id, title, notes, blob_path, file_name, file_size_bytes, mime_type, status,
                 recording_session_id, capture_take_id, camera_view_id, camera_view, recorded_at, capture_source, created_at, updated_at)
@@ -437,12 +439,12 @@ export async function POST(request: NextRequest) {
                      $11, $12, $13, $14, $15, $16, now(), now())`,
             rowValues,
           );
-    try {
+    const insertWithFacts = async (run: RunInsert) => {
       // Each failed try sets aside at least one fact, so this ends by the fourth try.
       let toTry = factsToSave(facts);
       for (;;) {
         try {
-          await insertRow(toTry);
+          await insertRow(toTry, run);
           for (const key of toTry) facts.status[key] = 'saved';
           break;
         } catch (factsError) {
@@ -454,6 +456,47 @@ export async function POST(request: NextRequest) {
           }
           toTry = toTry.filter((key) => !failed.keys.includes(key));
         }
+      }
+    };
+    try {
+      if (captureTakeIdForRow && recordingSessionId) {
+        /*
+         * THE TAKE IS CHECKED AGAIN AS THE ROW GOES IN (WRONGREC-1 PR c,
+         * 11E-F6). The check above ran before the bytes went to storage, which
+         * can take minutes on gym wifi; a take closed meanwhile (Next take or
+         * Finish on any phone) must not get this file, or it inherits the
+         * previous pair's boxers and adults-only mark. The session row is
+         * locked FOR SHARE first, the order advanceTake and
+         * closeRecordingSession lock in (session, then take), so either they
+         * wait for this insert or this sees their close. Each insert try runs
+         * under a savepoint, so a fact the database refuses is set aside and
+         * the next try runs as before.
+         */
+        await withTransaction(async (client) => {
+          await client.query(
+            `select 1 from pilot.recording_sessions
+              where organization_id = $1 and recording_session_id = $2
+              for share`,
+            [principal.organizationId, recordingSessionId],
+          );
+          const takeNow = await client.query<{ state: string }>(
+            'select state from pilot.capture_takes where organization_id = $1 and capture_take_id = $2',
+            [principal.organizationId, captureTakeIdForRow],
+          );
+          if (takeNow.rows[0]?.state !== 'open') throw new ConflictError(TAKE_CLOSED_WORDS);
+          await insertWithFacts(async (text, params) => {
+            await client.query('savepoint upload_row');
+            try {
+              await client.query(text, params);
+            } catch (rowError) {
+              await client.query('rollback to savepoint upload_row');
+              throw rowError;
+            }
+            await client.query('release savepoint upload_row');
+          });
+        });
+      } else {
+        await insertWithFacts(query);
       }
     } catch (insertError) {
       let recorded: boolean | null;
