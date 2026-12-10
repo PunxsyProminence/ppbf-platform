@@ -614,6 +614,61 @@ describe('drillVersioning.ts against real Postgres', () => {
     }
   });
 
+  // TRAIN-1, 17A-F1: after an adopt the old id is an inactive earlier version. A Retire aimed at it
+  // used to match that row, change nothing live and answer success while the new version stayed in use.
+  test('retiring the earlier version after an adopt is refused and the new version stays live; retiring the newest works', async () => {
+    const client = await freshDatabase('ppbf_test_drillver_retire_superseded');
+    activeClient = client;
+    try {
+      await applyVersioningStack(client);
+      await client.query(
+        `insert into pilot.drills (organization_id, drill_id, name, category, focus, cues)
+         values ($1, 'drill-jab', 'Straight Jab Retraction Snap', 'Striking', 'Quick fist return.', $2)`,
+        [ORG_A, ['Elbow tucked']],
+      );
+      const proposal = await proposeDrillChange({
+        organizationId: ORG_A,
+        basedOnDrillId: 'drill-jab',
+        proposedByAccountId: COACH_A,
+        proposedByRole: 'coach',
+        rationale: 'Athletes keep dropping the guard on the retraction.',
+        proposedChange: { cues: ['Elbow tucked', 'Snap on contact'] },
+      });
+      const { newDrillVersion } = await adoptDrillChangeProposal({
+        organizationId: ORG_A,
+        proposalId: proposal.proposal_id,
+        reviewedByAccountId: ADMIN_A,
+        reviewedByRole: 'organization_admin',
+      });
+
+      const activeIds = async () => (await client.query(
+        `select drill_id from pilot.drills where organization_id = $1 and active order by version`,
+        [ORG_A],
+      )).rows.map((row) => row.drill_id);
+
+      await expect(updateDrill({ organizationId: ORG_A, drillId: 'drill-jab', active: false }))
+        .rejects.toMatchObject({ name: 'DrillRestoreRefusedError', reason: 'superseded_version' });
+      expect(await activeIds()).toEqual([newDrillVersion.drill_id]);
+
+      // Another gym asking for the same id finds nothing: still a miss, not a refusal.
+      await expect(updateDrill({ organizationId: ORG_B, drillId: 'drill-jab', active: false })).resolves.toBeNull();
+      await expect(updateDrill({ organizationId: ORG_A, drillId: 'no-such-drill', active: false })).resolves.toBeNull();
+
+      const retired = await updateDrill({ organizationId: ORG_A, drillId: newDrillVersion.drill_id, active: false });
+      expect(retired).toMatchObject({ drill_id: newDrillVersion.drill_id, active: false });
+      expect(await activeIds()).toEqual([]);
+      // The newest version, already retired, retires again as before (idempotent).
+      await expect(updateDrill({ organizationId: ORG_A, drillId: newDrillVersion.drill_id, active: false }))
+        .resolves.toMatchObject({ active: false });
+      // Edits that do not retire are not judged by the new guard.
+      await expect(updateDrill({ organizationId: ORG_A, drillId: 'drill-jab', focus: 'Edited focus' }))
+        .resolves.toMatchObject({ drill_id: 'drill-jab' });
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+
   test('getDrillLineageForDrill reads the whole lineage from any version, in the caller gym only', async () => {
     const client = await freshDatabase('ppbf_test_drillver_lineage_for_drill');
     activeClient = client;

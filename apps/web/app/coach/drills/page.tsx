@@ -1596,7 +1596,17 @@ function CoachDrillLibrary() {
               canReview={canReview}
               canReinstate={canReinstate}
               onClose={() => setLineageDrillId('')}
-              onChanged={() => void Promise.all([load(), loadWaiting()])}
+              onChanged={() => {
+                // An adopt retires the old version and starts a new live one, so the reference
+                // library's lifecycle (which names the drill Retire acts on) is read again too, and
+                // the open reference's detail with it (TRAIN-1, 17A-F1).
+                const openId = openReferenceId;
+                const openRequest = openRequestRef.current;
+                void (async () => {
+                  const [, , libraryRead] = await Promise.all([load(), loadWaiting(), loadReferenceLibrary()]);
+                  if (libraryRead && openId) await rereadOpenDetail(openId, openRequest);
+                })();
+              }}
             />
           )}
 

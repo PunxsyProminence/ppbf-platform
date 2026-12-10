@@ -3260,3 +3260,103 @@ describe('safe to do at home (lane HOME-1)', () => {
     expect(within(detail).queryByText(/safe to do at home/i)).not.toBeInTheDocument();
   });
 });
+
+// TRAIN-1, 17A-F1: adopting a proposal from the lineage panel retires the old version and starts a
+// new live one. The reference library (which names the drill Retire acts on) must be read again,
+// or Retire is sent for the old, already-inactive id and the page says "Retired." over a live drill.
+describe('retire after an adopt from the lineage panel', () => {
+  const NEW_HEAD = 'operational-head-8';
+  const v1: PilotDrillVersionRow = {
+    organization_id: 'org-1', drill_id: 'corner-v1', name: 'Corner exit', category: 'Footwork',
+    focus: 'Leave the ropes.', cues: ['Turn first'], difficulty: 'beginner', active: false, version: 1,
+    lineage_id: 'corner-v1', supersedes_drill_id: null, superseded_at: null, superseded_by_drill_id: 'authored-1',
+    reference_drill_id: null, created_at: '2026-10-01T00:00:00.000Z', updated_at: '2026-10-01T00:00:00.000Z',
+  };
+  const v2: PilotDrillVersionRow = { ...v1, drill_id: 'authored-1', active: true, version: 2, supersedes_drill_id: 'corner-v1', superseded_by_drill_id: null };
+  const proposal: DrillChangeProposalListing = {
+    proposal_id: 'p-adopt', organization_id: 'org-1', lineage_id: 'corner-v1', based_on_drill_id: 'authored-1',
+    proposed_by_account_id: 'acct-hidden', proposed_by_role: 'coach', rationale: 'Why p-adopt.',
+    proposed_change: { focus: 'Pivot off the ropes.' }, observation_note_ids: [], review_state: 'proposed',
+    reviewed_by_account_id: null, reviewed_at: null, review_note: null, resulting_drill_id: null,
+    created_at: '2026-10-03T00:00:00.000Z', updated_at: '2026-10-03T00:00:00.000Z',
+    current_drill_id: 'authored-1', base_is_current: true, lineage_retired: false,
+  };
+
+  afterEach(() => {
+    mockSessionRole = 'coach';
+  });
+
+  // The fake server with one extra behaviour: the review POST adopts, after which the library
+  // names the NEW head as the operational drill; and the drills PATCH either works or refuses.
+  function serverThatAdopts(patch: (body: Record<string, unknown>) => Response) {
+    let adopted = false;
+    const base = routes({
+      proposals: [proposal],
+      versions: [v1, v2],
+      lifecycle: { [reference.drill_id]: { state: 'operational', operational_drill_id: OPERATIONAL_HEAD } },
+      libraryRead: () => (adopted
+        ? jsonResponse({
+          drills: [reference],
+          lifecycle: { [reference.drill_id]: { state: 'operational', operational_drill_id: NEW_HEAD } },
+          floor_tested: {},
+        })
+        : undefined),
+    });
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/pilot/drills/proposals/review' && init?.method === 'POST') {
+        adopted = true;
+        return jsonResponse({ ok: true });
+      }
+      if (url === '/api/pilot/drills' && init?.method === 'PATCH') {
+        return patch(JSON.parse(String(init.body)) as Record<string, unknown>);
+      }
+      const answer = await base(input, init);
+      if (adopted && url.startsWith('/api/pilot/drill-library?drill_id=')) {
+        // The drill's own read tells the truth too: the lineage head is the new version.
+        const detail = (await answer.json()) as Record<string, unknown>;
+        return jsonResponse({
+          ...detail,
+          lifecycle: { state: 'operational', operational_drill_id: NEW_HEAD },
+        });
+      }
+      return answer;
+    });
+    return fetchMock;
+  }
+
+  async function adoptFromPanel() {
+    mockSessionRole = 'organization_admin';
+    const detail = await openReference();
+    fireEvent.click(await screen.findByRole('button', { name: 'Versions and proposals: Corner exit' }));
+    const panel = await screen.findByRole('region', { name: 'Versions and proposals: Corner exit' });
+    await within(panel).findByText('Why p-adopt.');
+    fireEvent.click(within(panel).getAllByRole('button', { name: /^Adopt the proposal/ })[0]);
+    await within(panel).findByText('Adopted.');
+    return detail;
+  }
+
+  it('reads the library again after an adopt, so Retire is sent for the new live version', async () => {
+    const fetchMock = serverThatAdopts(() => jsonResponse({ ok: true }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<CoachDrillLibraryPage />);
+    const detail = await adoptFromPanel();
+
+    fireEvent.click(await within(detail).findByRole('button', { name: 'Retire' }));
+    await screen.findByText(/^Retired\./);
+    expect(writes(fetchMock as unknown as FetchMock).filter((w) => w.url === '/api/pilot/drills')).toEqual([
+      { method: 'PATCH', url: '/api/pilot/drills', body: { drill_id: NEW_HEAD, active: false } },
+    ]);
+  });
+
+  it('says the server refused a retire of an earlier version and never says "Retired."', async () => {
+    const refusal = 'A newer version of this drill replaced this one. Reload the page; retire the newer version instead.';
+    global.fetch = serverThatAdopts(() => jsonResponse({ error: refusal, code: 'superseded_version' }, false, 409)) as unknown as typeof fetch;
+    render(<CoachDrillLibraryPage />);
+    const detail = await openReference();
+    fireEvent.click(within(detail).getByRole('button', { name: 'Retire' }));
+
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+    expect(screen.queryByText(/^Retired\./)).not.toBeInTheDocument();
+  });
+});
