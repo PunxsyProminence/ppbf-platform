@@ -71,7 +71,14 @@ import type { PilotRole } from './contracts';
 import { deleteAthleteRecord } from './dataDeletion';
 import { withTransaction } from './db';
 import { ConflictError } from './errors';
-import { assertActorCanAccessIntakeCase, bindIntakeDocumentsToOwner, createIntakeDocument, listReviewQueue } from './intake';
+import {
+  assertActorCanAccessIntakeCase,
+  assertIntakeCaseStillApproved,
+  bindIntakeDocumentsToOwner,
+  createIntakeDocument,
+  listReviewQueue,
+  writePromotedAthleteRecord,
+} from './intake';
 import { getShadowReviewProjection } from './shadowReadModels';
 
 jest.setTimeout(600_000);
@@ -627,5 +634,112 @@ describe('createIntakeDocument files only onto a pending case in this gym (CL-A9
     await expect(fileOnto(ORG, C.otherGym)).rejects.toBeInstanceOf(ConflictError);
     await expect(fileOnto(ORG, '00000000-0000-4000-8000-0000000000ff')).rejects.toBeInstanceOf(ConflictError);
     expect(await documentsOn(OTHER_ORG, C.otherGym)).toBe(1);
+  });
+});
+
+/*
+ * WRONGREC-1 PR c (10A-F1; OVERWATCH Q3 A). A case promoted to one athlete,
+ * then rejected and approved again, cannot be promoted to another: the first
+ * athlete keeps every row the first promotion wrote, so the second is refused
+ * before any write. Its own athletes, so the cases above are untouched.
+ */
+describe('WRONGREC-1 PR c: one intake case, one child', () => {
+  const FIRST = 'ATH-WR1C-FIRST';
+  const WITHDRAWN = 'ATH-WR1C-WITHDRAWN';
+  const OTHER = 'ATH-WR1C-OTHER';
+  const NEW_ID = 'ATH-WR1C-NEW';
+  const CASES = {
+    reRun: '00000000-0000-4000-8000-0000000000c1',
+    docsOnly: '00000000-0000-4000-8000-0000000000c2',
+    offWithdrawn: '00000000-0000-4000-8000-0000000000c3',
+    first: '00000000-0000-4000-8000-0000000000c4',
+    twoLegacy: '00000000-0000-4000-8000-0000000000c5',
+    purged: '00000000-0000-4000-8000-0000000000c6',
+  } as const;
+  // Named by a case but with no athlete record: purged after its retention period.
+  const PURGED = 'ATH-WR1C-PURGED';
+  const promotedAthlete = (athleteId: string) => ({
+    athlete_id: athleteId,
+    full_name: athleteId,
+    dob: '2012-01-01',
+    weight_class: 'open',
+    gym_status: 'active',
+    emergency_contact: 'n/a',
+    active_flag: true,
+    coach_id: COACH,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  });
+  const athleteRows = async (athleteId: string) =>
+    (await activeClient!.query('select 1 from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG, athleteId])).rows.length;
+  // Promoted once, then rejected and approved again: back to approved, still naming who it was promoted to.
+  async function approvedAgain(caseId: string, owners: Array<string | null>, primary: string | null) {
+    await seedCase(ORG, caseId, owners, primary);
+    await activeClient!.query(`update pilot.intake_cases set status = 'approved' where organization_id = $1 and intake_case_id = $2`, [ORG, caseId]);
+  }
+  const check = (caseId: string, athleteId?: string) =>
+    withTransaction((client) => assertIntakeCaseStillApproved(client as never, ORG, caseId, athleteId));
+
+  beforeAll(async () => {
+    for (const [athleteId, withdrawn] of [[FIRST, false], [WITHDRAWN, true], [OTHER, false]] as const) {
+      await activeClient!.query(
+        `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+           emergency_contact, active_flag, coach_id, created_at, updated_at, deleted_at)
+         values ($1, $2, $2, '2011-05-06', 'fly', 'active', 'contact', true, $3, now(), now(), $4)`,
+        [ORG, athleteId, COACH, withdrawn ? new Date().toISOString() : null],
+      );
+    }
+    await approvedAgain(CASES.reRun, [FIRST], FIRST);
+    await approvedAgain(CASES.docsOnly, [FIRST], null);
+    await approvedAgain(CASES.offWithdrawn, [WITHDRAWN], WITHDRAWN);
+    await approvedAgain(CASES.first, [null], null);
+    // Promoted before the column existed, its documents naming two athletes.
+    await approvedAgain(CASES.twoLegacy, [FIRST, OTHER], null);
+    await approvedAgain(CASES.purged, [PURGED], PURGED);
+  });
+
+  test('WRONGREC-1 PR c promoting it to another athlete is refused (409) before the athlete record is written', async () => {
+    await expect(
+      withTransaction((client) =>
+        writePromotedAthleteRecord({ organizationId: ORG, athlete: promotedAthlete(NEW_ID), intakeCaseId: CASES.reRun }, client as never),
+      ),
+    ).rejects.toMatchObject({ status: 409, code: 'INTAKE_CASE_PROMOTED_TO_OTHER_ATHLETE' });
+    expect(await athleteRows(NEW_ID)).toBe(0);
+    await expect(check(CASES.reRun, OTHER)).rejects.toMatchObject({ code: 'INTAKE_CASE_PROMOTED_TO_OTHER_ATHLETE' });
+  });
+
+  test('WRONGREC-1 PR c a case whose documents alone name the first athlete is refused too', async () => {
+    await expect(check(CASES.docsOnly, OTHER)).rejects.toMatchObject({ code: 'INTAKE_CASE_PROMOTED_TO_OTHER_ATHLETE' });
+  });
+
+  test('WRONGREC-1 PR c re-promoting it to the same athlete passes, as before', async () => {
+    await expect(check(CASES.reRun, FIRST)).resolves.toBeUndefined();
+    await expect(check(CASES.docsOnly, FIRST)).resolves.toBeUndefined();
+  });
+
+  test('WRONGREC-1 PR c re-promoting off a withdrawn athlete onto a new athlete_id passes (OD-2026-09-30-004 e1)', async () => {
+    await expect(check(CASES.offWithdrawn, NEW_ID)).resolves.toBeUndefined();
+  });
+
+  test('WRONGREC-1 PR c moving off a withdrawn athlete onto another athlete who already has a record is refused', async () => {
+    await expect(check(CASES.offWithdrawn, OTHER)).rejects.toMatchObject({ code: 'INTAKE_CASE_PROMOTED_TO_OTHER_ATHLETE' });
+  });
+
+  test('WRONGREC-1 PR c moving off a purged athlete onto a new athlete_id passes, as for a withdrawn one', async () => {
+    await expect(check(CASES.purged, NEW_ID)).resolves.toBeUndefined();
+  });
+
+  test('WRONGREC-1 PR c a legacy case whose documents name two athletes re-runs onto either, and onto no third', async () => {
+    await expect(check(CASES.twoLegacy, FIRST)).resolves.toBeUndefined();
+    await expect(check(CASES.twoLegacy, OTHER)).resolves.toBeUndefined();
+    await expect(check(CASES.twoLegacy, NEW_ID)).rejects.toMatchObject({ code: 'INTAKE_CASE_PROMOTED_TO_OTHER_ATHLETE' });
+  });
+
+  test('WRONGREC-1 PR c a first promotion (nothing bound yet) passes for any athlete, as before', async () => {
+    await expect(check(CASES.first, OTHER)).resolves.toBeUndefined();
+  });
+
+  test('WRONGREC-1 PR c with no athlete given, only the status is checked, as before', async () => {
+    await expect(check(CASES.reRun)).resolves.toBeUndefined();
   });
 });

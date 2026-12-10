@@ -1862,9 +1862,10 @@ export async function assertIntakeCaseStillApproved(
   client: PoolClient,
   organizationId: string,
   intakeCaseId: string,
+  promotingAthleteId?: string,
 ): Promise<void> {
-  const row = await client.query<{ status: string }>(
-    `select status from pilot.intake_cases
+  const row = await client.query<{ status: string; primary_athlete_id: string | null }>(
+    `select status, primary_athlete_id from pilot.intake_cases
       where organization_id = $1 and intake_case_id = $2
       for update`,
     [organizationId, intakeCaseId],
@@ -1875,6 +1876,49 @@ export async function assertIntakeCaseStillApproved(
       `Conflict: intake case "${intakeCaseId}" is no longer approved (now ${status ?? 'missing'}). `
       + 'It was promoted, or changed, while this promotion was waiting. Reload the case before acting on it.',
       'INTAKE_CASE_NOT_APPROVED',
+    );
+  }
+  if (promotingAthleteId === undefined) return;
+
+  /*
+   * ONE INTAKE, ONE CHILD (WRONGREC-1 PR c, 10A-F1; OVERWATCH Q3 A). A case
+   * promoted to athlete A can be rejected and approved again, and promoting it
+   * to athlete B left A holding the guardian link, emergency contact, medical,
+   * waiver, assessment, attendance, readiness, coach note and document rows
+   * of an intake that now names B. Those rows cannot be told apart from ones
+   * written since, so they are not moved: the promotion is refused, before any
+   * write. The case's column and its documents' owners are both read, because
+   * a case promoted before the column was written may carry only the second.
+   *
+   * Kept as before: a first promotion (nobody is named while pending); a
+   * re-run onto an athlete the case already names (re-provisioning, and a
+   * legacy case whose documents name two athletes); and, when every athlete
+   * the case names is withdrawn or purged, a re-run onto a NEW athlete_id, one
+   * with no record yet (OD-2026-09-30-004 e1: a returning athlete is
+   * re-enrolled under a new athlete_id).
+   */
+  const named = await client.query<{ athlete_id: string }>(
+    `select $3::text as athlete_id where $3::text is not null
+     union
+     select owner_entity_id from pilot.intake_documents
+      where organization_id = $1 and intake_case_id = $2
+        and owner_entity_type = 'athlete' and owner_entity_id is not null`,
+    [organizationId, intakeCaseId, row.rows[0].primary_athlete_id],
+  );
+  const namedIds = named.rows.map((r) => r.athlete_id).filter((id) => Boolean(id));
+  if (namedIds.length === 0 || namedIds.includes(promotingAthleteId)) return;
+  const records = await client.query<{ athlete_id: string; live: boolean }>(
+    `select athlete_id, deleted_at is null as live from pilot.athletes
+      where organization_id = $1 and athlete_id = any($2::text[])`,
+    [organizationId, [...namedIds, promotingAthleteId]],
+  );
+  const namedLive = records.rows.some((r) => r.athlete_id !== promotingAthleteId && r.live);
+  const targetExists = records.rows.some((r) => r.athlete_id === promotingAthleteId);
+  if (namedLive || targetExists) {
+    throw new ConflictError(
+      'This intake case was promoted to another athlete. Re-running it can only re-promote that athlete. '
+      + "To put this intake on a different athlete, correct the first athlete's records and start a new intake case.",
+      'INTAKE_CASE_PROMOTED_TO_OTHER_ATHLETE',
     );
   }
 }
@@ -1917,7 +1961,7 @@ export async function writePromotedAthleteRecord(params: {
     await lockAthleteLoginForIntake(client, organizationId, athleteId);
 
     if (params.intakeCaseId) {
-      await assertIntakeCaseStillApproved(client, organizationId, params.intakeCaseId);
+      await assertIntakeCaseStillApproved(client, organizationId, params.intakeCaseId, athleteId);
     }
 
     // A withdrawn athlete record: upsertAthlete would rewrite it while it

@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 
 import { POST } from './route';
-import { query, queryOne } from '@/src/server/pilot/db';
+import { query, queryOne, withTransaction } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { deletePilotVideoFile, uploadPilotVideoFile } from '@/src/server/pilot/blob';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
@@ -15,6 +15,7 @@ jest.mock('@/src/server/pilot/http', () => {
 jest.mock('@/src/server/pilot/db', () => ({
   query: jest.fn(),
   queryOne: jest.fn(),
+  withTransaction: jest.fn(),
 }));
 
 /*
@@ -48,8 +49,33 @@ const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
 
+/*
+ * WRONGREC-1 PR c: a take-backed row goes in on a transaction that locks the
+ * session and reads the take's state again. The lock and the state read are
+ * answered here (the take still open unless a test says otherwise); every
+ * other statement on that transaction, the insert included, still reaches
+ * `query`, so the tests above read the insert where they always did.
+ */
+let takeStateAtInsert: string | null = 'open';
+const transactionStatements: string[] = [];
+(withTransaction as jest.Mock).mockImplementation(async (work: (client: unknown) => Promise<unknown>) =>
+  work({
+    query: async (text: string, params?: unknown[]) => {
+      transactionStatements.push(text.trim().split(/\s+/).slice(0, 3).join(' '));
+      if (/^\s*(savepoint|release savepoint|rollback to savepoint)\b/i.test(text)) return { rows: [] };
+      if (/for share/.test(text)) return { rows: [{}] };
+      if (/^select state from pilot\.capture_takes/.test(text.trim())) {
+        return { rows: takeStateAtInsert === null ? [] : [{ state: takeStateAtInsert }] };
+      }
+      return { rows: (await mockQuery(text, params)) ?? [] };
+    },
+  }),
+);
+
 afterEach(() => {
   jest.clearAllMocks();
+  takeStateAtInsert = 'open';
+  transactionStatements.length = 0;
 });
 
 function principal(overrides: Partial<PilotPrincipal>): PilotPrincipal {
@@ -666,5 +692,53 @@ describe('the angle, height and frame size of a take-backed file', () => {
       frame_size: 'not_saved',
       not_saved_reasons: { camera_angle: 'not_teaching_footage', camera_height: 'not_teaching_footage', frame_size: 'not_teaching_footage' },
     });
+  });
+});
+
+describe('WRONGREC-1 PR c: a take closed while the bytes were stored gets no row (11E-F6)', () => {
+  const OPEN_TAKE = [{ recording_session_id: 'rs-1', state: 'open' }];
+  const takeInserts = () => mockQuery.mock.calls.filter(([sql]) => String(sql).includes('insert into pilot.video_sessions'));
+
+  test('WRONGREC-1 PR c a take closed after the first check is refused at the insert: 409, no row, the bytes removed', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce(OPEN_TAKE);
+    // Next take was pressed on another phone while the bytes were going to storage.
+    takeStateAtInsert = 'closed';
+    const response = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', capture_source: 'file_upload' }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'That attempt is already closed. Start the next take and record again.' });
+    expect(uploadPilotVideoFile).toHaveBeenCalledTimes(1);
+    expect(takeInserts()).toHaveLength(0);
+    expect(deletePilotVideoFile).toHaveBeenCalledTimes(1);
+    // The session was locked before the take was read, the order advanceTake and closeRecordingSession use.
+    expect(transactionStatements.slice(0, 2)).toEqual(['select 1 from', 'select state from']);
+  });
+
+  test('WRONGREC-1 PR c a take still open at the insert is stored on its take, as before', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce(OPEN_TAKE);
+    const response = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', capture_source: 'file_upload' }));
+    expect(response.status).toBe(202);
+    expect(takeInserts()).toHaveLength(1);
+    expect((takeInserts()[0][1] as unknown[])[11]).toBe('take-1');
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('WRONGREC-1 PR c a fact the database refuses is set aside under a savepoint, and the row still goes in', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQuery.mockResolvedValueOnce(OPEN_TAKE);
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('column "camera_angle" does not exist'), { code: '42703' }));
+    const response = await POST(uploadRequest({ file: videoFile(), capture_take_id: 'take-1', camera_angle: 'front_45' }));
+    expect(response.status).toBe(202);
+    expect(takeInserts()).toHaveLength(2);
+    expect(transactionStatements).toContain('rollback to savepoint');
+    expect(deletePilotVideoFile).not.toHaveBeenCalled();
+  });
+
+  test('WRONGREC-1 PR c an upload with no take uses no transaction, as before', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    const response = await POST(uploadRequest({ file: videoFile(), title: 'Team drill' }));
+    expect(response.status).toBe(202);
+    expect(withTransaction).not.toHaveBeenCalled();
   });
 });
