@@ -216,3 +216,43 @@ describe('WRONGREC-1 an answer for the athlete chosen before', () => {
     expect(screen.queryByText(/Attendance saved\./)).toBeNull();
   });
 });
+
+// WRONGREC-1 PR b (12B-F2, as WRONGREC1_PLAN.md:45 promises): a saved mark's
+// status and note are cleared after the save, only while they are still the
+// draft that was sent.
+describe('WRONGREC-1 PR b a saved register mark is cleared', () => {
+  test('WRONGREC-1 PR b after a save, the status and note that were sent are cleared', async () => {
+    await openAsCoach();
+    fireEvent.change(statusBox(), { target: { value: 'absent' } });
+    fireEvent.change(noteBox(), { target: { value: 'Called in sick' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    await screen.findByText('Attendance saved.');
+
+    expect(posts[0]).toMatchObject({ athlete_id: 'athlete-1', status: 'absent', note: 'Called in sick' });
+    expect(statusBox().value).toBe('present');
+    expect(noteBox().value).toBe('');
+  });
+
+  test('WRONGREC-1 PR b a note changed while the save was out stays', async () => {
+    await openAsCoach();
+    let release: (value: { ok: boolean }) => void = () => {};
+    heldAnswer = new Promise((resolve) => { release = resolve; });
+    fireEvent.change(statusBox(), { target: { value: 'absent' } });
+    fireEvent.change(noteBox(), { target: { value: 'Called in sick' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    await waitFor(() => expect(posts).toHaveLength(1));
+    fireEvent.change(noteBox(), { target: { value: 'Called in sick, back Thursday' } });
+    await act(async () => {
+      release({ ok: true });
+      await heldAnswer;
+    });
+    await screen.findByText('Attendance saved.');
+
+    expect(statusBox().value).toBe('absent');
+    expect(noteBox().value).toBe('Called in sick, back Thursday');
+  });
+});

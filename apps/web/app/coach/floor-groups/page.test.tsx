@@ -158,3 +158,127 @@ test('a new plan defaults to the gym day, not the UTC day', async () => {
     jest.useRealTimers();
   }
 });
+
+// WRONGREC-1 (13F-F1): one plan's groups never stand, and are never acted on,
+// under another plan.
+describe('WRONGREC-1 PR b one day\'s groups never stand under another', () => {
+  const TWO_PLANS = [
+    { plan_id: 'p-1', plan_on: '2026-08-16', title: 'Tuesday night', rotation_minutes: 6, notes: '' },
+    { plan_id: 'p-2', plan_on: '2026-08-18', title: 'Thursday night', rotation_minutes: 6, notes: '' },
+  ];
+  const PLAN_1_GROUPS = [
+    { group_id: 'g-1a', group_name: 'Tuesday Bags', station_name: 'Bags', focus: '', rotation_order: 1,
+      members: [{ athlete_id: 'ath-1', athlete_name: 'Jordan P.' }] },
+    { group_id: 'g-1b', group_name: 'Tuesday Pads', station_name: 'Pads', focus: '', rotation_order: 2, members: [] },
+    { group_id: 'g-1c', group_name: 'Tuesday Ropes', station_name: 'Ropes', focus: '', rotation_order: 3, members: [] },
+  ];
+  const PLAN_2_GROUPS = [
+    { group_id: 'g-2a', group_name: 'Thursday Bags', station_name: 'Bags', focus: '', rotation_order: 1,
+      members: [{ athlete_id: 'ath-2', athlete_name: 'Casey S.' }] },
+  ];
+  type Answer = { ok: boolean; body: unknown };
+
+  function install(options: { holdPlan1?: boolean; holdPost?: boolean } = {}) {
+    let releasePlan1: (answer: Answer) => void = () => undefined;
+    const plan1Held = new Promise<Answer>((resolve) => { releasePlan1 = resolve; });
+    let releasePost: (answer: Answer) => void = () => undefined;
+    const postHeld = new Promise<Answer>((resolve) => { releasePost = resolve; });
+    const posts: Array<Record<string, unknown>> = [];
+    const respond = (answer: Answer) => ({ ok: answer.ok, status: answer.ok ? 200 : 500, json: async () => answer.body }) as Response;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        posts.push(body);
+        const groups = body.plan_id === 'p-1' ? PLAN_1_GROUPS : PLAN_2_GROUPS;
+        return respond(options.holdPost ? await postHeld : { ok: true, body: { groups } });
+      }
+      if (url.includes('plan_id=p-1')) {
+        return respond(options.holdPlan1 ? await plan1Held : { ok: true, body: { groups: PLAN_1_GROUPS } });
+      }
+      if (url.includes('plan_id=p-2')) return respond({ ok: true, body: { groups: PLAN_2_GROUPS } });
+      if (url.includes('/floor-groups')) return respond({ ok: true, body: { plans: TWO_PLANS } });
+      if (url.includes('/athletes/list')) {
+        return respond({ ok: true, body: { items: [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }, { athlete_id: 'ath-2', full_name: 'Casey S.' }] } });
+      }
+      return respond({ ok: true, body: { items: [] } });
+    }) as unknown as typeof fetch;
+    return { posts, releasePlan1, releasePost };
+  }
+
+  async function pick(planId: string) {
+    await act(async () => {
+      fireEvent.change(await screen.findByLabelText('Floor plan'), { target: { value: planId } });
+    });
+  }
+
+  test('WRONGREC-1 PR b a late read for the plan before never shows under the plan picked now, and nothing acts on it', async () => {
+    const plan = install({ holdPlan1: true });
+    await act(async () => {
+      render(<FloorGroupsPage />);
+    });
+    await pick('p-1');
+    await pick('p-2');
+    expect(await screen.findByText('Thursday Bags')).toBeTruthy();
+    await act(async () => {
+      plan.releasePlan1({ ok: true, body: { groups: PLAN_1_GROUPS } });
+    });
+
+    expect(screen.queryByText('Tuesday Bags')).toBeNull();
+    // Jordan stands only in the late plan, so the picker does not call them placed.
+    expect(screen.queryByRole('option', { name: /Jordan P\. \(placed\)/ })).toBeNull();
+
+    // Add group counts the plan picked now (one group), not the late three.
+    fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'Thursday Pads' } });
+    fireEvent.change(screen.getByLabelText('Station (leave blank for a small group)'), { target: { value: 'Pads' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add group' }));
+    });
+    expect(plan.posts[0]).toMatchObject({ action: 'add_group', plan_id: 'p-2', rotation_order: 2 });
+
+    // Remove names the plan and the group the athlete is shown in.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'remove' }));
+    });
+    expect(plan.posts[1]).toEqual({ action: 'remove', plan_id: 'p-2', group_id: 'g-2a', athlete_id: 'ath-2' });
+  });
+
+  test('WRONGREC-1 PR b a late failed read for the plan before is not shown under the plan picked now', async () => {
+    const plan = install({ holdPlan1: true });
+    await act(async () => {
+      render(<FloorGroupsPage />);
+    });
+    await pick('p-1');
+    await pick('p-2');
+    expect(await screen.findByText('Thursday Bags')).toBeTruthy();
+    await act(async () => {
+      plan.releasePlan1({ ok: false, body: {} });
+    });
+
+    expect(screen.queryByTestId('groups-unreadable')).toBeNull();
+    expect(screen.getByText('Thursday Bags')).toBeTruthy();
+  });
+
+  test('WRONGREC-1 PR b the plan cannot be changed while a write is out, and a group typed for one plan is not added to another', async () => {
+    const plan = install({ holdPost: true });
+    await act(async () => {
+      render(<FloorGroupsPage />);
+    });
+    await pick('p-1');
+    expect(await screen.findByText('Tuesday Bags')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Group name'), { target: { value: 'Typed for Tuesday' } });
+    await pick('p-2');
+    expect(await screen.findByText('Thursday Bags')).toBeTruthy();
+    expect((screen.getByLabelText('Group name') as HTMLInputElement).value).toBe('');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'remove' }));
+    });
+    expect((screen.getByLabelText('Floor plan') as HTMLSelectElement).disabled).toBe(true);
+    await act(async () => {
+      plan.releasePost({ ok: true, body: { groups: PLAN_2_GROUPS } });
+    });
+    expect((screen.getByLabelText('Floor plan') as HTMLSelectElement).disabled).toBe(false);
+    expect(plan.posts).toEqual([{ action: 'remove', plan_id: 'p-2', group_id: 'g-2a', athlete_id: 'ath-2' }]);
+  });
+});

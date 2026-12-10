@@ -1176,3 +1176,49 @@ describe('POST /api/pilot/admin/video-compliance', () => {
     });
   });
 });
+
+// WRONGREC-1 (10B-F1): the child on screen is the child the video is
+// attributed to. An old row naming another child is shown, and checked for
+// consent (OD-2026-10-05-016), as the filmed child; approve still refuses it.
+describe('WRONGREC-1 PR b the queue names, and checks consent for, the filmed athlete', () => {
+  function queueOf(row: never) {
+    mockList.mockImplementation(async (_org, filters) =>
+      (filters as { status?: string } | undefined)?.status === 'pending_review' ? [row] as never : [] as never);
+  }
+  const names: Record<string, string> = { 'ath-1': 'Named Athlete', 'ath-2': 'Filmed Athlete' };
+
+  test('WRONGREC-1 PR b a row naming one child on another child\'s video plays under the filmed child\'s name and consent', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+    queueOf(publication({ athlete_id: 'ath-1' }));
+    mockGetAthlete.mockImplementation(async (_org, id) => ({ athlete_id: id, full_name: names[id as string] }) as never);
+    mockGetVideoSession.mockResolvedValueOnce({ video_session_id: 'vs-1', organization_id: 'org-a', athlete_id: 'ath-2', blob_path: '/blob/vs-1.mp4', status: 'ready' } as never);
+    try {
+      const response = await GET(request('/api/pilot/admin/video-compliance'));
+      const body = (await response.json()) as { items: Array<Record<string, unknown>> };
+
+      expect(body.items[0]).toMatchObject({ athlete_id: 'ath-2', athlete_name: 'Filmed Athlete' });
+      expect(JSON.stringify(body.items)).not.toContain('Named Athlete');
+      expect(mockMintUnderConsent).toHaveBeenCalledTimes(1);
+      expect(mockMintUnderConsent.mock.calls[0][1]).toEqual(['ath-2']);
+    } finally {
+      mockGetAthlete.mockReset();
+    }
+  });
+
+  test('WRONGREC-1 PR b a row whose video is the named child\'s is unchanged', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('organization_admin'));
+    queueOf(publication({ athlete_id: 'ath-1' }));
+    mockGetAthlete.mockImplementation(async (_org, id) => ({ athlete_id: id, full_name: names[id as string] }) as never);
+    mockGetVideoSession.mockResolvedValueOnce({ video_session_id: 'vs-1', organization_id: 'org-a', athlete_id: 'ath-1', blob_path: '/blob/vs-1.mp4', status: 'ready' } as never);
+    try {
+      const response = await GET(request('/api/pilot/admin/video-compliance'));
+      const body = (await response.json()) as { items: Array<Record<string, unknown>> };
+
+      expect(body.items[0]).toMatchObject({ athlete_id: 'ath-1', athlete_name: 'Named Athlete' });
+      expect(mockMintUnderConsent.mock.calls[0][1]).toEqual(['ath-1']);
+      expect(mockGetAthlete).toHaveBeenCalledTimes(1);
+    } finally {
+      mockGetAthlete.mockReset();
+    }
+  });
+});

@@ -74,6 +74,7 @@ export async function POST(request: NextRequest) {
 
     const body = (await request.json()) as {
       activity_id?: string;
+      person_account_id?: string;
       delta_minutes?: number;
       reason?: string;
     };
@@ -85,6 +86,11 @@ export async function POST(request: NextRequest) {
     const adjustment = await recordActivityAdjustment({
       organizationId: principal.organizationId,
       activityId: body.activity_id,
+      // Optional: when the screen names the person, a session that is not
+      // theirs is refused (WRONGREC-1, 9A-F1).
+      personAccountId: typeof body.person_account_id === 'string' && body.person_account_id.trim() !== ''
+        ? body.person_account_id.trim()
+        : null,
       deltaMinutes: body.delta_minutes,
       reason: body.reason.trim(),
       adjustedByAccountId: principal.accountId,

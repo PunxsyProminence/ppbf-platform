@@ -277,6 +277,11 @@ interface BlockObjective {
 
 const EMPTY_OBJECTIVE_FORM = { domain: '', objective: '', status: 'draft' as BlockStatus };
 
+// The line already ruled for a send that fails after the coach moved on
+// (OD-2026-10-01-003 item 3, A; WRONGREC-1).
+const PREVIOUS_ATHLETE_SEND_FAILED =
+  'Something you submitted for the athlete you were on before did not go through. Go back to them and check.';
+
 export default function CoachDevelopmentBlocksPage() {
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
@@ -1095,6 +1100,7 @@ export default function CoachDevelopmentBlocksPage() {
   function selectAthlete(nextId: string) {
     // Set BEFORE the read starts, so an answer for the previous athlete that
     // arrives afterwards can recognise itself as stale.
+    const previousAthleteId = blocksAthleteRef.current;
     blocksAthleteRef.current = nextId;
     setAthleteId(nextId);
     /* No setBlocks([]) here, deliberately. loadBlocks moves the panel to
@@ -1111,7 +1117,10 @@ export default function CoachDevelopmentBlocksPage() {
        the form goes too -- it was offered for the previous athlete, and a
        minor's form must not arrive pre-filled with an adult template. */
     setMinorOptInFor('');
-    if (formHasTemplateText) {
+    // WRONGREC-1 (18G-F1 = 4C-F1): a block typed by hand for one athlete is
+    // never saved as the next one's. A switch from one athlete to another
+    // empties the form; what was typed before the first pick stays with it.
+    if (formHasTemplateText || (previousAthleteId !== '' && previousAthleteId !== nextId)) {
       setForm(EMPTY_FORM);
       setFormHasTemplateText(false);
     }
@@ -1126,6 +1135,13 @@ export default function CoachDevelopmentBlocksPage() {
     // while a pointer is nowhere near the control.
     if (submitting || !athleteId) return;
 
+    // WRONGREC-1: the answer is for this athlete and this form. If the coach
+    // has moved on, a success is not shown under the next athlete and a
+    // failure says so in the ruled words; the form is emptied only while it
+    // still holds what was sent, so text typed since stays.
+    const savedFor = athleteId;
+    const sent = { ...form };
+    const stillOn = () => blocksAthleteRef.current === savedFor;
     setSubmitting(true);
     setMessage('');
     setErrorMessage('');
@@ -1135,30 +1151,41 @@ export default function CoachDevelopmentBlocksPage() {
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          athlete_id: athleteId,
-          title: form.title,
-          training_emphasis: form.training_emphasis,
-          starts_on: form.starts_on,
-          ends_on: form.ends_on,
-          status: form.status,
+          athlete_id: savedFor,
+          title: sent.title,
+          training_emphasis: sent.training_emphasis,
+          starts_on: sent.starts_on,
+          ends_on: sent.ends_on,
+          status: sent.status,
         }),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       if (!response.ok) {
+        if (!stillOn()) {
+          setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
+          return;
+        }
         // The server's own words. A block refused for ending before it begins
         // must say that, not "something went wrong".
         setErrorMessage(payload.error ?? 'That block could not be saved.');
         return;
       }
-      setForm(EMPTY_FORM);
+      if (!stillOn()) return;
+      const unchanged = (current: typeof EMPTY_FORM) =>
+        current.title === sent.title
+        && current.training_emphasis === sent.training_emphasis
+        && current.starts_on === sent.starts_on
+        && current.ends_on === sent.ends_on
+        && current.status === sent.status;
+      setForm((current) => (unchanged(current) ? EMPTY_FORM : current));
       setTemplateId('');
       setFormHasTemplateText(false);
       setMessage('Block saved.');
       // Read it back from the server rather than pushing the local copy into
       // the list: what is on screen should be what was stored.
-      await loadBlocks(athleteId);
+      await loadBlocks(savedFor);
     } catch {
-      setErrorMessage('That block could not be saved. Nothing was stored.');
+      setErrorMessage(stillOn() ? 'That block could not be saved. Nothing was stored.' : PREVIOUS_ATHLETE_SEND_FAILED);
     } finally {
       setSubmitting(false);
     }

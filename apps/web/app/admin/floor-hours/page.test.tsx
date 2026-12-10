@@ -279,6 +279,8 @@ describe('filing a correction', () => {
     const posted = mock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'POST');
     expect(JSON.parse(String((posted?.[1] as RequestInit).body))).toEqual({
       activity_id: 'act-1',
+      // The person the session was listed under (WRONGREC-1 PR b, 9A-F1).
+      person_account_id: 'coach-1',
       delta_minutes: -30,
       reason: 'Timer was left running after the session',
     });
@@ -444,5 +446,128 @@ describe('LN2: an adult is named, never addressed', () => {
     expect(screen.getByText('Sam (1 of 2)')).not.toBeNull();
     expect(screen.getByText('Sam (2 of 2)')).not.toBeNull();
     expect(document.body.textContent ?? '').not.toContain('@');
+  });
+});
+
+// WRONGREC-1 (9A-F1 = 14F-F1): a read for one person never shows, and is
+// never corrected, under another's name, and a correction names its person.
+describe('WRONGREC-1 PR b one person\'s sessions never stand under another', () => {
+  type Answer = { ok: boolean; body: unknown };
+  function personBody(personId: string, activityId: string) {
+    return {
+      floor_hours: [totalsRow({ person_account_id: personId })],
+      activities: { rows: [activityRow({ activity_id: activityId, person_account_id: personId })], total: 1, limit: 200 },
+      adjustments: [],
+    };
+  }
+
+  function installTwoPeople(options: { holdFirst?: boolean; holdPost?: boolean } = {}) {
+    let releaseFirst: (answer: Answer) => void = () => undefined;
+    const firstHeld = new Promise<Answer>((resolve) => { releaseFirst = resolve; });
+    let releasePost: (answer: Answer) => void = () => undefined;
+    const postHeld = new Promise<Answer>((resolve) => { releasePost = resolve; });
+    const posts: Array<Record<string, unknown>> = [];
+    const respond = (answer: Answer) =>
+      ({ ok: answer.ok, status: answer.ok ? 200 : 500, json: async () => answer.body }) as Response;
+    const mock = jest.fn(async (url: string, init?: RequestInit) => {
+      const text = String(url);
+      if (!text.includes('/api/pilot/admin/floor-hours')) throw new Error(`Unexpected fetch: ${url}`);
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        posts.push(body);
+        const answer: Answer = {
+          ok: true,
+          body: { adjustment: { adjustment_id: 'adj-1', activity_id: body.activity_id, delta_minutes: body.delta_minutes } },
+        };
+        return respond(options.holdPost ? await postHeld : answer);
+      }
+      if (text.includes('person_account_id=coach-1')) {
+        return respond(options.holdFirst ? await firstHeld : { ok: true, body: personBody('coach-1', 'act-a') });
+      }
+      if (text.includes('person_account_id=coach-2')) return respond({ ok: true, body: personBody('coach-2', 'act-b') });
+      return respond({
+        ok: true,
+        body: { floor_hours: [totalsRow(), totalsRow({ person_account_id: 'coach-2' })], activities: null, adjustments: null },
+      });
+    });
+    global.fetch = mock as never;
+    return { posts, releaseFirst, releasePost };
+  }
+
+  const openButtons = () => screen.getAllByRole('button', { name: /Open the sessions behind/ }) as HTMLButtonElement[];
+
+  it('WRONGREC-1 PR b a late read for the person before never shows under the one open now, and a correction names its person', async () => {
+    const fetchPlan = installTwoPeople({ holdFirst: true });
+    await act(async () => {
+      render(<AdminFloorHoursPage />);
+    });
+    await act(async () => {
+      fireEvent.click(openButtons()[0]); // coach-1: the read is held
+    });
+    await act(async () => {
+      fireEvent.click(openButtons()[1]); // coach-2 answers at once
+    });
+    await screen.findByRole('button', { name: /Correct the session on/ });
+    await act(async () => {
+      fetchPlan.releaseFirst({ ok: true, body: personBody('coach-1', 'act-a') });
+    });
+
+    // Only coach-2's one session is listed, and a correction goes on it.
+    expect(screen.getAllByRole('button', { name: /Correct the session on/ })).toHaveLength(1);
+    await openCorrection();
+    fireEvent.change(screen.getByLabelText('Minutes to add or subtract'), { target: { value: '-30' } });
+    fireEvent.change(screen.getByLabelText('Why this correction is being made'), {
+      target: { value: 'Recorded twice at the door terminal.' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'File the correction' }));
+    });
+    expect(fetchPlan.posts).toHaveLength(1);
+    expect(fetchPlan.posts[0]).toMatchObject({ activity_id: 'act-b', person_account_id: 'coach-2' });
+  });
+
+  it('WRONGREC-1 PR b a late failed read for the person before is not shown under the one open now', async () => {
+    const fetchPlan = installTwoPeople({ holdFirst: true });
+    await act(async () => {
+      render(<AdminFloorHoursPage />);
+    });
+    await act(async () => {
+      fireEvent.click(openButtons()[0]);
+    });
+    await act(async () => {
+      fireEvent.click(openButtons()[1]);
+    });
+    await screen.findByRole('button', { name: /Correct the session on/ });
+    await act(async () => {
+      fetchPlan.releaseFirst({ ok: false, body: {} });
+    });
+
+    expect(screen.queryByText(/Those sessions could not be read/)).toBeNull();
+    expect(screen.getAllByRole('button', { name: /Correct the session on/ })).toHaveLength(1);
+  });
+
+  it('WRONGREC-1 PR b another person cannot be opened while a correction is out', async () => {
+    const fetchPlan = installTwoPeople({ holdPost: true });
+    await act(async () => {
+      render(<AdminFloorHoursPage />);
+    });
+    await act(async () => {
+      fireEvent.click(openButtons()[0]);
+    });
+    await openCorrection();
+    fireEvent.change(screen.getByLabelText('Minutes to add or subtract'), { target: { value: '-30' } });
+    fireEvent.change(screen.getByLabelText('Why this correction is being made'), {
+      target: { value: 'Recorded twice at the door terminal.' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'File the correction' }));
+    });
+    expect(fetchPlan.posts[0]).toMatchObject({ activity_id: 'act-a', person_account_id: 'coach-1' });
+    expect(openButtons().every((button) => button.disabled)).toBe(true);
+
+    await act(async () => {
+      fetchPlan.releasePost({ ok: true, body: { adjustment: { adjustment_id: 'adj-1', activity_id: 'act-a', delta_minutes: -30 } } });
+    });
+    await waitFor(() => expect(openButtons().every((button) => !button.disabled)).toBe(true));
   });
 });

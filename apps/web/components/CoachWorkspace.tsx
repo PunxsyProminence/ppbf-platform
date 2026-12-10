@@ -1114,6 +1114,11 @@ export default function CoachWorkspace() {
   const reviewSessionRef = useRef('');
   const [reviewDecision, setReviewDecision] = useState('approved');
   const [reviewNotes, setReviewNotes] = useState('');
+  // The review form as it stands now, read when a save returns (WRONGREC-1).
+  const reviewFormRef = useRef({ decision: 'approved', notes: '' });
+  useEffect(() => {
+    reviewFormRef.current = { decision: reviewDecision, notes: reviewNotes };
+  }, [reviewDecision, reviewNotes]);
   const [reviewSyncMessage, setReviewSyncMessage] = useState('');
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [shadowQueue, setShadowQueue] = useState<ShadowReviewQueueItem[]>([]);
@@ -2569,6 +2574,8 @@ export default function CoachWorkspace() {
     const now = new Date().toISOString();
     const reviewId = `review_${Date.now()}`;
     const submittedSession = reviewSessionId.trim();
+    const sentDecision = reviewDecision;
+    const sentNotes = reviewNotes;
     // WRONGREC-1: an answer that lands after the coach moved to another
     // session or athlete is not shown as theirs. A failure says so in the
     // ruled words (OD-2026-10-01-003 item 3, A); a success shows nothing.
@@ -2590,9 +2597,9 @@ export default function CoachWorkspace() {
             review_id: reviewId,
             session_id: submittedSession,
             coach_id: coachAccountId,
-            decision: reviewDecision,
-            notes: reviewNotes || 'Coach review from Coach Workspace',
-            approved_flag: reviewDecision === 'approved',
+            decision: sentDecision,
+            notes: sentNotes || 'Coach review from Coach Workspace',
+            approved_flag: sentDecision === 'approved',
             created_at: now,
             updated_at: now,
           }),
@@ -2614,10 +2621,15 @@ export default function CoachWorkspace() {
       // own read, so the panel shows what was actually stored, not what this
       // tab believes it sent. Only while that session is still the one open;
       // then the form is emptied too, so a second press does not repeat the
-      // same notes (16D-F2).
+      // same notes (16D-F2). Only while the form still holds what was sent:
+      // a decision or notes changed while the save was out stay, both of them
+      // (WRONGREC-1 PR b).
       if (stillOnSubmitted()) {
-        setReviewDecision('approved');
-        setReviewNotes('');
+        const current = reviewFormRef.current;
+        if (current.decision === sentDecision && current.notes === sentNotes) {
+          setReviewDecision('approved');
+          setReviewNotes('');
+        }
         void loadSessionReviews(submittedSession);
       }
     } finally {

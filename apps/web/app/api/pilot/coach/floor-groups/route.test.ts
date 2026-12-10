@@ -328,3 +328,26 @@ describe('a cancelled class', () => {
     expect(mockAddGroup).toHaveBeenCalledTimes(1);
   });
 });
+
+// WRONGREC-1 (13F-F1): a remove that names the group the screen showed the
+// athlete in is bound to it; nothing matched answers the hidden 404.
+describe('WRONGREC-1 PR b remove is bound to the group the screen showed', () => {
+  test('WRONGREC-1 PR b the group is passed through, and a placement that is not there answers 404', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+
+    mockRemove.mockResolvedValueOnce([]);
+    expect((await POST(postRequest({ action: 'remove', plan_id: 'p-1', group_id: 'g-1', athlete_id: 'ath-1' }))).status).toBe(200);
+    expect(mockRemove).toHaveBeenLastCalledWith({ organizationId: 'org-1', planId: 'p-1', athleteId: 'ath-1', groupId: 'g-1' });
+
+    mockRemove.mockResolvedValueOnce(null);
+    expect((await POST(postRequest({ action: 'remove', plan_id: 'p-1', group_id: 'g-other', athlete_id: 'ath-1' }))).status).toBe(404);
+  });
+
+  test('WRONGREC-1 PR b a remove with no group keeps its meaning', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+
+    mockRemove.mockResolvedValueOnce([]);
+    expect((await POST(postRequest({ action: 'remove', plan_id: 'p-1', athlete_id: 'ath-1' }))).status).toBe(200);
+    expect(mockRemove).toHaveBeenLastCalledWith({ organizationId: 'org-1', planId: 'p-1', athleteId: 'ath-1', groupId: null });
+  });
+});

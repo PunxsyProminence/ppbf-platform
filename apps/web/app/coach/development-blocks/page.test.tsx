@@ -2608,13 +2608,17 @@ describe('template state does not leak between athletes', () => {
     expect((screen.getByLabelText('Training emphasis') as HTMLTextAreaElement).value).toBe('');
   });
 
-  test('typed text with no template is kept across an athlete change, as before', async () => {
+  // Was "typed text with no template is kept across an athlete change, as
+  // before": that carry is the bug WRONGREC-1 fixes (18G-F1 = 4C-F1; Jason,
+  // OD-2026-10-01-002 section 5, "we need to fix this"). Hand-typed text for one
+  // athlete is now emptied on a switch, the same as template text.
+  test('typed text with no template is emptied by an athlete change too (WRONGREC-1)', async () => {
     await renderPage({ blocks: [] });
     await pickAthlete('ath-1');
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Mine' } });
     await pickAthlete('ath-2');
 
-    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Mine');
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('');
   });
 
   test('templates from the previous read are not pickable while the next read is in flight', async () => {
@@ -2919,5 +2923,94 @@ describe('proposed route changes (ROUTE-1)', () => {
 
     expect(screen.getByText('You cannot reach this athlete.')).toBeTruthy();
     expect(screen.getByText(/Extend to the event/)).toBeTruthy();
+  });
+});
+
+// WRONGREC-1 (18G-F1 = 4C-F1): a block typed by hand for one athlete is never
+// saved as the next one's, and a late answer for the athlete before is not
+// shown as the next one's.
+describe('WRONGREC-1 PR b a block typed for one athlete stays with that athlete', () => {
+  function typeBlock() {
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Typed for Rosa' } });
+    fireEvent.change(screen.getByLabelText('Training emphasis'), { target: { value: 'Rosa only.' } });
+    fireEvent.change(screen.getByLabelText('Starts on'), { target: { value: '2026-09-01' } });
+    fireEvent.change(screen.getByLabelText('Ends on'), { target: { value: '2026-10-13' } });
+    fireEvent.change(screen.getByLabelText('Status', { selector: '#blockStatus' }), { target: { value: 'active' } });
+  }
+  const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+
+  test('WRONGREC-1 PR b a hand-typed block is emptied when the coach moves to another athlete', async () => {
+    await renderPage({ blocks: [] });
+    await pickAthlete('ath-1');
+    typeBlock();
+    await pickAthlete('ath-2');
+
+    expect(value('Title')).toBe('');
+    expect(value('Training emphasis')).toBe('');
+    expect(value('Starts on')).toBe('');
+    expect(value('Ends on')).toBe('');
+    expect((screen.getByLabelText('Status', { selector: '#blockStatus' }) as HTMLSelectElement).value).toBe('draft');
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'For Marcus' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save plan' }));
+    });
+    expect(writes[0].body).toEqual({
+      athlete_id: 'ath-2', title: 'For Marcus', training_emphasis: '', starts_on: '', ends_on: '', status: 'draft',
+    });
+  });
+
+  test('WRONGREC-1 PR b a save that lands after the coach moved on is not shown under the next athlete', async () => {
+    let release: (() => void) | undefined;
+    await renderPage({ blocks: [], holdWrite: () => new Promise<void>((resolve) => { release = resolve; }) });
+    await pickAthlete('ath-1');
+    typeBlock();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save plan' }));
+    });
+    await pickAthlete('ath-2');
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Started for Marcus' } });
+    await act(async () => { release?.(); });
+
+    expect(writes[0].body).toMatchObject({ athlete_id: 'ath-1', title: 'Typed for Rosa' });
+    expect(screen.queryByText('Block saved.')).toBeNull();
+    expect(value('Title')).toBe('Started for Marcus');
+  });
+
+  test('WRONGREC-1 PR b a refusal that lands after the coach moved on says so in the ruled words', async () => {
+    let release: (() => void) | undefined;
+    await renderPage({
+      blocks: [],
+      writeOk: false,
+      writeError: 'A development block cannot end before it begins.',
+      holdWrite: () => new Promise<void>((resolve) => { release = resolve; }),
+    });
+    await pickAthlete('ath-1');
+    typeBlock();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save plan' }));
+    });
+    await pickAthlete('ath-2');
+    await act(async () => { release?.(); });
+
+    expect(screen.getByText(
+      'Something you submitted for the athlete you were on before did not go through. Go back to them and check.',
+    )).toBeTruthy();
+    expect(screen.queryByText('A development block cannot end before it begins.')).toBeNull();
+  });
+
+  test('WRONGREC-1 PR b text typed while a save is out stays after it lands', async () => {
+    let release: (() => void) | undefined;
+    await renderPage({ blocks: [], holdWrite: () => new Promise<void>((resolve) => { release = resolve; }) });
+    await pickAthlete('ath-1');
+    typeBlock();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save plan' }));
+    });
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Next block for Rosa' } });
+    await act(async () => { release?.(); });
+
+    expect(screen.getByText('Block saved.')).toBeTruthy();
+    expect(value('Title')).toBe('Next block for Rosa');
   });
 });

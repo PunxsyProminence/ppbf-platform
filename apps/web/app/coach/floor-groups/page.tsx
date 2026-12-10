@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -54,6 +54,17 @@ export default function FloorGroupsPage() {
      failed read must not say "No groups yet", and the add-group form is held
      back too: its rotation order counts the groups this page can see. */
   const [groupsUnreadable, setGroupsUnreadable] = useState(false);
+  // WRONGREC-1 (13F-F1): the plan picked now, read when an answer lands. An
+  // answer for another plan is dropped, success or failure, so one day's
+  // groups never show, or get acted on, under another day.
+  const pickedPlan = useRef<string | null>(null);
+  const pickPlan = (planId: string | null) => {
+    pickedPlan.current = planId;
+    setSelectedPlanId(planId);
+    setGroups([]);
+    setGroupsUnreadable(false);
+    setGroupForm({ group_name: '', station_name: '', focus: '' });
+  };
 
   const reloadPlans = useCallback(async (signal?: AbortSignal) => {
     const response = await fetch(`${apiBase()}/api/pilot/coach/floor-groups`, {
@@ -72,9 +83,11 @@ export default function FloorGroupsPage() {
       });
       if (!response.ok) throw new Error('Unable to load groups.');
       const payload = (await response.json()) as { groups?: GroupRow[] };
+      if (pickedPlan.current !== planId) return;
       setGroups(payload.groups ?? []);
       setGroupsUnreadable(false);
     } catch {
+      if (pickedPlan.current !== planId) return;
       setGroups([]);
       setGroupsUnreadable(true);
     }
@@ -137,9 +150,7 @@ export default function FloorGroupsPage() {
     if (!result?.item?.plan_id) return;
     setPlanForm({ plan_on: today(), title: '', rotation_minutes: '' });
     await reloadPlans();
-    setSelectedPlanId(result.item.plan_id);
-    setGroups([]);
-    setGroupsUnreadable(false);
+    pickPlan(result.item.plan_id);
   };
 
   const handleAddGroup = async () => {
@@ -165,19 +176,23 @@ export default function FloorGroupsPage() {
       setErrorMessage('Pick an athlete to place.');
       return;
     }
+    const placedOn = selectedPlanId;
     const result = await post({
-      action: 'place', plan_id: selectedPlanId, group_id: groupId, athlete_id: placeAthleteId,
+      action: 'place', plan_id: placedOn, group_id: groupId, athlete_id: placeAthleteId,
     }, 'Unable to place the athlete.');
-    if (result?.groups) setGroups(result.groups);
+    if (result?.groups && pickedPlan.current === placedOn) setGroups(result.groups);
     setPlaceAthleteId('');
   };
 
-  const handleRemove = async (athleteId: string) => {
+  const handleRemove = async (athleteId: string, groupId: string) => {
     if (!selectedPlanId) return;
+    const removedFrom = selectedPlanId;
+    // The group the athlete was shown in: the server removes them only from
+    // that group of this plan (WRONGREC-1, 13F-F1).
     const result = await post({
-      action: 'remove', plan_id: selectedPlanId, athlete_id: athleteId,
+      action: 'remove', plan_id: removedFrom, group_id: groupId, athlete_id: athleteId,
     }, 'Unable to remove the athlete.');
-    if (result?.groups) setGroups(result.groups);
+    if (result?.groups && pickedPlan.current === removedFrom) setGroups(result.groups);
   };
 
   const isCircuit = groups.some((group) => (group.station_name ?? '').trim() !== '');
@@ -247,12 +262,11 @@ export default function FloorGroupsPage() {
             <>
               <div className="field mb-[var(--s4)] md:max-w-sm">
                 <label className="t-label" htmlFor="plan-picker">Floor plan</label>
-                <select id="plan-picker" className="select" value={selectedPlanId ?? ''}
+                {/* Held while a write is out, so its answer lands under its own plan (WRONGREC-1). */}
+                <select id="plan-picker" className="select" value={selectedPlanId ?? ''} disabled={busy}
                   onChange={(e) => {
                     const value = e.target.value;
-                    setSelectedPlanId(value || null);
-                    setGroups([]);
-                    setGroupsUnreadable(false);
+                    pickPlan(value || null);
                     if (value) void reloadGroups(value);
                   }}>
                   <option value="">Select a day…</option>
@@ -347,7 +361,7 @@ export default function FloorGroupsPage() {
                             <li key={member.athlete_id} className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
                               {member.athlete_name}
                               <button type="button" className="btn btn--ghost" disabled={busy}
-                                onClick={() => void handleRemove(member.athlete_id)}>
+                                onClick={() => void handleRemove(member.athlete_id, group.group_id)}>
                                 remove
                               </button>
                             </li>
