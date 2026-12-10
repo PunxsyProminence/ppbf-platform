@@ -32,3 +32,15 @@ describe('resolveExposureWindow', () => {
     expect(() => resolveExposureWindow(input, now)).toThrow(message);
   });
 });
+
+// 17B-F2: the completions query must take the contact level the coach set on the issued
+// workout step, and only fall back to the library drill's level for a plain assignment.
+describe('exposure contact level source', () => {
+  test('the completions query prefers the issued step level and groups by it', () => {
+    const { readFileSync } = jest.requireActual('fs') as typeof import('fs');
+    const src = readFileSync(`${__dirname}/athleteDrillExposure.ts`, 'utf8');
+    expect(src).toContain('left join pilot.workout_issue_steps ws');
+    expect(src).toContain('coalesce(ws.contact_level, dl.contact_level) as contact_level');
+    expect(src).toContain('group by c.verification_status, coalesce(ws.contact_level, dl.contact_level), dl.skill_id');
+  });
+});

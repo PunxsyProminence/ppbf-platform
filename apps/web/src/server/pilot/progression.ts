@@ -533,6 +533,10 @@ export async function assignDrill(params: {
  * count. frequency_per_week is the intended session cadence for the week; when
  * set, percentage is count / frequency capped at 100. When unset, each log is
  * worth 25% so four sessions close the loop without requiring a frequency.
+ * An ISSUED WORKOUT STEP (an assignment a workout issue points at,
+ * pilot.workout_issue_steps) carries no frequency, and one counted log
+ * completes it (owner ruling 2026-12-10, 17B-F1 "A: One log"); plain
+ * assignments keep the four-log rule above.
  * Status advances assigned → in_progress on the first log, and to completed at
  * 100%. A dispute that drops completed work under 100% reopens it
  * (in_progress, or assigned when nothing counted is left). Cancelled
@@ -546,8 +550,12 @@ async function touchAssignmentProgress(
   const assignmentRows = await client.query<{
     frequency_per_week: number | null;
     status: string;
+    issued_step?: boolean;
   }>(
-    `select frequency_per_week, status
+    `select frequency_per_week, status,
+            exists (select 1 from pilot.workout_issue_steps s
+                     where s.organization_id = drill_assignments.organization_id
+                       and s.assignment_id = drill_assignments.assignment_id) as issued_step
      from pilot.drill_assignments
      where organization_id = $1 and assignment_id = $2
      for update`,
@@ -570,9 +578,11 @@ async function touchAssignmentProgress(
   const percentage =
     count <= 0
       ? 0
-      : frequency && frequency > 0
-        ? Math.min(100, Math.round((count / frequency) * 100))
-        : Math.min(100, count * 25);
+      : assignment.issued_step === true
+        ? 100
+        : frequency && frequency > 0
+          ? Math.min(100, Math.round((count / frequency) * 100))
+          : Math.min(100, count * 25);
 
   let nextStatus = assignment.status;
   if (percentage >= 100) {
