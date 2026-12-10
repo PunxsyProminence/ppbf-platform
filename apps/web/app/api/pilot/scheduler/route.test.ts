@@ -3190,3 +3190,55 @@ describe('create_class repeat weekly', () => {
     });
   });
 });
+
+describe('GET /api/pilot/scheduler: parent_review_applies and viewer_is_adult (ADULTCOACH-1, 16B-F2)', () => {
+  const mockListStore = listSchedulerStore as jest.Mock;
+  const reg = (athlete_id: string) => ({
+    registration_id: `reg-${athlete_id}`, class_id: 'class-1', athlete_id, requested_by_role: 'athlete',
+    requested_by_account_id: 'acct-x', parent_reviewed: false, status: 'registered', created_at: 'now', updated_at: 'now',
+  });
+
+  test('an adult athlete: their own registration does not need a parent review, they are the adult viewer, and no dob is returned', async () => {
+    mockRequirePrincipal.mockResolvedValue(athletePrincipal());
+    mockListStore.mockResolvedValue({ classes: [classRecord], registrations: [reg('ath-1'), reg('ath-other')], attendance: [], coaching_requests: [] });
+    (query as jest.Mock).mockResolvedValueOnce([{ athlete_id: 'ath-1', dob: '1980-03-04' }]);
+
+    const response = await GET(new NextRequest('http://localhost/api/pilot/scheduler'));
+    const text = await response.text();
+    const body = JSON.parse(text);
+
+    expect(body.viewer_is_adult).toBe(true);
+    expect(body.registrations.map((r: { parent_review_applies: boolean }) => r.parent_review_applies)).toEqual([false]);
+    expect(text).not.toContain('1980');
+    expect(text).not.toContain('dob');
+    const [sql, params] = (query as jest.Mock).mock.calls[0];
+    expect(sql).toContain('organization_id = $1');
+    expect(params[0]).toBe('org-1');
+  });
+
+  test('a minor, an unknown date of birth and a failed read all keep the parent-review line', async () => {
+    mockRequirePrincipal.mockResolvedValue(athletePrincipal());
+    mockListStore.mockResolvedValue({ classes: [classRecord], registrations: [reg('ath-1')], attendance: [], coaching_requests: [] });
+    for (const answer of [
+      [{ athlete_id: 'ath-1', dob: '2014-03-04' }],
+      [{ athlete_id: 'ath-1', dob: null }],
+      new Error('db down'),
+    ]) {
+      if (answer instanceof Error) (query as jest.Mock).mockRejectedValueOnce(answer);
+      else (query as jest.Mock).mockResolvedValueOnce(answer);
+      const body = await (await GET(new NextRequest('http://localhost/api/pilot/scheduler'))).json();
+      expect(body.viewer_is_adult).toBe(false);
+      expect(body.registrations[0].parent_review_applies).toBe(true);
+    }
+  });
+
+  test('a coach reading an adult registration sees parent_review_applies false, and is not the adult viewer', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach'));
+    mockGymAthleteIds.mockResolvedValue(['ath-1']);
+    mockListStore.mockResolvedValue({ classes: [{ ...classRecord, coach_account_id: 'acct-caller', scheduled_by_account_id: 'acct-caller' }], registrations: [reg('ath-1')], attendance: [], coaching_requests: [] });
+    (query as jest.Mock).mockResolvedValueOnce([{ athlete_id: 'ath-1', dob: '1980-03-04' }]);
+    const body = await (await GET(new NextRequest('http://localhost/api/pilot/scheduler'))).json();
+    expect(body.viewer_is_adult).toBe(false);
+    expect(body.registrations[0].parent_review_applies).toBe(false);
+  });
+});

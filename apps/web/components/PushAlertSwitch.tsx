@@ -144,7 +144,10 @@ async function turnOff(): Promise<number> {
   const subscription = await browserSubscription();
   if (!subscription) return 200;
   const { status } = await call('DELETE', { endpoint: subscription.endpoint });
-  await subscription.unsubscribe().catch(() => false);
+  // Only once the server has dropped its row: a browser with no subscription
+  // would read as Off while the server still held one. A failed DELETE leaves
+  // the subscription, so the read after it shows what the server holds.
+  if (status === 200) await subscription.unsubscribe().catch(() => false);
   return status;
 }
 
