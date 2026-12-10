@@ -24,7 +24,7 @@ jest.mock('@/components/RoleSessionGate', () => ({
 
 import SchedulerPage from './page';
 
-const OWN_ID = 'jordan-001';
+const OWN_ID = 'ath-own-001';
 const CLASS = {
   class_id: 'class-1', title: 'Boxing', start_at: '2026-10-20T21:00:00.000Z',
   end_at: '2026-10-20T22:00:00.000Z', capacity: 12, status: 'scheduled',
