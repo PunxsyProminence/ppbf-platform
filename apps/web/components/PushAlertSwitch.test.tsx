@@ -14,7 +14,7 @@
  *     closed), where the browser has no push, and where pop-ups are blocked;
  *   - On asks permission on the tap, registers /sw.js and saves exactly
  *     { endpoint, keys: { p256dh, auth } }; Off removes the row and
- *     unsubscribes the browser, even when the server cannot be reached;
+ *     then unsubscribes the browser; a removal the server did not make leaves both as they were;
  *   - what it shows is the server's answer for this browser, never the aim.
  */
 
@@ -376,7 +376,7 @@ describe('Off', () => {
   test.each([
     ['answers 500', () => response({}, 500)],
     ['cannot be reached', () => { throw new TypeError('offline'); }],
-  ])('when the server %s, the browser is still unsubscribed and shows Off', async (_label, fail) => {
+  ])('when the server %s, the browser keeps its subscription and the switch shows what the server still holds (16A-F6)', async (_label, fail) => {
     const held = subscription('https://push.example.test/send/mine');
     browser.held = held;
     mockRoute({ ...server('https://push.example.test/send/mine'), DELETE: fail });
@@ -384,9 +384,9 @@ describe('Off', () => {
     await act(async () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Off' }));
     });
-    expect(held.unsubscribe).toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Off' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(held.unsubscribe).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'On' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('That change was not saved.');
   });
 });
 

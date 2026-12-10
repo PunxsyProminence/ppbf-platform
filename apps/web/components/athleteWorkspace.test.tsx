@@ -67,6 +67,8 @@ let holdDraftSaves = false;
 // on the same route (see the publication contract in AthleteWorkspace.tsx).
 let heldDraftSaves: Array<() => void> = [];
 let storedGoals: Array<Record<string, unknown>> = [];
+// The athlete's own media-consent read (is_adult feeds the weight-goal hint): null = fails.
+let mediaConsentIsAdult: boolean | null = false;
 let goalUpdateFails = false;
 let sessionCreateFails = false;
 let sessionCreateDrops = false;
@@ -286,6 +288,7 @@ beforeEach(() => {
   checkInReadPending = false;
   storedTracks = [];
   tracksReadStatus = 'ok';
+  mediaConsentIsAdult = false;
 
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -304,6 +307,10 @@ beforeEach(() => {
     // "From your coach" on the Dashboard (#1542, FC-06): none unless a test gives some.
     if (url.includes('/api/pilot/athlete/coach-messages')) {
       return jsonResponse({ ok: true, items: storedCoachMessages });
+    }
+    if (url.includes('/api/pilot/athlete/media-consent')) {
+      if (mediaConsentIsAdult === null) return jsonResponse({ error: 'nope' }, false);
+      return jsonResponse({ is_adult: mediaConsentIsAdult, consent: null, counts_for_new_publication: false });
     }
     if (url.includes('/api/pilot/athlete/tracks')) {
       if (tracksReadStatus === 'offline') throw new Error('tracks offline');
@@ -2183,6 +2190,26 @@ describe('the category the athlete picks is the category that is sent', () => {
 
     fireEvent.change(select, { target: { value: category } });
     expect(screen.getByText(/plan you build with your coach/)).toBeTruthy();
+  });
+});
+
+describe('the weight-goal hint names a guardian only for a minor (ADULTCOACH-1, 16B-F1)', () => {
+  async function hintFor(isAdult: boolean | null): Promise<string> {
+    mediaConsentIsAdult = isAdult;
+    await openGoals();
+    fireEvent.click(screen.getByRole('button', { name: '+ New SMART Goal' }));
+    fireEvent.change(screen.getByLabelText('Goal category'), { target: { value: 'Weight Loss' } });
+    return (await screen.findByText(/plan you build with your coach/)).textContent ?? '';
+  }
+
+  test('an adult is told the coach will set it up, with no guardian', async () => {
+    await hintFor(true);
+    await waitFor(() => expect(screen.getByText(/plan you build with your coach/).textContent).toContain('they will set it up.'));
+    expect(screen.getByText(/plan you build with your coach/).textContent).not.toMatch(/guardian/);
+  });
+
+  test.each([[false], [null]])('a minor, or a failed answer (%s), keeps the guardian clause', async (answer) => {
+    expect(await hintFor(answer)).toContain('set it up with your guardian.');
   });
 });
 
