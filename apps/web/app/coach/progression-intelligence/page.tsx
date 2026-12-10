@@ -301,6 +301,12 @@ export default function CoachProgressionIntelligencePage() {
   }>({ athleteId: '', items: null, unreadable: false });
   const [openWhy, setOpenWhy] = useState<Set<string>>(new Set());
   const [completionsByAssignment, setCompletionsByAssignment] = useState<Record<string, AssignmentCompletion[]>>({});
+  // The athlete the gaps, assignments and completions above were read for (TRAIN-1, 16E-F1). They
+  // are drawn only while it is the athlete selected, so a switch shows a loading line at once
+  // instead of the previous athlete's lists (matched at render, as activeHold is, not cleared).
+  const [loadedFor, setLoadedFor] = useState('');
+  // Assignments whose completions read failed: not the same as "no completions" (16E-F5).
+  const [completionsUnread, setCompletionsUnread] = useState<Record<string, true>>({});
   const [roster, setRoster] = useState<RosterAthlete[]>([]);
   const [drills, setDrills] = useState<DrillLibraryItem[]>([]);
   const [selectedAthlete, setSelectedAthlete] = useState('');
@@ -544,6 +550,11 @@ export default function CoachProgressionIntelligencePage() {
   const athleteLoadRef = useRef<AbortController | null>(null);
 
   const reloadAthleteData = useCallback(async (athleteId: string) => {
+    // A reload for an athlete who is no longer the one selected is dropped before it can abort the
+    // selected athlete's own load (TRAIN-1, 16E-F1/F2, 20C-F10): a write that finished after the
+    // coach moved on would otherwise cancel the new athlete's chain and draw the old athlete's
+    // data. selectedAthleteRef is written in chooseAthlete, ahead of the state that triggers a load.
+    if (athleteId && selectedAthleteRef.current !== athleteId) return;
     // Supersede anything still in flight for the previously requested athlete
     // before this load starts, so there is only ever one live chain.
     athleteLoadRef.current?.abort();
@@ -559,6 +570,8 @@ export default function CoachProgressionIntelligencePage() {
       setGaps([]);
       setAssignments([]);
       setCompletionsByAssignment({});
+      setCompletionsUnread({});
+      setLoadedFor('');
       setProgressionUnreadable(false);
       return;
     }
@@ -574,11 +587,10 @@ export default function CoachProgressionIntelligencePage() {
       const gapsData = (await gapsRes.json()) as { items?: ProgressionGap[] };
       const assignData = (await assignRes.json()) as { items?: DrillAssignment[] };
       if (signal.aborted) return;
-      setGaps(gapsData.items ?? []);
       const items = assignData.items ?? [];
-      setAssignments(items);
 
       const nextCompletions: Record<string, AssignmentCompletion[]> = {};
+      const nextUnread: Record<string, true> = {};
       await Promise.all(
         items.map(async (a) => {
           const compRes = await fetch(
@@ -588,11 +600,18 @@ export default function CoachProgressionIntelligencePage() {
           if (compRes.ok) {
             const compData = (await compRes.json()) as { items?: AssignmentCompletion[] };
             nextCompletions[a.assignment_id] = compData.items ?? [];
+          } else {
+            nextUnread[a.assignment_id] = true;
           }
         }),
       );
       if (signal.aborted) return;
+      // Everything for this athlete lands together, tagged with the athlete it was read for.
+      setGaps(gapsData.items ?? []);
+      setAssignments(items);
       setCompletionsByAssignment(nextCompletions);
+      setCompletionsUnread(nextUnread);
+      setLoadedFor(athleteId);
       setProgressionUnreadable(false);
       setErrorMessage('');
     } catch (error) {
@@ -606,6 +625,8 @@ export default function CoachProgressionIntelligencePage() {
       setGaps([]);
       setAssignments([]);
       setCompletionsByAssignment({});
+      setCompletionsUnread({});
+      setLoadedFor(athleteId);
       setProgressionUnreadable(true);
       throw error;
     }
@@ -684,11 +705,21 @@ export default function CoachProgressionIntelligencePage() {
     }
   };
 
+  // A write for an athlete the coach has since moved on from (TRAIN-1, 16E-F1/F2, 20C-F10). Its
+  // SUCCESS changes nothing on screen: no form reset, no reload under the new athlete. Its FAILURE
+  // is still said, with the athlete it was for named, so nobody believes it was saved.
+  const failureFor = (athleteId: string, message: string) => {
+    if (selectedAthleteRef.current === athleteId) return message;
+    const name = roster.find((row) => row.athlete_id === athleteId)?.full_name;
+    return `${message} (this was for ${name || athleteId})`;
+  };
+
   const handleCreateGap = async () => {
     if (!selectedAthlete || !newGap.gap_description) {
       setErrorMessage('Please select athlete and describe gap');
       return;
     }
+    const athleteId = selectedAthlete;
     setBusy(true);
     try {
       const res = await fetch(`${apiBase()}/api/pilot/progression/gaps`, {
@@ -696,7 +727,7 @@ export default function CoachProgressionIntelligencePage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          athlete_id: selectedAthlete,
+          athlete_id: athleteId,
           gap_type: newGap.gap_type,
           gap_description: newGap.gap_description,
           severity: newGap.severity,
@@ -704,11 +735,13 @@ export default function CoachProgressionIntelligencePage() {
         }),
       });
       if (!res.ok) throw new Error('Failed to create gap');
+      // Saved, but the coach is on another athlete now: nothing here is theirs to reset or reload.
+      if (selectedAthleteRef.current !== athleteId) return;
       setShowGapForm(false);
       setNewGap({ gap_type: 'technique', gap_description: '', severity: 'medium' });
-      await reloadAthleteData(selectedAthlete);
+      await reloadAthleteData(athleteId);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Failed to create gap');
+      setErrorMessage(failureFor(athleteId, error instanceof Error ? error.message : 'Failed to create gap'));
     } finally {
       setBusy(false);
     }
@@ -722,6 +755,7 @@ export default function CoachProgressionIntelligencePage() {
       setErrorMessage('Select a gap and a drill from this gym\'s library');
       return;
     }
+    const athleteId = selectedAthlete;
     setBusy(true);
     try {
       // drill_id and nothing that names the drill in words -- the server
@@ -729,7 +763,7 @@ export default function CoachProgressionIntelligencePage() {
       // to supply it.
       const body: Record<string, unknown> = {
         gap_id: assignForm.gap_id,
-        athlete_id: selectedAthlete,
+        athlete_id: athleteId,
         drill_id: assignForm.drill_id,
         drill_difficulty: assignForm.drill_difficulty,
       };
@@ -753,16 +787,19 @@ export default function CoachProgressionIntelligencePage() {
       // committed and this answer is the only fresh hold read, so it says unknown.
       const assigned = (await res.json().catch(() => null)) as { hold_warning?: unknown; app_notes?: unknown } | null;
       const warned = assigned && typeof assigned === 'object' ? holdWarningFrom(assigned.hold_warning) : 'unreadable';
-      setAssignedUnderHold(warned ? { athleteId: selectedAthlete, hold: warned } : null);
+      setAssignedUnderHold(warned ? { athleteId, hold: warned } : null);
       // app_notes is absent below sparring (nothing to show), and null when the
       // notes could not be checked. An answer that cannot be read at all says
       // the notes could not be checked too: unknown is never none.
       if (!assigned || typeof assigned !== 'object') {
-        setAssignedNotes({ athleteId: selectedAthlete, answer: 'not_checked' });
+        setAssignedNotes({ athleteId, answer: 'not_checked' });
       } else if ('app_notes' in assigned) {
-        setAssignedNotes({ athleteId: selectedAthlete, answer: readNotesAnswer(assigned.app_notes) });
+        setAssignedNotes({ athleteId, answer: readNotesAnswer(assigned.app_notes) });
       }
-      if (warned && warned !== 'unreadable') setActiveHold({ athleteId: selectedAthlete, hold: warned });
+      if (warned && warned !== 'unreadable') setActiveHold({ athleteId, hold: warned });
+      // The notes and hold above are keyed to the athlete they are about and only ever drawn under
+      // that athlete. The form, the picked drill and the reload belong to the athlete on screen.
+      if (selectedAthleteRef.current !== athleteId) return;
       setShowAssignForm(false);
       if (instruction.openKey?.startsWith('picked:')) instruction.close({ returnFocus: false });
       setAssignForm({
@@ -772,9 +809,9 @@ export default function CoachProgressionIntelligencePage() {
         frequency_per_week: '',
         due_date: '',
       });
-      await reloadAthleteData(selectedAthlete);
+      await reloadAthleteData(athleteId);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Failed to assign drill');
+      setErrorMessage(failureFor(athleteId, error instanceof Error ? error.message : 'Failed to assign drill'));
     } finally {
       setBusy(false);
     }
@@ -782,6 +819,7 @@ export default function CoachProgressionIntelligencePage() {
 
   const handleVerify = async (completion: AssignmentCompletion, verified: boolean) => {
     if (!selectedAthlete) return;
+    const athleteId = selectedAthlete;
     setBusy(true);
     try {
       const res = await fetch(`${apiBase()}/api/pilot/progression/completions`, {
@@ -790,7 +828,7 @@ export default function CoachProgressionIntelligencePage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           completion_id: completion.completion_id,
-          athlete_id: selectedAthlete,
+          athlete_id: athleteId,
           verify: true,
           verified,
         }),
@@ -799,9 +837,10 @@ export default function CoachProgressionIntelligencePage() {
         const err = await res.json().catch(() => ({}));
         throw new Error((err as { error?: string }).error || 'Verify failed');
       }
-      await reloadAthleteData(selectedAthlete);
+      if (selectedAthleteRef.current !== athleteId) return;
+      await reloadAthleteData(athleteId);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : 'Verify failed');
+      setErrorMessage(failureFor(athleteId, error instanceof Error ? error.message : 'Verify failed'));
     } finally {
       setBusy(false);
     }
@@ -886,7 +925,10 @@ export default function CoachProgressionIntelligencePage() {
     }
   };
 
-  const openGaps = gaps.filter(
+  // The lists below are the selected athlete's only once their read has landed (loadedFor); until
+  // then they are a loading line, never the previous athlete's rows and never "none yet".
+  const dataCurrent = loadedFor === selectedAthlete;
+  const openGaps = (dataCurrent ? gaps : []).filter(
     (g) => g.status === 'identified' || g.status === 'assigned' || g.status === 'in_progress',
   );
 
@@ -1058,7 +1100,7 @@ export default function CoachProgressionIntelligencePage() {
             {/* Progression Gaps Section */}
             <section className="space-y-[var(--s4)]">
               <div className="flex items-center justify-between gap-[var(--s3)]">
-                <h2 className="t-command text-[length:var(--t-lg)]">Progression Gaps ({progressionUnreadable ? 'unavailable' : gaps.length})</h2>
+                <h2 className="t-command text-[length:var(--t-lg)]">Progression Gaps ({!dataCurrent ? '…' : progressionUnreadable ? 'unavailable' : gaps.length})</h2>
                 <div className="flex gap-[var(--s2)]">
                   <button
                     type="button"
@@ -1311,7 +1353,9 @@ export default function CoachProgressionIntelligencePage() {
               )}
 
               <div className="space-y-[var(--s3)]">
-                {progressionUnreadable ? (
+                {!dataCurrent ? (
+                  <p className="t-body text-[color:var(--bone-300)]" data-testid="gaps-loading">Loading…</p>
+                ) : progressionUnreadable ? (
                   <p className="t-body text-[color:var(--bone-300)]" data-testid="gaps-unreadable">
                     This athlete&rsquo;s gaps could not be read, so this cannot say whether they have any.
                   </p>
@@ -1382,14 +1426,16 @@ export default function CoachProgressionIntelligencePage() {
 
             {/* Drill Assignments + verify surface */}
             <section>
-              <h2 className="t-command mb-[var(--s4)] text-[length:var(--t-lg)]">Assigned Drills ({progressionUnreadable ? 'unavailable' : assignments.length})</h2>
+              <h2 className="t-command mb-[var(--s4)] text-[length:var(--t-lg)]">Assigned Drills ({!dataCurrent ? '…' : progressionUnreadable ? 'unavailable' : assignments.length})</h2>
               {/* Always mounted, so a screen reader is already listening when
                   a cancel's result is written into it. Empty otherwise. */}
               <p role="status" aria-live="polite" className="t-body text-[color:var(--bone-300)]">
                 {cancelNotice ? <span className="mb-[var(--s3)] block">{cancelNotice}</span> : null}
               </p>
               <div className="space-y-[var(--s3)]">
-                {progressionUnreadable ? (
+                {!dataCurrent ? (
+                  <p className="t-body text-[color:var(--bone-300)]" data-testid="assignments-loading">Loading…</p>
+                ) : progressionUnreadable ? (
                   <p className="t-body text-[color:var(--bone-300)]" data-testid="assignments-unreadable">
                     This athlete&rsquo;s assigned drills could not be read, so this cannot say whether they have any.
                   </p>
@@ -1532,6 +1578,12 @@ export default function CoachProgressionIntelligencePage() {
                             )}
                           </div>
                         </div>
+                        {completionsUnread[assignment.assignment_id] && (
+                          <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]" data-testid="completions-unreadable">
+                            This drill&rsquo;s completions could not be read, so this cannot say whether any are waiting
+                            for verification.
+                          </p>
+                        )}
                         {comps.length > 0 && (
                           <div className="mt-[var(--s4)] border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s3)] space-y-[var(--s2)]">
                             <p className="t-label">Completions</p>

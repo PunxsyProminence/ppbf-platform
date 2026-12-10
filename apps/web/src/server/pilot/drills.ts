@@ -118,14 +118,12 @@ export class ReferenceDrillAlreadyPromotedError extends Error {
  * operational identity -- the retired lineage's newest version -- and nothing
  * else, so each refusal names what the coach can do instead.
  */
-export type RestoreRefusal =
-  | 'not_latest_version'
-  | 'another_version_active'
-  | 'reference_withdrawn'
-  | 'state_changed'
-  | 'superseded_version';
+export type RestoreRefusal = 'not_latest_version' | 'another_version_active' | 'reference_withdrawn' | 'state_changed';
 
-const RESTORE_REFUSAL_MESSAGES: Record<RestoreRefusal, string> = {
+/** What the drills route reports as a 409's `code`: a restore refusal, or a retire aimed at an earlier version. */
+export type DrillLifecycleRefusal = RestoreRefusal | 'superseded_version';
+
+const RESTORE_REFUSAL_MESSAGES: Record<DrillLifecycleRefusal, string> = {
   not_latest_version: 'This is an earlier version of the drill. Restore its newest version instead.',
   another_version_active: 'Another version of this drill is already in use in this gym.',
   reference_withdrawn: "This drill's reference has been withdrawn, so it cannot be restored.",
@@ -135,9 +133,9 @@ const RESTORE_REFUSAL_MESSAGES: Record<RestoreRefusal, string> = {
 };
 
 export class DrillRestoreRefusedError extends Error {
-  readonly reason: RestoreRefusal;
+  readonly reason: DrillLifecycleRefusal;
 
-  constructor(reason: RestoreRefusal) {
+  constructor(reason: DrillLifecycleRefusal) {
     super(RESTORE_REFUSAL_MESSAGES[reason]);
     this.name = 'DrillRestoreRefusedError';
     this.reason = reason;
