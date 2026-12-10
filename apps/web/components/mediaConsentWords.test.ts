@@ -92,7 +92,7 @@ test('a card whose own consent on file allows public use gets the passage less t
 
 test('the adult panel says what photos only and no do to playback, the guardian sentence adapted to "you"', () => {
   expect(ADULT_PLAYBACK_WORDS).toBe(
-    "With photos only, or if you say no, video of you cannot be played back in the gym's app, including private "
+    "With photos only, or if you say no, video you are filed under or tagged in cannot be played back in the gym's app, whoever released it, including private "
     + 'one-to-one film your coach released; a link already given out can still play for up to an hour.',
   );
 });

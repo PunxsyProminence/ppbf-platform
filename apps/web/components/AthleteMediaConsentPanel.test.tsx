@@ -337,3 +337,9 @@ test('Photos and video says nothing about playback stopping; only the two choice
   expect(screen.queryByText(/cannot be played back/)).toBeNull();
   expect(ADULT_PLAYBACK_WORDS).toMatch(/photos only, or if you say no/);
 });
+
+test('the playback sentence is not shown once no is already on file', async () => {
+  installFetch(WITHDRAWN, () => respond(WITHDRAWN));
+  await renderPanel();
+  expect(screen.queryByText(/cannot be played back/)).toBeNull();
+});

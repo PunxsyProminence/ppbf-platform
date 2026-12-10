@@ -49,7 +49,7 @@ export const ADULT_MEDIA_FRAMES_WORDS =
  * whoever released it. A link already issued is a 60-minute credential.
  */
 export const ADULT_PLAYBACK_WORDS =
-  'With photos only, or if you say no, video of you cannot be played back in the gym\'s app, including private '
+  'With photos only, or if you say no, video you are filed under or tagged in cannot be played back in the gym\'s app, whoever released it, including private '
   + 'one-to-one film your coach released; a link already given out can still play for up to an hour.';
 
 // THE ONE SENTENCE A CARD CAN LEAVE OUT. An admin can record a guardian's
