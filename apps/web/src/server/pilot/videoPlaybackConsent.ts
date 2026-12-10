@@ -346,7 +346,13 @@ export async function assertConsentCoversVideo(
    * ruling, Jason 2026-10-05: "Keep the 'no' (Recommended)"). Same three
    * refusals and codes as a linked guardian's, after theirs so a live
    * guardian's message still comes first. Worded for who can lift it: that
-   * guardian is gone, so it is a current guardian who has to consent.
+   * guardian is gone, so it is a current guardian who has to consent -- or,
+   * for an athlete who is 18 or older, the athlete: their own consent covering
+   * video is decided above (adultOwnDecision) and plays before this loop is
+   * reached, and at 18 a guardian's consent change is refused
+   * (guardianAccess.ts refuseGuardianLinkToAdult). Wording only (CONSENTFIX-1
+   * 16C-F7, OD-2026-10-08-015): one sentence true for both, since this loop
+   * does not read the date of birth.
    */
   for (const former of consent.retained) {
     const status = normalizeWaiverStatusText(former.status);
@@ -355,7 +361,7 @@ export async function assertConsentCoversVideo(
       throw new ConflictError(
         'Blocked: a former guardian of this athlete, whose account has since been deleted, withdrew media '
         + 'consent. Video of this athlete cannot be played back until a current guardian records a new consent '
-        + 'that covers video.',
+        + 'that covers video; an athlete who is 18 or older records their own instead.',
         'GUARDIAN_CONSENT_WITHDRAWN',
       );
     }
@@ -363,18 +369,56 @@ export async function assertConsentCoversVideo(
       throw new ConflictError(
         'Blocked: a former guardian of this athlete, whose account has since been deleted, signed a photo-only '
         + 'media consent. Video of this athlete cannot be played back until a current guardian records a new consent '
-        + 'that covers video.',
+        + 'that covers video; an athlete who is 18 or older records their own instead.',
         'GUARDIAN_CONSENT_EXCLUDES_VIDEO',
       );
     }
     throw new ConflictError(
       'Blocked: a former guardian of this athlete, whose account has since been deleted, has a media consent '
       + 'recorded with a status this platform cannot read. Video of this athlete cannot be played back until a '
-      + 'current guardian records a new consent that covers video.',
+      + 'current guardian records a new consent that covers video; an athlete who is 18 or older records their own '
+      + 'instead.',
       'GUARDIAN_CONSENT_UNREADABLE',
     );
   }
 }
+
+/*
+ * WHICH OF THESE ATHLETES' MEDIA CONSENT STANDS WITHDRAWN, for a screen that
+ * would otherwise offer an act the gates refuse (CONSENTFIX-1 10E-F2: an
+ * approved publication still read "Ready for you to publish" after a
+ * withdrawal, because the takedown retracts only what is published,
+ * publication.ts suppressUnderHeldLock). Read-only, no lock, no audit row:
+ * nobody attempted anything.
+ *
+ * It asks assertConsentCoversVideo itself -- the check the publish route runs
+ * -- and keeps the athletes it refuses as a withdrawal (coverageRefusalKind:
+ * a linked guardian's, a deleted guardian's kept one, or an adult's own).
+ * Other refusals (photo-only, unreadable) are not withdrawals and are not
+ * reported here. A fault is not a refusal and is thrown, never read as
+ * "not withdrawn". In small parallel batches, as blockedClipVideoIds does.
+ */
+export async function withdrawnConsentAthleteIds(
+  organizationId: string,
+  athleteIds: readonly string[],
+): Promise<Set<string>> {
+  const unique = Array.from(new Set(athleteIds));
+  const withdrawn = new Set<string>();
+  for (let i = 0; i < unique.length; i += WITHDRAWN_READ_BATCH) {
+    await Promise.all(unique.slice(i, i + WITHDRAWN_READ_BATCH).map(async (athleteId) => {
+      try {
+        await assertConsentCoversVideo(organizationId, athleteId);
+      } catch (error) {
+        const kind = coverageRefusalKind(error);
+        if (kind === null) throw error;
+        if (kind === 'withdrawn') withdrawn.add(athleteId);
+      }
+    }));
+  }
+  return withdrawn;
+}
+
+const WITHDRAWN_READ_BATCH = 8;
 
 /*
  * CHECK AND MINT AS ONE TRANSACTION. Every athlete the footage shows is

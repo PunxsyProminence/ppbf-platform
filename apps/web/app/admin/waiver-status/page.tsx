@@ -100,8 +100,10 @@ const PAPER_WORDS: Record<WaiverStatus, string> = {
   missing: 'none on file',
 };
 
-// Media consent is asked guardian by guardian (waiverCompliance.ts
-// mediaConsentAsWaiverStatus): 'signed' means every linked guardian signed,
+// Media consent is asked guardian by guardian for a minor (waiverCompliance.ts
+// mediaConsentAsWaiverStatus); for an athlete 18 or over the column is their
+// own consent instead (adultOwnMediaConsentAsWaiverStatus, OD-2026-10-08-015,
+// CONSENTFIX-1 8C-F1). For a minor, 'signed' means every linked guardian signed,
 // 'withdrawn' or 'declined' means one of them did, and 'missing' covers no
 // guardian linked and a guardian who has not answered. "None on file" would
 // be false when one of two guardians signed, so each word says whose it is.
@@ -435,7 +437,8 @@ export default function WaiverComplianceAuditPage() {
               Every athlete in the organization against every tracked waiver type -- general, medical release,
               photo &amp; media, travel -- so a missing waiver is visible without looking up athletes one at a
               time. Photo &amp; media consent has its own dedicated audit with guardian-level detail; that link
-              is below.
+              is below. For an athlete 18 or over, the photo &amp; media column is their own consent to photos and
+              video: a guardian&apos;s no longer counts.
             </p>
             {/* Lane AS-10, OFF-19: the waiver this page marks is the same record Waivers & Consent
                 keeps (both POST domain-upsert, entity_type 'waiver'). */}

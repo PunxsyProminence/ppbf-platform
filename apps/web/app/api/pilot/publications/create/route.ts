@@ -14,6 +14,7 @@ import {
 import { ConflictError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, requirePrincipal, requireRole, jsonError, parseSafeLimit } from '@/src/server/pilot/http';
 import { assertVideoHasNoLiveClipTags } from '@/src/server/pilot/videoClipTags';
+import { withdrawnConsentAthleteIds } from '@/src/server/pilot/videoPlaybackConsent';
 import { getVideoSessionById } from '@/src/server/pilot/videoSessions';
 
 export const runtime = 'nodejs';
@@ -103,7 +104,23 @@ export async function GET(request: NextRequest) {
       orSubmittedBy: principal.role === 'coach' ? principal.accountId : undefined,
     });
 
-    return NextResponse.json({ items: publications });
+    // CONSENTFIX-1 10E-F2: an approved, passed publication whose athlete's
+    // media consent now stands withdrawn is one publish refuses
+    // (publish/route.ts, assertConsentCoversVideo); the takedown retracts only
+    // what is published, so the row would still read "ready". Asked only for
+    // those rows, of the athletes this list already returns; the caller learns
+    // nothing a publish refusal or a playback refusal for the same athlete
+    // does not already tell them. A consent fault fails the read, as a consent
+    // read must, rather than answering "not withdrawn".
+    const cleared = (pub: (typeof publications)[number]) => pub.status === 'approved' && pub.compliance_check_status === 'passed';
+    const withdrawn = await withdrawnConsentAthleteIds(
+      principal.organizationId,
+      publications.filter(cleared).map((pub) => pub.athlete_id),
+    );
+
+    return NextResponse.json({
+      items: publications.map((pub) => ({ ...pub, consent_withdrawn: cleared(pub) && withdrawn.has(pub.athlete_id) })),
+    });
   } catch (error) {
     return jsonError(error);
   }

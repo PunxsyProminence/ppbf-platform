@@ -18,6 +18,9 @@ interface VideoPublication {
   status: 'draft' | 'pending_review' | 'approved' | 'published' | 'rejected' | 'archived' | 'retracted';
   compliance_check_status: string;
   created_at: string;
+  /** Set by the list read: approved and passed, but the athlete's media
+   *  consent now stands withdrawn, so publish refuses it (CONSENTFIX-1 10E-F2). */
+  consent_withdrawn?: boolean;
 }
 
 interface VideoSession {
@@ -66,8 +69,12 @@ function nextStep(pub: VideoPublication, isSubmitter: boolean | null): string {
   if (pub.status === 'published') {
     return 'Published to the research library.';
   }
+  // Every cause that retracts (CONSENTFIX-1 16G-F1): a guardian's or an adult
+  // athlete's own withdrawal or narrowing to photos only, which take the
+  // athlete's published video down (publication.ts recordMediaConsentAndSuppress),
+  // or an admin's retraction (retractPublication). Names nobody.
   if (pub.status === 'retracted') {
-    return 'Retracted from distribution -- guardian consent was withdrawn or an organization admin suppressed it. An admin can reopen it for a fresh review once consent is back on file.';
+    return "Retracted from distribution: the athlete's media consent was withdrawn or narrowed to photos only, or an organization admin retracted it. An admin can reopen it for a fresh review; that review and the publish check consent again.";
   }
   if (pub.status === 'rejected' || pub.compliance_check_status === 'failed') {
     return 'A compliance check failed. This cannot be published; create a new publication once the issue is resolved.';
@@ -77,6 +84,11 @@ function nextStep(pub: VideoPublication, isSubmitter: boolean | null): string {
   }
   if (pub.compliance_check_status === 'manual_review') {
     return 'An organization admin has sent this to manual review.';
+  }
+  // The takedown retracts only what is published, so an approved item keeps
+  // its status after a withdrawal; publish refuses it (CONSENTFIX-1 10E-F2).
+  if (pub.status === 'approved' && pub.compliance_check_status === 'passed' && pub.consent_withdrawn) {
+    return "This athlete's media consent has been withdrawn, so this cannot be published.";
   }
   if (pub.status === 'approved' && pub.compliance_check_status === 'passed') {
     return 'Compliance checks passed. Ready for you to publish.';
@@ -279,6 +291,10 @@ export default function CoachVideoPublicationsPage() {
       await loadPublications();
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Failed to publish');
+      // A refusal can mean the row on screen is stale (it moved, or its
+      // consent was withdrawn): read the list again so the row says why
+      // (CONSENTFIX-1 16G-F3). The refusal stays on screen.
+      await loadPublications().catch(() => setPublicationsUnreadable(true));
     } finally {
       setPublishingId(null);
     }
@@ -418,7 +434,8 @@ export default function CoachVideoPublicationsPage() {
               <p className="t-body text-[color:var(--bone-300)]">No publications yet.</p>
             ) : (
               publications.map((pub) => {
-                const cleared = pub.status === 'approved' && pub.compliance_check_status === 'passed';
+                // Not cleared once its consent is withdrawn: publish refuses it, so no button (10E-F2).
+                const cleared = pub.status === 'approved' && pub.compliance_check_status === 'passed' && !pub.consent_withdrawn;
                 const isSubmitter = session.accountId !== null && pub.submitted_by_account_id === session.accountId;
                 // null until the session resolves: ownership-dependent copy
                 // and controls hold back rather than flashing the wrong claim.

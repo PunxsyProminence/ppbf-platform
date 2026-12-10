@@ -278,6 +278,76 @@ test('a retracted publication says why it is gone and offers no actions', async 
   expect(screen.queryByRole('button', { name: 'Submit for review' })).toBeNull();
 });
 
+// CONSENTFIX-1 16G-F1: a retraction's reason covers every cause that retracts
+// (a guardian's or an adult athlete's own withdrawal or narrowing to photos
+// only, or an admin), and names nobody.
+test('a retracted publication gives a reason that covers every cause, not only a guardian', async () => {
+  global.fetch = mockFetch([
+    publication({ status: 'retracted', compliance_check_status: 'passed' }),
+  ]) as unknown as typeof fetch;
+
+  render(<CoachVideoPublicationsPage />);
+
+  const line = await screen.findByText(/Retracted from distribution/);
+  expect(line.textContent).toContain("the athlete's media consent was withdrawn or narrowed to photos only");
+  expect(line.textContent).toContain('or an organization admin retracted it');
+  expect(line.textContent).not.toMatch(/guardian/i);
+});
+
+// CONSENTFIX-1 10E-F2: approved but unpublished, consent withdrawn since. The
+// takedown leaves it approved; publish refuses it. The row says so, no button.
+test('an approved publication whose consent was withdrawn says so, and offers no Publish', async () => {
+  global.fetch = mockFetch([publication({ consent_withdrawn: true })]) as unknown as typeof fetch;
+
+  render(<CoachVideoPublicationsPage />);
+
+  await screen.findByText("This athlete's media consent has been withdrawn, so this cannot be published.");
+  expect(screen.queryByText('Compliance checks passed. Ready for you to publish.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
+  expect(screen.queryByText(/Another coach submitted this one/)).toBeNull();
+});
+
+// CONSENTFIX-1 16G-F3: a refused publish re-reads the list, so a stale
+// "approved" row does not keep its Publish button.
+test('a refused publish reads the list again, so the row shows why and loses its Publish button', async () => {
+  let refused = false;
+  const reads: string[] = [];
+  global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(SESSION_PATH)) {
+      return {
+        ok: true,
+        json: async () => ({ authenticated: true, role: 'coach', account_id: 'coach-1', organization_id: 'org-1' }),
+      } as Response;
+    }
+    if (url.includes('/publications/publish')) {
+      refused = true;
+      return {
+        ok: false,
+        status: 409,
+        json: async () => ({ error: 'Blocked: a guardian of this athlete has withdrawn media consent.', code: 'GUARDIAN_CONSENT_WITHDRAWN' }),
+      } as Response;
+    }
+    if (url.includes('/publications/create')) {
+      reads.push(url);
+      return {
+        ok: true,
+        json: async () => ({ items: [publication({ consent_withdrawn: refused })] }),
+      } as Response;
+    }
+    return { ok: true, json: async () => ({ items: [] }) } as Response;
+  }) as unknown as typeof fetch;
+
+  render(<CoachVideoPublicationsPage />);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
+
+  await screen.findByText("This athlete's media consent has been withdrawn, so this cannot be published.");
+  expect(reads).toHaveLength(2);
+  expect(screen.getByText('Blocked: a guardian of this athlete has withdrawn media consent.')).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull());
+});
+
 /*
  * A FAILED READ IS NOT AN EMPTY SHELF.
  *

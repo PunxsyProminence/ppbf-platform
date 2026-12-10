@@ -78,7 +78,15 @@ export default function AthleteMediaConsentPanel() {
     }
   };
 
+  // Each read takes a ticket (as AdultPathwayPanel does). Closing the panel,
+  // starting another read, or a save's own answer voids older tickets, so a
+  // slow read from before a close and reopen, or from before a save, can
+  // never land over what is newer (CONSENTFIX-1 16G-F7). Only the newest
+  // read's answer, or its failure, is applied.
+  const readTicket = useRef(0);
+
   const load = async () => {
+    const mine = ++readTicket.current;
     setLoadFailed(false);
     // Closed means closed: a read finishing after that is not shown or kept.
     if (!openRef.current) return;
@@ -86,8 +94,9 @@ export default function AthleteMediaConsentPanel() {
       const response = await fetch(`${apiBase()}/api/pilot/athlete/media-consent`, { credentials: 'include' });
       if (!response.ok) throw new Error('read failed');
       const next = (await response.json()) as ConsentView;
-      if (openRef.current) showAnswer(next);
+      if (mine === readTicket.current && openRef.current) showAnswer(next);
     } catch {
+      if (mine !== readTicket.current || !openRef.current) return;
       // What was on screen may no longer be what is on file: never leave it up as current.
       setView(null);
       setLoadFailed(true);
@@ -97,6 +106,7 @@ export default function AthleteMediaConsentPanel() {
   const toggle = () => {
     if (open) {
       openRef.current = false;
+      readTicket.current += 1;
       setOpen(false);
       setView(null);
       setConfirmWithdraw(false);
@@ -133,6 +143,10 @@ export default function AthleteMediaConsentPanel() {
         await load();
         return;
       }
+      // The save's answer is newer than any read still out.
+      readTicket.current += 1;
+      // Closed while saving: the answer is not put back on a closed panel.
+      if (!openRef.current) return;
       showAnswer(payload);
       setConfirmWithdraw(false);
       const taken = payload.retracted_publication_ids?.length ?? 0;

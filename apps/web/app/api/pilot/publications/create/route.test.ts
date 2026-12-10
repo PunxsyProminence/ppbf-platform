@@ -5,6 +5,7 @@ import { query, queryOne } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { assertVideoHasNoLiveClipTags, TaggedClipNotPublishableError } from '@/src/server/pilot/videoClipTags';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
+import { withdrawnConsentAthleteIds } from '@/src/server/pilot/videoPlaybackConsent';
 
 jest.mock('@/src/server/pilot/videoDestination', () => ({
   ...jest.requireActual('@/src/server/pilot/videoDestination'),
@@ -20,6 +21,13 @@ jest.mock('@/src/server/pilot/db', () => ({
   queryOne: jest.fn(),
 }));
 
+// CONSENTFIX-1 10E-F2: the list asks which cleared rows' consent stands
+// withdrawn. Mocked here (the rule itself is pinned in
+// videoPlaybackConsent.test.ts); by default nobody's is.
+jest.mock('@/src/server/pilot/videoPlaybackConsent', () => ({
+  withdrawnConsentAthleteIds: jest.fn(async () => new Set<string>()),
+}));
+
 jest.mock('@/src/server/pilot/videoClipTags', () => ({
   ...jest.requireActual('@/src/server/pilot/videoClipTags'),
   assertVideoHasNoLiveClipTags: jest.fn(),
@@ -29,6 +37,7 @@ const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockNoClipTags = jest.mocked(assertVideoHasNoLiveClipTags);
 const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
+const mockWithdrawn = jest.mocked(withdrawnConsentAthleteIds);
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -87,7 +96,55 @@ describe('GET /api/pilot/publications/create (list)', () => {
     const res = await GET(getRequest('limit=10'));
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ items: [{ publication_id: 'pub-1' }] });
+    // consent_withdrawn is false on a row that is not approved and passed.
+    expect(await res.json()).toEqual({ items: [{ publication_id: 'pub-1', consent_withdrawn: false }] });
+  });
+});
+
+// CONSENTFIX-1 10E-F2: an approved, passed publication whose athlete's consent
+// now stands withdrawn is marked, so the coach's screen stops calling it ready.
+// Asked only for those rows; no other row is marked.
+describe('GET /api/pilot/publications/create -- a withdrawal since approval is on the row', () => {
+  const row = (over: Record<string, unknown>) => ({
+    publication_id: 'pub-x', athlete_id: 'ath-x', status: 'approved', compliance_check_status: 'passed', ...over,
+  });
+
+  test('only approved, passed rows are asked about, and only a withdrawn athlete\'s row is marked', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+    mockQuery.mockResolvedValueOnce([
+      row({ publication_id: 'pub-a', athlete_id: 'ath-withdrawn' }),
+      row({ publication_id: 'pub-b', athlete_id: 'ath-fine' }),
+      row({ publication_id: 'pub-c', athlete_id: 'ath-withdrawn', status: 'published' }),
+      row({ publication_id: 'pub-d', athlete_id: 'ath-other', status: 'pending_review', compliance_check_status: 'pending' }),
+    ]);
+    mockWithdrawn.mockResolvedValueOnce(new Set(['ath-withdrawn']));
+
+    const res = await GET(getRequest());
+    const { items } = (await res.json()) as { items: Array<{ publication_id: string; consent_withdrawn: boolean }> };
+
+    expect(res.status).toBe(200);
+    expect(mockWithdrawn).toHaveBeenCalledWith('org-1', ['ath-withdrawn', 'ath-fine']);
+    expect(items.map((item) => [item.publication_id, item.consent_withdrawn])).toEqual([
+      ['pub-a', true],
+      ['pub-b', false],
+      // Published: the takedown already retracts it; not this field's business.
+      ['pub-c', false],
+      ['pub-d', false],
+    ]);
+  });
+
+  test('a consent read that fails fails the list, never answering "not withdrawn"', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'organization_admin' }));
+    mockQuery.mockResolvedValueOnce([row({})]);
+    mockWithdrawn.mockRejectedValueOnce(new Error('connection reset'));
+    // jsonError logs an unhandled fault; expected here.
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const res = await GET(getRequest());
+
+    expect(res.status).toBe(500);
+    expect(logged).toHaveBeenCalledWith('unhandled-route-error', expect.anything());
+    logged.mockRestore();
   });
 });
 
