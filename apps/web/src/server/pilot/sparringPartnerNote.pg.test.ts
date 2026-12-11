@@ -604,6 +604,47 @@ describe('SPAR-3 PR b: who may write a partner note', () => {
   });
 });
 
+describe('SPAR-3 PR b: the recent-entries list (reviewer findings)', () => {
+  test('a partner note alone is not an entry and takes no place in the list; two notes on one entry read in a fixed order', async () => {
+    const first = await logEntry(AS.adult(), ADULT);
+    // A note on a sparring context holding no number, sent straight to the API.
+    const lone = `sparring_${Date.now()}_lone`;
+    expect((await post(AS.adult(), partnerNote(ADULT, lone, { observedAt: new Date(Date.now() + 60_000).toISOString() }))).status).toBe(200);
+    // A second note on the first entry, stored after its first.
+    expect((await post(AS.adult(), partnerNote(ADULT, first.contextId, {
+      dimensions: { partner: 'Second name' },
+      idempotencyKey: `${first.contextId}-second-note`,
+    }))).status).toBe(200);
+
+    mockRequirePrincipal.mockResolvedValue(AS.adult());
+    const response = await observationsGET(new NextRequest(
+      `http://localhost/api/pilot/shadow/formulas/observations?athlete_id=${ADULT}&limit=1`,
+    ));
+    const entries = (await response.json() as { entries: Array<{ contextId: string; observations: Json[] }> }).entries;
+    expect(entries.map((entry) => entry.contextId)).toEqual([first.contextId]);
+    const notes = entries[0].observations.filter((o) => o.kind === 'sparring_partner_note').map((o) => (o.dimensions as Json).partner);
+    expect(notes).toEqual([`Alex ${MARKER}`, 'Second name']);
+  });
+
+  test("another athlete's partner-note id named as replaced is the store's not-found, not the partner-note refusal", async () => {
+    const entry = await logEntry(AS.adult(), ADULT);
+    const other = await logEntry(AS.minor(), MINOR, false);
+    const answer = await post(AS.minor(), {
+      athleteId: MINOR,
+      contextId: other.contextId,
+      kind: 'punch_landed',
+      value: 5,
+      unit: 'count',
+      dimensions: { punchType: 'Jab' },
+      observedAt: other.observedAt,
+      idempotencyKey: `${other.contextId}-cross-fix`,
+      supersedesObservationId: entry.ids.note,
+    });
+    expect(answer.status).toBe(404);
+    expect(JSON.stringify(answer.body)).not.toContain('partner');
+  });
+});
+
 describe('SPAR-3 PR b: what a partner note is', () => {
   test('a malformed note is 400 and nothing is stored', async () => {
     const entry = await logEntry(AS.adult(), ADULT, false);

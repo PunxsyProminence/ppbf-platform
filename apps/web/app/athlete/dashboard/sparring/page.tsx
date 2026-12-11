@@ -331,9 +331,10 @@ async function submitDeepTrackObservations(input: {
   /* 21H-F3: a POST with no answer may have stored before the answer was
      lost. Read the entry back before saying anything: each number the read
      lists for this entry is on record. The read lists only the counts Fix a
-     number can change, so a lost contact level, focus, weight or note stays
-     unknown and goes again with the retry, which a stored key answers with
-     the stored row (repository.ts, saveFormulaObservation). */
+     number can change and the partner note, so a lost contact level, focus,
+     weight or recovery note stays unknown and goes again with the retry, which
+     a stored key answers with the stored row (repository.ts,
+     saveFormulaObservation). */
   const lost = toSend.filter((_, index) => results[index].status === 'rejected');
   let confirmed = 0;
   let recheck: DeepTrackResult['recheck'] = 'none';

@@ -357,15 +357,17 @@ export async function POST(request: NextRequest) {
     if (body.supersedesObservationId != null) {
       const replaced = body.kind === 'body_weight'
         ? { observation_kind: 'body_weight', context_id: '' }
-        : await queryOne<{ observation_kind: string; context_id: string }>(
-          `select observation_kind, context_id from pilot.shadow_formula_observations
+        : await queryOne<{ observation_kind: string; context_id: string; athlete_id?: string }>(
+          `select observation_kind, context_id, athlete_id from pilot.shadow_formula_observations
            where organization_id = $1 and observation_id = $2`,
           [principal.organizationId, body.supersedesObservationId.trim()],
         );
       // A partner note is never replaced (nor replaces anything, above): a
       // correction re-runs the calculations its old observation fed, and a
-      // partner note must never be swapped into one.
-      if (replaced?.observation_kind === PARTNER_NOTE_KIND) {
+      // partner note must never be swapped into one. Only for this athlete's
+      // own note: another athlete's id goes on to the store's 404, so this
+      // answer says nothing about anyone else's record.
+      if (replaced?.observation_kind === PARTNER_NOTE_KIND && replaced.athlete_id === body.athleteId) {
         return NextResponse.json(
           { ok: false, error: 'A sparring partner note is not corrected.' },
           { status: 409 },
