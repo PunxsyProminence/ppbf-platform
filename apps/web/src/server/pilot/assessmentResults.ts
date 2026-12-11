@@ -512,12 +512,24 @@ export interface AssessmentHistoryEntry {
   timing?: { method: string; side: TimedSide; best_of: number };
 }
 
+/**
+ * A stored number, or NaN when nothing was stored. Number(null) and Number('')
+ * are 0, which would read an empty value as a real zero (25D-F7); a stored 0
+ * stays 0. NaN is what the readers already leave out.
+ */
+export function readStoredNumber(raw: unknown): number {
+  if (raw === null || raw === undefined) return Number.NaN;
+  if (typeof raw === 'string' && raw.trim() === '') return Number.NaN;
+  if (typeof raw !== 'number' && typeof raw !== 'string') return Number.NaN;
+  return Number(raw);
+}
+
 function toEntry(row: AssessmentHistoryRow): AssessmentHistoryEntry {
   const isJump = (JUMP_PROTOCOL_IDS as readonly string[]).includes(row.protocol_id);
   const isShuttle = row.protocol_id === SHUTTLE_PROTOCOL_ID;
   const isTimed = (TIMED_PROTOCOL_IDS as readonly string[]).includes(row.protocol_id);
   const result = row.result ?? {};
-  const value = Number(isJump || isTimed ? result.value : result.level);
+  const value = readStoredNumber(isJump || isTimed ? result.value : result.level);
   const family = typeof result.skill_family_id === 'string' ? (result.skill_family_id as SkillFamilyId) : null;
   return {
     assessment_id: row.assessment_id,
@@ -525,7 +537,7 @@ function toEntry(row: AssessmentHistoryRow): AssessmentHistoryEntry {
     kind: isJump ? 'jump' : isShuttle ? 'shuttle' : isTimed ? 'timed' : 'skill_rating',
     administered_on: row.administered_on,
     value,
-    shuttle: isShuttle ? Number(result.shuttle) : null,
+    shuttle: isShuttle ? readStoredNumber(result.shuttle) : null,
     skill_family_id: isJump || isShuttle || isTimed ? null : family,
     assessor_role: row.assessor_role,
     note: row.conditions_note ?? '',

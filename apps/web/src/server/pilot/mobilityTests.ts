@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { PPBF_ASSESSMENT_PROTOCOLS } from './assessmentResults';
+import { PPBF_ASSESSMENT_PROTOCOLS, readStoredNumber } from './assessmentResults';
 import { query, queryOne } from './db';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
 
@@ -362,7 +362,7 @@ function toReading(row: ReadingRow): MobilityReading {
     test_active: row.test_active,
     administered_on: row.administered_on,
     side: (SIDES.find((s) => s === result.side) ?? 'none'),
-    value: Number(result.value),
+    value: readStoredNumber(result.value),
     unit: String(result.unit ?? ''),
     method: String(result.method ?? ''),
     assessor_role: row.assessor_role,
