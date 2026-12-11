@@ -64,6 +64,7 @@ function installFetch(routes: Routes = {}): jest.Mock {
         ? routes.painReports()
         : jsonResponse({ ok: true, painReports: [], windowDays: 14, truncated: false });
     }
+    if (url.includes('/api/pilot/coach/shared-session-notes')) return jsonResponse({ ok: true, sharedNotes: [], truncated: false });
     if (url.includes('/api/pilot/coach/barrier-reports')) {
       return routes.barrierReports ? routes.barrierReports() : jsonResponse({ ok: true, barrierReports: [], truncated: false });
     }
