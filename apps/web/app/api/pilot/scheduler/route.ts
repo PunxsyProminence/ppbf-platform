@@ -21,6 +21,7 @@ import { guardianAthleteIds } from '@/src/server/pilot/guardianAccess';
 import { getSafetyGateDefinition, recordSafetyGateEvaluation } from '@/src/server/pilot/safetyGateMatrix';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
+  approveCoachingRequestWithSession,
   bulkUpsertSchedulerAttendance,
   cancelSchedulerClass,
   cancelSchedulerRegistration,
@@ -38,6 +39,7 @@ import {
   resolveSchedulerCoachingRequest,
   restoreSchedulerClass,
   setSchedulerClassCover,
+  type ApproveCoachingRequestOutcome,
   type SchedulerAttendance,
   type SchedulerClass,
   type SchedulerCoachingRequest,
@@ -131,6 +133,10 @@ function requiredString(value: unknown, field: string): string {
   return value.trim();
 }
 
+// The longest private session an approval may book (SCHED-1 22B-F1): a
+// sanity bound on a typed length, not a policy on how long coaching runs.
+const SESSION_MAX_MINUTES = 480;
+
 function requiredInt(value: unknown, field: string): number {
   if (typeof value !== 'number' || Number.isNaN(value) || !Number.isInteger(value)) {
     throw new ValidationError(`${field} must be an integer`);
@@ -177,6 +183,54 @@ function classIdFor(actor: SchedulerActor, requestKey: string | null, week: numb
     .digest('hex');
   const variant = (8 + (Number.parseInt(hex[16], 16) % 4)).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/* #82 STOP, shared by register_class and by an approval that books a session
+   (SCHED-1 22B-F1, Q2 = A). Why it answers this way and why the gate
+   evaluation is best-effort: register_class's comment at its call. */
+async function trainingHoldRefusal(
+  actor: SchedulerActor,
+  actorRole: SchedulerRole,
+  athleteId: string,
+  contextId: string,
+  hold: { holdId: string; athleteExplanation: string; liftConditionText: string },
+  now: string,
+  reason: string,
+): Promise<NextResponse> {
+  // pilot.safety_gates ships in this same PR, so the whole table --
+  // not just the training_hold row -- may not exist yet either;
+  // guard the table-missing case the same way trainingHolds.ts does
+  // elsewhere, so a fully pre-migration deploy still returns the 403.
+  let gate = null;
+  try {
+    gate = await getSafetyGateDefinition(actor.organizationId, 'training_hold');
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== '42P01') {
+      throw error;
+    }
+  }
+  if (gate) {
+    await recordSafetyGateEvaluation({
+      organizationId: actor.organizationId,
+      gateKey: 'training_hold',
+      athleteId,
+      outcome: 'blocked',
+      reason,
+      evaluatedByAccountId: actor.accountId,
+      evaluatedByRole: actorRole,
+      contextId,
+      metadata: { hold_id: hold.holdId },
+      evaluatedAt: now,
+    });
+  }
+  return NextResponse.json(
+    {
+      error: 'Training hold: registration is paused for this athlete',
+      athlete_explanation: hold.athleteExplanation,
+      lift_condition: hold.liftConditionText,
+    },
+    { status: 403 },
+  );
 }
 
 type AttendanceStatus = SchedulerAttendance['status'];
@@ -877,6 +931,7 @@ export async function POST(request: NextRequest) {
       end_at?: string;
       location?: string;
       capacity?: number;
+      length_minutes?: number;
       preferred_at?: string;
       goals?: string;
       registration_id?: string;
@@ -1226,40 +1281,7 @@ export async function POST(request: NextRequest) {
       // and the explanation written for the athlete, must never depend on
       // whether the evaluations table can accept the write.
       if (result.outcome === 'training_hold') {
-        // pilot.safety_gates ships in this same PR, so the whole table --
-        // not just the training_hold row -- may not exist yet either;
-        // guard the table-missing case the same way trainingHolds.ts does
-        // elsewhere, so a fully pre-migration deploy still returns the 403.
-        let gate = null;
-        try {
-          gate = await getSafetyGateDefinition(actor.organizationId, 'training_hold');
-        } catch (error) {
-          if ((error as { code?: unknown }).code !== '42P01') {
-            throw error;
-          }
-        }
-        if (gate) {
-          await recordSafetyGateEvaluation({
-            organizationId: actor.organizationId,
-            gateKey: 'training_hold',
-            athleteId,
-            outcome: 'blocked',
-            reason: 'Class registration refused: active all-training hold',
-            evaluatedByAccountId: actor.accountId,
-            evaluatedByRole: actorRole,
-            contextId: classId,
-            metadata: { hold_id: result.holdId },
-            evaluatedAt: now,
-          });
-        }
-        return NextResponse.json(
-          {
-            error: 'Training hold: registration is paused for this athlete',
-            athlete_explanation: result.athleteExplanation,
-            lift_condition: result.liftConditionText,
-          },
-          { status: 403 },
-        );
+        return trainingHoldRefusal(actor, actorRole, athleteId, classId, result, now, 'Class registration refused: active all-training hold');
       }
 
       // Non-blocking membership flag (capability-network audit finding):
@@ -1446,11 +1468,25 @@ export async function POST(request: NextRequest) {
       }
 
       let assignedCoachAccountId: string | null = null;
+      // SCHED-1 22B-F1 (Overwatch GO on #2597, Q1 = A): an approval books a
+      // private session -- a start, a length (default 60 minutes) and a
+      // location the admin names. Read before anything is checked or written.
+      let session: { startAt: string; endAt: string; location: string } | null = null;
       if (decision === 'approve') {
         const named = typeof body.assigned_coach_account_id === 'string' ? body.assigned_coach_account_id.trim() : '';
         if (!named) {
           throw new Error('Missing assigned_coach_account_id: an approval must name the coach to assign');
         }
+        const startAt = toIso(body.start_at, 'start_at');
+        const lengthMinutes = body.length_minutes === undefined ? 60 : requiredInt(body.length_minutes, 'length_minutes');
+        if (lengthMinutes < 1 || lengthMinutes > SESSION_MAX_MINUTES) {
+          throw new ValidationError(`length_minutes must be between 1 and ${SESSION_MAX_MINUTES}`);
+        }
+        session = {
+          startAt,
+          endAt: new Date(Date.parse(startAt) + lengthMinutes * 60_000).toISOString(),
+          location: requiredString(body.location, 'location'),
+        };
         assignedCoachAccountId = named;
         await assertActiveCoachAccount(actor.organizationId, assignedCoachAccountId, 'assigned_coach_account_id');
 
@@ -1476,18 +1512,64 @@ export async function POST(request: NextRequest) {
       }
 
       const resolvedAt = new Date().toISOString();
-      const applied = await resolveSchedulerCoachingRequest({
-        organizationId: actor.organizationId,
-        requestId,
-        status: decision === 'approve' ? 'approved' : 'declined',
-        assignedCoachAccountId,
-        resolvedAt,
-      });
-      // The CAS re-checks 'pending', so two admins racing the same request
-      // serialize -- the loser is told it was already resolved rather than
-      // silently overwriting the committed decision.
-      if (!applied) {
-        throw new Error('Unsupported: coaching request was already resolved');
+      let booked: Extract<ApproveCoachingRequestOutcome, { outcome: 'approved' }> | null = null;
+      if (decision === 'approve' && session && assignedCoachAccountId) {
+        // One transaction: the request row is locked on 'pending', the hold
+        // and the start are checked, then the class, the registration and the
+        // approval are written together or not at all.
+        const outcome = await approveCoachingRequestWithSession({
+          organizationId: actor.organizationId,
+          requestId,
+          assignedCoachAccountId,
+          session: {
+            class_id: randomUUID(),
+            title: 'Private session',
+            start_at: session.startAt,
+            end_at: session.endAt,
+            location: session.location,
+            scheduled_by_account_id: actor.accountId,
+          },
+          // A staff booking, so not parent-reviewed: register_class's rule
+          // (reviewed only when a parent books).
+          registration: {
+            registration_id: randomUUID(),
+            requested_by_role: actorRole,
+            requested_by_account_id: actor.accountId,
+            parent_reviewed: false,
+            created_at: resolvedAt,
+            updated_at: resolvedAt,
+          },
+          resolvedAt,
+        });
+        if (outcome.outcome === 'not_pending') {
+          throw new Error('Unsupported: coaching request was already resolved');
+        }
+        if (outcome.outcome === 'start_passed') {
+          return NextResponse.json({ error: 'That start time has already passed. Choose a later time.' }, { status: 409 });
+        }
+        // Q2 = A: a hold refuses the approval with the hold's words, the same
+        // refusal register_class gives; the request stays pending.
+        if (outcome.outcome === 'training_hold') {
+          return trainingHoldRefusal(
+            actor, actorRole, coachingRequest.athlete_id, requestId, outcome, resolvedAt,
+            'Coaching request approval refused: active all-training hold',
+          );
+        }
+        booked = outcome;
+      } else {
+        const applied = await resolveSchedulerCoachingRequest({
+          organizationId: actor.organizationId,
+          requestId,
+          status: 'declined',
+          assignedCoachAccountId: null,
+          resolvedAt,
+        });
+        // The CAS re-checks 'pending', so two admins racing the same request
+        // serialize -- the loser is told it was already resolved rather than
+        // silently overwriting the committed decision.
+        if (!applied) {
+          throw new Error('Unsupported: coaching request was already resolved');
+        }
       }
 
       // Resolving who may coach a minor 1:1 is a safeguarding-relevant
@@ -1503,6 +1585,7 @@ export async function POST(request: NextRequest) {
           action: decision === 'approve' ? 'coaching_request_approved' : 'coaching_request_declined',
           athlete_id: coachingRequest.athlete_id,
           ...(assignedCoachAccountId ? { assigned_coach_account_id: assignedCoachAccountId } : {}),
+          ...(booked ? { class_id: booked.classId, registration_id: booked.registrationId } : {}),
         },
         shadow_mirror: false,
       });
@@ -1512,6 +1595,7 @@ export async function POST(request: NextRequest) {
         request_id: requestId,
         status: decision === 'approve' ? 'approved' : 'declined',
         ...(assignedCoachAccountId ? { assigned_coach_account_id: assignedCoachAccountId } : {}),
+        ...(booked ? { class_id: booked.classId, membership_flags: booked.membershipFlags } : {}),
       });
     }
 

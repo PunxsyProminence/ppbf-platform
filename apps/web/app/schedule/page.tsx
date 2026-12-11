@@ -7,6 +7,7 @@ import RoleSessionGate from '@/components/RoleSessionGate';
 import type { ClubRole } from '@/components/roleRoutes';
 import { apiBase } from '@/lib/apiBase';
 import {
+  formatGymClock24,
   formatGymCustom,
   formatGymDateNumeric,
   formatGymStamp,
@@ -131,6 +132,22 @@ function coachingRequestStatusText(item: SchedulerCoachingRequest, nowMs: number
   }
   return COACHING_REQUEST_STATUS_WORDS[item.status] ?? item.status;
 }
+
+/* SCHED-1 22B-F1: the approve form's start box starts at the family's
+   preferred time, written as a datetime-local value on the gym's clock -- the
+   form the server reads a typed time in (toIso, gym time). '' when the stored
+   time cannot be read, so the admin types one. */
+function gymDateTimeLocalValue(iso: string): string {
+  const day = gymDayIso(iso);
+  const clock = formatGymClock24(iso);
+  if (!day || !clock) return '';
+  // Some engines write midnight as "24:00" in a 24-hour clock.
+  return `${day}T${clock.replace(/^24:/, '00:')}`;
+}
+
+/* The approve form's private session (SCHED-1 22B-F1, Overwatch GO Q1 = A):
+   a length in minutes unless the admin changes it. */
+const PRIVATE_SESSION_DEFAULT_MINUTES = 60;
 
 /* The data's status words, said to a person (parent walk 2026-10-19 item 9:
    "Status: pending", "Status: registered"). Wording PROPOSED. */
@@ -483,6 +500,11 @@ export default function SchedulerPage() {
   // one coach field, or approving the second silently reuses the first's
   // coach.
   const [assignCoachInputs, setAssignCoachInputs] = useState<Record<string, string>>({});
+  // The session an approval books, per request like the coach field (SCHED-1
+  // 22B-F1). A field the admin has not touched is absent and shows its default.
+  const [approveSessionInputs, setApproveSessionInputs] = useState<
+    Record<string, { startAt?: string; lengthMinutes?: string; location?: string }>
+  >({});
   // The admin's coach list (#1536): picked by name, never typed as an id.
   const [coachOptions, setCoachOptions] = useState<CoachOption[]>([]);
   const [coachesState, setCoachesState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
@@ -2020,6 +2042,63 @@ export default function SchedulerPage() {
                               <option key={option.account_id} value={option.account_id}>{option.label}</option>
                             ))}
                           </select>
+                          {/* Approving books a private session at this time with
+                              the assigned coach (SCHED-1 22B-F1). The location is
+                              required and has no default, as on the class form. */}
+                          <div className="grid gap-2 md:grid-cols-3">
+                            <div>
+                              <label htmlFor={`approve-start-${item.request_id}`} className="t-label">
+                                Session starts
+                              </label>
+                              <input
+                                id={`approve-start-${item.request_id}`}
+                                type="datetime-local"
+                                value={approveSessionInputs[item.request_id]?.startAt ?? gymDateTimeLocalValue(item.preferred_at)}
+                                onChange={(e) =>
+                                  setApproveSessionInputs((current) => ({
+                                    ...current,
+                                    [item.request_id]: { ...current[item.request_id], startAt: e.target.value },
+                                  }))
+                                }
+                                className="input"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor={`approve-length-${item.request_id}`} className="t-label">
+                                Length (minutes)
+                              </label>
+                              <input
+                                id={`approve-length-${item.request_id}`}
+                                type="number"
+                                min={1}
+                                value={approveSessionInputs[item.request_id]?.lengthMinutes ?? String(PRIVATE_SESSION_DEFAULT_MINUTES)}
+                                onChange={(e) =>
+                                  setApproveSessionInputs((current) => ({
+                                    ...current,
+                                    [item.request_id]: { ...current[item.request_id], lengthMinutes: e.target.value },
+                                  }))
+                                }
+                                className="input"
+                              />
+                            </div>
+                            <div>
+                              <label htmlFor={`approve-location-${item.request_id}`} className="t-label">
+                                Location
+                              </label>
+                              <input
+                                id={`approve-location-${item.request_id}`}
+                                value={approveSessionInputs[item.request_id]?.location ?? ''}
+                                onChange={(e) =>
+                                  setApproveSessionInputs((current) => ({
+                                    ...current,
+                                    [item.request_id]: { ...current[item.request_id], location: e.target.value },
+                                  }))
+                                }
+                                placeholder="Where the session is"
+                                className="input"
+                              />
+                            </div>
+                          </div>
                           <div className="flex flex-wrap gap-2">
                             <button
                               type="button"
@@ -2029,14 +2108,34 @@ export default function SchedulerPage() {
                                   showError('Choose the coach to assign first.');
                                   return;
                                 }
+                                const draft = approveSessionInputs[item.request_id] ?? {};
+                                const startAt = (draft.startAt ?? gymDateTimeLocalValue(item.preferred_at)).trim();
+                                const location = (draft.location ?? '').trim();
+                                const lengthText = (draft.lengthMinutes ?? String(PRIVATE_SESSION_DEFAULT_MINUTES)).trim();
+                                const lengthMinutes = Number(lengthText);
+                                if (!startAt) {
+                                  showError('Enter when the session starts first.');
+                                  return;
+                                }
+                                if (!lengthText || !Number.isInteger(lengthMinutes) || lengthMinutes < 1) {
+                                  showError('Enter the session length in whole minutes.');
+                                  return;
+                                }
+                                if (!location) {
+                                  showError('Enter where the session is first.');
+                                  return;
+                                }
                                 void runAction(
                                   {
                                     action: 'review_coaching_request',
                                     request_id: item.request_id,
                                     decision: 'approve',
                                     assigned_coach_account_id: coachId,
+                                    start_at: startAt,
+                                    length_minutes: lengthMinutes,
+                                    location,
                                   },
-                                  'Coaching request approved.',
+                                  'Coaching request approved. The session is on the schedule.',
                                 );
                               }}
                               disabled={actionInFlight}

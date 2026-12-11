@@ -830,6 +830,95 @@ export async function resolveSchedulerCoachingRequest(params: {
   return rows.length > 0;
 }
 
+export type ApproveCoachingRequestOutcome =
+  | { outcome: 'not_pending' }
+  | { outcome: 'start_passed' }
+  | { outcome: 'training_hold'; holdId: string; athleteExplanation: string; liftConditionText: string }
+  | { outcome: 'approved'; classId: string; registrationId: string; membershipFlags: MembershipFlag[] };
+
+/**
+ * APPROVAL BOOKS THE SESSION (SCHED-1 22B-F1; Overwatch GO on PR c: Jason's
+ * Q1 "A: Book a session", Q2 = A). In one transaction: the request row is
+ * locked and must still be pending (so a withdraw or a second admin racing it
+ * either lands first or finds it resolved, and no class is left behind); an
+ * active all-training hold refuses it with nothing written, as register_class
+ * refuses a held athlete; a start that has passed on the database's clock is
+ * refused; then a one-seat class run by the assigned coach is created, the
+ * athlete is registered to it (the only seat, so the class reads full), and
+ * the request is approved. The registration is the admin's booking: the
+ * caller passes the parent-review fields any staff booking gets.
+ */
+export async function approveCoachingRequestWithSession(params: {
+  organizationId: string;
+  requestId: string;
+  assignedCoachAccountId: string;
+  session: Pick<SchedulerClass, 'class_id' | 'title' | 'start_at' | 'end_at' | 'location' | 'scheduled_by_account_id'>;
+  registration: Omit<SchedulerRegistration, 'status' | 'class_id' | 'athlete_id'>;
+  resolvedAt: string;
+}): Promise<ApproveCoachingRequestOutcome> {
+  const { organizationId, requestId, session, registration, resolvedAt } = params;
+  return withTransaction(async (client) => {
+    const request = await client.query<{ athlete_id: string }>(
+      `select athlete_id
+         from pilot.scheduler_coaching_requests
+        where organization_id = $1 and request_id = $2 and status = 'pending'
+          and ${athleteNotDeletedSql('pilot.scheduler_coaching_requests')}
+        for update`,
+      [organizationId, requestId],
+    );
+    const athleteId = request.rows[0]?.athlete_id;
+    if (!athleteId) return { outcome: 'not_pending' };
+
+    const blockingHold = await findRegistrationBlockingHold(organizationId, athleteId, client);
+    if (blockingHold) {
+      return {
+        outcome: 'training_hold',
+        holdId: blockingHold.hold_id,
+        athleteExplanation: blockingHold.athlete_explanation,
+        liftConditionText: blockingHold.lift_condition_text,
+      };
+    }
+
+    const future = await client.query<{ ahead: boolean }>(`select $1::timestamptz > now() as ahead`, [session.start_at]);
+    if (!future.rows[0]?.ahead) return { outcome: 'start_passed' };
+
+    await client.query(
+      `insert into pilot.scheduler_classes (
+         organization_id, class_id, title, start_at, end_at, location, capacity,
+         scheduled_by_account_id, coach_account_id, status, created_at, updated_at
+       ) values ($1, $2, $3, $4, $5, $6, 1, $7, $8, 'full', $9, $9)`,
+      [
+        organizationId, session.class_id, session.title, session.start_at, session.end_at, session.location,
+        session.scheduled_by_account_id, params.assignedCoachAccountId, resolvedAt,
+      ],
+    );
+    await client.query(
+      `insert into pilot.scheduler_registrations (
+         organization_id, registration_id, class_id, athlete_id,
+         requested_by_role, requested_by_account_id,
+         parent_reviewed, parent_reviewed_at, parent_reviewer_account_id,
+         status, created_at, updated_at
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'registered', $10, $10)`,
+      [
+        organizationId, registration.registration_id, session.class_id, athleteId,
+        registration.requested_by_role, registration.requested_by_account_id,
+        registration.parent_reviewed, registration.parent_reviewed_at ?? null,
+        registration.parent_reviewer_account_id ?? null, resolvedAt,
+      ],
+    );
+    await client.query(
+      `update pilot.scheduler_coaching_requests
+          set status = 'approved', assigned_coach_account_id = $3, updated_at = $4
+        where organization_id = $1 and request_id = $2 and status = 'pending'`,
+      [organizationId, requestId, params.assignedCoachAccountId, resolvedAt],
+    );
+
+    // Non-blocking, as on any registration (registerForClassTransactionally).
+    const membershipFlags = await listMembershipFlagsForAthlete(organizationId, athleteId, client);
+    return { outcome: 'approved', classId: session.class_id, registrationId: registration.registration_id, membershipFlags };
+  });
+}
+
 /* The family's half (Jason 2026-10-19, Q4 "A: Family can withdraw (Rec.)"):
    pending -> withdrawn, on the same CAS as the admin's resolution above, so a
    withdraw racing an approval cannot undo the committed decision. Who may
