@@ -257,3 +257,73 @@ describe('the staff header and the saved-session list speak in words', () => {
     expect(document.body.textContent).not.toMatch(/\d{1,2}\/\d{1,2}\/\d{4}/);
   });
 });
+
+/* SHADOW-1 17E-F6. "Quick answer" sent no tier, so the classifier still moved
+   a complex question up to Heavy Bag. With the choice on screen, Quick is now
+   an explicit quick_round, which the classifier honours; with no choice on
+   screen (athletes, parents) the request carries no tier, as before. */
+describe('the Quick answer / Full session choice', () => {
+  function chatServer(role: string, allowedSessionTypes: string[]) {
+    const fetchMock = jest.fn(async (url: string) => {
+      const target = String(url);
+      if (target.includes('/api/pilot/auth/session')) {
+        return { ok: true, json: async () => ({ authenticated: true, role }) };
+      }
+      if (target.includes('/api/pilot/shadow/capabilities')) {
+        return { ok: true, json: async () => ({ success: true, capabilities: { allowedSessionTypes, mode: 'scoped' } }) };
+      }
+      if (target.includes('/api/pilot/shadow/chat')) {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            state: 'ok',
+            response: 'Answer text.',
+            messageId: '11111111-2222-4333-8444-555555555555',
+            conversationId: 'conv-1',
+            tier: 'quick_round',
+            evidenceTier: 'EMERGING',
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return fetchMock;
+  }
+
+  async function ask(fetchMock: jest.Mock, choose?: 'Quick answer' | 'Full session') {
+    await act(async () => { render(<ShadowChatPage />); });
+    if (choose) fireEvent.click(await screen.findByRole('button', { name: choose }));
+    fireEvent.change(await screen.findByLabelText('Your question'), {
+      target: { value: 'Compare the trade-offs of three southpaw game plans over a twelve-week block.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask SHADOW' }));
+    await screen.findByText('Answer text.');
+    const chat = fetchMock.mock.calls.filter((call) => String(call[0]).includes('/api/pilot/shadow/chat'));
+    expect(chat).toHaveLength(1);
+    return JSON.parse(String((chat[0][1] as RequestInit).body)) as Record<string, unknown>;
+  }
+
+  test('a coach who picks Quick answer sends an explicit quick_round', async () => {
+    const body = await ask(chatServer('coach', ['quick_round', 'heavy_bag']), 'Quick answer');
+    expect(body.tier).toBe('quick_round');
+  });
+
+  test('a coach who never touches the choice is on Quick, and sends quick_round too', async () => {
+    const body = await ask(chatServer('coach', ['quick_round', 'heavy_bag']));
+    expect(body.tier).toBe('quick_round');
+  });
+
+  test('a coach who picks Full session still sends heavy_bag', async () => {
+    const body = await ask(chatServer('coach', ['quick_round', 'heavy_bag']), 'Full session');
+    expect(body.tier).toBe('heavy_bag');
+  });
+
+  test('an athlete, shown no choice, sends no tier at all', async () => {
+    const fetchMock = chatServer('athlete', ['quick_round']);
+    const body = await ask(fetchMock);
+    expect(screen.queryByRole('button', { name: 'Quick answer' })).toBeNull();
+    expect('tier' in body).toBe(false);
+  });
+});
