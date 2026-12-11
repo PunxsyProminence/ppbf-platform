@@ -1,9 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import {
   SPARRING_SYMPTOMS,
   SPARRING_SYMPTOM_MESSAGE,
@@ -44,17 +45,19 @@ interface TodayView {
   recipient_role: string;
 }
 
-/** What the after-sparring check assumes when today's status cannot be read:
- * the athlete just checked out of sparring, so the question is asked anyway
- * and the save decides what was stored. */
-const UNREAD_AFTER_CHECK_OUT: TodayView = {
+/** What a check assumes when today's status cannot be read: it is asked anyway
+ * (after a sparring check-out, or on "How I feel today"), and the save decides
+ * what was stored. */
+const UNREAD_DUE: TodayView = {
   after_sparring: null,
   next_day: null,
   after_sparring_due: true,
-  next_day_due: false,
+  next_day_due: true,
   protocol_text: '',
   recipient_role: 'coach',
 };
+
+const UNREAD_LINE = 'Today\u2019s check could not be read.';
 
 export default function SparringSymptomCheck({
   context,
@@ -72,21 +75,30 @@ export default function SparringSymptomCheck({
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const response = await fetch(`${apiBase()}/api/pilot/athlete/sparring-symptoms`, { credentials: 'include' }).catch(() => null);
-      if (cancelled) return;
-      if (response?.ok) {
-        setToday((await response.json()) as TodayView);
-      } else if (context === 'after_sparring' && justCheckedOut) {
-        setToday(UNREAD_AFTER_CHECK_OUT);
-      }
-    })();
-    return () => { cancelled = true; };
+  // A good read is read again when the screen comes back into view (REREAD-4). A read that
+  // fails never hides a check that may be due: the question shows as due (the save decides what
+  // is stored) and the screen says today's check could not be read. A failed re-read after a good
+  // read keeps what was read.
+  const [readFailed, setReadFailed] = useState(false);
+  const haveGoodRead = useRef(false);
+  const read = useCallback(async (signal: AbortSignal) => {
+    const response = await fetch(`${apiBase()}/api/pilot/athlete/sparring-symptoms`, { credentials: 'include', signal }).catch(() => null);
+    if (signal.aborted) return;
+    const view = response?.ok ? ((await response.json().catch(() => null)) as TodayView | null) : null;
+    if (signal.aborted) return;
+    if (view) {
+      haveGoodRead.current = true;
+      setReadFailed(false);
+      setToday(view);
+      return;
+    }
+    if (haveGoodRead.current) return;
+    setReadFailed(true);
+    setToday((current) => current ?? (context === 'next_day' || justCheckedOut ? UNREAD_DUE : null));
   }, [context, justCheckedOut]);
+  useRereadOnReturn(read);
 
-  if (!today) return null;
+  if (!today) return readFailed ? <p role="status" className="t-data">{UNREAD_LINE}</p> : null;
   const saved = context === 'after_sparring' ? today.after_sparring : today.next_day;
   const due = context === 'after_sparring' ? justCheckedOut || today.after_sparring_due : today.next_day_due;
   if (!due && !saved) return null;
@@ -140,6 +152,7 @@ export default function SparringSymptomCheck({
   return (
     <section className="space-y-[var(--s3)]" aria-labelledby={headingId}>
       <h3 className="t-label" id={headingId}>{question}</h3>
+      {readFailed && <p className="t-data" role="status">{UNREAD_LINE}</p>}
 
       {saved && alreadyTicked.length > 0 && (
         <div role="status" className="space-y-[var(--s2)]">

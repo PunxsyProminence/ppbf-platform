@@ -138,10 +138,12 @@ test('a child with no goals says so plainly', async () => {
 test('switching child: the previous child\'s goals never show, and a late answer for them is dropped', async () => {
   const held: Array<{ url: string; resolve: (r: Response) => void; signal?: AbortSignal | null }> = [];
   handler = (url, init) => new Promise<Response>((resolve) => { held.push({ url, resolve, signal: init?.signal }); });
-  const { rerender } = render(<AthleteGoalsReadOnly athleteId="ath_1" audience="family" />);
+  let view: ReturnType<typeof render> | undefined;
+  await act(async () => { view = render(<AthleteGoalsReadOnly athleteId="ath_1" audience="family" />); });
+  const { rerender } = view!;
   expect(held).toHaveLength(2);
 
-  rerender(<AthleteGoalsReadOnly athleteId="ath_2" audience="family" />);
+  await act(async () => { rerender(<AthleteGoalsReadOnly athleteId="ath_2" audience="family" />); });
   expect(held).toHaveLength(4);
   expect(held[0].signal?.aborted).toBe(true);
   expect(held[1].signal?.aborted).toBe(true);
@@ -177,4 +179,69 @@ test('switching child after the first child\'s goals have shown: none of them st
   expect(await screen.findByText('ath_2: jump rope 3 rounds')).toBeTruthy();
   expect(screen.getByText('ath_2: run a mile without stopping')).toBeTruthy();
   expect(screen.queryByText(/^ath_1:/)).toBeNull();
+});
+
+// ---- REREAD-4: the screen comes back into view ----
+let rereadTick = 0;
+function setVisible() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+}
+/** The person comes back to the tab: past the hook's one-second gap, visible, event fired. */
+async function comeBack() {
+  setVisible();
+  rereadTick += 1;
+  const at = Date.now() + 5000 * rereadTick;
+  jest.spyOn(Date, 'now').mockReturnValue(at);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+afterAll(() => jest.restoreAllMocks());
+
+describe('REREAD-4: the coach\'s goals panel on return', () => {
+  test('progress the athlete reported meanwhile shows without a remount', async () => {
+    await act(async () => { render(<AthleteGoalsReadOnly athleteId="ath_1" audience="coach" />); });
+    expect(await screen.findByText('Reported progress: 40%')).toBeTruthy();
+    handler = async (url) => {
+      const athleteId = 'ath_1';
+      if (url.includes('/goals/personal')) return ok({ ok: true, items: ownRows(athleteId, false) });
+      return ok({ items: smartRows(athleteId).map((row) => (row.goal_id === 'ath_1-s1' ? { ...row, progress_percent: 80 } : row)) });
+    };
+    await comeBack();
+    expect(await screen.findByText('Reported progress: 80%')).toBeTruthy();
+    expect(screen.queryByText('Reported progress: 40%')).toBeNull();
+  });
+
+  test('a re-read that fails keeps the list on screen and does not say it is unavailable', async () => {
+    await act(async () => { render(<AthleteGoalsReadOnly athleteId="ath_1" audience="coach" />); });
+    expect(await screen.findByText('Reported progress: 40%')).toBeTruthy();
+    handler = async () => failed();
+    await comeBack();
+    expect(screen.getByText('Reported progress: 40%')).toBeTruthy();
+    expect(screen.queryByText('Unavailable - these goals could not be read.')).toBeNull();
+  });
+
+  test('an older answer never replaces a newer one', async () => {
+    const held: Array<{ url: string; resolve: (r: Response) => void }> = [];
+    await act(async () => { render(<AthleteGoalsReadOnly athleteId="ath_1" audience="coach" />); });
+    await screen.findByText('Reported progress: 40%');
+    handler = (url) => new Promise<Response>((resolve) => { held.push({ url, resolve }); });
+    await comeBack();
+    expect(held).toHaveLength(2);
+    // Another return starts a newer read, which answers first; the older read answers late with 10%.
+    await comeBack();
+    expect(held).toHaveLength(4);
+    const progress = (value: number) => ({ items: smartRows('ath_1').map((row) => (row.goal_id === 'ath_1-s1' ? { ...row, progress_percent: value } : row)) });
+    await act(async () => {
+      held[2].resolve(ok({ ok: true, items: ownRows('ath_1', false) }));
+      held[3].resolve(ok(progress(90)));
+    });
+    expect(await screen.findByText('Reported progress: 90%')).toBeTruthy();
+    await act(async () => {
+      held[0].resolve(ok({ ok: true, items: ownRows('ath_1', false) }));
+      held[1].resolve(ok(progress(10)));
+    });
+    expect(screen.getByText('Reported progress: 90%')).toBeTruthy();
+    expect(screen.queryByText('Reported progress: 10%')).toBeNull();
+  });
 });
