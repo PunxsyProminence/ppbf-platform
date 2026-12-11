@@ -396,3 +396,46 @@ describe("the athlete's headings", () => {
     expect(screen.queryByRole('heading', { name: /^Your corner$|^From your coaches$/ })).toBeNull();
   });
 });
+
+// ---- REREAD-4 PR b: the screen comes back into view ----
+let rereadTick = 0;
+/** The person comes back to the tab: past the hook's one-second gap, visible, event fired. */
+async function comeBack() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  rereadTick += 1;
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000 * rereadTick);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+afterAll(() => jest.restoreAllMocks());
+
+describe('REREAD-4 PR b: the achievements panel on return', () => {
+  const note = (text: string) => ({
+    recognition_id: `r-${text}`, coach_display_name: 'Coach Jason', kind: 'showed_up_hard_day', note: text, created_at: '2026-07-30T18:00:00.000Z',
+  });
+
+  it('a note a coach sent meanwhile shows on return', async () => {
+    const { container } = await renderPanel();
+    expect(container.textContent).not.toContain('Fresh note.');
+    recognitions = [note('Fresh note.')];
+    await comeBack();
+    await waitFor(() => expect(container.textContent).toContain('Fresh note.'));
+  });
+
+  it('a failed return read keeps the panel as it was', async () => {
+    recognitions = [note('Kept note.')];
+    const { container } = await renderPanel();
+    expect(container.textContent).toContain('Kept note.');
+    milestonesFail = true;
+    await comeBack();
+    expect(container.textContent).toContain('Kept note.');
+    expect(container.textContent).not.toContain('could not be read');
+  });
+
+  it('a first read that fails still says it is unavailable', async () => {
+    milestonesFail = true;
+    render(<AthleteAchievements athleteId="ath_1" />);
+    await waitFor(() => expect(screen.getByRole('button', { name: /try again/i })).toBeTruthy());
+  });
+});

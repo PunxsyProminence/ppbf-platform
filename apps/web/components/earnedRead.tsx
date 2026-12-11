@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 
 import EarnedItemsCard, { type EarnedAudience, type EarnedItemsPayload } from './EarnedItemsCard';
 import { apiBase } from '@/lib/apiBase';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 /*
  * READING ONE ATHLETE'S EARNED ITEMS, FOR THE PAGES THAT SHOW THEM (lane
@@ -51,9 +52,12 @@ export type EarnedReading =
 export function useEarnedReading(): { reading: EarnedReading; read: (athleteId: string) => void } {
   const [reading, setReading] = useState<EarnedReading>({ state: 'idle' });
   const newest = useRef(0);
+  // The athlete last picked: the one a return re-reads (REREAD-4).
+  const picked = useRef('');
 
   const read = useCallback((athleteId: string) => {
     const mine = ++newest.current;
+    picked.current = athleteId;
     if (!athleteId) {
       setReading({ state: 'idle' });
       return;
@@ -68,6 +72,27 @@ export function useEarnedReading(): { reading: EarnedReading; read: (athleteId: 
       },
     );
   }, []);
+
+  // When the screen comes back into view the athlete on screen is read again, quietly: no
+  // "Reading..." flash, a failed re-read keeps the card, and it shares the picker's numbering so
+  // an older answer never replaces a newer one or another athlete's.
+  const rereadPicked = useCallback(async (signal: AbortSignal) => {
+    const athleteId = picked.current;
+    if (!athleteId) return;
+    const mine = ++newest.current;
+    try {
+      const earned = await readEarnedFor(athleteId, signal);
+      if (signal.aborted || newest.current !== mine) return;
+      setReading({ state: 'loaded', athleteId, earned });
+    } catch {
+      if (signal.aborted || newest.current !== mine) return;
+      // The card already read stays. A read that never landed says so, as the picker's own does.
+      setReading((current) => (current.state === 'loaded' && current.athleteId === athleteId
+        ? current
+        : { state: 'failed', athleteId }));
+    }
+  }, []);
+  useRereadOnReturn(rereadPicked);
 
   return { reading, read };
 }

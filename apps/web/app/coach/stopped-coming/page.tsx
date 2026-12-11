@@ -8,6 +8,7 @@ import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { PASSBOOK_PAGE } from '@/components/athleteRecordPages';
 import { handOffArrivalAthlete, isPlainClick } from '@/components/decisionLoopArrival';
 
@@ -284,8 +285,18 @@ export default function CoachStoppedComingPage() {
   const topOutcomeRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
-  /** Reads the list and shows it; answers what it read, or null when it could not. */
-  const read = useCallback(async (signal?: AbortSignal): Promise<StoppedComingList | null> => {
+  // Reads are numbered, and a quiet one (the screen coming back into view, REREAD-4) is dropped
+  // when a newer read began after it, so an older answer never replaces a newer one.
+  const newest = useRef(0);
+  const haveList = useRef(false);
+
+  /**
+   * Reads the list and shows it; answers what it read, or null when it could not. A `quiet` read
+   * (first load and return reads) keeps a list already shown when it fails, and a good one clears an
+   * earlier failure or refusal; a press's reads are not quiet and behave as they always did.
+   */
+  const read = useCallback(async (signal?: AbortSignal, quiet = false): Promise<StoppedComingList | null> => {
+    const mine = ++newest.current;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/stopped-coming`, {
         credentials: 'include',
@@ -302,25 +313,33 @@ export default function CoachStoppedComingPage() {
       const payload: unknown = await response.json();
       if (!isStoppedComingList(payload)) throw new Error('unexpected answer');
       if (signal?.aborted) return null;
+      if (quiet && newest.current !== mine) return null;
+      haveList.current = true;
       setList(payload);
+      if (quiet) {
+        setFailed(false);
+        setRefused(null);
+      }
       return payload;
     } catch {
       // An aborted load is the page unmounting, not a failure to report. Any other
       // failure (network, a bad status, an answer that is not the list) shows the
       // same fixed sentence, never an empty list.
       if (signal?.aborted) return null;
+      if (quiet && (newest.current !== mine || haveList.current)) return null;
       setFailed(true);
       return null;
     }
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    // read() sets state only after its fetch resolves (as SessionRunPresence's first read).
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void read(controller.signal);
-    return () => controller.abort();
+  // First load, and again whenever the screen comes back into view (REREAD-4), so a mark another
+  // coach made, or an adult who came back, shows without a reload. A return read waits while a
+  // press runs: the press reads the list itself and words its outcome from that.
+  const reread = useCallback(async (signal: AbortSignal) => {
+    if (inFlight.current) return;
+    await read(signal, true);
   }, [read]);
+  useRereadOnReturn(reread);
 
   // After a press settles, if the pressed button has gone (its row left the list, or the list is no
   // longer shown) and no element but the body has focus, focus moves to the outcome at the top, or

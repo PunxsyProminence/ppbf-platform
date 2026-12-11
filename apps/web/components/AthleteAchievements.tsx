@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { forgetCelebrated, useAchievementCeremony } from './achievementCeremony';
 import useGymSound from './useGymSound';
 import { apiBase } from '@/lib/apiBase';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { gymDayIso } from '@/src/lib/gymTime';
 import { useRoomNames } from '@/src/client/roomNames';
@@ -144,17 +145,18 @@ export default function AthleteAchievements({
 
   const isFamily = audience === 'family';
 
-  const load = useCallback(async () => {
+  /** `quiet` is a read on mount or on return (REREAD-4): a failure keeps a panel already read, and an answer for another athlete or an older read is dropped (`signal`). */
+  const load = useCallback(async (signal?: AbortSignal, quiet = false) => {
     if (!athleteId) return;
 
     try {
       const [milestoneResponse, recognitionResponse, mentorshipResponse] = await Promise.all([
         fetch(`${apiBase()}/api/pilot/achievements/milestones?athlete_id=${encodeURIComponent(athleteId)}`,
-          { method: 'GET', credentials: 'include' }),
+          { method: 'GET', credentials: 'include', signal }),
         fetch(`${apiBase()}/api/pilot/achievements/recognition?athlete_id=${encodeURIComponent(athleteId)}`,
-          { method: 'GET', credentials: 'include' }),
+          { method: 'GET', credentials: 'include', signal }),
         fetch(`${apiBase()}/api/pilot/achievements/mentorships?athlete_id=${encodeURIComponent(athleteId)}`,
-          { method: 'GET', credentials: 'include' }),
+          { method: 'GET', credentials: 'include', signal }),
       ]);
 
       if (!milestoneResponse.ok) {
@@ -167,6 +169,7 @@ export default function AthleteAchievements({
         items?: MilestoneAwardItem[];
       };
 
+      if (signal?.aborted) return;
       setProgram(isProgram(milestoneBody.program) ? milestoneBody.program : DEFAULT_PROGRAM);
       setCompletedSessions(Number(milestoneBody.completed_sessions) || 0);
       setAwards(milestoneBody.items ?? []);
@@ -179,6 +182,7 @@ export default function AthleteAchievements({
          Mentorship has no empty sentence (the section hides), so it needs none. */
       if (recognitionResponse.ok) {
         const body = (await recognitionResponse.json()) as { items?: RecognitionItem[] };
+        if (signal?.aborted) return;
         setRecognitions(body.items ?? []);
         setRecognitionFailed(false);
       } else {
@@ -186,23 +190,22 @@ export default function AthleteAchievements({
       }
       if (mentorshipResponse.ok) {
         const body = (await mentorshipResponse.json()) as { items?: MentorshipItem[] };
+        if (signal?.aborted) return;
         setMentorships(body.items ?? []);
       }
 
+      if (signal?.aborted) return;
       setState('ready');
     } catch {
-      setState('unavailable');
+      if (signal?.aborted) return;
+      setState((current) => (quiet && current === 'ready' ? current : 'unavailable'));
     }
   }, [athleteId]);
 
-  useEffect(() => {
-    // Deferred behind an await so no state is set while the effect body runs:
-    // a synchronous setState inside an effect cascades a render before the
-    // request has even left. Same seam the coach drill library uses.
-    void (async () => {
-      await load();
-    })();
-  }, [load]);
+  // On mount and whenever the screen comes back into view (REREAD-4), so a mark or a note another
+  // person made shows without a reload.
+  const reread = useCallback((signal: AbortSignal) => load(signal, true), [load]);
+  useRereadOnReturn(reread);
 
   const earned = useMemo(
     () => earnedMilestoneKeys({
