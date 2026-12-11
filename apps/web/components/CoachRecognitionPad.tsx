@@ -86,6 +86,7 @@ export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: s
   // re-rendered the disabled button, and two identical recognitions a second
   // apart read as a glitch on the athlete's wall.
   const sendingRef = useRef(false);
+  const sendKeyRef = useRef<{ id: string; athleteId: string; kind: string; note: string } | null>(null);
   // The athlete chosen now, read when a send answers (WRONGREC-1).
   const selectedRef = useRef<string | null>(null);
   useEffect(() => {
@@ -148,6 +149,17 @@ export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: s
   const sendRecognition = useCallback(async (kind: string, said: string) => {
     if (!selected || sendingRef.current) return;
     const sentFor = selected.athlete_id;
+    // LOSTREPLY-1 (23F-F10): one id per intended send (this athlete, sentence
+    // and note). Reused on a retry after a failed or lost send, dropped after a
+    // confirmed save. The server treats the same id as the same recognition.
+    const words = note.trim();
+    const held = sendKeyRef.current;
+    if (!(held && held.athleteId === sentFor && held.kind === kind && held.note === words)) {
+      sendKeyRef.current = typeof globalThis.crypto?.randomUUID === 'function'
+        ? { id: globalThis.crypto.randomUUID(), athleteId: sentFor, kind, note: words }
+        : null;
+    }
+    const recognitionId = sendKeyRef.current?.id;
 
     sendingRef.current = true;
     setSend({ kind: 'sending', athleteId: selected.athlete_id });
@@ -160,7 +172,8 @@ export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: s
         body: JSON.stringify({
           athlete_id: selected.athlete_id,
           kind,
-          note: note.trim(),
+          note: words,
+          ...(recognitionId ? { recognition_id: recognitionId } : {}),
         }),
       });
 
@@ -175,6 +188,7 @@ export default function CoachRecognitionPad({ onSent }: { onSent?: (athleteId: s
          something. play() is safe unconditionally -- silent when sound is off,
          which is the default on every floor tablet, and the line of type below
          carries the whole message on its own. */
+      sendKeyRef.current = null;
       play('stamp');
       // A success that lands after the coach moved on is not shown under the
       // next athlete (WRONGREC-1); the page is still told who it went to.
