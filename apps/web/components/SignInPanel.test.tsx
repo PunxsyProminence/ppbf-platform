@@ -39,9 +39,18 @@ jest.mock('next/navigation', () => ({
 
 jest.mock('next/link', () => ({
   __esModule: true,
-  default: ({ children, href }: { readonly children: ReactNode; readonly href: string }) => (
-    <a href={href}>{children}</a>
+  // onClick passes through, as next/link's does, so a link that waits
+  // (SIGNOUT-3, "/activate") can be tested.
+  default: ({ children, href, onClick }: { readonly children: ReactNode; readonly href: string; readonly onClick?: (event: unknown) => void }) => (
+    <a href={href} onClick={onClick}>{children}</a>
   ),
+}));
+
+/* The Microsoft door leaves the page (window.location.assign), which jsdom
+   cannot do; this records the moment it would (SIGNOUT-3). */
+const mockStartMicrosoft = jest.fn();
+jest.mock('@/src/client/loginPageHelpers', () => ({
+  createMicrosoftSignInHandler: () => () => mockStartMicrosoft(),
 }));
 
 /* Reaches the network on mount and is not what this file is about. */
@@ -976,5 +985,266 @@ describe('signing out from the sign-in page says when it did not', () => {
     answerWith(500);
     const after = (await renderPanel()).container.querySelectorAll('button').length;
     expect(after).toBe(before);
+  });
+});
+
+/* ==========================================================================
+   SIGNOUT-3: A LATE SIGN-OUT ANSWER NEVER UNDOES A FRESH SIGN-IN
+   /login?logout=true sends a sign-out whose answer clears the session cookie
+   whenever it arrives (app/api/pilot/auth/logout/route.ts). A sign-in sent
+   before that answer had its new cookie wiped by it. Every way to sign in
+   from the panel now waits for the answer first (src/lib/signOut.ts,
+   signOutsAnswered; no clock, Q1 A), and once a sign-in may have made a
+   session the address stops saying ?logout=true, so a reload or Back cannot
+   sign the new session out. Another tab is not covered (Q2 A).
+   ========================================================================== */
+
+describe('SIGNOUT-3: a sign-in on /login?logout=true waits for the sign-out answer', () => {
+  const REFUSED = 'That did not sign you out. You are still signed in here.';
+  type Answer = { status: number; body?: unknown } | 'throw';
+  let releaseSignOut: (answer: Answer) => void;
+  let doorAnswers: Record<string, Answer>;
+
+  function reply(answer: Answer) {
+    if (answer === 'throw') return Promise.reject(new TypeError('Failed to fetch'));
+    const { status, body = {} } = answer;
+    return Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
+  }
+
+  beforeEach(() => {
+    window.history.replaceState({}, '', '/login?logout=true');
+    doorAnswers = {
+      '/api/pilot/auth/login': { status: 200, body: { role: 'athlete' } },
+      '/api/pilot/auth/password/login': { status: 200, body: {} },
+      '/api/pilot/auth/magic-link/request': { status: 202, body: {} },
+      '/api/pilot/auth/session': { status: 500, body: {} },
+    };
+    global.fetch = jest.fn((url: string) => {
+      const path = new URL(String(url), 'http://localhost').pathname;
+      if (path === '/api/pilot/auth/logout') {
+        return new Promise((resolve, reject) => {
+          releaseSignOut = (answer) => { reply(answer).then(resolve, reject); };
+        });
+      }
+      return reply(doorAnswers[path] ?? { status: 404 });
+    }) as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    window.history.replaceState({}, '', '/');
+  });
+
+  function callsTo(path: string) {
+    return (global.fetch as unknown as jest.Mock).mock.calls.filter(([url]) => new URL(String(url), 'http://localhost').pathname === path);
+  }
+
+  async function answerSignOut(answer: Answer) {
+    await act(async () => { releaseSignOut(answer); });
+    // the door's own request, then its answer
+    await act(async () => {});
+    await act(async () => {});
+  }
+
+  const doors: ReadonlyArray<readonly [string, string, (c: HTMLElement) => void]> = [
+    ['Account ID & PIN', '/api/pilot/auth/login', (c) => {
+      fireEvent.change(c.querySelector('#login-account-id') as HTMLInputElement, { target: { value: 'A1' } });
+      fireEvent.change(c.querySelector('#login-pin') as HTMLInputElement, { target: { value: '123456' } });
+      fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    }],
+    ['password', '/api/pilot/auth/password/login', (c) => {
+      fireEvent.change(c.querySelector('#magic-link-email') as HTMLInputElement, { target: { value: 'parent@example.com' } });
+      fireEvent.change(c.querySelector('#magic-link-password') as HTMLInputElement, { target: { value: 'pw' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign In With Password' }));
+    }],
+    ['email link', '/api/pilot/auth/magic-link/request', (c) => {
+      fireEvent.change(c.querySelector('#magic-link-email') as HTMLInputElement, { target: { value: 'parent@example.com' } });
+      fireEvent.click(screen.getByRole('button', { name: /^email me a link instead$/i }));
+    }],
+  ];
+
+  test.each(doors)('the %s door sends nothing until the sign-out has answered, then goes', async (_name, path, press) => {
+    const { container } = await renderPanel();
+    expect(callsTo('/api/pilot/auth/logout')).toHaveLength(1);
+
+    await act(async () => { press(container); });
+    expect(callsTo(path)).toHaveLength(0);
+
+    await answerSignOut({ status: 200 });
+    expect(callsTo(path)).toHaveLength(1);
+  });
+
+  test.each<[string, Answer]>([
+    ['a 401', { status: 401 }],
+    ['a refusal (500)', { status: 500 }],
+    ['a gateway 503', { status: 503 }],
+    ['no answer (the request failed)', 'throw'],
+  ])('%s lets the waiting sign-in go too', async (_name, answer) => {
+    const { container } = await renderPanel();
+    await act(async () => { doors[0][2](container); });
+    expect(callsTo('/api/pilot/auth/login')).toHaveLength(0);
+
+    await answerSignOut(answer);
+    expect(callsTo('/api/pilot/auth/login')).toHaveLength(1);
+  });
+
+  test('the Microsoft door waits, then leaves from an address that no longer signs out', async () => {
+    await renderPanel();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /continue with microsoft/i })); });
+    expect(mockStartMicrosoft).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('?logout=true');
+
+    await answerSignOut({ status: 200 });
+    expect(mockStartMicrosoft).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe('/login');
+    expect(window.location.search).toBe('');
+  });
+
+  test('"Set up your sign-in" waits, then goes to /activate from an address that no longer signs out', async () => {
+    const { container } = await renderPanel();
+    const link = container.querySelector('a[href="/activate"]') as HTMLAnchorElement;
+    let notPrevented = true;
+    await act(async () => { notPrevented = fireEvent.click(link); });
+    // The browser's own navigation is held back while the panel waits.
+    expect(notPrevented).toBe(false);
+    expect(router.push).not.toHaveBeenCalled();
+
+    await answerSignOut({ status: 200 });
+    expect(router.push).toHaveBeenCalledWith('/activate');
+    expect(window.location.search).toBe('');
+  });
+
+  test('a refusal that lands during the wait stays on the panel: the last person is still signed in and nobody has seen it yet', async () => {
+    doorAnswers['/api/pilot/auth/login'] = { status: 401, body: { error: 'Invalid account ID or PIN.' } };
+    const { container } = await renderPanel();
+    await act(async () => { doors[0][2](container); });
+    await answerSignOut({ status: 500 });
+    expect(screen.getByText(REFUSED)).toBeTruthy();
+  });
+
+  test('a PIN sign-in the server accepted drops ?logout=true even after a refused sign-out: the cookie is the new person\'s now', async () => {
+    const { container } = await renderPanel();
+    await act(async () => { doors[0][2](container); });
+    await answerSignOut({ status: 500 });
+    expect(window.location.search).toBe('');
+  });
+
+  test.each<[string, Answer]>([
+    ['refused', { status: 500 }],
+    ['not answered', 'throw'],
+  ])('when the last sign-out was %s, the link, Microsoft and activate doors keep ?logout=true, so a reload never opens the last person\'s page', async (_name, answer) => {
+    const { container } = await renderPanel();
+    await answerSignOut(answer);
+
+    await act(async () => { doors[2][2](container); });
+    await act(async () => {});
+    expect(callsTo('/api/pilot/auth/magic-link/request')).toHaveLength(1);
+    expect(window.location.search).toBe('?logout=true');
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /continue with microsoft/i })); });
+    expect(mockStartMicrosoft).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe('?logout=true');
+
+    await act(async () => { fireEvent.click(container.querySelector('a[href="/activate"]') as HTMLAnchorElement); });
+    expect(router.push).toHaveBeenCalledWith('/activate');
+    expect(window.location.search).toBe('?logout=true');
+  });
+
+  test('a door whose wait ends after the panel has gone sends and opens nothing', async () => {
+    const { container, unmount } = await renderPanel();
+    await act(async () => {
+      doors[0][2](container);
+      doors[1][2](container);
+      fireEvent.click(screen.getByRole('button', { name: /continue with microsoft/i }));
+      fireEvent.click(container.querySelector('a[href="/activate"]') as HTMLAnchorElement);
+    });
+    unmount();
+
+    await answerSignOut({ status: 200 });
+    expect(callsTo('/api/pilot/auth/login')).toHaveLength(0);
+    expect(callsTo('/api/pilot/auth/password/login')).toHaveLength(0);
+    expect(mockStartMicrosoft).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  test('an email link asked for just before the panel goes is not sent after it', async () => {
+    const { container, unmount } = await renderPanel();
+    await act(async () => { doors[2][2](container); });
+    unmount();
+    await answerSignOut({ status: 200 });
+    expect(callsTo('/api/pilot/auth/magic-link/request')).toHaveLength(0);
+  });
+
+  test('pressing Microsoft or the activate link again while waiting leaves only once', async () => {
+    const { container } = await renderPanel();
+    const microsoft = screen.getByRole('button', { name: /continue with microsoft/i });
+    const link = container.querySelector('a[href="/activate"]') as HTMLAnchorElement;
+    let secondLinkClickNotPrevented = true;
+    await act(async () => {
+      fireEvent.click(microsoft);
+      fireEvent.click(microsoft);
+    });
+    await answerSignOut({ status: 200 });
+    expect(mockStartMicrosoft).toHaveBeenCalledTimes(1);
+
+    window.history.replaceState({}, '', '/login?logout=true');
+    await act(async () => {
+      fireEvent.click(link);
+      secondLinkClickNotPrevented = fireEvent.click(link);
+    });
+    await act(async () => {});
+    // The browser's own navigation stays held back on the second click too.
+    expect(secondLinkClickNotPrevented).toBe(false);
+    expect(router.push).toHaveBeenCalledTimes(1);
+  });
+
+  test('a sign-in the server accepted leaves no ?logout=true behind to sign the new session out on a reload', async () => {
+    const { container } = await renderPanel();
+    await act(async () => { doors[0][2](container); });
+    await answerSignOut({ status: 200 });
+    expect(window.location.search).toBe('');
+  });
+
+  test('a password sign-in the server accepted does the same', async () => {
+    const { container } = await renderPanel();
+    await act(async () => { doors[1][2](container); });
+    await answerSignOut({ status: 200 });
+    expect(window.location.search).toBe('');
+  });
+
+  test('a sent email link does the same: it may be opened in another tab', async () => {
+    const { container } = await renderPanel();
+    await act(async () => { doors[2][2](container); });
+    await answerSignOut({ status: 200 });
+    expect(window.location.search).toBe('');
+  });
+
+  test('?reset=true is dropped the same way, and other parts of the address stay', async () => {
+    window.history.replaceState({}, '', '/login?reset=true&next=x#top');
+    const { container } = await renderPanel();
+    await act(async () => { doors[0][2](container); });
+    await answerSignOut({ status: 200 });
+    expect(window.location.search).toBe('?next=x');
+    expect(window.location.hash).toBe('#top');
+  });
+
+  test('until a sign-in may have made a session, the address keeps ?logout=true, so a reload still retries the sign-out', async () => {
+    doorAnswers['/api/pilot/auth/login'] = { status: 401, body: { error: 'Invalid account ID or PIN.' } };
+    const { container } = await renderPanel();
+    await answerSignOut({ status: 500 });
+    expect(window.location.search).toBe('?logout=true');
+
+    await act(async () => { doors[0][2](container); });
+    await act(async () => {});
+    expect(callsTo('/api/pilot/auth/login')).toHaveLength(1);
+    expect(window.location.search).toBe('?logout=true');
+  });
+
+  test('with no sign-out sent (plain /login), a sign-in goes at once, as before', async () => {
+    window.history.replaceState({}, '', '/login');
+    const { container } = await renderPanel();
+    expect(callsTo('/api/pilot/auth/logout')).toHaveLength(0);
+    await act(async () => { doors[0][2](container); });
+    expect(callsTo('/api/pilot/auth/login')).toHaveLength(1);
   });
 });
