@@ -17,7 +17,9 @@ import SessionRunClass, { goneWords, unknownOffPage, unknownOutcomeWords } from 
 import SessionNoShows from '@/components/SessionNoShows';
 import SessionContactLevels, {
   NO_CHOICES,
+  PRESENT_NOT_SHOWN,
   contactLevelsBody,
+  notShownWords,
   sentLevels,
   sentSparringMember,
   settledLevelsOf,
@@ -184,7 +186,9 @@ function savedRunWords(body: Record<string, unknown>, live: LiveSessionScriptRun
 // of a resend leaves it not known. Decided by the key alone, never by the run's state matching what
 // was asked, which another tab or device making the same change would also produce (OVERWATCH
 // 7170099938, Codex P2 4698738015 on #2178).
-const RUN_REFUSED_AFTER_KEY = new Set(['SESSION_RUN_NOT_LIVE', 'SESSION_RUN_HAS_NO_SCRIPT', 'SESSION_RUN_BLOCK_NOT_IN_SCRIPT']);
+// End session refused for a member the levels list did not show (FLOOR-1) is refused inside the
+// transaction that would record the key, so it never landed either.
+const RUN_REFUSED_AFTER_KEY = new Set(['SESSION_RUN_NOT_LIVE', 'SESSION_RUN_HAS_NO_SCRIPT', 'SESSION_RUN_BLOCK_NOT_IN_SCRIPT', PRESENT_NOT_SHOWN]);
 
 /** Nothing kept is waiting on this page (saved, refused, or dropped at a sign-out). */
 function queueIdle(): boolean {
@@ -460,6 +464,14 @@ export default function SessionScriptLiveDelivery({
 
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState('');
+  // FLOOR-1 (27D-F3): End session was refused for these members, marked here (another device) after the
+  // levels list was read. The list is read again (presenceReread) and the line names them above it.
+  const [notShown, setNotShown] = useState<readonly string[] | null>(null);
+  const [presenceReread, setPresenceReread] = useState(0);
+  const refusedNotShown = useCallback((ids: unknown) => {
+    setNotShown(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []);
+    setPresenceReread((count) => count + 1);
+  }, []);
   // Set when this console hands the page a settled run; a finish once kept locks the run actions.
   const settledHere = useRef(false);
   // No run action while one is in hand, or once a finish is kept: it cannot be taken back, and an
@@ -985,7 +997,7 @@ export default function SessionScriptLiveDelivery({
   const keptRunAction = useCallback(
     (body: Record<string, unknown>, resolved: { done: boolean }): KeptSave => {
       const blocks = detail?.blocks ?? [];
-      let refusal: { error?: string } = {};
+      let refusal: { error?: string; athlete_ids?: unknown } = {};
       const label = runActionLabel(body, blocks);
       // What this save asked goes with its own answer, saved or refused.
       const releaseAsked = () => {
@@ -1046,6 +1058,13 @@ export default function SessionScriptLiveDelivery({
               ? unknownOffPage('Check this session under Finished sessions.')
               : `This tap did not end the session: ${goneWords(refusal.error)}. What was entered with it was not recorded.`;
           }
+          // Someone marked here the levels list did not show: nothing was saved and the session is live.
+          if (refusal.error === PRESENT_NOT_SHOWN && body.action === 'finish') {
+            refusedNotShown(refusal.athlete_ids);
+            return onPage.current
+              ? undefined
+              : 'This tap did not end the session: someone marked here was not on its contact level list. Open the class screen to set their level.';
+          }
           // A refused resend that could not be checked: whether an earlier send landed is not known.
           const reason = describeRunError(refusal.error, response.status);
           // Off the page, the page's list says it, after the save's own name.
@@ -1058,7 +1077,7 @@ export default function SessionScriptLiveDelivery({
         },
       };
     },
-    [applyServerRun, detail, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
+    [applyServerRun, detail, refusedNotShown, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
   );
 
   const mutateRun = useCallback(
@@ -1069,7 +1088,10 @@ export default function SessionScriptLiveDelivery({
       if (actionBusy) return;
       setActionBusy(busyKey);
       setActionError('');
-      if (body.action === 'finish') finishAskedNow.current = true;
+      if (body.action === 'finish') {
+        finishAskedNow.current = true;
+        setNotShown(null);
+      }
       try {
         // Kept on the open page (W4 item 7). Not kept (the page does not know who is signed in):
         // sent once, and a lost answer read back, as before.
@@ -1110,6 +1132,10 @@ export default function SessionScriptLiveDelivery({
             await resyncAfterNotLive();
             return;
           }
+          if (payload.error === PRESENT_NOT_SHOWN && body.action === 'finish') {
+            refusedNotShown(payload.athlete_ids);
+            return;
+          }
           setActionError(describeRunError(payload.error, response.status));
           return;
         }
@@ -1128,7 +1154,7 @@ export default function SessionScriptLiveDelivery({
         setActionBusy(null);
       }
     },
-    [actionBusy, applyServerRun, keptRunAction, recoverRunAction, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
+    [actionBusy, applyServerRun, keptRunAction, recoverRunAction, refusedNotShown, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
   );
 
   // ---- Finish / abandon -------------------------------------------------
@@ -1516,6 +1542,7 @@ export default function SessionScriptLiveDelivery({
         onMarkedForFinish={markedFromPresence}
         onRunNotLive={() => void resyncAfterNotLive()}
         isFinishWaiting={isFinishWaiting}
+        rereadKey={presenceReread}
       />
 
       {/* Logging an intervention against THIS run. A protocol run once here is
@@ -1684,6 +1711,11 @@ export default function SessionScriptLiveDelivery({
                 )}
               </div>
             </div>
+            {notShown !== null && (
+              <p role="alert" data-testid="levels-not-shown" className="rounded-[var(--r-md)] border-2 border-[color:var(--brass-300)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s3)] text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">
+                {notShownWords(notShown, markedHere)}
+              </p>
+            )}
             <SessionContactLevels marked={markedHere} choices={levelChoices} onChoices={setLevelChoices} />
             <label className="inline-flex min-h-[var(--tap)] items-center gap-[var(--s2)]">
               <input

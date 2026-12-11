@@ -81,8 +81,16 @@ jest.mock('./db', () => ({
 import type { ActorIdentity } from './access';
 import type { PilotRole } from './contracts';
 import { gymDayOf } from './medicalRestrictions';
-import { type AskedContactLevels, type ContactLevelsAnswer, contactLevelsOnFinish, setRunAthletePresent } from './sessionRunAthletes';
 import {
+  type AskedContactLevels,
+  type ContactLevelsAnswer,
+  contactLevelsOnFinish,
+  PresentNotShownError,
+  presentShownOnFinish,
+  setRunAthletePresent,
+} from './sessionRunAthletes';
+import {
+  type FinishExtra,
   finishSessionScriptRun,
   finishSessionScriptRunWith,
   keyedSessionScriptRunAction,
@@ -829,6 +837,120 @@ describe('a finish sent with a request key', () => {
       run: { run_state: 'completed', contact_level_reached: 'light_technical' },
       marks: { [gym.ada]: 'none', [gym.ben]: 'light_technical' },
     });
+  });
+});
+
+// FLOOR-1 (27D-F3): a member marked here after the class screen's levels list was read (another
+// device) refuses End session, naming them, before anything is written.
+describe('who the levels list showed', () => {
+  const by = (gym: Gym) => ({ organizationId: gym.organizationId, accountId: gym.coach.accountId, role: gym.coach.role });
+  const extraFor = (gym: Gym, shown: string[] | null, levels?: AskedContactLevels): FinishExtra<object> => (levels
+    ? contactLevelsOnFinish(gym.coach, levels, shown)
+    : presentShownOnFinish(gym.coach, shown ?? []));
+  const finishShown = (gym: Gym, runId: string, shown: string[] | null, levels?: AskedContactLevels) =>
+    finishSessionScriptRunWith(gym.organizationId, gym.coach.accountId, runId, FINISH, extraFor(gym, shown, levels));
+  const keyedShown = (gym: Gym, runId: string, key: string, shown: string[], levels?: AskedContactLevels) =>
+    keyedSessionScriptRunAction(by(gym), runId, key, { action: 'finish', input: FINISH }, extraFor(gym, shown, levels));
+  async function refusedFor(action: Promise<unknown>) {
+    const error = await action.then(() => null, (caught: unknown) => caught);
+    if (!(error instanceof PresentNotShownError)) throw new Error(`expected PresentNotShownError, got ${String(error)}`);
+    return { message: error.message, status: error.status, athleteIds: [...error.athleteIds] };
+  }
+  const NOT_SHOWN = (...athleteIds: string[]) => ({ message: 'SESSION_RUN_PRESENT_NOT_SHOWN', status: 409, athleteIds });
+
+  test('with levels: a member marked but not shown refuses the finish and nothing is written; shown at Not set, it settles', async () => {
+    const gym = await newGym('shown-levels');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
+    const levels = { session: 'conditioned', members: members([gym.ada, 'conditioned']) };
+    const before = { stored: await stored(gym, runId), audits: await auditCount(gym), elsewhere: await elsewhere(gym) };
+
+    expect(await refusedFor(finishShown(gym, runId, [gym.ada], levels))).toEqual(NOT_SHOWN(gym.ben));
+    expect({ stored: await stored(gym, runId), audits: await auditCount(gym), elsewhere: await elsewhere(gym) }).toEqual(before);
+    expect(before.stored.run.run_state).toBe('in_progress');
+
+    // The screen read the marks again: ben is shown, left at Not set, and saves as Not set.
+    const done = await finishShown(gym, runId, [gym.ada, gym.ben], levels);
+    expect(done.run.run_state).toBe('completed');
+    expect((done.extra as ContactLevelsAnswer).contact_levels).toEqual({ state: 'saved', saved: members([gym.ada, 'conditioned']), not_saved: [] });
+    expect((await stored(gym, runId)).marks).toEqual({ [gym.ada]: 'conditioned', [gym.ben]: null });
+  });
+
+  test('without levels: only the check, which writes no level record', async () => {
+    const gym = await newGym('shown-plain');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben, gym.cy]);
+    const audits = await auditCount(gym);
+    expect(await refusedFor(finishShown(gym, runId, [gym.ben]))).toEqual(NOT_SHOWN(gym.ada, gym.cy));
+    expect(await auditCount(gym)).toBe(audits);
+    expect((await stored(gym, runId)).run.run_state).toBe('in_progress');
+
+    const done = await finishShown(gym, runId, [gym.ada, gym.ben, gym.cy]);
+    expect(done.run.run_state).toBe('completed');
+    expect(done.extra).toEqual({});
+    expect(await levelAudits(gym)).toEqual([]);
+  });
+
+  test('not said (no levels_shown): settles as before, whoever is marked', async () => {
+    const gym = await newGym('shown-unsaid');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
+    const done = await finishShown(gym, runId, null, { session: null, members: members([gym.ada, 'none']) });
+    expect(done.run.run_state).toBe('completed');
+    expect((await stored(gym, runId)).marks).toEqual({ [gym.ada]: 'none', [gym.ben]: null });
+  });
+
+  test('a mark taken back, or a deleted athlete, does not refuse the finish', async () => {
+    const gym = await newGym('shown-gone');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben, gym.cy]);
+    await setRunAthletePresent({ actor: gym.coach, runId, athleteId: gym.ben, present: false });
+    await client.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [gym.organizationId, gym.cy]);
+    expect((await finishShown(gym, runId, [gym.ada])).run.run_state).toBe('completed');
+  });
+
+  test('another gym\'s marks of the same ids and run are not read', async () => {
+    const gym = await newGym('shown-org');
+    const other = await newGym('shown-org-other');
+    const runId = await liveRunWith(gym, [gym.ada]);
+    await liveRunWith(other, [other.ada, other.ben, other.cy]);
+    expect((await finishShown(gym, runId, [gym.ada])).run.run_state).toBe('completed');
+  });
+
+  test('an actor no longer staff here is shown nobody and not checked', async () => {
+    const gym = await newGym('shown-staff');
+    const runId = await liveRunWith(gym, [gym.ada]);
+    await client.query(
+      `update pilot.organization_memberships set active_flag = false where organization_id = $1 and account_id = $2`,
+      [gym.organizationId, gym.coach.accountId],
+    );
+    expect((await finishShown(gym, runId, [])).run.run_state).toBe('completed');
+  });
+
+  test('keyed: a refused finish records no key; the next send settles; a resend of it replays without the check', async () => {
+    const gym = await newGym('shown-key');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
+    const levels = { session: null, members: members([gym.ada, 'light_technical']) };
+    const audits = await auditCount(gym);
+    expect(await refusedFor(keyedShown(gym, runId, 'shown-1', [gym.ada], levels))).toEqual(NOT_SHOWN(gym.ben));
+    expect(await auditCount(gym)).toBe(audits);
+
+    // The same key, now with ben shown (a kept finish is a new save with its own key; this also holds).
+    const first = await keyedShown(gym, runId, 'shown-1', [gym.ada, gym.ben], levels);
+    expect(first.replayed).toBe(false);
+    expect(first.run?.run_state).toBe('completed');
+    const after = { stored: await stored(gym, runId), audits: await auditCount(gym) };
+
+    // A resend of the landed key replays whatever it says was shown: the settled run is not checked again.
+    const again = await keyedShown(gym, runId, 'shown-1', [], levels);
+    expect(again.replayed).toBe(true);
+    expect(again.extra).toEqual(first.extra);
+    expect({ stored: await stored(gym, runId), audits: await auditCount(gym) }).toEqual(after);
+
+    // Check only, keyed: the key records the same ask as a finish without levels_shown, so an older
+    // page's kept finish with this key still replays.
+    const plain = await newGym('shown-key-plain');
+    const plainRun = await liveRunWith(plain, [plain.ada]);
+    expect(await refusedFor(keyedShown(plain, plainRun, 'shown-2', []))).toEqual(NOT_SHOWN(plain.ada));
+    const settled = await keyedShown(plain, plainRun, 'shown-2', [plain.ada]);
+    expect(settled.replayed).toBe(false);
+    expect((await keyedFinish(plain, plainRun, 'shown-2')).replayed).toBe(true);
   });
 });
 

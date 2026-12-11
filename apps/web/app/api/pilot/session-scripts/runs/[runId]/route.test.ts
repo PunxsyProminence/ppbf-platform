@@ -13,7 +13,7 @@ import {
   setSessionScriptRunShowOnWall,
 } from '@/src/server/pilot/sessionScriptRuns';
 import { SessionRunClassError, markSessionNoShowsAbsent, setSessionRunClass } from '@/src/server/pilot/sessionRunClass';
-import { contactLevelsOnFinish } from '@/src/server/pilot/sessionRunAthletes';
+import { contactLevelsOnFinish, PresentNotShownError, presentShownOnFinish } from '@/src/server/pilot/sessionRunAthletes';
 import { sessionRunNotes } from '@/src/server/pilot/appNotes';
 
 // requireRole and jsonError stay real; gating and error mapping are the point of this suite.
@@ -34,7 +34,11 @@ jest.mock('@/src/server/pilot/appNotes', () => ({
 // Real, watched: who the levels are saved as is the route's to say.
 jest.mock('@/src/server/pilot/sessionRunAthletes', () => {
   const actual = jest.requireActual('@/src/server/pilot/sessionRunAthletes');
-  return { ...actual, contactLevelsOnFinish: jest.fn(actual.contactLevelsOnFinish) };
+  return {
+    ...actual,
+    contactLevelsOnFinish: jest.fn(actual.contactLevelsOnFinish),
+    presentShownOnFinish: jest.fn(actual.presentShownOnFinish),
+  };
 });
 jest.mock('@/src/server/pilot/sessionScriptRuns', () => ({
   ...jest.requireActual('@/src/server/pilot/sessionScriptRuns'),
@@ -756,7 +760,7 @@ describe('the contact levels at the finish', () => {
     await patch({ ...body, request_key: 'key-1' });
     const ACTOR = { organizationId: 'org-1', accountId: 'acct-coach', role: 'coach', athleteId: undefined };
     const LEVELS = { session: 'none', members: [row('a-1')] };
-    expect(mockLevelsOnFinish.mock.calls).toEqual([[ACTOR, LEVELS], [ACTOR, LEVELS]]);
+    expect(mockLevelsOnFinish.mock.calls).toEqual([[ACTOR, LEVELS, null], [ACTOR, LEVELS, null]]);
     // What the route built is what each finish was handed.
     expect(mockFinishWith.mock.calls[0][4]).toBe(mockLevelsOnFinish.mock.results[0].value);
     expect(mockKeyed.mock.calls[0][4]).toBe(mockLevelsOnFinish.mock.results[1].value);
@@ -789,6 +793,62 @@ describe('the contact levels at the finish', () => {
   it('a keyed finish without levels calls the keyed action exactly as before', async () => {
     await patch({ action: 'finish', request_key: 'key-1' });
     expect(mockKeyed.mock.calls[0]).toHaveLength(4);
+  });
+
+  // FLOOR-1 (27D-F3): who the levels list showed.
+  describe('levels_shown', () => {
+    const ACTOR = { organizationId: 'org-1', accountId: 'acct-coach', role: 'coach', athleteId: undefined };
+
+    it('goes with the levels to the save, plain and keyed, and is not part of the recorded ask', async () => {
+      const body = { action: 'finish', athlete_contact_levels: [row('a-1')], levels_shown: ['a-1', 'a-2'] };
+      await patch(body);
+      await patch({ ...body, request_key: 'key-1' });
+      const LEVELS = { session: null, members: [row('a-1')] };
+      expect(mockLevelsOnFinish.mock.calls).toEqual([[ACTOR, LEVELS, ['a-1', 'a-2']], [ACTOR, LEVELS, ['a-1', 'a-2']]]);
+      expect(askedOf(mockKeyed.mock.calls[0][4])).toEqual({ contact_level_reached: null, athlete_contact_levels: [row('a-1')] });
+    });
+
+    it('alone, it is only the check: finished with it, answered exactly { run }, no notes; keyed, an empty recorded ask', async () => {
+      const mockShown = jest.mocked(presentShownOnFinish);
+      mockFinishWith.mockResolvedValueOnce({ run: settled, extra: {} } as never);
+      mockKeyed.mockResolvedValueOnce({ run: settled, replayed: false, extra: {} } as never);
+      const plain = await patch({ action: 'finish', levels_shown: [] });
+      expect(plain.status).toBe(200);
+      await expect(plain.json()).resolves.toEqual({ run: settled });
+      const keyed = await patch({ action: 'finish', levels_shown: ['a-1'], request_key: 'key-1' });
+      await expect(keyed.json()).resolves.toEqual({ run: settled });
+      expect(mockShown.mock.calls).toEqual([[ACTOR, []], [ACTOR, ['a-1']]]);
+      expect(mockFinishWith.mock.calls[0][4]).toBe(mockShown.mock.results[0].value);
+      expect(askedOf(mockKeyed.mock.calls[0][4])).toEqual({});
+      expect(mockLevelsOnFinish).not.toHaveBeenCalled();
+      expect(mockFinish).not.toHaveBeenCalled();
+      expect(jest.mocked(sessionRunNotes)).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['not an array', 'a-1'],
+      ['a blank id', ['']],
+      ['an id twice', ['a-1', 'a-1']],
+      ['a non-text id', [7]],
+      ['too many', Array.from({ length: 501 }, (_, i) => `a-${i}`)],
+    ])('refuses %s, writing nothing', async (_label, value) => {
+      const response = await patch({ action: 'finish', levels_shown: value });
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({ error: 'levels_shown:expected at most 500 athlete ids, each once' });
+      expect(mockFinishWith).not.toHaveBeenCalled();
+      expect(mockKeyed).not.toHaveBeenCalled();
+    });
+
+    it('a member marked but not shown: 409 with the code and their ids only, plain and keyed', async () => {
+      mockFinishWith.mockRejectedValueOnce(new PresentNotShownError(['a-2', 'a-3']));
+      mockKeyed.mockRejectedValueOnce(new PresentNotShownError(['a-2']));
+      const plain = await patch({ action: 'finish', athlete_contact_levels: [row('a-1')], levels_shown: ['a-1'] });
+      expect(plain.status).toBe(409);
+      await expect(plain.json()).resolves.toEqual({ error: 'SESSION_RUN_PRESENT_NOT_SHOWN', athlete_ids: ['a-2', 'a-3'] });
+      const keyed = await patch({ action: 'finish', levels_shown: ['a-1'], request_key: 'key-1' });
+      expect(keyed.status).toBe(409);
+      await expect(keyed.json()).resolves.toEqual({ error: 'SESSION_RUN_PRESENT_NOT_SHOWN', athlete_ids: ['a-2'] });
+    });
   });
 });
 

@@ -676,6 +676,7 @@ describe('finishing a session', () => {
         deviation_note: 'Cut conditioning short.',
         what_worked: 'Slip line clicked.',
         what_did_not: 'Room too loud for teaching minute.',
+        levels_shown: [],
       },
     ]);
     expect(onSettled).toHaveBeenCalledWith(settledRow, true);
@@ -709,7 +710,7 @@ describe('finishing a session', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
     });
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 3 }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 3, levels_shown: ['ath-1', 'ath-2'] }]);
   });
 
   it('a number the coach typed stays when more athletes are marked afterwards (ruling G)', async () => {
@@ -733,7 +734,7 @@ describe('finishing a session', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
     });
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 5 }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 5, levels_shown: ['ath-1', 'ath-3'] }]);
   });
 
   it('a count stated when the session started is kept; the marks do not replace it', async () => {
@@ -761,7 +762,7 @@ describe('finishing a session', () => {
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
     });
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed' }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', levels_shown: [] }]);
   });
 
   it('abandoned is its own named outcome, not a variant of completed', async () => {
@@ -775,7 +776,7 @@ describe('finishing a session', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record as abandoned' }));
     });
 
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'abandoned' }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'abandoned', levels_shown: [] }]);
     expect(onSettled).toHaveBeenCalledWith(settledRow, true);
   });
 
@@ -789,7 +790,7 @@ describe('finishing a session', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
     });
 
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed' }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', levels_shown: [] }]);
   });
 
   it('a non-numeric count is refused before any request', async () => {
@@ -2393,6 +2394,30 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     expect(onRunGone).not.toHaveBeenCalled();
   });
 
+  // FLOOR-1 (27D-F3): refused inside the transaction that would record the key, so it never landed.
+  it('a kept finish refused for someone the list did not show is not resent and not left unknown: the list is read again and names them', async () => {
+    jest.useFakeTimers();
+    const ADA = { athlete_id: 'ath-1', full_name: 'Ada Reyes' };
+    let reads = 0;
+    const { fetchMock, onSettled } = await renderKept(liveRun(), {
+      presence: () => {
+        reads += 1;
+        return jsonResponse(reads === 1 ? { present: [], gym: [ADA] } : { present: [{ ...ADA, marked_at: '2026-08-14T22:09:00.000Z' }], gym: [ADA] });
+      },
+      patch: () => jsonResponse({ error: 'SESSION_RUN_PRESENT_NOT_SHOWN', athlete_ids: ['ath-1'] }, false, 409),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    await tap('Record as completed');
+    await wait(0);
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(screen.getByTestId('levels-not-shown')).toHaveTextContent('Ada Reyes was marked here on another device after this list was read.');
+    expect(screen.getByLabelText('Contact level: Ada Reyes')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/not known|SESSION_RUN_PRESENT_NOT_SHOWN/);
+    await wait(RESEND_MS * 2);
+    expect(patchCalls(fetchMock).filter((body) => body.action === 'finish')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Record as completed' })).toBeEnabled();
+  });
+
   // Lane SP14 (reviewer on 5556e84): a kept finish for the run this console had before it took
   // another over in place is handed over as not this console's run, at once; the page must not wait
   // for onRunChange to know it. The console goes on with its run.
@@ -3637,15 +3662,16 @@ describe('the contact levels at End session (lane SP14)', () => {
         { athlete_id: 'ath-1', contact_level: 'conditioned' },
         { athlete_id: 'ath-2', contact_level: 'open_sparring' },
       ],
+      levels_shown: ['ath-1', 'ath-2'],
     }]);
   });
 
-  it('with every level at "Not set" the finish body is exactly today\'s, and the page gets exactly the run', async () => {
+  it('with every level at "Not set" the finish body is today\'s plus who the list showed, and the page gets exactly the run', async () => {
     const { fetchMock, onSettled } = await renderLive(liveRun(), { presence: () => jsonResponse(MARKED), patch: () => jsonResponse({ run: settledRow }) });
     await openPanel();
     expect((screen.getByLabelText('Contact level reached') as HTMLSelectElement).value).toBe('');
     await finish();
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 2 }]);
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 2, levels_shown: ['ath-1', 'ath-2'] }]);
     expect(onSettled).toHaveBeenCalledTimes(1);
     expect(onSettled.mock.calls[0][0]).toStrictEqual(settledRow);
   });
@@ -3789,7 +3815,7 @@ describe('the contact levels at End session (lane SP14)', () => {
     level('Contact level: Ben Ortiz', '');
     await finish();
     // Both rows set back to "Not set": only the session's level went.
-    expect(finishes(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 2, contact_level_reached: 'conditioned' }]);
+    expect(finishes(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', athletes_present: 2, contact_level_reached: 'conditioned', levels_shown: ['ath-1', 'ath-2'] }]);
     expect(onSettled.mock.calls[0][0]).toEqual(expect.objectContaining({
       levels: { answer: null, names: { 'ath-1': 'Ada Reyes', 'ath-2': 'Ben Ortiz' }, sentSparring: false },
     }));
@@ -3809,6 +3835,43 @@ describe('the contact levels at End session (lane SP14)', () => {
   });
   // Reviewer findings (SP14-3, before it opened): the rows are who the screen's own list has marked
   // here now, never a list read once when the panel opened.
+  // FLOOR-1 (27D-F3): someone marked on another device after this list was read.
+  it('a finish refused for someone the list did not show: nothing settles, the list is read again and names them above the levels, and the next finish says who it showed', async () => {
+    const CY_MARKED = { ...MARKED, present: [...MARKED.present, { athlete_id: 'ath-3', full_name: 'Cy Marsh', marked_at: '2026-08-14T22:09:00.000Z' }] };
+    let reads = 0;
+    let sends = 0;
+    const { fetchMock, onSettled } = await renderLive(liveRun(), {
+      presence: () => {
+        reads += 1;
+        return jsonResponse(reads === 1 ? MARKED : CY_MARKED);
+      },
+      patch: () => {
+        sends += 1;
+        return sends === 1
+          ? jsonResponse({ error: 'SESSION_RUN_PRESENT_NOT_SHOWN', athlete_ids: ['ath-3'] }, false, 409)
+          : jsonResponse({ run: settledRow });
+      },
+    });
+    await openPanel();
+    expect(screen.queryByLabelText('Contact level: Cy Marsh')).toBeNull();
+    await finish();
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(finishes(fetchMock)[0].levels_shown).toEqual(['ath-1', 'ath-2']);
+    expect(reads).toBe(2);
+    expect(screen.getByTestId('levels-not-shown')).toHaveTextContent(
+      'The session has not ended. Cy Marsh was marked here on another device after this list was read. Set their contact level below (or leave it Not set), then end the session again.',
+    );
+    // No code or status is shown, and nothing says the finish's outcome is unknown.
+    expect(document.body.textContent).not.toMatch(/SESSION_RUN_PRESENT_NOT_SHOWN|409|not known/);
+    level('Contact level: Cy Marsh', 'none');
+    await finish();
+    expect(finishes(fetchMock)[1]).toEqual(expect.objectContaining({
+      athlete_contact_levels: [{ athlete_id: 'ath-3', contact_level: 'none' }],
+      levels_shown: ['ath-1', 'ath-2', 'ath-3'],
+    }));
+    expect(onSettled).toHaveBeenCalledTimes(1);
+  });
+
   it('a member unmarked after the panel opened has no row and no level, with no read needed', async () => {
     let present = [ADA, BEN];
     let reads = 0;
@@ -3828,7 +3891,7 @@ describe('the contact levels at End session (lane SP14)', () => {
     expect(finishes(fetchMock)).toEqual([{
       action: 'finish', run_state: 'completed', athletes_present: 1,
       contact_level_reached: 'open_sparring',
-      athlete_contact_levels: [{ athlete_id: 'ath-2', contact_level: 'open_sparring' }],
+      athlete_contact_levels: [{ athlete_id: 'ath-2', contact_level: 'open_sparring' }], levels_shown: ['ath-2'],
     }]);
   });
 
@@ -3901,7 +3964,7 @@ describe('the contact levels at End session (lane SP14)', () => {
     expect(String(sent[0][0])).toMatch(/\/ssrun_2$/);
     expect(finishes(fetchMock)).toEqual([{
       action: 'finish', run_state: 'completed', athletes_present: 1,
-      athlete_contact_levels: [{ athlete_id: 'ath-3', contact_level: 'light_technical' }],
+      athlete_contact_levels: [{ athlete_id: 'ath-3', contact_level: 'light_technical' }], levels_shown: ['ath-3'],
     }]);
   });
 
