@@ -3862,6 +3862,8 @@ describe('Family goals and threads and an adult athlete (ADULTWORDS-2)', () => {
   const tomorrow = new Date(`${todayIso}T12:00:00Z`);
   tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
   const tomorrowMonthDay = tomorrow.toISOString().slice(5, 10);
+  // 18 on the day after today: the year comes from tomorrow's date, so 31 December still reads a minor.
+  const tomorrowYear = Number(tomorrow.toISOString().slice(0, 4));
   const thread = {
     thread_id: 't1', athlete_id: 'ath-1', created_at: '2026-11-25T03:00:00.000Z', guardian_name: 'First Guardian',
     posts: [{ post_id: 'p1', from: 'guardian', staff_name: null, text: 'Is practice on Saturday?', created_at: '2026-11-25T03:00:00.000Z', new_to_me: false }],
@@ -3896,7 +3898,7 @@ describe('Family goals and threads and an adult athlete (ADULTWORDS-2)', () => {
 
   test.each([
     ['a minor (12 years old)', { dob: `${yearNow - 12}-06-15` }],
-    ['turns 18 tomorrow', { dob: `${yearNow - 18}-${tomorrowMonthDay}` }],
+    ['turns 18 tomorrow', { dob: `${tomorrowYear - 18}-${tomorrowMonthDay}` }],
     ['an unknown age (no dob)', {}],
     ['an unknown age (null dob)', { dob: null }],
     ['an unknown age (unreadable dob)', { dob: 'not a date' }],

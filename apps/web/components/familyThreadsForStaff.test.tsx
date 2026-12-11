@@ -67,6 +67,15 @@ describe('FamilyThreadsForStaff', () => {
     expect(screen.queryByRole('button', { name: /Send reply/ })).toBeNull();
   });
 
+  test('canReply flipping back to true brings the reply box back', async () => {
+    install(() => jsonResponse({ ok: true, items: [THREAD] }));
+    const { rerender } = render(<FamilyThreadsForStaff athleteId="ath-1" canReply={false} />);
+    expect(await screen.findByText('Is practice on Saturday?')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Reply to First Guardian')).toBeNull();
+    rerender(<FamilyThreadsForStaff athleteId="ath-1" canReply />);
+    expect(screen.getByLabelText('Reply to First Guardian')).toBeInTheDocument();
+  });
+
   test("shows each message with the guardian's name, the replies, and New on what this staff member has not seen", async () => {
     install(() => jsonResponse({ ok: true, items: [THREAD] }));
     render(<FamilyThreadsForStaff athleteId="ath-1" />);
