@@ -42,7 +42,8 @@ import { isMinor } from './wallDisplay';
 export const BODY_MASS_FLAG_PERCENT = 5;
 export const BODY_MASS_WINDOW_DAYS = 7;
 // MVP-12's tolerance around "seven days back". The pick in summarizeBodyMass
-// uses only its earlier side (6 to 7 days back), never past 7 days.
+// uses only the side nearer the latest weigh-in (6 to 7 days before it),
+// never more than 7 days before it.
 export const BODY_MASS_TOLERANCE_HOURS = 24;
 export const BODY_MASS_POLICY_VERSION = 'check-in-body-mass-2026-10-04';
 // Bounds on what a check-in will accept, in kilograms: roughly 44-550 lb.
@@ -401,13 +402,14 @@ export async function bodyMassVisibleTo(
 // same rule: OD-2026-10-12-016, Jason: "Any coach all coaches coach all
 // athletes"). Everyone else is refused: a parent, the organization admin and the platform owner.
 //
-// WHEN: an entry observed in the last BODY_MASS_CORRECTION_DAYS days, 8. The
-// 8 days were a lane and Overwatch technical call (OD-2026-10-04-029), made
-// when the flag could reach a weigh-in 8 days back. Since WEIGH-1 (19A-F6) the
-// flag reaches 7 days back at most, so the flag no longer needs the eighth
-// day; Overwatch kept the window at 8 (WEIGH-1, Q = A), so who may correct and
-// when are unchanged. The window is counted from the original entry's time,
-// so correcting a correction does not extend it.
+// WHEN: an entry observed in the last BODY_MASS_CORRECTION_DAYS days, 8 -- a
+// lane and Overwatch technical call (OD-2026-10-04-029), kept at 8 by
+// Overwatch in WEIGH-1 (Q = A), so who may correct and when are unchanged.
+// Since WEIGH-1 (19A-F6) the flag compares weigh-ins at most 7 days before
+// the LATEST weigh-in, while this window counts back from NOW. With a weigh-in
+// yesterday, the entry the flag compares against can be 8 days old, and the
+// eighth day is what keeps that entry correctable. The window is counted from
+// the original entry's time, so correcting a correction does not extend it.
 //
 // LEFT OUT FROM BOTH SIDES: the generic observations route refuses to supersede
 // a body_weight entry, and summarizeBodyMass counts only a body_weight
