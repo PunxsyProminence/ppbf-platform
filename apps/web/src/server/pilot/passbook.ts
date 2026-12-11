@@ -612,6 +612,13 @@ export async function getAthletePassbook(
     const legacy = row.source === 'attendance' ? legacyByDate.get(row.attendance_date) ?? [] : [];
     const normalized = legacy.map((l) => normalizeAttendanceStatus(l.status));
     const late = row.status === 'present' && normalized.includes('late') && !normalized.includes('present');
+    // The view turns text outside its vocabulary into 'absent'. Where the only
+    // legacy evidence for the day is such text, keep it as it was read, so it
+    // still reads as an unsupported value and is never shown as a recorded absence.
+    const unknownIdx = normalized.findIndex((n) => n === null);
+    const unsupportedText = row.status === 'absent' && unknownIdx >= 0 && !normalized.includes('absent')
+      ? legacy[unknownIdx].status.trim()
+      : null;
     const notes = Array.from(new Set(
       legacy.map((l) => (typeof l.notes === 'string' ? l.notes.trim() : '')).filter((n) => n !== ''),
     )).join('\n');
@@ -620,7 +627,7 @@ export async function getAthletePassbook(
       // The view has no row id; the day is unique in one athlete's book.
       attendance_id: `${row.source}:${row.attendance_date}`,
       attendance_date: row.attendance_date,
-      status: late ? 'late' : row.status,
+      status: unsupportedText ?? (late ? 'late' : row.status),
       notes,
     }, staffReader);
   });

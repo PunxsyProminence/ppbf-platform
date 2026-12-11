@@ -1177,7 +1177,7 @@ describe('ATTEND-1: the Passbook attendance page follows ATTENDANCE_PRECEDENCE.m
     expect(result?.pages.attendance[0]).toMatchObject({ stamp_code: 'LATE', notes: 'bus' });
   });
 
-  test('ATTEND-1 a register-won day shows no legacy late or note', async () => {
+  test('ATTEND-1 a register-won day shows no legacy late or note, and the legacy table is not asked', async () => {
     const result = await read('coach', [
       { organization_id: 'org-1', attendance_date: '2026-08-02', status: 'present', source: 'scheduler_attendance' },
     ], [{ organization_id: 'org-1', attendance_date: '2026-08-02', status: 'late', notes: 'must not show' }]);
@@ -1192,5 +1192,39 @@ describe('ATTEND-1: the Passbook attendance page follows ATTENDANCE_PRECEDENCE.m
     expect(JSON.stringify(result?.pages.attendance)).not.toContain('staff only');
     const legacySql = String(mockQuery.mock.calls.find(([sql]) => /from pilot\.attendance\s/.test(String(sql)))?.[0]);
     expect(legacySql).not.toContain('notes');
+  });
+
+  test('ATTEND-1 a legacy day with a plain present row stays PRESENT, and a legacy excused day is not turned into LATE', async () => {
+    const mixed = await read('coach', [
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'present', source: 'attendance' },
+      { organization_id: 'org-1', attendance_date: '2026-07-29', status: 'excused', source: 'attendance' },
+    ], [
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'late', notes: '' },
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'present', notes: '' },
+      { organization_id: 'org-1', attendance_date: '2026-07-29', status: 'late', notes: '' },
+    ]);
+    expect(mixed?.pages.attendance[0]).toMatchObject({ attendance_date: '2026-07-30', stamp_code: 'PRESENT' });
+    expect(mixed?.pages.attendance[1]).toMatchObject({ status: 'excused', canonical_status: null, domain_status: 'unsupported' });
+  });
+
+  test('ATTEND-1 a cross-organization legacy row is dropped, and an activity_log day gets no legacy detail', async () => {
+    const result = await read('coach', [
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'present', source: 'attendance' },
+      { organization_id: 'org-1', attendance_date: '2026-07-28', status: 'present', source: 'activity_log' },
+    ], [
+      { organization_id: 'org-2', attendance_date: '2026-07-30', status: 'late', notes: 'cross-org' },
+      { organization_id: 'org-1', attendance_date: '2026-07-28', status: 'late', notes: 'lower source' },
+    ]);
+    expect(result?.pages.attendance).toHaveLength(2);
+    expect(result?.pages.attendance[0]).toMatchObject({ stamp_code: 'PRESENT', notes: '' });
+    expect(result?.pages.attendance[1]).toMatchObject({ attendance_id: 'activity_log:2026-07-28', stamp_code: 'PRESENT', notes: '' });
+    expect(JSON.stringify(result?.pages.attendance)).not.toContain('cross-org');
+  });
+
+  test('ATTEND-1 a legacy day whose only status is out-of-vocabulary text stays an unsupported value, not an absence', async () => {
+    const result = await read('coach', [
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'absent', source: 'attendance' },
+    ], [{ organization_id: 'org-1', attendance_date: '2026-07-30', status: ' no-show ', notes: '' }]);
+    expect(result?.pages.attendance[0]).toMatchObject({ status: 'no-show', canonical_status: null, domain_status: 'unsupported' });
   });
 });
