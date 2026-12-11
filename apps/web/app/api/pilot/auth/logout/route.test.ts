@@ -174,6 +174,82 @@ describe('POST /api/pilot/auth/logout', () => {
     error.mockRestore();
   });
 
+  /* Review 21G-F3. The session is ended before the audit write, so a lost
+     audit row must not turn a done sign-out into an error that keeps the dead
+     cookie on the device. The row is still attempted; its failure is logged
+     with a fixed event name and a valid SQLSTATE only. */
+  test('a failed audit write still answers signed out and clears the cookie', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockResolvePrincipal.mockResolvedValueOnce(bootstrapPinPrincipal({ mustChangePin: false }));
+    mockAudit.mockRejectedValueOnce(Object.assign(new Error('insert into pilot.audit_events failed for acct-athlete-1'), { code: '08006' }));
+
+    const response = await POST(makeRequest());
+
+    expect(mockLogoutWithToken).toHaveBeenCalledWith('tablet-token');
+    expect(mockAudit).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ ok: true });
+    const cookie = response.cookies.get(PILOT_SESSION_COOKIE);
+    expect(cookie?.value).toBe('');
+    expect(cookie?.maxAge).toBe(0);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith({ event: 'pilot-auth-logout-audit-write-failed', code: '08006' });
+    error.mockRestore();
+  });
+
+  test('a failed audit write for a labelling session still ends the mode and clears the cookie', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockResolvePrincipal.mockResolvedValue(null);
+    mockResolveLabelling.mockResolvedValueOnce({
+      ...bootstrapPinPrincipal({ accountId: 'acct-coach-1', role: 'coach', authProvider: 'microsoft', mustChangePin: false }),
+      signInMethod: 'labelling_pin',
+      labellingModeId: 'mode-1',
+      expiresAt: new Date('2026-12-05T12:00:00.000Z'),
+    });
+    // A code that is not a SQLSTATE is not logged.
+    mockAudit.mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 'not a code; acct-coach-1' }));
+
+    const response = await POST(makeRequest());
+
+    expect(mockEndLabellingMode).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(200);
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)?.maxAge).toBe(0);
+    expect(error).toHaveBeenCalledWith({ event: 'pilot-auth-logout-audit-write-failed', action: 'labelling_mode_logout' });
+    error.mockRestore();
+  });
+
+  test('a revoke that fails still answers an error and keeps the cookie: the device is still signed in', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockResolvePrincipal.mockResolvedValueOnce(bootstrapPinPrincipal({ mustChangePin: false }));
+    mockLogoutWithToken.mockRejectedValueOnce(new Error('the database went away'));
+
+    const response = await POST(makeRequest());
+
+    expect(response.status).toBe(500);
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)).toBeUndefined();
+    expect(mockAudit).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  test('a labelling mode that fails to end still answers an error and keeps the cookie', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockResolvePrincipal.mockResolvedValue(null);
+    mockResolveLabelling.mockResolvedValueOnce({
+      ...bootstrapPinPrincipal({ accountId: 'acct-coach-1', role: 'coach', authProvider: 'microsoft', mustChangePin: false }),
+      signInMethod: 'labelling_pin',
+      labellingModeId: 'mode-1',
+      expiresAt: new Date('2026-12-05T12:00:00.000Z'),
+    });
+    mockEndLabellingMode.mockRejectedValueOnce(new Error('the database went away'));
+
+    const response = await POST(makeRequest());
+
+    expect(response.status).toBe(500);
+    expect(response.cookies.get(PILOT_SESSION_COOKIE)).toBeUndefined();
+    expect(mockAudit).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   test('401 when the cookie resolves to nobody (revoked, expired, deleted or unknown token)', async () => {
     // resolvePrincipal returns null for every one of those; the route must
     // not touch a token it could not attribute, and must not audit a sign-out
