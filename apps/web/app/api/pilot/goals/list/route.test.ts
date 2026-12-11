@@ -61,6 +61,31 @@ describe('GET /api/pilot/goals/list', () => {
     expect(params).toEqual(['org-1', 'ath-1', 200, 0]);
   });
 
+  // 16D-F4: the coach's SMART-goals list filters in SQL BEFORE the limit.
+  test("smart_only=1: a coach's read leaves own-words rows out in SQL, so the limit counts SMART goals only", async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockQuery.mockResolvedValueOnce([{ goal_id: 'g-old', goal_kind: 'smart' }]);
+
+    const res = await GET(listRequest('athlete_id=ath-1&smart_only=1'));
+
+    expect(res.status).toBe(200);
+    expect((await res.json()).items).toEqual([{ goal_id: 'g-old', goal_kind: 'smart' }]);
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(sql).toContain("goal_kind <> 'own_words'");
+    expect(params).toEqual(['org-1', 'ath-1', 200, 0]);
+  });
+
+  test('without smart_only the coach read is exactly as before: no own-words filter', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockQuery.mockResolvedValueOnce([]);
+
+    await GET(listRequest('athlete_id=ath-1'));
+
+    expect(mockQuery.mock.calls[0][0]).not.toContain('own_words');
+  });
+
   test('an explicit limit is clamped to the max', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({}));
     mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });

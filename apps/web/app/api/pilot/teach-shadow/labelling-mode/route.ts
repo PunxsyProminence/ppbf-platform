@@ -43,15 +43,18 @@ function setSessionCookie(response: NextResponse, token: string, maxAge: number)
   });
 }
 
-// The login route's doctrine: the session is already minted and the old one
-// revoked when this runs, so a lost audit row must not withhold the cookie.
-async function auditLogin(event: Parameters<typeof writePilotAuditEvent>[0]): Promise<void> {
+// The login route's doctrine: the session is already minted (start, switch)
+// or revoked (end) when this runs, so a lost audit row must not withhold the
+// cookie. On an end, a withheld clear left the tablet holding a revoked token.
+async function auditSessionEvent(event: Parameters<typeof writePilotAuditEvent>[0]): Promise<void> {
   try {
     await writePilotAuditEvent(event);
   } catch (error) {
     const rawCode = error && typeof error === 'object' && 'code' in error ? (error as { code: unknown }).code : undefined;
     const code = sanitizedSqlState(rawCode);
-    console.error({ event: 'pilot-labelling-mode-audit-write-failed', ...(code ? { code } : {}) });
+    // Which lost row: the route's own fixed action word (start, switch, end), never a person.
+    const action = typeof event.details.action === 'string' ? event.details.action : undefined;
+    console.error({ event: 'pilot-labelling-mode-audit-write-failed', ...(action ? { action } : {}), ...(code ? { code } : {}) });
   }
 }
 
@@ -61,7 +64,7 @@ export async function POST(request: NextRequest) {
     requireAnnotator(principal);
     const minted = await startLabellingMode(principal);
 
-    await auditLogin({
+    await auditSessionEvent({
       event_type: 'login',
       actor_account_id: principal.accountId,
       actor_role: principal.role,
@@ -122,7 +125,7 @@ export async function PUT(request: NextRequest) {
     });
     const minted = await switchLabeller(principal, labeller.account_id);
 
-    await auditLogin({
+    await auditSessionEvent({
       event_type: 'login',
       actor_account_id: labeller.account_id,
       actor_role: minted.role,
@@ -149,7 +152,7 @@ export async function DELETE(request: NextRequest) {
     }
     // Every live row of the mode; none left means another end got there first.
     if ((await endLabellingMode(principal)) > 0) {
-      await writePilotAuditEvent({
+      await auditSessionEvent({
         event_type: 'logout',
         actor_account_id: principal.accountId,
         actor_role: principal.role,

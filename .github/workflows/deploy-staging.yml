@@ -68,9 +68,27 @@ concurrency:
   queue: max
 
 jobs:
-  build-and-deploy:
+  # THREE JOBS, ONE RUN (lane RUNNER-1, OD-2026-11-17-008 and -012). Until
+  # 2026-12-10 this was one job on GitHub's runner, which GitHub can place on
+  # AWS; the staging database firewall admits only Azure, so the run could die
+  # at the schema check with PROBE_TIMEOUT (run 48617129119, attempt 1).
+  #   schema-check     the SHA gate and the schema check (database);
+  #   build            the Docker build, the push and the digest artifact, on
+  #                    GitHub's runner always: Container Apps cannot run Docker;
+  #   deploy-and-gate  the deploy and the gate (database).
+  # schema-check and deploy-and-gate take their runner from a launch job at the
+  # end of this file: a single-use runner inside Azure when the repository
+  # variable PPBF_AZURE_DB_RUNNER is 'true' and the run is from main, GitHub's
+  # runner otherwise, exactly as before. All three keep `environment: staging`,
+  # so each sees the secrets the one job saw (staging has no protection rule,
+  # App Overwatch on #2547). build waits on schema-check and deploy-and-gate on
+  # build, so a refused SHA or attestation still stops everything after it.
+  # RE-RUN WITH "Re-run all jobs", never "Re-run failed jobs": a re-run of an
+  # Azure job alone waits for its attempt's single-use runner, which is gone.
+  schema-check:
+    needs: launch-schema-check
+    runs-on: ${{ fromJSON(needs.launch-schema-check.outputs.runs-on) }}
     environment: staging
-    runs-on: ubuntu-latest
     env:
       ACR_NAME: ${{ secrets.AZURE_CONTAINER_REGISTRY }}
       ACR_LOGIN_SERVER: ${{ secrets.AZURE_CONTAINER_REGISTRY }}.azurecr.io
@@ -150,6 +168,70 @@ jobs:
             exit 1
           fi
 
+  # Always GitHub's runner: it builds an image (see the note above schema-check).
+  # It checks out github.sha, the commit schema-check's SHA gate compared with
+  # expected_sha. The digest leaves this job as its output, for the deploy.
+  build:
+    needs: schema-check
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      ACR_NAME: ${{ secrets.AZURE_CONTAINER_REGISTRY }}
+      ACR_LOGIN_SERVER: ${{ secrets.AZURE_CONTAINER_REGISTRY }}.azurecr.io
+      RESOURCE_GROUP: rg-ppbf-enterprise-staging
+    outputs:
+      digest: ${{ steps.build-image.outputs.digest }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+
+      # The same gate again, byte for byte: a re-run of this job alone reuses
+      # schema-check's success, and must meet the refusal the one job met
+      # before anything is pushed. It also proves this job's own checkout is
+      # the commit expected_sha names.
+      - name: Verify Exact Tested SHA And Schema Gate
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SCHEMA_MIGRATIONS_COMPLETE: ${{ inputs.schema_migrations_complete }}
+        run: |
+          # Both checks below used to be bare `test`, so a failure produced
+          # nothing but "exit code 1" and the operator had to read the step's
+          # env block to learn which one tripped. Run 30668081838 lost real
+          # time to exactly that: it was a RE-RUN, and GitHub does not
+          # re-supply workflow_dispatch inputs on a re-run, so expected_sha
+          # arrived empty and the gate refused a commit that was in fact
+          # correct. The refusal was right; the silence was not.
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+
+          if [ -z "$EXPECTED_SHA" ]; then
+            echo "expected_sha was empty."
+            echo "Re-running a previous run does NOT re-supply workflow_dispatch inputs."
+            echo "Dispatch a fresh run instead, with expected_sha=$ACTUAL_SHA"
+            exit 1
+          fi
+
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "Refusing to deploy a commit other than the one you named."
+            echo "  checked out: $ACTUAL_SHA"
+            echo "  expected:    $EXPECTED_SHA"
+            echo "Pass the FULL 40-character SHA -- an abbreviated one never matches."
+            exit 1
+          fi
+
+          if [ "$SCHEMA_MIGRATIONS_COMPLETE" != "CONFIRMED" ]; then
+            echo "schema_migrations_complete is '$SCHEMA_MIGRATIONS_COMPLETE', not CONFIRMED."
+            echo "Apply this commit's migrations first (apply-migrations, target=staging),"
+            echo "then dispatch again and attest CONFIRMED."
+            exit 1
+          fi
+
+      - name: Authenticate via Azure OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -185,6 +267,76 @@ jobs:
           name: staging-image-digest
           path: staging-image-digest.txt
 
+  # The deploy and the gate. The gate writes its fixtures to the staging
+  # database, so this job takes its runner from launch-deploy-and-gate, which
+  # starts only once build has pushed an image.
+  deploy-and-gate:
+    needs: [build, launch-deploy-and-gate]
+    runs-on: ${{ fromJSON(needs.launch-deploy-and-gate.outputs.runs-on) }}
+    environment: staging
+    env:
+      ACR_NAME: ${{ secrets.AZURE_CONTAINER_REGISTRY }}
+      ACR_LOGIN_SERVER: ${{ secrets.AZURE_CONTAINER_REGISTRY }}.azurecr.io
+      RESOURCE_GROUP: rg-ppbf-enterprise-staging
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v7
+
+      # The same gate again, byte for byte, before anything deploys. A "Re-run
+      # failed jobs" of this job alone reuses schema-check's success and would
+      # otherwise reach the deploy without it -- and a re-run arrives with empty
+      # inputs (below), so every `if: inputs.enable_shadow_gate` step would be
+      # skipped and the run would go green with no gate. Before the split the
+      # one job always re-ran this check first and refused; this keeps that.
+      - name: Verify Exact Tested SHA And Schema Gate
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SCHEMA_MIGRATIONS_COMPLETE: ${{ inputs.schema_migrations_complete }}
+        run: |
+          # Both checks below used to be bare `test`, so a failure produced
+          # nothing but "exit code 1" and the operator had to read the step's
+          # env block to learn which one tripped. Run 30668081838 lost real
+          # time to exactly that: it was a RE-RUN, and GitHub does not
+          # re-supply workflow_dispatch inputs on a re-run, so expected_sha
+          # arrived empty and the gate refused a commit that was in fact
+          # correct. The refusal was right; the silence was not.
+          ACTUAL_SHA="$(git rev-parse HEAD)"
+
+          if [ -z "$EXPECTED_SHA" ]; then
+            echo "expected_sha was empty."
+            echo "Re-running a previous run does NOT re-supply workflow_dispatch inputs."
+            echo "Dispatch a fresh run instead, with expected_sha=$ACTUAL_SHA"
+            exit 1
+          fi
+
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "Refusing to deploy a commit other than the one you named."
+            echo "  checked out: $ACTUAL_SHA"
+            echo "  expected:    $EXPECTED_SHA"
+            echo "Pass the FULL 40-character SHA -- an abbreviated one never matches."
+            exit 1
+          fi
+
+          if [ "$SCHEMA_MIGRATIONS_COMPLETE" != "CONFIRMED" ]; then
+            echo "schema_migrations_complete is '$SCHEMA_MIGRATIONS_COMPLETE', not CONFIRMED."
+            echo "Apply this commit's migrations first (apply-migrations, target=staging),"
+            echo "then dispatch again and attest CONFIRMED."
+            exit 1
+          fi
+
+      # The digest now crosses a job boundary. The build job checked its own
+      # step output; this checks what arrived here, with the pattern
+      # deploy-production's guard applies to release_digest, before the deploy
+      # puts it in an image reference.
+      - name: Check The Built Digest Reached This Job
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          if ! printf '%s' "$DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "::error::The build job's digest output did not arrive as a sha256 digest. Refusing to deploy."
+            exit 1
+          fi
+
       - name: Validate Staging AI Configuration
         env:
           AZURE_AI_ENDPOINT: ${{ vars.AZURE_AI_ENDPOINT }}
@@ -209,6 +361,13 @@ jobs:
             https://shadow-ai.cognitiveservices.azure.com|https://shadow-ai.cognitiveservices.azure.com/) ;;
             *) echo "AZURE_AI_ENDPOINT '$AZURE_AI_ENDPOINT' is not the approved SHADOW endpoint."; exit 1 ;;
           esac
+
+      - name: Authenticate via Azure OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       # PPBF_SHADOW_MAX_COMPLETION_TOKENS was 1024, which is below what a reasoning
       # deployment spends on reasoning alone -- Azure counts reasoning against this
@@ -415,7 +574,7 @@ jobs:
           az containerapp update \
             --name app-ppbf-staging \
             --resource-group "$RESOURCE_GROUP" \
-            --image "${ACR_LOGIN_SERVER}/ppbf-frontend@${{ steps.build-image.outputs.digest }}" \
+            --image "${ACR_LOGIN_SERVER}/ppbf-frontend@${{ needs.build.outputs.digest }}" \
             --set-env-vars \
               AZURE_POSTGRES_CONNECTION_STRING=secretref:azure-postgres-connection-string \
               AZURE_STORAGE_CONNECTION_STRING=secretref:azure-storage-connection-string \
@@ -495,6 +654,14 @@ jobs:
           test -n "$FQDN"
           echo "PILOT_GATE_BASE_URL=https://$FQDN" >> "$GITHUB_ENV"
 
+      # The schema check's node setup is in another job now, and the Azure
+      # runner image carries no node of its own (infra/gh-runner/Dockerfile).
+      - name: Set up Node For The Gate
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
       - name: Install Web Dependencies For Gate
         run: |
           npm ci
@@ -539,6 +706,17 @@ jobs:
           test -n "$GATE_DB"
           echo "GATE_EXPECTED_POSTGRES_HOSTNAME=$GATE_HOST" >> "$GITHUB_ENV"
           echo "GATE_EXPECTED_POSTGRES_DATABASE=$GATE_DB" >> "$GITHUB_ENV"
+
+      # deploy-and-gate is a job of its own (lane RUNNER-1), so this is its
+      # first fetch of the connection string, and every job's first fetch is
+      # followed by the reachability probe (dbReachabilityProbe.test.ts). In the
+      # single job this file had before, the probe in "Verify Staging Schema
+      # Matches This Commit" covered this fetch: same job, same runner.
+      - name: Check The Database Is Reachable From This Runner
+        if: inputs.enable_shadow_gate
+        uses: ./.github/actions/db-preflight
+        with:
+          connection-env: GATE_DB_CONNECTION
 
       # The org id lives in the app's secret store (it is what the app itself
       # runs with), so the gate tests against the same organization the app
@@ -874,18 +1052,137 @@ jobs:
 
       # The digest, again, as the last thing this job says.
       #
-      # It is already captured at step 11 and uploaded as an artifact, and both
-      # are unreachable from an agent shell: artifact bodies live on Azure blob
-      # storage, which the agent proxy refuses (403), and step 11 sits twenty
-      # steps and a few thousand log lines above the end. deploy-production
+      # It is already captured in the build job and uploaded as an artifact, and
+      # both are unreachable from an agent shell: artifact bodies live on Azure
+      # blob storage, which the agent proxy refuses (403), and the capture sits in
+      # another job, a few thousand log lines away from the end. deploy-production
       # requires the literal string as an input, so the value that gates the
       # promote was the one value nobody could read without a browser.
       #
       # always(), because a run whose gate failed still built and pushed an image,
       # and knowing which digest was rejected is worth as much as knowing which
       # one passed.
+      #
+      # Since the split it is the last thing deploy-and-gate says, and reads
+      # the digest as build's output. A run that stops before deploy-and-gate
+      # starts (the SHA gate, the schema check or the build failed) skips this
+      # step; the digest of an image that was pushed is then in build's summary
+      # and in the staging-image-digest artifact.
       - name: Report Release Digest Last
         if: always()
         run: |
           echo '--- release digest (for deploy-production release_digest) ---'
-          echo '${{ steps.build-image.outputs.digest }}'
+          echo '${{ needs.build.outputs.digest }}'
+
+  # Where schema-check runs (lane RUNNER-1, as session-token-cleanup.yml's
+  # launch). schema-check waits for this job through `needs`; the launch jobs
+  # sit at the end of the file, below the jobs they serve. With the repository
+  # variable PPBF_AZURE_DB_RUNNER set to 'true' and a run from main: a
+  # single-use runner inside Azure, which the database firewall always admits.
+  # Otherwise GitHub's runner, exactly as before. Runs from other branches stay
+  # on GitHub, because the Azure runner's guard refuses them. This job declares
+  # no environment: it reaches only GitHub, Azure Resource Manager and Key
+  # Vault, never the database, and its Azure login trusts main. The runner's
+  # guard admits schema-check only once the runner image carries its
+  # infra/gh-runner/allowed-jobs.txt line (a rebuild and a roll).
+  launch-schema-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      runs-on: ${{ steps.azure.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      - name: Choose The Runner
+        id: route
+        env:
+          SWITCH: ${{ vars.PPBF_AZURE_DB_RUNNER }}
+        run: |
+          if [ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "azure=true" >> "$GITHUB_OUTPUT"
+            echo "schema-check runs on a single-use runner in Azure."
+          else
+            echo "azure=false" >> "$GITHUB_OUTPUT"
+            echo "schema-check runs on GitHub's runner (PPBF_AZURE_DB_RUNNER is not 'true', or this run is not from main)."
+          fi
+
+      - name: Checkout Source Code
+        if: steps.route.outputs.azure == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Authenticate via Azure OIDC
+        if: steps.route.outputs.azure == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Launch A Runner In Azure
+        id: azure
+        if: steps.route.outputs.azure == 'true'
+        uses: ./.github/actions/azure-runner-launch
+        with:
+          app-id: ${{ vars.PPBF_RUNNER_APP_ID }}
+          installation-id: ${{ vars.PPBF_RUNNER_INSTALLATION_ID }}
+
+      # Fail closed: a launch that reported success but named no runner must
+      # not quietly send schema-check to GitHub's runner.
+      - name: Check A Runner Was Named
+        if: steps.route.outputs.azure == 'true'
+        env:
+          RUNS_ON: ${{ steps.azure.outputs.runs-on }}
+        run: test -n "$RUNS_ON"
+
+  # Where deploy-and-gate runs: the same launch as above. It waits for build,
+  # so a runner starts only once there is an image to deploy, and a failed
+  # build leaves no runner waiting for a job that will never come.
+  launch-deploy-and-gate:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      runs-on: ${{ steps.azure.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      - name: Choose The Runner
+        id: route
+        env:
+          SWITCH: ${{ vars.PPBF_AZURE_DB_RUNNER }}
+        run: |
+          if [ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "azure=true" >> "$GITHUB_OUTPUT"
+            echo "deploy-and-gate runs on a single-use runner in Azure."
+          else
+            echo "azure=false" >> "$GITHUB_OUTPUT"
+            echo "deploy-and-gate runs on GitHub's runner (PPBF_AZURE_DB_RUNNER is not 'true', or this run is not from main)."
+          fi
+
+      - name: Checkout Source Code
+        if: steps.route.outputs.azure == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Authenticate via Azure OIDC
+        if: steps.route.outputs.azure == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Launch A Runner In Azure
+        id: azure
+        if: steps.route.outputs.azure == 'true'
+        uses: ./.github/actions/azure-runner-launch
+        with:
+          app-id: ${{ vars.PPBF_RUNNER_APP_ID }}
+          installation-id: ${{ vars.PPBF_RUNNER_INSTALLATION_ID }}
+
+      # Fail closed: a launch that reported success but named no runner must
+      # not quietly send deploy-and-gate to GitHub's runner.
+      - name: Check A Runner Was Named
+        if: steps.route.outputs.azure == 'true'
+        env:
+          RUNS_ON: ${{ steps.azure.outputs.runs-on }}
+        run: test -n "$RUNS_ON"

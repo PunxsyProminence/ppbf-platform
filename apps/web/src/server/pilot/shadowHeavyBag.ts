@@ -155,6 +155,36 @@ export async function executeHeavyBagSync(
 }
 
 /**
+ * The job row's byte cap: MAX_JOB_PAYLOAD_BYTES in shadowJobQueue.ts, which
+ * enqueueJob enforces on the UTF-8 JSON (a test pins the two equal). The
+ * inline budget counts characters, so in a script of three-byte characters the
+ * full budget can overflow the row; the route has stored the question by then,
+ * so an overflow would leave it unanswered.
+ */
+export const HEAVY_BAG_JOB_PAYLOAD_BYTES = 100_000;
+
+/**
+ * The inline path's turns (budgetConversationHistory), or, only when they
+ * would not fit in the job row beside the rest of the payload, the newest
+ * whole turns that do: a shorter history rather than a lost question.
+ */
+function historyThatFits(
+  payload: Record<string, unknown>,
+  history: Array<{ role: 'user' | 'assistant'; content: string }>,
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const inline = budgetConversationHistory(history);
+  // All of it first; then drop the oldest whole turn (a question and its
+  // answer) at a time, so a shorter history never starts on an orphan answer.
+  for (let start = 0; start < inline.length; start += 1) {
+    if (start > 0 && inline[start].role !== 'user') continue;
+    const turns = inline.slice(start);
+    const bytes = Buffer.byteLength(JSON.stringify({ ...payload, conversationHistory: turns }), 'utf8');
+    if (bytes <= HEAVY_BAG_JOB_PAYLOAD_BYTES) return turns;
+  }
+  return [];
+}
+
+/**
  * Execute a Heavy Bag Session asynchronously.
  * Used for scout reports, board summaries, library updates — long-running tasks.
  * Returns a jobId immediately; client polls /api/pilot/shadow/jobs/[jobId] for result.
@@ -162,13 +192,7 @@ export async function executeHeavyBagSync(
 export async function executeHeavyBagAsync(input: HeavyBagInput): Promise<HeavyBagResult> {
   const routing = routeRequest(input.sessionType, input.role, input.classification.complexity);
 
-  const jobId = await enqueueJob({
-    jobType: sessionTypeToJobType(input.sessionType),
-    organizationId: input.organizationId,
-    accountId: input.userId,
-    subjectId: input.athleteId ?? null,
-    role: input.role,
-    inputPayload: {
+  const inputPayload: Record<string, unknown> = {
       requestMode: 'chat',
       message: input.message,
       athleteId: input.athleteId,
@@ -192,7 +216,23 @@ export async function executeHeavyBagAsync(input: HeavyBagInput): Promise<HeavyB
             },
           }
         : {}),
-    },
+  };
+  // SHADOW-1 17E-F2: the turns the inline path sends for this question
+  // (route.ts loads them for the asker from this conversation; the synchronous
+  // path above budgets them the same way), so the background answer keeps the
+  // conversation. Only a conversation-bound Heavy Bag carries them; queue-only
+  // modes do not. They go when the row goes.
+  if (input.sessionType === 'heavy_bag' && input.conversationId) {
+    inputPayload.conversationHistory = historyThatFits(inputPayload, input.conversationHistory ?? []);
+  }
+
+  const jobId = await enqueueJob({
+    jobType: sessionTypeToJobType(input.sessionType),
+    organizationId: input.organizationId,
+    accountId: input.userId,
+    subjectId: input.athleteId ?? null,
+    role: input.role,
+    inputPayload,
     priority: priorityForSessionType(input.sessionType),
   });
 

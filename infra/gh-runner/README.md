@@ -20,7 +20,7 @@ This folder holds the runner image, its Azure settings and the script that creat
 | `Dockerfile` | The official `ghcr.io/actions/actions-runner` image, pinned by version and digest, plus the Azure CLI and build tools. No secret, ever. Runner trace to stdout is off. |
 | `entrypoint.sh` | Forces the guard hook on (and other hooks off), then runs the runner once with the single-use just-in-time (JIT) configuration in `JIT_CONFIG`. The container then ends. |
 | `job-started-guard.sh` | `ACTIONS_RUNNER_HOOK_JOB_STARTED`. Refuses every job except those in `allowed-jobs.txt`, from `main`, started by `workflow_dispatch` or `schedule`, in this repository. **On every exit except an allow (refusal or unexpected error), it SIGKILLs the runner's Worker.** A failing hook alone does not stop the job: the runner queues the hook as an `always()` step, so the job's own `if: always()` steps would still run. |
-| `allowed-jobs.txt` | The 21 jobs that reach Postgres and build no images. Baked in, so a workflow cannot widen it. |
+| `allowed-jobs.txt` | The 28 jobs that reach Postgres and build no images. Baked in, so a workflow cannot widen it. |
 | `write-setup-info.sh` | Writes the runner's `.setup_info`, so "Set up job" and the database preflight print `Cloud: Azure`, the region and the image tag. |
 
 ## Security model
@@ -112,3 +112,20 @@ The `launch` job reaches only the GitHub API, Azure Resource Manager and Key Vau
 2. **Pilot:** set repository variable `PPBF_AZURE_DB_RUNNER` to `true` and dispatch `session-token-cleanup` from main. Unset the variable to put it back on GitHub's runners.
 
 A workflow that launches a runner takes only `workflow_dispatch` and `schedule`, never `pull_request` or `pull_request_target`; `azureRunnerLaunch.test.ts` fails if one does. Route to the runner only when `github.ref == 'refs/heads/main'`, because the guard refuses anything else.
+
+## The release path (lane RUNNER-1)
+
+Switched to the launch pattern, with the same `PPBF_AZURE_DB_RUNNER` switch:
+
+| Workflow | Job | Runner |
+|---|---|---|
+| `deploy-staging.yml` | `schema-check`: the SHA gate and the staging schema check | Azure, from `launch-schema-check` |
+| `deploy-staging.yml` | `build`: the Docker build, the push and the `staging-image-digest` artifact | always `ubuntu-latest` (Container Apps cannot run Docker) |
+| `deploy-staging.yml` | `deploy-and-gate`: the deploy and the gate | Azure, from `launch-deploy-and-gate`, which starts after `build` |
+| `deploy-production.yml` | `build-and-deploy` (`environment: production`) | Azure, from `launch`, which starts after `guard` |
+| `apply-migrations.yml` | `apply` (`environment: <target>`) | Azure, from `launch`; a mistyped `confirm_target` starts no runner |
+
+- No launch job declares an environment, so none adds an approval; each work job keeps the environment it had.
+- The two `deploy-staging` job ids are new. Until the image carrying their `allowed-jobs.txt` lines is built and rolled, a staging deploy with the switch on is refused at `schema-check`, so nothing is built, pushed or deployed. Roll the image first, or unset the switch for that deploy.
+- A runner lives at most `REPLICA_TIMEOUT_SECONDS` (3600 s) and waits through a production approval. Measured from the last 10 deploy-production runs before the switch, that wait was 1 to 8 minutes. If an approval waits longer than about 50 minutes, the job waits for a runner that is gone while the run holds the release's concurrency group: cancel it and dispatch again.
+- `releaseRunnerRouting.test.ts` holds the layout, the route and the unchanged SHA, digest and environment lines.
