@@ -11,6 +11,7 @@ import {
   listDevelopmentBlocksForAthlete,
   type AthleteDevelopmentBlockRow,
 } from '@/src/server/pilot/athleteDevelopmentBlocks';
+import { resolveDevelopmentBlockTarget, type ResolvedDevelopmentBlockTarget } from '@/src/server/pilot/athleteDevelopmentBlockTargets';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 
@@ -106,6 +107,15 @@ export interface FamilyDevelopmentBlock {
   starts_on: AthleteDevelopmentBlockRow['starts_on'];
   ends_on: AthleteDevelopmentBlockRow['ends_on'];
   status: AthleteDevelopmentBlockRow['status'];
+  /** The event the block is preparing for (16E-F4), or null when it names none. */
+  target: {
+    kind: ResolvedDevelopmentBlockTarget['kind'];
+    name: string;
+    date: string;
+    location: string;
+    sanctioning_body: string | null;
+    status: ResolvedDevelopmentBlockTarget['status'];
+  } | null;
   /**
    * WHO WROTE IT, as something to call them -- owner decision, 2026-08-28.
    *
@@ -238,6 +248,11 @@ export async function GET(request: NextRequest) {
       /* Named field by field, never spread. A spread here is what put a staff
          account id in a minor's API response in the first place, and it would
          put the next column there too, silently, on the day it is added. */
+      /* WHAT THE BLOCK IS PREPARING FOR (16E-F4). A competition or league event
+         is a fixture of the gym, not a record about any child, so it is the
+         same cut for athlete and guardian. Named field by field, and null when
+         the block names none. Resolved in the caller's organization. */
+      const target = await resolveDevelopmentBlockTarget(principal.organizationId, block);
       withObjectives.push({
         block_id: block.block_id,
         title: block.title,
@@ -245,6 +260,14 @@ export async function GET(request: NextRequest) {
         starts_on: block.starts_on,
         ends_on: block.ends_on,
         status: block.status,
+        target: target && {
+          kind: target.kind,
+          name: target.name,
+          date: target.date,
+          location: target.location,
+          sanctioning_body: target.sanctioning_body,
+          status: target.status,
+        },
         /* 'Your coach' rather than the id if a name will not resolve: the id
            is the thing this projection exists to keep away from a family. */
         created_by_name: authorNames.get(block.created_by_account_id) ?? 'Your coach',
