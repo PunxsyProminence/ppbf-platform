@@ -536,6 +536,38 @@ describe('RESULT-1 Correct result opens with the stored result', () => {
     expect(patchBody(capture)).toBeUndefined();
   });
 
+  test('a null result keeps a stored lesson instead of blanking it', async () => {
+    const capture = { posts: [] as Array<{ url: string; body: unknown }> };
+    global.fetch = mockFetch({ capture, entries: [{ ...OTHER, lesson_note: 'Earlier note' }] });
+    await openEntries();
+    await act(async () => {
+      fireEvent.click(within(rowOf('Other Athlete')).getByRole('button', { name: 'Record result' }));
+    });
+    expect((screen.getByLabelText(/Lesson/) as HTMLInputElement).value).toBe('Earlier note');
+  });
+
+  test('an unreadable result keeps its lesson, and picking a result clears the alert and enables Record', async () => {
+    await openCorrect([{ ...LOST, result: 'mystery' }], 'Lost Athlete');
+    expect((screen.getByLabelText(/Lesson/) as HTMLInputElement).value).toBe('Dropped my guard');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Result'), { target: { value: 'lost' } });
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Record' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test('Cancel after Correct empties the form for the next entry', async () => {
+    await openCorrect([LOST, OTHER], 'Lost Athlete');
+    await act(async () => {
+      fireEvent.click(within(rowOf('Lost Athlete')).getByRole('button', { name: 'Cancel' }));
+    });
+    await act(async () => {
+      fireEvent.click(within(rowOf('Other Athlete')).getByRole('button', { name: 'Record result' }));
+    });
+    expect((screen.getByLabelText('Result') as HTMLSelectElement).value).toBe('won');
+    expect((screen.getByLabelText(/Lesson/) as HTMLInputElement).value).toBe('');
+  });
+
   test('the corrected form does not carry to another entry', async () => {
     await openCorrect([LOST, OTHER], 'Lost Athlete');
     await act(async () => {

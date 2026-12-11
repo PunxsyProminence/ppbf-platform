@@ -80,7 +80,7 @@ const EMPTY_RESULT_FORM = { result: 'won', lesson_note: '' };
 // that is not a known value is never shown as Won: `result` stays empty and
 // the form says it cannot be read.
 function formForEntry(entry: EntryRow) {
-  if (!entry.result) return EMPTY_RESULT_FORM;
+  if (!entry.result) return { ...EMPTY_RESULT_FORM, lesson_note: entry.lesson_note ?? '' };
   const known = RESULT_OPTIONS.some((option) => option.value === entry.result);
   return { result: known ? entry.result : '', lesson_note: entry.lesson_note ?? '' };
 }
