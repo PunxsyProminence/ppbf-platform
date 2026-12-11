@@ -67,6 +67,7 @@ import {
   cancelDrillAssignment,
   moveProgressionGap,
 } from './progression';
+import { getOpenGapTypes } from './progressionSuggestions';
 
 jest.setTimeout(180_000);
 
@@ -366,6 +367,19 @@ describe('staff move a training gap on (22C-F8)', () => {
       drillId: DRILL_ID,
     });
     expect(await gapStatus(gapId)).toBe('assigned');
+  });
+
+  test('a deferred gap keeps its suggestion quiet; a completed one does not (suggestions read)', async () => {
+    const deferred = await bareGap('suggest-deferred');
+    const completed = await bareGap('suggest-completed');
+    await seededClient.query(`update pilot.progression_gaps set gap_type = 'endurance' where gap_id = $1`, [deferred]);
+    await seededClient.query(`update pilot.progression_gaps set gap_type = 'mental' where gap_id = $1`, [completed]);
+    await move(deferred, 'defer');
+    await move(completed, 'complete');
+
+    const types = (await getOpenGapTypes(ORG_ID, [ATHLETE_ID])).get(ATHLETE_ID) ?? new Set<string>();
+    expect(types.has('endurance')).toBe(true);
+    expect(types.has('mental')).toBe(false);
   });
 
   test("another organization's gap, or one under another athlete, is not found and writes nothing", async () => {
