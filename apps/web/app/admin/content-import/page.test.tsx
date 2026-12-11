@@ -287,6 +287,37 @@ test('applied counts are per kind of record, and a revised drill is counted once
   expect(screen.getByText('1 drills added, 1 drills revised, 1 label sets, 1 stage links ended, 0 history rows')).not.toBeNull();
 });
 
+test('a dataset that also writes labels still shows its own added and revised rows (27A-F9)', async () => {
+  render(<ContentImportPage />);
+  await chooseFiles([new File([DRILLS_CSV], 'seed_drill_library.csv', { type: 'text/csv' })]);
+  await checkFiles();
+  reply = {
+    status: 200,
+    body: {
+      ...planBody(), committed: true, import_id: 'imp_1', audit_id: '42', ledger_rows: 0, audit_mirror: 'written',
+      written: { 'workout-templates': { inserted: ['wtp_1', 'wtp_2', 'labels wtp_1 v1'], updated: ['wtp_0'], ledgerRows: 0, counts: { label_sets: 1 } } },
+    },
+  };
+  fireEvent.click(screen.getByRole('button', { name: 'Apply 2 changes' }));
+  await screen.findByText('✓ Applied: 2 items written.');
+  expect(screen.getByText('2 added, 1 revised, 1 label sets, 0 history rows')).not.toBeNull();
+});
+
+test('after an import the shown prompt says it may be out of date (27A-F8)', async () => {
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: jest.fn(async () => undefined) } });
+  reply = { status: 200, body: { ok: true, dataset: 'workout-templates', prompt: 'OLD CATALOG' } };
+  render(<ContentImportPage />);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy the workout prompt' })); });
+  reply = { status: 200, body: planBody() };
+  await chooseFiles([new File([DRILLS_CSV], 'seed_drill_library.csv', { type: 'text/csv' })]);
+  await checkFiles();
+  reply = { status: 200, body: { ...planBody(), committed: true, import_id: 'imp_1', audit_id: '42', written: {}, audit_mirror: 'written' } };
+  fireEvent.click(screen.getByRole('button', { name: 'Apply 2 changes' }));
+  await screen.findByText('✓ Applied: 2 items written.');
+  expect(screen.getByText(/may be out of date/)).not.toBeNull();
+  expect(screen.queryByText(/would not copy it/)).toBeNull();
+});
+
 test('the workout prompt is fetched again after an import applies (27A-F8)', async () => {
   const writeText = jest.fn(async () => undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
