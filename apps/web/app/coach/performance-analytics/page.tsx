@@ -453,6 +453,11 @@ export default function PerformanceAnalyticsPage() {
   }, []);
 
   useEffect(() => {
+    // An answer for a window that is no longer selected is ignored: the cleanup
+    // runs when the window changes (or the page closes), so a slower, older
+    // reply can neither replace the newer numbers nor raise an error over
+    // them. The newer effect sets loading itself and owns the final state.
+    let current = true;
     void (async () => {
       try {
         setLoading(true);
@@ -463,14 +468,19 @@ export default function PerformanceAnalyticsPage() {
         );
         if (!response.ok) throw new Error(`Failed to load performance analytics: ${response.status}`);
         const payload = (await response.json()) as { items?: PerformanceItem[] };
+        if (!current) return;
         setItems(payload.items ?? []);
       } catch (error) {
+        if (!current) return;
         setItems([]);
         setErrorMessage(error instanceof Error ? error.message : 'Failed to load performance analytics.');
       } finally {
-        setLoading(false);
+        if (current) setLoading(false);
       }
     })();
+    return () => {
+      current = false;
+    };
   }, [windowDays]);
 
   return (
@@ -482,8 +492,9 @@ export default function PerformanceAnalyticsPage() {
           <ClusterNav cluster="who-needs-me" />
           <p className="mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
             Session logs, readiness check-ins, training days, and drill work over the window you pick, one card
-            per athlete, the ones asking for you at the top. Read-only, and every number comes from records the
-            gym already keeps.
+            per athlete, the ones asking for you at the top. Drill completion averages the drills given in that
+            window; the active count and open gaps are as of today. Read-only, and every number comes from
+            records the gym already keeps.
           </p>
         </div>
 
