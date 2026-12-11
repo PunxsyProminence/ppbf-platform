@@ -82,12 +82,17 @@ interface ReleasedRow {
 
 /**
  * @param uploaderAccountId Restricts to one coach's own uploads. Null means
- *   the whole organization, which only an organization admin may ask for.
+ *   the whole organization: an organization admin's archive list, or the
+ *   cutter's list for any annotator (SHADOW-1 17G-F10, with readyOnly).
+ * @param options.readyOnly Reads 'ready' rows only, not 'archived'. The
+ *   cutter's list: archived footage cannot be cut, and an archived row carries
+ *   another coach's archive reason, which a cutter has no use for.
  */
 export async function readReleasedTeachingFootage(
   organizationId: string,
   uploaderAccountId: string | null,
   limit: number,
+  options: { readyOnly?: boolean } = {},
 ): Promise<{ items: ReleasedTeachingFootage[] }> {
   const params: (string | number)[] = [organizationId];
   let uploaderFilter = '';
@@ -96,6 +101,9 @@ export async function readReleasedTeachingFootage(
     uploaderFilter = `and v.uploaded_by_account_id = $${params.length}`;
   }
   params.push(limit);
+  const statusFilter = options.readyOnly === true
+    ? `v.status = 'ready'`
+    : `v.status in ('ready', 'archived')`;
 
   const rows = await query<ReleasedRow>(
     /*
@@ -138,7 +146,7 @@ export async function readReleasedTeachingFootage(
        ) c on true
       where v.organization_id = $1
         and v.capture_take_id is not null
-        and v.status in ('ready', 'archived')
+        and ${statusFilter}
         ${uploaderFilter}
       order by v.created_at desc
       limit $${params.length}`,
