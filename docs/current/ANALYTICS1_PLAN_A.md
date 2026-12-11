@@ -3,9 +3,9 @@
 Read-only plan. No code changes in this commit. Re-checked at origin/main 322eeff (brief cited 3cd90091).
 
 ## Findings confirmed at origin/main (OBSERVED)
-- 25D-F4 CONFIRMED. `apps/web/src/server/pilot/performanceAnalytics.ts`: line 126 `cutoff = now - windowDays*24h`; sessions use `cutoffIso.slice(0,10)` (a UTC date, line ~131, bound at the sessions query); readiness uses the timestamp `cutoffIso` (`measured_at >= $3::timestamptz`); training days use `gymDayIso(cutoff)` (gym-local day). Three different cutoffs. `date >= (today - windowDays)` includes both end days, so a 7-day window counts 8 days. Midpoint (`windowDays/2`) has the same three-way split.
-- 25D-F5 CONFIRMED. Same file, the assignments query (`from pilot.drill_assignments where organization_id = $1 and athlete_id = any($2)`): `avg_assignment_completion` has no date predicate, so it averages all history whatever window is chosen. Page text `app/coach/performance-analytics/page.tsx` ~484-486 says "over the window you pick" and the figure at ~608 is labelled "Drill completion" with no window.
-- 25D-F3 CONFIRMED, goes in PR b (page). The effect at page.tsx ~453-473 has no guard: the answer for an earlier window can land after the newer one and overwrite `items`, `errorMessage` and `loading`.
+- 25D-F4 CONFIRMED. `apps/web/src/server/pilot/performanceAnalytics.ts`: lines 142-146 `cutoff = now - windowDays*24h`; sessions use `cutoffIso.slice(0,10)` (a UTC date, :146); readiness uses the timestamp `cutoffIso` (`measured_at >= $3::timestamptz`, :216); training days use `gymDayIso(cutoff)` (gym-local day, :234). Three different cutoffs. `date >= (today - windowDays)` includes both end days, so a 7-day window counts 8 days. Midpoint (`windowDays/2`, :143) has the same three-way split.
+- 25D-F5 CONFIRMED. Same file, the assignments query (:244-251, `from pilot.drill_assignments` at :248): `avg_assignment_completion` (:247) has no date predicate, so it averages all history whatever window is chosen. Page text `app/coach/performance-analytics/page.tsx` 484-486 says "over the window you pick" and the figure at :608 is labelled "Drill completion" with no window.
+- 25D-F3 CONFIRMED, goes in PR b (page). The effect at page.tsx 455-474 has no guard: the answer for an earlier window can land after the newer one and overwrite `items`, `errorMessage` and `loading`.
 
 ## Split
 - PR a (this one): performanceAnalytics.ts + performanceAnalytics.test.ts. F4 and F5 server side. About 60 changed lines outside tests.
