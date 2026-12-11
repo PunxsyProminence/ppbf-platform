@@ -253,6 +253,8 @@ export async function addCapacityNote(input: {
       // ANOTHER organization is refused, with no detail. This is the one
       // statement that is not scoped to this organization, and it reads no
       // row data -- only whether the id exists elsewhere.
+      // Two organizations saving the same id at once are serialized on the id.
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [`capacity-note:${noteId}`]);
       const elsewhere = await client.query(
         `select 1 from pilot.athlete_capacity_notes where note_id = $1 and organization_id <> $2 limit 1`,
         [noteId, input.actor.organizationId],
@@ -270,11 +272,13 @@ export async function addCapacityNote(input: {
     const stored = inserted.rows[0];
     if (!stored) {
       // This id is already stored in this organization: a repeat of the same
-      // save only if it is this author's note for this athlete; otherwise it
-      // is refused with no detail.
+      // save only if it is this author's LIVE note for this athlete (a note
+      // withdrawn since is not reported as saved); otherwise it is refused
+      // with no detail.
       const winner = await client.query<StoredRow>(
         `select ${FIELDS} from pilot.athlete_capacity_notes
-          where organization_id = $1 and athlete_id = $2 and note_id = $3 and author_account_id = $4`,
+          where organization_id = $1 and athlete_id = $2 and note_id = $3 and author_account_id = $4
+            and deleted_at is null`,
         [input.actor.organizationId, input.athleteId, noteId, input.actor.accountId],
       );
       if (!winner.rows[0]) throw new ValidationError(NOTE_ID_REFUSAL, 'CAPACITY_NOTE_INVALID');

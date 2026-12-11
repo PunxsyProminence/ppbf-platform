@@ -180,10 +180,12 @@ export default function CapacityNotesPanel({
       pendingNoteId.current = globalThis.crypto.randomUUID();
     }
     const clientNoteId = pendingNoteId.current;
+    const sentDraft = draft;
     setBusy(true);
 
     const saved = async () => {
-      setDraft('');
+      // Text typed while the save was in flight is the next note: keep it.
+      setDraft((current) => (current === sentDraft ? '' : current));
       pendingNoteId.current = null;
       // The read that follows shows the list with the new note first -- only
       // if the coach has not closed the panel meanwhile: read() opens the
@@ -203,10 +205,12 @@ export default function CapacityNotesPanel({
         if (page.notes.some((row) => row.note_id === clientNoteId)) {
           await saved();
         } else {
-          setRefusal({ heading: 'NOT SAVED', text: 'The note was not saved — the connection failed. Nothing changed.' });
+          // Not on the list YET: a save that was still finishing can land
+          // after this read, so "nothing changed" is not claimed.
+          setRefusal({ heading: 'NOT CONFIRMED', text: 'The answer did not arrive and the note is not on the list yet. Press Add note again without changing the text to make sure; it will not make a second copy. Changed text is saved as a new note.' });
         }
       } catch {
-        setRefusal({ heading: 'NOT CONFIRMED', text: 'The answer did not arrive, so it is not known whether the note was saved. Press Add note again to make sure; it will not make a second copy.' });
+        setRefusal({ heading: 'NOT CONFIRMED', text: 'The answer did not arrive, so it is not known whether the note was saved. Press Add note again without changing the text to make sure; it will not make a second copy. Changed text is saved as a new note.' });
       }
     };
 

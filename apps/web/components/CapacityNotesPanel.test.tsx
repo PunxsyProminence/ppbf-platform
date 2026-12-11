@@ -343,7 +343,7 @@ test('a save whose reply is lost is checked by re-reading: found means saved, ne
   expect(posts).toHaveLength(1);
 });
 
-test('a save whose reply is lost and which is not on the re-read says nothing changed; a retry reuses the same id', async () => {
+test('a save whose reply is lost and which is not on the re-read is "not confirmed", never "Nothing changed"; a retry reuses the same id', async () => {
   let fail = true;
   serve(
     () => respond({ ok: true, note_max: 2000, notes: [THEIRS] }),
@@ -356,7 +356,8 @@ test('a save whose reply is lost and which is not on the re-read says nothing ch
   await screen.findByText('Gassed after round three');
   fireEvent.change(draftField(), { target: { value: 'Held pace' } });
   fireEvent.click(addButton());
-  await screen.findByText(/Nothing changed/);
+  await screen.findByText(/not on the list yet/);
+  expect(screen.queryByText(/Nothing changed/)).toBeNull();
   fail = false;
   fireEvent.click(addButton());
   await waitFor(() => expect(posts).toHaveLength(2));
@@ -381,6 +382,22 @@ test('a save whose reply is lost and whose re-read also fails says it is not kno
   await screen.findByText(/not known whether the note was saved/);
   expect(screen.queryByText(/Nothing changed/)).toBeNull();
   expect(draftField().value).toBe('Held pace');
+});
+
+test('text typed while a save is in flight is kept when the save lands', async () => {
+  let release: (r: Response) => void = () => {};
+  serve(
+    () => respond({ ok: true, note_max: 2000, notes: [] }),
+    () => new Promise<Response>((resolve) => { release = resolve; }),
+  );
+  openPanel();
+  await screen.findByText('No capacity notes yet for this athlete.');
+  fireEvent.change(draftField(), { target: { value: 'first' } });
+  fireEvent.click(addButton());
+  fireEvent.change(draftField(), { target: { value: 'first, and the next one' } });
+  release(respond({ ok: true, note: MINE }));
+  await waitFor(() => expect(gets).toHaveLength(2));
+  expect(draftField().value).toBe('first, and the next one');
 });
 
 test('a refusal the server clearly answered still says NOT SAVED', async () => {

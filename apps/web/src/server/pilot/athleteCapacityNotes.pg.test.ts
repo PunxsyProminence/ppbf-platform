@@ -1106,6 +1106,19 @@ describe('CAPNOTES-1: client note id and paging', () => {
     }
   });
 
+  test('a repeat of a note that was withdrawn in between is refused, not reported as saved', async () => {
+    const client = await migratedDatabase('capnotes_client_id_withdrawn');
+    try {
+      await addCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, note: 'Held pace', clientNoteId: CLIENT_ID });
+      await withdrawCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, noteId: CLIENT_ID });
+      await expect(addCapacityNote({ actor: COACH, athleteId: ATHLETE_ID, note: 'Held pace', clientNoteId: CLIENT_ID }))
+        .rejects.toThrow('The note could not be saved.');
+      expect(await noteCount(client, { live: true })).toBe(0);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('a client id that is not a v4 UUID is refused with the same refusal', async () => {
     const client = await migratedDatabase('capnotes_client_id_shape');
     try {
