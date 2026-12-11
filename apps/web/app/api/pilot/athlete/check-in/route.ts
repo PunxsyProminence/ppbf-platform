@@ -19,6 +19,7 @@ import {
   listRecentCheckIns,
   sleepHoursError,
   wellnessValueError,
+  type AthleteCheckInRow,
 } from '@/src/server/pilot/athleteCheckIns';
 
 export const runtime = 'nodejs';
@@ -38,6 +39,44 @@ async function requireOwnAthleteId(principal: { organizationId: string; athleteI
   if (!principal.athleteId) throw new ValidationError('This account is not linked to an athlete record.');
   await assertAthleteBelongsToOrganization(principal.organizationId, principal.athleteId);
   return principal.athleteId;
+}
+
+// PERSONAL BASELINE (MVP-09; Jason 2026-10-17, OD-2026-10-17-020): sleep,
+// energy, soreness, stress and mood against the athlete's own last 28 days.
+// Read from the STORED row, so a repeat submission or a retry writes the same
+// keyed observations and never a second set. The check-in is committed before
+// this runs, so a failure is never a 500 the athlete would read as "check-in
+// failed". It is logged and answered as baseline_failed, and the screen offers
+// a retry that writes only this (WEIGH-1, 19A-F3). Returns whether it failed.
+async function writeBaselines(
+  principal: { organizationId: string; accountId: string },
+  athleteId: string,
+  row: AthleteCheckInRow,
+): Promise<boolean> {
+  try {
+    await recordCheckInBaselines({
+      organizationId: principal.organizationId,
+      athleteId,
+      checkInId: row.check_in_id,
+      observedAt: new Date(row.created_at).toISOString(),
+      accountId: principal.accountId,
+      values: {
+        sleep_hours: row.sleep_hours,
+        energy: row.energy,
+        soreness: row.soreness,
+        stress: row.stress,
+        mood: row.mood,
+      },
+    });
+    return false;
+  } catch (error) {
+    console.error({
+      event: 'check-in-baseline-write-failed',
+      check_in_id: row.check_in_id,
+      errorClass: error instanceof Error ? error.name : typeof error,
+    });
+    return true;
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -63,6 +102,28 @@ export async function POST(request: NextRequest) {
     const athleteId = await requireOwnAthleteId(principal);
 
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+
+    // RETRY TODAY'S BASELINE (WEIGH-1, 19A-F3). The screen sends check_in_id
+    // with retry_baseline when the check-in saved and its baseline did not.
+    // Like the add-weight path below, it names today's own check-in (a plain
+    // repeat POST after gym midnight would make a new, blank check-in), and
+    // only the baseline is written, from the stored row: no check-in, no
+    // weight, no audit row (the first baseline write has none either). Keyed
+    // by the check-in, so a retry can never add a second set.
+    if (body.retry_baseline !== undefined) {
+      if (typeof body.check_in_id !== 'string' || body.retry_baseline !== true || body.body_mass !== undefined) {
+        throw new ValidationError('A baseline retry needs the check-in, and nothing else.');
+      }
+      const stored = await getTodayCheckIn(principal.organizationId, athleteId);
+      if (!stored || stored.check_in_id !== body.check_in_id) {
+        throw new ValidationError('That check-in is not today\'s. Check in again to save today\'s baseline.');
+      }
+      return NextResponse.json({
+        item: stored,
+        already_checked_in: true,
+        baseline_failed: await writeBaselines(principal, athleteId, stored),
+      });
+    }
 
     // ADD THE WEIGHT TO A CHECK-IN THAT ALREADY SAVED (CHECKIN-1, 22D-F2). The
     // screen sends check_in_id when the check-in saved and its weight did not.
@@ -209,40 +270,16 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // PERSONAL BASELINE (MVP-09; Jason 2026-10-17, OD-2026-10-17-020): sleep,
-    // energy, soreness, stress and mood against the athlete's own last 28 days. Read from
-    // the STORED row, so a repeat submission the same day writes the same
-    // keyed observations and never a second set. Same doctrine as the weight
-    // above: the check-in is committed, so a failure here is logged and never
-    // turned into a 500 the athlete would read as "check-in failed".
-    try {
-      await recordCheckInBaselines({
-        organizationId: principal.organizationId,
-        athleteId,
-        checkInId: result.row.check_in_id,
-        observedAt: new Date(result.row.created_at).toISOString(),
-        accountId: principal.accountId,
-        values: {
-          sleep_hours: result.row.sleep_hours,
-          energy: result.row.energy,
-          soreness: result.row.soreness,
-          stress: result.row.stress,
-          mood: result.row.mood,
-        },
-      });
-    } catch (error) {
-      console.error({
-        event: 'check-in-baseline-write-failed',
-        check_in_id: result.row.check_in_id,
-        errorClass: error instanceof Error ? error.name : typeof error,
-      });
-    }
+    // The personal baseline (writeBaselines above): same doctrine as the
+    // weight, a stated partial success, never a 500.
+    const baselineFailed = await writeBaselines(principal, athleteId, result.row);
 
     return NextResponse.json({
       item: result.row,
       already_checked_in: !result.created,
       body_mass_saved: bodyMassSaved,
       body_mass_failed: bodyMassFailed,
+      baseline_failed: baselineFailed,
     });
   } catch (error) {
     return jsonError(error);

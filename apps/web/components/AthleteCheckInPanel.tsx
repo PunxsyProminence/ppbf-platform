@@ -204,6 +204,13 @@ export default function AthleteCheckInPanel({
   const [addMassBusy, setAddMassBusy] = useState(false);
   const addMassRef = useRef(false);
   const [addMassReads, setAddMassReads] = useState(0);
+  // The check-in saved and today's baseline did not (WEIGH-1, 19A-F3): the
+  // line says so, with a retry that writes only the baseline. Like the
+  // add-weight control, only this view knows the failure; a reload drops it.
+  const [baselineLine, setBaselineLine] = useState('');
+  const [baselineRetry, setBaselineRetry] = useState(false);
+  const [baselineBusy, setBaselineBusy] = useState(false);
+  const baselineRef = useRef(false);
   const [note, setNote] = useState(draft?.note ?? '');
   const [showExtended, setShowExtended] = useState(draft?.showExtended ?? false);
   useEffect(() => {
@@ -274,6 +281,8 @@ export default function AthleteCheckInPanel({
 
       const payload = await response.json();
       setAddMassOpen('body_mass' in body && payload.body_mass_failed === true);
+      setBaselineLine(payload.baseline_failed === true ? BASELINE_FAILED_LINE : '');
+      setBaselineRetry(payload.baseline_failed === true);
       if ('body_mass' in body) {
         setBodyMassNotice(payload.body_mass_saved === true
           ? `Body mass saved: ${body.body_mass} ${body.body_mass_unit}.`
@@ -327,6 +336,37 @@ export default function AthleteCheckInPanel({
     } finally {
       addMassRef.current = false;
       setAddMassBusy(false);
+    }
+  };
+
+  const retryBaseline = async () => {
+    if (!today || baselineRef.current) return;
+    baselineRef.current = true;
+    setBaselineBusy(true);
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athlete/check-in`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ check_in_id: today.check_in_id, retry_baseline: true }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        // Refused (the check-in is no longer today's): said, and no button
+        // that would only be refused again.
+        setBaselineLine(typeof payload?.error === 'string' ? payload.error : BASELINE_FAILED_LINE);
+        setBaselineRetry(false);
+      } else if (payload.baseline_failed === true) {
+        setBaselineLine(BASELINE_FAILED_LINE);
+      } else {
+        setBaselineLine('');
+        setBaselineRetry(false);
+      }
+    } catch {
+      setBaselineLine(BASELINE_FAILED_LINE);
+    } finally {
+      baselineRef.current = false;
+      setBaselineBusy(false);
     }
   };
 
@@ -390,6 +430,16 @@ export default function AthleteCheckInPanel({
           <StoredAnswers record={today} />
           {earlierCheckInNotice !== '' && (
             <p className="t-data" style={{ fontSize: 'var(--t-md)' }} role="status">{earlierCheckInNotice}</p>
+          )}
+          {baselineLine !== '' && (
+            <div className="space-y-[var(--s2)]" data-testid="baseline-failed">
+              <p className="t-data" style={{ fontSize: 'var(--t-md)' }} role="status">{baselineLine}</p>
+              {baselineRetry && (
+                <button type="button" onClick={retryBaseline} disabled={baselineBusy} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
+                  {baselineBusy ? 'Saving…' : 'Try again'}
+                </button>
+              )}
+            </div>
           )}
           {bodyMassNotice !== '' && (
             <p className="t-data" style={{ fontSize: 'var(--t-md)' }} role="status">{bodyMassNotice}</p>
@@ -579,16 +629,21 @@ export default function AthleteCheckInPanel({
 // to share four words would couple this file to that one's internals.
 const PANEL_RAISED_CLASS = 'mat-leather--raised rounded-[var(--r-lg)] p-[var(--s5)]';
 
+const BASELINE_FAILED_LINE = 'Your check-in is saved. Today\'s baseline did not save.';
+
 interface OwnBodyMassRead {
   latest: { pounds: number; observed_at: string } | null;
   correctable_entries: BodyMassEntryView[];
   /** A re-read failed after a weight was shown: say so instead of keeping the old one (REREAD-3, 21D-F3). */
   checkFailed?: boolean;
+  /** The first read failed, with nothing shown yet: say so, with a retry (WEIGH-1, 18I-F5, 20B-F7). */
+  loadFailed?: boolean;
 }
 
 /* The athlete's own latest weigh-in and the entries they can still correct
-   (Jason 2026-10-04, "Athlete or their coach"). A failed read shows nothing:
-   the check-in itself is already done. */
+   (Jason 2026-10-04, "Athlete or their coach"). A failed first read says
+   "Couldn't load your weight." with Try again; the weight and the correction
+   controls appear once a read succeeds (WEIGH-1, 18I-F5, 20B-F7). */
 function OwnBodyMass({ onCorrected }: { onCorrected: () => void }) {
   const [read, setRead] = useState<OwnBodyMassRead | null>(null);
   const path = '/api/pilot/athlete/check-in/body-mass';
@@ -608,9 +663,12 @@ function OwnBodyMass({ onCorrected }: { onCorrected: () => void }) {
   // put the pre-correction weight back.
   const newest = useRef(0);
   // A read that fails after a weight was shown must not leave that weight under "latest": the
-  // line says it could not be checked. A first read that fails still shows nothing.
+  // line says it could not be checked. A first read that fails (or fails again on retry) says
+  // the weight could not be loaded.
   const unchecked = useCallback(() => {
-    setRead((shown) => (shown ? { latest: null, correctable_entries: [], checkFailed: true } : null));
+    setRead((shown) => (shown && !shown.loadFailed
+      ? { latest: null, correctable_entries: [], checkFailed: true }
+      : { latest: null, correctable_entries: [], loadFailed: true }));
   }, []);
   const readAgain = useCallback(async (signal: AbortSignal) => {
     const mine = ++newest.current;
@@ -624,9 +682,17 @@ function OwnBodyMass({ onCorrected }: { onCorrected: () => void }) {
       if (!signal.aborted && mine === newest.current) unchecked();
     }
   }, [accept, unchecked]);
-  useRereadOnReturn(readAgain);
+  const readNow = useRereadOnReturn(readAgain);
 
   if (!read) return null;
+  if (read.loadFailed) {
+    return (
+      <div className="space-y-[var(--s2)]" data-testid="own-body-mass">
+        <p className="t-data" style={{ fontSize: 'var(--t-md)' }} role="status">{'Couldn\'t load your weight.'}</p>
+        <button type="button" onClick={readNow} className="btn btn--kiosk">Try again</button>
+      </div>
+    );
+  }
   return (
     <div className="space-y-[var(--s2)]" data-testid="own-body-mass">
       {read.checkFailed && (
