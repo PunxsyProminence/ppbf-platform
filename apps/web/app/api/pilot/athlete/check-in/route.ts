@@ -112,7 +112,7 @@ export async function POST(request: NextRequest) {
     // by the check-in, so a retry can never add a second set.
     if (body.retry_baseline !== undefined) {
       if (typeof body.check_in_id !== 'string' || body.retry_baseline !== true || body.body_mass !== undefined) {
-        throw new ValidationError('A baseline retry needs the check-in, and nothing else.');
+        throw new ValidationError('A baseline retry needs today\'s check-in id and no body mass.');
       }
       const stored = await getTodayCheckIn(principal.organizationId, athleteId);
       if (!stored || stored.check_in_id !== body.check_in_id) {

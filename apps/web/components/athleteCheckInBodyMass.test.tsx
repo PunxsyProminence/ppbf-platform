@@ -413,6 +413,46 @@ describe('today\'s baseline that did not save is said, with Try again (WEIGH-1, 
     expect(within(screen.getByTestId('baseline-failed')).queryByRole('button')).toBeNull();
   });
 
+  test.each([500, 401, 503])('a %s on the retry is the same line, and Try again stays', async (status) => {
+    const { calls } = await checkInThenView(true);
+    const failing = jest.fn(async (...args: unknown[]) => {
+      void args;
+      return { ok: false, status, json: async () => ({ error: 'Internal server error' }) };
+    });
+    global.fetch = failing as unknown as typeof fetch;
+    await tryAgain();
+    expect(calls).toHaveLength(0);
+    expect(JSON.parse(String((failing.mock.calls[0][1] as RequestInit).body))).toEqual({ check_in_id: 'ci-1', retry_baseline: true });
+    const block = screen.getByTestId('baseline-failed');
+    expect(within(block).getByRole('status').textContent).toBe(LINE);
+    expect(block.textContent).not.toContain('Internal server error');
+    expect(within(block).getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+
+  test('a new day\'s check-in made elsewhere while this view stays open does not inherit the line', async () => {
+    global.fetch = jest.fn(async (input: unknown) => (String(input).endsWith(checkInUrl)
+      ? jsonResponse({ item: { check_in_id: 'ci-1' }, already_checked_in: false, baseline_failed: true })
+      : jsonResponse({ body_mass: null }))) as unknown as typeof fetch;
+    const props = { recent: [], loading: false, loadError: null, onSaved: () => undefined };
+    const { rerender } = render(<AthleteCheckInPanel today={null} {...props} />);
+    await submit();
+    await act(async () => { rerender(<AthleteCheckInPanel today={savedRecord() as never} {...props} />); });
+    expect(screen.getByTestId('baseline-failed')).toBeTruthy();
+    await act(async () => {
+      rerender(<AthleteCheckInPanel today={{ ...savedRecord(), check_in_id: 'ci-2', checked_in_on: '2026-10-05' } as never} {...props} />);
+    });
+    expect(screen.queryByTestId('baseline-failed')).toBeNull();
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
+  test('Try again keeps the gym-floor tap size and names the line it acts on', async () => {
+    await checkInThenView(true);
+    const block = screen.getByTestId('baseline-failed');
+    const button = within(block).getByRole('button', { name: 'Try again' });
+    expect(button.className).toContain('btn--kiosk');
+    expect(button.getAttribute('aria-describedby')).toBe(within(block).getByRole('status').id);
+  });
+
   test('two presses in the same tick send one retry', async () => {
     const { calls, release } = await checkInThenView(true, ['hold']);
     const button = within(screen.getByTestId('baseline-failed')).getByRole('button', { name: 'Try again' });
@@ -475,6 +515,56 @@ describe('a failed first weight read says so, with Try again (WEIGH-1, 18I-F5, 2
     expect(block.textContent).not.toContain('Couldn\'t load your weight.');
     expect(screen.getByTestId('body-mass-entries')).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Correct the 152.4 lb entry/ })).toBeTruthy();
+  });
+
+  test('Try again says it is loading until that read answers, and keeps the tap size', async () => {
+    let finish: ((value: Response) => void) | null = null;
+    let reads = 0;
+    global.fetch = jest.fn(async () => {
+      reads += 1;
+      if (reads === 1) return jsonResponse({ error: 'down' }, false);
+      return new Promise<Response>((resolve) => { finish = resolve; });
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<AthleteCheckInPanel today={savedRecord() as never} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />);
+    });
+    const block = await screen.findByTestId('own-body-mass');
+    const button = within(block).getByRole('button', { name: 'Try again' });
+    expect(button.className).toContain('btn--kiosk');
+    expect(button.getAttribute('aria-describedby')).toBe(within(block).getByRole('status').id);
+    await tryAgain();
+    expect(within(screen.getByTestId('own-body-mass')).getByRole('button', { name: 'Loading…' })).toBeDisabled();
+    await act(async () => { finish?.(jsonResponse({ error: 'down' }, false)); });
+    expect(within(screen.getByTestId('own-body-mass')).getByRole('button', { name: 'Try again' })).toBeEnabled();
+  });
+
+  test('after a read that found no weight, a later failed read still shows nothing', async () => {
+    let reads = 0;
+    global.fetch = jest.fn(async () => {
+      reads += 1;
+      return reads === 1 ? jsonResponse({ body_mass: null }) : jsonResponse({ error: 'down' }, false);
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<AthleteCheckInPanel today={savedRecord() as never} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />);
+    });
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(reads).toBe(2);
+    expect(screen.queryByTestId('own-body-mass')).toBeNull();
+    expect(screen.queryByText('Couldn\'t load your weight.')).toBeNull();
+  });
+
+  test('a read that finds no weight after a failed one shows nothing', async () => {
+    const reads: Array<'status' | 'none'> = ['status', 'none'];
+    global.fetch = jest.fn(async () => (reads.shift() === 'status'
+      ? jsonResponse({ error: 'down' }, false)
+      : jsonResponse({ body_mass: null }))) as unknown as typeof fetch;
+    await act(async () => {
+      render(<AthleteCheckInPanel today={savedRecord() as never} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />);
+    });
+    await screen.findByTestId('own-body-mass');
+    await tryAgain();
+    expect(screen.queryByTestId('own-body-mass')).toBeNull();
   });
 
   test('a Try again that fails again keeps the same line and button', async () => {
