@@ -511,3 +511,70 @@ describe('external competition re-entry after withdrawal', () => {
     expect(await entryState()).toEqual([{ status: 'withdrawn', result: null, lesson_note: '' }]);
   });
 });
+
+// GATEHIST-1 (review finding 12E-F11): the entry and its gate-history row are
+// one transaction. Before, the 'passed' row was written after the entry had
+// committed; when that write failed the coach got an error for an entry that
+// was saved, and the retry was refused as already entered.
+describe('the gate-history write fails (GATEHIST-1, 12E-F11)', () => {
+  beforeAll(async () => {
+    // The organization was created after the schema, so the migration seeded
+    // no training_hold gate row for it; without one nothing is recorded.
+    await client.query(
+      `insert into pilot.safety_gates (organization_id, gate_id, gate_key, name, category, enforcement, requirement_text)
+       values ($1, 'gate_entry_race_training_hold', 'training_hold', 'Training hold', 'medical', 'block', 'No active hold.')
+       on conflict do nothing`,
+      [ORG_ID],
+    );
+    await client.query(
+      `create or replace function gatehist_test_fail() returns trigger language plpgsql as $$
+       begin raise exception 'gate history unavailable'; end $$`,
+    );
+  });
+
+  beforeEach(async () => {
+    await client.query('delete from pilot.safety_gate_evaluations where organization_id = $1', [ORG_ID]);
+  });
+
+  afterEach(async () => {
+    await client.query('drop trigger if exists gatehist_fail on pilot.safety_gate_evaluations');
+  });
+
+  afterAll(async () => {
+    await client.query('delete from pilot.safety_gate_evaluations where organization_id = $1', [ORG_ID]);
+    await client.query(`delete from pilot.safety_gates where organization_id = $1 and gate_key = 'training_hold'`, [ORG_ID]);
+    await client.query('drop function if exists gatehist_test_fail()');
+  });
+
+  async function passedRows(): Promise<number> {
+    const result = await client.query(
+      `select 1 from pilot.safety_gate_evaluations
+        where organization_id = $1 and athlete_id = $2 and gate_key = 'training_hold' and outcome = 'passed'`,
+      [ORG_ID, ATHLETE_ID],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  test.each<EventKind>(['external_competition', 'wrestling_league_season'])(
+    '%s: nothing is saved, and the retry enters the child once with its passed row',
+    async (kind) => {
+      await client.query(
+        `create trigger gatehist_fail before insert on pilot.safety_gate_evaluations
+         for each row execute function gatehist_test_fail()`,
+      );
+      const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        expect(await enter(kind)).not.toBe(200);
+        expect(await entryRows(kind)).toBe(0);
+        expect(await passedRows()).toBe(0);
+      } finally {
+        errorLog.mockRestore();
+      }
+
+      await client.query('drop trigger gatehist_fail on pilot.safety_gate_evaluations');
+      expect(await enter(kind)).toBe(200);
+      expect(await entryRows(kind)).toBe(1);
+      expect(await passedRows()).toBe(1);
+    },
+  );
+});
