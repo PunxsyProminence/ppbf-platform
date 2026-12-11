@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import type { ContactStage } from './athleteContactCaps';
-import { query, queryOne } from './db';
+import { writePilotAuditEvent } from './audit';
+import { query, queryOne, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import { ConflictError } from './errors';
 import { type ContactFlagInput, flagContactWithoutClearance } from './contactClearanceGate';
@@ -34,6 +35,14 @@ import { flagContactDuringHold } from './trainingHolds';
 // DELETED ATHLETES ARE NEVER READ. Every reader here filters on the athlete
 // row's own deleted_at (deletedAthletes.ts, deletion scope B), and a deleted
 // sparring partner reads back as null.
+//
+// A VOIDED SEGMENT NEVER COUNTS (lane SPAR-3 PR a, 22F-F5; plan PR #2587,
+// OVERWATCH GO). A gym admin may mark a wrong segment entered in error
+// (voidSparringExposure). The row stays on file, and the staff history
+// (listSparringExposure) still shows it, marked; every count here leaves it
+// out: getSparringExposureCounts, countHardOrOpenSparringDays (the cap count)
+// and membersWithSparringOn. A void raises and retracts no flag: the clearance
+// and hold flags are raised once, when a segment saves (flagSparringContact).
 
 export type SparringType = 'hard' | 'play' | 'technical' | 'game' | 'conditioned';
 export type CoachObservedIntensity = 'light' | 'moderate' | 'firm' | 'unclear';
@@ -43,6 +52,8 @@ export type SessionLoadRatedBy = 'athlete' | 'coach_proxy';
 export type NextSessionQuality = 'better' | 'same' | 'slightly_down' | 'clearly_down' | 'not_assessed';
 /** Backbone P20 (D-X01). 'unknown' = not recorded, never yes; every segment saved before the field reads it. */
 export type MouthpieceWorn = 'yes' | 'no' | 'unknown';
+/** Who may mark a segment entered in error: a gym admin, by the session's own role (as incidents and bouts). */
+export type SparringExposureVoidRole = 'organization_admin' | 'admin';
 
 export interface SparringExposureRow {
   organization_id: string;
@@ -73,6 +84,11 @@ export interface SparringExposureRow {
   device_event_count: number | null;
   device_note: string | null;
   created_at: string;
+  /** Set when a gym admin marked the segment entered in error; null = not voided. A voided segment counts nowhere. */
+  voided_at: string | null;
+  voided_by_account_id: string | null;
+  voided_by_role: string | null;
+  void_reason: string | null;
 }
 
 export interface SessionLoadRow {
@@ -97,7 +113,8 @@ const EXPOSURE_FIELDS =
   + 'time_under_impact_sec, round_equivalent, partner_athlete_id, headgear_worn, mouthpiece_worn, glove_oz, '
   + 'coach_observed_intensity, coach_observed_head_contact, athlete_presentation, coach_note, '
   + 'supervising_coach_account_id, stopped_early, stop_rule_id, stop_reason, device_type, '
-  + 'device_event_count, device_note, created_at';
+  + 'device_event_count, device_note, created_at, '
+  + 'voided_at::text as voided_at, voided_by_account_id, voided_by_role, void_reason';
 
 const LOAD_FIELDS =
   'organization_id, load_id, activity_id, athlete_id, rpe_physical, rpe_cognitive, rpe_scale, '
@@ -412,6 +429,89 @@ async function insertSparringExposure(input: RecordSparringExposureInput): Promi
   }
 }
 
+/**
+ * The athlete a segment is about, when the segment is in this gym and that
+ * athlete is not deleted; otherwise null. The void route reads it to check the
+ * caller's standing on that athlete before anything is written, and answers a
+ * null as one 404, so another gym's id, a deleted athlete's segment and no
+ * segment at all read the same.
+ */
+export async function sparringExposureAthlete(organizationId: string, exposureId: string): Promise<string | null> {
+  const row = await queryOne<{ athlete_id: string }>(
+    `select e.athlete_id from pilot.sparring_exposure e
+      where e.organization_id = $1 and e.exposure_id = $2
+        and ${athleteNotDeletedSql('e')}`,
+    [organizationId, exposureId],
+  );
+  return row?.athlete_id ?? null;
+}
+
+export interface VoidSparringExposureInput {
+  organizationId: string;
+  exposureId: string;
+  /** Required, trimmed, 1 to 500 characters (pilot_sparring_exposure_void_check). */
+  reason: string;
+  actorAccountId: string;
+  actorRole: SparringExposureVoidRole;
+}
+
+/**
+ * Marks a segment entered in error (lane SPAR-3 PR a, 22F-F5; the void
+ * sparringIncidents.ts and boutRecords.ts already have). The route admits only
+ * a gym admin, by the session's own role, and has checked standing on the
+ * segment's athlete. One transaction: the athlete is held live (a share lock,
+ * so a deletion waits) until the write commits; a guarded UPDATE that matches
+ * only a segment not yet voided; one audit row naming the athlete and the
+ * fields written. The row is kept: the database guard
+ * (pilot_sparring_exposure_void_guard) lets the void change nothing else, and
+ * nothing more after it. From then on the segment counts nowhere (this
+ * module's header). Raises and retracts no flag.
+ *
+ * Null when the segment is not in this gym or its athlete is deleted (the
+ * route's 404). Already voided: ConflictError (409), nothing written.
+ */
+export async function voidSparringExposure(input: VoidSparringExposureInput): Promise<SparringExposureRow | null> {
+  return withTransaction(async (client) => {
+    const live = await client.query<{ athlete_id: string }>(
+      `select a.athlete_id from pilot.sparring_exposure e
+         join pilot.athletes a on a.organization_id = e.organization_id and a.athlete_id = e.athlete_id
+        where e.organization_id = $1 and e.exposure_id = $2 and a.deleted_at is null
+        for share of a`,
+      [input.organizationId, input.exposureId],
+    );
+    const athleteId = live.rows[0]?.athlete_id;
+    if (!athleteId) return null;
+    const updated = await client.query<SparringExposureRow>(
+      `update pilot.sparring_exposure
+          set voided_at = clock_timestamp(), voided_by_account_id = $3, voided_by_role = $4, void_reason = $5
+        where organization_id = $1 and exposure_id = $2 and voided_at is null
+        returning ${EXPOSURE_FIELDS}`,
+      [input.organizationId, input.exposureId, input.actorAccountId, input.actorRole, input.reason],
+    );
+    const row = updated.rows[0];
+    if (!row) {
+      throw new ConflictError(
+        'This sparring segment is already marked entered in error.',
+        'SPARRING_EXPOSURE_ALREADY_VOIDED',
+      );
+    }
+    await writePilotAuditEvent(
+      {
+        event_type: 'update',
+        actor_account_id: input.actorAccountId,
+        actor_role: input.actorRole,
+        organization_id: input.organizationId,
+        entity_type: 'sparring_exposure',
+        entity_id: input.exposureId,
+        details: { athlete_id: athleteId, action: 'void', fields: ['voided_at', 'void_reason'] },
+        shadow_mirror: false,
+      },
+      client,
+    );
+    return row;
+  });
+}
+
 export interface SparringExposureListRow extends SparringExposureRow {
   /** The gym day sparred: session_date, else the linked activity's occurred_on. */
   sparring_day: string;
@@ -512,12 +612,14 @@ export async function getSparringExposureCounts(
     hard: 0, play: 0, technical: 0, game: 0, conditioned: 0,
   };
   let totalTimeUnderImpactSec = 0;
-  for (const segment of segments) {
+  // The list keeps voided segments for the staff history; the counts never do.
+  const counted = segments.filter((segment) => !segment.voided_at);
+  for (const segment of counted) {
     segmentsByType[segment.sparring_type] += 1;
     totalTimeUnderImpactSec += segment.time_under_impact_sec;
   }
   return {
-    total_segments: segments.length,
+    total_segments: counted.length,
     total_time_under_impact_sec: totalTimeUnderImpactSec,
     segments_by_type: segmentsByType,
   };
@@ -532,7 +634,7 @@ export async function getSparringExposureCounts(
  * A raw count for comparing against a COACH-SET cap
  * (athleteContactCaps.ts). It is not a score and carries no limit of its own.
  * Days are the day sparred (session_date, else the linked activity's
- * occurred_on); deleted athletes count nothing.
+ * occurred_on); deleted athletes and voided segments count nothing.
  */
 export async function countHardOrOpenSparringDays(
   organizationId: string,
@@ -549,6 +651,7 @@ export async function countHardOrOpenSparringDays(
        and e.athlete_id = $2
        and (e.sparring_type = 'hard' or e.contact_stage = 'open_sparring')
        and coalesce(e.session_date, linked.occurred_on) between ($3::date - 6) and $3::date
+       and e.voided_at is null
        and ${athleteNotDeletedSql('e')}`,
     [organizationId, athleteId, endDay],
   );
@@ -561,7 +664,7 @@ export async function countHardOrOpenSparringDays(
  * countHardOrOpenSparringDays reads it). A segment at any stage counts. SP-14's
  * notes on a session's finish (appNotes.ts sessionRunNotes) are for a member
  * with none that day, since every segment save already shows them. An
- * existence read: nothing is counted.
+ * existence read: nothing is counted. A voided segment is no sparring that day.
  */
 export async function membersWithSparringOn(
   organizationId: string,
@@ -578,6 +681,7 @@ export async function membersWithSparringOn(
      where e.organization_id = $1
        and e.athlete_id = any($2::text[])
        and coalesce(e.session_date, linked.occurred_on) = $3::date
+       and e.voided_at is null
        and ${athleteNotDeletedSql('e')}`,
     [organizationId, [...athleteIds], day],
   );

@@ -201,9 +201,9 @@ beforeAll(async () => {
     + await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_data_retention_deletion_migration.sql'), 'utf8');
   activityLogMigrationSql = await fs.readFile(path.join(INFRA_DIR, ACTIVITY_LOG_MIGRATION_FILE), 'utf8');
   migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
-  // The contact-stage and sparring-incidents migrations ride along: the module
-  // reads contact_stage and mouthpiece_worn on every row, and production
-  // applies both after session-date.
+  // The contact-stage, sparring-incidents and void migrations ride along: the
+  // module reads contact_stage, mouthpiece_worn and the void columns on every
+  // row, and production applies them after session-date.
   sessionDateMigrationSql = await fs.readFile(
     path.join(INFRA_DIR, 'pilot_slice_postgres_sparring_exposure_session_date_migration.sql'),
     'utf8',
@@ -212,6 +212,10 @@ beforeAll(async () => {
     'utf8',
   ) + '\n' + await fs.readFile(
     path.join(INFRA_DIR, 'pilot_slice_postgres_sparring_incidents_migration.sql'),
+    'utf8',
+    // SPAR-3: the module reads the void columns on every row.
+  ) + '\n' + await fs.readFile(
+    path.join(INFRA_DIR, 'pilot_slice_postgres_sparring_exposure_void_migration.sql'),
     'utf8',
   );
   const sessionDateRunner = await nativeDynamicImport(

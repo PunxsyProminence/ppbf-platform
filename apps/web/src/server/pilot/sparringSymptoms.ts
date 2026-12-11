@@ -234,7 +234,7 @@ export async function getSparringSymptomToday(
          union all
          select coalesce(e.session_date, a.occurred_on) from pilot.sparring_exposure e
          left join pilot.activity_log a on a.organization_id = e.organization_id and a.activity_id = e.activity_id
-         where e.organization_id = $1 and e.athlete_id = $2
+         where e.organization_id = $1 and e.athlete_id = $2 and e.voided_at is null
            and coalesce(e.session_date, a.occurred_on) between $3::date - $4::int and $3::date - 1
        ) days
      ) sparred`,
