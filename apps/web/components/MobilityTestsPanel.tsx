@@ -84,7 +84,12 @@ function errorText(status: number, serverText: string | undefined): string {
 const SIDE_LABEL = { left: 'Left', right: 'Right', none: 'No side' } as const;
 const ROLE_LABEL: Record<string, string> = { coach: 'coach', organization_admin: 'gym admin', admin: 'gym admin' };
 
-export default function MobilityTestsPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
+export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: {
+  athleteId: string;
+  athleteName: string;
+  /** Told when a test is saved (before its own list reloads), so a sibling panel can read again. */
+  onSaved?: () => void;
+}) {
   const [data, setData] = useState<MobilityPayload | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [testId, setTestId] = useState('');
@@ -139,6 +144,7 @@ export default function MobilityTestsPanel({ athleteId, athleteName }: { athlete
         setMessage({ tone: 'error', text: errorText(response.status, payload.error) });
         return false;
       }
+      onSaved?.();
       const reloaded = await reload();
       setMessage({ tone: 'ok', text: reloaded ? done : `${done} The list could not be reloaded; refresh to see it.` });
       return true;

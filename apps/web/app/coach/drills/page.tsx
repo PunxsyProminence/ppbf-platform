@@ -531,6 +531,11 @@ function CoachDrillLibrary() {
   const [openReferenceLoading, setOpenReferenceLoading] = useState(false);
   const [openReferenceError, setOpenReferenceError] = useState('');
   const openRequestRef = useRef(0);
+  // The reference open NOW, for callbacks that outlive the render that made them.
+  const openReferenceIdRef = useRef('');
+  useEffect(() => {
+    openReferenceIdRef.current = openReferenceId;
+  }, [openReferenceId]);
   const referenceSectionRef = useRef<HTMLElement | null>(null);
   // "Safe to do at home" for the open drill (lane HOME-1): null when the gym
   // has no drill for it, so there is nothing to mark.
@@ -1596,7 +1601,19 @@ function CoachDrillLibrary() {
               canReview={canReview}
               canReinstate={canReinstate}
               onClose={() => setLineageDrillId('')}
-              onChanged={() => void Promise.all([load(), loadWaiting()])}
+              onChanged={() => {
+                // An adopt retires the old version and starts a new live one, so the reference
+                // library's lifecycle (which names the drill Retire acts on) is read again too, and
+                // the open reference's detail with it (TRAIN-1, 17A-F1).
+                const openRequest = openRequestRef.current;
+                void (async () => {
+                  const [, , libraryRead] = await Promise.all([load(), loadWaiting(), loadReferenceLibrary()]);
+                  // Read at answer time, with the request counter taken at the same moment, so a
+                  // reference opened meanwhile is neither overwritten nor skipped.
+                  const openId = openReferenceIdRef.current;
+                  if (libraryRead && openId && openRequestRef.current === openRequest) await rereadOpenDetail(openId, openRequest);
+                })();
+              }}
             />
           )}
 

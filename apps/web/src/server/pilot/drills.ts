@@ -120,17 +120,22 @@ export class ReferenceDrillAlreadyPromotedError extends Error {
  */
 export type RestoreRefusal = 'not_latest_version' | 'another_version_active' | 'reference_withdrawn' | 'state_changed';
 
-const RESTORE_REFUSAL_MESSAGES: Record<RestoreRefusal, string> = {
+/** What the drills route reports as a 409's `code`: a restore refusal, or a retire aimed at an earlier version. */
+export type DrillLifecycleRefusal = RestoreRefusal | 'superseded_version';
+
+const RESTORE_REFUSAL_MESSAGES: Record<DrillLifecycleRefusal, string> = {
   not_latest_version: 'This is an earlier version of the drill. Restore its newest version instead.',
   another_version_active: 'Another version of this drill is already in use in this gym.',
   reference_withdrawn: "This drill's reference has been withdrawn, so it cannot be restored.",
   state_changed: 'This drill changed while it was being restored. Reload the page and try again.',
+  // A RETIRE aimed at an earlier version (TRAIN-1, 17A-F1): adopting a proposal replaced it.
+  superseded_version: 'Another version of this drill is the one in use now. Reload the page; retire that version instead.',
 };
 
 export class DrillRestoreRefusedError extends Error {
-  readonly reason: RestoreRefusal;
+  readonly reason: DrillLifecycleRefusal;
 
-  constructor(reason: RestoreRefusal) {
+  constructor(reason: DrillLifecycleRefusal) {
     super(RESTORE_REFUSAL_MESSAGES[reason]);
     this.name = 'DrillRestoreRefusedError';
     this.reason = reason;
@@ -430,15 +435,38 @@ export async function updateDrill(params: {
        )`
     : '';
 
+  // A RETIRE IS GUARDED THE SAME WAY (TRAIN-1, 17A-F1). Adopting a proposal makes the old version
+  // inactive and inserts an active successor, so a Retire still aimed at the old id would match an
+  // already-inactive row, change nothing live, and answer success while another version stays in
+  // use. A retire is refused only for a row that is inactive WHILE another version of its lineage
+  // is active, i.e. the id is no longer the active version. An active row retires as before, and
+  // an inactive row in a lineage with nothing active retires again (idempotent), as before. A
+  // refusal of a no-op, not a gate on any live drill.
+  const retireGuard = params.active === false
+    ? `
+       and (
+         d.active
+         or not exists (
+           select 1 from pilot.drills l
+           where l.organization_id = d.organization_id and l.lineage_id = d.lineage_id and l.active
+         )
+       )`
+    : '';
+
   const updateSql = `update pilot.drills d
        set ${assignments.join(', ')}, updated_at = now()
-       where d.organization_id = $1 and d.drill_id = $2${restoreGuard}
+       where d.organization_id = $1 and d.drill_id = $2${restoreGuard}${retireGuard}
        returning ${DRILL_FIELDS.split(', ').map((column) => `d.${column}`).join(', ')}`;
 
   try {
     if (params.active !== true) {
       const rows = await query<PilotDrill>(updateSql, values);
-      return rows[0] ?? null;
+      if (rows[0] || params.active !== false) return rows[0] ?? null;
+      // Nothing changed on a retire: no such drill (null, as before), or the guard refused it
+      // because another version of the lineage is the one in use.
+      const refusal = await restoreRefusalFor(params.organizationId, params.drillId);
+      if (refusal) throw new DrillRestoreRefusedError('superseded_version');
+      return null;
     }
 
     // A RESTORE LOCKS THE LINEAGE FIRST, IN A STATEMENT OF ITS OWN (Codex P1 on
