@@ -857,6 +857,46 @@ describe('a failure speaks to the athlete, not to the developer', () => {
     });
   });
 
+  test('a save repeated after a failed one carries the same completion_key; a changed entry gets a new one (22C-F11)', async () => {
+    let post = 0;
+    const keys: string[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(SESSION_PATH)) {
+        return { ok: true, json: async () => ({ authenticated: true, athlete_id: 'athlete-001' }) } as Response;
+      }
+      if (url.includes('/progression/assignments')) {
+        return { ok: true, json: async () => ({ items: [ASSIGNMENT] }) } as Response;
+      }
+      if (url.includes('/progression/completions') && init?.method === 'POST') {
+        post += 1;
+        keys.push(JSON.parse(String(init.body)).completion_key);
+        // The first two sends never get a reply; the third lands.
+        return post < 3
+          ? ({ ok: false, status: 502, json: async () => ({}) } as unknown as Response)
+          : ({ ok: true, status: 201, json: async () => ({}) } as Response);
+      }
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+
+    await act(async () => {
+      render(<AthleteProgressionIntelligencePage />);
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Log completion' }));
+    fireEvent.change(screen.getByLabelText('Reps completed (optional)'), { target: { value: '30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save log' }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: 'Save log' }));
+    await waitFor(() => expect(post).toBe(2));
+    await screen.findByRole('alert');
+    fireEvent.change(screen.getByLabelText('Reps completed (optional)'), { target: { value: '31' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save log' }));
+    await waitFor(() => expect(post).toBe(3));
+
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
   test('a gateway that answers with no JSON at all still gets a sentence, not a number', async () => {
     // The old fallback here was `Log failed (${res.status})` -- reached
     // exactly when the body has no `error` to borrow, which is when a proxy
@@ -1373,6 +1413,7 @@ describe('W-D4B: opening the drill an assignment was issued against', () => {
     expect(JSON.parse(String((init as RequestInit).body))).toEqual({
       assignment_id: ASSIGNMENT_ID,
       athlete_id: 'athlete-001',
+      completion_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
       reps_completed: 12,
     });
 
@@ -1601,6 +1642,7 @@ describe('W-D4B: opening the drill an assignment was issued against', () => {
       expect(JSON.parse(String((completionWrites(fetchMock)[0][1] as RequestInit).body))).toEqual({
         assignment_id: ASSIGNMENT_ID,
         athlete_id: 'athlete-001',
+        completion_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
         reps_completed: 12,
       });
 

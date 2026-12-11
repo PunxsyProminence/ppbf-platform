@@ -7,6 +7,7 @@ import AnnouncementBanner from './AnnouncementBanner';
 import AthleteAchievements from './AthleteAchievements';
 import IndependentSkills from './IndependentSkills';
 import AthleteAttemptLog from './AthleteAttemptLog';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import AthleteAssessmentResults, { athleteTabGroups, useOwnAssessmentResults } from './AthleteAssessmentResults';
 import AthleteCheckInPanel, { type AthleteCheckInDraft, type AthleteCheckInRecord } from './AthleteCheckInPanel';
 import AthleteCyclePanel from './AthleteCyclePanel';
@@ -1392,6 +1393,8 @@ export default function AthleteWorkspace() {
   // read sends them beside the items.
   const [coachWorkouts, setCoachWorkouts] = useState<IssuedWorkoutView[]>([]);
   const [assignedWorkLoading, setAssignedWorkLoading] = useState(true);
+  // The athlete the shown assigned work was read for (null: nothing shown).
+  const assignedWorkReadOnceRef = useRef<string | null>(null);
   const [assignedWorkError, setAssignedWorkError] = useState<string | null>(null);
 
   // The gym's own drill library, written by its coaches.
@@ -1846,17 +1849,39 @@ export default function AthleteWorkspace() {
     try {
       setGoalsLoading(true);
       setGoalsError(null);
-      const response = await fetch(
-        `${apiBase()}/api/pilot/goals/list?athlete_id=${encodeURIComponent(backendAthleteId)}`,
-        { method: 'GET', credentials: 'include' }
-      );
+      type GoalRow = NonNullable<{ items?: Array<{ goal_id: string; title: string; category?: string | null; target_date?: string; metric?: string; progress_percent?: number | null; status?: string; created_at?: string; goal_kind?: string | null }> }['items']>[number];
+      const listUrl = (extra: string) =>
+        `${apiBase()}/api/pilot/goals/list?athlete_id=${encodeURIComponent(backendAthleteId)}${extra}`;
+      // The SMART goals are read on their own (smart_only) and paged, so an
+      // older SMART goal is never pushed out by own-words rows or by the
+      // 200-row page (ATHWORK-1, 21B-F1). A page that fails fails the load.
+      const GOALS_PAGE = 200;
+      const smartRows: GoalRow[] = [];
+      for (let offset = 0; ; offset += GOALS_PAGE) {
+        const pageResponse = await fetch(
+          listUrl(`&smart_only=1&limit=${GOALS_PAGE}&offset=${offset}`),
+          { method: 'GET', credentials: 'include' }
+        );
+        if (!pageResponse.ok) throw new Error('Your goals did not load. Try again.');
+        const page = ((await pageResponse.json()) as { items?: GoalRow[] }).items || [];
+        smartRows.push(...page);
+        if (page.length < GOALS_PAGE) break;
+      }
+      // The full list is still read for the own-words counts only; those live
+      // on PersonalGoalBoard, never as a SMART card.
+      const response = await fetch(listUrl(''), { method: 'GET', credentials: 'include' });
       if (!response.ok) throw new Error('Your goals did not load. Try again.');
 
-      const data = (await response.json()) as { items?: Array<{ goal_id: string; title: string; category?: string | null; target_date?: string; metric?: string; progress_percent?: number | null; status?: string; created_at?: string; goal_kind?: string | null }> };
+      const data = (await response.json()) as { items?: GoalRow[] };
       const allItems = data.items || [];
-      // The full list carries own-words goals too (goals/list sends athletes
-      // every row); those live on PersonalGoalBoard, never as a SMART card.
-      const items = allItems.filter((item) => item.goal_kind !== 'own_words');
+      // Pages are separate reads, so a goal created between them can shift a
+      // row onto two pages: one card per goal id.
+      const seenGoalIds = new Set<string>();
+      const items = smartRows.filter((item) => {
+        if (item.goal_kind === 'own_words' || seenGoalIds.has(item.goal_id)) return false;
+        seenGoalIds.add(item.goal_id);
+        return true;
+      });
       const ownWordsStillOpen = allItems.filter(
         (item) => item.goal_kind === 'own_words' && (item.status ?? '').toLowerCase() === 'active',
       ).length;
@@ -1886,7 +1911,7 @@ export default function AthleteWorkspace() {
       }));
       setSmartGoals(goals);
       setOwnWordsActive(ownWordsStillOpen);
-      setOwnWordsCount(allItems.length - items.length);
+      setOwnWordsCount(allItems.filter((item) => item.goal_kind === 'own_words').length);
     } catch (error) {
       setGoalsError(error instanceof Error ? error.message : 'Your goals did not load. Try again.');
     } finally {
@@ -1921,7 +1946,7 @@ export default function AthleteWorkspace() {
    * assertActorCanAccessAthlete, which refuses an athlete any record but their
    * own. The value sent is the one the session handed back.
    */
-  const loadAssignedWork = useCallback(async () => {
+  const loadAssignedWork = useCallback(async (signal?: AbortSignal) => {
     // Identity is still resolving: "Checking..." is telling the truth.
     if (athleteIdentityState === 'loading') return;
 
@@ -1936,15 +1961,20 @@ export default function AthleteWorkspace() {
     }
 
     try {
-      setAssignedWorkLoading(true);
-      setAssignedWorkError(null);
+      // A re-read on return does not flash "loading" over work already shown.
+      if (assignedWorkReadOnceRef.current !== backendAthleteId) {
+        setAssignedWorkLoading(true);
+        setAssignedWorkError(null);
+      }
       const response = await fetch(
         `${apiBase()}/api/pilot/progression/assignments?athlete_id=${encodeURIComponent(backendAthleteId)}`,
-        { method: 'GET', credentials: 'include' },
+        { method: 'GET', credentials: 'include', signal },
       );
       if (!response.ok) throw new Error('Your assigned work did not load.');
 
       const data = (await response.json()) as { items?: CoachWorkItem[]; workouts?: unknown };
+      // A late answer for an earlier read or another athlete is dropped.
+      if (signal?.aborted) return;
       // Read before either is set. Workouts the Floor cannot read are a failed
       // load, in the Floor's own words: drawing their steps as loose work would
       // show a workout out of its order and call it the whole list.
@@ -1957,21 +1987,24 @@ export default function AthleteWorkspace() {
       }
       setOpenCoachWork((data.items ?? []).filter((item) => isOpenCoachWork(item.status)));
       setCoachWorkouts(workouts);
+      setAssignedWorkError(null);
+      assignedWorkReadOnceRef.current = backendAthleteId;
     } catch (error) {
+      if (signal?.aborted) return;
+      assignedWorkReadOnceRef.current = null;
       // A failed read is not an empty list: the error is what renders, and
       // nothing from an earlier read is left standing as if it were current.
       setOpenCoachWork([]);
       setCoachWorkouts([]);
       setAssignedWorkError(error instanceof Error ? error.message : 'Your assigned work did not load.');
     } finally {
-      setAssignedWorkLoading(false);
+      if (!signal?.aborted) setAssignedWorkLoading(false);
     }
   }, [backendAthleteId, athleteIdentityState]);
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadAssignedWork();
-  }, [loadAssignedWork]);
+  // On mount, and again when the athlete comes back to the screen, so work a
+  // coach assigned meanwhile appears (ATHWORK-1, 3B-F3).
+  const rereadAssignedWork = useRereadOnReturn(loadAssignedWork);
 
   /**
    * Today's check-in, and the athlete's own recent history.
@@ -4042,7 +4075,7 @@ export default function AthleteWorkspace() {
                     <p className="alert-msg">{assignedWorkError}</p>
                     <div className="alert-action">
                       <button
-                        onClick={() => void loadAssignedWork()}
+                        onClick={() => rereadAssignedWork()}
                         className="btn btn--ghost min-h-[var(--tap)]"
                         aria-label="Try loading your coach's work again"
                       >
@@ -4328,7 +4361,9 @@ export default function AthleteWorkspace() {
                           <span>Report progress</span>
                           <select
                             value={goal.progressPercent === null ? '' : String(goal.progressPercent)}
-                            disabled={savingGoalProgressId === goal.id}
+                            // Every goal's control waits while any save runs, so a change is never
+                            // dropped by the early return in handleUpdateGoalProgress (ATHWORK-1).
+                            disabled={savingGoalProgressId !== null}
                             onChange={(e) => void handleUpdateGoalProgress(
                               goal.id,
                               e.target.value === '' ? null : Number(e.target.value),

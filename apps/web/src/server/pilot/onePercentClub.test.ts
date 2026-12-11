@@ -90,6 +90,48 @@ describe('getTally: majority is against everyone eligible, not everyone who vote
   });
 });
 
+describe('MENTOR-1 PR b: the majority counts current staff only', () => {
+  const sqlOf = (m: jest.Mock, needle: string) => m.mock.calls.find((c) => String(c[0]).includes(needle));
+
+  test('the vote count and the eligible count carry the same organization, active and role filter', async () => {
+    mockQuery.mockReset();
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce({ eligible: '3' });
+    mockQuery.mockResolvedValueOnce([]);
+    await getTally('org-1', 'nom-1');
+    const votes = sqlOf(mockQuery, 'group by v.vote')!;
+    const eligible = sqlOf(mockQueryOne, 'as eligible')!;
+    for (const [sql] of [votes, eligible]) {
+      expect(sql).toContain('active_flag = true');
+      expect(sql).toMatch(/role = any\(\$\d::text\[\]\)/);
+    }
+    expect(String(votes[0])).toContain('join pilot.accounts');
+    expect(String(votes[0])).toContain('a.organization_id = v.organization_id');
+    expect(votes[1][0]).toBe('org-1');
+    expect(votes[1][2]).toEqual(['coach', 'organization_admin', 'admin']);
+    expect(eligible[1][1]).toEqual(votes[1][2]);
+  });
+
+  test('yes votes from staff who left are not counted: 0 of 3 current staff is no majority', async () => {
+    // The database side drops the leavers' rows, so the vote query returns nothing for them.
+    mockQuery.mockReset();
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce({ eligible: '3' });
+    mockQuery.mockResolvedValueOnce([]);
+    const tally = await getTally('org-1', 'nom-1');
+    expect(tally).toEqual({ eligible_count: 3, yes_count: 0, no_count: 0, majority_reached: false });
+  });
+
+  test('current staff reaching a majority of current staff still confirms', async () => {
+    mockQuery.mockReset();
+    mockQueryOne.mockReset();
+    mockQueryOne.mockResolvedValueOnce({ eligible: '3' });
+    mockQuery.mockResolvedValueOnce([{ vote: 'yes', count: '2' }]);
+    const tally = await getTally('org-1', 'nom-1');
+    expect(tally.majority_reached).toBe(true);
+  });
+});
+
 describe('castVote', () => {
   test('refuses to vote on a nomination that is not open', async () => {
     mockQuery.mockImplementation(dispatch([["set status = 'expired'", []]]));
@@ -105,7 +147,7 @@ describe('castVote', () => {
   test('repeating the same vote is a no-op; changing it is refused', async () => {
     mockQuery.mockImplementation(dispatch([
       ["set status = 'expired'", []],
-      ['group by vote', [{ vote: 'yes', count: '1' }]],
+      ['group by v.vote', [{ vote: 'yes', count: '1' }]],
     ]));
     mockQueryOne.mockImplementation((sql: string) => {
       if (sql.includes('from pilot.one_percent_nominations n')) return Promise.resolve({ nomination_id: 'nom-1', status: 'open' });
@@ -127,7 +169,7 @@ describe('castVote', () => {
   test('confirms the nomination the instant yes-votes form a majority of the eligible list', async () => {
     mockQuery.mockImplementation((sql: string) => {
       if (sql.includes("set status = 'expired'")) return Promise.resolve([]);
-      if (sql.includes('group by vote')) return Promise.resolve([{ vote: 'yes', count: '3' }]);
+      if (sql.includes('group by v.vote')) return Promise.resolve([{ vote: 'yes', count: '3' }]);
       throw new Error(`Unhandled query in test: ${sql}`);
     });
     let updatedToConfirmed = false;
