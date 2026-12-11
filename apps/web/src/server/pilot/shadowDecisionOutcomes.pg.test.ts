@@ -439,4 +439,67 @@ describe('a recorded outcome feeds the learning record and the SHADOW metrics (1
     // The same decision id asked for from the wrong organization is refused, and counted nowhere.
     expect(await refusal([], { decisionId: foreign })).toMatchObject({ message: 'Decision not found in this organization scope.' });
   });
+
+  test('two evaluations of one decision at the same time still leave one row: the decision lock queues them', async () => {
+    // Make the two transactions overlap for certain. A separate client holds a
+    // SHARE lock on the effectiveness table, so each evaluation stops at its
+    // delete of the decision's earlier row. Without the `for update` read,
+    // both wait there; once released, neither sees the other's uncommitted
+    // row, both insert (feedback_id is null, so ON CONFLICT never fires), and
+    // two rows commit. With it, the second waits on the decision row and its
+    // delete then sees, and removes, the first one's committed row.
+    const fresh = await newDecision(ORG_ID, COACH_ID);
+    // Two pooled connections open before the race, so neither call waits on
+    // a connection being made.
+    await Promise.all([db.query('select pg_sleep(0.05)'), db.query('select pg_sleep(0.05)')]);
+    const blocker = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await blocker.connect();
+    let both: Promise<unknown> | undefined;
+    try {
+      await blocker.query('begin');
+      await blocker.query('lock table pilot.shadow_recommendation_effectiveness in share mode');
+      both = Promise.all([
+        evaluate([], { decisionId: fresh, matchState: 'match' }),
+        evaluate([], { decisionId: fresh, matchState: 'miss' }),
+      ]);
+      // Wait until both evaluations are waiting on a lock (the effectiveness
+      // table, or the decision row), so neither has committed yet.
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const waiting = await blocker.query<{ n: number }>(
+          `select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and pid <> pg_backend_pid() and wait_event_type = 'Lock'`,
+        );
+        if (waiting.rows[0].n >= 2) break;
+        if (Date.now() > deadline) throw new Error('the two evaluations never both waited on a lock');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    } finally {
+      await blocker.query('commit');
+      await blocker.end();
+    }
+    await both;
+    expect(await effectivenessRowsFor(ORG_ID, fresh)).toHaveLength(1);
+    expect(await outcomes.listDecisionOutcomes(ORG_ID, fresh)).toHaveLength(2);
+  });
+
+  test('a failed effectiveness write rolls the outcome back: no outcome, no audit entry, no row', async () => {
+    const fresh = await newDecision(ORG_ID, COACH_ID);
+    // Test-only: make the effectiveness insert fail for new coach_decision
+    // rows. NOT VALID leaves the rows already written alone.
+    await db.query(
+      `alter table pilot.shadow_recommendation_effectiveness
+         add constraint test_refuse_coach_decision check (recommendation_type <> 'coach_decision') not valid`,
+    );
+    try {
+      const before = await storedCounts();
+      await expect(evaluate([], { decisionId: fresh })).rejects.toThrow(/test_refuse_coach_decision/);
+      expect(await storedCounts()).toEqual(before);
+      expect(await outcomes.listDecisionOutcomes(ORG_ID, fresh)).toHaveLength(0);
+    } finally {
+      await db.query('alter table pilot.shadow_recommendation_effectiveness drop constraint test_refuse_coach_decision');
+    }
+    await evaluate([], { decisionId: fresh });
+    expect(await effectivenessRowsFor(ORG_ID, fresh)).toHaveLength(1);
+  });
 });

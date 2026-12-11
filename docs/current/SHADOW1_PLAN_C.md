@@ -1,4 +1,4 @@
-STATUS: WAITING-FOR-OVERWATCH (plan only, no code yet; waiting for a comment starting "OVERWATCH: GO")
+STATUS: BLOCKED (built and reviewed; QUESTION FOR App Overwatch Q2 below, on what a `confounded` decision counts as, must be answered before READY)
 
 # SHADOW-1, PR c plan: a decision outcome a coach records feeds SHADOW's learning record and the SHADOW metrics
 
@@ -70,7 +70,7 @@ Other rulings checked in `docs/current/OWNER_DECISIONS.md` on `426840d` (searche
 - For the gym's admins, through the SHADOW metrics (`/api/pilot/shadow/metrics`, admin and organization admin only, `route.ts:90`):
   - the "Effectiveness" gauge includes decision scores;
   - "Reviewed Outcomes" counts evaluated decisions;
-  - `reviewedHelpfulRate` counts a `match` as helpful.
+  - `reviewedHelpfulRate` counts a `match` as helpful. The Scout page shows it as "Rated Helpful (Reviewed)" to the same roles (`app/shadow/scout/page.tsx:149-150`, `:375`, `:440`). The caption is unchanged. Named in review; it was missing from this list at GO.
 
 **What it does not change:**
 - The unlock state (`shadowUnlocks.ts` reads `shadow_learning_events`, which a decision cannot enter without a migration).
@@ -84,6 +84,16 @@ Other rulings checked in `docs/current/OWNER_DECISIONS.md` on `426840d` (searche
 - A deleted member's effectiveness rows are kept and re-keyed: `account_id` goes to the feedback token and `recommendation_id` is set to null (`scripts/pilot-cleanup-deleted-data.mjs:594-597`, and the de-identify-keys migration).
 - So when the evaluating coach is deleted, the decision row loses its account and the decision id. That matches the "AI data at deletion" ruling, Q5: coaching records kept de-identified.
 - Edge: after that, a later evaluation of the same decision cannot find the old row, so that decision counts twice. Said here, not fixed.
+- **Re-checked in review (after the build): the deleted-coach edge above is not reachable in current code. Kept recorded, as the GO asked.**
+  - The re-key (`deidentifyLoginShadowRows`, `scripts/pilot-cleanup-deleted-data.mjs:581-597`) runs only for athlete logins (`:1581`, `:1768`) and for a guardian's own account (`:2197`). An evaluator is always a coach, organization admin or admin (`DECISION_LOOP_ROLES`).
+  - If a coach account is deleted, the account trigger deletes that account's effectiveness rows; it does not re-key them (`infra/azure/pilot_slice_postgres_shadow_deidentify_keys_migration.sql:294`). Their outcome rows go by cascade (`…shadow_decision_loop_migration.sql:106`).
+  - The double count could only happen if an evaluator's account were de-identified as an athlete login or guardian. No such path was found.
+- **Edge found in review: a decision that goes away leaves its row counting.** Said here, not fixed (the cleanup script and the triggers are outside this PR's allowlist).
+  - When the athlete is purged, the trigger deletes their decisions (`…shadow_deidentify_keys_migration.sql:331-332`), and the outcomes follow by cascade (`…shadow_decision_loop_migration.sql:102`). When the deciding coach's account is deleted, the decision goes by cascade (`:61`).
+  - Nothing removes or re-keys the decision's `coach_decision` row. Its `recommendation_id` still holds the deleted decision's id, and it keeps counting in the 30-day (default) metrics window (`shadowMetrics.ts:134`).
+  - It carries no athlete data. The same decision id already stays in `shadow_audit_entries` after the purge. No reader returns `recommendation_id`: `getGrowthMetrics` returns organization totals only.
+  - This differs from chat rows, whose `recommendation_id` the purge nulls (`pilot-cleanup-deleted-data.mjs:595-597`). It fits the "AI data at deletion" Q5 ruling: coaching records are kept.
+  - The other way round: if coach B's later evaluation replaced coach A's row and B's account is then deleted, the decision keeps its outcomes but has no row. That needs a coach account delete, which no app path does today (the only app hard-delete of an account is the guardian's, `pilot-cleanup-deleted-data.mjs:2218`).
 
 ## File allowlist, PR c (all under `apps/web/`)
 
@@ -148,3 +158,106 @@ QUESTION FOR App Overwatch: Q1. For 17F-F5, how far should "feed learning" go?
 Checked, not answered in: `docs/current/OWNER_DECISIONS.md` (the searches above; the "AI data at deletion" Q5 entry at :11302; the 2026-10-01 entry at :16207), this brief, and this PR's comments (none yet).
 
 A GO without an answer to Q1 is read as A.
+
+## As built (after OVERWATCH: GO, issuecomment-7608406823, Q1 A)
+
+Commit `8385e7cc0c83c3ac80a8ded8396d2ab0a6deeed6`, plus the review follow-up commit on this branch. Built as planned:
+- `src/server/pilot/shadowLearningLoop.ts`: `COACH_DECISION_RECOMMENDATION_TYPE` and `decisionOutcomeEffectiveness`. These are the mapping above and a pure function: no query, no learning event, no unlock read.
+- `src/server/pilot/shadowDecisionOutcomes.ts`, `evaluateDecisionOutcome`, inside its transaction:
+  - the decision read ends in `for update`;
+  - after the outcome insert, it deletes the decision's earlier `coach_decision` row (keyed by organization, type and decision id) and writes one row through `recordRecommendationEffectiveness(..., client)`;
+  - then the audit entry is written, unchanged.
+- `src/server/pilot/shadowMetrics.ts`: comments only.
+- No migration, no route, no role, no gate. No other file.
+
+Size: 88 changed lines outside tests (shadowDecisionOutcomes.ts 31, shadowLearningLoop.ts 49, shadowMetrics.ts 8).
+
+Runs (2026-12-11, this container):
+- Named test: 4 suites, 73 passed (baseline 59).
+- `shadowDecisionOutcomes.pg.test.ts`: 18 passed (16 at GO plus two added in review).
+- `npm run typecheck` clean; eslint on the changed files clean.
+
+Negative controls:
+- **The new cases against `426840d`'s source.** Tests from the branch, source files `shadowDecisionOutcomes.ts`, `shadowLearningLoop.ts` and `shadowMetrics.ts` from `426840d`: 16 of 60 cases failed.
+  - `shadowDecisionOutcomes.test.ts` failed 8: the existing "records the outcome" case (it now expects the lock, delete and insert), the order case, the four mappings, "no athlete id, notes or observation ids", and "a failed effectiveness write refuses the outcome".
+  - `shadowLearningLoop.test.ts` failed 5: the four mappings and "pure mapping" (`decisionOutcomeEffectiveness` does not exist at base).
+  - `shadowDecisionOutcomes.pg.test.ts` failed 3: the positive control (it now checks for one effectiveness row), "one human-reviewed row per decision", and "another organization's evaluation".
+  - Every refusal case still passed, as it should: at base nothing is written on refusal either.
+- **The lock case with `for update` removed from the decision read** (the review follow-up's concurrency case): it failed 3 of 3 runs, "Expected length: 1, Received length: 2". With the lock it passed every run (3 of 3).
+
+## Review (two fresh-context reviewers, on `8385e7c`)
+
+**Reviewer 1: the fix against the finding and its edge cases.** No blocking finding.
+- Checked and correct:
+  - one row on every success, none on any refusal;
+  - the lock is in the same transaction and serializes evaluations (READ COMMITTED: the waiter's delete sees the committed row);
+  - the transaction client is passed through;
+  - `ON CONFLICT (feedback_id)` with a null `feedback_id` never fires;
+  - the DDL admits every value written;
+  - the delete cannot reach chat rows, feedback-keyed rows or another organization;
+  - `getGrowthMetrics` is the only reader of meaning.
+- Answers:
+  - **S1, `confounded` counts as a reviewed outcome with no score: confirmed. Asked as Q2 below**, because every fix changes something the GO approved.
+    - Every chat row has a number score (`outcomeToScore`, `shadowLearningLoop.ts:1030-1041`), so this is the first human-reviewed row with a null score.
+    - `reviewed_outcomes` is `COUNT(*)` (`shadowMetrics.ts:168-172`) and is the helpful-rate denominator (`:228`). `AVG` skips nulls (`:159-163`).
+  - **S2, the Deletion section: confirmed and corrected** (see "Deletion" above). The deleted-coach edge is kept recorded and marked not reachable; the athlete-purge edge is added.
+  - **N1, which evaluation counts follows lock order, not `evaluated_at`: confirmed, recorded, not fixed.**
+    - `evaluated_at` defaults to `now()`, the transaction's start (`…shadow_decision_loop_migration.sql:107`).
+    - If two evaluations of one decision start within one round-trip of each other, the list can show the other one as latest.
+    - Fixing it would change how an outcome row's time is set, which the plan does not name.
+  - **N2, no test of the lock under real concurrency: fixed.**
+    - New pg case: a separate client holds a SHARE lock on the effectiveness table, so both evaluations are certain to overlap at their delete. Exactly one row is left.
+    - Negative control above.
+  - **N3, rollback proven only with a mocked transaction: fixed.**
+    - New pg case: a test-only NOT VALID check constraint makes the effectiveness insert fail. The outcome, the audit entry and the row are all absent. The constraint is dropped in `finally`, and a later evaluation succeeds.
+  - **N4, the route's `REQUIRED_TABLES` omits the effectiveness table: confirmed, not changed.**
+    - `app/api/pilot/shadow/decision-outcomes/route.ts:16` is outside the allowlist.
+    - The table is in the base schema (`infra/azure/pilot_slice_postgres.sql:1069`), so in practice the missing table would only turn a readiness refusal into a 500. A follow-up for Overwatch if wanted.
+  - **N5, wording: confirmed.**
+    - The Scout page is now named in "What it changes".
+    - Mixing chat and decision rows in one figure is what Q1 A chose (B, which kept them apart, was not taken). The captions are outside the allowlist.
+    - The two score scales differ: a decision `miss` is 0, a chat thumbs-down is 0.1. Recorded.
+  - **N6, `for update` is stronger than needed: kept.**
+    - The GO names `for update`, and the transaction is short.
+    - `for no key update` would also serialize evaluations without blocking inserts that reference the decision by foreign key. It can be swapped if Overwatch prefers.
+
+**Reviewer 2: no role, gate, reader, consent rule or audit row changed meaning, across roles and organizations.** No blocking finding.
+- Checked:
+  - **Caller and gates unchanged.** One caller, `decision-outcomes/route.ts`: `requirePrincipal`, `requireRole(DECISION_LOOP_ROLES)`, `assertActorCanAccessDecision`.
+  - **Readers.** `getGrowthMetrics` is the only reader, and returns organization totals only. The metrics route allows admin and organization admin, own organization (`metrics/route.ts:90`). The platform routes and Omega pass only `totalInteractions`.
+  - **The row.** No athlete id, note or observation id.
+  - **The audit entry.** Same content. Written in the same cases, except that a failed effectiveness write now rolls back the outcome with it.
+  - **Nothing else triggered.** No learning event, unlock, fact or Library flag.
+  - **No consent or playback code is on this path.**
+- Answers:
+  - **Finding 1, deletion edges: same as reviewer 1's S2. Corrected above.**
+  - **Finding 2, what the figures mean shifted: confirmed.** The audience is unchanged. It is the effect Q1 A chose: the admin page and Scout figures include coach decisions. Q2 below covers the one part Q1 did not settle, `confounded`.
+  - **Finding 3, `REQUIRED_TABLES`: as N4 above.**
+  - **Finding 4, `for no key update`: as N6 above.**
+  - **Finding 5, `src/server/pilot/apiRouteInventory.json:14425` still says "Writes an outcome row": confirmed, not changed.**
+    - It is a shared add-a-line file outside this PR's allowlist.
+    - No gate, role or writes flag changes, only the note text and the line cite (`~:51-65`, now `:56-87`). A follow-up for Overwatch if wanted.
+  - **`privacyTiers.ts`:** neither table is registered, and the new row has no athlete column and no minor-facing reader, so nothing is needed.
+
+## Question raised in review
+
+QUESTION FOR App Overwatch: Q2. What should a coach's `confounded` evaluation count as in the SHADOW metrics?
+- Built today, as planned:
+  - A `confounded` decision writes a human-reviewed row with outcome `unknown` and no score.
+  - It counts in "Reviewed Outcomes" and in the helpful-rate denominator, but not in the "Effectiveness" average.
+  - Example: with two confounded decisions and nothing else in 30 days, the admin page shows "No reviewed outcomes yet" on the Effectiveness gauge beside "Reviewed Outcomes: 2". "Rated Helpful (Reviewed)" reads 0%.
+  - Example: one helpful chat answer and three confounded decisions read 25% instead of 100%.
+- **A (recommended): keep the row and count only scored rows as reviewed outcomes.**
+  - `getGrowthMetrics`' `reviewed_outcomes` count gains `and effectiveness_score is not null` (`shadowMetrics.ts:168-172`), with a pg case.
+  - A confounded decision stays in the learning record, one row per decision as the GO says, but reaches no figure. That matches "the comparison supports no conclusion" (`patterns/types.ts:518-524`).
+  - Chat figures do not move, because every chat row has a score.
+  - About 2 lines. It is a query change in `shadowMetrics.ts`, which is in the allowlist, but the plan said comments only.
+- B: a `confounded` evaluation writes no row, and removes the decision's earlier row.
+  - The metrics read the same as A, with no query change.
+  - The rule becomes "one row per decision with a conclusion", and the coach's confounded judgment is not in the learning record.
+  - About 10 lines in `shadowDecisionOutcomes.ts`.
+- C: keep it as built and record it. A confounded decision is a reviewed outcome that was not helpful, and the gauge and tile can disagree as above.
+- Plain English: when a coach says "something else changed too, so we can't tell", should that count as a checked result on the admin and Scout pages? A and B: no, it is left out of the numbers (A still keeps the note). C: yes, and it pulls the helpful rate down.
+
+Checked, not answered in: `docs/current/OWNER_DECISIONS.md` (searched "confounded", "reviewed outcomes", "helpful rate", "reviewedHelpful", "Rated Helpful": no match), the 17F-F5 ruling as cited in the brief, the GO comment issuecomment-7608406823 (it sets one row per decision but says nothing about `confounded`), and this PR's comments.
+
