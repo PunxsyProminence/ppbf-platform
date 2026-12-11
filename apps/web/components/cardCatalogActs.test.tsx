@@ -84,7 +84,7 @@ jest.mock('./roleSession', () => ({
   clearRoleSession: (...args: unknown[]) => clearRoleSession(...args),
 }));
 
-import CardCatalog from './CardCatalog';
+import CardCatalog, { resetCatalogAttemptForTests } from './CardCatalog';
 import { resetGymSoundForTests } from './useGymSound';
 import { readDesignSystemCss } from '../src/design/readDesignSystemCss';
 
@@ -112,6 +112,7 @@ beforeEach(() => {
   pathname = '/dashboard';
   window.localStorage.clear();
   resetGymSoundForTests();
+  resetCatalogAttemptForTests();
   (globalThis as { fetch?: unknown }).fetch = jest.fn(() => Promise.resolve({ ok: true }));
 });
 
@@ -421,6 +422,54 @@ describe('sign out tells the truth about its answer', () => {
     expect(screen.getByRole('alert').textContent).toContain(REFUSED);
     expect(clearRoleSession).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  /* GlobalRoleHeader mounts the palette keyed on the pathname, so moving page
+     while the answer is out remounts it (review of #2582). The attempt is
+     module state, so the new palette keeps the row disabled and says the
+     answer when it lands. */
+  it('a page change while the answer is out loses neither the guard nor the answer', async () => {
+    const release = holdTheAnswer();
+    const { rerender } = render(<CardCatalog key="catalog:/dashboard" />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+
+    rerender(<CardCatalog key="catalog:/coach" />);
+    openCatalog();
+    type('sign out');
+    expect(signOutRow().getAttribute('aria-disabled')).toBe('true');
+    await pickSignOut();
+    expect((globalThis.fetch as unknown as jest.Mock)).toHaveBeenCalledTimes(1);
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+
+    await release(500);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain(REFUSED);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('a failure line still waiting is dropped when the session ends, so the next person never sees it', async () => {
+    answerWith(500);
+    render(<CardCatalog />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+    expect(screen.getByRole('alert')).toBeTruthy();
+
+    endSessionElsewhere();
+    expect(screen.queryByRole('alert')).toBeNull();
+    // Someone else signs in on the same device: the old line does not come back.
+    role = 'athlete';
+    act(() => {
+      for (const listener of [...sessionListeners]) listener();
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('an answer that lands after the session ended elsewhere is not shown to whoever is next', async () => {

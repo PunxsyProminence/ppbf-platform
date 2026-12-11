@@ -201,22 +201,20 @@ export default function SignInPanel({
     const shouldLogout = params.get('logout') === 'true' || params.get('reset') === 'true';
 
     if (shouldLogout) {
-      /* The session bar's sign-out (GlobalRoleHeader.tsx), waiting for the
-         answer through endThisSessionWithOutcome (src/lib/signOut.ts; its
-         request carries credentials and keepalive). This used to clear the
-         cache and fire the request whatever came back, so a refused sign-out
-         showed the form as if this browser were signed out. Done (OK or 401):
-         the cache is cleared and the form stays, as before. Not done: the
-         cache stays (the device IS still signed in) and the panel says so.
-         Either way this page stays on the form (SIGNOUT-2). An answer that
-         lands after the panel has gone is dropped: the panel goes when a
-         sign-in here succeeds, and that new session's cache is not this
-         answer's to clear. */
+      /* Waits for the answer through endThisSessionWithOutcome
+         (src/lib/signOut.ts; its request carries credentials and keepalive),
+         as the session bar's Logout does. This used to fire the request and
+         show the form as if this browser were signed out whatever came back.
+         The cache is still cleared first, as before: this page is where the
+         next person signs in, and a kept cache would put the last person's
+         bar over the next sign-in (review of #2582). Only the words are new:
+         a refusal or no answer is said on the panel; done says nothing.
+         An answer that lands after the panel has gone has nothing left to
+         change (SIGNOUT-2). */
+      clearRoleSession();
       let current = true;
       void endThisSessionWithOutcome().then((outcome) => {
-        if (!current) return;
-        if (outcome === 'done') clearRoleSession();
-        else setSignOutProblem(outcome);
+        if (current && outcome !== 'done') setSignOutProblem(outcome);
       });
       return () => {
         current = false;
@@ -265,6 +263,8 @@ export default function SignInPanel({
 
   async function requestMagicLink() {
     const email = magicLinkEmail.trim();
+    // The sign-out line was about the last session; a new attempt is not it.
+    setSignOutProblem(null);
     setMagicLinkError('');
     setMagicLinkRateLimited(false);
     // A notice from an earlier request must not survive a later one that
@@ -319,6 +319,8 @@ export default function SignInPanel({
 
   async function loginWithPassword() {
     const email = magicLinkEmail.trim();
+    // The sign-out line was about the last session; a new attempt is not it.
+    setSignOutProblem(null);
     setMagicLinkError('');
     setMagicLinkRateLimited(false);
     setMagicLinkSent(false);
@@ -398,6 +400,8 @@ export default function SignInPanel({
 
   async function loginWithPin() {
     const acctId = loginAccountId.trim();
+    // The sign-out line was about the last session; a new attempt is not it.
+    setSignOutProblem(null);
     const pinCode = loginPin.trim();
     setLoginRateLimited(false);
 

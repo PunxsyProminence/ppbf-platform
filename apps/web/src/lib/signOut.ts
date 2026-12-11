@@ -35,7 +35,10 @@ export const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 
 /**
  * What a sign-out control says when it did not end the session (review
- * 21G-F3, SIGNOUT-1 #2572; one copy for every control, SIGNOUT-2).
+ * 21G-F3, SIGNOUT-1 #2572). One copy for the session bar, the search palette,
+ * change-pin and /login?logout=true (SIGNOUT-2). Profile settings' "Sign out
+ * of every device" (logout-all) keeps its own: its 401 rule differs
+ * (Overwatch, #2582).
  * "refused": the server answered and did not end the session.
  * "unanswered": the request never got an answer of its own (no response, or a
  * gateway's 502/503/504), so the screen cannot know whether the session ended,

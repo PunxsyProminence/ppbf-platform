@@ -854,11 +854,11 @@ describe('the order, heading and words a parent meets first', () => {
    /login?logout=true WAITS FOR THE ANSWER (SIGNOUT-2)
    "Back To Sign In" (app/auth/link/page.tsx) and ?reset=true sign this browser
    out here. This used to clear the cache and fire the request whatever came
-   back. It now does what the session bar's Logout does (GlobalRoleHeader.tsx,
-   src/lib/signOut.ts): OK or 401 clears the cache and leaves the form as it
-   was; a refusal or no answer of its own keeps the cache (the device is still
-   signed in) and says so in the session bar's words. No new control (#2582
-   Q3 A).
+   back. It now waits for the answer as the session bar's Logout does
+   (src/lib/signOut.ts): a refusal or no answer of its own is said on the panel
+   in the session bar's words. The cache is still cleared first, as before:
+   this is where the next person signs in (review of #2582). No new control
+   (#2582 Q3 A).
    ========================================================================== */
 
 describe('signing out from the sign-in page says when it did not', () => {
@@ -900,14 +900,14 @@ describe('signing out from the sign-in page says when it did not', () => {
     expect(screen.getByRole('button', { name: /^sign in$/i })).toBeTruthy();
   });
 
-  test('a refusal keeps the cache and says this device is still signed in, with the mark', async () => {
+  test('a refusal says this device is still signed in, with the mark; the cache is cleared first, as before', async () => {
     answerWith(500);
     await renderPanel();
 
     const line = screen.getByText(REFUSED).closest('[role="alert"]') as HTMLElement;
     expect(line).toBeTruthy();
     expect(line.textContent).toContain('▲');
-    expect(clearSpy).not.toHaveBeenCalled();
+    expect(clearSpy).toHaveBeenCalledTimes(1);
     // The form stays, as it always has.
     expect(screen.getByRole('button', { name: /^sign in$/i })).toBeTruthy();
   });
@@ -919,7 +919,7 @@ describe('signing out from the sign-in page says when it did not', () => {
     const line = screen.getByText(UNANSWERED).closest('[role="alert"]') as HTMLElement;
     expect(line).toBeTruthy();
     expect(line.textContent).not.toMatch(/signed (in|out)/i);
-    expect(clearSpy).not.toHaveBeenCalled();
+    expect(clearSpy).toHaveBeenCalledTimes(1);
   });
 
   test.each([502, 503, 504])('a gateway\'s %i is not taken as the server refusing', async (status) => {
@@ -928,7 +928,7 @@ describe('signing out from the sign-in page says when it did not', () => {
 
     expect(screen.getByText(UNANSWERED)).toBeTruthy();
     expect(screen.queryByText(REFUSED)).toBeNull();
-    expect(clearSpy).not.toHaveBeenCalled();
+    expect(clearSpy).toHaveBeenCalledTimes(1);
   });
 
   test('?reset=true takes the same path', async () => {
@@ -938,19 +938,35 @@ describe('signing out from the sign-in page says when it did not', () => {
 
     expect(logoutCalls()).toHaveLength(1);
     expect(screen.getByText(REFUSED)).toBeTruthy();
-    expect(clearSpy).not.toHaveBeenCalled();
+    expect(clearSpy).toHaveBeenCalledTimes(1);
   });
 
-  test('an answer that lands after the panel has gone changes nothing', async () => {
+  test('the cache is cleared before the answer, and an answer after the panel has gone changes nothing', async () => {
     let release: (status: number) => void = () => {};
     global.fetch = jest.fn(() => new Promise((resolve) => {
       release = (status: number) => resolve({ ok: status >= 200 && status < 300, status, json: async () => ({}) });
     })) as unknown as typeof fetch;
     const { unmount } = await renderPanel();
+    // Before any answer: a late or lost answer cannot leave the last person's
+    // cache under the next sign-in.
+    expect(clearSpy).toHaveBeenCalledTimes(1);
     unmount();
 
-    await act(async () => { release(200); });
-    expect(clearSpy).not.toHaveBeenCalled();
+    await act(async () => { release(500); });
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('the sign-out line goes when someone tries to sign in, so it is never read as about them', async () => {
+    answerWith(500);
+    const { container } = await renderPanel();
+    expect(screen.getByText(REFUSED)).toBeTruthy();
+
+    fireEvent.change(container.querySelector('#login-account-id') as HTMLInputElement, { target: { value: 'A1' } });
+    fireEvent.change(container.querySelector('#login-pin') as HTMLInputElement, { target: { value: '123456' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^sign in$/i }));
+    });
+    expect(screen.queryByText(REFUSED)).toBeNull();
   });
 
   test('no new control: the panel offers the same buttons with or without a failed sign-out', async () => {

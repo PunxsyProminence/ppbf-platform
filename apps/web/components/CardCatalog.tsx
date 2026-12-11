@@ -160,12 +160,70 @@ interface Act {
    * Runs it, and returns the line to show, or null for nothing to say.
    *
    * A Promise is an act that waits for the server (Sign out, SIGNOUT-2): while
-   * it is out the row cannot be picked again, `after` waits for the answer and
-   * applies only when it resolves to null, and a line it resolves to is a
-   * failure, said as an alert -- with the drawer opened again if it was closed
-   * meanwhile, so the person is told (Overwatch, #2582 Q2 A).
+   * it is out the row cannot be picked again, even by a palette remounted on
+   * another page; `after: 'close'` waits for the answer and applies only when
+   * it resolves to null ('print' is not supported for a waiting act); and a
+   * line it resolves to is a failure, said as an alert -- with the drawer
+   * opened again if it was closed meanwhile, so the person is told (Overwatch,
+   * #2582 Q2 A).
    */
   run: () => string | null | Promise<string | null>;
+}
+
+/* ---- a waiting act's attempt, kept outside the component ----------------
+   GlobalRoleHeader mounts this palette keyed on the pathname, so a page change
+   while Sign out's answer is out remounts it and would lose a refusal (review
+   of #2582: the person told nothing, and a second request possible). The
+   attempt therefore lives here, at module scope, and every mounted palette
+   reads it: the row stays disabled across a remount, and a failure line is
+   shown by whichever palette is mounted when it lands. It is dropped when the
+   role session ends (the idle sign-out, another tab, a done sign-out), so a
+   later person never inherits "still signed in". */
+type Attempt =
+  | { actId: string; state: 'pending'; sessionEnded: boolean }
+  | { actId: string; state: 'said'; line: string };
+
+let attempt: Attempt | null = null;
+let stopWatchingSession: (() => void) | null = null;
+const attemptListeners = new Set<() => void>();
+
+function setAttempt(next: Attempt | null) {
+  attempt = next;
+  if (next === null && stopWatchingSession) {
+    stopWatchingSession();
+    stopWatchingSession = null;
+  }
+  for (const listener of [...attemptListeners]) listener();
+}
+
+function startAttempt(actId: string) {
+  stopWatchingSession?.();
+  attempt = { actId, state: 'pending', sessionEnded: false };
+  stopWatchingSession = subscribeRoleSession(() => {
+    if (getRoleSessionSnapshot() !== null || attempt === null) return;
+    if (attempt.state === 'said') setAttempt(null);
+    else setAttempt({ ...attempt, sessionEnded: true });
+  });
+  for (const listener of [...attemptListeners]) listener();
+}
+
+/** Clears a failure line once the person has moved on (closed, typed, another act). */
+function clearSaidAttempt() {
+  if (attempt?.state === 'said') setAttempt(null);
+}
+
+function subscribeAttempt(listener: () => void) {
+  attemptListeners.add(listener);
+  return () => { attemptListeners.delete(listener); };
+}
+
+function getAttempt() {
+  return attempt;
+}
+
+/** Tests only: module state outlives a render. */
+export function resetCatalogAttemptForTests() {
+  setAttempt(null);
 }
 
 type Row =
@@ -193,21 +251,21 @@ export default function CardCatalog() {
      keyed on the object would rebuild the act list on every keystroke. */
   const { enabled: soundEnabled, status: soundStatus, play: playSound, setEnabled: setSoundEnabled } = useGymSound();
 
-  const [open, setOpen] = useState(false);
+  const [openState, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
   /* What the last act reported. Rule 2 of the sound system in one variable:
      every act says in words what it did, so the bell is never the only channel
      and an act that made no sound is not an act that silently failed. */
   const [said, setSaid] = useState<string | null>(null);
-  /* What a waiting act (Sign out) got back when it failed: said as an alert,
-     ahead of `said` and the gym's notice, because the person has to know the
-     device is still signed in. */
-  const [alarm, setAlarm] = useState<string | null>(null);
-  /* The waiting act whose answer is out. The ref is the guard (a second pick
-     in the same tick must not send a second request); the state draws it. */
-  const [pendingAct, setPendingAct] = useState<string | null>(null);
-  const pendingRef = useRef<string | null>(null);
+  /* A waiting act's attempt (module scope, above). A failure line is said as
+     an alert, ahead of `said` and the gym's notice, because the person has to
+     know the device is still signed in; while one waits to be read the drawer
+     is open, whether or not it was when the answer landed (#2582 Q2 A). */
+  const currentAttempt = useSyncExternalStore(subscribeAttempt, getAttempt, () => null);
+  const alarm = role !== null && currentAttempt?.state === 'said' ? currentAttempt.line : null;
+  const pendingAct = currentAttempt?.state === 'pending' ? currentAttempt.actId : null;
+  const open = openState || alarm !== null;
   const [rung, setRung] = useState(0);
   /* The gym noticing. Both are read once per open, inside the handler that
      opens it — never during render, because both read a clock or storage and a
@@ -226,7 +284,7 @@ export default function CardCatalog() {
     setQuery('');
     setCursor(0);
     setSaid(null);
-    setAlarm(null);
+    clearSaidAttempt();
     // Returning focus is the part most command palettes skip, and it is the
     // part a keyboard user actually notices.
     restoreRef.current?.focus?.();
@@ -337,9 +395,9 @@ export default function CardCatalog() {
              answer through endThisSessionWithOutcome (src/lib/signOut.ts). Its
              request carries credentials (the API is a separate origin, so
              without them there is no cookie and nothing to revoke) and
-             keepalive (the branch below may unload this document, which would
-             cancel an ordinary fetch). This used to fire the request and leave
-             whatever came back, so a refused sign-out was shown as done.
+             keepalive (the request outlives a page the person leaves while it
+             is out). This used to fire the request and leave whatever came
+             back, so a refused sign-out was shown as done.
              Not done: the cache stays, the device is still signed in, and the
              drawer says so (SIGNOUT-2). */
           const outcome = await endThisSessionWithOutcome();
@@ -348,8 +406,10 @@ export default function CardCatalog() {
           /* A CAMERA DOCUMENT IS LEFT BY LOADING, even on the way out.
              router.replace is a soft navigation, so signing out from a
              recorder would carry camera=(self) onto the login page and
-             onto whatever is opened next in that tab. */
-          if (requiresDocumentLoad(pathname, '/login')) window.location.replace('/login');
+             onto whatever is opened next in that tab. The page is read when
+             the answer lands, not when Sign out was picked: the person may
+             have moved while it was out (review of #2582). */
+          if (requiresDocumentLoad(window.location.pathname, '/login')) window.location.replace('/login');
           else router.replace('/login');
           return null;
         },
@@ -408,7 +468,7 @@ export default function CardCatalog() {
     restoreRef.current = document.activeElement as HTMLElement;
     setOpen(true);
     setSaid(null);
-    setAlarm(null);
+    clearSaidAttempt();
     setStartGroup(group);
     /* Read here rather than in an effect on [open]: both of these touch a
        clock and localStorage, and they belong to the gesture that opened the
@@ -523,14 +583,14 @@ export default function CardCatalog() {
   }
 
   function perform(act: Act) {
-    if (pendingRef.current === act.id) return;
+    if (attempt?.state === 'pending' && attempt.actId === act.id) return;
     const result = act.run();
     if (result instanceof Promise) {
       void settle(act, result);
       return;
     }
     const line = result;
-    setAlarm(null);
+    clearSaidAttempt();
 
     // The ref work lives here, in the handler, not in the act — see `after`.
     if (act.after) {
@@ -551,35 +611,26 @@ export default function CardCatalog() {
     setSaid(line);
   }
 
-  /* A waiting act (see Act.run). The answer of a session that has ended while
-     the request was out (the idle sign-out, another tab) is dropped, as the
-     session bar drops it, so a later person never inherits "still signed in". */
+  /* A waiting act (see Act.run). Its attempt is module state (above), so the
+     answer is said by whichever palette is mounted when it lands, and dropped
+     if the role session ended meanwhile, as the session bar drops it. */
   async function settle(act: Act, answer: Promise<string | null>) {
-    pendingRef.current = act.id;
-    setPendingAct(act.id);
+    startAttempt(act.id);
     setSaid(null);
-    setAlarm(null);
-    let sessionEnded = false;
-    const unsubscribe = subscribeRoleSession(() => {
-      if (getRoleSessionSnapshot() === null) sessionEnded = true;
-    });
-    let line: string | null;
+    let line: string | null = null;
     try {
       line = await answer;
     } finally {
-      unsubscribe();
-      pendingRef.current = null;
-      setPendingAct(null);
+      const ended = attempt?.state === 'pending' && attempt.sessionEnded;
+      if (line === null || ended) {
+        setAttempt(null);
+      } else {
+        // Closed while the answer was out: it opens again to say so (#2582 Q2 A).
+        restoreRef.current ??= document.activeElement as HTMLElement;
+        setAttempt({ actId: act.id, state: 'said', line });
+      }
     }
-    if (line === null) {
-      if (act.after === 'close') close();
-      return;
-    }
-    if (sessionEnded) return;
-    // Closed while the answer was out: open it again to say so (#2582 Q2 A).
-    restoreRef.current ??= document.activeElement as HTMLElement;
-    setOpen(true);
-    setAlarm(line);
+    if (line === null && act.after === 'close') close();
   }
 
   function pick(row: Row) {
@@ -632,7 +683,7 @@ export default function CardCatalog() {
               setQuery(e.target.value);
               setCursor(0);
               setSaid(null);
-              setAlarm(null);
+              clearSaidAttempt();
             }}
             onKeyDown={onFieldKey}
             placeholder="Find a page by name, a room, a queue — or type a verb…"
@@ -828,6 +879,7 @@ function ActRow({
       aria-selected={active}
       /* Its answer is out (Sign out): picking it again does nothing (perform). */
       aria-disabled={waiting || undefined}
+      style={waiting ? { opacity: 0.6, cursor: 'progress' } : undefined}
       className={`catalog-row${active ? ' is-active' : ''}${rungKey > 0 ? ' catalog-rung' : ''}`}
       onMouseDown={(e) => { e.preventDefault(); onPick(); }}
       onMouseEnter={onHover}

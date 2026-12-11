@@ -68,7 +68,8 @@ const SIGN_OUT_PROBLEM = "text-[length:var(--t-md)] leading-[1.4] text-[color:va
 
 /* Review 21G-F3: what a sign-out that did not end the session says, and which
    answers count as no answer, are in src/lib/signOut.ts (SIGN_OUT_WORDS,
-   GATEWAY_STATUSES), one copy for every sign-out control (SIGNOUT-2). */
+   GATEWAY_STATUSES), one copy shared with the search palette, change-pin and
+   /login?logout=true (SIGNOUT-2). */
 
 /* Control geometry now lives in sessionBarControls.ts, because FeedbackBox and
    SoundToggle render on this same bar and could not reach these constants from

@@ -99,7 +99,7 @@ export default function ChangePinPage() {
     // The session bar's signOut (GlobalRoleHeader.tsx): it waits for the
     // answer through endThisSessionWithOutcome (src/lib/signOut.ts), whose
     // request carries credentials (the cross-origin cookie there is to revoke)
-    // and keepalive (a document load below cannot cancel it). Only a done
+    // and keepalive (it outlives a page left while it is out). Only a done
     // sign-out (OK or 401) clears the cache and leaves; a refusal or no answer
     // stays here and says so, and Logout can be pressed again (SIGNOUT-2).
     // The PIN-change flow above posts no logout: the change-pin route ends
