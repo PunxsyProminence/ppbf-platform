@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import AnnouncementBanner from '@/components/AnnouncementBanner';
@@ -15,7 +15,7 @@ import {
 import { createMicrosoftSignInHandler } from '@/src/client/loginPageHelpers';
 import { DEFAULT_PIN_LENGTH } from '@/src/server/pilot/pinPolicy';
 import { markSessionBoundary } from '@/src/lib/gymTabletMark';
-import { endThisSessionWithOutcome, SIGN_OUT_WORDS, type SignOutOutcome } from '@/src/lib/signOut';
+import { endThisSessionWithOutcome, SIGN_OUT_WORDS, signOutsAnswered, type SignOutOutcome } from '@/src/lib/signOut';
 
 /**
  * RefusalStamp's `detail` is appended after the stamp's standard sentence,
@@ -27,6 +27,30 @@ import { endThisSessionWithOutcome, SIGN_OUT_WORDS, type SignOutOutcome } from '
  */
 function trimTrailingPeriod(message: string): string {
   return message.endsWith('.') ? message.slice(0, -1) : message;
+}
+
+/**
+ * SIGNOUT-3: once a sign-in may have made a session in this browser, the
+ * address no longer says ?logout=true / ?reset=true. That address signs out
+ * whoever is signed in each time it loads (the effect below), so a reload or
+ * Back after the sign-in would end the NEW session. Until then it stays, so a
+ * reload still retries a sign-out that was refused or not answered. Next.js
+ * takes the native replaceState into its router (its linking-and-navigating
+ * guide, "Native History API").
+ */
+function dropSignOutFromAddress(): void {
+  if (typeof window === 'undefined') return;
+  const params = new URLSearchParams(window.location.search);
+  let changed = false;
+  for (const key of ['logout', 'reset']) {
+    if (params.get(key) === 'true') {
+      params.delete(key);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const query = params.toString();
+  window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`);
 }
 
 /**
@@ -190,6 +214,19 @@ export default function SignInPanel({
   const [showPin, setShowPin] = useState(false);
   // What /login?logout=true got back when it did not end the session (SIGNOUT-2).
   const [signOutProblem, setSignOutProblem] = useState<Exclude<SignOutOutcome, 'done'> | null>(null);
+  // That sign-out's outcome, for the doors below to wait on (SIGNOUT-3).
+  const signOutSent = useRef<Promise<SignOutOutcome> | null>(null);
+  // The Microsoft door and the activate link are waiting to leave (SIGNOUT-3).
+  const leaving = useRef(false);
+  // A door whose wait ends after the person has left this page does nothing
+  // (SIGNOUT-3): the wait has no clock, so that can be minutes later.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const authErrorParam = searchParams.get('error');
   const authErrorRefusal = authErrorParam
@@ -213,7 +250,8 @@ export default function SignInPanel({
          change (SIGNOUT-2). */
       clearRoleSession();
       let current = true;
-      void endThisSessionWithOutcome().then((outcome) => {
+      signOutSent.current = endThisSessionWithOutcome();
+      void signOutSent.current.then((outcome) => {
         if (current && outcome !== 'done') setSignOutProblem(outcome);
       });
       return () => {
@@ -261,6 +299,23 @@ export default function SignInPanel({
     return () => controller.abort();
   }, [router]);
 
+  /* SIGNOUT-3: every way to sign in from this panel waits here first. A
+     sign-out this page sent (/login?logout=true above) clears the session
+     cookie whenever its answer arrives; a sign-in sent before that answer
+     would have its fresh cookie wiped by it. So the sign-in goes only after
+     every sign-out has answered (src/lib/signOut.ts, signOutsAnswered; no
+     clock of its own, Q1 A). The PIN, password and link doors show their
+     busy state meanwhile. A refusal that lands during the wait stays on the
+     panel: the last person is still signed in here, and nobody saw it yet.
+     Says whether this page's own sign-out ended the session (true when it
+     sent none): only then may a door that does not itself put a session in
+     this browser drop ?logout=true from the address. With the last person
+     still signed in, a reload of plain /login would open their page. */
+  async function waitForSignOut(): Promise<boolean> {
+    await signOutsAnswered();
+    return (await (signOutSent.current ?? Promise.resolve<SignOutOutcome>('done'))) === 'done';
+  }
+
   async function requestMagicLink() {
     const email = magicLinkEmail.trim();
     // The sign-out line was about the last session; a new attempt is not it.
@@ -278,6 +333,8 @@ export default function SignInPanel({
 
     setMagicLinkBusy(true);
     try {
+      const lastSignedOut = await waitForSignOut();
+      if (!mounted.current) return;
       const response = await fetch(`${apiBase()}/api/pilot/auth/magic-link/request`, {
         method: 'POST',
         credentials: 'include',
@@ -309,6 +366,10 @@ export default function SignInPanel({
         return;
       }
 
+      // The link may be opened in another tab and sign in there; a reload
+      // here must not sign that session out (SIGNOUT-3), unless the last
+      // person is still signed in (waitForSignOut).
+      if (lastSignedOut) dropSignOutFromAddress();
       setMagicLinkSent(true);
     } catch {
       setMagicLinkError(MAGIC_LINK_NOT_SENT);
@@ -331,6 +392,11 @@ export default function SignInPanel({
     }
 
     setPasswordBusy(true);
+    // Before the ten seconds start, so the wait does not use them up. The
+    // wait itself has no clock (SIGNOUT-3 Q1 A): the link button stays off
+    // until the sign-out answers or the browser gives up on it.
+    await waitForSignOut();
+    if (!mounted.current) return;
     // The PIN door's ten seconds. While this request is out, the link button
     // is off too, so a request that never answers must not hold it shut.
     const controller = new AbortController();
@@ -366,6 +432,9 @@ export default function SignInPanel({
         setMagicLinkError('Could not reach the gym right now. Try again in a moment.');
         return;
       }
+
+      // A session now exists in this browser (SIGNOUT-3).
+      dropSignOutFromAddress();
 
       // The same ten seconds cover this request too: it carries the signal,
       // so a session check that never answers ends in the catch below and
@@ -424,6 +493,9 @@ export default function SignInPanel({
     setLoginError('');
 
     try {
+      // Before the ten seconds start, so the wait does not use them up.
+      await waitForSignOut();
+      if (!mounted.current) return;
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10000);
 
@@ -457,6 +529,9 @@ export default function SignInPanel({
         return;
       }
 
+      // A session now exists in this browser (SIGNOUT-3).
+      dropSignOutFromAddress();
+
       const resolution = await loadAuthoritativeRoleSession(`${apiBase()}/api/pilot/auth/session`);
       if (!resolution.ok) {
         if (resolution.reason === 'pin_change_required') {
@@ -489,7 +564,40 @@ export default function SignInPanel({
     }
   }
 
-  const microsoftSignIn = createMicrosoftSignInHandler(apiBase());
+  const startMicrosoftSignIn = createMicrosoftSignInHandler(apiBase());
+  // The Microsoft door leaves the page; it waits first, and Back must not
+  // return to an address that signs out the new session (SIGNOUT-3). A
+  // second press while it waits does nothing more.
+  async function microsoftSignIn() {
+    if (leaving.current) return;
+    leaving.current = true;
+    try {
+      const lastSignedOut = await waitForSignOut();
+      if (!mounted.current) return;
+      if (lastSignedOut) dropSignOutFromAddress();
+      startMicrosoftSignIn();
+    } finally {
+      leaving.current = false;
+    }
+  }
+
+  // Activation signs in on /activate, reached without a full load: the same
+  // wait and the same address rule (SIGNOUT-3 Q3 A). A click that opens a new
+  // tab or window is left to the browser (another tab is not covered, Q2 A).
+  async function openActivate(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (leaving.current) return;
+    leaving.current = true;
+    try {
+      const lastSignedOut = await waitForSignOut();
+      if (!mounted.current) return;
+      if (lastSignedOut) dropSignOutFromAddress();
+      router.push('/activate');
+    } finally {
+      leaving.current = false;
+    }
+  }
 
   return (
     <div>
@@ -731,7 +839,7 @@ export default function SignInPanel({
             <p className="t-body mt-[var(--s4)] rounded-[var(--r-sm)] border border-[rgba(0,0,0,0.14)] bg-[var(--paper-2)] px-[var(--s4)] py-[var(--s3)]">
               First time here with an activation code?{' '}
               {/* The athlete sign-in page's words for the same link (lane AS-8, scrub ATH-15, Q14 A on #2020). */}
-              <Link href="/activate" className="font-semibold text-[color:var(--brass-800)] underline">
+              <Link href="/activate" onClick={(event) => void openActivate(event)} className="font-semibold text-[color:var(--brass-800)] underline">
                 Set up your sign-in
               </Link>
             </p>
@@ -840,7 +948,7 @@ export default function SignInPanel({
               Parents: Email Link is above.
             </p>
           </div>
-          <button type="button" onClick={microsoftSignIn} className="btn btn--kiosk">
+          <button type="button" onClick={() => void microsoftSignIn()} className="btn btn--kiosk">
             Continue With Microsoft
           </button>
         </section>
