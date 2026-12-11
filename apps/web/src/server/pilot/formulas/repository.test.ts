@@ -209,7 +209,7 @@ describe('formula repository', () => {
     expect(observations).toHaveLength(1);
     expect(mockQuery).toHaveBeenCalledWith(
       expect.stringContaining('successor.supersedes_observation_id = o.observation_id'),
-      ['org-1', 'athlete-1', [row.observation_id]],
+      ['org-1', 'athlete-1', [row.observation_id], ['sparring_partner_note']],
     );
 
     mockQuery.mockResolvedValueOnce([] as never);
@@ -254,7 +254,9 @@ describe('formula repository', () => {
     expect(sql).toContain('o.organization_id = $1');
     expect(sql).toContain('o.athlete_id = $2');
     expect(sql).toContain('o.context_id = $3');
-    expect(params).toEqual(['org-1', 'athlete-1', 'sparring_1']);
+    // SPAR-3 PR b: an adult's partner note is never a formula input.
+    expect(sql).toContain('o.observation_kind <> all($4::text[])');
+    expect(params).toEqual(['org-1', 'athlete-1', 'sparring_1', ['sparring_partner_note']]);
 
     mockQuery.mockResolvedValueOnce([] as never);
     await expect(getActiveObservationsForContext({
