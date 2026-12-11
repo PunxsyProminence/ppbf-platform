@@ -11,6 +11,7 @@ import {
   createMentorship,
   createPersonalGoal,
   createRecognition,
+  createRecognitionOnce,
   deriveCoachDisplayName,
   getAthleteProgram,
   listRecognitionsForAthlete,
@@ -374,5 +375,34 @@ describe('deriveStaffDisplayName', () => {
   ])('%s gives %s', (email, expected) => {
     expect(deriveStaffDisplayName(email)).toBe(expected);
     expect(deriveCoachDisplayName(email)).toBe(expected ? `Coach ${expected}` : 'Your coach');
+  });
+});
+
+describe('LOSTREPLY-1 createRecognitionOnce', () => {
+  const base = { organizationId: 'org-1', athleteId: 'ath-1', coachAccountId: 'acc-1', coachDisplayName: 'Coach', kind: 'helped_someone', note: 'Good.', requestId: '3F2B8A54-6A1E-4D0F-9D51-0C4F0A1B2C3D' };
+  const row = { recognition_id: 'recog_x', athlete_id: 'ath-1', coach_display_name: 'Coach', kind: 'helped_someone', note: 'Good.', created_at: 't' };
+
+  it('creates under recog_<uuid> with on conflict do nothing', async () => {
+    mockQuery.mockResolvedValueOnce([row]);
+    expect(await createRecognitionOnce(base)).toEqual({ recognition: row, replayed: false });
+    expect(lastSql()).toContain('on conflict (organization_id, recognition_id) do nothing');
+    expect(mockQuery.mock.calls[0][1][1]).toBe('recog_3f2b8a54-6a1e-4d0f-9d51-0c4f0a1b2c3d');
+  });
+
+  it('a repeat of the same recognition is a replay and never returns the coach account id', async () => {
+    mockQuery.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...row, coach_account_id: 'acc-1' }]);
+    const out = await createRecognitionOnce(base);
+    expect(out.replayed).toBe(true);
+    expect(out.recognition).toEqual(row);
+  });
+
+  it.each([
+    ['athlete', { athlete_id: 'ath-2' }],
+    ['author', { coach_account_id: 'acc-2' }],
+    ['kind', { kind: 'good_partner' }],
+    ['note', { note: 'Other.' }],
+  ])('the same id with a different %s is refused', async (_l, change) => {
+    mockQuery.mockResolvedValueOnce([]).mockResolvedValueOnce([{ ...row, coach_account_id: 'acc-1', ...change }]);
+    await expect(createRecognitionOnce(base)).rejects.toMatchObject({ status: 409 });
   });
 });
