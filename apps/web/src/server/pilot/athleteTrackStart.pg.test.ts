@@ -475,6 +475,18 @@ describe('starting an athlete on a track', () => {
       expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(6);
       expect((await startDays()).filter((day) => day === '2026-02-02')).toHaveLength(3);
       expect(await auditCount()).toBe(audits + 1);
+
+      // The first start moved on again (a block edit): the day it was re-dated to, and moved
+      // away from, is neither its original day nor its current one, so it is a new start
+      // (the ruling covers the original day only). The original day still finds the first start.
+      await client.query(
+        `update pilot.athlete_development_blocks set starts_on = starts_on + 7, ends_on = ends_on + 7 where block_id = any($1::text[])`,
+        [first!.blocks.map((block) => block.block_id)],
+      );
+      expect((await startAthleteOnTrack(input))?.blocks.map((block) => block.block_id)).toEqual(first!.blocks.map((block) => block.block_id));
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(6);
+      expect((await startAthleteOnTrack({ ...input, startsOn: redated!.blocks[0].starts_on }))?.created).toBe(true);
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(9);
     } finally {
       await client.end();
     }

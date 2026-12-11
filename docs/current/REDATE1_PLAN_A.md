@@ -28,7 +28,7 @@ All of it is in `athleteTrackStart.ts`, inside the existing transaction and afte
 
 1. **New first check: the original day.** Read this athlete's blocks with `start_day = startsOn` whose `source_track_block_id` is one of the current version's plan blocks, grouped by `start_id`.
    - If one start holds every plan block once, it is the same start. The server returns that start's blocks as they are now (re-dated dates and current status) with `created: false`, and writes no block and no audit row. This is the ruling.
-   - If a start was found with that original day but some of its plan blocks are gone (deleted), it stays refused with `TRACK_START_CHANGED`, nothing written, as the partial case is today.
+   - If a start was found with that original day but some of its plan blocks are gone (deleted), it is refused with `TRACK_START_CHANGED` and nothing is written, the same refusal as today's partial date match. (Build note, from reviewer 1: this is wider than today. A start with a block deleted AND the rest re-dated used to match nothing by date, so it was written again as a second set. It is now refused, with nothing written, until the coach clears the rest of that start.)
 2. **Then the existing check, unchanged: current dates** (`:248-292`). It still covers:
    - re-sending the re-dated current day (today that returns the existing start, and it still does);
    - every start made before the column (null `start_day`), which keeps today's behaviour.
