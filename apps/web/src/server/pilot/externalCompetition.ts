@@ -9,7 +9,7 @@ import {
   type BoardCountMetric,
 } from './boardSummary';
 import { query, queryOne, withTransaction } from './db';
-import { ConflictError } from './errors';
+import { ConflictError, ValidationError } from './errors';
 
 /** On the caller's transaction when given (the entry path's, under its safety lock), else the pool. */
 async function rowsOn<T extends QueryResultRow>(client: PoolClient | undefined, text: string, params: unknown[]): Promise<T[]> {
@@ -191,13 +191,23 @@ export async function addCompetitionEntry(input: {
   // The competition lookup doubles as the tenancy check: an id from another
   // organization reads as "no such competition" here, so the caller answers
   // with a hidden not-found rather than leaking that the id exists.
-  const competition = (await rowsOn<{ competition_id: string }>(
+  // `for share`, as the bout side reads it (boutRecords.ts): a cancel holds
+  // `for no key update`, so a cancel and an entry at the same moment cannot
+  // both pass; one waits for the other. (On the pool, with no caller
+  // transaction, the lock is released at once and only the check holds.)
+  const competition = (await rowsOn<{ competition_id: string; status: CompetitionStatus }>(
     client,
-    `select competition_id from pilot.external_competitions
-     where organization_id = $1 and competition_id = $2`,
+    `select competition_id, status from pilot.external_competitions
+     where organization_id = $1 and competition_id = $2
+     for share`,
     [input.organizationId, input.competitionId],
   ))[0] ?? null;
   if (!competition) return null;
+  // A meet that is off takes no new entry, and no re-entry of a withdrawn
+  // athlete. Entries made before the cancellation stay as they are.
+  if (competition.status === 'cancelled') {
+    throw new ValidationError('Unsupported competition_id: the competition was cancelled');
+  }
 
   const athlete = (await rowsOn<{ athlete_id: string }>(
     client,
@@ -250,13 +260,32 @@ export async function recordEntryResult(input: {
     throw new Error('COMPETITION_LOSS_NEEDS_LESSON: a loss cannot be recorded without its lesson');
   }
 
-  const row = await queryOne<{ entry_id: string; competition_id: string }>(
-    `update pilot.external_competition_entries
-     set result = $3, lesson_note = $4, updated_at = now()
-     where organization_id = $1 and entry_id = $2 and status = 'entered'
-     returning entry_id, competition_id`,
+  // A cancelled competition takes no FIRST result; correcting a result the
+  // entry already has stays allowed (App Overwatch ruling on #2623), so a
+  // wrong record is never frozen. The guard is in the same statement as the
+  // write, so a cancel cannot slip between a check and the update.
+  const row = await queryOne<{ entry_id: string; competition_id: string; blocked: boolean }>(
+    `with target as (
+       select e.entry_id, e.competition_id, e.result is null and c.status = 'cancelled' as blocked
+         from pilot.external_competition_entries e
+         join pilot.external_competitions c
+           on c.organization_id = e.organization_id and c.competition_id = e.competition_id
+        where e.organization_id = $1 and e.entry_id = $2 and e.status = 'entered'
+          for update of e
+     ), written as (
+       update pilot.external_competition_entries e
+          set result = $3, lesson_note = $4, updated_at = now()
+         from target t
+        where e.organization_id = $1 and e.entry_id = t.entry_id and not t.blocked
+       returning e.entry_id
+     )
+     select t.entry_id, t.competition_id, t.blocked from target t`,
     [input.organizationId, input.entryId, input.result, lessonNote],
   );
+  if (!row) return null;
+  if (row.blocked) {
+    throw new ValidationError('Unsupported entry_id: the competition was cancelled, so a first result cannot be recorded');
+  }
   if (!row) return null;
 
   const listed = await listCompetitionEntries(input.organizationId, row.competition_id);

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
 import { requireRole } from '@/src/server/pilot/access';
+import { SANCTIONING_BODY_MAX } from '@/src/server/pilot/boutRecords';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
@@ -52,12 +53,19 @@ export async function POST(request: NextRequest) {
       throw new ValidationError('competition_date must be YYYY-MM-DD.');
     }
 
+    // The bout side refuses a body over this limit on every linked bout, and
+    // nothing edits the body after the save, so it is refused here (25C-F7).
+    const sanctioningBody = typeof body.sanctioning_body === 'string' ? body.sanctioning_body.trim() : undefined;
+    if (sanctioningBody && sanctioningBody.length > SANCTIONING_BODY_MAX) {
+      throw new ValidationError(`Unsupported sanctioning_body: no longer than ${SANCTIONING_BODY_MAX} characters`);
+    }
+
     const item = await createCompetition({
       organizationId: principal.organizationId,
       competitionName: body.competition_name.trim(),
       competitionDate: body.competition_date,
       location: body.location?.trim(),
-      sanctioningBody: body.sanctioning_body?.trim(),
+      sanctioningBody,
       notes: body.notes,
       createdByAccountId: principal.accountId,
     });
