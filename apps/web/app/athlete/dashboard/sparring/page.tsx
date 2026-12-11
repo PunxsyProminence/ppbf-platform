@@ -27,6 +27,11 @@ function countOrNull(raw: string): number | null {
 }
 
 const RECOVERY_NOTES_MAX_LENGTH = 300;
+/* SPAR-3 PR b (22F-F2; OVERWATCH GO A on #2596): an adult athlete may say who
+   they sparred with, as free text on their own entry. No roster is read and
+   nothing names anybody to them. The server accepts it only from an adult
+   athlete on their own record; the box shows only when it says so. */
+const PARTNER_NOTE_MAX_LENGTH = 80;
 const MINUTES_WORKED_MAX = 120;
 
 /* How the "Punch you threw most" choice reads in a sentence. */
@@ -166,6 +171,8 @@ function buildDeepTrackObservations(input: {
   punchesAbsorbed: number | null;
   focusAchieved: boolean | null;
   recoveryNotes: string;
+  /* '' when blank or not offered: then nothing is sent. */
+  partnerNote: string;
   bodyWeightKg: number | null;
   opponentStance: OpponentStance;
   /* The "Whole session" boxes: null when left blank, never sent as zero. */
@@ -242,6 +249,17 @@ function buildDeepTrackObservations(input: {
     });
   }
 
+  // Blank sends nothing: no observation, never an "unknown" or a zero.
+  const partner = input.partnerNote.trim();
+  if (partner.length > 0) {
+    observations.push({
+      kind: 'sparring_partner_note',
+      value: 1,
+      unit: 'text_present_0_1',
+      dimensions: { partner: partner.slice(0, PARTNER_NOTE_MAX_LENGTH) },
+    });
+  }
+
   return observations;
 }
 
@@ -313,9 +331,10 @@ async function submitDeepTrackObservations(input: {
   /* 21H-F3: a POST with no answer may have stored before the answer was
      lost. Read the entry back before saying anything: each number the read
      lists for this entry is on record. The read lists only the counts Fix a
-     number can change, so a lost contact level, focus, weight or note stays
-     unknown and goes again with the retry, which a stored key answers with
-     the stored row (repository.ts, saveFormulaObservation). */
+     number can change and the partner note, so a lost contact level, focus,
+     weight or recovery note stays unknown and goes again with the retry, which
+     a stored key answers with the stored row (repository.ts,
+     saveFormulaObservation). */
   const lost = toSend.filter((_, index) => results[index].status === 'rejected');
   let confirmed = 0;
   let recheck: DeepTrackResult['recheck'] = 'none';
@@ -410,6 +429,27 @@ function entryObservation(entry: SparringEntry, field: CorrectableField) {
   return entry.observations.find((observation) => (
     observation.kind === spec.kind && isSessionTotal(observation) === spec.sessionTotal
   ));
+}
+
+/** The adult's own note of who they sparred with on this entry, if any. */
+function entryPartner(entry: SparringEntry): string | null {
+  const partner = entry.observations.find((observation) => observation.kind === 'sparring_partner_note')?.dimensions.partner;
+  return typeof partner === 'string' && partner.trim() ? partner.trim() : null;
+}
+
+/** Whether this athlete may name a sparring partner; false when the read fails (the box then stays hidden). */
+async function readPartnerNoteAllowed(subject: string): Promise<boolean> {
+  try {
+    const response = await fetch(
+      `${apiBase()}/api/pilot/shadow/formulas/observations?athlete_id=${encodeURIComponent(subject)}&limit=1`,
+      { method: 'GET', credentials: 'include' },
+    );
+    if (!response.ok) return false;
+    const payload = (await response.json()) as { partner_note_allowed?: unknown };
+    return payload.partner_note_allowed === true;
+  } catch {
+    return false;
+  }
 }
 
 function entryLabel(entry: SparringEntry): string {
@@ -709,6 +749,9 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
               <li key={entry.contextId} className="mat-leather--raised grid gap-[var(--s3)] rounded-[var(--r-md)] p-[var(--s4)]">
                 <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
                   <p className="t-label m-0">{entryLabel(entry)}</p>
+                  {entryPartner(entry) && (
+                    <p className="m-0 w-full text-[length:var(--t-md)] text-[color:var(--bone-200)]">Sparred with: {entryPartner(entry)}</p>
+                  )}
                   {editing !== entry.contextId && (
                     <button
                       type="button"
@@ -821,6 +864,9 @@ export default function SparringTelemetryPage() {
   const [allLanded, setAllLanded] = useState('');
   const [minutesWorked, setMinutesWorked] = useState('');
   const [recoveryNotes, setRecoveryNotes] = useState('');
+  const [partnerNote, setPartnerNote] = useState('');
+  /* Shown only when the server says this is an adult athlete on their own log. */
+  const [partnerNoteAllowed, setPartnerNoteAllowed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [lastSubmitted, setLastSubmitted] = useState('Nothing logged yet');
   /* null shows the not-yet-logged line in the words of whoever holds the page. */
@@ -848,6 +894,7 @@ export default function SparringTelemetryPage() {
     setAllLanded('');
     setMinutesWorked('');
     setRecoveryNotes('');
+    setPartnerNote('');
   }
 
   function chooseAthlete(next: string | null) {
@@ -880,6 +927,7 @@ export default function SparringTelemetryPage() {
           if (payload.athlete_id) {
             setAthleteId(payload.athlete_id);
             setActor('athlete');
+            void readPartnerNoteAllowed(payload.athlete_id).then(setPartnerNoteAllowed);
           }
           return;
         }
@@ -974,6 +1022,7 @@ export default function SparringTelemetryPage() {
       punchesAbsorbed: taken,
       focusAchieved,
       recoveryNotes,
+      partnerNote: actor === 'athlete' && partnerNoteAllowed ? partnerNote : '',
       bodyWeightKg: bodyWeightKg.trim() ? Number(bodyWeightKg) : null,
       opponentStance,
       allThrown: wholeThrown,
@@ -1260,6 +1309,21 @@ export default function SparringTelemetryPage() {
                   <option value="Switch">Switch</option>
                 </select>
               </div>
+
+              {actor === 'athlete' && partnerNoteAllowed && (
+                <div className="field">
+                  <label htmlFor="sparringPartner" className="t-label">Who you sparred with (optional)</label>
+                  <input
+                    id="sparringPartner"
+                    type="text"
+                    autoComplete="off"
+                    maxLength={PARTNER_NOTE_MAX_LENGTH}
+                    value={partnerNote}
+                    onChange={(event) => setPartnerNote(event.target.value)}
+                    className="input input--kiosk"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Four choices, none picked at the start (Overwatch Q2 A on #2307).
@@ -1458,6 +1522,12 @@ export default function SparringTelemetryPage() {
                 <p className="t-label m-0">Their stance</p>
                 <p className="t-data m-0 mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>{opponentStance}</p>
               </div>
+              {actor === 'athlete' && partnerNoteAllowed && partnerNote.trim() && (
+                <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
+                  <p className="t-label m-0">Sparred with</p>
+                  <p className="t-data m-0 mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>{partnerNote.trim()}</p>
+                </div>
+              )}
               <div className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
                 <p className="t-label m-0">Contact</p>
                 <p className="t-data m-0 mt-[var(--s2)]" style={{ fontSize: 'var(--t-lg)' }}>{contactLevelLabel}</p>

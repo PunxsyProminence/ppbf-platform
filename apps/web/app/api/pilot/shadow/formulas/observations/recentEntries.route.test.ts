@@ -2,7 +2,8 @@ import { NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
-import { listRecentSparringEntries, SPARRING_CORRECTABLE_KINDS } from '@/src/server/pilot/formulas/repository';
+import { listRecentSparringEntries, SPARRING_CORRECTABLE_KINDS, SPARRING_ENTRY_KINDS } from '@/src/server/pilot/formulas/repository';
+import { queryOne } from '@/src/server/pilot/db';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { assertShadowRuntimeReadiness } from '@/src/server/pilot/shadowReadiness';
 import * as route from './route';
@@ -40,6 +41,7 @@ const mockRequirePrincipal = jest.mocked(requirePrincipal);
 const mockAssertAccess = jest.mocked(assertActorCanAccessAthlete);
 const mockReadiness = jest.mocked(assertShadowRuntimeReadiness);
 const mockList = jest.mocked(listRecentSparringEntries);
+const mockQueryOne = jest.mocked(queryOne);
 
 function principal(overrides: Partial<PilotPrincipal> = {}): PilotPrincipal {
   return {
@@ -95,6 +97,8 @@ describe('GET /api/pilot/shadow/formulas/observations (recent sparring entries)'
     expect(mockList).toHaveBeenCalledWith({ organizationId: 'org-1', athleteId: 'athlete-1', limit: 5 });
     expect(await response.json()).toEqual({
       ok: true,
+      // No athlete row read back (the db is mocked): an unknown age is a minor.
+      partner_note_allowed: false,
       entries: [{
         contextId: 'sparring_1000',
         observedAt: '2026-10-17T15:00:00.000Z',
@@ -146,5 +150,42 @@ describe('GET /api/pilot/shadow/formulas/observations (recent sparring entries)'
     for (const kind of ['contact_level', 'focus_achieved', 'body_weight', 'recovery_notes']) {
       expect(SPARRING_CORRECTABLE_KINDS).not.toContain(kind);
     }
+  });
+
+  // SPAR-3 PR b (22F-F2; OVERWATCH GO A on #2596): the page offers "Who you
+  // sparred with" only when this says so.
+  describe('SPAR-3 partner_note_allowed', () => {
+    const adultDob = `${new Date().getUTCFullYear() - 30}-01-01`;
+    const minorDob = `${new Date().getUTCFullYear() - 15}-01-01`;
+    const flag = async () => ((await (await route.GET(getRequest('?athlete_id=athlete-1'))).json()) as { partner_note_allowed: unknown }).partner_note_allowed;
+
+    test('true for an adult athlete reading their own entries', async () => {
+      mockQueryOne.mockResolvedValue({ dob: adultDob } as never);
+      expect(await flag()).toBe(true);
+      expect(String(mockQueryOne.mock.calls[0][0])).toContain('deleted_at is null');
+      expect(mockQueryOne.mock.calls[0][1]).toEqual(['org-1', 'athlete-1']);
+    });
+
+    test('false for a minor, an unknown date of birth and no athlete row', async () => {
+      for (const row of [{ dob: minorDob }, { dob: null }, null]) {
+        mockQueryOne.mockResolvedValueOnce(row as never);
+        expect(await flag()).toBe(false);
+      }
+    });
+
+    test('false for staff and for an athlete id that is not their own, with no age read', async () => {
+      for (const who of [principal({ role: 'coach', athleteId: null }), principal({ role: 'organization_admin', athleteId: null }),
+        principal({ athleteId: 'athlete-2' })]) {
+        mockRequirePrincipal.mockResolvedValueOnce(who);
+        mockQueryOne.mockClear();
+        expect(await flag()).toBe(false);
+        expect(mockQueryOne).not.toHaveBeenCalled();
+      }
+    });
+
+    test('the listed kinds add the partner note, which is never offered as a number', () => {
+      expect(SPARRING_ENTRY_KINDS).toContain('sparring_partner_note');
+      expect(SPARRING_CORRECTABLE_KINDS).not.toContain('sparring_partner_note');
+    });
   });
 });
