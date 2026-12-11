@@ -20,6 +20,8 @@ jest.mock('@/src/server/pilot/medicalRestrictions', () => ({
   assertCompetitionClearOfMedicalRestriction: async () => undefined,
 }));
 
+jest.mock('./audit', () => ({ writePilotAuditEvent: jest.fn() }));
+
 jest.mock('./db', () => ({
   query: jest.fn(async () => []),
   queryOne: jest.fn(async () => null),
@@ -315,20 +317,23 @@ describe('verifyCompletion', () => {
   // completion_id alone. A completion_id is not a secret, so that path let a
   // caller in one gym flip a record in another. These pin the scope shut.
   test('scopes the update by organization, not by completion id alone', async () => {
+    currentClient.query.mockResolvedValueOnce({ rows: [{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }] }); // the row, read for update
     await verifyCompletion('c-1', 'coach-1', true, 'org-1');
 
-    const [sql, params] = currentClient.query.mock.calls[0];
+    const [sql, params] = currentClient.query.mock.calls[1];
     expect(sql).toContain('organization_id = $5');
     expect(params).toContain('org-1');
   });
 
   test('never issues an update that matches on completion_id alone', async () => {
+    currentClient.query.mockResolvedValueOnce({ rows: [{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }] });
     await verifyCompletion('c-1', 'coach-1', false, 'org-1');
 
     // The unscoped statement was a single line ending at the completion id.
     // If it ever comes back, this fails rather than waiting for a breach.
-    const [sql] = currentClient.query.mock.calls[0];
-    expect(sql).not.toMatch(/where\s+completion_id\s*=\s*\$4\s*(returning|$)/i);
+    for (const [sql] of currentClient.query.mock.calls) {
+      expect(sql).not.toMatch(/where\s+completion_id\s*=\s*\$4\s*(returning|$)/i);
+    }
   });
 
   // A completion in another gym must be indistinguishable from one that does
@@ -345,6 +350,7 @@ describe('verifyCompletion', () => {
   // same transaction, and the recount must leave disputed logs out.
   test('a dispute recomputes the assignment in the same transaction, counting no disputed log', async () => {
     currentClient.query
+      .mockResolvedValueOnce({ rows: [{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }] })
       .mockResolvedValueOnce({ rows: [{ completion_id: 'c-1', assignment_id: 'a-1', verification_status: 'disputed' }] })
       .mockResolvedValueOnce({ rows: [{ frequency_per_week: 1, status: 'completed' }] })
       .mockResolvedValueOnce({ rows: [{ n: '0' }] });
@@ -352,9 +358,9 @@ describe('verifyCompletion', () => {
     await verifyCompletion('c-1', 'coach-1', false, 'org-1');
 
     expect(mockWithTransaction).toHaveBeenCalledTimes(1);
-    const [countSql] = currentClient.query.mock.calls[2];
+    const [countSql] = currentClient.query.mock.calls[3];
     expect(countSql).toMatch(/verification_status\s*<>\s*'disputed'/);
-    const [updateSql, updateParams] = currentClient.query.mock.calls[3];
+    const [updateSql, updateParams] = currentClient.query.mock.calls[4];
     expect(updateSql).toContain('update pilot.drill_assignments');
     // Completed work with nothing counted left reopens as assigned at 0%.
     expect(updateParams).toEqual([0, 'assigned', 'org-1', 'a-1']);
@@ -362,13 +368,14 @@ describe('verifyCompletion', () => {
 
   test('completed work a dispute drops under 100% reopens as in progress', async () => {
     currentClient.query
+      .mockResolvedValueOnce({ rows: [{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }] })
       .mockResolvedValueOnce({ rows: [{ completion_id: 'c-2', assignment_id: 'a-1', verification_status: 'disputed' }] })
       .mockResolvedValueOnce({ rows: [{ frequency_per_week: 2, status: 'completed' }] })
       .mockResolvedValueOnce({ rows: [{ n: '1' }] });
 
     await verifyCompletion('c-2', 'coach-1', false, 'org-1');
 
-    expect(currentClient.query.mock.calls[3][1]).toEqual([50, 'in_progress', 'org-1', 'a-1']);
+    expect(currentClient.query.mock.calls[4][1]).toEqual([50, 'in_progress', 'org-1', 'a-1']);
   });
 });
 
@@ -630,6 +637,7 @@ describe('recordCompletion reps (20C-F6)', () => {
 describe('verifyCompletion: the step state follows the counting completions (20C-F5)', () => {
   async function flip(verified: boolean, status: string, counted: number) {
     currentClient.query
+      .mockResolvedValueOnce({ rows: [{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }] })
       .mockResolvedValueOnce({ rows: [{ completion_id: 'c1', assignment_id: 'asg-1' }] }) // the flip
       .mockResolvedValueOnce({ rows: [{ frequency_per_week: null, status, issued_step: true }] }) // lock
       .mockResolvedValueOnce({ rows: [{ n: String(counted) }] }); // count of non-disputed
@@ -643,6 +651,7 @@ describe('verifyCompletion: the step state follows the counting completions (20C
   });
   test('a plain assignment in progress with every log disputed also goes back to assigned', async () => {
     currentClient.query
+      .mockResolvedValueOnce({ rows: [{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }] })
       .mockResolvedValueOnce({ rows: [{ completion_id: 'c1', assignment_id: 'asg-1' }] })
       .mockResolvedValueOnce({ rows: [{ frequency_per_week: 2, status: 'in_progress', issued_step: false }] })
       .mockResolvedValueOnce({ rows: [{ n: '0' }] });
@@ -658,6 +667,7 @@ describe('verifyCompletion: the step state follows the counting completions (20C
   });
   test('disputing the completion that finished a plain assignment takes it back to assigned', async () => {
     currentClient.query
+      .mockResolvedValueOnce({ rows: [{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }] })
       .mockResolvedValueOnce({ rows: [{ completion_id: 'c1', assignment_id: 'asg-1' }] })
       .mockResolvedValueOnce({ rows: [{ frequency_per_week: 1, status: 'completed', issued_step: false }] })
       .mockResolvedValueOnce({ rows: [{ n: '0' }] });
@@ -667,6 +677,7 @@ describe('verifyCompletion: the step state follows the counting completions (20C
   });
   test('a step with another counting completion is not reset by a dispute', async () => {
     currentClient.query
+      .mockResolvedValueOnce({ rows: [{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }] })
       .mockResolvedValueOnce({ rows: [{ completion_id: 'c1', assignment_id: 'asg-1' }] })
       .mockResolvedValueOnce({ rows: [{ frequency_per_week: null, status: 'in_progress', issued_step: false }] })
       .mockResolvedValueOnce({ rows: [{ n: '2' }] });

@@ -41,6 +41,18 @@ const SESSION_PATH = '/api/pilot/auth/session';
 
 const submittedObservations: Array<Record<string, unknown>> = [];
 
+/* SPAR-3 PR b: an athlete's page reads partner_note_allowed once on load
+   (GET observations, limit=1). The mocks answer that read here, "not allowed"
+   unless a test says otherwise, so they keep counting only the reads and saves
+   they were written for. */
+function isPartnerFlagRead(input: RequestInfo | URL): boolean {
+  const url = String(input);
+  return url.includes('/api/pilot/shadow/formulas/observations?') && url.endsWith('&limit=1');
+}
+function partnerFlagAnswer(allowed = false): Response {
+  return { ok: true, json: async () => ({ ok: true, partner_note_allowed: allowed, entries: [] }) } as Response;
+}
+
 function mockFetch(
   observationOk: (index: number) => boolean,
   // What the observations API answers with. Defaults to the empty object the
@@ -65,6 +77,8 @@ function mockFetch(
         json: async () => ({ authenticated: true, role: 'athlete', account_id: 'acct-athlete-001', athlete_id: 'athlete-001' }),
       } as Response;
     }
+
+    if (isPartnerFlagRead(input)) return partnerFlagAnswer();
 
     if (typeof init?.body === 'string') {
       submittedObservations.push(JSON.parse(init.body) as Record<string, unknown>);
@@ -691,6 +705,7 @@ describe('fix a number', () => {
           json: async () => ({ authenticated: true, role: 'athlete', account_id: 'acct-athlete-001', athlete_id: 'athlete-001' }),
         } as Response;
       }
+      if (isPartnerFlagRead(input)) return partnerFlagAnswer();
       if (init?.method === 'GET') {
         gets.push(String(input));
         return { ok: true, json: async () => ({ ok: true, entries: [ENTRY] }) } as Response;
@@ -1110,6 +1125,8 @@ describe('SPAR-2', () => {
     role?: 'athlete' | 'coach';
     answer?: (body: Record<string, unknown>, index: number) => Answer;
     entries?: unknown[];
+    /* SPAR-3 PR b: what the load-time read says of the partner box. */
+    partnerAllowed?: boolean;
   } = {}) {
     posts = [];
     gets = [];
@@ -1126,6 +1143,7 @@ describe('SPAR-2', () => {
       if (url.includes('/api/pilot/coach/athletes')) {
         return { ok: true, json: async () => ({ ok: true, items: ROSTER }) } as Response;
       }
+      if (isPartnerFlagRead(input)) return partnerFlagAnswer(options.partnerAllowed);
       if (init?.method === 'GET') {
         gets.push(url);
         return { ok: true, json: async () => ({ ok: true, entries: options.entries ?? [] }) } as Response;
@@ -1374,7 +1392,7 @@ describe('SPAR-2', () => {
     const realFetch = global.fetch;
     let reads = 0;
     global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'GET' && reads++ === 0) await firstRead;
+      if (init?.method === 'GET' && !isPartnerFlagRead(input) && reads++ === 0) await firstRead;
       return realFetch(input, init);
     }) as unknown as typeof fetch;
     const show = () => screen.getByRole('button', { name: /Show recent entries|Loading/ }) as HTMLButtonElement;
@@ -1527,6 +1545,7 @@ describe('SPAR-2b', () => {
       if (url.includes('/api/pilot/coach/athletes')) {
         return { ok: true, json: async () => ({ ok: true, items: ROSTER }) } as Response;
       }
+      if (isPartnerFlagRead(input)) return partnerFlagAnswer();
       if (init?.method === 'GET') {
         gets.push(url);
         const listed = options.entries ? options.entries(stored) : [];
@@ -1858,5 +1877,136 @@ describe('SPAR-2b', () => {
       await within(section()).findByText('No answer came back for that fix. The numbers below are what is on record now; check them before fixing again.');
       expect(gets).toHaveLength(2);
     });
+  });
+});
+
+// SPAR-3 PR b (22F-F2; OVERWATCH GO A on #2596): an adult athlete can say who
+// they sparred with, as free text on their own entry, without seeing anybody's
+// name. The box shows only when the server says this is an adult athlete on
+// their own log; blank sends nothing; no roster is read.
+describe('SPAR-3 PR b: the adult names a sparring partner', () => {
+  const LABEL = 'Who you sparred with (optional)';
+
+  function installPartner(options: {
+    role?: 'athlete' | 'coach';
+    allowed?: boolean;
+    flagFails?: boolean;
+    entries?: unknown[];
+  } = {}) {
+    const calls: string[] = [];
+    const posted: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.endsWith(SESSION_PATH)) {
+        return {
+          ok: true,
+          json: async () => (options.role === 'coach'
+            ? { authenticated: true, role: 'coach', athlete_id: null }
+            : { authenticated: true, role: 'athlete', athlete_id: 'athlete-001' }),
+        } as Response;
+      }
+      if (url.includes('/api/pilot/coach/athletes')) {
+        return { ok: true, json: async () => ({ ok: true, items: [] }) } as Response;
+      }
+      if (isPartnerFlagRead(input)) {
+        return options.flagFails
+          ? { ok: false, status: 500, json: async () => ({ ok: false }) } as Response
+          : partnerFlagAnswer(options.allowed ?? true);
+      }
+      if (init?.method === 'GET') {
+        return { ok: true, json: async () => ({ ok: true, entries: options.entries ?? [] }) } as Response;
+      }
+      posted.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return { ok: true, json: async () => ({ ok: true }) } as Response;
+    }) as unknown as typeof fetch;
+    return { calls, posted };
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('an adult sees the box beside the stance, capped at 80 characters, and no roster is read', async () => {
+    const { calls } = installPartner();
+    render(<SparringTelemetryPage />);
+    const box = await screen.findByLabelText(LABEL) as HTMLInputElement;
+    expect(box.maxLength).toBe(80);
+    expect(calls.filter(isPartnerFlagRead)).toEqual([expect.stringContaining('athlete_id=athlete-001')]);
+    expect(calls.some((url) => url.includes('/api/pilot/coach/athletes') || url.includes('/api/pilot/athletes/list'))).toBe(false);
+  });
+
+  test('a name is sent once, trimmed, as its own partner note, and shown back', async () => {
+    const { posted } = installPartner();
+    const { container } = render(<SparringTelemetryPage />);
+    fireEvent.change(await screen.findByLabelText(LABEL), { target: { value: '  Sam from Tuesdays  ' } });
+    expect(screen.getByText('Sparred with')).toBeTruthy();
+    const submit = screen.getByRole('button', { name: 'Log This Session' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await screen.findByText('Saved to your training record.');
+
+    const notes = posted.filter((body) => body.kind === 'sparring_partner_note');
+    expect(notes).toEqual([expect.objectContaining({
+      athleteId: 'athlete-001', value: 1, unit: 'text_present_0_1', dimensions: { partner: 'Sam from Tuesdays' },
+    })]);
+    // The name rides on nothing else.
+    for (const body of posted.filter((item) => item.kind !== 'sparring_partner_note')) {
+      expect(JSON.stringify(body)).not.toContain('Sam from Tuesdays');
+    }
+  });
+
+  test('a blank box sends no partner note at all', async () => {
+    const { posted } = installPartner();
+    const { container } = render(<SparringTelemetryPage />);
+    fireEvent.change(await screen.findByLabelText(LABEL), { target: { value: '   ' } });
+    const submit = screen.getByRole('button', { name: 'Log This Session' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await screen.findByText('Saved to your training record.');
+    expect(posted.length).toBeGreaterThan(0);
+    expect(posted.some((body) => body.kind === 'sparring_partner_note')).toBe(false);
+  });
+
+  test('not offered when the server says no (a minor, an unknown age) or the read fails', async () => {
+    for (const options of [{ allowed: false }, { flagFails: true }]) {
+      const { calls } = installPartner(options);
+      const { unmount } = render(<SparringTelemetryPage />);
+      await screen.findByRole('button', { name: 'Log This Session' });
+      await waitFor(() => expect(calls.some(isPartnerFlagRead)).toBe(true));
+      expect(screen.queryByLabelText(LABEL)).toBeNull();
+      expect(screen.queryByText('Sparred with')).toBeNull();
+      unmount();
+    }
+  });
+
+  test('staff holding the page are never offered it, and the flag is not read for them', async () => {
+    const { calls } = installPartner({ role: 'coach' });
+    render(<SparringTelemetryPage />);
+    await screen.findByLabelText('Which athlete is this for');
+    expect(screen.queryByLabelText(LABEL)).toBeNull();
+    expect(calls.some(isPartnerFlagRead)).toBe(false);
+  });
+
+  test('a recent entry shows who the adult sparred with, and the name is never a number to fix', async () => {
+    installPartner({
+      entries: [{
+        contextId: 'sparring_1000',
+        observedAt: '2026-10-17T15:00:00.000Z',
+        observations: [
+          { observationId: 'obs-taken', kind: 'punch_absorbed', value: 3, unit: 'count', dimensions: { opponentStance: 'Orthodox' }, observedAt: '2026-10-17T15:00:00.000Z' },
+          { observationId: 'obs-partner', kind: 'sparring_partner_note', value: 1, unit: 'text_present_0_1', dimensions: { partner: 'Sam' }, observedAt: '2026-10-17T15:00:00.000Z' },
+        ],
+      }],
+    });
+    render(<SparringTelemetryPage />);
+    const show = () => screen.getByRole('button', { name: 'Show recent entries' }) as HTMLButtonElement;
+    await waitFor(() => expect(show().disabled).toBe(false));
+    fireEvent.click(show());
+    const section = screen.getByRole('region', { name: 'Fix a number' });
+    expect(await within(section).findByText('Sparred with: Sam')).toBeTruthy();
+    fireEvent.click(within(section).getByRole('button', { name: 'Fix' }));
+    expect(within(section).queryByDisplayValue('Sam')).toBeNull();
+    expect(within(section).getByLabelText('Punches taken')).toBeTruthy();
   });
 });

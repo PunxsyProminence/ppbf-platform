@@ -24,6 +24,20 @@ import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
+// MENTOR-1 PR b: getTally runs their real SQL against the embedded database below.
+let activeClient: Client | null = null;
+jest.mock('./db', () => ({
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows;
+  }),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows[0] ?? null;
+  }),
+}));
+import { getTally } from './onePercentClub';
+
 jest.setTimeout(180_000);
 
 const PG_USER = 'postgres';
@@ -745,6 +759,64 @@ describe('achievements runner readiness assertion', () => {
       await applyAchievementsMigration(client, achievementsSql);
       await applyAchievementsMigration(client, achievementsSql);
     } finally {
+      await client.end();
+    }
+  });
+});
+
+describe('MENTOR-1 PR b: the majority counts current staff only (real SQL)', () => {
+  test('votes from staff who left are not counted on either side, and stay stored', async () => {
+    const client = await freshDatabase('one_percent_club_current_staff');
+    activeClient = client;
+    try {
+      await client.query(migrationSql);
+      // Current staff: the admin, the coach, and one more coach = 3 eligible.
+      // Gone: a deactivated coach, a deactivated admin, and an account now an athlete.
+      await client.query(
+        `insert into pilot.accounts (account_id, role, organization_id, auth_provider, active_flag) values
+           ('acct-coach-2', 'coach', $1, 'microsoft', true),
+           ('acct-left-coach', 'coach', $1, 'microsoft', false),
+           ('acct-left-admin', 'organization_admin', $1, 'microsoft', false),
+           ('acct-now-athlete', 'athlete', $1, 'microsoft', true)`,
+        [ORG_ID],
+      );
+      await client.query(
+        `insert into pilot.one_percent_nominations
+           (organization_id, nomination_id, athlete_id, source, nominated_by_account_id, nominated_by_role, expires_at)
+         values ($1, 'nom-1', $2, 'coach_nomination', $3, 'coach', now() + interval '30 days')`,
+        [ORG_ID, ATHLETE_ID, COACH_ID],
+      );
+      const vote = (account: string, role: string, v: string) => client.query(
+        `insert into pilot.one_percent_votes (organization_id, nomination_id, voter_account_id, voter_role, vote)
+         values ($1, 'nom-1', $2, $3, $4)`,
+        [ORG_ID, account, role, v],
+      );
+      // Two yes from people who left (and one who is no longer staff), one current yes, one leaver's no.
+      await vote('acct-left-coach', 'coach', 'yes');
+      await vote('acct-left-admin', 'organization_admin', 'yes');
+      await vote('acct-now-athlete', 'coach', 'yes');
+      await vote(COACH_ID, 'coach', 'yes');
+      await vote('acct-coach-2', 'coach', 'no');
+
+      expect(await getTally(ORG_ID, 'nom-1')).toEqual({
+        eligible_count: 3, yes_count: 1, no_count: 1, majority_reached: false,
+      });
+
+      // A second current yes is 2 of 3: a majority of current staff.
+      await client.query(
+        `update pilot.one_percent_votes set vote = 'yes' where organization_id = $1 and voter_account_id = 'acct-coach-2'`,
+        [ORG_ID],
+      );
+      expect((await getTally(ORG_ID, 'nom-1')).majority_reached).toBe(true);
+
+      // Nothing was removed: every stored vote still reads back.
+      const stored = await client.query(
+        `select count(*)::int as n from pilot.one_percent_votes where organization_id = $1 and nomination_id = 'nom-1'`,
+        [ORG_ID],
+      );
+      expect(stored.rows[0].n).toBe(5);
+    } finally {
+      activeClient = null;
       await client.end();
     }
   });
