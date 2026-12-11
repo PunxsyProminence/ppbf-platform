@@ -367,6 +367,10 @@ beforeEach(() => {
     if (createDropped && sessionListFailsAfterDrop && url.includes('/api/pilot/sessions/list')) {
       throw new TypeError('Failed to fetch');
     }
+    // The athlete's own coach reviews (COACHREVIEWS-1): none unless a case says otherwise.
+    if (url.includes('/api/pilot/coach-reviews/list')) {
+      return { ok: true, status: 200, json: async () => ({ items: [] }) } as unknown as Response;
+    }
     if (url.includes('/api/pilot/sessions/get') && sessionGetAnswer) {
       const answer = sessionGetAnswer;
       return { ok: answer.status < 400, status: answer.status, json: async () => answer.body } as unknown as Response;
