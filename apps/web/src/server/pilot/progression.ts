@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { query, queryOne, withTransaction } from './db';
 import { assertDrillMeetsCueRule } from './drills';
 import { ConflictError, ForbiddenError, ValidationError } from './errors';
+import type { PilotRole } from './contracts';
 import { assertDrillClearOfMedicalRestriction } from './medicalRestrictions';
 import { writePilotAuditEvent } from './audit';
 import { randomUUID } from 'node:crypto';
@@ -927,6 +928,94 @@ export async function getAthleteGapDetectionSources(
   }
 
   return query<{ gap_id: string; detected_from: string | null }>(sql, params);
+}
+
+/**
+ * Staff move a gap on (TRAIN-3 PR b, 22C-F8). Three actions, one function,
+ * never a free status write:
+ *   defer    identified | assigned | in_progress -> deferred
+ *   complete identified | assigned | in_progress -> completed (final)
+ *   reopen   deferred -> identified, or assigned when the gap still has open
+ *            drill work (assigned | in_progress)
+ * Pressing defer on a deferred gap, or complete on a completed one, is a repeat
+ * of a press that already landed: it answers with the gap as it is and writes
+ * nothing. Anything else is refused. The gap's drill assignments are not
+ * touched. One audit row per real move keeps from/to, so a reopen never hides
+ * the earlier deferral. Returns null when the gap is not in this organization
+ * under this athlete (the route renders that as not found).
+ */
+export type GapMoveAction = 'defer' | 'complete' | 'reopen';
+
+export function gapMoveRefused(from: string, action: GapMoveAction): ConflictError {
+  const sentence =
+    from === 'completed'
+      ? 'This gap is already marked done, so it cannot be moved again.'
+      : action === 'reopen'
+        ? 'Only a deferred gap can be reopened.'
+        : 'This gap cannot be moved from where it is now.';
+  return new ConflictError(sentence, 'GAP_MOVE_REFUSED');
+}
+
+export async function moveProgressionGap(params: {
+  organizationId: string;
+  gapId: string;
+  athleteId: string;
+  action: GapMoveAction;
+  actorAccountId: string;
+  actorRole: PilotRole;
+}): Promise<ProgressionGap | null> {
+  return withTransaction(async (client) => {
+    const read = await client.query<ProgressionGap>(
+      `select gap_id, athlete_id, gap_type, gap_description, severity, status, created_at
+       from pilot.progression_gaps
+       where organization_id = $1 and gap_id = $2 and athlete_id = $3
+       for update`,
+      [params.organizationId, params.gapId, params.athleteId],
+    );
+    const gap = read.rows[0];
+    if (!gap) {
+      return null;
+    }
+    const from = gap.status;
+    const open = from === 'identified' || from === 'assigned' || from === 'in_progress';
+
+    if (params.action === 'defer' && from === 'deferred') return gap;
+    if (params.action === 'complete' && from === 'completed') return gap;
+
+    let to: ProgressionGap['status'];
+    if (params.action === 'reopen') {
+      if (from !== 'deferred') throw gapMoveRefused(from, params.action);
+      const openWork = await client.query<{ n: string }>(
+        `select count(*)::text as n from pilot.drill_assignments
+         where organization_id = $1 and gap_id = $2 and status in ('assigned', 'in_progress')`,
+        [params.organizationId, params.gapId],
+      );
+      to = Number(openWork.rows[0]?.n ?? 0) > 0 ? 'assigned' : 'identified';
+    } else {
+      if (!open) throw gapMoveRefused(from, params.action);
+      to = params.action === 'defer' ? 'deferred' : 'completed';
+    }
+
+    const updated = await client.query<ProgressionGap>(
+      `update pilot.progression_gaps set status = $1, updated_at = now()
+       where organization_id = $2 and gap_id = $3
+       returning gap_id, athlete_id, gap_type, gap_description, severity, status, created_at`,
+      [to, params.organizationId, params.gapId],
+    );
+    await writePilotAuditEvent(
+      {
+        event_type: 'update',
+        actor_account_id: params.actorAccountId,
+        actor_role: params.actorRole,
+        organization_id: params.organizationId,
+        entity_type: 'progression_gap',
+        entity_id: params.gapId,
+        details: { action: params.action, from_status: from, to_status: to, athlete_id: params.athleteId },
+      },
+      client as unknown as PoolClient,
+    );
+    return updated.rows[0];
+  });
 }
 
 export async function getProgressionGapById(

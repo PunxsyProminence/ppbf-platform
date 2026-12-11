@@ -13222,6 +13222,36 @@
     }
   },
   {
+    "id": "app/api/pilot/progression/gaps/status/route.ts#POST",
+    "method": "POST",
+    "path": "/api/pilot/progression/gaps/status",
+    "gate": "requirePrincipal + requireRole([coach,admin,organization_admin]) + assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Staff defer, complete or reopen a training gap (route.ts). Role gate, then reach check on the gap own athlete_id; mismatch or refusal returns 404. Org taken from session. One audit row per move.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/progression/suggestions/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/progression/suggestions",
