@@ -4,6 +4,7 @@ import { query, queryOne, withTransaction } from './db';
 import { assertDrillMeetsCueRule } from './drills';
 import { ConflictError, ForbiddenError, ValidationError } from './errors';
 import { assertDrillClearOfMedicalRestriction } from './medicalRestrictions';
+import { writePilotAuditEvent } from './audit';
 import { randomUUID } from 'node:crypto';
 
 // severity is a text column, so `order by severity desc` sorts alphabetically
@@ -625,9 +626,17 @@ export async function recordCompletion(params: {
   athleteId: string;
   repsCompleted?: number;
   notes?: string;
+  /**
+   * One client-made UUID per intended save (TRAIN-3, 22C-F11). A retry after a
+   * lost reply sends the same key and is the same completion: no second row,
+   * no second count. Absent: every call is a new completion, as before.
+   */
+  completionKey?: string;
 }): Promise<AssignmentCompletion> {
   // Using crypto.randomUUID for secure randomness
-  const completionId = `completion_${Date.now()}_${randomUUID().substring(0, 8)}`;
+  const completionId = params.completionKey
+    ? `completion_${params.completionKey}`
+    : `completion_${Date.now()}_${randomUUID().substring(0, 8)}`;
   const now = new Date().toISOString();
 
   // Insert and percentage update must commit together: a completion that does
@@ -655,6 +664,50 @@ export async function recordCompletion(params: {
        for update`,
       [params.organizationId, params.assignmentId],
     );
+    // A REPEAT OF A SAVE THAT ALREADY LANDED (22C-F11) is answered from the
+    // stored row, before the cancelled-work and restriction checks: it was
+    // saved when it passed them, and a lost reply is not a new log. The
+    // assignment lock above serialises two sends of the same key. The row is
+    // the same save only when organization, assignment, athlete, reps and
+    // notes all match; anything else under that key is a conflict, so a key
+    // cannot be used to read or overwrite another record.
+    if (params.completionKey) {
+      const stored = await client.query<AssignmentCompletion & {
+        organization_id: string;
+        athlete_id: string;
+      }>(
+        `select completion_id, organization_id, assignment_id, athlete_id, completed_at, reps_completed,
+                notes, verification_status, verified_at
+         from pilot.assignment_completions
+         where completion_id = $1`,
+        [completionId],
+      );
+      const row = stored.rows[0];
+      if (row) {
+        if (
+          row.organization_id !== params.organizationId
+          || row.assignment_id !== params.assignmentId
+          || row.athlete_id !== params.athleteId
+          || row.reps_completed !== (typeof params.repsCompleted === 'number' ? params.repsCompleted : null)
+          || row.notes !== (params.notes || '')
+        ) {
+          throw new ConflictError(
+            'That save id is already used for a different log. Try the save again.',
+            'COMPLETION_KEY_REUSED',
+          );
+        }
+        return {
+          completion_id: row.completion_id,
+          assignment_id: row.assignment_id,
+          completed_at: row.completed_at,
+          reps_completed: row.reps_completed,
+          notes: row.notes,
+          verification_status: row.verification_status,
+          verified_at: row.verified_at,
+        };
+      }
+    }
+
     if (locked.rows[0]?.status === 'cancelled') {
       throw completionOnCancelledWork();
     }
@@ -749,6 +802,24 @@ export async function verifyCompletion(
   // (touchAssignmentProgress). No lock cycle: no other writer holds the
   // assignment lock while waiting on an existing completion row.
   return withTransaction(async (client) => {
+    // TRAIN-AUDIT-1: the row as it stood, read for update, so the audit row
+    // names what it changed from and who held it before.
+    const before = await client.query<{
+      athlete_id: string;
+      verification_status: string;
+      verified_by_account_id: string | null;
+      verified_at: string | null;
+    }>(
+      `select athlete_id, verification_status, verified_by_account_id, verified_at
+       from pilot.assignment_completions
+       where completion_id = $1 and organization_id = $2
+       for update`,
+      [completionId, organizationId],
+    );
+    const prior = before.rows[0];
+    if (!prior) {
+      return null;
+    }
     const result = await client.query<AssignmentCompletion>(
       `update pilot.assignment_completions
        set verification_status = $1, verified_by_account_id = $2, verified_at = $3
@@ -758,6 +829,29 @@ export async function verifyCompletion(
     );
     const row = result.rows[0] ?? null;
     if (row) {
+      // One row per verify and per dispute, even when nothing changed. The
+      // live columns keep only the latest verifier; this row keeps the one
+      // before. The actor's role is not known to this writer, so it is null.
+      await writePilotAuditEvent(
+        {
+          event_type: 'update',
+          actor_account_id: verifiedByAccountId,
+          actor_role: null,
+          organization_id: organizationId,
+          entity_type: 'assignment_completion',
+          entity_id: completionId,
+          details: {
+            action: verified ? 'verify' : 'dispute',
+            from_status: prior.verification_status,
+            to_status: status,
+            previous_verifier_account_id: prior.verified_by_account_id,
+            previous_verified_at: prior.verified_at,
+            assignment_id: row.assignment_id,
+            athlete_id: prior.athlete_id,
+          },
+        },
+        client as unknown as PoolClient,
+      );
       await touchAssignmentProgress(client, organizationId, row.assignment_id);
     }
     return row;

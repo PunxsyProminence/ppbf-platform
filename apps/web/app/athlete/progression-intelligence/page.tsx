@@ -390,6 +390,9 @@ export default function AthleteProgressionIntelligencePage() {
   // One log per press (#1529): a ref, because two presses in one tick both
   // read the same `logBusy` and both got through.
   const logBusyRef = useRef(false);
+  // TRAIN-3 (22C-F11): one id per intended save, kept until that save lands, so a retry after a
+  // lost reply is the same completion. A different drill, count or note is a different save.
+  const logKeyRef = useRef<{ signature: string; key: string } | null>(null);
   // The drill opened from one assignment, if any. GET only -- see useDrillOpener.
   const drillOpener = useDrillOpener();
   const assignmentContextRef = useRef<HTMLElement | null>(null);
@@ -550,6 +553,11 @@ export default function AthleteProgressionIntelligencePage() {
       };
       if (logReps.trim()) body.reps_completed = Number(logReps);
       if (logNotes.trim()) body.notes = logNotes.trim();
+      const signature = JSON.stringify([assignmentId, body.reps_completed ?? null, body.notes ?? null]);
+      if (logKeyRef.current?.signature !== signature) {
+        logKeyRef.current = { signature, key: crypto.randomUUID() };
+      }
+      body.completion_key = logKeyRef.current.key;
 
       const res = await fetch(`${apiBase()}/api/pilot/progression/completions`, {
         credentials: 'include',
@@ -565,6 +573,7 @@ export default function AthleteProgressionIntelligencePage() {
         // their reps. It rides on `cause` to the log instead.
         throw new Error(LOG_DID_NOT_SAVE, { cause: { status: res.status, detail } });
       }
+      logKeyRef.current = null;
       setLoggingAssignmentId(null);
       setLogReps('');
       setLogNotes('');
