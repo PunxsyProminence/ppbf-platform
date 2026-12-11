@@ -8842,6 +8842,35 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/sparring-exposure/route.ts#PATCH",
+    "method": "PATCH",
+    "path": "/api/pilot/coach/sparring-exposure",
+    "gate": "requirePrincipal + requireRole(VOID_ROLES: organization_admin/admin, by the session's role, before the body or row is read) + assertActorCanAccessAthlete (on the stored segment's athlete; a refusal answers 404)",
+    "rolesAdmitted": [
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": true,
+    "coachReachRule": "n/a",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Marks one sparring segment entered in error with a required reason (lane SPAR-3 PR a, 22F-F5): voidSparringExposure in sparringExposure.ts, a guarded set-once UPDATE and one audit row in one transaction. The row is kept; every count and the cap check leave it out. Raises and retracts no flag.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/test-day/route.ts#POST",
     "method": "POST",
     "path": "/api/pilot/coach/test-day",
