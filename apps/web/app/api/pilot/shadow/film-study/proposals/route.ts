@@ -16,6 +16,7 @@ import { assertVideoConcernsAthlete } from '@/src/server/pilot/videoAthleteScope
 
 import { accessibleAthleteIds, assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { listFilmStudyProposalEscalations } from '@/src/server/pilot/compliance';
 import { writeUnderFilmStudyConsent } from '@/src/server/pilot/filmStudyConsent';
 import { isUuid, jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import {
@@ -79,7 +80,22 @@ export async function GET(request: NextRequest) {
       athleteIds,
     });
 
-    return NextResponse.json({ ok: true, proposals });
+    // VIDSTATE-1 (14E-F5): each proposal carries the filings already made
+    // from it, so a reload shows it as escalated instead of offering Escalate
+    // again. Read only for the proposals above, which are already limited to
+    // athletes this reader may reach; only the rule name and severity travel.
+    const escalations = await listFilmStudyProposalEscalations(
+      principal.organizationId,
+      proposals.map((proposal) => proposal.proposal_id),
+    );
+
+    return NextResponse.json({
+      ok: true,
+      proposals: proposals.map((proposal) => ({
+        ...proposal,
+        escalations: escalations.get(proposal.proposal_id) ?? [],
+      })),
+    });
   } catch (error) {
     return jsonError(error);
   }

@@ -1275,9 +1275,60 @@ describe('escalating a proposal to Compliance', () => {
     expect(screen.getByRole('button', { name: 'Escalate to Compliance' })).toBeTruthy();
   });
 
-  // After a reload the row offers Escalate again; the server refuses a second
-  // filing under the same rule, and the coach reads why.
-  test('an observation already filed under the chosen rule shows the server\'s sentence, not a success', async () => {
+  // VIDSTATE-1 (14E-F5): a filing made on an earlier visit comes back on the
+  // proposal, so a reload shows it as filed and offers no second Escalate.
+  test('after a reload, a proposal the server says is escalated shows Filed and no Escalate', async () => {
+    let called = false;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => [proposal({ escalations: [{ rule_name: 'Physical Injury Prevention', severity: 'critical' }] })],
+      complianceRules: rulesResponse,
+      onFileViolation: () => { called = true; },
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    await screen.findByText(/Filed as a compliance violation under “Physical Injury Prevention” \(critical\)\. This observation still needs its own verdict\./);
+    expect(screen.queryByRole('button', { name: 'Escalate to Compliance' })).toBeNull();
+    expect(screen.queryByLabelText(RULE_LABEL)).toBeNull();
+    // Still not a verdict: the three exits stay.
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeTruthy();
+    expect(called).toBe(false);
+  });
+
+  test('a proposal filed under two rules names both', async () => {
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => [proposal({ escalations: [
+        { rule_name: 'Physical Injury Prevention', severity: 'critical' },
+        { rule_name: 'Proper Technique & Form', severity: 'high' },
+      ] })],
+      complianceRules: rulesResponse,
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    await screen.findByText(/under “Physical Injury Prevention” \(critical\), “Proper Technique & Form” \(high\)\./);
+    expect(screen.queryByRole('button', { name: 'Escalate to Compliance' })).toBeNull();
+  });
+
+  test('a proposal with no filings still offers Escalate', async () => {
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => [proposal({ escalations: [] })],
+      complianceRules: rulesResponse,
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    expect(await screen.findByRole('button', { name: 'Escalate to Compliance' })).toBeTruthy();
+    expect(screen.queryByText(/Filed as a compliance violation/)).toBeNull();
+  });
+
+  // A filing another coach made after this page loaded: the server refuses a
+  // second record under the same rule (409), and the row now says it is filed
+  // instead of showing an error and leaving Escalate up.
+  test('a 409 already-filed answer shows the row as filed, with no error and no second Escalate', async () => {
     global.fetch = mockFetch({
       videos: () => [],
       proposals: () => [proposal()],
@@ -1294,8 +1345,9 @@ describe('escalating a proposal to Compliance', () => {
     fireEvent.change(await screen.findByLabelText(RULE_LABEL), { target: { value: 'rule-injury' } });
     fireEvent.click(screen.getByRole('button', { name: 'Escalate to Compliance' }));
 
-    await screen.findByText('This observation is already filed under this rule.');
-    expect(screen.queryByText(/Filed as a compliance violation/)).toBeNull();
+    await screen.findByText(/Filed as a compliance violation under “Physical Injury Prevention” \(critical\)/);
+    expect(screen.queryByText('This observation is already filed under this rule.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Escalate to Compliance' })).toBeNull();
   });
 
   test('a failed rules read says Escalate is unavailable, instead of silently offering no control', async () => {

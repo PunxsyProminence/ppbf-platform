@@ -289,6 +289,25 @@ describe('filing a compliance violation from a Film Study proposal, against the 
     expect(await escalationsFor([underInjury.violation_id, underForm.violation_id])).toBe(2);
   });
 
+  // VIDSTATE-1 (14E-F5): the review queue reads these filings back so a
+  // reload does not offer Escalate again.
+  test('the filings made from a proposal are read back, oldest first, with rule name and severity, and only in their own organization', async () => {
+    const filed = await newProposal();
+    const untouched = await newProposal();
+    await fileFromProposal(filed.proposal_id, RULE_INJURY);
+    await fileFromProposal(filed.proposal_id, RULE_FORM, 'high');
+
+    const read = await compliance.listFilmStudyProposalEscalations(ORG_ID, [filed.proposal_id, untouched.proposal_id]);
+    expect(read.get(filed.proposal_id)).toEqual([
+      { rule_name: 'Physical Injury Prevention', severity: 'critical' },
+      { rule_name: 'Proper Technique & Form', severity: 'high' },
+    ]);
+    expect(read.has(untouched.proposal_id)).toBe(false);
+
+    const otherOrg = await compliance.listFilmStudyProposalEscalations(OTHER_ORG_ID, [filed.proposal_id]);
+    expect(otherOrg.size).toBe(0);
+  });
+
   test('two filings racing on the same proposal and rule leave exactly one violation and one escalation', async () => {
     const proposal = await newProposal();
 
