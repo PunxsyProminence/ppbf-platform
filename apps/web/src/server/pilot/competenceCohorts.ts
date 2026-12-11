@@ -599,11 +599,10 @@ export async function recordCohortSignoff(
 
     // The fit, re-read on this transaction under the athlete lock, through the
     // report's own statements and rule.
+    // One after the other: a single client runs one query at a time.
     const read = clientRows(client);
-    const [competence, tenure] = await Promise.all([
-      getAthleteCompetence(organizationId, input.athleteId, read),
-      getAthleteTenure(organizationId, input.athleteId, read),
-    ]);
+    const competence = await getAthleteCompetence(organizationId, input.athleteId, read);
+    const tenure = await getAthleteTenure(organizationId, input.athleteId, read);
     const competenceByDomain: Partial<Record<CompetenceDomain, number>> = {};
     for (const row of competence) competenceByDomain[row.domain] = row.ordinal;
     const fit = evaluateCohortFit({
