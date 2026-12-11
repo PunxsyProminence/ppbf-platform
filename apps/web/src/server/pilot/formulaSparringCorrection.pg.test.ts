@@ -358,6 +358,40 @@ describe('listRecentSparringEntries', () => {
     expect(await repository.listRecentSparringEntries({ organizationId: ORG_ID, athleteId: ATHLETE_ID, limit: 1 }))
       .toHaveLength(1);
   });
+
+  // SPAR-2 (20H-F1, Overwatch answer A on #2552): contact rounds is listed, so
+  // a rounds fix can replace it; contact level, focus, weight and notes never are.
+  test('lists contact rounds beside the rounds, and never contact level, focus, weight or notes', async () => {
+    const contextId = 'sparring_6000';
+    const observedAt = '2026-10-18T15:00:00.000Z';
+    const save = (kind: ObservationKind, value: number, unit: string, dimensions: Record<string, string> = {}) => (
+      repository.saveFormulaObservation({
+        organizationId: ORG_ID,
+        athleteId: ATHLETE_ID,
+        contextId,
+        kind,
+        value,
+        unit: unit as 'count',
+        dimensions,
+        observedAt,
+        source: { type: 'manual', quality: 'moderate', referenceId: `ref-${contextId}-${kind}` },
+        idempotencyKey: `${contextId}-${kind}`,
+        createdByAccountId: ACCOUNT_ID,
+      })
+    );
+    await save('contact_level', 2, 'level_0_3', { opponentStance: 'Orthodox' });
+    await save('contact_rounds', 4, 'count', { opponentStance: 'Orthodox' });
+    await save('round_count', 4, 'count', { ...SESSION_TOTAL_DIMENSIONS });
+    await save('focus_achieved', 1, 'boolean_0_1');
+    await save('body_weight', 60, 'kilograms');
+    await save('recovery_notes', 1, 'text_present_0_1', { notes: 'left hand sore' });
+
+    const [entry] = await repository.listRecentSparringEntries({ organizationId: ORG_ID, athleteId: ATHLETE_ID });
+
+    expect(entry.contextId).toBe(contextId);
+    expect(entry.observations.map((observation) => [observation.kind, observation.value]))
+      .toEqual([['contact_rounds', 4], ['round_count', 4]]);
+  });
 });
 
 describe('focus attainment (MVP-11) over the last 28 days', () => {
