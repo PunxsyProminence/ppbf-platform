@@ -1066,10 +1066,21 @@ export default function DecisionLoopReviewPage() {
   // coaching-philosophy decision for the gym's own staff, not something to
   // invent here. Pattern detection, streaks, and consequences are Phase 6
   // scope (#70/#74's own engines) and are not attempted by this capture form.
+  // RECOG-2 (25B-F11): one note_id per intended note (athlete and words), kept
+  // until the save is confirmed, so a retry after a lost reply is the same
+  // note. The route already treats a repeat note_id as the same coach_note.
+  const behaviorNoteKeysRef = useRef<Map<string, string>>(new Map());
+
   async function handleLogBehaviorNote(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!athleteId || !behaviorNoteText.trim() || behaviorNoteSubmitting) return;
     setBehaviorNoteMessage('');
+    const noteKey = JSON.stringify([athleteId, behaviorNoteText]);
+    let behaviorNoteId = behaviorNoteKeysRef.current.get(noteKey);
+    if (!behaviorNoteId && typeof globalThis.crypto?.randomUUID === 'function') {
+      behaviorNoteId = globalThis.crypto.randomUUID();
+      behaviorNoteKeysRef.current.set(noteKey, behaviorNoteId);
+    }
     markSubmitting('behaviorNote', athleteId, true);
     const writeConfirmed = beginWrite('behaviorNote');
     try {
@@ -1080,7 +1091,11 @@ export default function DecisionLoopReviewPage() {
         body: JSON.stringify({
           entity_type: 'coach_note',
           athlete_id: athleteId,
-          payload: { note_type: 'behavior_standard', note_text: behaviorNoteText },
+          payload: {
+            note_type: 'behavior_standard',
+            note_text: behaviorNoteText,
+            ...(behaviorNoteId ? { note_id: behaviorNoteId } : {}),
+          },
         }),
       });
       // intake/domain-upsert answers { ok: true, entity_type, entity_id,
@@ -1088,6 +1103,7 @@ export default function DecisionLoopReviewPage() {
       await confirmWriteOrThrow(response, 'Failed to log the note.', (envelope) =>
         envelope.entity_type === 'coach_note' && isFilled(envelope.entity_id) && envelope.athlete_id === athleteId.trim(),
       );
+      behaviorNoteKeysRef.current.delete(noteKey);
       clearSentDrafts(athleteId, { behaviorNoteText });
       if (athleteId !== selectedAthleteRef.current) return;
       writeConfirmed();

@@ -137,3 +137,68 @@ describe('MENTOR-1 PR a', () => {
     expect(screen.queryByText('Nothing yet for this athlete.')).toBeNull();
   });
 });
+
+describe('MENTOR-2 PR a', () => {
+  test('a read still out shows a loading line, then an empty answer says nothing yet', async () => {
+    const slow = deferred();
+    global.fetch = jest.fn(() => slow.promise) as unknown as typeof fetch;
+    await pickMentor();
+    expect(screen.getByTestId('pairings-loading')).toBeTruthy();
+    expect(screen.queryByText('Nothing yet for this athlete.')).toBeNull();
+    await act(async () => { slow.resolve({ ok: true, json: async () => ({ items: [] }) } as Response); });
+    expect(screen.getByText('Nothing yet for this athlete.')).toBeTruthy();
+    expect(screen.queryByTestId('pairings-loading')).toBeNull();
+  });
+
+  test('the previous athlete\'s rows never show under a new pick', async () => {
+    const second = deferred();
+    global.fetch = jest.fn((input: RequestInfo | URL) => (String(input).includes('athlete_id=a2')
+      ? second.promise
+      : Promise.resolve({ ok: true, json: async () => ({ items: [ROW('m1', 'a1')] }) } as Response))) as unknown as typeof fetch;
+    await pickMentor();
+    expect(await screen.findByText(/Mentor a1 looks after/)).toBeTruthy();
+    await act(async () => { fireEvent.change(screen.getByLabelText('Mentor'), { target: { value: 'a2' } }); });
+    expect(screen.queryByText(/Mentor a1 looks after/)).toBeNull();
+    expect(screen.getByTestId('pairings-loading')).toBeTruthy();
+  });
+
+  test('a pair that finishes after switching to the other person re-reads that person', async () => {
+    const post = deferred();
+    let a2Reads = 0;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST') return post.promise;
+      if (String(input).includes('athlete_id=a2')) {
+        a2Reads += 1;
+        return Promise.resolve({ ok: true, json: async () => ({ items: a2Reads > 1 ? [ROW('m9', 'a1')] : [] }) } as Response);
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ items: [] }) } as Response);
+    }) as unknown as typeof fetch;
+    render(<CoachMentorshipPairing roster={ROSTER} />);
+    await act(async () => { fireEvent.change(screen.getByLabelText('Mentor'), { target: { value: 'a1' } }); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Looking after'), { target: { value: 'a2' } }); });
+    await act(async () => { fireEvent.click(screen.getByText('Pair them up')); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Mentor'), { target: { value: 'a2' } }); });
+    await screen.findByText('Nothing yet for this athlete.');
+    await act(async () => { post.resolve({ ok: true, json: async () => ({}) } as Response); });
+    expect(await screen.findByText(/Mentor a1 looks after/)).toBeTruthy();
+  });
+
+  test('a close that finishes after switching to the other person re-reads that person', async () => {
+    const del = deferred();
+    let a2Reads = 0;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') return del.promise;
+      if (String(input).includes('athlete_id=a2')) {
+        a2Reads += 1;
+        return Promise.resolve({ ok: true, json: async () => ({ items: a2Reads > 1 ? [] : [ROW('m1', 'a1')] }) } as Response);
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ items: [ROW('m1', 'a1')] }) } as Response);
+    }) as unknown as typeof fetch;
+    await pickMentor();
+    await act(async () => { fireEvent.click(await screen.findByText('Close it out')); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Mentor'), { target: { value: 'a2' } }); });
+    await screen.findByText(/Mentor a1 looks after/);
+    await act(async () => { del.resolve({ ok: true, json: async () => ({}) } as Response); });
+    expect(await screen.findByText('Nothing yet for this athlete.')).toBeTruthy();
+  });
+});
