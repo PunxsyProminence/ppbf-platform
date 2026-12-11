@@ -393,3 +393,53 @@ test('the summary comes first, and the two report blocks follow it', async () =>
     expect(summary.compareDocumentPosition(report) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
 });
+
+// ---- REREAD-4 PR b: the screen comes back into view ----
+let rereadTick = 0;
+/** The person comes back to the tab: past the hook's one-second gap, visible, event fired. */
+async function comeBack() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  rereadTick += 1;
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000 * rereadTick);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+afterAll(() => jest.restoreAllMocks());
+
+describe('REREAD-4 PR b: attendance on return', () => {
+  const athlete = (name: string, present: number) => ({
+    athlete_id: `id-${name}`, full_name: name, present_count: present, absent_count: 0, excused_count: 0,
+    unmarked_count: 0, total_marked: present, attendance_rate: 1, last_present_on: '2026-12-01',
+  });
+  function serve(summary: () => Response) {
+    global.fetch = jest.fn(async (url: string) => (String(url).includes('trend=1')
+      ? jsonResponse({ ok: true, trend: [] })
+      : summary())) as unknown as typeof fetch;
+  }
+
+  test('an adult marked meanwhile shows on return', async () => {
+    serve(() => jsonResponse({ ok: true, athletes: [athlete('Avery Roe', 3)] }));
+    render(<AttendanceDashboardPage />);
+    await screen.findByText('Avery Roe');
+    serve(() => jsonResponse({ ok: true, athletes: [athlete('Avery Roe', 3), athlete('Blake Roe', 1)] }));
+    await comeBack();
+    expect(await screen.findByText('Blake Roe')).toBeDefined();
+  });
+
+  test('a failed return read keeps the table and shows no error', async () => {
+    serve(() => jsonResponse({ ok: true, athletes: [athlete('Avery Roe', 3)] }));
+    render(<AttendanceDashboardPage />);
+    await screen.findByText('Avery Roe');
+    serve(() => jsonResponse({ error: 'Unable to load attendance summary.' }, false));
+    await comeBack();
+    expect(screen.getByText('Avery Roe')).toBeDefined();
+    expect(screen.queryByText('Unable to load attendance summary.')).toBeNull();
+  });
+
+  test('a first read that fails still says so', async () => {
+    serve(() => jsonResponse({ error: 'Unable to load attendance summary.' }, false));
+    render(<AttendanceDashboardPage />);
+    expect(await screen.findByText('Unable to load attendance summary.')).toBeDefined();
+  });
+});
