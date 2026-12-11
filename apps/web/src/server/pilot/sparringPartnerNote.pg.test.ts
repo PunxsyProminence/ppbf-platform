@@ -606,6 +606,12 @@ describe('FORMULAKIND-1: no free-text kind reaches a formula result', () => {
       expect((read.body.results as unknown[]).length).toBeGreaterThan(0);
       expect(JSON.stringify(read.body)).not.toContain(FK_MARKER);
     }
+
+    // Positive control: the same coach's run over the entry's own boxes is
+    // accepted for the minor, so the 404s above are the kind, not access.
+    const boxesOnly = await runFormula(AS.coach(), { athleteId: MINOR, formulaId: 'MVP-10', observationIds: boxes, ...COMPLETENESS });
+    expect(boxesOnly.status).toBe(200);
+    expect(JSON.stringify((await readResults(AS.parent(), MINOR)).body)).not.toContain(FK_MARKER);
   });
 });
 
