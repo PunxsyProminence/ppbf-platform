@@ -527,7 +527,7 @@ export default function ExternalCompetitionPlatformPage() {
                                       <span className="mt-[var(--s2)] grid gap-[var(--s2)] md:max-w-md">
                                         {resultForm.result === '' && (
                                           <span role="alert" className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
-                                            The stored result could not be read, so it can't be corrected here.
+                                            The stored result could not be read, so it can&apos;t be corrected here.
                                           </span>
                                         )}
                                         <span className="field">
