@@ -122,25 +122,32 @@ describe('summarizeBodyMass', () => {
     expect(summary.flag_text).toBe('Weight down 6.0% in 7 days (132.3 lb → 124.3 lb). Check in with the athlete.');
   });
 
-  test('the earlier weigh-in must fall within a day of seven days back', async () => {
-    // 9 days before the latest: outside 7 days +- 24 hours.
+  test('the earlier weigh-in must fall 6 to 7 days before the latest', async () => {
+    // 9 days before the latest: further back than 7 days.
     mockQuery.mockResolvedValue([row('p', 100, 10 * DAY), row('l', 80, DAY)]);
     const summary = await summarizeBodyMass('org-1', 'ath-1', NOW);
     expect(summary.change).toBeNull();
     expect(summary.flagged).toBe(false);
   });
 
-  test('the edge of the window counts; one hour past it does not', async () => {
-    mockQuery.mockResolvedValue([row('p', 100, 9 * DAY), row('l', 90, DAY)]);
-    expect((await summarizeBodyMass('org-1', 'ath-1', NOW)).change).toMatchObject({ days: 8 });
-    mockQuery.mockResolvedValue([row('p', 100, 9 * DAY + HOUR), row('l', 90, DAY)]);
+  test('exactly seven days (168 hours) back counts; one hour further does not (WEIGH-1, 19A-F6)', async () => {
+    mockQuery.mockResolvedValue([row('p', 100, 8 * DAY), row('l', 90, DAY)]);
+    expect((await summarizeBodyMass('org-1', 'ath-1', NOW)).change).toMatchObject({ days: 7 });
+    mockQuery.mockResolvedValue([row('p', 100, 8 * DAY + HOUR), row('l', 90, DAY)]);
+    expect((await summarizeBodyMass('org-1', 'ath-1', NOW)).change).toBeNull();
+  });
+
+  test('6 days before the latest still counts; under 6 days is not the seven-day comparison', async () => {
+    mockQuery.mockResolvedValue([row('p', 100, 7 * DAY), row('l', 90, DAY)]);
+    expect((await summarizeBodyMass('org-1', 'ath-1', NOW)).change).toMatchObject({ days: 6 });
+    mockQuery.mockResolvedValue([row('p', 100, 7 * DAY - HOUR), row('l', 90, DAY)]);
     expect((await summarizeBodyMass('org-1', 'ath-1', NOW)).change).toBeNull();
   });
 
   test('of several earlier weigh-ins, the one closest to seven days back is used', async () => {
     mockQuery.mockResolvedValue([
-      row('far', 90, 8 * DAY + 20 * HOUR),
-      row('near', 100, 8 * DAY + 2 * HOUR),
+      row('far', 90, 7 * DAY + 4 * HOUR),
+      row('near', 100, 7 * DAY + 22 * HOUR),
       row('l', 94, DAY),
     ]);
     const summary = await summarizeBodyMass('org-1', 'ath-1', NOW);
@@ -209,6 +216,55 @@ describe('option B: any two weigh-ins within the 7 days up to the latest (Jason 
     const summary = await summarizeBodyMass('org-1', 'ath-1', NOW);
     expect(summary.largest_change_in_window).toBeNull();
     expect(summary.flagged).toBe(false);
+  });
+});
+
+describe('seven days is 168 hours (WEIGH-1, 19A-F6; OD-2026-10-04-006, -016)', () => {
+  test('a 10% change over 8 days raises no flag', async () => {
+    mockQuery.mockResolvedValue([row('p', 100, 9 * DAY), row('l', 90, DAY)]);
+    const summary = await summarizeBodyMass('org-1', 'ath-1', NOW);
+    expect(summary.change).toBeNull();
+    expect(summary.largest_change_in_window).toBeNull();
+    expect(summary.flagged).toBe(false);
+    expect(summary.flag_text).toBeNull();
+  });
+
+  test('one millisecond over 168 hours raises no flag, in either check', async () => {
+    mockQuery.mockResolvedValue([row('p', 100, 8 * DAY + 1), row('l', 90, DAY)]);
+    const summary = await summarizeBodyMass('org-1', 'ath-1', NOW);
+    expect(summary.change).toBeNull();
+    expect(summary.largest_change_in_window).toBeNull();
+    expect(summary.flagged).toBe(false);
+  });
+
+  test('a 10% change over 7 days and 1 hour raises no flag either', async () => {
+    mockQuery.mockResolvedValue([row('p', 100, 8 * DAY + HOUR), row('l', 90, DAY)]);
+    const summary = await summarizeBodyMass('org-1', 'ath-1', NOW);
+    expect(summary.change).toBeNull();
+    expect(summary.largest_change_in_window).toBeNull();
+    expect(summary.flagged).toBe(false);
+    expect(summary.flag_text).toBeNull();
+  });
+
+  test('a large change just past 7 days is passed over; a smaller one inside 7 days is the one named', async () => {
+    // 100 -> 88 over 7 days 1 hour (-12%) is out; 95 -> 88 over 6 days (-7.4%) is in.
+    mockQuery.mockResolvedValue([row('out', 100, 8 * DAY + HOUR), row('in', 95, 7 * DAY), row('l', 88, DAY)]);
+    const summary = await summarizeBodyMass('org-1', 'ath-1', NOW);
+    expect(summary.change).toMatchObject({ prior_kilograms: 95, percent: -7.4, days: 6 });
+    expect(summary.flagged).toBe(true);
+    expect(summary.flag_text).toBe('Weight down 7.4% in 6 days (209.4 lb → 194 lb). Check in with the athlete.');
+  });
+
+  test('no flag sentence ever names a span over 7 days', async () => {
+    for (let hours = 6 * 24; hours <= 9 * 24; hours += 1) {
+      mockQuery.mockResolvedValue([row('p', 100, DAY + hours * HOUR), row('l', 85, DAY)]);
+      const summary = await summarizeBodyMass('org-1', 'ath-1', NOW);
+      expect(summary.flagged).toBe(hours <= 7 * 24);
+      for (const change of [summary.change, summary.largest_change_in_window]) {
+        if (change) expect(change.days).toBeLessThanOrEqual(7);
+      }
+      if (summary.flag_text) expect(summary.flag_text).toMatch(/ in [67] days /);
+    }
   });
 });
 
