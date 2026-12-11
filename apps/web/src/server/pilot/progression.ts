@@ -591,6 +591,9 @@ async function touchAssignmentProgress(
     nextStatus = 'in_progress';
   } else if (assignment.status === 'completed') {
     nextStatus = count > 0 ? 'in_progress' : 'assigned';
+  } else if (count === 0 && assignment.status === 'in_progress') {
+    // Every log was disputed: nothing counts, so the work is not started (20C-F5).
+    nextStatus = 'assigned';
   }
 
   await client.query(
@@ -680,7 +683,8 @@ export async function recordCompletion(params: {
         params.assignmentId,
         params.athleteId,
         now,
-        params.repsCompleted || null,
+        // A typed 0 is a number the athlete gave; only an omitted value is "not given" (20C-F6).
+        typeof params.repsCompleted === 'number' ? params.repsCompleted : null,
         params.notes || '',
       ],
     );
