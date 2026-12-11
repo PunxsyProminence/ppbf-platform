@@ -540,5 +540,10 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     expect(at('reset-entries')).toBeGreaterThan(at('data-retention-deletion'));
     // confidence-entries checks the writer against pilot.accounts.deleted_at too.
     expect(at('confidence-entries')).toBeGreaterThan(at('data-retention-deletion'));
+    // cohort-signoffs references pilot.cohort_definitions (competence-cohorts)
+    // and keys its athletes by (organization_id, athlete_id), which multiorg
+    // keys pilot.athletes by; its SQL refuses to run without either.
+    expect(at('cohort-signoffs')).toBeGreaterThan(at('competence-cohorts'));
+    expect(at('cohort-signoffs')).toBeGreaterThan(at('multiorg'));
   });
 });

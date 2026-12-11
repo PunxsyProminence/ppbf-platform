@@ -204,6 +204,17 @@ beforeAll(async () => {
     await client.query(sql);
   }
   await applyMigrationTransaction(client, migrationSql);
+  // The cohort report also reads standing sign-offs and names who signed
+  // (lane COHORT-1, 25F-F2): the sign-off table, and the staff-name and
+  // account tables that read joins.
+  for (const file of [
+    'pilot_slice_postgres_data_retention_deletion_migration.sql',
+    'pilot_slice_postgres_profile_identity_migration.sql',
+    'pilot_slice_postgres_staff_display_name_migration.sql',
+    'pilot_slice_postgres_cohort_signoffs_migration.sql',
+  ]) {
+    await client.query(await fs.readFile(path.join(INFRA_DIR, file), 'utf8'));
+  }
 
   for (const [org, coach, athlete] of [[ORG_A, COACH_A, ATH_A], [ORG_B, COACH_B, ATH_B]]) {
     await client.query(
