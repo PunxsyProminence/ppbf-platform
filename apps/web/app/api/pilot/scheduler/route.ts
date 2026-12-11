@@ -29,6 +29,7 @@ import {
   getSchedulerClassById,
   getSchedulerCoachingRequestById,
   getSchedulerRegistrationById,
+  listCoachDisplayNames,
   listLatestClassCoverAudits,
   listRegisteredAthleteIdsForClass,
   listSchedulerStore,
@@ -583,11 +584,21 @@ type FamilyCoachingRequest = Omit<
 > & {
   /** Whether withdraw_coaching_request would accept it from this reader. */
   can_withdraw: boolean;
+  /** The coach who took an approved request, as a display name only, never the
+      id or login (SCHED-1 20A-F1; OD-2026-10-06-025 ruling 2). Null otherwise. */
+  assigned_coach_name: string | null;
 };
 
-function familyCoachingRequest(row: SchedulerCoachingRequest, actor: SchedulerActor): FamilyCoachingRequest {
+function familyCoachingRequest(
+  row: SchedulerCoachingRequest,
+  actor: SchedulerActor,
+  coachNames: ReadonlyMap<string, string>,
+): FamilyCoachingRequest {
   return {
     can_withdraw: canWithdrawCoachingRequest(actor, row),
+    assigned_coach_name: row.status === 'approved' && row.assigned_coach_account_id
+      ? coachNames.get(row.assigned_coach_account_id) ?? null
+      : null,
     request_id: row.request_id,
     athlete_id: row.athlete_id,
     requested_by_role: row.requested_by_role,
@@ -802,6 +813,12 @@ export async function GET(request: NextRequest) {
     ]);
     const classById = new Map(filtered.classes.map((item) => [item.class_id, item]));
     const readAtMs = Date.now();
+    // Read only for a family, and only for the approved requests it can already see.
+    const coachNames = family
+      ? await listCoachDisplayNames(actor.organizationId, filtered.coaching_requests.flatMap((row) => (
+        row.status === 'approved' && row.assigned_coach_account_id ? [row.assigned_coach_account_id] : []
+      )))
+      : new Map<string, string>();
     const markedKeys = new Set(filtered.attendance.map((row) => `${row.class_id}\u0000${row.athlete_id}`));
     const registrations = (family
       ? filtered.registrations.map((row) => familyRegistration(
@@ -823,7 +840,7 @@ export async function GET(request: NextRequest) {
       classes: family ? classes.map(familyClass) : classes.map((item) => ({ ...item, can_cancel: cancellable.has(item.class_id) })),
       registrations,
       coaching_requests: family
-        ? filtered.coaching_requests.map((row) => familyCoachingRequest(row, actor))
+        ? filtered.coaching_requests.map((row) => familyCoachingRequest(row, actor, coachNames))
         : filtered.coaching_requests,
       attendance: family ? filtered.attendance.map(familyAttendance) : filtered.attendance,
     });

@@ -5,7 +5,9 @@ import { query, queryOne, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import { ConflictError, ValidationError } from './errors';
 import { listMembershipFlagsForAthlete, type MembershipFlag } from './programMemberships';
+import { storedStaffNameSql } from './staffDisplayNameRead';
 import { findRegistrationBlockingHold } from './trainingHolds';
+import { coachDisplayNameFor } from '@/src/shared/coachDisplayName';
 
 export type SchedulerRole = 'athlete' | 'parent' | 'coach' | 'organization_admin' | 'admin';
 
@@ -765,6 +767,36 @@ export async function getSchedulerCoachingRequestById(
        and ${athleteNotDeletedSql('pilot.scheduler_coaching_requests')}`,
     [organizationId, requestId],
   );
+}
+
+/**
+ * The name a family reads for the coach who took a coaching request (SCHED-1
+ * 20A-F1; OD-2026-10-06-025 ruling 2, "Show coach name, hide ID"): never the
+ * account id or the login, only the name built from them, as familyGoals.ts and
+ * athleteCoachMessages.ts build it. The name the gym typed counts only while the
+ * account is an active staff member of THIS organization (storedStaffNameSql);
+ * otherwise the login's name, or "Your coach" when the login names nobody.
+ */
+export async function listCoachDisplayNames(
+  organizationId: string,
+  accountIds: readonly string[],
+): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  const wanted = [...new Set(accountIds)];
+  if (wanted.length === 0) return names;
+  const rows = await query<{ account_id: string; login_email: string | null; staff_display_name: string | null }>(
+    `select a.account_id, a.login_email,
+            ${storedStaffNameSql('$1', 'a.account_id')} as staff_display_name
+       from pilot.accounts a
+      where a.account_id = any($2::text[])`,
+    [organizationId, wanted],
+  );
+  const found = new Map(rows.map((row) => [row.account_id, row]));
+  for (const accountId of wanted) {
+    const row = found.get(accountId);
+    names.set(accountId, coachDisplayNameFor(row?.staff_display_name, row?.login_email));
+  }
+  return names;
 }
 
 // The resolution half of the coaching-request workflow: pending -> approved

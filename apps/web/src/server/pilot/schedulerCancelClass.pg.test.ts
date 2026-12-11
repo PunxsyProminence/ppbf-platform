@@ -66,6 +66,7 @@ import {
   cancelSchedulerClass,
   cancelSchedulerRegistration,
   getSchedulerClassById,
+  listCoachDisplayNames,
   listLatestClassCoverAudits,
   registerForClassTransactionally,
   restoreSchedulerClass,
@@ -1122,5 +1123,68 @@ describe('SCHED-1: a family cancels a registration; an ended class takes none', 
         await client.end();
       }
     });
+  });
+});
+
+/* SCHED-1 PR b (20A-F1): the name a family reads for the coach who took its
+   coaching request. The gym-typed name counts only for an active staff member
+   of this organization; otherwise the login's name; "Your coach" when that
+   names nobody. Never the id or the login itself (OD-2026-10-06-025 ruling 2). */
+describe('the coach name a family reads for a coaching request (SCHED-1 20A-F1)', () => {
+  test('typed name, login fallback, another organization, an ended membership, a role login, an unknown id', async () => {
+    const client = await freshDatabase('sc_coach_names');
+    try {
+      const OTHER_ORG = 'org-other-gym';
+      await client.query(
+        `insert into pilot.organizations (organization_id, organization_name, status) values ($1, $1, 'active')`,
+        [OTHER_ORG],
+      );
+      await client.query(
+        `insert into pilot.accounts (account_id, login_email, role, organization_id, auth_provider)
+         values ('acct-typed', 'pat.r@gym.example', 'coach', $1, 'microsoft'),
+                ('acct-login', 'jordan.lee7@gym.example', 'coach', $1, 'microsoft'),
+                ('acct-elsewhere', 'sam.w@gym.example', 'coach', $2, 'microsoft'),
+                ('acct-left', 'casey@gym.example', 'coach', $1, 'microsoft'),
+                ('acct-role', 'coach@gym.example', 'coach', $1, 'microsoft')`,
+        [ORG_ID, OTHER_ORG],
+      );
+      await client.query(
+        `insert into pilot.organization_memberships (account_id, organization_id, role, active_flag)
+         values ('acct-typed', $1, 'coach', true),
+                ('acct-login', $1, 'coach', true),
+                ('acct-elsewhere', $2, 'coach', true),
+                ('acct-left', $1, 'coach', false),
+                ('acct-role', $1, 'coach', true)`,
+        [ORG_ID, OTHER_ORG],
+      );
+      await client.query(
+        `insert into pilot.account_profiles (organization_id, account_id, staff_display_name)
+         values ($1, 'acct-typed', 'Pat Rivera'),
+                ($2, 'acct-elsewhere', 'Morgan Typed Elsewhere'),
+                ($1, 'acct-left', 'Taylor Typed Before Leaving')`,
+        [ORG_ID, OTHER_ORG],
+      );
+
+      const names = await listCoachDisplayNames(ORG_ID, [
+        'acct-typed', 'acct-login', 'acct-elsewhere', 'acct-left', 'acct-role', 'acct-nobody', 'acct-typed',
+      ]);
+
+      expect(Object.fromEntries(names)).toEqual({
+        'acct-typed': 'Coach Pat Rivera',
+        'acct-login': 'Coach Jordan Lee',
+        // Another gym's typed name is never read here.
+        'acct-elsewhere': 'Coach Sam W',
+        // A membership that has ended no longer lends the typed name.
+        'acct-left': 'Coach Casey',
+        'acct-role': 'Your coach',
+        'acct-nobody': 'Your coach',
+      });
+      for (const name of names.values()) {
+        expect(name).not.toMatch(/@|acct-|gym\.example/);
+      }
+      expect(await listCoachDisplayNames(ORG_ID, [])).toEqual(new Map());
+    } finally {
+      await client.end();
+    }
   });
 });

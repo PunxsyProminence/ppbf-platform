@@ -93,8 +93,33 @@ type SchedulerCoachingRequest = {
   // Family readers only: whether the server would accept a withdraw from
   // this reader (Jason 2026-10-19, Q4 "A: Family can withdraw (Rec.)").
   can_withdraw?: boolean;
+  // Family readers only: the display name of the coach who took an approved
+  // request, never the id (SCHED-1 20A-F1; OD-2026-10-06-025 ruling 2).
+  assigned_coach_name?: string | null;
   created_at: string;
 };
+
+/* The class a family's page opens on (#1524): the athlete's own registered
+   class today, else any of today's classes, else the first not cancelled. */
+function familyDefaultClassId(
+  classes: SchedulerClass[],
+  registrations: SchedulerRegistration[],
+  ownAthleteId: string | null | undefined,
+  todayIso: string | null,
+): string | undefined {
+  const todaysClasses = todayIso
+    ? classes.filter((item) => item.status !== 'cancelled' && gymDayIso(item.start_at) === todayIso)
+    : [];
+  // An athlete's own registered class first; a parent's children are
+  // picked separately, so any of today's classes will do for them.
+  const mine = new Set(
+    registrations
+      .filter((row) => row.athlete_id === ownAthleteId && row.status === 'registered')
+      .map((row) => row.class_id),
+  );
+  const todays = todaysClasses.find((item) => mine.has(item.class_id)) ?? todaysClasses[0];
+  return (todays ?? classes.find((item) => item.status !== 'cancelled') ?? classes[0])?.class_id;
+}
 
 /* A request nobody answered before its preferred time read "pending" for
    months (F-043). It is still pending in the data and staff can still resolve
@@ -477,17 +502,31 @@ export default function SchedulerPage() {
     status: 'present' | 'absent' | 'excused';
     note: string;
   }>({ classId: '', athleteId: '', status: 'present', note: '' });
-  // The moment the page opened: what "today" and "has this class ended" are
-  // measured from (#1524). Read once, so a render never asks the clock.
-  const [nowMs] = useState(() => Date.now());
-  // Cancel Class goes once the class starts (#1595), so the page that stays
-  // open across a start needs a clock that moves. Ticked in an effect, not
-  // read in render. The stale coaching-request line reads it too (F-043).
+  // The page's clock: what "today", "has this class started" and "has it
+  // ended" are measured from. It moves, so a page left open across a class's
+  // start (#1595) or past midnight (SCHED-1 20A-F3) does not keep the old
+  // answer. Ticked in an effect, not read in render. It also jumps to now on
+  // every schedule read and on a return to the page; a return moves the clock
+  // only and reads nothing, so a family's page still makes no extra read
+  // (REREAD-2; Overwatch GO on SCHED-1 PR b, Q1 = A).
   const [cancelClockMs, setCancelClockMs] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setCancelClockMs(Date.now()), 15_000);
-    return () => clearInterval(timer);
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') setCancelClockMs(Date.now());
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
   }, []);
+  // The class the page chose itself for a family, and the gym day it chose it
+  // on: when the day changes and the family has not chosen another, the page
+  // chooses again for the new day (SCHED-1 20A-F3). A family's own choice stays.
+  const autoPick = useRef<{ classId: string; day: string | null } | null>(null);
 
   const athleteMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -519,6 +558,7 @@ export default function SchedulerPage() {
   const loadsRunning = useRef(0);
   const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean }) => {
     loadsRunning.current += 1;
+    setCancelClockMs(Date.now());
     if (!options?.quiet) setLoading(true);
     if (!options?.quiet) showError('');
     if (options?.quiet) {
@@ -558,25 +598,24 @@ export default function SchedulerPage() {
         // is in front of them without hunting through the picker (#1524).
         const isFamilyReader = !roleCanOverrideAttendance(auth.role);
         const todayIso = gymDayIso(Date.now());
-        const todaysClasses = isFamilyReader
-          ? scheduler.classes.filter((item) => item.status !== 'cancelled' && gymDayIso(item.start_at) === todayIso)
-          : [];
-        // An athlete's own registered class first; a parent's children are
-        // picked separately, so any of today's classes will do for them.
-        const mine = new Set(
-          (scheduler.registrations || [])
-            .filter((row) => row.athlete_id === auth.athlete_id && row.status === 'registered')
-            .map((row) => row.class_id),
-        );
-        const todays = todaysClasses.find((item) => mine.has(item.class_id)) ?? todaysClasses[0];
         // Staff open on today's class, the one running now or nearest it, and
         // never a cancelled one (#1536 review). Not the first on the list: the
         // list is oldest first, so that was a class from weeks ago (pilot
         // blocker B2; src/shared/attendanceDefaultClass.ts).
         const firstClassId = isFamilyReader
-          ? (todays ?? scheduler.classes.find((item) => item.status !== 'cancelled') ?? scheduler.classes[0]).class_id
+          ? familyDefaultClassId(scheduler.classes, scheduler.registrations || [], auth.athlete_id, todayIso) ?? scheduler.classes[0].class_id
           : defaultStaffAttendanceClassId(scheduler.classes, Date.now()) ?? scheduler.classes[0].class_id;
-        setSelectedClassId((current) => current || firstClassId);
+        if (isFamilyReader) {
+          // A family's selection is kept unless it is the page's own pick from an earlier day.
+          setSelectedClassId((current) => {
+            const auto = autoPick.current;
+            if (current && !(auto && current === auto.classId && auto.day !== todayIso)) return current;
+            autoPick.current = { classId: firstClassId, day: todayIso };
+            return firstClassId;
+          });
+        } else {
+          setSelectedClassId((current) => current || firstClassId);
+        }
       }
 
       if (auth.role === 'parent' || auth.role === 'coach' || auth.role === 'admin' || auth.role === 'organization_admin') {
@@ -825,8 +864,11 @@ export default function SchedulerPage() {
         const words = result.code === 'CLASS_PLAN_NOT_FOUND' ? CLASS_PLAN_NOT_FOUND_WORDS : result.error;
         showError(words || 'That did not go through. Check the schedule before trying again.', holdRefusalDetailFrom(result));
         // A refused cancel (the class started, or it was already cancelled
-        // elsewhere) re-reads, so the row and its button show what is true now.
-        if (payload.action === 'cancel_registration') await loadSchedulerState({ quiet: true });
+        // elsewhere) or a refused withdraw (the office answered it first,
+        // SCHED-1 20A-F4) re-reads, so the row and its button show what is true now.
+        if (payload.action === 'cancel_registration' || payload.action === 'withdraw_coaching_request') {
+          await loadSchedulerState({ quiet: true });
+        }
         return;
       }
 
@@ -936,7 +978,17 @@ export default function SchedulerPage() {
      screen from offering what it would refuse. */
   const isFamily = !roleCanOverrideAttendance(role);
   const selectedClass = classes.find((item) => item.class_id === selectedClassId) ?? null;
-  const today = gymDayIso(nowMs);
+  const today = gymDayIso(cancelClockMs);
+  // Past midnight on an open page: the family's page-chosen class follows the day.
+  useEffect(() => {
+    const auto = autoPick.current;
+    if (!isFamily || !auto || !today || auto.day === today || selectedClassId !== auto.classId) return;
+    const next = familyDefaultClassId(classes, registrations, athleteId, today);
+    if (!next) return;
+    autoPick.current = { classId: next, day: today };
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSelectedClassId(next);
+  }, [isFamily, today, selectedClassId, classes, registrations, athleteId]);
   // Nobody marks a register for a cancelled class (#1536); the route refuses it.
   const selectedClassCancelled = selectedClass?.status === 'cancelled';
   // A family with no class at all today has nothing to check in to; the card
@@ -980,7 +1032,7 @@ export default function SchedulerPage() {
      its registrations and attendance stay readable. */
   const classIsUpcoming = (item: SchedulerClass) => {
     const endsMs = Date.parse(item.end_at);
-    return item.status !== 'cancelled' && !(Number.isFinite(endsMs) && endsMs < nowMs);
+    return item.status !== 'cancelled' && !(Number.isFinite(endsMs) && endsMs < cancelClockMs);
   };
   /* A coach cannot cancel a class once it has started (#1595); the office
      can, before or after (Jason, 2026-10-22: "then classes need to be able to
@@ -1896,9 +1948,11 @@ export default function SchedulerPage() {
                       <p className="t-command" style={{ fontSize: 'var(--t-sm)' }}>{recordName(item.athlete_id)}</p>
                       <p className="text-[color:var(--bone-300)]">
                         Preferred: {formatGymStamp(item.preferred_at)} | Status: {coachingRequestStatusText(item, cancelClockMs)}
-                        {item.status === 'approved' && item.assigned_coach_account_id
-                          ? ` | ${staffName(item.assigned_coach_account_id)}`
-                          : ''}
+                        {item.status === 'approved' && item.assigned_coach_name
+                          ? ` | ${item.assigned_coach_name}`
+                          : item.status === 'approved' && item.assigned_coach_account_id
+                            ? ` | ${staffName(item.assigned_coach_account_id)}`
+                            : ''}
                       </p>
                       <p className="text-[color:var(--bone-400)]">Goals: <span>{item.goals}</span></p>
                       {/* The family closes its own request (parent walk 2026-10-19

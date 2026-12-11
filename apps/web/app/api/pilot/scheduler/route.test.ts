@@ -95,6 +95,7 @@ jest.mock('@/src/server/pilot/schedulerDb', () => ({
   upsertSchedulerAttendance: jest.fn(),
   upsertFamilySchedulerAttendance: jest.fn(),
   bulkUpsertSchedulerAttendance: jest.fn(),
+  listCoachDisplayNames: jest.fn(async () => new Map()),
   listLatestClassCoverAudits: jest.fn(),
   listRegisteredAthleteIdsForClass: jest.fn(),
   listSchedulerStore: jest.fn(),
