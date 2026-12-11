@@ -156,5 +156,9 @@ The next PR adds its own rows and says how each launch differs.
 | `check-database.yml` | `check` | `session-token-cleanup.yml` |
 
 - **Still on GitHub's runner:** `dbJobRunnerRouting.test.ts` lists them in HELD, with why. `backup.yml:dump` stays until a run log shows `sudo -n true` and the PostgreSQL apt repository working on the Azure runner. The rest move in the next PRs (`docs/current/RUNNER1_PLAN_B.md`).
-- **Approval waits and timeouts:** a runner starts before its job's environment approval, so a dispatch with `target: production` waits for reviewers on a runner that lives at most 3600 s. `backfill-chunk-embeddings` (`timeout-minutes: 60`) can outlast its runner when the approval or the launch takes long. Approve within about 50 minutes. Past that, the job waits for a runner that is gone while the run holds its concurrency group: cancel the run and dispatch again.
+- **Approval waits and timeouts:** a runner starts before its job's environment approval, so a dispatch with `target: production` waits for reviewers on a runner that lives at most 3600 s from the start of its execution. That 3600 s covers the wait for the runner to come online (up to 480 s), the approval wait and the job itself. For a job to keep its full `timeout-minutes`, approve within about 52 minutes minus that timeout:
+  - 15-minute jobs (`move-policy-shelf`, `redact-intake-upload-audit`, `repair-research-baseline`, `rescope-library-baseline`, `check-database`): about 37 minutes;
+  - `load-licensed-excerpts` (30 minutes): about 22 minutes. Its apply writes document by document, so a run cut off part way leaves a partial load: dry-run again for a new fingerprint;
+  - `backfill-chunk-embeddings` (60 minutes): a run that uses its full timeout can outlast its runner even with no approval wait.
+  - Past that, the job can lose its runner mid-run, or wait for a runner that is gone. Cancel the run (which frees its concurrency group, where it has one) and dispatch again.
 - **The test:** `dbJobRunnerRouting.test.ts` holds every allowed job's routing and every launch job's shape, secrets and route.

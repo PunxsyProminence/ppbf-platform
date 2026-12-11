@@ -161,6 +161,14 @@ function route(block: string): { env: Record<string, string>; script: string } {
   return { env, script };
 }
 
+/** A step's `run: |` script, dedented, without trailing blank lines. */
+function stepScript(step: string): string {
+  const body = step.split('        run: |\n')[1] ?? '';
+  return body.split('\n')
+    .filter((l, i, all) => !(l.trim() === '' && all.slice(i).every((x) => x.trim() === '')))
+    .map((l) => l.slice(10)).join('\n');
+}
+
 /** Run a route script with GitHub's default `run` shell (bash --noprofile --norc -eo pipefail), and return the `azure` output it wrote. */
 function runRoute(script: string, vars: Record<string, string | undefined>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'route-'));
@@ -252,8 +260,10 @@ describe('every launch job has the pilot\'s shape', () => {
   });
 
   it.each(LAUNCHES)('%s: reads only the three Azure login secrets', (_label, _file, block) => {
-    const secrets = [...block.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]).sort();
+    // Any case, and no other way in: `secrets['X']` or `toJSON(secrets)` has no `secrets.X` to count.
+    const secrets = [...block.matchAll(/secrets\.([A-Za-z0-9_]+)/gi)].map((m) => m[1]).sort();
     expect(secrets).toEqual(['AZURE_CLIENT_ID', 'AZURE_SUBSCRIPTION_ID', 'AZURE_TENANT_ID']);
+    expect(block.match(/\bsecrets\b/gi)).toHaveLength(secrets.length);
   });
 
   it.each(LAUNCHES)('%s: the route chooses Azure only for \'true\' on main (and a matching confirm_target, where it reads one)', (_label, _file, block) => {
@@ -323,8 +333,28 @@ describe('PR b2: the other five shape-A jobs, and check-database (shape B)', () 
     const first = /^ {6}- name: (.+)$/m.exec(work)?.[1] ?? '';
     expect(first).toBe('Confirm Explicit Target And Apply Intent');
     const step = stepText(work, first);
-    expect(step).toContain('          CONFIRM_TARGET: ${{ inputs.confirm_target }}\n');
-    expect(step).toMatch(/if \[ "\$TARGET" != "\$CONFIRM_TARGET" \]; then|test "\$TARGET" = "\$CONFIRM_TARGET"/);
+    expect(step).toContain('          TARGET: ${{ inputs.target }}\n          CONFIRM_TARGET: ${{ inputs.confirm_target }}\n');
+    // Nothing may let the step pass when its check fails.
+    expect(step).not.toMatch(/^ {8}(if|continue-on-error|shell):/m);
+    // Its first command is the target check: run it, from the top of the script to the end of that check, under bash.
+    const lines = stepScript(step).split('\n');
+    expect(lines[0]).toBe('set -euo pipefail');
+    let end: number;
+    if (lines[1] === 'test "$TARGET" = "$CONFIRM_TARGET"') {
+      end = 1;
+    } else {
+      expect(lines[1]).toBe('if [ "$TARGET" != "$CONFIRM_TARGET" ]; then');
+      end = lines.indexOf('fi', 2);
+      expect(end).toBeGreaterThan(1);
+    }
+    const check = lines.slice(0, end + 1).join('\n');
+    const run = (TARGET: string, CONFIRM_TARGET: string) => spawnSync(
+      'bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', check],
+      { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', TARGET, CONFIRM_TARGET } as unknown as NodeJS.ProcessEnv, encoding: 'utf8' },
+    ).status;
+    expect(run('production', 'staging')).not.toBe(0);
+    expect(run('staging', 'production')).not.toBe(0);
+    expect(run('production', 'production')).toBe(0);
   });
 
   it.each(B2_B)('%s: no confirm_target in the file, so the route is the switch and main only', (entry) => {
