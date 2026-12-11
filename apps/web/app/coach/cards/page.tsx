@@ -183,6 +183,11 @@ export default function CoachCardsPage() {
      gym has no drills" and "the list did not load" call for different actions.
      A coach told to add drills that already exist has been sent the wrong way. */
   const [drillsUnreadable, setDrillsUnreadable] = useState(false);
+  /* The same distinction for the two target pickers. A picker with nothing in
+     it after a failed read is not an empty gym: it says it could not be read,
+     offers a retry, and Issue says why it cannot go on. */
+  const [rosterUnreadable, setRosterUnreadable] = useState(false);
+  const [programsUnreadable, setProgramsUnreadable] = useState(false);
   // One drill's instruction open at a time, from the form or from an issued
   // card. Reading only: every read behind it is a GET (W-D4B).
   const instruction = useDrillOpener();
@@ -214,6 +219,58 @@ export default function CoachCardsPage() {
   // until the roster answers, then null.
   const arrivalAthleteRef = useRef<string | null | undefined>(undefined);
 
+  // The roster and the program list, read on mount and again by "Try again".
+  // A refused answer or a failed read marks that picker unreadable; a read
+  // that succeeds clears the mark. Who is listed is exactly what the server
+  // answers (programs: active ones only).
+  const loadPickers = useCallback(async (signal?: AbortSignal) => {
+    const readRoster = async () => {
+      try {
+        const res = await fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include', signal });
+        if (!res.ok) throw new Error('roster refused');
+        const data = (await res.json()) as { items?: RosterAthlete[] };
+        if (signal?.aborted) return;
+        const items = data.items || [];
+        setRoster(items);
+        setRosterUnreadable(false);
+        // The card form opens on "One athlete" (the page's first mode) with
+        // that athlete chosen (AS-11 Q2b = A), only if this roster, which
+        // the server answers, lists them. Nothing is issued: the coach still
+        // picks the drill and presses Issue. The form shows only once the
+        // drill list, read after this, is in, so the coach cannot have
+        // changed the mode or chosen anyone before this runs.
+        const arriving = arrivalAthleteRef.current;
+        arrivalAthleteRef.current = null;
+        if (arriving && items.some((athlete) => athlete.athlete_id === arriving)) {
+          setForm((prev) => ({ ...prev, athlete_id: arriving }));
+        }
+      } catch {
+        if (!signal?.aborted) setRosterUnreadable(true);
+      }
+    };
+    const readPrograms = async () => {
+      try {
+        const res = await fetch(`${apiBase()}/api/pilot/admin/programs`, { credentials: 'include', signal });
+        if (!res.ok) throw new Error('programs refused');
+        const data = (await res.json()) as { items?: ProgramOption[] };
+        if (signal?.aborted) return;
+        // Archived programs keep their history but are not offered new
+        // work from this form.
+        setPrograms((data.items || []).filter((program) => program.status === 'active'));
+        setProgramsUnreadable(false);
+      } catch {
+        if (!signal?.aborted) setProgramsUnreadable(true);
+      }
+    };
+    await Promise.all([readRoster(), readPrograms()]);
+  }, []);
+
+  // "Try again" on a picker: reads both lists again, unaborted (a retry is
+  // not tied to the mount effect); a second press just reads again.
+  const retryPickers = () => {
+    void loadPickers();
+  };
+
   // Four reads on mount, every one of them abortable. Same shape as
   // components/usePilotSession.ts: one controller for the effect, every
   // fetch carries its signal, every setState is gated on the signal, and
@@ -236,37 +293,12 @@ export default function CoachCardsPage() {
       let drillStateKnown = false;
       try {
         setLoading(true);
-        const [rosterRes, programsRes, drillsRes] = await Promise.all([
-          fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include', signal }),
-          fetch(`${apiBase()}/api/pilot/admin/programs`, { credentials: 'include', signal }),
+        const [, drillsRes] = await Promise.all([
+          loadPickers(signal),
           fetch(`${apiBase()}/api/pilot/drills`, { credentials: 'include', signal }),
         ]);
         if (signal.aborted) return;
 
-        if (rosterRes.ok) {
-          const data = (await rosterRes.json()) as { items?: RosterAthlete[] };
-          if (signal.aborted) return;
-          const items = data.items || [];
-          setRoster(items);
-          // The card form opens on "One athlete" (the page's first mode) with
-          // that athlete chosen (AS-11 Q2b = A), only if this roster, which
-          // the server answers, lists them. Nothing is issued: the coach still
-          // picks the drill and presses Issue. The form shows only once the
-          // drill list, read after this, is in, so the coach cannot have
-          // changed the mode or chosen anyone before this runs.
-          const arriving = arrivalAthleteRef.current;
-          arrivalAthleteRef.current = null;
-          if (arriving && items.some((athlete) => athlete.athlete_id === arriving)) {
-            setForm((prev) => ({ ...prev, athlete_id: arriving }));
-          }
-        }
-        if (programsRes.ok) {
-          const data = (await programsRes.json()) as { items?: ProgramOption[] };
-          if (signal.aborted) return;
-          // Archived programs keep their history but are not offered new
-          // work from this form.
-          setPrograms((data.items || []).filter((program) => program.status === 'active'));
-        }
         if (drillsRes.ok) {
           // DrillLibraryResponse is the route's own body type, imported so a
           // renamed key breaks the build instead of emptying the list.
@@ -294,7 +326,7 @@ export default function CoachCardsPage() {
     return () => {
       controller.abort();
     };
-  }, [loadCards]);
+  }, [loadCards, loadPickers]);
 
   const onLibraryPick = (drillId: string) => {
     // Instructions opened for the previous pick describe a drill that is no
@@ -359,11 +391,15 @@ export default function CoachCardsPage() {
     // The last save's notes never stand beside a new attempt, even one refused below.
     setSavedNotes(null);
     if (mode === 'athlete' && !form.athlete_id) {
-      setErrorMessage('Pick an athlete.');
+      setErrorMessage(rosterUnreadable
+        ? 'The athlete list could not be read, so a card cannot be issued to one athlete. Try again.'
+        : 'Pick an athlete.');
       return;
     }
     if (mode === 'program' && !form.program_id) {
-      setErrorMessage('Pick a program.');
+      setErrorMessage(programsUnreadable
+        ? 'The program list could not be read, so a card cannot be issued to a program. Try again.'
+        : 'Pick a program.');
       return;
     }
     if (!form.drill_id) {
@@ -540,6 +576,12 @@ export default function CoachCardsPage() {
                     </option>
                   ))}
                 </select>
+                {rosterUnreadable && (
+                  <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]" role="status">
+                    The athlete list could not be read.{' '}
+                    <button type="button" className="btn btn--ghost" onClick={retryPickers}>Try again</button>
+                  </p>
+                )}
               </div>
             ) : (
               <div className="field">
@@ -557,6 +599,12 @@ export default function CoachCardsPage() {
                     </option>
                   ))}
                 </select>
+                {programsUnreadable && (
+                  <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]" role="status">
+                    The program list could not be read.{' '}
+                    <button type="button" className="btn btn--ghost" onClick={retryPickers}>Try again</button>
+                  </p>
+                )}
               </div>
             )}
 

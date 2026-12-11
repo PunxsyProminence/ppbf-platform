@@ -54,6 +54,10 @@ export default function FloorGroupsPage() {
      failed read must not say "No groups yet", and the add-group form is held
      back too: its rotation order counts the groups this page can see. */
   const [groupsUnreadable, setGroupsUnreadable] = useState(false);
+  /* Whether the athlete list for the placement picker could not be read. An
+     empty picker after a failed read says so, offers a retry, and Place says
+     why nobody can be placed. Kept apart from errorMessage on purpose. */
+  const [athletesUnreadable, setAthletesUnreadable] = useState(false);
   // WRONGREC-1 (13F-F1): the plan picked now, read when an answer lands. An
   // answer for another plan is dropped, success or failure, so one day's
   // groups never show, or get acted on, under another day.
@@ -101,19 +105,28 @@ export default function FloorGroupsPage() {
     }
   }, []);
 
+  // The roster for the placement picker, read on mount and again by "Try
+  // again". A refused answer or a failed read marks it unreadable; a read that
+  // succeeds clears the mark. Who is listed is what the server answers.
+  const loadAthletes = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include', signal });
+      if (!response.ok) throw new Error('athletes refused');
+      const payload = (await response.json()) as { items?: AthleteOption[] };
+      if (signal?.aborted) return;
+      setAthletes(payload.items ?? []);
+      setAthletesUnreadable(false);
+    } catch {
+      if (!signal?.aborted) setAthletesUnreadable(true);
+    }
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
       try {
-        const [, athleteResponse] = await Promise.all([
-          reloadPlans(controller.signal),
-          fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include', signal: controller.signal }),
-        ]);
+        await Promise.all([reloadPlans(controller.signal), loadAthletes(controller.signal)]);
         if (controller.signal.aborted) return;
-        if (athleteResponse.ok) {
-          const payload = (await athleteResponse.json()) as { items?: AthleteOption[] };
-          if (!controller.signal.aborted) setAthletes(payload.items ?? []);
-        }
         setLoading(false);
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -122,7 +135,7 @@ export default function FloorGroupsPage() {
       }
     })();
     return () => controller.abort();
-  }, [reloadPlans]);
+  }, [reloadPlans, loadAthletes]);
 
   const post = async (body: Record<string, unknown>, failure: string) => {
     setBusy(true);
@@ -149,6 +162,13 @@ export default function FloorGroupsPage() {
 
   const handleCreatePlan = async () => {
     const rotation = planForm.rotation_minutes.trim();
+    // Text that is not a whole number is refused here, not sent as null: the
+    // server reads null as "no rotation" and the plan would be made without
+    // one and without a word. The 1 to 120 range stays the server's rule.
+    if (rotation !== '' && !/^\d+$/.test(rotation)) {
+      setErrorMessage('Rotation minutes must be a whole number, or left blank.');
+      return;
+    }
     const result = await post({
       action: 'create_plan',
       plan_on: planForm.plan_on,
@@ -189,7 +209,9 @@ export default function FloorGroupsPage() {
 
   const handlePlace = async (groupId: string) => {
     if (!selectedPlanId || !placeAthleteId) {
-      setErrorMessage('Pick an athlete to place.');
+      setErrorMessage(athletesUnreadable && selectedPlanId
+        ? 'The athlete list could not be read, so nobody can be placed. Try again.'
+        : 'Pick an athlete to place.');
       return;
     }
     const placedOn = selectedPlanId;
@@ -344,6 +366,15 @@ export default function FloorGroupsPage() {
                       </button>
                     </div>
                   </section>
+
+                  {groups.length > 0 && athletesUnreadable && (
+                    <p className="t-body mb-[var(--s3)]" role="status">
+                      The athlete list could not be read.{' '}
+                      <button type="button" className="btn btn--ghost" onClick={() => void loadAthletes()}>
+                        Try again
+                      </button>
+                    </p>
+                  )}
 
                   {groups.length > 0 && (
                     <div className="field mb-[var(--s3)] md:max-w-sm">
