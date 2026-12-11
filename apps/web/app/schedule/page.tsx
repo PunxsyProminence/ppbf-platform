@@ -27,6 +27,7 @@ import { roleWords } from '@/src/shared/roleWords';
 import BackHome from '@/components/BackHome';
 import ArmedButton from '@/components/ArmedButton';
 import FamilyChildPicker, { familyChildHasName, familyChildLabel } from '@/components/FamilyChildPicker';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { readChosenChild } from '@/src/lib/chosenChild';
 
 type SchedulerRole = 'athlete' | 'coach' | 'parent' | 'organization_admin' | 'admin';
@@ -507,6 +508,8 @@ export default function SchedulerPage() {
   // "Loading scheduler...", every time a dropdown changes.
   // `quiet`: re-read after an action without replacing the page with
   // "Loading scheduler…", so the scroll position and the open form stay (UXB-16).
+  // When the page's own last load ended (REREAD-2: the return read skips one right after it).
+  const lastLoadStartedAt = useRef(0);
   const loadSchedulerState = useCallback(async (options?: { quiet?: boolean }) => {
     if (!options?.quiet) setLoading(true);
     if (!options?.quiet) showError('');
@@ -638,6 +641,7 @@ export default function SchedulerPage() {
         ? error.message
         : 'The schedule could not be reached. Check the connection and try again.');
     } finally {
+      lastLoadStartedAt.current = Date.now();
       setLoading(false);
       if (options?.quiet) {
         refreshesInFlight.current -= 1;
@@ -650,6 +654,20 @@ export default function SchedulerPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     loadSchedulerState().catch((err) => console.error('Failed to load scheduler state:', err));
   }, [loadSchedulerState]);
+
+  // The coach's open schedule reads again when the screen comes back into view (REREAD-2), so an
+  // athlete's registration shows without a reload. Return only, no timer: this is an office screen.
+  // Quiet, so the open form and scroll stay. Only for the roles that pass roleCanOverrideAttendance;
+  // an athlete's, a parent's, or a not-yet-known role's page makes no extra read. A read within two
+  // seconds of the page's own last load is skipped, so the role arriving does not read twice.
+  const coachRereadsOnReturn = roleCanOverrideAttendance(role);
+  const rereadForCoach = useCallback(async () => {
+    if (!coachRereadsOnReturn) return;
+    if (Date.now() - lastLoadStartedAt.current < 2000) return;
+    lastLoadStartedAt.current = Date.now();
+    await loadSchedulerState({ quiet: true });
+  }, [coachRereadsOnReturn, loadSchedulerState]);
+  useRereadOnReturn(rereadForCoach);
 
   // The plan named by ?plan= (ClassPlan above), until it is dropped. planRead: undefined while it
   // is read, null when it could not be read, so the class is scheduled without one.
