@@ -746,6 +746,133 @@ describe('a tied session also shows the class register', () => {
     expect(rowOf('Ada Reyes').textContent).not.toContain('Present on the class register');
     expect(rowOf('Ben Ortiz').textContent).toContain('Present on the class register, via self check-in.');
   });
+
+  // REREAD-2 (walk 20b G4): an athlete presses "I'm here" and the coach's open class screen shows it
+  // with no button press: on return, and on a 30 second timer while the page is in view.
+  describe('the register is read again without a press (REREAD-2)', () => {
+    const setVisibility = (state: 'visible' | 'hidden') => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    };
+    const comeBack = async () => {
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    };
+    const tick = async (ms: number) => {
+      await act(async () => {
+        jest.advanceTimersByTime(ms);
+      });
+    };
+    const settle = async () => {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    };
+    beforeEach(() => {
+      jest.useFakeTimers();
+      setVisibility('visible');
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+      setVisibility('visible');
+    });
+
+    test('an athlete checks in after the screen opened: coming back shows it, with no loading flash and no label change', async () => {
+      let rows_: unknown[] = [];
+      serveTied([], () => register(rows_));
+      await showTied();
+      expect(registerText()).toMatch(/^The class register sent no Present mark for this class\./);
+
+      rows_ = [onRegister('ath-3', 'self')];
+      await tick(2000);
+      await comeBack();
+      await settle();
+
+      expect(registerReads).toBe(2);
+      expect(registerText()).toMatch(/^1 marked Present on the class register is not marked here yet\./);
+      expect(rowOf('Cy Marsh').textContent).toContain('Present on the class register, via self check-in.');
+      // The coach's own marks are the coach's taps: the athlete's check-in does not change them.
+      expect(screen.getByText('Nobody marked here yet. Tap each athlete in the room.')).toBeTruthy();
+    });
+
+    test('a background read neither flashes "Reading the class register…" nor changes the button label', async () => {
+      let release!: (value: Response) => void;
+      let first = true;
+      serveTied([], () => {
+        if (first) { first = false; return register([]); }
+        return new Promise<Response>((resolve) => { release = resolve; });
+      });
+      await showTied();
+      await tick(2000);
+      await comeBack();
+      // The second read is on its way and unanswered: the old line stays, the button says what it said.
+      expect(registerReads).toBe(2);
+      expect(screen.queryByText('Reading the class register…')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Read the class register again' }).getAttribute('aria-disabled')).toBe('false');
+      expect(registerText()).toMatch(/^The class register sent no Present mark/);
+      await act(async () => {
+        release(register([onRegister('ath-3', 'self')]));
+      });
+      expect(registerText()).toMatch(/^1 marked Present on the class register/);
+    });
+
+    test('reads every 30 seconds while the page is in view, and not while it is hidden', async () => {
+      serveTied([], () => register([]));
+      await showTied();
+      expect(registerReads).toBe(1);
+      await tick(29_000);
+      expect(registerReads).toBe(1);
+      await tick(1000);
+      expect(registerReads).toBe(2);
+      setVisibility('hidden');
+      await tick(90_000);
+      expect(registerReads).toBe(2);
+      setVisibility('visible');
+      await tick(30_000);
+      expect(registerReads).toBe(3);
+    });
+
+    test('a background read that fails shows exactly the line a failed read shows today', async () => {
+      let fail = false;
+      serveTied([], () => (fail ? respond({ error: 'nope' }, 500) : register([onRegister('ath-3', 'self')])));
+      await showTied();
+      expect(registerText()).toMatch(/^1 marked Present/);
+      fail = true;
+      await tick(30_000);
+      await settle();
+      expect(screen.getByRole('alert').textContent).toContain('The class register could not be read just now. That is not the same as nobody on it.');
+    });
+
+    test('an untied session, and a session with no class, read nothing in the background', async () => {
+      serveTied([], () => register([]));
+      await showTied({ tied: false });
+      await tick(60_000);
+      await comeBack();
+      expect(registerReads).toBe(0);
+    });
+
+    test('an answer that arrives after the session moved to another class paints nothing', async () => {
+      const olds: Array<(value: Response) => void> = [];
+      let n = 0;
+      serveTied([], () => {
+        n += 1;
+        if (n === 1) return new Promise<Response>((resolve) => { olds.push(resolve); });
+        return register([onRegister('ath-2', 'self', { class_id: 'class-2' })]);
+      });
+      let view: ReturnType<typeof render>;
+      await act(async () => {
+        view = render(<SessionRunPresence runId="ssrun 1" tied classId="class-1" />);
+      });
+      await act(async () => {
+        view!.rerender(<SessionRunPresence runId="ssrun 1" tied classId="class-2" />);
+      });
+      await act(async () => {
+        olds[0](register([onRegister('ath-1', 'self')]));
+      });
+      expect(rowOf('Ada Reyes')?.textContent ?? '').not.toContain('Present on the class register');
+      expect(rowOf('Ben Ortiz').textContent).toContain('Present on the class register');
+    });
+  });
 });
 
 test('each athlete marked here, and only those, gets a behaviour window to open (PATTERN-1f, Q5 A); it reads nothing until opened', async () => {

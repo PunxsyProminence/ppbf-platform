@@ -118,17 +118,23 @@ describe('formula API access and trust boundaries', () => {
     mockAutoCalculate.mockResolvedValue([]);
     mockRunFormula.mockResolvedValue({ results: [] });
     mockListResults.mockResolvedValue([]);
-    mockFlagNearMiss.mockResolvedValue({
-      near_miss_id: 'near-miss-1',
-      organization_id: 'org-1',
-      athlete_id: 'athlete-1',
-      decision_id: null,
-      description: 'recorded',
-      severity: 'high',
-      detected_by: 'system',
-      detected_by_account_id: 'account-1',
-      metadata: {},
-      created_at: '2026-07-31T10:00:00.000Z',
+    // Like the real writer's created path: withinTransaction (the note and the
+    // shadow event, OBS-1) runs inside it with the stored row.
+    mockFlagNearMiss.mockImplementation(async (input) => {
+      const row = {
+        near_miss_id: 'near-miss-1',
+        organization_id: 'org-1',
+        athlete_id: 'athlete-1',
+        decision_id: null,
+        description: 'recorded',
+        severity: 'high',
+        detected_by: 'system',
+        detected_by_account_id: 'account-1',
+        metadata: {},
+        created_at: '2026-07-31T10:00:00.000Z',
+      };
+      await input.withinTransaction?.({ query: jest.fn().mockResolvedValue({ rows: [] }) } as never, row as never);
+      return row as never;
     });
     mockEmitShadowEvent.mockResolvedValue(undefined);
   });
@@ -207,7 +213,7 @@ describe('formula API access and trust boundaries', () => {
       eventName: 'SHADOW_ATHLETE_PAIN_REPORT_PENDING_REVIEW',
       entityType: 'athlete',
       entityId: 'athlete-1',
-    }));
+    }), expect.anything());
     await expect(response.json()).resolves.toEqual(expect.objectContaining({
       painReport: { coachNotified: true, severity: 'critical' },
     }));

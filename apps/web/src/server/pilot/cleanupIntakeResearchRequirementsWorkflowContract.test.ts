@@ -102,8 +102,11 @@ describe(`${FILE}: what a dispatch can ask for`, () => {
     expect(text).toContain('      mode:\n        description: Report the rows (dry run), or delete them\n        required: true\n        default: dry-run\n        type: choice\n        options:\n          - dry-run\n          - apply\n');
   });
 
-  test('one job, in the environment named by target: a production dispatch waits for that environment', () => {
-    expect([...text.matchAll(/^ {2}([a-z-]+):\n {4}environment:/gm)].map((m) => m[1])).toEqual(['cleanup']);
+  // Lane RUNNER-1, PR b1: cleanup takes its runner from a launch job, which
+  // declares no environment (dbJobRunnerRouting.test.ts holds its shape).
+  test('one job in the environment named by target: a production dispatch waits for that environment', () => {
+    expect([...text.matchAll(/^ {2}([a-z-]+):\n(?: {4}needs: launch\n)? {4}environment:/gm)].map((m) => m[1])).toEqual(['cleanup']);
+    expect(text.match(/^ {4}environment:/gm)).toHaveLength(1);
     expect(text).toContain('    environment: ${{ inputs.target }}\n');
     expect(text).toContain('  group: cleanup-intake-research-requirements-${{ inputs.target }}\n  cancel-in-progress: false\n');
     expect(text).toContain("      PPBF_INTAKE_RR_CLEANUP_APPLY: ${{ inputs.mode == 'apply' }}\n");
