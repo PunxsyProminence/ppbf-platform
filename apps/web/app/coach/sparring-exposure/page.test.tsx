@@ -19,6 +19,7 @@ import type { ReactNode } from 'react';
 
 import CoachSparringExposurePage, { CONTACT_STAGES } from './page';
 import { ATHLETE_SAFETY_PAGE, takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 import { gymDayIso } from '@/src/lib/gymTime';
 // The shared ladder (vocabularies.ts imports nothing server-side, so jsdom can load it).
 import { VOCABULARIES } from '@/src/server/pilot/contentImport/vocabularies';
@@ -110,7 +111,13 @@ interface Stubs {
   sinceFromToday?: boolean;
   /** GET sparring-incidents (BB2-7): the rows; default none. */
   incidents?: unknown[];
+  /** PATCH sparring-exposure (SPAR-3, a void): its status and error; default 200. */
+  patchStatus?: number;
+  patchError?: string;
 }
+
+/** Voids sent (SPAR-3). */
+let patches: Array<Record<string, unknown>> = [];
 
 let posts: Array<Record<string, unknown>>;
 let gets: string[];
@@ -125,6 +132,7 @@ let incidentCalls: Array<{ url: string; body?: Record<string, unknown> }>;
 
 function installFetch(stubs: Stubs = {}) {
   posts = [];
+  patches = [];
   gets = [];
   limitPosts = [];
   panelGets = [];
@@ -137,6 +145,11 @@ function installFetch(stubs: Stubs = {}) {
       return { ok: stubs.rosterOk ?? true, status: 200, json: async () => ({ items: ROSTER }) } as Response;
     }
     if (url.includes('/api/pilot/coach/sparring-exposure')) {
+      if (init?.method === 'PATCH') {
+        patches.push(JSON.parse(String(init.body)));
+        const status = stubs.patchStatus ?? 200;
+        return { ok: status < 300, status, json: async () => (status < 300 ? { entry: {} } : { error: stubs.patchError }) } as Response;
+      }
       if (init?.method === 'POST') {
         posts.push(JSON.parse(String(init.body)));
         const status = stubs.postStatus ?? 201;
@@ -1715,5 +1728,69 @@ describe('SPAR-2 the recent list names the saved partner', () => {
     const third = screen.getByText(/segment 3 · Technical/);
     expect(third.textContent).not.toMatch(/partner/);
     expect(document.body.textContent).not.toContain('ath-gone');
+  });
+});
+
+// SPAR-3 PR a (22F-F5; plan PR #2587, OVERWATCH GO Q2.1 A): a gym admin marks a
+// segment entered in error from the recent list; a voided segment stays listed,
+// said in words, and counts nowhere (the route's counts; this page shows them).
+describe('SPAR-3 a wrong segment can be marked entered in error', () => {
+  afterEach(() => clearRoleSession());
+  const item = (text: RegExp) => screen.getByText(text).closest('li') as HTMLElement;
+
+  test('a coach is not offered the void; a voided segment reads entered in error, with its reason', async () => {
+    createPersistentRoleSession('coach');
+    await renderAndPick({
+      entries: [
+        entry({ exposure_id: 'e1', segment_number: 1 }),
+        entry({ exposure_id: 'e2', segment_number: 2, voided_at: '2026-10-03 09:00:00+00', void_reason: 'Wrong member' }),
+      ],
+    });
+    expect(within(item(/segment 1 · Technical/)).queryByRole('button', { name: 'Mark entered in error' })).toBeNull();
+    expect(within(item(/segment 2 · Technical/)).getByTestId('spar-entry-voided').textContent)
+      .toBe('Marked entered in error: Wrong member. Not counted in the totals or the cap.');
+    expect(within(item(/segment 1 · Technical/)).queryByTestId('spar-entry-voided')).toBeNull();
+  });
+
+  test('a gym admin needs a reason; the void sends only the segment and the reason, then reads the list again', async () => {
+    createPersistentRoleSession('admin');
+    await renderAndPick({
+      entries: [
+        entry({ exposure_id: 'e1', segment_number: 1 }),
+        entry({ exposure_id: 'e2', segment_number: 2, voided_at: '2026-10-03 09:00:00+00', void_reason: 'Wrong member' }),
+      ],
+    });
+    // Not offered again on a segment already voided.
+    expect(within(item(/segment 2 · Technical/)).queryByRole('button', { name: 'Mark entered in error' })).toBeNull();
+    const row = item(/segment 1 · Technical/);
+    await act(async () => {
+      fireEvent.click(within(row).getByRole('button', { name: 'Mark entered in error' }));
+    });
+    expect(patches).toEqual([]);
+    expect(within(row).getByRole('alert').textContent).toBe('Say why this segment was entered in error.');
+    fireEvent.change(within(row).getByLabelText('Entered in error? Say why (gym admin only)'), { target: { value: '  Wrong day  ' } });
+    const readsBefore = gets.length;
+    await act(async () => {
+      fireEvent.click(within(row).getByRole('button', { name: 'Mark entered in error' }));
+    });
+    expect(patches).toEqual([{ exposure_id: 'e1', reason: 'Wrong day' }]);
+    expect(gets.length).toBe(readsBefore + 1);
+    expect(within(item(/segment 1 · Technical/)).getByRole('status').textContent)
+      .toBe('Marked entered in error. It no longer counts toward the totals or the cap.');
+  });
+
+  test("a refused void shows the server's reason, is not reported as done, and reads the list again", async () => {
+    createPersistentRoleSession('admin');
+    await renderAndPick({ patchStatus: 409, patchError: 'This sparring segment is already marked entered in error.' });
+    const row = item(/segment 1 · Technical/);
+    fireEvent.change(within(row).getByLabelText('Entered in error? Say why (gym admin only)'), { target: { value: 'Wrong day' } });
+    const readsBefore = gets.length;
+    await act(async () => {
+      fireEvent.click(within(row).getByRole('button', { name: 'Mark entered in error' }));
+    });
+    expect(within(item(/segment 1 · Technical/)).getByRole('alert').textContent)
+      .toBe('This sparring segment is already marked entered in error.');
+    expect(screen.queryByText(/It no longer counts/)).toBeNull();
+    expect(gets.length).toBe(readsBefore + 1);
   });
 });

@@ -17,7 +17,7 @@ import {
   readCapForEntry,
 } from '@/src/server/pilot/athleteContactCaps';
 import { gymToday } from '@/src/server/pilot/competenceCohorts';
-import { ConflictError, ValidationError } from '@/src/server/pilot/errors';
+import { ConflictError, NotFoundError, ValidationError } from '@/src/server/pilot/errors';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
 import { medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import { type LinkedClip, listLinkedClipsForExposures } from '@/src/server/pilot/videoClipTags';
@@ -32,8 +32,11 @@ import {
   type MouthpieceWorn,
   type RecordSparringExposureInput,
   recordSparringExposure,
+  sparringExposureAthlete,
   sparringExposureDay,
+  type SparringExposureVoidRole,
   type SparringType,
+  voidSparringExposure,
 } from '@/src/server/pilot/sparringExposure';
 
 export const runtime = 'nodejs';
@@ -76,8 +79,20 @@ export const runtime = 'nodejs';
 // entry is above the cap. WARN ONLY (Jason, 2026-10-04): the entry has
 // already saved when the check runs, and nothing here refuses it. Sessions =
 // gym days.
+//
+// MARKING A SEGMENT ENTERED IN ERROR (PATCH; lane SPAR-3 PR a, 22F-F5; plan PR
+// #2587, OVERWATCH GO). The same void incidents and bouts have: a gym admin
+// only (organization_admin, admin), by the session's own role, checked before
+// the segment is read, so a coach learns nothing about an id; then standing on
+// the segment's athlete, as every other request here; a reason is required.
+// The segment stays on file and in GET's entries, marked; GET's counts and
+// cap_check, and every later POST's cap check, leave it out. A void raises
+// and retracts no flag (Q2.3 A). Body: { exposure_id, reason }, nothing else.
 
 const SPARRING_ROLES = ['coach', 'organization_admin', 'admin'] as const;
+const VOID_ROLES: SparringExposureVoidRole[] = ['organization_admin', 'admin'];
+const VOID_FIELDS: ReadonlySet<string> = new Set(['exposure_id', 'reason']);
+const VOID_REASON_MAX = 500;
 
 const SPARRING_TYPES: readonly SparringType[] = ['hard', 'play', 'technical', 'game', 'conditioned'];
 const INTENSITIES: readonly CoachObservedIntensity[] = ['light', 'moderate', 'firm', 'unclear'];
@@ -489,6 +504,56 @@ export async function POST(request: NextRequest) {
       }
       throw error;
     }
+  } catch (error) {
+    return jsonError(error);
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  try {
+    const principal = await requirePrincipal(request);
+    // The session's own role, before the body or the row is read.
+    requireRole(principal, [...VOID_ROLES]);
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      throw new ValidationError('Request body must be JSON.');
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new ValidationError('Request body must be a JSON object.');
+    }
+    const fields = body as Record<string, unknown>;
+    for (const key of Object.keys(fields)) {
+      if (!VOID_FIELDS.has(key)) throw new ValidationError(`Unsupported field: ${key}`);
+    }
+    const exposureId = typeof fields.exposure_id === 'string' ? fields.exposure_id.trim() : '';
+    if (!exposureId) throw new ValidationError('Missing exposure_id.');
+    const reason = optionalText(fields.reason, 'reason', VOID_REASON_MAX);
+    if (!reason) throw new ValidationError('Missing reason: say why this segment was entered in error');
+
+    // One 404 for another gym's id, a deleted athlete's segment, no segment,
+    // and a segment whose athlete this caller has no standing on.
+    const notFound = new NotFoundError('Not found: no such sparring segment');
+    const athleteId = await sparringExposureAthlete(principal.organizationId, exposureId);
+    if (!athleteId) throw notFound;
+    try {
+      await assertActorCanAccessAthlete(principal, athleteId);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Forbidden')) throw notFound;
+      throw error;
+    }
+
+    const entry = await voidSparringExposure({
+      organizationId: principal.organizationId,
+      exposureId,
+      reason,
+      actorAccountId: principal.accountId,
+      actorRole: principal.role as SparringExposureVoidRole,
+    });
+    if (!entry) throw notFound;
+    return NextResponse.json({ entry });
   } catch (error) {
     return jsonError(error);
   }
