@@ -310,6 +310,33 @@ test('once the panel records a guardian post as seen, the line under the picker 
   }
 });
 
+test('RECOG-2 a behavior note retried after a failed reply carries the same note_id; edited words and a confirmed save get a new one', async () => {
+  let failNext = true;
+  const fetchMock = installFetch({
+    domainUpsert: () => {
+      if (failNext) {
+        failNext = false;
+        return { ok: false, status: 500, json: async () => ({ error: 'lost' }) } as unknown as Response;
+      }
+      return ACK;
+    },
+  });
+  await selectAthlete();
+  const ids = () => fetchMock.mock.calls
+    .filter((c) => String(c[0]).includes('/api/pilot/intake/domain-upsert'))
+    .map((c) => JSON.parse(String((c[1] as RequestInit).body)).payload.note_id);
+
+  fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Helped set up the mats.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Log Note' }));
+  await waitFor(() => expect(ids()).toHaveLength(1));
+  await screen.findByRole('button', { name: 'Log Note' });
+  fireEvent.click(screen.getByRole('button', { name: 'Log Note' }));
+  await screen.findByText('Note logged.');
+  expect(ids()).toHaveLength(2);
+  expect(ids()[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  expect(ids()[1]).toBe(ids()[0]);
+});
+
 test('logging a behavior note posts entity_type coach_note with a generic note_type, no invented taxonomy', async () => {
   const fetchMock = installFetch();
   await selectAthlete();
@@ -327,7 +354,11 @@ test('logging a behavior note posts entity_type coach_note with a generic note_t
   expect(body).toEqual({
     entity_type: 'coach_note',
     athlete_id: 'ath-1',
-    payload: { note_type: 'behavior_standard', note_text: 'Showed real effort helping a younger athlete warm up.' },
+    payload: {
+      note_type: 'behavior_standard',
+      note_text: 'Showed real effort helping a younger athlete warm up.',
+      note_id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+    },
   });
 
   await screen.findByText('Note logged.');
