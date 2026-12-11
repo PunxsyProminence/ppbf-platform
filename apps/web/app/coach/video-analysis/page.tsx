@@ -135,16 +135,51 @@ interface FilmStudyValidationReport {
 
 // Film Study jobs are enqueued but nothing here forces the SHADOW worker to be
 // running (the route enqueues unconditionally -- see PR discussion on
-// PPBF_SHADOW_WORKER_ENABLED). Polling stops rather than spinning forever, and
-// says so honestly instead of pretending the job failed.
+// PPBF_SHADOW_WORKER_ENABLED). A job that outlasts the fast and slow phases
+// (about 6 minutes) is still read, once a minute, for as long as the page is
+// open, so the result reaches the coach and Film Study is never left disabled
+// after the job is done. A closed page cannot read; the job id is kept in
+// browser storage (ids only) so a reopened page picks the watch up again.
 const FILM_STUDY_POLL_FAST_MS = 3_000;
 const FILM_STUDY_POLL_FAST_ATTEMPTS = 20; // ~1 minute
 const FILM_STUDY_POLL_SLOW_MS = 15_000;
 const FILM_STUDY_POLL_SLOW_ATTEMPTS = 20; // ~5 more minutes
+const FILM_STUDY_POLL_IDLE_MS = 60_000; // after the slow phase, for as long as the page is open
 const FILM_STUDY_STILL_PROCESSING_MESSAGE =
-  'Still processing. This page stopped checking, but the job continues -- '
-  + 'reopen this page to see the result, or check the review queue below once it lands. '
+  'Still processing. This page keeps checking and will show the result here when it lands. '
   + 'If this never resolves, background jobs may not be enabled for this environment.';
+const FILM_STUDY_RESUMED_MESSAGE = 'Checking on the Film Study job you started...';
+
+// Job ids only, keyed by video session id: no title, athlete or account value.
+const FILM_STUDY_JOB_STORAGE_KEY = 'ppbf.filmStudyJobs.v1';
+
+function readSavedFilmStudyJobs(): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(FILM_STUDY_JOB_STORAGE_KEY) ?? '{}');
+    const saved: Record<string, string> = {};
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [videoSessionId, jobId] of Object.entries(parsed)) {
+        if (typeof jobId === 'string') saved[videoSessionId] = jobId;
+      }
+    }
+    return saved;
+  } catch {
+    return {};
+  }
+}
+
+// jobId null removes the entry. Storage that refuses (private mode, quota) is
+// not an error here: the page then behaves as it did without storage.
+function saveFilmStudyJob(videoSessionId: string, jobId: string | null): void {
+  try {
+    const saved = readSavedFilmStudyJobs();
+    if (jobId) saved[videoSessionId] = jobId;
+    else delete saved[videoSessionId];
+    window.localStorage.setItem(FILM_STUDY_JOB_STORAGE_KEY, JSON.stringify(saved));
+  } catch {
+    // ignored, see above
+  }
+}
 
 /*
  * WHY A FILM STUDY REQUEST WAS REFUSED FOR CONSENT, by its code: the request
@@ -325,57 +360,121 @@ export default function CoachVideoAnalysisPage() {
     })();
   };
 
-  const pollFilmStudyJob = (videoSessionId: string, jobId: string, attempt: number) => {
-    const isFastPhase = attempt < FILM_STUDY_POLL_FAST_ATTEMPTS;
-    const attemptsRemainingInPhase = isFastPhase
-      ? FILM_STUDY_POLL_FAST_ATTEMPTS - attempt
-      : FILM_STUDY_POLL_FAST_ATTEMPTS + FILM_STUDY_POLL_SLOW_ATTEMPTS - attempt;
-    const delayMs = isFastPhase ? FILM_STUDY_POLL_FAST_MS : FILM_STUDY_POLL_SLOW_MS;
+  // One chain per video: the timer lives here so a new request replaces it and
+  // leaving the page ends it.
+  const filmStudyTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  // The job each video is currently watching; a read that lands for any other
+  // job (an older chain), or after the page is gone, is ignored.
+  const filmStudyActive = useRef<Record<string, string>>({});
+  const filmStudyGone = useRef(false);
 
-    if (attemptsRemainingInPhase <= 0) {
-      setFilmStudyJobs((current) => ({
-        ...current,
-        [videoSessionId]: { status: 'processing', jobId, message: FILM_STUDY_STILL_PROCESSING_MESSAGE },
-      }));
-      return;
-    }
+  // resumed: this job id came from browser storage, not from this visit's own
+  // request. If the server refuses the read (401, 403, 404) it is not this
+  // coach's job to show: drop it silently and show nothing.
+  const pollFilmStudyJob = (videoSessionId: string, jobId: string, attempt: number, resumed = false, delayOverrideMs?: number) => {
+    const phaseEnd = FILM_STUDY_POLL_FAST_ATTEMPTS + FILM_STUDY_POLL_SLOW_ATTEMPTS;
+    const delayMs = delayOverrideMs
+      ?? (attempt < FILM_STUDY_POLL_FAST_ATTEMPTS
+        ? FILM_STUDY_POLL_FAST_MS
+        : attempt < phaseEnd ? FILM_STUDY_POLL_SLOW_MS : FILM_STUDY_POLL_IDLE_MS);
 
-    setTimeout(() => {
+    filmStudyActive.current[videoSessionId] = jobId;
+    clearTimeout(filmStudyTimers.current[videoSessionId]);
+    filmStudyTimers.current[videoSessionId] = setTimeout(() => {
       void (async () => {
+        const stale = () => filmStudyGone.current || filmStudyActive.current[videoSessionId] !== jobId;
+        const next = () => {
+          if (stale()) return;
+          const keepResumed = resumed;
+          const nextAttempt = attempt + 1;
+          if (nextAttempt === phaseEnd) {
+            setFilmStudyJobs((current) => (current[videoSessionId]?.jobId === jobId
+              ? { ...current, [videoSessionId]: { status: 'processing', jobId, message: FILM_STUDY_STILL_PROCESSING_MESSAGE } }
+              : current));
+          }
+          pollFilmStudyJob(videoSessionId, jobId, nextAttempt, keepResumed);
+        };
         try {
           const res = await fetch(
             `${apiBase()}/api/pilot/shadow/video-analysis?jobId=${encodeURIComponent(jobId)}`,
             { credentials: 'include' },
           );
+          if (stale()) return;
+          if (resumed && (res.status === 401 || res.status === 403 || res.status === 404)) {
+            saveFilmStudyJob(videoSessionId, null);
+            setFilmStudyJobs((current) => {
+              if (current[videoSessionId]?.jobId !== jobId) return current;
+              const rest = { ...current };
+              delete rest[videoSessionId];
+              return rest;
+            });
+            return;
+          }
           const data = (await res.json().catch(() => ({}))) as {
             status?: FilmStudyJobStatus;
             message?: string;
             reason?: string;
           };
+          if (stale()) return;
           const status = data.status ?? 'failed';
           const message =
             (status === 'failed' && data.reason && FILM_STUDY_CONSENT_MESSAGES[data.reason])
             || (data.message ?? 'Film Study job status unavailable.');
 
-          setFilmStudyJobs((current) => ({ ...current, [videoSessionId]: { status, jobId, message } }));
-
-          if (status === 'completed') {
-            loadProposals();
+          if (status === 'completed' || status === 'failed' || status === 'unavailable') {
+            saveFilmStudyJob(videoSessionId, null);
+            setFilmStudyJobs((current) => ({ ...current, [videoSessionId]: { status, jobId, message } }));
+            if (status === 'completed') loadProposals();
             return;
           }
-          if (status === 'failed' || status === 'unavailable') {
-            return;
-          }
-          pollFilmStudyJob(videoSessionId, jobId, attempt + 1);
+          // Past the slow phase the "still processing" sentence stands in for
+          // the server's own, so it does not flicker back each minute.
+          setFilmStudyJobs((current) => ({
+            ...current,
+            [videoSessionId]: {
+              status,
+              jobId,
+              message: attempt + 1 >= phaseEnd ? FILM_STUDY_STILL_PROCESSING_MESSAGE : message,
+            },
+          }));
+          next();
         } catch {
           // A transient network error while polling is not the job failing --
           // keep trying on the same schedule rather than reporting failure for
           // a fetch that simply didn't land.
-          pollFilmStudyJob(videoSessionId, jobId, attempt + 1);
+          next();
         }
       })();
     }, delayMs);
   };
+
+  // Reopened page: pick up the jobs this device started and kept the id of.
+  // First read at once, then the slow pace.
+  useEffect(() => {
+    const timers = filmStudyTimers.current;
+    filmStudyGone.current = false;
+    const saved = readSavedFilmStudyJobs();
+    const entries = Object.entries(saved);
+    if (entries.length > 0) {
+      setFilmStudyJobs((current) => {
+        const resumed = { ...current };
+        for (const [videoSessionId, jobId] of entries) {
+          if (!resumed[videoSessionId]) {
+            resumed[videoSessionId] = { status: 'processing', jobId, message: FILM_STUDY_RESUMED_MESSAGE };
+          }
+        }
+        return resumed;
+      });
+      for (const [videoSessionId, jobId] of entries) {
+        pollFilmStudyJob(videoSessionId, jobId, FILM_STUDY_POLL_FAST_ATTEMPTS, true, 0);
+      }
+    }
+    return () => {
+      filmStudyGone.current = true;
+      for (const timer of Object.values(timers)) clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const requestFilmStudy = async (videoSessionId: string) => {
     setFilmStudyJobs((current) => ({
@@ -407,6 +506,7 @@ export default function CoachVideoAnalysisPage() {
       }));
 
       if (status === 'queued' && data.jobId) {
+        saveFilmStudyJob(videoSessionId, data.jobId);
         pollFilmStudyJob(videoSessionId, data.jobId, 0);
       }
     } catch (err) {
