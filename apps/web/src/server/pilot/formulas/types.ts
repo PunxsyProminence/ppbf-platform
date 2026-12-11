@@ -138,6 +138,11 @@ export const OBSERVATION_KINDS = [
   'pain_report',
   'recovery_notes',
   'numeric',
+  // An adult athlete's own note of who they sparred with (SPAR-3 PR b, 22F-F2;
+  // OVERWATCH GO A on #2596). Free text in `dimensions.partner`, never a
+  // formula input: the formula reads in repository.ts never return it, so the
+  // name cannot enter a result's provenance, which a linked parent can read.
+  'sparring_partner_note',
 ] as const;
 
 export type ObservationKind = (typeof OBSERVATION_KINDS)[number];
