@@ -75,6 +75,26 @@ export const MIN_REVIEW_REASON_LENGTH = 10;
 // The longest "held" / "did not hold" text (mirrors the partials table's checks).
 export const MAX_PARTIAL_TEXT_LENGTH = 500;
 
+// ATTEMPTS-1 (26E-F2): a context id must name a record of THIS athlete in THIS
+// organization. Three contexts have such a record; the rest have none, so a
+// non-blank id with them is refused (OVERWATCH on #2645, Q1 A). One refusal for
+// every case, so it never says whether an id exists for another athlete or gym.
+// Nothing about the record's status is checked: a finished assignment still
+// names (Q3 A).
+const CONTEXT_RECORDS: Partial<Record<AttemptContextType, string>> = {
+  session: `select 1 from pilot.sessions
+     where organization_id = $1 and athlete_id = $2 and session_id = $3`,
+  drill_assignment: `select 1 from pilot.drill_assignments
+     where organization_id = $1 and athlete_id = $2 and assignment_id = $3`,
+  assessment: `select 1 from pilot.assessments
+     where organization_id = $1 and athlete_id = $2 and assessment_id::text = $3`,
+};
+
+export const MAX_CONTEXT_ID_LENGTH = 200;
+
+export const CONTEXT_ID_REFUSAL =
+  'That context id is not a session, drill assignment or assessment of this athlete.';
+
 /** Times are better lower; everything else is better higher. The default
  * direction per metric -- callers may override for unusual protocols (e.g.
  * a pacing drill where slower is the target). */
@@ -219,9 +239,21 @@ export async function recordAttempt(input: {
   );
   if (!athlete) return null;
 
+  // ATTEMPTS-1: checked before anything is written. A blank id is no id.
+  const contextType = input.contextType ?? 'open_floor';
+  const contextId = input.contextId?.trim() ? input.contextId.trim() : null;
+  if (contextId !== null) {
+    const recordSql = CONTEXT_RECORDS[contextType];
+    if (!recordSql || contextId.length > MAX_CONTEXT_ID_LENGTH) {
+      throw new ValidationError(CONTEXT_ID_REFUSAL);
+    }
+    const record = await queryOne(recordSql, [input.organizationId, input.athleteId, contextId]);
+    if (!record) throw new ValidationError(CONTEXT_ID_REFUSAL);
+  }
+
   // P22b: refused on today's gym day (an attempt is stamped when recorded).
   // The route has already checked role and standing on the athlete.
-  if (MEDICAL_RESTRICTION_GATED_CONTEXTS.has(input.contextType ?? 'open_floor')) {
+  if (MEDICAL_RESTRICTION_GATED_CONTEXTS.has(contextType)) {
     await assertNoMedicalRestriction({ organizationId: input.organizationId, athleteId: input.athleteId });
   }
 
@@ -238,8 +270,8 @@ export async function recordAttempt(input: {
     input.organizationId,
     attemptId,
     input.athleteId,
-    input.contextType ?? 'open_floor',
-    input.contextId ?? null,
+    contextType,
+    contextId,
     input.metricKind,
     direction,
     input.targetValue,

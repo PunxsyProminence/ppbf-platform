@@ -52,6 +52,8 @@ const REVIEWS_SQL = 'pilot_slice_postgres_training_attempt_reviews_migration.sql
 const ATTEMPT_PARTIALS_SQL = 'pilot_slice_postgres_training_attempt_partials_migration.sql';
 // pilot.athletes.deleted_at, which the real athlete-access check reads.
 const DELETION_SQL = 'pilot_slice_postgres_data_retention_deletion_migration.sql';
+// ATTEMPTS-1: pilot.drill_assignments, the record a drill_assignment attempt names.
+const PROGRESSION_SQL = 'pilot_slice_postgres_progression_migration.sql';
 
 const ORG_ID = 'org-reviews';
 const OTHER_ORG_ID = 'org-elsewhere';
@@ -215,6 +217,7 @@ beforeAll(async () => {
   await migrate.query(await readMigration(REVIEWS_SQL));
   await migrate.query(await readMigration(ATTEMPT_PARTIALS_SQL));
   await migrate.query(await readMigration(DELETION_SQL));
+  await migrate.query(await readMigration(PROGRESSION_SQL));
   await seedTenancy(migrate);
   await migrate.end();
 
@@ -814,5 +817,109 @@ describe('through the routes: record, correct, dispute, and the transfer readout
       expect(refusals.map((response) => response.status)).toEqual([403, 403, 404, 404, 403]);
       await expectNothingReadAndNothingWritten(refusals);
     });
+  });
+});
+
+// ATTEMPTS-1 (26E-F2; OVERWATCH on #2645, Q1 A and Q3 A): a context id must name
+// a record of THIS athlete in THIS organization, read against the real tables.
+describe('ATTEMPTS-1 an attempt\'s context id names a record of that athlete', () => {
+  const OTHER_ATHLETE = 'ath-ctx-other';
+  const FOREIGN_ATHLETE = 'ath-ctx-foreign';
+  const OTHER_ORG_ID_FOR_CTX = OTHER_ORG_ID;
+  const ids = {
+    session: 'sess-ctx-own', sessionOther: 'sess-ctx-other', sessionForeign: 'sess-ctx-foreign',
+    assessment: '11111111-1111-4111-8111-111111111111',
+    assessmentOther: '22222222-2222-4222-8222-222222222222',
+    assessmentForeign: '33333333-3333-4333-8333-333333333333',
+    assignment: 'asg-ctx-own', assignmentDone: 'asg-ctx-done', assignmentOther: 'asg-ctx-other', assignmentForeign: 'asg-ctx-foreign',
+  };
+
+  beforeAll(async () => {
+    const c = await client();
+    try {
+      await c.query(
+        `insert into pilot.athletes
+           (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, 'Ctx Other', '2012-01-01', '100', 'active', 'contact', true, $3, now(), now()),
+                ($4, $5, 'Ctx Foreign', '2012-01-01', '100', 'active', 'contact', true, $6, now(), now())
+         on conflict do nothing`,
+        [ORG_ID, OTHER_ATHLETE, COACH_ID, OTHER_ORG_ID_FOR_CTX, FOREIGN_ATHLETE, FOREIGN_COACH_ID],
+      );
+      const session = (org: string, id: string, athlete: string) => c.query(
+        `insert into pilot.sessions (organization_id, session_id, athlete_id, date, rpe, notes, completed_flag, created_at, updated_at)
+         values ($1, $2, $3, current_date, 5, '', true, now(), now())`, [org, id, athlete]);
+      await session(ORG_ID, ids.session, ATHLETE_ID);
+      await session(ORG_ID, ids.sessionOther, OTHER_ATHLETE);
+      await session(OTHER_ORG_ID_FOR_CTX, ids.sessionForeign, FOREIGN_ATHLETE);
+      const assessment = (org: string, id: string, athlete: string) => c.query(
+        `insert into pilot.assessments (organization_id, assessment_id, athlete_id, assessment_type)
+         values ($1, $2, $3, 'baseline')`, [org, id, athlete]);
+      await assessment(ORG_ID, ids.assessment, ATHLETE_ID);
+      await assessment(ORG_ID, ids.assessmentOther, OTHER_ATHLETE);
+      await assessment(OTHER_ORG_ID_FOR_CTX, ids.assessmentForeign, FOREIGN_ATHLETE);
+      const gap = (org: string, id: string, athlete: string, coach: string) => c.query(
+        `insert into pilot.progression_gaps (gap_id, organization_id, athlete_id, coach_account_id, gap_type, gap_description, detected_from)
+         values ($1, $2, $3, $4, 'technique', 'ctx test', 'coach')`, [id, org, athlete, coach]);
+      await gap(ORG_ID, 'gap-ctx-own', ATHLETE_ID, COACH_ID);
+      await gap(ORG_ID, 'gap-ctx-other', OTHER_ATHLETE, COACH_ID);
+      await gap(OTHER_ORG_ID_FOR_CTX, 'gap-ctx-foreign', FOREIGN_ATHLETE, FOREIGN_COACH_ID);
+      const assignment = (org: string, id: string, gapId: string, athlete: string, coach: string, status: string) => c.query(
+        `insert into pilot.drill_assignments (assignment_id, organization_id, gap_id, athlete_id, assigned_by_account_id, drill_name, drill_description, status)
+         values ($1, $2, $3, $4, $5, 'Jab ladder', 'ctx test', $6)`, [id, org, gapId, athlete, coach, status]);
+      await assignment(ORG_ID, ids.assignment, 'gap-ctx-own', ATHLETE_ID, COACH_ID, 'assigned');
+      await assignment(ORG_ID, ids.assignmentDone, 'gap-ctx-own', ATHLETE_ID, COACH_ID, 'completed');
+      await assignment(ORG_ID, ids.assignmentOther, 'gap-ctx-other', OTHER_ATHLETE, COACH_ID, 'assigned');
+      await assignment(OTHER_ORG_ID_FOR_CTX, ids.assignmentForeign, 'gap-ctx-foreign', FOREIGN_ATHLETE, FOREIGN_COACH_ID, 'assigned');
+    } finally {
+      await c.end();
+    }
+  });
+
+  const record = (contextType: 'session' | 'assessment' | 'drill_assignment' | 'open_floor', contextId: string | null) =>
+    attempts.recordAttempt({
+      organizationId: ORG_ID, athleteId: ATHLETE_ID, contextType, contextId,
+      metricKind: 'reps', targetValue: 10, achievedValue: 8, recordedByAccountId: COACH_ID,
+    });
+
+  async function attemptCount(): Promise<number> {
+    const c = await client();
+    try {
+      return Number((await c.query('select count(*)::int as n from pilot.training_attempts')).rows[0].n);
+    } finally {
+      await c.end();
+    }
+  }
+
+  test.each([
+    ['session', ids.session],
+    ['assessment', ids.assessment],
+    ['drill_assignment', ids.assignment],
+    ['drill_assignment', ids.assignmentDone],
+  ] as const)('%s: the athlete\'s own record (%s) saves and is stored', async (contextType, id) => {
+    const row = await record(contextType, id);
+    expect(row?.context_type).toBe(contextType);
+    expect(row?.context_id).toBe(id);
+  });
+
+  test.each([
+    ['session', ids.sessionOther],
+    ['session', ids.sessionForeign],
+    ['session', 'sess-made-up'],
+    ['assessment', ids.assessmentOther],
+    ['assessment', ids.assessmentForeign],
+    ['assessment', 'not-a-uuid'],
+    ['drill_assignment', ids.assignmentOther],
+    ['drill_assignment', ids.assignmentForeign],
+    ['drill_assignment', 'asg-made-up'],
+    ['drill_assignment', ids.session],
+    ['open_floor', ids.session],
+  ] as const)('%s with %s (another athlete, another gym, made up, or the wrong kind) is refused and nothing is written', async (contextType, id) => {
+    await expect(record(contextType, id)).rejects.toThrow(attempts.CONTEXT_ID_REFUSAL);
+    expect(await attemptCount()).toBe(0);
+  });
+
+  test('a blank id is no id', async () => {
+    const row = await record('drill_assignment', '  ');
+    expect(row?.context_id).toBeNull();
   });
 });
