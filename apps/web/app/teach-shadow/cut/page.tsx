@@ -121,7 +121,8 @@ export default function CutStudyClipPage() {
     listsReading.current += 1;
     try {
       const [footageResponse, projectsResponse] = await Promise.all([
-        fetch(`${apiBase()}/api/pilot/teach-shadow/released`, { credentials: 'include' }),
+        // The whole gym's released footage, not only this coach's (17G-F10).
+        fetch(`${apiBase()}/api/pilot/teach-shadow/released?scope=gym`, { credentials: 'include' }),
         fetch(`${apiBase()}/api/pilot/calibration/projects`, { credentials: 'include' }),
       ]);
 

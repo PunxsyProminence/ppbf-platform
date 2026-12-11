@@ -10,6 +10,7 @@ import type { PilotRole } from './contracts';
 import { query } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import { guardianAthleteIds } from './guardianAccess';
+import { listReviewedFilmStudyMaterial } from './shadowFilmStudyProposals';
 import { PAIN_REPORT_PENDING_REVIEW_EVENT_NAME, classifyPainReporter, readPainReporter } from './formulas/painReportAlert';
 import { LIBRARY_QUESTION_COACH_SENTENCE } from './researchFamilyView';
 import { isResearchStaff } from './shadowResearch';
@@ -113,7 +114,9 @@ export interface ShadowResearchProjectionItem {
 
 export interface ShadowObservationProjectionItem {
   id: string;
-  source: 'event' | 'telemetry';
+  /** 'film_study': a Film Study observation a coach accepted, sent to the
+   * athlete it is about and to nobody else (getShadowObservationProjection). */
+  source: 'event' | 'telemetry' | 'film_study';
   label: string;
   entity_type: string | null;
   entity_id: string | null;
@@ -1358,7 +1361,60 @@ export async function getShadowObservationProjection(
     created_at: metric.created_at,
   }));
 
-  return [...observationEvents, ...observationTelemetry]
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    .slice(0, clampLimit(filters.limit, 60, 200));
+  const limit = clampLimit(filters.limit, 60, 200);
+  const newestFirst = (a: ShadowObservationProjectionItem, b: ShadowObservationProjectionItem) =>
+    new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+  const feed = [...observationEvents, ...observationTelemetry].sort(newestFirst).slice(0, limit);
+
+  const accepted = await acceptedFilmStudyForAthlete(context, limit);
+  return accepted.length > 0 ? [...feed, ...accepted].sort(newestFirst) : feed;
+}
+
+/**
+ * THE FILM STUDY OBSERVATIONS A COACH ACCEPTED, FOR THE ATHLETE THEY ARE ABOUT
+ * (SHADOW-1 17F-F6; Jason, 2026-12-10: "A: Yes, accepted only (Recommended)").
+ *
+ * An athlete only, and only their own: the id comes through the same
+ * resolveAthleteScope the events reader uses, so a deleted or unbound athlete
+ * reads none, and every other role gets [] without a read. The reader is
+ * listReviewedFilmStudyMaterial, which reads review_state = 'accepted' for one
+ * athlete in the session's organization: nothing pending, corrected-and-open
+ * or rejected reaches the athlete.
+ *
+ * The label is the wording the coach settled on (a correction is carried
+ * forward on accept, shadowFilmStudyProposals.ts resolveFilmStudyProposal),
+ * else the original. Nothing else of the row crosses: no reviewer or reporter
+ * account, model, origin or video id, and not the model's text a coach
+ * replaced.
+ *
+ * Read with its own limit and merged by time, so a run of newer sign-in rows
+ * cannot push them off the list. A failed read fails the feed: the page says
+ * it did not load, rather than "Nothing noticed yet".
+ *
+ * Consent governs media, not this text (OVERWATCH Q1 A on #2561): playback of
+ * the video stays refused by its own route when consent is withdrawn.
+ */
+async function acceptedFilmStudyForAthlete(
+  context: ShadowReadContext,
+  limit: number,
+): Promise<ShadowObservationProjectionItem[]> {
+  if (context.actorRole !== 'athlete' || !context.athleteId) return [];
+  const scope = await resolveAthleteScope(context);
+  const ownId = scope.restrictToAthleteIds?.find((athleteId) => athleteId === context.athleteId);
+  if (!ownId) return [];
+
+  const rows = await listReviewedFilmStudyMaterial({
+    organizationId: context.organizationId,
+    athleteId: ownId,
+    limit,
+  });
+  return rows.map((row) => ({
+    id: `film-study-${row.proposal_id}`,
+    source: 'film_study',
+    label: row.corrected_observation_text ?? row.observation_text,
+    entity_type: null,
+    entity_id: null,
+    review_state: 'approved',
+    created_at: row.reviewed_at ?? row.created_at,
+  }));
 }

@@ -1,5 +1,5 @@
 import { query, queryOne } from './db';
-import { FAMILY_HIDDEN_EVENT_NAMES, FAMILY_HIDDEN_METRIC_NAMES, FAMILY_READABLE_ENTITY_ID_TYPES, listShadowEvents, listShadowTelemetry, listShadowAuthorityChecks, getShadowReviewProjection, getShadowResearchProjection, getShadowKnowledgeProjection } from './shadowReadModels';
+import { FAMILY_HIDDEN_EVENT_NAMES, FAMILY_HIDDEN_METRIC_NAMES, FAMILY_READABLE_ENTITY_ID_TYPES, listShadowEvents, listShadowTelemetry, listShadowAuthorityChecks, getShadowReviewProjection, getShadowResearchProjection, getShadowKnowledgeProjection, getShadowObservationProjection } from './shadowReadModels';
 import { LIBRARY_QUESTION_COACH_SENTENCE } from './researchFamilyView';
 import type { ShadowReadContext } from './shadowReadModels';
 import type { PilotRole } from './contracts';
@@ -1385,5 +1385,177 @@ describe('which lines a family reader is sent', () => {
     for (const type of FAMILY_ALLOWED_AUDIT_ENTITY_TYPES) {
       expect(COACH_ALLOWED_AUDIT_ENTITY_TYPES.has(type)).toBe(true);
     }
+  });
+});
+
+/*
+ * SHADOW-1 17F-F6 (Jason, 2026-12-10: "A: Yes, accepted only (Recommended)"):
+ * the athlete sees, in "What SHADOW noticed", the Film Study observations a
+ * coach accepted about them, and nothing unaccepted. OVERWATCH Q1 A (#2561):
+ * consent governs the media, not this text.
+ */
+describe('the athlete\'s own accepted Film Study observations in the observation feed (17F-F6)', () => {
+  const FILM_TABLE = 'pilot.shadow_film_study_proposals';
+
+  function acceptedRow(overrides: Record<string, unknown> = {}) {
+    return {
+      proposal_id: 'prop-1',
+      organization_id: 'org-1',
+      athlete_id: 'ath-1',
+      video_session_id: 'video-9',
+      origin: 'model_proposed',
+      review_state: 'accepted',
+      observation_text: 'Hands drop after the jab.',
+      corrected_observation_text: null,
+      evidence_id: 'evidence-3',
+      model_deployment: 'vision-deploy-2',
+      frames_analyzed: 40,
+      reported_by_account_id: null,
+      reviewed_by_account_id: 'coach-acct-5',
+      reviewed_by_role: 'coach',
+      reviewed_at: '2026-12-01T10:00:00.000Z',
+      created_at: '2026-11-30T10:00:00.000Z',
+      updated_at: '2026-12-01T10:00:00.000Z',
+      ...overrides,
+    };
+  }
+
+  function signInRow(id: number, createdAt: string) {
+    return {
+      shadow_event_id: id,
+      organization_id: 'org-1',
+      event_name: 'SHADOW_AUDIT_LOGIN_ACCOUNT',
+      entity_type: 'athlete',
+      entity_id: 'ath-1',
+      actor_account_id: 'acct-1',
+      actor_role: 'athlete',
+      payload: {},
+      created_at: createdAt,
+    };
+  }
+
+  /** Answers by table, so the test does not depend on the order of reads. */
+  function answer(options: { film?: unknown[] | Error; events?: unknown[]; live?: boolean } = {}) {
+    mockQueryOne.mockImplementation(async (sql: string) =>
+      String(sql).includes('pilot.athletes') ? (options.live === false ? null : { athlete_id: 'ath-1' }) : null,
+    );
+    mockQuery.mockImplementation(async (sql: string) => {
+      const text = String(sql);
+      if (text.includes(FILM_TABLE)) {
+        if (options.film instanceof Error) throw options.film;
+        return options.film ?? [];
+      }
+      if (text.includes('pilot.shadow_events')) return options.events ?? [];
+      return [];
+    });
+  }
+
+  function filmReads() {
+    return mockQuery.mock.calls.filter(([sql]) => String(sql).includes(FILM_TABLE));
+  }
+
+  afterEach(() => {
+    mockQuery.mockReset();
+    mockQueryOne.mockReset();
+  });
+
+  test('an athlete sees their own accepted observation, as approved, with nothing else of the row', async () => {
+    answer({ film: [acceptedRow()] });
+
+    const items = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }), { limit: 30 });
+
+    const film = items.filter((item) => item.source === 'film_study');
+    expect(film).toEqual([{
+      id: 'film-study-prop-1',
+      source: 'film_study',
+      label: 'Hands drop after the jab.',
+      entity_type: null,
+      entity_id: null,
+      review_state: 'approved',
+      created_at: '2026-12-01T10:00:00.000Z',
+    }]);
+    const wire = JSON.stringify(film);
+    for (const hidden of ['coach-acct-5', 'vision-deploy-2', 'video-9', 'evidence-3', 'model_proposed']) {
+      expect(wire).not.toContain(hidden);
+    }
+  });
+
+  test('the read is accepted only, for this athlete, in the session\'s organization', async () => {
+    answer({ film: [] });
+
+    await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1', organizationId: 'org-1' }));
+
+    expect(filmReads()).toHaveLength(1);
+    const [sql, params] = filmReads()[0]!;
+    const text = String(sql).replace(/\s+/g, ' ');
+    expect(text).toContain("review_state = 'accepted'");
+    expect(text).toContain('organization_id = $1');
+    expect(text).toContain('athlete_id = $2');
+    expect(params).toEqual(['org-1', 'ath-1']);
+  });
+
+  test('a corrected-then-accepted observation shows the coach\'s wording, not the model\'s', async () => {
+    answer({ film: [acceptedRow({ observation_text: 'Model said: no guard.', corrected_observation_text: 'Guard drops on the second jab.' })] });
+
+    const items = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }));
+
+    const film = items.filter((item) => item.source === 'film_study');
+    expect(film.map((item) => item.label)).toEqual(['Guard drops on the second jab.']);
+    expect(JSON.stringify(items)).not.toContain('Model said');
+  });
+
+  test('a deleted athlete, or an athlete session with no athlete id, reads no Film Study row', async () => {
+    answer({ film: [acceptedRow()], live: false });
+    expect((await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }))).filter((item) => item.source === 'film_study')).toEqual([]);
+    expect(filmReads()).toHaveLength(0);
+
+    mockQuery.mockClear();
+    answer({ film: [acceptedRow()] });
+    expect((await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: null }))).filter((item) => item.source === 'film_study')).toEqual([]);
+    expect(filmReads()).toHaveLength(0);
+  });
+
+  test.each<PilotRole>(['parent', 'coach', 'organization_admin', 'admin', 'volunteer', 'staff', 'platform_owner'])(
+    'a %s gets no Film Study item and no Film Study read',
+    async (role) => {
+      answer({ film: [acceptedRow()] });
+
+      const items = await getShadowObservationProjection(context({ actorRole: role, athleteId: 'ath-1' }));
+
+      expect(items.filter((item) => item.source === 'film_study')).toEqual([]);
+      expect(filmReads()).toHaveLength(0);
+    },
+  );
+
+  test('newer sign-in rows do not push an accepted observation off the list', async () => {
+    const events = Array.from({ length: 15 }, (_, i) => signInRow(i + 1, `2026-12-10T0${Math.floor(i / 10)}:${String(i % 10).padStart(2, '0')}:00.000Z`));
+    answer({ film: [acceptedRow()], events });
+
+    const items = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }), { limit: 2 });
+
+    expect(items.filter((item) => item.source === 'event')).toHaveLength(2);
+    expect(items.some((item) => item.id === 'film-study-prop-1')).toBe(true);
+    // Newest first across the merged list.
+    const times = items.map((item) => new Date(item.created_at).getTime());
+    expect([...times].sort((a, b) => b - a)).toEqual(times);
+  });
+
+  test('consent governs the media, not this text: the feed consults no consent row (OVERWATCH Q1 A, #2561)', async () => {
+    // Withdrawal stops playback in the video route (videoPlaybackConsent.ts);
+    // the accepted note is the athlete's own record and is read the same way
+    // whatever the guardian's media consent says.
+    answer({ film: [acceptedRow()] });
+
+    const items = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }));
+
+    expect(items.some((item) => item.id === 'film-study-prop-1')).toBe(true);
+    const sql = [...mockQuery.mock.calls, ...mockQueryOne.mock.calls].map(([text]) => String(text)).join('\n');
+    expect(sql).not.toMatch(/consent/i);
+  });
+
+  test('a failed Film Study read fails the feed rather than reading as nothing noticed', async () => {
+    answer({ film: new Error('relation does not exist') });
+
+    await expect(getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }))).rejects.toThrow('relation does not exist');
   });
 });

@@ -13,7 +13,9 @@ import { formatGymStamp } from '@/src/lib/gymTime';
 
 interface ShadowObservationItem {
   id: string;
-  source: 'event' | 'telemetry';
+  /* 'film_study': a note about this athlete's film that a coach accepted
+     (SHADOW-1 17F-F6). The server sends it to this athlete only. */
+  source: 'event' | 'telemetry' | 'film_study';
   label: string;
   entity_type: string | null;
   entity_id: string | null;
@@ -146,7 +148,12 @@ export default function AthleteVideoAnalysisPage() {
     }
   };
 
-  const athleteObservations = observationsForAthlete(observations);
+  /* A coach-accepted note is kept as written, even one word ("Balanced."),
+     which the system-event-name test would otherwise read as an event name.
+     Every other item is filtered as before. */
+  const athleteObservations = observations.filter((item) =>
+    item.source === 'film_study' ? item.label.trim() !== '' : observationsForAthlete([item]).length === 1,
+  );
 
   return (
     <RoleStandaloneView roleLabel="Athlete Workspace" routeLabel="/athlete/video-analysis" allowedRoles={['athlete']} showShellHeader={false} room="floor">
