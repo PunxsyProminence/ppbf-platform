@@ -51,6 +51,8 @@ const STATE_DISPLAY: Record<ReadoutRow['state'], { className: string; glyph: str
 export default function TransferCheckPage() {
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [athleteId, setAthleteId] = useState('');
+  const [rosterFailed, setRosterFailed] = useState(false);
+  const [rosterTry, setRosterTry] = useState(0);
   const [items, setItems] = useState<ReadoutRow[]>([]);
   const [listLoading, setListLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -63,15 +65,21 @@ export default function TransferCheckPage() {
           credentials: 'include',
           signal: controller.signal,
         });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error('roster read failed');
         const payload = (await response.json()) as { items?: AthleteOption[] };
-        if (!controller.signal.aborted) setAthletes(payload.items ?? []);
+        if (controller.signal.aborted) return;
+        // An answer with no list is an unreadable read, not an empty roster.
+        if (!Array.isArray(payload.items)) throw new Error('roster read unreadable');
+        setAthletes(payload.items);
       } catch {
-        // Silent: the picker degrades to empty.
+        if (controller.signal.aborted) return;
+        // A failed roster read says so and offers Retry; it must not look
+        // like an empty gym.
+        setRosterFailed(true);
       }
     })();
     return () => controller.abort();
-  }, []);
+  }, [rosterTry]);
 
   const reload = useCallback(async (id: string, signal?: AbortSignal) => {
     const response = await fetch(`${apiBase()}/api/pilot/coach/transfer-check?athlete_id=${encodeURIComponent(id)}`, {
@@ -135,6 +143,22 @@ export default function TransferCheckPage() {
               <div className="alert-body">
                 <p className="alert-title">Failed</p>
                 <p className="alert-msg">{errorMessage}</p>
+              </div>
+            </div>
+          )}
+
+          {rosterFailed && (
+            <div className="alert alert--warning mb-[var(--s4)]" role="alert">
+              <span className="alert-icon" aria-hidden="true">▲</span>
+              <div className="alert-body">
+                <p className="alert-msg">Your roster could not be loaded.</p>
+                <button
+                  type="button"
+                  className="btn btn--ghost mt-[var(--s2)]"
+                  onClick={() => { setRosterFailed(false); setRosterTry((n) => n + 1); }}
+                >
+                  Retry
+                </button>
               </div>
             </div>
           )}
