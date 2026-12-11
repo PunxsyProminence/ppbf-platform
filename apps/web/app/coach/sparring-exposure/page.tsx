@@ -1,6 +1,6 @@
 'use client';
 
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import Link from 'next/link';
 
@@ -8,6 +8,8 @@ import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/src/lib/apiBase';
 import { humanizeContactLevel } from '@/src/lib/drillPresentation';
 import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
+import { NOT_SURE, refusalWords } from '@/src/lib/serverRefusalWords';
+import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import AppNotesList, { type NotesAnswer, readNotesAnswer } from '@/components/AppNotesList';
 import BackHome from '@/components/BackHome';
 import { type RecheckOutcome, recheckLine } from '@/components/saveFailureWords';
@@ -273,6 +275,9 @@ interface Entry {
   stop_reason: string | null;
   partner_athlete_id?: string | null;
   stop_rule_id?: string | null;
+  /** Set when a gym admin marked the segment entered in error (SPAR-3, 22F-F5): shown, never counted. */
+  voided_at?: string | null;
+  void_reason?: string | null;
 }
 interface Counts {
   total_segments: number;
@@ -413,6 +418,19 @@ export default function CoachSparringExposurePage() {
   const [saving, setSaving] = useState(false);
   /** An incident write is out (BB2-7): the athlete pick waits for it, as for a segment save. */
   const [incidentBusy, setIncidentBusy] = useState(false);
+  /* MARK A SEGMENT ENTERED IN ERROR (SPAR-3 PR a, 22F-F5; plan PR #2587,
+     OVERWATCH GO Q2.1 A). Offered to a gym admin only: the client session
+     names one 'admin' (ClubRole), as SparringIncidentsPanel reads it; the
+     route admits organization_admin and admin and refuses everyone else, so
+     hiding it from a coach is convenience, not the gate. One write at a time;
+     the athlete pick waits for it, as for a save. */
+  const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
+  const viewerCanVoid = session?.role === 'admin';
+  const [voidBusy, setVoidBusy] = useState(false);
+  const voiding = useRef(false);
+  const [voidReasons, setVoidReasons] = useState<Record<string, string>>({});
+  /** The last void's answer, under the segment it was for. */
+  const [voidMessage, setVoidMessage] = useState<{ exposureId: string; kind: 'ok' | 'error'; text: string } | null>(null);
   // `restricted`: the save was refused by the USA Boxing medical restriction
   // gate (403, code MEDICAL_RESTRICTION), shown with the Restricted mark.
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string; restricted?: boolean } | null>(null);
@@ -595,6 +613,48 @@ export default function CoachSparringExposurePage() {
   }
   useEffect(() => { formSegment.current = sentSegment(bodyOf()); });
 
+  /* Marks one segment entered in error. The list is read again whatever the
+     answer, so what shows is what the server holds, never what this assumed:
+     a refusal (4xx) changed nothing; a lost answer or a 5xx may have saved. */
+  async function submitVoid(entry: Entry) {
+    if (voiding.current) return;
+    const reason = (voidReasons[entry.exposure_id] ?? '').trim();
+    if (!reason) {
+      setVoidMessage({ exposureId: entry.exposure_id, kind: 'error', text: 'Say why this segment was entered in error.' });
+      return;
+    }
+    voiding.current = true;
+    setVoidBusy(true);
+    setVoidMessage(null);
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/coach/sparring-exposure`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ exposure_id: entry.exposure_id, reason }),
+      });
+      if (response.ok) {
+        setVoidReasons((all) => Object.fromEntries(Object.entries(all).filter(([id]) => id !== entry.exposure_id)));
+        setVoidMessage({
+          exposureId: entry.exposure_id, kind: 'ok',
+          text: 'Marked entered in error. It no longer counts toward the totals or the cap.',
+        });
+      } else {
+        const payload = (await response.json().catch(() => ({}))) as { error?: string };
+        setVoidMessage({
+          exposureId: entry.exposure_id, kind: 'error',
+          text: response.status < 500 ? refusalWords({ error: payload.error, status: response.status }) : NOT_SURE,
+        });
+      }
+    } catch {
+      setVoidMessage({ exposureId: entry.exposure_id, kind: 'error', text: NOT_SURE });
+    } finally {
+      voiding.current = false;
+      setVoidBusy(false);
+      setReloadTick((tick) => tick + 1);
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (saving || !ready) return;
@@ -652,9 +712,17 @@ export default function CoachSparringExposurePage() {
         return;
       }
       recordKey.current = null;
-      setMessage({ kind: 'ok', text: 'Saved.' });
       const saved = (await response.json().catch(() => null)) as
-        { cap_check?: unknown; medical_restriction_note?: { message?: unknown }; app_notes?: unknown } | null;
+        { entry?: { voided_at?: unknown }; cap_check?: unknown; medical_restriction_note?: { message?: unknown }; app_notes?: unknown } | null;
+      // A Save sent again with this entry's key answers with the segment the
+      // first Save recorded; if a gym admin has since marked it entered in
+      // error, say so rather than a bare "Saved." (SPAR-3).
+      setMessage({
+        kind: 'ok',
+        text: typeof saved?.entry?.voided_at === 'string' && saved.entry.voided_at
+          ? 'Saved earlier, and since marked entered in error. It does not count toward the totals or the cap.'
+          : 'Saved.',
+      });
       setSavedCheck(isSaveCheck(saved?.cap_check) ? saved.cap_check : 'unreadable');
       const noteText = saved?.medical_restriction_note?.message;
       setRestrictionNote(typeof noteText === 'string' ? noteText : null);
@@ -804,6 +872,8 @@ export default function CoachSparringExposurePage() {
                 setMessage(null);
                 setSavedCheck(null);
                 setSavedNotes(null);
+                setVoidReasons({});
+                setVoidMessage(null);
                 // What was observed belongs to the athlete it was observed on;
                 // keep only the day and the gear. A mouthpiece answer is about
                 // one athlete: it is not carried to the next (unknown, never a guess).
@@ -813,7 +883,7 @@ export default function CoachSparringExposurePage() {
               }}
               // Locked while a save is in flight, so its result (and the
               // re-read after it) cannot land under a different athlete.
-              disabled={saving || incidentBusy || rosterState !== 'loaded' || athletes.length === 0}
+              disabled={saving || incidentBusy || voidBusy || rosterState !== 'loaded' || athletes.length === 0}
               className="select input--kiosk"
             >
               <option value="">{rosterState === 'loading' ? 'Loading your athletes...' : 'Choose an athlete'}</option>
@@ -1061,7 +1131,7 @@ export default function CoachSparringExposurePage() {
           <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
             <div className="flex flex-wrap items-center justify-between gap-[var(--s3)]">
               <h2 className="t-eyebrow">Recent sparring</h2>
-              <select aria-label="Window" value={windowDays} disabled={saving}
+              <select aria-label="Window" value={windowDays} disabled={saving || voidBusy}
                 onChange={(event) => { setRecentState('loading'); setWindowDays(Number(event.target.value)); }}
                 className="select">
                 {WINDOWS.map((days) => <option key={days} value={days}>Last {days} days</option>)}
@@ -1109,6 +1179,35 @@ export default function CoachSparringExposurePage() {
                       </p>
                       {entry.stopped_early && <p>Stopped early: {entry.stop_reason}</p>}
                       {entry.coach_note && <p className="text-[color:var(--bone-300)]">{entry.coach_note}</p>}
+                      {/* SPAR-3 (22F-F5): a voided segment stays listed, said in words, and counts nowhere. */}
+                      {entry.voided_at && (
+                        <p className="font-semibold" data-testid="spar-entry-voided">
+                          Marked entered in error{entry.void_reason ? `: ${entry.void_reason}` : ''}. Not counted in the
+                          totals or the cap.
+                        </p>
+                      )}
+                      {!entry.voided_at && viewerCanVoid && (
+                        <div className="flex flex-wrap items-end gap-[var(--s3)]">
+                          <div className="field grow">
+                            <label className="t-label" htmlFor={`spar-void-${entry.exposure_id}`}>
+                              Entered in error? Say why (gym admin only)
+                            </label>
+                            <input id={`spar-void-${entry.exposure_id}`} className="input input--kiosk" maxLength={500}
+                              value={voidReasons[entry.exposure_id] ?? ''} disabled={voidBusy}
+                              onChange={(event) => {
+                                const value = event.target.value;
+                                setVoidReasons((all) => ({ ...all, [entry.exposure_id]: value }));
+                              }} />
+                          </div>
+                          <button type="button" className="btn btn--ghost" disabled={voidBusy || saving}
+                            onClick={() => void submitVoid(entry)}>
+                            Mark entered in error
+                          </button>
+                        </div>
+                      )}
+                      {voidMessage?.exposureId === entry.exposure_id && (
+                        <p role={voidMessage.kind === 'error' ? 'alert' : 'status'}>{voidMessage.text}</p>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -1120,7 +1219,7 @@ export default function CoachSparringExposurePage() {
         {/* Hard incidents (P20), on the segments read above; remounted per athlete. */}
         {athleteId && (
           <SparringIncidentsPanel key={athleteId} athleteId={athleteId}
-            segments={recentState === 'loaded' && recent ? recent.entries : null}
+            segments={recentState === 'loaded' && recent ? recent.entries.filter((entry) => !entry.voided_at) : null}
             nameOf={(id) => athletes.find((a) => a.athlete_id === id)?.full_name} onBusy={setIncidentBusy} />
         )}
 
