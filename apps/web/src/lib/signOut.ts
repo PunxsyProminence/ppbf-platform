@@ -1,6 +1,15 @@
 import { apiBase } from '@/lib/apiBase';
 
 /**
+ * Sign-outs this page sent that have not answered yet (SIGNOUT-3). Their
+ * answer clears the session cookie whenever it arrives, and a sign-in's answer
+ * sets the same cookie, so a sign-in sent before a slow sign-out answers can be
+ * wiped by it. A sign-in waits on signOutsAnswered() first, so its cookie is
+ * always the later one.
+ */
+const unanswered = new Set<Promise<boolean>>();
+
+/**
  * Ends the session in this browser's cookie, and says whether it is gone
  * (lane U1, AS2-b: the gym tablet's idle sign-out WAITS for this answer).
  *
@@ -14,7 +23,28 @@ import { apiBase } from '@/lib/apiBase';
  * expired or been revoked elsewhere), which is the state this was asked for.
  * keepalive lets the request finish if the page is unloading.
  */
-export async function endThisSession(fetcher: typeof fetch = fetch): Promise<boolean> {
+export function endThisSession(fetcher: typeof fetch = fetch): Promise<boolean> {
+  const ended = sendSignOut(fetcher);
+  unanswered.add(ended);
+  void ended.finally(() => unanswered.delete(ended));
+  return ended;
+}
+
+/**
+ * Settles once every sign-out this page has sent has answered or failed; at
+ * once when none is out. Never rejects (sendSignOut never does). No clock of
+ * its own: a hung sign-out holds a sign-in until the browser gives up on it
+ * (SIGNOUT-3 Q1 A). This page only: a sign-out sent from another tab is not
+ * seen here (Q2 A).
+ */
+export async function signOutsAnswered(): Promise<void> {
+  // A sign-out sent while waiting is waited for too.
+  while (unanswered.size > 0) {
+    await Promise.all(unanswered);
+  }
+}
+
+async function sendSignOut(fetcher: typeof fetch): Promise<boolean> {
   try {
     const response = await fetcher(`${apiBase()}/api/pilot/auth/logout`, {
       method: 'POST',
