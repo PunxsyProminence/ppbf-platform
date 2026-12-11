@@ -20,6 +20,8 @@ import { MEDICAL_RESTRICTION_REFUSAL_CODE, medicalRestrictionNote } from '@/src/
 
 export const runtime = 'nodejs';
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function GET(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
@@ -78,6 +80,7 @@ export async function POST(request: NextRequest) {
       notes?: string;
       verify?: boolean;
       verified?: boolean;
+      completion_key?: string;
     };
 
     if (principal.role === 'parent') {
@@ -121,6 +124,16 @@ export async function POST(request: NextRequest) {
       throw new Error('Missing assignment_id or athlete_id');
     }
 
+    // TRAIN-3 (22C-F11): one client-made id per intended save. Absent keeps
+    // today's behaviour; present must be a UUID.
+    let completionKey: string | undefined;
+    if (body.completion_key !== undefined) {
+      if (typeof body.completion_key !== 'string' || !UUID_PATTERN.test(body.completion_key)) {
+        throw new ValidationError('completion_key must be a UUID.');
+      }
+      completionKey = body.completion_key.toLowerCase();
+    }
+
     await assertActorCanAccessAthlete(principal, body.athlete_id);
 
     const assignment = await getDrillAssignmentById(principal.organizationId, body.assignment_id);
@@ -135,7 +148,10 @@ export async function POST(request: NextRequest) {
     // what closes the gap between this read and its insert. Verifying or
     // disputing a completion that already exists is the branch above and is
     // deliberately untouched: those logs are the work's history.
-    if (assignment.status === 'cancelled') {
+    // A repeat of a save that already landed is answered by recordCompletion
+    // from the stored row, so a keyed request is left to it: it refuses a NEW
+    // log on cancelled work itself, under the row lock.
+    if (assignment.status === 'cancelled' && !completionKey) {
       throw completionOnCancelledWork();
     }
 
@@ -156,6 +172,7 @@ export async function POST(request: NextRequest) {
       athleteId: body.athlete_id,
       repsCompleted: body.reps_completed,
       notes: body.notes,
+      completionKey,
     });
 
     // If verification requested on the same write (coach only). assertActorCanAccessAthlete
