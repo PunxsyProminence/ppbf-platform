@@ -315,9 +315,10 @@ describe('training days come from the reconciled register (OD-2026-10-07-010 Q9)
 
     const params = mockQuery.mock.calls[2][1] as unknown[];
     // 02:30Z on the 12th is 10:30pm ET on the 11th: the gym's day is the 11th,
-    // so the window ends there and its midpoint is 14 days earlier.
-    expect(params[3]).toBe('2026-09-27');
-    expect(params[2]).toBe('2026-09-13');
+    // so the window is that day and the 27 before it (28 days), start 09-14,
+    // midpoint 14 days later.
+    expect(params[3]).toBe('2026-09-28');
+    expect(params[2]).toBe('2026-09-14');
   });
 
   test('no register rows: zero days and zero recorded (no register)', async () => {
@@ -385,5 +386,88 @@ describe('training days come from the reconciled register (OD-2026-10-07-010 Q9)
     });
 
     await expect(getPerformanceRollup('org-1', ['ath-1'], 28)).rejects.toThrow('view unavailable');
+  });
+});
+
+describe('one cutoff for every count, and N days is N days (25D-F4)', () => {
+  async function run(now: string, days: number) {
+    resolveAllFiveEmpty();
+    jest.useFakeTimers().setSystemTime(new Date(now));
+    try {
+      await getPerformanceRollup('org-1', ['ath-1'], days);
+    } finally {
+      jest.useRealTimers();
+    }
+  }
+
+  test('sessions, readiness, attendance and assignments bind the same start and midpoint day', async () => {
+    await run('2026-10-12T02:30:00Z', 28);
+    for (const index of [0, 1, 2, 4]) {
+      expect(mockQuery.mock.calls[index][1][2]).toBe('2026-09-14');
+    }
+    for (const index of [1, 2]) {
+      expect(mockQuery.mock.calls[index][1][3]).toBe('2026-09-28');
+    }
+  });
+
+  test('a 7-day window is today and the six days before it', async () => {
+    await run('2026-10-12T16:00:00Z', 7);
+    expect(mockQuery.mock.calls[0][1][2]).toBe('2026-10-06');
+    expect(mockQuery.mock.calls[2][1][3]).toBe('2026-10-09');
+  });
+
+  test('the window start does not move across a DST change', async () => {
+    // US fall-back is 2026-11-01; a 7-day window ending 11-03 starts 10-28.
+    await run('2026-11-03T17:00:00Z', 7);
+    expect(mockQuery.mock.calls[0][1][2]).toBe('2026-10-28');
+  });
+
+  test.each([
+    [1, '2026-10-12', '2026-10-12'],
+    [90, '2026-07-15', '2026-08-29'],
+    [365, '2025-10-13', '2026-04-13'],
+  ])('a %i-day window starts on its own Nth gym day', async (days, start, mid) => {
+    await run('2026-10-12T16:00:00Z', days);
+    expect(mockQuery.mock.calls[0][1][2]).toBe(start);
+    expect(mockQuery.mock.calls[2][1][3]).toBe(mid);
+  });
+
+  test('the readiness early/late halves are cut at the gym-local midpoint', async () => {
+    await run('2026-10-12T16:00:00Z', 28);
+    const sql = mockQuery.mock.calls[1][0] as string;
+    expect(sql).toContain("measured_at < ($4::date::timestamp at time zone 'America/New_York')");
+    expect(sql).toContain("measured_at >= ($4::date::timestamp at time zone 'America/New_York')");
+    expect(sql).not.toContain('$4::timestamptz');
+  });
+
+  test('readiness is cut at gym-local midnight, not a UTC instant', async () => {
+    await run('2026-10-12T16:00:00Z', 7);
+    const sql = mockQuery.mock.calls[1][0] as string;
+    expect(sql).toContain("measured_at >= ($3::date::timestamp at time zone 'America/New_York')");
+    expect(sql).not.toContain('$3::timestamptz');
+  });
+});
+
+describe('the drill completion average counts the chosen window (25D-F5)', () => {
+  test('is filtered by assigned_at from the window start, cancelled still out', async () => {
+    resolveAllFiveEmpty();
+    jest.useFakeTimers().setSystemTime(new Date('2026-10-12T16:00:00Z'));
+    try {
+      await getPerformanceRollup('org-1', ['ath-1'], 7);
+    } finally {
+      jest.useRealTimers();
+    }
+    const [sql, params] = mockQuery.mock.calls[4];
+    expect(sql).toContain("status <> 'cancelled'");
+    expect(sql).toContain("assigned_at >= ($3::date::timestamp at time zone 'America/New_York')");
+    expect(params[2]).toBe('2026-10-06');
+  });
+
+  test('the active count stays current state, outside the window filter', async () => {
+    resolveAllFiveEmpty();
+    await getPerformanceRollup('org-1', ['ath-1'], 7);
+    const sql = mockQuery.mock.calls[4][0] as string;
+    const active = sql.split('as active_assignments')[0];
+    expect(active).not.toContain('assigned_at');
   });
 });

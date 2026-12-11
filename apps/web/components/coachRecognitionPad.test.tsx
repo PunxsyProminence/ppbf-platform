@@ -408,4 +408,27 @@ describe('LOSTREPLY-1 recognition send key', () => {
     expect(third).toBe(second);
     expect(fourth).not.toBe(third);
   });
+
+  // RECOG-2 (25A-F1): the id belongs to the recipient, not the pad.
+  it('RECOG-2 a lost send to A, a send to B, then a retry for A reuses A\'s id', async () => {
+    await renderPad();
+    fireEvent.click(screen.getByRole('button', { name: 'Ada Rivera' }));
+    postFails = true;
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Good partner' }));
+    });
+    postFails = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Marcus Bell' }));
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Good partner' }));
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Ada Rivera' }));
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Good partner' }));
+    });
+    const posts = calls.filter((call) => call.method === 'POST');
+    expect(posts.map((p) => p.body.athlete_id)).toEqual(['ath_1', 'ath_2', 'ath_1']);
+    expect(posts[2].body.recognition_id).toBe(posts[0].body.recognition_id);
+    expect(posts[1].body.recognition_id).not.toBe(posts[0].body.recognition_id);
+  });
 });
