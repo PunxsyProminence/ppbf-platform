@@ -98,32 +98,44 @@ const PAGE = 5;
 export function AthleteCoachReviews({ athleteId, sessions }: { athleteId: string; sessions: ReadonlyArray<{ sessionId: string; label?: string }> }) {
   // Read once per athlete, before anything is written, so this view keeps its New marks.
   const storedPoint = useMemo(() => (typeof window === 'undefined' ? null : readSeenPoint(athleteId)), [athleteId]);
-  // A browser with no point yet: the first settled read is this view's baseline, so a later arrival is New.
-  const [baseline, setBaseline] = useState<{ athleteId: string; point: number } | null>(null);
-  const seenPoint = storedPoint ?? (baseline?.athleteId === athleteId ? baseline.point : null);
   const [shown, setShown] = useState<{ athleteId: string; count: number }>({ athleteId, count: PAGE });
   const count = shown.athleteId === athleteId ? shown.count : PAGE;
   const visible = sessions.slice(0, count);
   const hasOlder = sessions.length > count;
-  const visibleKey = visible.map((session) => session.sessionId).join('\u0000');
-  const [held, setHeld] = useState<{ athleteId: string; reads: Record<string, Read> }>({ athleteId: '', reads: {} });
+  const visibleKey = useMemo(() => sessions.slice(0, count).map((session) => session.sessionId).join('\u0000'), [sessions, count]);
+  // baseline: a browser with no point yet takes its first fully loaded read as this view's baseline, so a later arrival is New.
+  const [held, setHeld] = useState<{ athleteId: string; reads: Record<string, Read>; baseline: number | null }>({ athleteId: '', reads: {}, baseline: null });
   const read = useCallback(async (signal: AbortSignal) => {
     const ids = visibleKey ? visibleKey.split('\u0000') : [];
     await Promise.all(ids.map(async (id) => {
       const result = await readSession(id, signal);
       if (signal.aborted) return;
       setHeld((prev) => {
-        const before = prev.athleteId === athleteId ? prev.reads : {};
+        const same = prev.athleteId === athleteId;
+        const before = same ? prev.reads : {};
         // A failed re-read never erases a review already drawn: it stays, with the failed line beside it.
-        const held = before[id];
-        const next: Read = result.state === 'failed' && held?.state === 'loaded' ? { ...held, refreshFailed: true } : result;
-        return { athleteId, reads: { ...before, [id]: next } };
+        const earlier = before[id];
+        const next: Read = result.state === 'failed' && earlier?.state === 'loaded' ? { ...earlier, refreshFailed: true } : result;
+        const reads = { ...before, [id]: next };
+        let baseline = same ? prev.baseline : null;
+        if (baseline === null && storedPoint === null && ids.every((one) => {
+          const r = reads[one];
+          return r?.state === 'loaded' && !r.refreshFailed;
+        })) {
+          baseline = 0;
+          for (const one of ids) {
+            const r = reads[one];
+            if (r?.state === 'loaded') for (const review of r.reviews) if (createdMs(review) > baseline) baseline = createdMs(review);
+          }
+        }
+        return { athleteId, reads, baseline };
       });
     }));
-  }, [athleteId, visibleKey]);
+  }, [athleteId, visibleKey, storedPoint]);
   useRereadOnReturn(read);
 
   const reads = held.athleteId === athleteId ? held.reads : {};
+  const seenPoint = storedPoint ?? (held.athleteId === athleteId ? held.baseline : null);
   // The point moves only when every visible read loaded: a failed session's review must still be New when it loads later.
   const settled = visible.length > 0 && visible.every((session) => { const r = reads[session.sessionId]; return r?.state === 'loaded' && !r.refreshFailed; });
   const drawnMax = (() => {
@@ -137,9 +149,9 @@ export function AthleteCoachReviews({ athleteId, sessions }: { athleteId: string
   })();
   useEffect(() => {
     if (!settled) return;
-    if (storedPoint === null && baseline?.athleteId !== athleteId) setBaseline({ athleteId, point: drawnMax });
-    if (seenPoint === null || drawnMax > seenPoint) writeSeenPoint(athleteId, drawnMax);
-  }, [settled, storedPoint, baseline, seenPoint, drawnMax, athleteId]);
+    const stored = readSeenPoint(athleteId);
+    if (stored === null || drawnMax > stored) writeSeenPoint(athleteId, drawnMax);
+  }, [settled, drawnMax, athleteId]);
   // The last press found nothing: its 5 sessions are all read and none has a review.
   const lastBatch = count > PAGE ? sessions.slice(count - PAGE, count) : [];
   const lastBatchEmpty = lastBatch.length > 0 && lastBatch.every((session) => {
