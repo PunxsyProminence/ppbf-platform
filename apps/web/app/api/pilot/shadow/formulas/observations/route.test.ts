@@ -364,6 +364,40 @@ describe('contact logged for an athlete under a hold covering contact', () => {
   });
 });
 
+describe('SPAR-2b: the logger is told about a hold review (20H-F6)', () => {
+  test('SPAR-2b: a hold covering contact answers holdReview with its scope, and never the hold id', async () => {
+    mockQueryOne.mockResolvedValue(contactBlockingHold);
+
+    const response = await postObservation(jsonRequest(contactObservationBody));
+
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload.holdReview).toEqual({
+      raised: true,
+      reason: 'contact_during_training_hold',
+      scope: 'contact_only',
+    });
+    expect(JSON.stringify(payload)).not.toContain('hold-1');
+    // A cleared athlete's hold review is not dressed as a clearance review.
+    expect(payload).not.toHaveProperty('safetyReview');
+  });
+
+  test('SPAR-2b: no hold, or no contact, answers no holdReview', async () => {
+    const noHold = await postObservation(jsonRequest(contactObservationBody));
+    expect(await noHold.json()).not.toHaveProperty('holdReview');
+
+    mockQueryOne.mockResolvedValue(contactBlockingHold);
+    const noContact = await postObservation(jsonRequest({
+      ...contactObservationBody,
+      kind: 'contact_level',
+      value: 0,
+      idempotencyKey: 'sparring-2026-08-18-contact_level-zero',
+    }));
+    expect(noContact.status).toBe(200);
+    expect(await noContact.json()).not.toHaveProperty('holdReview');
+  });
+});
+
 describe('the same contact observation for a cleared, unheld athlete', () => {
   test('is stored with no near miss and no safety review in the response', async () => {
     const response = await postObservation(jsonRequest(contactObservationBody));

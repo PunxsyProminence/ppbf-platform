@@ -1252,4 +1252,34 @@ describe('WRONGREC-1 PR c: a re-read or a picked file lands only on the take it 
     expect(saves[0]).toMatchObject({ capture_take_id: 'take-1', open_take_only: true });
     expect(await screen.findByRole('alert')).toHaveTextContent(closedWords);
   });
+  test('TSCAP-1 Finish while marks are saving leaves no take-closed message on the start screen', async () => {
+    mutable.marks_available = true;
+    (SESSION.current_take as Record<string, unknown>).marks = { fighter1: null, fighter2: null, adultsOnlyConfirmedAt: null };
+    const base = global.fetch;
+    const closedWords = 'That take has closed, so these marks were not saved. The screen now shows the current take.';
+    let release: (() => void) | null = null;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'POST' && String(init.body).includes('"set_take_marks"')) {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { ok: false, status: 409, json: async () => ({ error: closedWords, code: 'TAKE_CLOSED' }) } as Response;
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    await openSession();
+    await act(async () => {
+      fireEvent.change(await screen.findByLabelText(/^Fighter 1/), { target: { value: 'g-a' } });
+    });
+    expect(release).not.toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Finish session' }));
+    });
+    expect(screen.getByRole('button', { name: 'Start recording session' })).toBeInTheDocument();
+    await act(async () => {
+      release!();
+    });
+    expect(screen.queryByText(closedWords)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });
