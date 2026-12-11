@@ -77,6 +77,9 @@ type SchedulerRegistration = {
   /** False only for an adult's own registration (the server decides); missing counts as true. */
   parent_review_applies?: boolean;
   status: 'registered' | 'waitlisted' | 'cancelled';
+  // Family readers only: whether the server would accept a cancel from this
+  // reader at the read (SCHED-1, 22A-F1). The screen also drops it at the start.
+  can_cancel?: boolean;
   created_at: string;
 };
 
@@ -464,6 +467,8 @@ export default function SchedulerPage() {
   const [confirmRestoreClassId, setConfirmRestoreClassId] = useState('');
   // A request whose Withdraw was pressed once: the second press withdraws it.
   const [confirmWithdrawRequestId, setConfirmWithdrawRequestId] = useState('');
+  // The same for Cancel registration (SCHED-1, 22A-F1).
+  const [confirmCancelRegistrationId, setConfirmCancelRegistrationId] = useState('');
   // WRONGREC-1 (12B-F2, 12B-F5): a staff mark's status and note belong to one
   // athlete in one class; shown and sent only while both are still chosen.
   const [attendanceDraft, setAttendanceDraft] = useState<{
@@ -775,6 +780,7 @@ export default function SchedulerPage() {
     setConfirmCancelClassId('');
     setConfirmRestoreClassId('');
     setConfirmWithdrawRequestId('');
+    setConfirmCancelRegistrationId('');
     setActionMessage('');
     setCheckInHold(null);
     showError('');
@@ -818,6 +824,9 @@ export default function SchedulerPage() {
         }
         const words = result.code === 'CLASS_PLAN_NOT_FOUND' ? CLASS_PLAN_NOT_FOUND_WORDS : result.error;
         showError(words || 'That did not go through. Check the schedule before trying again.', holdRefusalDetailFrom(result));
+        // A refused cancel (the class started, or it was already cancelled
+        // elsewhere) re-reads, so the row and its button show what is true now.
+        if (payload.action === 'cancel_registration') await loadSchedulerState({ quiet: true });
         return;
       }
 
@@ -958,9 +967,12 @@ export default function SchedulerPage() {
       .filter((row) => row.athlete_id === targetAthlete && (row.status === 'registered' || row.status === 'waitlisted'))
       .map((row) => row.class_id),
   );
+  // Measured on the page's moving clock (SCHED-1, 20A-F2): a page left open
+  // past a class's end stops offering it within the 15-second tick. The server
+  // refuses a class that has ended in any case.
   const canRegisterFor = (item: SchedulerClass) => {
     const endsMs = Date.parse(item.end_at);
-    const ended = Number.isFinite(endsMs) && endsMs < nowMs;
+    const ended = Number.isFinite(endsMs) && endsMs <= cancelClockMs;
     return item.status !== 'cancelled' && !ended && !onClass.has(item.class_id);
   };
   /* UPCOMING, THEN PAST AND CANCELLED (#1536). A cancelled class, or one
@@ -1810,7 +1822,38 @@ export default function SchedulerPage() {
                         {item.parent_review_applies === false ? null : (
                           <p className="text-[color:var(--bone-300)]">Parent reviewed: {item.parent_reviewed ? 'Yes' : 'No'}</p>
                         )}
-                        {item.parent_review_applies !== false && roleCanManageParents(role) && !item.parent_reviewed ? (
+                        {/* The family cancels its own booking before the class
+                            starts (SCHED-1, 22A-F1; Overwatch Q1 = A). The server
+                            says which rows it may cancel; the start takes the
+                            button off a page left open. A second press cancels. */}
+                        {item.can_cancel
+                          && (item.status === 'registered' || item.status === 'waitlisted')
+                          && (() => {
+                            const startsMs = Date.parse(classes.find((x) => x.class_id === item.class_id)?.start_at ?? '');
+                            return Number.isFinite(startsMs) && startsMs > cancelClockMs;
+                          })() ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (confirmCancelRegistrationId !== item.registration_id) {
+                                setConfirmCancelRegistrationId(item.registration_id);
+                                return;
+                              }
+                              setConfirmCancelRegistrationId('');
+                              void runAction(
+                                { action: 'cancel_registration', registration_id: item.registration_id },
+                                'Registration cancelled.',
+                              );
+                            }}
+                            disabled={actionInFlight}
+                            className="btn btn--ghost mt-2 disabled:opacity-60"
+                          >
+                            {confirmCancelRegistrationId === item.registration_id ? 'Press again to cancel' : 'Cancel registration'}
+                          </button>
+                        ) : null}
+                        {/* Nothing to review on a booking that was cancelled (SCHED-1 review of PR a). */}
+                        {item.parent_review_applies !== false && roleCanManageParents(role) && !item.parent_reviewed
+                          && item.status !== 'cancelled' ? (
                           <button
                             type="button"
                             onClick={() =>

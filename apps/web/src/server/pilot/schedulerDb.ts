@@ -435,6 +435,7 @@ export async function getSchedulerRegistrationById(
 export type RegisterForClassOutcome =
   | { outcome: 'class_not_found' }
   | { outcome: 'class_cancelled' }
+  | { outcome: 'class_ended' }
   | { outcome: 'already_registered' }
   | { outcome: 'training_hold'; holdId: string; athleteExplanation: string; liftConditionText: string }
   | { outcome: 'registered' | 'waitlisted'; registrationId: string; membershipFlags: MembershipFlag[] };
@@ -456,8 +457,10 @@ export async function registerForClassTransactionally(
   registration: Omit<SchedulerRegistration, 'status'>,
 ): Promise<RegisterForClassOutcome> {
   return withTransaction(async (client) => {
-    const classResult = await client.query<{ capacity: number; status: string }>(
-      `select capacity, status
+    // `ended` on the database's clock, read under the lock, as cancelSchedulerClass
+    // reads the start (SCHED-1, 20A-F2).
+    const classResult = await client.query<{ capacity: number; status: string; ended: boolean }>(
+      `select capacity, status, end_at <= now() as ended
        from pilot.scheduler_classes
        where organization_id = $1 and class_id = $2
        for update`,
@@ -487,6 +490,13 @@ export async function registerForClassTransactionally(
         athleteExplanation: blockingHold.athlete_explanation,
         liftConditionText: blockingHold.lift_condition_text,
       };
+    }
+
+    // A class that has ended takes no registration (SCHED-1, 20A-F2). After the
+    // hold check, so a held athlete's attempt is recorded exactly as before; a
+    // class still running can be registered for, as before.
+    if (classRow.ended) {
+      return { outcome: 'class_ended' };
     }
 
     const existing = await client.query<{ registration_id: string }>(
@@ -569,6 +579,145 @@ export async function markSchedulerRegistrationReviewed(
      where organization_id = $1 and registration_id = $2`,
     [organizationId, registrationId, reviewedAt, reviewerAccountId],
   );
+}
+
+export type CancelRegistrationOutcome =
+  | { outcome: 'not_found' }
+  | { outcome: 'class_cancelled' }
+  | { outcome: 'class_started' }
+  | { outcome: 'already_cancelled' }
+  | { outcome: 'already_marked' }
+  | {
+    outcome: 'cancelled';
+    classId: string;
+    athleteId: string;
+    previousStatus: 'registered' | 'waitlisted';
+    /** The waitlisted registration given the freed seat, if any. */
+    promoted: { registrationId: string; athleteId: string } | null;
+  };
+
+/**
+ * A family cancels a registration before its class starts (SCHED-1, 22A-F1).
+ * Who may is the route's job. Under the class row lock register_class and
+ * cancel_class take, so a cancel serializes with every registration, seat count
+ * and class cancel on that class. The start is read on the database's clock, as
+ * cancelSchedulerClass reads it. Nothing is deleted: the row reads 'cancelled'.
+ *
+ * THE FREED SEAT (Overwatch GO on SCHED-1 PR a, Q2 = A). When a 'registered'
+ * seat is given up, the earliest waitlisted registration of a live athlete who
+ * is under no active all-training hold (the hold register_class refuses on) is
+ * promoted to 'registered'. Only status and updated_at change: its parent-review
+ * fields stay exactly as they were. Then the class reads 'full' or 'open' by
+ * the same count restoreSchedulerClass and register use.
+ */
+export async function cancelSchedulerRegistration(
+  organizationId: string,
+  registrationId: string,
+  updatedAt: string,
+): Promise<CancelRegistrationOutcome> {
+  return withTransaction(async (client) => {
+    // The class first, then the registration: the order register_class locks in.
+    const located = await client.query<{ class_id: string }>(
+      `select class_id from pilot.scheduler_registrations
+        where organization_id = $1 and registration_id = $2
+          and ${athleteNotDeletedSql('pilot.scheduler_registrations')}`,
+      [organizationId, registrationId],
+    );
+    const classId = located.rows[0]?.class_id;
+    if (!classId) return { outcome: 'not_found' };
+
+    const classResult = await client.query<{ status: string; capacity: number; started: boolean }>(
+      `select status, capacity, start_at <= now() as started
+         from pilot.scheduler_classes
+        where organization_id = $1 and class_id = $2
+        for update`,
+      [organizationId, classId],
+    );
+    const classRow = classResult.rows[0];
+    if (!classRow) return { outcome: 'not_found' };
+    if (classRow.status === 'cancelled') return { outcome: 'class_cancelled' };
+    if (classRow.started) return { outcome: 'class_started' };
+
+    const current = await client.query<{ status: string; athlete_id: string }>(
+      `select status, athlete_id from pilot.scheduler_registrations
+        where organization_id = $1 and registration_id = $2
+        for update`,
+      [organizationId, registrationId],
+    );
+    const row = current.rows[0];
+    if (!row) return { outcome: 'not_found' };
+    if (row.status !== 'registered' && row.status !== 'waitlisted') return { outcome: 'already_cancelled' };
+    // A booking the class register already holds a mark for (the family's own
+    // same-day "I'm here", or a coach's mark) is not cancelled: every mark stays
+    // backed by a registration, the rule attendance_checkin keeps for family
+    // marks (route.ts, "Attendance is only recordable for a registered
+    // athlete"). Nothing is deleted. (SCHED-1 review of PR a.)
+    const marked = await client.query(
+      `select 1 from pilot.scheduler_attendance
+        where organization_id = $1 and class_id = $2 and athlete_id = $3
+        limit 1`,
+      [organizationId, classId, row.athlete_id],
+    );
+    if (marked.rows.length > 0) return { outcome: 'already_marked' };
+    const previousStatus = row.status;
+
+    await client.query(
+      `update pilot.scheduler_registrations
+          set status = 'cancelled', updated_at = $3
+        where organization_id = $1 and registration_id = $2`,
+      [organizationId, registrationId, updatedAt],
+    );
+
+    let promoted: { registrationId: string; athleteId: string } | null = null;
+    if (previousStatus === 'registered') {
+      const countResult = await client.query<{ count: string }>(
+        `select count(*)::text as count
+           from pilot.scheduler_registrations
+          where organization_id = $1 and class_id = $2 and status = 'registered'
+            and ${athleteNotDeletedSql('pilot.scheduler_registrations')}`,
+        [organizationId, classId],
+      );
+      const registeredCount = Number.parseInt(countResult.rows[0]?.count ?? '0', 10);
+      if (registeredCount < classRow.capacity) {
+        const waiting = await client.query<{ registration_id: string; athlete_id: string }>(
+          `select registration_id, athlete_id
+             from pilot.scheduler_registrations
+            where organization_id = $1 and class_id = $2 and status = 'waitlisted'
+              and ${athleteNotDeletedSql('pilot.scheduler_registrations')}
+            order by created_at asc, registration_id asc
+            for update`,
+          [organizationId, classId],
+        );
+        for (const candidate of waiting.rows) {
+          if (await findRegistrationBlockingHold(organizationId, candidate.athlete_id, client)) continue;
+          await client.query(
+            `update pilot.scheduler_registrations
+                set status = 'registered', updated_at = $3
+              where organization_id = $1 and registration_id = $2`,
+            [organizationId, candidate.registration_id, updatedAt],
+          );
+          promoted = { registrationId: candidate.registration_id, athleteId: candidate.athlete_id };
+          break;
+        }
+      }
+
+      await client.query(
+        `update pilot.scheduler_classes c
+            set status = next.status, updated_at = $3
+           from (select case
+                   when (select count(*)
+                           from pilot.scheduler_registrations r
+                          where r.organization_id = $1 and r.class_id = $2
+                            and r.status = 'registered'
+                            and ${athleteNotDeletedSql('r')}) >= $4::integer
+                   then 'full' else 'open' end as status) next
+          where c.organization_id = $1 and c.class_id = $2 and c.status <> next.status`,
+        [organizationId, classId, updatedAt, classRow.capacity],
+      );
+    }
+
+    return { outcome: 'cancelled', classId, athleteId: row.athlete_id, previousStatus, promoted };
+  });
 }
 
 export async function createSchedulerCoachingRequest(organizationId: string, item: SchedulerCoachingRequest): Promise<void> {
