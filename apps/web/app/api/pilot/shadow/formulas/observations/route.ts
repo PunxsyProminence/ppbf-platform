@@ -23,6 +23,7 @@ import {
 import { normalizePainNote } from '@/src/server/pilot/painReportNotes';
 import {
   FormulaRepositoryError,
+  SPARRING_CONTEXT_PREFIX,
   listRecentSparringEntries,
   saveFormulaObservation,
 } from '@/src/server/pilot/formulas/repository';
@@ -37,6 +38,8 @@ import {
   type ObservationKind,
 } from '@/src/server/pilot/formulas/types';
 import { queryOne } from '@/src/server/pilot/db';
+import { isMinor } from '@/src/lib/minorAge';
+import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { assertNoMedicalRestriction, gymDayOf, medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import {
   hiddenNotFound,
@@ -99,6 +102,65 @@ function normalizeDimensions(
 
 function invalidObservation(message: string) {
   return NextResponse.json({ ok: false, error: message }, { status: 400 });
+}
+
+/* THE ADULT'S SPARRING PARTNER NOTE (SPAR-3 PR b, 22F-F2; OVERWATCH GO A on
+   #2596). An adult athlete may say who they sparred with, as free text on
+   their own sparring entry: no roster is read and no athlete id is stored, so
+   the page names nobody to them (the roster can include minors).
+   - WHO WRITES IT: an athlete, on their own record, whose stored date of
+     birth says 18 or over today. An unknown or unreadable date counts as a
+     minor (OD-2026-10-04-010), as the adults-only assessments route does.
+     Anyone else gets 403 and nothing is stored.
+   - WHAT IT IS: value 1 and unit text_present_0_1 (the recovery note's
+     presence marker), the trimmed name in `dimensions.partner`, 1 to 80
+     characters, and nothing else; on a sparring entry's own context; never a
+     correction of anything and never corrected.
+   - WHO READS IT: the GET below, as today (the athlete themself and their
+     gym's staff). No formula reads it (repository.ts
+     NEVER_FORMULA_INPUT_KINDS), so it never enters a result's provenance,
+     which the results GET returns to a linked parent. */
+const PARTNER_NOTE_KIND = 'sparring_partner_note';
+const PARTNER_NOTE_MAX = 80;
+
+/** True only for a live athlete row in this gym whose stored date of birth says 18 or over today. */
+async function isAdultHere(organizationId: string, athleteId: string): Promise<boolean> {
+  const row = await queryOne<{ dob: string | null }>(
+    `select to_char(dob, 'YYYY-MM-DD') as dob
+       from pilot.athletes
+      where organization_id = $1 and athlete_id = $2 and deleted_at is null`,
+    [organizationId, athleteId],
+  );
+  return row !== null && row !== undefined && !isMinor(row.dob, new Date());
+}
+
+/** May this principal write a partner note on this athlete's record: an adult athlete, on their own. */
+async function partnerNoteAllowed(principal: PilotPrincipal, athleteId: string): Promise<boolean> {
+  if (principal.role !== 'athlete' || !principal.athleteId || principal.athleteId !== athleteId) return false;
+  return isAdultHere(principal.organizationId, athleteId);
+}
+
+/** The note's one dimension, trimmed; null when the observation is not a well-formed partner note. */
+function partnerNoteDimensions(
+  body: ObservationRequestBody,
+  dimensions: Readonly<Record<string, string | number | boolean | null>>,
+): Readonly<{ partner: string }> | null {
+  const keys = Object.keys(dimensions);
+  const partner = typeof dimensions.partner === 'string' ? dimensions.partner.trim() : '';
+  if (
+    body.value !== 1
+    || body.unit !== 'text_present_0_1'
+    || keys.length !== 1
+    || keys[0] !== 'partner'
+    || partner.length < 1
+    || partner.length > PARTNER_NOTE_MAX
+    || body.supersedesObservationId != null
+    || typeof body.contextId !== 'string'
+    || !body.contextId.trim().startsWith(SPARRING_CONTEXT_PREFIX)
+  ) {
+    return null;
+  }
+  return Object.freeze({ partner });
 }
 
 /** The answer to a POST that failed: the same mapping for every throw. */
@@ -171,9 +233,10 @@ function logCalculationFailure(step: CalculationStep, observationId: string, err
  * without anybody assembling observation ids by hand.
  *
  * Same two gates as POST, in the same order. The answer is an ENUMERATED
- * projection of the punch counts and working minutes only
- * (listRecentSparringEntries): no body
- * weight, no notes, no source reference.
+ * projection of the punch counts and working minutes, and the adult's own
+ * sparring partner note (listRecentSparringEntries; SPAR-3 PR b): no body
+ * weight, no recovery or pain notes, no source reference. The reader is the
+ * athlete themself or their gym's staff, never a parent (requireRole).
  */
 export async function GET(request: NextRequest) {
   try {
@@ -196,6 +259,9 @@ export async function GET(request: NextRequest) {
     });
     return NextResponse.json({
       ok: true,
+      // Whether the sparring page offers "Who you sparred with": true only
+      // for an adult athlete reading their own entries (SPAR-3 PR b).
+      partner_note_allowed: await partnerNoteAllowed(principal, athleteId),
       entries: entries.map((entry) => ({
         contextId: entry.contextId,
         observedAt: entry.observedAt,
@@ -241,10 +307,18 @@ export async function POST(request: NextRequest) {
     ) {
       return invalidObservation('Formula observation payload is invalid.');
     }
-    const dimensions = normalizeDimensions(body.dimensions);
-    if (!dimensions) {
+    const normalized = normalizeDimensions(body.dimensions);
+    if (!normalized) {
       return invalidObservation('Formula observation dimensions are invalid.');
     }
+    const isPartnerNote = body.kind === PARTNER_NOTE_KIND;
+    const partnerDimensions = isPartnerNote ? partnerNoteDimensions(body, normalized) : null;
+    if (isPartnerNote && !partnerDimensions) {
+      return invalidObservation(
+        `A sparring partner note is a name of 1 to ${PARTNER_NOTE_MAX} characters on a new sparring entry.`,
+      );
+    }
+    const dimensions = partnerDimensions ?? normalized;
     // DR-25 (Jason 2026-11-23, DR-25 A, to be recorded). The note is the
     // athlete's own, on their own pain report only (Overwatch GO on #2133):
     // trimmed, at most PAIN_NOTE_MAX characters, and never stored with the
@@ -261,6 +335,12 @@ export async function POST(request: NextRequest) {
     }
 
     await assertActorCanAccessAthlete(principal, body.athleteId);
+    if (isPartnerNote && !(await partnerNoteAllowed(principal, body.athleteId))) {
+      return NextResponse.json(
+        { ok: false, error: 'Only an adult athlete names a sparring partner, on their own log.' },
+        { status: 403 },
+      );
+    }
     // A weight is corrected only through correctBodyMass (athlete or their
     // coach, a 7-day window, audited; Jason 2026-10-04). Superseding one here
     // -- or superseding something with a weight -- would skip all of that.
@@ -282,6 +362,15 @@ export async function POST(request: NextRequest) {
            where organization_id = $1 and observation_id = $2`,
           [principal.organizationId, body.supersedesObservationId.trim()],
         );
+      // A partner note is never replaced (nor replaces anything, above): a
+      // correction re-runs the calculations its old observation fed, and a
+      // partner note must never be swapped into one.
+      if (replaced?.observation_kind === PARTNER_NOTE_KIND) {
+        return NextResponse.json(
+          { ok: false, error: 'A sparring partner note is not corrected.' },
+          { status: 409 },
+        );
+      }
       if (replaced?.observation_kind === 'body_weight') {
         return NextResponse.json(
           { ok: false, error: 'Body mass is corrected from the check-in or the coach\'s body mass panel.' },

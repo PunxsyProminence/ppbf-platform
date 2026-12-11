@@ -859,6 +859,8 @@ describe('observation kinds this application actually produces', () => {
       'punch_landed',
       'recovery_notes',
       'round_count',
+      // SPAR-3 PR b: the adult's own partner note; no formula reads it.
+      'sparring_partner_note',
     ]);
 
     // MVP-01's session load is computed from pilot.sessions where it is read
