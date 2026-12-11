@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { requiresDocumentLoad } from './cameraDocuments';
 import { useSyncExternalStore } from 'react';
 
-import { apiBase } from '@/lib/apiBase';
+import { endThisSessionWithOutcome, SIGN_OUT_WORDS } from '@/src/lib/signOut';
 import { clearRoleSession, getRoleSessionSnapshot, subscribeRoleSession } from './roleSession';
 import {
   doorForPath,
@@ -58,9 +58,11 @@ import { beforeDawnNote, catalogNod, recordCatalogOpen } from './gymNotices';
  *   · client-only acts (sound, print, copy, the shortcut sheet) touch no
  *     server and are correct for every role by construction; or
  *   · an act calls an endpoint that is in this repository and accepts this
- *     session's role. Sign out is the only one of those here, and it posts to
- *     /api/pilot/auth/logout — the same call, with the same `credentials`
- *     requirement, that GlobalRoleHeader.tsx already makes.
+ *     session's role. Sign out is the only one of those here, and it ends the
+ *     session through endThisSessionWithOutcome (src/lib/signOut.ts), the
+ *     helper GlobalRoleHeader.tsx's Logout calls, which owns the request: the
+ *     logout route, with `credentials` and `keepalive`. This file names no
+ *     endpoint itself (cardCatalogActs.test.tsx holds it to that).
  *
  * WHAT IS DELIBERATELY ABSENT is coach triage, and the reasoning is written out
  * in shortcuts.ts rather than here so there is one place to read it. The short
@@ -154,8 +156,16 @@ interface Act {
    * event handler where it belongs.
    */
   after?: 'close' | 'print';
-  /** Runs it, and returns the line to show, or null for nothing to say. */
-  run: () => string | null;
+  /**
+   * Runs it, and returns the line to show, or null for nothing to say.
+   *
+   * A Promise is an act that waits for the server (Sign out, SIGNOUT-2): while
+   * it is out the row cannot be picked again, `after` waits for the answer and
+   * applies only when it resolves to null, and a line it resolves to is a
+   * failure, said as an alert -- with the drawer opened again if it was closed
+   * meanwhile, so the person is told (Overwatch, #2582 Q2 A).
+   */
+  run: () => string | null | Promise<string | null>;
 }
 
 type Row =
@@ -190,6 +200,14 @@ export default function CardCatalog() {
      every act says in words what it did, so the bell is never the only channel
      and an act that made no sound is not an act that silently failed. */
   const [said, setSaid] = useState<string | null>(null);
+  /* What a waiting act (Sign out) got back when it failed: said as an alert,
+     ahead of `said` and the gym's notice, because the person has to know the
+     device is still signed in. */
+  const [alarm, setAlarm] = useState<string | null>(null);
+  /* The waiting act whose answer is out. The ref is the guard (a second pick
+     in the same tick must not send a second request); the state draws it. */
+  const [pendingAct, setPendingAct] = useState<string | null>(null);
+  const pendingRef = useRef<string | null>(null);
   const [rung, setRung] = useState(0);
   /* The gym noticing. Both are read once per open, inside the handler that
      opens it — never during render, because both read a clock or storage and a
@@ -208,6 +226,7 @@ export default function CardCatalog() {
     setQuery('');
     setCursor(0);
     setSaid(null);
+    setAlarm(null);
     // Returning focus is the part most command palettes skip, and it is the
     // part a keyboard user actually notices.
     restoreRef.current?.focus?.();
@@ -313,19 +332,18 @@ export default function CardCatalog() {
         tag: 'end',
         needsSession: true,
         after: 'close',
-        run: () => {
-          /* Exactly the call GlobalRoleHeader.tsx makes, credentials included:
-             the API is a separate origin from the static app, so a fetch
-             without them carries no session cookie and the server has nothing
-             to revoke — "logout" that silently leaves the session alive. */
-          /* keepalive, because the branch below may unload this document
-             immediately. An ordinary fetch is cancelled when that happens, so the
-             server would never revoke the session -- "logout" that leaves the
-             session alive, which is the exact defect the credentials note above
-             exists to prevent, reintroduced by making the exit a document load.
-             keepalive asks the browser to finish the request after the page is
-             gone; it is bounded to 64 KiB, and this request has no body. */
-          void fetch(`${apiBase()}/api/pilot/auth/logout`, { method: 'POST', credentials: 'include', keepalive: true });
+        run: async () => {
+          /* Exactly what GlobalRoleHeader.tsx's Logout does: wait for the
+             answer through endThisSessionWithOutcome (src/lib/signOut.ts). Its
+             request carries credentials (the API is a separate origin, so
+             without them there is no cookie and nothing to revoke) and
+             keepalive (the branch below may unload this document, which would
+             cancel an ordinary fetch). This used to fire the request and leave
+             whatever came back, so a refused sign-out was shown as done.
+             Not done: the cache stays, the device is still signed in, and the
+             drawer says so (SIGNOUT-2). */
+          const outcome = await endThisSessionWithOutcome();
+          if (outcome !== 'done') return SIGN_OUT_WORDS[outcome];
           clearRoleSession();
           /* A CAMERA DOCUMENT IS LEFT BY LOADING, even on the way out.
              router.replace is a soft navigation, so signing out from a
@@ -390,6 +408,7 @@ export default function CardCatalog() {
     restoreRef.current = document.activeElement as HTMLElement;
     setOpen(true);
     setSaid(null);
+    setAlarm(null);
     setStartGroup(group);
     /* Read here rather than in an effect on [open]: both of these touch a
        clock and localStorage, and they belong to the gesture that opened the
@@ -504,7 +523,14 @@ export default function CardCatalog() {
   }
 
   function perform(act: Act) {
-    const line = act.run();
+    if (pendingRef.current === act.id) return;
+    const result = act.run();
+    if (result instanceof Promise) {
+      void settle(act, result);
+      return;
+    }
+    const line = result;
+    setAlarm(null);
 
     // The ref work lives here, in the handler, not in the act — see `after`.
     if (act.after) {
@@ -523,6 +549,37 @@ export default function CardCatalog() {
        happened, which for a silent action (a bell with the sound off, a copy
        on a browser with no clipboard) means it reads as broken. */
     setSaid(line);
+  }
+
+  /* A waiting act (see Act.run). The answer of a session that has ended while
+     the request was out (the idle sign-out, another tab) is dropped, as the
+     session bar drops it, so a later person never inherits "still signed in". */
+  async function settle(act: Act, answer: Promise<string | null>) {
+    pendingRef.current = act.id;
+    setPendingAct(act.id);
+    setSaid(null);
+    setAlarm(null);
+    let sessionEnded = false;
+    const unsubscribe = subscribeRoleSession(() => {
+      if (getRoleSessionSnapshot() === null) sessionEnded = true;
+    });
+    let line: string | null;
+    try {
+      line = await answer;
+    } finally {
+      unsubscribe();
+      pendingRef.current = null;
+      setPendingAct(null);
+    }
+    if (line === null) {
+      if (act.after === 'close') close();
+      return;
+    }
+    if (sessionEnded) return;
+    // Closed while the answer was out: open it again to say so (#2582 Q2 A).
+    restoreRef.current ??= document.activeElement as HTMLElement;
+    setOpen(true);
+    setAlarm(line);
   }
 
   function pick(row: Row) {
@@ -575,6 +632,7 @@ export default function CardCatalog() {
               setQuery(e.target.value);
               setCursor(0);
               setSaid(null);
+              setAlarm(null);
             }}
             onKeyDown={onFieldKey}
             placeholder="Find a page by name, a room, a queue — or type a verb…"
@@ -615,6 +673,7 @@ export default function CardCatalog() {
                       idx={i}
                       active={i === cursor}
                       rungKey={act.id === 'bell' ? rung : 0}
+                      waiting={pendingAct === act.id}
                       onPick={() => perform(act)}
                       onHover={() => setCursor(i)}
                     />
@@ -686,11 +745,19 @@ export default function CardCatalog() {
           </span>
           {/* What the last act did. role="status" so it is announced rather
               than only seen — the whole point of the line. */}
-          {said && (
+          {/* A sign-out that did not happen: an alert, with the ▲ so colour is
+              not the only channel, in the session bar's words. */}
+          {alarm && (
+            <span className="catalog-notice" role="alert">
+              <span aria-hidden="true">▲ </span>
+              {alarm}
+            </span>
+          )}
+          {!alarm && said && (
             <span className="catalog-notice" role="status">{said}</span>
           )}
           {/* The gym noticing. One line, dry, and it does not repeat. */}
-          {!said && notice && (
+          {!alarm && !said && notice && (
             <span className="catalog-notice">{notice}</span>
           )}
         </div>
@@ -748,9 +815,9 @@ function CatalogRow({
  * reading, which rows move them and which rows change something.
  */
 function ActRow({
-  act, idx, active, rungKey, onPick, onHover,
+  act, idx, active, rungKey, waiting, onPick, onHover,
 }: {
-  act: Act; idx: number; active: boolean; rungKey: number;
+  act: Act; idx: number; active: boolean; rungKey: number; waiting: boolean;
   onPick: () => void; onHover: () => void;
 }) {
   return (
@@ -759,6 +826,8 @@ function ActRow({
       data-idx={idx}
       role="option"
       aria-selected={active}
+      /* Its answer is out (Sign out): picking it again does nothing (perform). */
+      aria-disabled={waiting || undefined}
       className={`catalog-row${active ? ' is-active' : ''}${rungKey > 0 ? ' catalog-rung' : ''}`}
       onMouseDown={(e) => { e.preventDefault(); onPick(); }}
       onMouseEnter={onHover}

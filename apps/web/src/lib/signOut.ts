@@ -28,6 +28,48 @@ export async function endThisSession(fetcher: typeof fetch = fetch): Promise<boo
 }
 
 /**
+ * A gateway in front of the API answers these itself, possibly after the
+ * revoke ran, so they say nothing about whether the session ended.
+ */
+export const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+
+/**
+ * What a sign-out control says when it did not end the session (review
+ * 21G-F3, SIGNOUT-1 #2572; one copy for every control, SIGNOUT-2).
+ * "refused": the server answered and did not end the session.
+ * "unanswered": the request never got an answer of its own (no response, or a
+ * gateway's 502/503/504), so the screen cannot know whether the session ended,
+ * and says only that.
+ */
+export const SIGN_OUT_WORDS = {
+  refused: 'That did not sign you out. You are still signed in here.',
+  unanswered: 'Could not confirm the sign-out. Try again.',
+} as const;
+
+export type SignOutOutcome = 'done' | keyof typeof SIGN_OUT_WORDS;
+
+/**
+ * endThisSession, with the reason when it is not done. "done" is exactly
+ * endThisSession's true (OK or 401); the rest only splits its false into a
+ * server's refusal and no answer of its own.
+ */
+export async function endThisSessionWithOutcome(fetcher: typeof fetch = fetch): Promise<SignOutOutcome> {
+  let unanswered = false;
+  const ended = await endThisSession(async (input, init) => {
+    try {
+      const response = await fetcher(input, init);
+      if (GATEWAY_STATUSES.has(response.status)) unanswered = true;
+      return response;
+    } catch (error) {
+      unanswered = true;
+      throw error;
+    }
+  });
+  if (ended) return 'done';
+  return unanswered ? 'unanswered' : 'refused';
+}
+
+/**
  * A full document load of /login, not a router move: nothing of the last
  * person's page stays in memory. replace, so Back does not return to it.
  */

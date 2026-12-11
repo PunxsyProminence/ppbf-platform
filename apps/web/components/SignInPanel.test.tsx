@@ -849,3 +849,116 @@ describe('the order, heading and words a parent meets first', () => {
     expect(screen.getByRole('button', { name: 'Sign In With Password' }).textContent).toBe('Sign In');
   });
 });
+
+/* ==========================================================================
+   /login?logout=true WAITS FOR THE ANSWER (SIGNOUT-2)
+   "Back To Sign In" (app/auth/link/page.tsx) and ?reset=true sign this browser
+   out here. This used to clear the cache and fire the request whatever came
+   back. It now does what the session bar's Logout does (GlobalRoleHeader.tsx,
+   src/lib/signOut.ts): OK or 401 clears the cache and leaves the form as it
+   was; a refusal or no answer of its own keeps the cache (the device is still
+   signed in) and says so in the session bar's words. No new control (#2582
+   Q3 A).
+   ========================================================================== */
+
+describe('signing out from the sign-in page says when it did not', () => {
+  const REFUSED = 'That did not sign you out. You are still signed in here.';
+  const UNANSWERED = 'Could not confirm the sign-out. Try again.';
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const roleSession = require('@/components/roleSession') as typeof import('@/components/roleSession');
+  let clearSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    clearSpy = jest.spyOn(roleSession, 'clearRoleSession');
+    window.history.replaceState({}, '', '/login?logout=true');
+  });
+
+  afterEach(() => {
+    clearSpy.mockRestore();
+    window.history.replaceState({}, '', '/');
+  });
+
+  function logoutCalls() {
+    return (global.fetch as unknown as jest.Mock).mock.calls.filter(([url]) => String(url).includes('/api/pilot/auth/logout'));
+  }
+
+  function answerWith(status: number) {
+    global.fetch = jest.fn(async () => ({ ok: status >= 200 && status < 300, status, json: async () => ({}) })) as unknown as typeof fetch;
+  }
+
+  test.each([200, 401])('a %i clears this browser\'s cache and leaves the form with nothing to say', async (status) => {
+    answerWith(status);
+    await renderPanel();
+
+    expect(logoutCalls()).toHaveLength(1);
+    const [, init] = logoutCalls()[0];
+    // The helper's request: the cookie, and keepalive.
+    expect(init).toMatchObject({ method: 'POST', credentials: 'include', keepalive: true });
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(REFUSED)).toBeNull();
+    expect(screen.queryByText(UNANSWERED)).toBeNull();
+    expect(screen.getByRole('button', { name: /^sign in$/i })).toBeTruthy();
+  });
+
+  test('a refusal keeps the cache and says this device is still signed in, with the mark', async () => {
+    answerWith(500);
+    await renderPanel();
+
+    const line = screen.getByText(REFUSED).closest('[role="alert"]') as HTMLElement;
+    expect(line).toBeTruthy();
+    expect(line.textContent).toContain('▲');
+    expect(clearSpy).not.toHaveBeenCalled();
+    // The form stays, as it always has.
+    expect(screen.getByRole('button', { name: /^sign in$/i })).toBeTruthy();
+  });
+
+  test('no answer at all says only that the sign-out could not be confirmed', async () => {
+    global.fetch = jest.fn(async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+    await renderPanel();
+
+    const line = screen.getByText(UNANSWERED).closest('[role="alert"]') as HTMLElement;
+    expect(line).toBeTruthy();
+    expect(line.textContent).not.toMatch(/signed (in|out)/i);
+    expect(clearSpy).not.toHaveBeenCalled();
+  });
+
+  test.each([502, 503, 504])('a gateway\'s %i is not taken as the server refusing', async (status) => {
+    answerWith(status);
+    await renderPanel();
+
+    expect(screen.getByText(UNANSWERED)).toBeTruthy();
+    expect(screen.queryByText(REFUSED)).toBeNull();
+    expect(clearSpy).not.toHaveBeenCalled();
+  });
+
+  test('?reset=true takes the same path', async () => {
+    window.history.replaceState({}, '', '/login?reset=true');
+    answerWith(500);
+    await renderPanel();
+
+    expect(logoutCalls()).toHaveLength(1);
+    expect(screen.getByText(REFUSED)).toBeTruthy();
+    expect(clearSpy).not.toHaveBeenCalled();
+  });
+
+  test('an answer that lands after the panel has gone changes nothing', async () => {
+    let release: (status: number) => void = () => {};
+    global.fetch = jest.fn(() => new Promise((resolve) => {
+      release = (status: number) => resolve({ ok: status >= 200 && status < 300, status, json: async () => ({}) });
+    })) as unknown as typeof fetch;
+    const { unmount } = await renderPanel();
+    unmount();
+
+    await act(async () => { release(200); });
+    expect(clearSpy).not.toHaveBeenCalled();
+  });
+
+  test('no new control: the panel offers the same buttons with or without a failed sign-out', async () => {
+    const before = (await renderPanel()).container.querySelectorAll('button').length;
+    // that first render's request was answered OK; now a refused one
+    document.body.innerHTML = '';
+    answerWith(500);
+    const after = (await renderPanel()).container.querySelectorAll('button').length;
+    expect(after).toBe(before);
+  });
+});

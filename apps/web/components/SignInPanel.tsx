@@ -15,6 +15,7 @@ import {
 import { createMicrosoftSignInHandler } from '@/src/client/loginPageHelpers';
 import { DEFAULT_PIN_LENGTH } from '@/src/server/pilot/pinPolicy';
 import { markSessionBoundary } from '@/src/lib/gymTabletMark';
+import { endThisSessionWithOutcome, SIGN_OUT_WORDS, type SignOutOutcome } from '@/src/lib/signOut';
 
 /**
  * RefusalStamp's `detail` is appended after the stamp's standard sentence,
@@ -187,6 +188,8 @@ export default function SignInPanel({
   // check before submitting -- the alternative is the rate limiter. Off by
   // default: this is a reveal an athlete asks for, never the resting state.
   const [showPin, setShowPin] = useState(false);
+  // What /login?logout=true got back when it did not end the session (SIGNOUT-2).
+  const [signOutProblem, setSignOutProblem] = useState<Exclude<SignOutOutcome, 'done'> | null>(null);
 
   const authErrorParam = searchParams.get('error');
   const authErrorRefusal = authErrorParam
@@ -198,12 +201,26 @@ export default function SignInPanel({
     const shouldLogout = params.get('logout') === 'true' || params.get('reset') === 'true';
 
     if (shouldLogout) {
-      clearRoleSession();
-      void fetch(`${apiBase()}/api/pilot/auth/logout`, {
-        method: 'POST',
-        credentials: 'include',
+      /* The session bar's sign-out (GlobalRoleHeader.tsx), waiting for the
+         answer through endThisSessionWithOutcome (src/lib/signOut.ts; its
+         request carries credentials and keepalive). This used to clear the
+         cache and fire the request whatever came back, so a refused sign-out
+         showed the form as if this browser were signed out. Done (OK or 401):
+         the cache is cleared and the form stays, as before. Not done: the
+         cache stays (the device IS still signed in) and the panel says so.
+         Either way this page stays on the form (SIGNOUT-2). An answer that
+         lands after the panel has gone is dropped: the panel goes when a
+         sign-in here succeeds, and that new session's cache is not this
+         answer's to clear. */
+      let current = true;
+      void endThisSessionWithOutcome().then((outcome) => {
+        if (!current) return;
+        if (outcome === 'done') clearRoleSession();
+        else setSignOutProblem(outcome);
       });
-      return;
+      return () => {
+        current = false;
+      };
     }
 
     const controller = new AbortController();
@@ -557,6 +574,15 @@ export default function SignInPanel({
             refusal the user was redirected here to read is the reason they are
             looking at the page at all, so the wrapper keeps the assertive
             role this panel has always announced with. */}
+        {/* The session bar's two sentences (src/lib/signOut.ts), with its ▲
+            so colour is not the only channel; .t-body is this paper's ink. */}
+        {signOutProblem && (
+          <p className="t-body mb-[var(--s5)]" role="alert">
+            <span aria-hidden="true">▲ </span>
+            <span>{SIGN_OUT_WORDS[signOutProblem]}</span>
+          </p>
+        )}
+
         {authErrorRefusal && (
           <div className="mb-[var(--s5)]" role="alert">
             <RefusalStamp
