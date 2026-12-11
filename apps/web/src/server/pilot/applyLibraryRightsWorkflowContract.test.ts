@@ -6,8 +6,9 @@
 // PPBF_RIGHTS_APPLY becomes 'true', and only in the tool step; missing rows are
 // allowed for the staging target only; the guard refuses an apply without the
 // phrase and a fingerprint, and a dry run that carries either; the job runs in
-// the environment named by `target`, on GitHub's runner (Q-R8-1 B on #2285)
-// and is on the runner allow-list; free text reaches the shell only through
+// the environment named by `target`, on the runner its launch job names
+// (RUNNER-1 b1; App Overwatch's Q3 A on #2562, issuecomment-7606721878,
+// supersedes Q-R8-1 B on #2285) and is on the runner allow-list; free text reaches the shell only through
 // the environment. The guard, tool and record steps are extracted and RUN by
 // bash (npm replaced by a function), the method of
 // cleanupAuditTestRecordsWorkflowContract.test.ts.
@@ -134,10 +135,14 @@ describe(`${FILE}: what a dispatch can ask for`, () => {
     }
   });
 
-  test('one job, in the environment named by target, on GitHub\'s runner, with a concurrency group of its own; it is on the runner allow-list', () => {
-    expect(TEXT).toMatch(/\njobs:\n {2}apply:\n {4}environment: \$\{\{ inputs\.target \}\}\n {4}runs-on: ubuntu-latest\n/);
-    expect(TEXT.slice(TEXT.indexOf('\njobs:\n')).match(/^ {2}[A-Za-z_][A-Za-z0-9_-]*:$/gm)).toEqual(['  apply:']);
-    expect(TEXT).not.toContain('azure-runner-launch');
+  // Lane RUNNER-1, PR b1: apply takes its runner from a launch job (the Azure
+  // runner when PPBF_AZURE_DB_RUNNER is 'true' on main, else ubuntu-latest).
+  // The launch job's shape is held in dbJobRunnerRouting.test.ts.
+  test('two jobs, apply and launch; apply runs in the environment named by target and takes its runner from launch, with a concurrency group of its own; it is on the runner allow-list', () => {
+    expect(TEXT).toMatch(/\njobs:\n {2}apply:\n {4}needs: launch\n {4}environment: \$\{\{ inputs\.target \}\}\n {4}runs-on: \$\{\{ fromJSON\(needs\.launch\.outputs\.runs-on\) \}\}\n/);
+    expect(TEXT.slice(TEXT.indexOf('\njobs:\n')).match(/^ {2}[A-Za-z_][A-Za-z0-9_-]*:$/gm)).toEqual(['  apply:', '  launch:']);
+    expect(TEXT.match(/^ {4}environment:/gm)).toEqual(['    environment:']);
+    expect(TEXT).toContain('        uses: ./.github/actions/azure-runner-launch\n');
     expect(TEXT).toContain('  group: apply-library-rights-${{ inputs.target }}\n  cancel-in-progress: false\n');
     expect(TEXT).toContain('        uses: ./.github/actions/db-preflight\n');
     const allowed = fs.readFileSync(path.join(REPO_ROOT, 'infra/gh-runner/allowed-jobs.txt'), 'utf8').split('\n');
