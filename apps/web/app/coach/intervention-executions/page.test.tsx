@@ -1273,4 +1273,42 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('completed')).toBeTruthy();
   });
+  test('a close refused as out of date whose re-read also fails says NOT saved and keeps the form open', async () => {
+    const s = server({
+      rereadFails: true,
+      patch: { ok: false, status: 409, body: { error: 'changed', code: 'INTERVENTION_RECORD_CHANGED' } },
+    });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await screen.findByText('in progress');
+    await closeOut();
+    const alert = screen.getByRole('alert').textContent ?? '';
+    expect(alert).toContain('Failed');
+    expect(alert).toContain('not saved');
+    expect(alert).not.toContain('Saved');
+    expect(screen.getByRole('button', { name: 'Record close-out' })).toBeTruthy();
+  });
+
+  test('the already-closed notice goes when the coach moves on', async () => {
+    const s = server({ patch: { ok: false, status: 409, body: { error: 'changed', code: 'INTERVENTION_RECORD_CHANGED' } } });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await screen.findByText('in progress');
+    await closeOut();
+    expect(document.body.textContent).toContain('This run is already closed.');
+    await pick('ath-2');
+    expect(document.body.textContent).not.toContain('This run is already closed.');
+  });
+
+  test('switching athlete and back before a start is confirmed keeps the same key', async () => {
+    const s = server({ startResponses: [{ ok: false, status: 500, body: { error: 'boom' } }, { ok: true, body: { item: EXECUTION } }] });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await pick('ath-1', 'p-mine');
+    await clickButton('Start execution');
+    await pick('ath-2');
+    await pick('ath-1', 'p-mine');
+    await clickButton('Start execution');
+    expect(s.starts[1].request_key).toBe(s.starts[0].request_key);
+  });
 });

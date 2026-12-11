@@ -83,6 +83,8 @@ const CONTEXT_OPTIONS = ['unknown', 'controlled', 'constrained_live', 'live'];
 const NOT_REFRESHED = 'The list could not be refreshed. Use Retry to read it again.';
 // A repeat close of a run that is already closed: said as what it is.
 const ALREADY_CLOSED = 'This run is already closed.';
+// A close refused as out of date whose re-read also failed: NOT saved.
+const CLOSE_NOT_SAVED = 'This close was not saved: the run changed, and the screen could not refresh. Use Retry, then check the run.';
 
 const EMPTY_FACTS = {
   outcome: 'completed', adherence: 'unknown', trained_context: 'unknown',
@@ -108,7 +110,7 @@ export default function InterventionExecutionsPage() {
   // The start's request key (25B-F3): made at the first click and kept until
   // the start is confirmed, so a retry after a lost answer is the same
   // request, which the server answers with the run it already started.
-  const startKeyRef = useRef<{ athleteId: string; protocolId: string; key: string } | null>(null);
+  const startKeysRef = useRef<Map<string, string>>(new Map());
   const [closing, setClosing] = useState<string | null>(null);
   const [closeForm, setCloseForm] = useState(EMPTY_FACTS);
   const [closeExposure, setCloseExposure] = useState<Record<string, string>>({});
@@ -212,6 +214,7 @@ export default function InterventionExecutionsPage() {
   const pickableProtocols = protocols.filter((p) => p.athlete_id === null || p.athlete_id === athleteId);
 
   const chooseAthlete = (next: string) => {
+    setNotice(null);
     setAthleteId(next);
     const stillFits = protocols.some((p) => p.protocol_id === protocolId
       && (p.athlete_id === null || p.athlete_id === next));
@@ -223,25 +226,26 @@ export default function InterventionExecutionsPage() {
       setErrorMessage('Pick an athlete and a protocol first.');
       return;
     }
+    setNotice(null);
     setBusy(true);
-    let held = startKeyRef.current;
-    if (!held || held.athleteId !== athleteId || held.protocolId !== protocolId) {
-      held = { athleteId, protocolId, key: crypto.randomUUID() };
-      startKeyRef.current = held;
-    }
+    // One key per athlete-and-protocol pair, so switching away and back
+    // before the start is confirmed keeps the same request.
+    const pair = `${athleteId}|${protocolId}`;
+    const heldKey = startKeysRef.current.get(pair) ?? crypto.randomUUID();
+    startKeysRef.current.set(pair, heldKey);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ athlete_id: athleteId, protocol_id: protocolId, request_key: held.key }),
+        body: JSON.stringify({ athlete_id: athleteId, protocol_id: protocolId, request_key: heldKey }),
       });
       if (!response.ok) {
         const err = (await response.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || `Start failed (${response.status})`);
       }
       // The start is confirmed: the key is spent.
-      startKeyRef.current = null;
+      startKeysRef.current.delete(pair);
       // Work started for someone other than the athlete the list is narrowed
       // to would not be in that list: the coach would see nothing new and
       // might start it twice. So that start reads every athlete's list.
@@ -324,6 +328,7 @@ export default function InterventionExecutionsPage() {
     }
     const actualExposure = readExposure();
     if (!actualExposure) return;
+    setNotice(null);
     setBusy(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/intervention-executions`, {
@@ -368,6 +373,7 @@ export default function InterventionExecutionsPage() {
   };
 
   const retryRead = () => {
+    setNotice(null);
     void reload()
       .then(() => setErrorMessage(null))
       .catch(() => setErrorMessage(NOT_REFRESHED));
@@ -403,12 +409,13 @@ export default function InterventionExecutionsPage() {
           // Closed (or changed) since this form opened, perhaps by this very
           // save the answer to which was lost: read the run as it stands, and
           // say it is closed if it is.
-          closeFactsForm();
-          const fresh = await reload().then(() => true, () => false);
+          // The form stays open until the run has been read again.
+          const fresh = await reload().then((applied) => applied, () => false);
           if (!fresh) {
-            setErrorMessage(NOT_REFRESHED);
+            setErrorMessage(CLOSE_NOT_SAVED);
             return;
           }
+          closeFactsForm();
           const now = lastRowsRef.current.find((r) => r.execution_id === executionId);
           if (now && now.status !== 'in_progress') {
             setErrorMessage(null);
@@ -475,7 +482,7 @@ export default function InterventionExecutionsPage() {
               <div className="alert-body">
                 <p className="alert-title">{errorMessage === NOT_REFRESHED ? 'Saved' : 'Failed'}</p>
                 <p className="alert-msg">{errorMessage}</p>
-                {errorMessage === NOT_REFRESHED && (
+                {(errorMessage === NOT_REFRESHED || errorMessage === CLOSE_NOT_SAVED) && (
                   <button type="button" className="btn btn--ghost" disabled={busy} onClick={retryRead}>Retry</button>
                 )}
               </div>
