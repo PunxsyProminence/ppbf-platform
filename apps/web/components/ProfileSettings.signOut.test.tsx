@@ -104,7 +104,9 @@ test('the wording is the member\'s own act, not the admin control\'s', async () 
    When the screen gets no answer it can read, it cannot know whether the
    sign-out happened, and says only that: never "signed out", never "still
    signed in" (Overwatch, #2572). */
-test('the route\'s ok after a lost audit row signs this device out', async () => {
+// The route test is what proves the lost-audit-row ok (logout-all/route.test.ts);
+// this pins only that the screen leaves on that ok.
+test('an ok answer (as the route now sends after a lost audit row) signs this device out', async () => {
   await renderCorner(() => jsonResponse({ ok: true }));
 
   fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
@@ -148,4 +150,24 @@ test('a server that did not revoke still says you are still signed in here', asy
   expect(await screen.findByRole('alert')).toHaveTextContent('That did not sign you out. You are still signed in here.');
   expect(replace).not.toHaveBeenCalled();
   expect(clearRoleSession).not.toHaveBeenCalled();
+});
+
+test('a 401 (no session left on this cookie, e.g. after an unconfirmed try) leaves for /login', async () => {
+  await renderCorner(() => ({ ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) }) as unknown as Response);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
+
+  await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'));
+  expect(clearRoleSession).toHaveBeenCalledTimes(1);
+});
+
+test('a gateway\'s 504 says the sign-out could not be confirmed', async () => {
+  await renderCorner(() => ({ ok: false, status: 504, json: async () => { throw new SyntaxError('not json'); } }) as unknown as Response);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
+
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Could not confirm the sign-out. Try again.');
+  expect(alert.textContent).not.toMatch(/signed (in|out)/i);
+  expect(replace).not.toHaveBeenCalled();
 });

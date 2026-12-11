@@ -817,7 +817,7 @@ describe('Logout waits for the server and says what really happened (21G-F3)', (
 
   it('a refusal on /wall is said on the wall exit itself', async () => {
     mockUsePathname.mockReturnValue('/wall');
-    logoutAnswers.push(answer(503));
+    logoutAnswers.push(answer(500));
     renderAs('athlete');
 
     await pressLogout();
@@ -845,6 +845,51 @@ describe('Logout waits for the server and says what really happened (21G-F3)', (
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/login'));
   });
 
+  it('a gateway\'s 502/503/504 is not taken as the server refusing', async () => {
+    logoutAnswers.push(answer(504));
+    renderAs('coach');
+
+    await pressLogout();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Could not confirm the sign-out. Try again.');
+    expect(alert.textContent).not.toMatch(/signed (in|out)/i);
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('a refusal still shows when the same session is re-cached while the request is out', async () => {
+    // A page gate re-persisting the session makes a new snapshot object for the
+    // same person (roleSession.ts); the answer that lands after it must show.
+    let release: (value: Response) => void = () => {};
+    logoutAnswers.push(() => new Promise<Response>((resolve) => { release = resolve; }));
+    mockSnapshot.mockReturnValue({ role: 'coach', expiresAt: Date.now() + 60_000 } as never);
+    const { rerender } = render(<GlobalRoleHeader />);
+
+    await pressLogout();
+    mockSnapshot.mockReturnValue({ role: 'coach', expiresAt: Date.now() + 120_000 } as never);
+    rerender(<GlobalRoleHeader />);
+    expect((screen.getByRole('button', { name: 'Logout' }) as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => {
+      release({ ok: false, status: 500, json: async () => ({}) } as unknown as Response);
+    });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('You are still signed in here.');
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(logoutCalls).toBe(1);
+  });
+
+  it('the line is not drawn in .t-body, whose legacy 14px rule would outrank the kiosk size', async () => {
+    logoutAnswers.push(answer(500));
+    renderAs('coach');
+    await pressLogout();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.className).not.toMatch(/\bt-body\b/);
+    expect(alert.className).toContain('text-[length:var(--t-md)]');
+    expect(alert.className).toContain('text-[color:var(--bone-100)]');
+  });
+
   it('a later session on this device does not inherit the last one\'s failure line', async () => {
     logoutAnswers.push(answer(500));
     mockSnapshot.mockReturnValue({ role: 'coach', expiresAt: Date.now() + 60_000 } as never);
@@ -852,8 +897,10 @@ describe('Logout waits for the server and says what really happened (21G-F3)', (
     await pressLogout();
     await screen.findByRole('alert');
 
-    // The same mounted bar (it lives in the layout) now reads someone else's
-    // session from the cache, e.g. after the idle sign-out and a new sign-in.
+    // The same mounted bar (it lives in the layout): the cache empties (the
+    // idle sign-out) and someone else signs in.
+    mockSnapshot.mockReturnValue(null);
+    rerender(<GlobalRoleHeader />);
     mockSnapshot.mockReturnValue({ role: 'athlete', expiresAt: Date.now() + 60_000 } as never);
     rerender(<GlobalRoleHeader />);
     expect(screen.queryByRole('alert')).toBeNull();

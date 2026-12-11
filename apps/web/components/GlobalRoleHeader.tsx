@@ -62,11 +62,17 @@ const EYEBROW =
 const WALL_EXIT_WIDTH = "min-w-[var(--tap)] justify-center";
 /* A sign-out that did not happen is said on the bar, in bone on the leather
    (the ramp's contrast promise on ink leather) at the kiosk minimum, with the
-   ▲ mark so colour is not the only channel (Law 3). */
-const SIGN_OUT_PROBLEM = "t-body text-[length:var(--t-md)] text-[color:var(--bone-100)]";
+   ▲ mark so colour is not the only channel (Law 3). No `.t-body`: the legacy
+   sheet's unlayered `.t-body` (14px, bone-200) would outrank both utilities. */
+const SIGN_OUT_PROBLEM = "text-[length:var(--t-md)] leading-[1.4] text-[color:var(--bone-100)]";
+
+/* A gateway in front of the API answers these itself, possibly after the
+   revoke ran, so they say nothing about whether the session ended. */
+const GATEWAY_STATUSES = new Set([502, 503, 504]);
 
 /* Review 21G-F3. "failed": the server answered and did not end the session.
-   "unconfirmed": the request never got an answer, so this screen cannot know
+   "unconfirmed": the request never got an answer of its own (no response, or
+   a gateway's 502/503/504), so this screen cannot know
    whether the session ended, and says only that (Overwatch, #2572). */
 const SIGN_OUT_WORDS = {
   failed: "That did not sign you out. You are still signed in here.",
@@ -83,14 +89,24 @@ export default function GlobalRoleHeader() {
   const pathname = usePathname();
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
   const isWallRoute = pathname === "/wall" || pathname?.startsWith("/wall/");
-  /* Held against the session it was pressed for, so a later session on this
-     device (an idle sign-out, someone else signing in) never inherits a
-     "still signed in" line or a disabled Logout from the one before. */
+  /* Held against the signed-in stretch it was pressed in. The stretch ends
+     whenever the cache goes empty (a sign-out, the idle sign-out), so a later
+     person on this device never inherits a "still signed in" line or a
+     disabled Logout. Not keyed on the snapshot object: a gate re-persisting
+     the same session makes a new one (roleSession.ts), and an answer arriving
+     after that must still be shown (review of #2572). The previous-render
+     comparison below is React's pattern for state derived from a change. */
   const [signOutAttempt, setSignOutAttempt] = useState<{
     state: "pending" | keyof typeof SIGN_OUT_WORDS;
-    session: typeof session;
+    stretch: number;
   } | null>(null);
-  const signOutState = signOutAttempt && signOutAttempt.session === session ? signOutAttempt.state : "idle";
+  const [stretch, setStretch] = useState(0);
+  const [signedInBefore, setSignedInBefore] = useState(session !== null);
+  if (signedInBefore !== (session !== null)) {
+    setSignedInBefore(session !== null);
+    if (session === null) setStretch(stretch + 1);
+  }
+  const signOutState = signOutAttempt && signOutAttempt.stretch === stretch ? signOutAttempt.state : "idle";
 
   /* This bar is the one component mounted on every route (see app/layout.tsx),
      so it is the only place guaranteed to run regardless of which page-level
@@ -269,18 +285,21 @@ export default function GlobalRoleHeader() {
      so; Logout can be pressed again. */
   async function signOut() {
     if (signOutState === "pending") return;
-    setSignOutAttempt({ state: "pending", session });
+    const pressedIn = stretch;
+    setSignOutAttempt({ state: "pending", stretch: pressedIn });
     let unanswered = false;
     const ended = await endThisSession(async (input, init) => {
       try {
-        return await fetch(input, init);
+        const response = await fetch(input, init);
+        if (GATEWAY_STATUSES.has(response.status)) unanswered = true;
+        return response;
       } catch (error) {
         unanswered = true;
         throw error;
       }
     });
     if (!ended) {
-      setSignOutAttempt({ state: unanswered ? "unconfirmed" : "failed", session });
+      setSignOutAttempt({ state: unanswered ? "unconfirmed" : "failed", stretch: pressedIn });
       return;
     }
     setSignOutAttempt(null);

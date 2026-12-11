@@ -40,6 +40,8 @@ const PANEL = 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4
 const HEADING = 't-eyebrow';
 // Sign out everywhere with no answer to read: neither "signed out" nor "still signed in" (21G-F4).
 const SIGN_OUT_UNCONFIRMED = 'Could not confirm the sign-out. Try again.';
+// Answered by a gateway in front of the API, possibly after the revoke ran.
+const GATEWAY_STATUSES = new Set([502, 503, 504]);
 const HELP = 'text-[length:var(--t-xs)] text-[color:var(--bone-400)] leading-[1.5]';
 const CHOICE_BASE =
   'inline-flex min-h-[var(--tap)] items-center gap-[var(--s3)] rounded-[var(--r-sm)] border-2 px-[var(--s4)] '
@@ -195,6 +197,11 @@ export default function ProfileSettings() {
      Not the People page's "Sign Out Everywhere": that is an admin acting on
      somebody else's account. This acts on your own, so it is worded as yours. */
   const signOutEverywhere = useCallback(async () => {
+    const leaveSignedOut = () => {
+      clearRoleSession();
+      if (requiresDocumentLoad(pathname, '/login')) window.location.replace('/login');
+      else router.replace('/login');
+    };
     setSigningOutEverywhere(true);
     setSignOutEverywhereError(null);
     try {
@@ -207,7 +214,20 @@ export default function ProfileSettings() {
          even if its audit row was lost, so an error answer here means the
          revoke itself did not happen and "still signed in" is true. An OK
          answer whose body did not arrive, or no answer at all, leaves this
-         screen unable to know, and it says only that (Overwatch, #2572). */
+         screen unable to know, and it says only that (Overwatch, #2572); so
+         does a gateway's own 502/503/504, which may follow a done revoke. */
+      // 401: no session is left on this device's cookie (the earlier try may
+      // well have ended it), the state asked for here: the same rule as the
+      // session bar's sign-out (src/lib/signOut.ts).
+      if (response.status === 401) {
+        leaveSignedOut();
+        return;
+      }
+      if (GATEWAY_STATUSES.has(response.status)) {
+        setSignOutEverywhereError(SIGN_OUT_UNCONFIRMED);
+        setSigningOutEverywhere(false);
+        return;
+      }
       if (!response.ok) {
         setSignOutEverywhereError(payload.error ?? 'That did not sign you out. You are still signed in here.');
         setSigningOutEverywhere(false);
@@ -223,9 +243,7 @@ export default function ProfileSettings() {
       setSigningOutEverywhere(false);
       return;
     }
-    clearRoleSession();
-    if (requiresDocumentLoad(pathname, '/login')) window.location.replace('/login');
-    else router.replace('/login');
+    leaveSignedOut();
   }, [pathname, router]);
 
   if (loadError) {
