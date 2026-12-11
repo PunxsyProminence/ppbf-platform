@@ -1,4 +1,4 @@
-STATUS: BLOCKED (built and reviewed; QUESTION FOR App Overwatch Q2 below, on what a `confounded` decision counts as, must be answered before READY)
+STATUS: BUILDING (Q2 A, comment 7608930346: scored rows only; REQUIRED_TABLES and the inventory line folded in)
 
 # SHADOW-1, PR c plan: a decision outcome a coach records feeds SHADOW's learning record and the SHADOW metrics
 

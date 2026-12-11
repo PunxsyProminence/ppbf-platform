@@ -15,6 +15,10 @@ export const runtime = 'nodejs';
 
 const MATCH_STATES = new Set<string>(['match', 'partial', 'miss', 'confounded']);
 const REQUIRED_TABLES = ['shadow_decision_outcomes', 'shadow_decisions', 'shadow_audit_entries'];
+// The POST also writes the decision's one effectiveness row (17F-F5, SHADOW-1
+// PR c), so its readiness check names that table too. The GET reads outcomes
+// only and keeps its list.
+const WRITE_REQUIRED_TABLES = [...REQUIRED_TABLES, 'shadow_recommendation_effectiveness'];
 
 function boundedString(value: unknown, maximum: number): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= maximum;
@@ -84,7 +88,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Decision outcome payload is invalid.' }, { status: 400 });
     }
 
-    await assertShadowRuntimeReadiness({ requiredTables: REQUIRED_TABLES });
+    await assertShadowRuntimeReadiness({ requiredTables: WRITE_REQUIRED_TABLES });
     try {
       await assertActorCanAccessDecision(principal, principal.organizationId, body.decisionId);
     } catch {

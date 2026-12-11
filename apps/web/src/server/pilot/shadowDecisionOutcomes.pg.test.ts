@@ -440,6 +440,40 @@ describe('a recorded outcome feeds the learning record and the SHADOW metrics (1
     expect(await refusal([], { decisionId: foreign })).toMatchObject({ message: 'Decision not found in this organization scope.' });
   });
 
+  test('a confounded evaluation keeps its unscored row but reaches no figure; scored rows still count (Q2 A)', async () => {
+    const { getGrowthMetrics } = await import('./shadowMetrics');
+    const fresh = await newDecision(ORG_ID, COACH_ID);
+    const before = await getGrowthMetrics(ORG_ID);
+
+    await evaluate([], { decisionId: fresh, matchState: 'confounded' });
+    const rows = await effectivenessRowsFor(ORG_ID, fresh);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ outcome: 'unknown', effectiveness_score: null, verification_state: 'human_reviewed' });
+    expect(await getGrowthMetrics(ORG_ID)).toMatchObject({
+      reviewedOutcomes: before.reviewedOutcomes,
+      avgEffectiveness: before.avgEffectiveness,
+      reviewedHelpfulRate: before.reviewedHelpfulRate,
+    });
+
+    // The coach re-evaluates it as a match: the one row is now scored, and counts once.
+    await evaluate([], { decisionId: fresh, matchState: 'match' });
+    expect((await getGrowthMetrics(ORG_ID)).reviewedOutcomes).toBe(before.reviewedOutcomes + 1);
+
+    // A scored reviewed chat row still counts as before: the filter drops only unscored rows.
+    await db.query(
+      `insert into pilot.shadow_recommendation_effectiveness
+         (organization_id, account_id, recommendation_id, recommendation_type, outcome, effectiveness_score,
+          verification_state, human_review_required)
+       values ($1, $2, 'msg-q2', 'session', 'degraded', 0.1, 'human_reviewed', false)`,
+      [ORG_ID, COACH_ID],
+    );
+    expect((await getGrowthMetrics(ORG_ID)).reviewedOutcomes).toBe(before.reviewedOutcomes + 2);
+    await db.query(
+      `delete from pilot.shadow_recommendation_effectiveness where organization_id = $1 and recommendation_id = 'msg-q2'`,
+      [ORG_ID],
+    );
+  });
+
   test('two evaluations of one decision at the same time still leave one row: the decision lock queues them', async () => {
     // Make the two transactions overlap for certain. A separate client holds a
     // SHARE lock on the effectiveness table, so each evaluation stops at its
