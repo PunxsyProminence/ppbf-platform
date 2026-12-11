@@ -50,10 +50,12 @@ export interface CoachMentorshipPairingProps {
 export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairingProps) {
   const [mentorId, setMentorId] = useState('');
   const [menteeId, setMenteeId] = useState('');
-  const [pairings, setPairings] = useState<MentorshipRow[]>([]);
-  /* A failed read is not "nothing yet": an empty list from a read that never
-     came back must not tell a coach this athlete has no pairings. */
-  const [pairingsUnreadable, setPairingsUnreadable] = useState(false);
+  /* One answer, tagged with the athlete it is for (MENTOR-2, 25A-F3): nothing shows as "nothing
+     yet" until the read for the athlete now picked has answered, and another athlete's rows never
+     sit under a new pick. A failed read is not "nothing yet": it is said to have failed. */
+  const [answer, setAnswer] = useState<
+    { athleteId: string; rows: MentorshipRow[]; unreadable: boolean } | null
+  >(null);
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -77,8 +79,7 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
     if (athleteId !== pickedRef.current) return;
     const mine = ++newest.current;
     if (!athleteId) {
-      setPairings([]);
-      setPairingsUnreadable(false);
+      setAnswer(null);
       return;
     }
     const current = () => newest.current === mine && pickedRef.current === athleteId;
@@ -90,12 +91,10 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
       if (!response.ok) throw new Error('unavailable');
       const body = (await response.json()) as { items?: MentorshipRow[] };
       if (!current()) return;
-      setPairings(body.items ?? []);
-      setPairingsUnreadable(false);
+      setAnswer({ athleteId, rows: body.items ?? [], unreadable: false });
     } catch {
       if (!current()) return;
-      setPairings([]);
-      setPairingsUnreadable(true);
+      setAnswer({ athleteId, rows: [], unreadable: true });
     }
   }, []);
 
@@ -103,8 +102,7 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
     pickedRef.current = mentorId;
     // Nothing from the previous athlete stays up while this one is read.
     void (async () => {
-      setPairings([]);
-      setPairingsUnreadable(false);
+      setAnswer(null);
       await loadFor(mentorId);
     })();
   }, [mentorId, loadFor]);
@@ -136,7 +134,8 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
       }
       setMessage('Paired. Both of them can see it.');
       setMenteeId('');
-      await loadFor(mentorId);
+      // MENTOR-2 (25A-F2): the list on screen now, which may be the other person of the pair.
+      await loadFor(pickedRef.current);
     } catch {
       setMessage('That did not save.');
     } finally {
@@ -155,7 +154,7 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
       );
       if (response.ok) {
         setMessage('Closed. It stays in the record as something that happened.');
-        await loadFor(mentorId);
+        await loadFor(pickedRef.current);
         return;
       }
       // MENTOR-1 (23F-F7): the server's refusal, then the plain "did not save".
@@ -166,7 +165,7 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
     } finally {
       closingRef.current.delete(mentorshipId);
     }
-  }, [mentorId, loadFor]);
+  }, [loadFor]);
 
   return (
     <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)]" aria-label="Mentorship pairing">
@@ -231,16 +230,20 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
       {mentorId && (
         <div className="mt-[var(--s5)]">
           <h3 className="t-label">Already paired</h3>
-          {pairingsUnreadable ? (
+          {answer?.athleteId !== mentorId ? (
+            <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]" role="status" data-testid="pairings-loading">
+              Reading this athlete&rsquo;s pairings...
+            </p>
+          ) : answer.unreadable ? (
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]" role="alert" data-testid="pairings-unreadable">
               This athlete&rsquo;s pairings could not be read, so this cannot say whether they have any.
               Reload to try again.
             </p>
-          ) : pairings.length === 0 ? (
+          ) : answer.rows.length === 0 ? (
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">Nothing yet for this athlete.</p>
           ) : (
             <ul className="mt-[var(--s3)] space-y-[var(--s2)]" role="list">
-              {pairings.map((row) => (
+              {answer.rows.map((row) => (
                 <li
                   key={row.mentorship_id}
                   className="flex flex-wrap items-center justify-between gap-[var(--s3)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.26)] px-[var(--s4)] py-[var(--s3)] text-[length:var(--t-sm)] text-[color:var(--bone-200)]"
