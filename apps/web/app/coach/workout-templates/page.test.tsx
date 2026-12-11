@@ -13,7 +13,7 @@
 
 import type { ReactNode } from 'react';
 import '@testing-library/jest-dom';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import CoachWorkoutTemplatesPage from './page';
 import type { ClubRole } from '@/components/roleRoutes';
@@ -103,6 +103,7 @@ function mockFetch(handler: (url: string, init?: RequestInit) => Response) {
 beforeEach(() => {
   capturedRoles.length = 0;
   jest.clearAllMocks();
+  window.sessionStorage.clear();
 });
 
 describe('coach workout templates page', () => {
@@ -1793,6 +1794,69 @@ describe('issue to athlete', () => {
 
       const status = await issuedStatus();
       expect(status).toHaveTextContent('This athlete has an active training hold (CONTACT WORK). Issuing was NOT blocked');
+    });
+
+    describe('pending issue key survives a reload', () => {
+      it('no answer, the page is reloaded, the retry sends the same key', async () => {
+        const fetchMock = mockIssues([NO_ANSWER, () => statusResponse(200, ALREADY_BODY)]);
+
+        await issueTo();
+        await screen.findByRole('alert');
+        cleanup(); // the reload: the old page and its in-memory keys are gone
+
+        // A reload: a fresh page, a fresh in-memory Map, the same tab.
+        await issueTo();
+        await issuedStatus();
+
+        const [one, two] = keysSent(fetchMock);
+        expect(typeof one).toBe('string');
+        expect(two).toBe(one);
+      });
+
+      it('a settled answer removes the stored key, so the next press is a new issue', async () => {
+        const fetchMock = mockIssues([() => statusResponse(201, ISSUED_BODY), () => statusResponse(201, ISSUED_BODY)]);
+
+        await issueTo();
+        await issuedStatus();
+        expect(window.sessionStorage.length).toBe(0);
+        cleanup(); // the reload: the old page and its in-memory keys are gone
+
+        await issueTo();
+        await issuedStatus();
+        const [one, two] = keysSent(fetchMock);
+        expect(two).not.toBe(one);
+      });
+
+      it('storage that throws falls back to the key held in memory', async () => {
+        const getItem = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+        const setItem = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+        try {
+          const fetchMock = mockIssues([NO_ANSWER, () => statusResponse(200, ALREADY_BODY)]);
+          await issueTo();
+          await screen.findByRole('alert');
+          await issueAgain();
+          await issuedStatus();
+          const [one, two] = keysSent(fetchMock);
+          expect(typeof one).toBe('string');
+          expect(two).toBe(one);
+        } finally {
+          getItem.mockRestore();
+          setItem.mockRestore();
+        }
+      });
+
+      it('a stored key of another athlete is not reused, and a blank or over-long one is ignored', async () => {
+        window.sessionStorage.setItem('ppbf.workoutIssueKey:' + JSON.stringify(['wt-1', 'ath-2']), 'other-athletes-key');
+        window.sessionStorage.setItem('ppbf.workoutIssueKey:' + JSON.stringify(['wt-1', 'ath-1']), 'x'.repeat(201));
+        const fetchMock = mockIssues([() => statusResponse(201, ISSUED_BODY)]);
+
+        await issueTo('ath-1');
+        await issuedStatus();
+
+        const [key] = keysSent(fetchMock) as string[];
+        expect(key).not.toBe('other-athletes-key');
+        expect(key.length).toBeLessThanOrEqual(200);
+      });
     });
 
     it('where the browser cannot make a random id no key is sent, and the issue goes out as it always did', async () => {
