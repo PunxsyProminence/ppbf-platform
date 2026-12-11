@@ -122,8 +122,8 @@ export async function countEligibleVoters(organizationId: string): Promise<numbe
     `select count(*)::text as eligible
      from pilot.accounts
      where organization_id = $1 and active_flag = true
-       and role in ('coach', 'organization_admin', 'admin')`,
-    [organizationId],
+       and role = any($2::text[])`,
+    [organizationId, [...ELIGIBLE_VOTER_ROLES]],
   );
   return Number(row?.eligible ?? 0);
 }
@@ -410,11 +410,17 @@ export async function castVote(input: {
 export async function getTally(organizationId: string, nominationId: string): Promise<VoteTally> {
   const [eligibleCount, counts] = await Promise.all([
     countEligibleVoters(organizationId),
+    // MENTOR-1 (23F-F9): only votes from accounts eligible right now, with the same filter as
+    // countEligibleVoters, so both sides of the majority count current staff. A leaver's vote
+    // row stays stored (listVotes still shows it); it just stops counting.
     query<{ vote: 'yes' | 'no'; count: string }>(
-      `select vote, count(*)::text as count from pilot.one_percent_votes
-       where organization_id = $1 and nomination_id = $2
-       group by vote`,
-      [organizationId, nominationId],
+      `select v.vote, count(*)::text as count from pilot.one_percent_votes v
+       join pilot.accounts a
+         on a.organization_id = v.organization_id and a.account_id = v.voter_account_id
+       where v.organization_id = $1 and v.nomination_id = $2
+         and a.active_flag = true and a.role = any($3::text[])
+       group by v.vote`,
+      [organizationId, nominationId, [...ELIGIBLE_VOTER_ROLES]],
     ),
   ]);
 
