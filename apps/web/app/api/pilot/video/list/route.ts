@@ -3,10 +3,10 @@ import { NextResponse, type NextRequest } from 'next/server';
 import {
   assertActorCanAccessAthlete,
   assertAthleteBelongsToOrganization,
-  athleteIdsForCoach,
   isOrganizationAdminRole,
   requireRole,
 } from '@/src/server/pilot/access';
+import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
 import { query } from '@/src/server/pilot/db';
 import { athleteNotDeletedSql } from '@/src/server/pilot/deletedAthletes';
 import { jsonError, parseSafeLimit, requirePrincipal } from '@/src/server/pilot/http';
@@ -31,7 +31,7 @@ export const runtime = 'nodejs';
 //      assigned coach that a session was filmed at all, and a coach who cannot
 //      see the row cannot tell a missing upload from a withheld one.
 //   2. The unfiltered coach branch below lists every unassigned clip plus every
-//      athlete on that coach's roster, so a consent gate here would mean a
+//      live athlete of the coach's gym, so a consent gate here would mean a
 //      per-athlete consent lookup on every page load of the coach's main video
 //      screen -- and would degrade toward a blank list, which reads as "your
 //      uploads vanished" rather than as a refusal.
@@ -235,13 +235,15 @@ export async function GET(request: NextRequest) {
         // with them (scope B, deletedAthletes.ts), so it leaves this list
         // too. Unassigned footage is untouched.
         //
-        // The assigned half is athleteIdsForCoach: coach of record UNION
-        // active coverage, so a covering coach sees the footage of the
-        // athletes they are covering. This unfiltered list is "my athletes"
-        // (OD-2026-10-11-007: "my athletes" lists keep working); the
-        // named-athlete branch above admits any live athlete of the coach's
-        // gym through the access gate (issue #1480).
-        const reach = await athleteIdsForCoach(principal.organizationId, principal.accountId);
+        // The attributed half is every live athlete of the coach's own gym
+        // (OD-2026-10-11-007, issue #1480; COACHREACH-1): the same set the
+        // named-athlete branch above admits through the access gate. Video
+        // Analysis and Video Publications are not labelled "my athletes"
+        // lists, so a coach's unassigned athletes' footage is no longer
+        // silently left off them. Metadata only; playback still runs the
+        // consent gate in video/[videoId].
+        const reach = (await organizationActionableRoster(principal.organizationId))
+          .map((athlete) => athlete.athlete_id);
         rows = await query<VideoSessionRow>(
           `select video_session_id, title, notes, file_name, file_size_bytes, mime_type, status, scan_state, athlete_id, uploaded_by_account_id, created_at
            from pilot.video_sessions

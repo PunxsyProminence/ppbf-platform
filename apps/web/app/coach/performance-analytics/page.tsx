@@ -533,8 +533,8 @@ export default function PerformanceAnalyticsPage() {
           <div className="mat-leather rounded-[var(--r-lg)]">
             <div className="empty">
               <div className="empty-glyph" aria-hidden="true">🥊</div>
-              <div className="empty-title">No athletes on your roster</div>
-              <p className="empty-msg mx-auto">Athletes you coach (or cover) will appear here with their rollup.</p>
+              <div className="empty-title">No athletes in your gym yet</div>
+              <p className="empty-msg mx-auto">Every athlete in your gym appears here with their rollup.</p>
             </div>
           </div>
         ) : (
