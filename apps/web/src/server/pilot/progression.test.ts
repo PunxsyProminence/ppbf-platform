@@ -618,6 +618,9 @@ describe('recordCompletion reps (20C-F6)', () => {
   test('a number is stored as given', async () => {
     expect(await insertedReps(12)).toBe(12);
   });
+  test('a non-number (an empty string from a loose caller) stays not given, as before', async () => {
+    expect(await insertedReps('' as unknown as number)).toBeNull();
+  });
   test('an omitted value stays not given (null)', async () => {
     expect(await insertedReps(undefined)).toBeNull();
   });

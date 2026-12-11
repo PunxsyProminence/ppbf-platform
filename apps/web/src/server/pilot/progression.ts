@@ -684,7 +684,7 @@ export async function recordCompletion(params: {
         params.athleteId,
         now,
         // A typed 0 is a number the athlete gave; only an omitted value is "not given" (20C-F6).
-        params.repsCompleted ?? null,
+        typeof params.repsCompleted === 'number' ? params.repsCompleted : null,
         params.notes || '',
       ],
     );
