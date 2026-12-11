@@ -468,6 +468,15 @@ function GymDrillControls({ drill, disabled, onBusy, onChanged }: {
   const [notice, setNotice] = useState('');
   const inFlight = useRef(false);
   const id = drill.drill_id;
+  const fieldId = (key: string) => `gym-drill-${key}-${id}`;
+  // Opening a form unmounts the button that was focused: focus goes to the form's first field, and back to Edit or Propose on the way out.
+  useEffect(() => {
+    if (mode !== null) document.getElementById(fieldId('name'))?.focus();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+  function returnFocus() {
+    window.requestAnimationFrame(() => document.getElementById(fieldId(mode === 'propose' ? 'propose' : 'edit'))?.focus());
+  }
 
   function open(next: GymDrillMode) {
     setName(drill.name);
@@ -493,7 +502,8 @@ function GymDrillControls({ drill, disabled, onBusy, onChanged }: {
     return out;
   }
 
-  async function send(url: string, method: 'PATCH' | 'POST', body: unknown, failed: string): Promise<boolean> {
+  // `after` runs inside the lock, so the re-read the save needs is covered by it too.
+  async function send(url: string, method: 'PATCH' | 'POST', body: unknown, failed: string, after?: () => Promise<void>): Promise<boolean> {
     if (inFlight.current) return false;
     inFlight.current = true;
     setBusy(true);
@@ -508,7 +518,8 @@ function GymDrillControls({ drill, disabled, onBusy, onChanged }: {
         body: JSON.stringify(body),
       });
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
-      if (!response.ok) throw new Error(payload.error || failed);
+      if (!response.ok) throw new Error(payload.error === 'DRILL_NOT_FOUND' ? 'This drill is no longer in the library. Reload the page.' : payload.error || failed);
+      await after?.();
       return true;
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : failed);
@@ -524,31 +535,27 @@ function GymDrillControls({ drill, disabled, onBusy, onChanged }: {
     const changed = changes();
     if (Object.keys(changed).length === 0) { setError('Nothing was changed.'); return; }
     if (mode === 'edit') {
-      if (!await send('/api/pilot/drills', 'PATCH', { drill_id: id, ...changed }, 'The drill could not be saved.')) return;
-      setMode(null);
-      await onChanged();
+      if (!await send('/api/pilot/drills', 'PATCH', { drill_id: id, ...changed }, 'The drill could not be saved.', async () => { setMode(null); await onChanged(); })) return;
+      returnFocus();
     } else {
       if (!rationale.trim()) { setError('A proposal needs a reason.'); return; }
       if (!await send('/api/pilot/drills/proposals', 'POST',
-        { based_on_drill_id: id, rationale: rationale.trim(), proposed_change: changed }, 'The proposal could not be sent.')) return;
-      setMode(null);
-      setNotice('Proposed. It is waiting for review.');
-      await onChanged();
+        { based_on_drill_id: id, rationale: rationale.trim(), proposed_change: changed }, 'The proposal could not be sent.',
+        async () => { setMode(null); setNotice('Proposed. It is waiting for review.'); await onChanged(); })) return;
+      returnFocus();
     }
   }
 
   async function retire() {
-    if (!await send('/api/pilot/drills', 'PATCH', { drill_id: id, active: false }, 'The drill could not be retired.')) return;
-    await onChanged();
+    await send('/api/pilot/drills', 'PATCH', { drill_id: id, active: false }, 'The drill could not be retired.', onChanged);
   }
 
-  const fieldId = (key: string) => `gym-drill-${key}-${id}`;
   return (
     <div className="mt-[var(--s3)]">
       {mode === null ? (
         <div className="flex flex-wrap gap-[var(--s3)]">
-          <button type="button" className="btn btn--ghost" disabled={disabled || busy} onClick={() => open('edit')} aria-label={`Edit: ${drill.name}`}>Edit</button>
-          <button type="button" className="btn btn--ghost" disabled={disabled || busy} onClick={() => open('propose')} aria-label={`Propose a change: ${drill.name}`}>Propose a change</button>
+          <button type="button" id={fieldId('edit')} className="btn btn--ghost" disabled={disabled || busy} onClick={() => open('edit')} aria-label={`Edit: ${drill.name}`}>Edit</button>
+          <button type="button" id={fieldId('propose')} className="btn btn--ghost" disabled={disabled || busy} onClick={() => open('propose')} aria-label={`Propose a change: ${drill.name}`}>Propose a change</button>
           <button type="button" className="btn btn--ghost" disabled={disabled || busy} onClick={() => void retire()} aria-label={`Retire: ${drill.name}`}>{busy ? 'Saving…' : 'Retire'}</button>
           <p className="t-body basis-full">Retiring stops new assignments. Assigned work that is still open keeps its instructions.</p>
         </div>
@@ -584,7 +591,7 @@ function GymDrillControls({ drill, disabled, onBusy, onChanged }: {
           )}
           <div className="flex flex-wrap gap-[var(--s3)]">
             <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? 'Saving…' : mode === 'edit' ? 'Save' : 'Send proposal'}</button>
-            <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setMode(null)}>Cancel</button>
+            <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { returnFocus(); setMode(null); }}>Cancel</button>
           </div>
         </form>
       )}

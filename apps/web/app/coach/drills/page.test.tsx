@@ -3460,4 +3460,26 @@ describe('gym-written drill controls', () => {
     fireEvent.click(inForm().getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('A drill named "Corner escape" already exists.')).toBeInTheDocument();
   });
+
+  it('puts a missing drill in words, and moves focus into the form and back', async () => {
+    withDrillWrites({ status: 404, error: 'DRILL_NOT_FOUND' });
+    render(<CoachDrillLibraryPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Propose a change: Corner exit' }));
+    expect(inForm().getByLabelText('Name')).toHaveFocus();
+    fireEvent.change(inForm().getByLabelText('Difficulty'), { target: { value: 'elite' } });
+    fireEvent.change(inForm().getByLabelText('Why this change'), { target: { value: 'Harder.' } });
+    fireEvent.click(inForm().getByRole('button', { name: 'Send proposal' }));
+    expect(await screen.findByText('This drill is no longer in the library. Reload the page.')).toBeInTheDocument();
+    expect(screen.queryByText('DRILL_NOT_FOUND')).not.toBeInTheDocument();
+  });
+
+  it('keeps the buttons locked until the list has been read again after a save', async () => {
+    const { fetchMock } = withDrillWrites();
+    render(<CoachDrillLibraryPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retire: Corner exit' }));
+    // Between the write and the end of the re-read the card is still locked.
+    expect(screen.getByRole('button', { name: 'Retire: Corner exit' })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retire: Corner exit' })).not.toBeDisabled());
+    expect(readsOf(fetchMock, '/api/pilot/drills')).toBeGreaterThan(1);
+  });
 });
