@@ -264,7 +264,7 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
                 <li key={reading.assessment_id}>
                   {day(reading.administered_on)}: <span className="font-semibold">{seconds(reading.value)}</span>
                   <span className={muted}>
-                    {' '}({methodLabel(reading.timing.method)}{reading.assessor_role ? `, ${ROLE_LABEL[reading.assessor_role] ?? reading.assessor_role}` : ''}){reading.note ? ` — ${reading.note}` : ''}
+                    {' '}({reading.timing.method?.trim() ? methodLabel(reading.timing.method) : 'way not recorded'}{reading.assessor_role ? `, ${ROLE_LABEL[reading.assessor_role] ?? reading.assessor_role}` : ''}){reading.note ? ` — ${reading.note}` : ''}
                   </span>
                   {changeText(change) && <span className={`block ${muted}`}>{changeText(change)}</span>}
                 </li>
