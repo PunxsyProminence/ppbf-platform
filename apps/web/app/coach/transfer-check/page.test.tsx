@@ -185,3 +185,40 @@ test('an athlete with nothing in the window gets the empty state, not a flag', a
   expect(await screen.findByText('No targeted attempts in the window')).toBeTruthy();
   expect(screen.queryByText('insufficient evidence')).toBeNull();
 });
+
+describe('a failed roster read is not an empty gym (7E-F2)', () => {
+  const MSG = 'Your roster could not be loaded.';
+  const rosterFetch = (answers: Array<() => Response | Promise<Response>>) => {
+    let n = 0;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/athletes/list')) return answers[Math.min(n++, answers.length - 1)]();
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+  };
+  const bad = () => ({ ok: false, json: async () => ({}) }) as Response;
+
+  test.each([
+    ['non-ok', bad],
+    ['no list', () => ({ ok: true, json: async () => ({}) }) as Response],
+    ['thrown', () => { throw new Error('offline'); }],
+  ])('%s: says so and offers Retry', async (_n, answer) => {
+    rosterFetch([answer]);
+    await act(async () => { render(<TransferCheckPage />); });
+    expect(screen.getByText(MSG)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
+  test('Retry that succeeds clears the message and lists the athlete', async () => {
+    rosterFetch([bad, () => ({ ok: true, json: async () => ({ items: [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }] }) }) as Response]);
+    await act(async () => { render(<TransferCheckPage />); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry' })); });
+    expect(screen.queryByText(MSG)).toBeNull();
+    expect(screen.getByRole('option', { name: 'Jordan P.' })).toBeTruthy();
+  });
+
+  test('an honest empty roster shows no error', async () => {
+    rosterFetch([() => ({ ok: true, json: async () => ({ items: [] }) }) as Response]);
+    await act(async () => { render(<TransferCheckPage />); });
+    expect(screen.queryByText(MSG)).toBeNull();
+  });
+});

@@ -105,11 +105,12 @@ describe('coach disciplines page -- what the gym runs', () => {
   });
 
   it('distinguishes a failed load from an empty list', async () => {
-    mockFetch(() => jsonResponse({}, false, 500));
+    // Only the disciplines read fails; the roster answers, so this stays one failure.
+    mockFetch((url) => (url.includes('/athletes/list') ? jsonResponse({ items: [] }) : jsonResponse({}, false, 500)));
 
     render(<CoachDisciplinesPage />);
 
-    expect(await screen.findByText(/could not be loaded/i)).toBeInTheDocument();
+    expect(await screen.findByText(/The disciplines could not be loaded/i)).toBeInTheDocument();
     expect(screen.getByText(/not an empty list of disciplines/i)).toBeInTheDocument();
   });
 
@@ -265,6 +266,7 @@ describe('coach disciplines page -- grappling exposure history', () => {
   it('clears a stale error when a later look-up succeeds', async () => {
     let first = true;
     mockFetch((url) => {
+      if (url.includes('/athletes/list')) return jsonResponse({ items: [] });
       if (url.includes('athlete_id')) {
         if (first) { first = false; return jsonResponse({}, false, 500); }
         return jsonResponse({ exposure: [], participation: [] });
@@ -307,5 +309,64 @@ describe('coach disciplines page -- grappling exposure history', () => {
     await lookUp();
 
     expect(await screen.findByText(/grappling: technique only/i)).toBeInTheDocument();
+  });
+});
+
+describe('coach disciplines page -- a failed roster read is not an empty gym (7B-F5)', () => {
+  const MSG = 'Your roster could not be loaded.';
+
+  function rosterThen(first: () => Response, later: () => Response) {
+    let calls = 0;
+    return mockFetch((url) => {
+      if (url.includes('/athletes/list')) { calls += 1; return calls === 1 ? first() : later(); }
+      if (url.includes('athlete_id')) return jsonResponse({ exposure: [], participation: [] });
+      return jsonResponse({ disciplines: [GRAPPLING] });
+    });
+  }
+
+  it.each([
+    ['a non-ok answer', () => jsonResponse({}, false, 500)],
+    ['an answer with no list', () => jsonResponse({})],
+  ])('%s says so and offers Retry', async (_name, bad) => {
+    rosterThen(bad, bad);
+    render(<CoachDisciplinesPage />);
+    expect(await screen.findByText(MSG)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('a thrown fetch says so too', async () => {
+    mockFetch((url) => {
+      if (url.includes('/athletes/list')) throw new Error('offline');
+      return jsonResponse({ disciplines: [GRAPPLING] });
+    });
+    render(<CoachDisciplinesPage />);
+    expect(await screen.findByText(MSG)).toBeInTheDocument();
+  });
+
+  it('Retry that succeeds clears the message and fills the picker', async () => {
+    rosterThen(
+      () => jsonResponse({}, false, 500),
+      () => jsonResponse({ items: [{ athlete_id: 'ath-1', full_name: 'Alex Rivera' }] }),
+    );
+    render(<CoachDisciplinesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Alex Rivera')).toBeInTheDocument();
+    expect(screen.queryByText(MSG)).toBeNull();
+  });
+
+  it('a typed id still looks up while the roster is failed', async () => {
+    rosterThen(() => jsonResponse({}, false, 500), () => jsonResponse({}, false, 500));
+    render(<CoachDisciplinesPage />);
+    await screen.findByText(MSG);
+    await lookUp('ath-7');
+    expect(await screen.findByText(/No grappling exposure recorded/i)).toBeInTheDocument();
+  });
+
+  it('an honest empty roster shows no error', async () => {
+    rosterThen(() => jsonResponse({ items: [] }), () => jsonResponse({ items: [] }));
+    render(<CoachDisciplinesPage />);
+    await screen.findByLabelText(/athlete id/i);
+    await act(async () => {});
+    expect(screen.queryByText(MSG)).toBeNull();
   });
 });
