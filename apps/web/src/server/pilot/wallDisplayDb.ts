@@ -79,6 +79,9 @@ export async function loadPublicWallBoard(input: {
        where organization_id = $1
          and start_at >= $2::timestamptz
          and start_at <  $3::timestamptz
+         -- A private session booked by approving a coaching request is not
+         -- listed to a signed-out caller (SCHED-1 22B-F1, Overwatch Q3 = A, (d)).
+         and coaching_request_id is null
        order by start_at asc
        limit 24`,
       [input.organizationId, startIso, endIso],

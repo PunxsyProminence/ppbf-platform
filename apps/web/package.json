@@ -662,6 +662,7 @@
     "pilot:apply-composite-set-null-scope": "node scripts/pilot-apply-composite-set-null-scope-migration.mjs",
     "pilot:apply-sparring-exposure-request-key": "node scripts/pilot-apply-sparring-exposure-request-key-migration.mjs",
     "pilot:apply-sparring-exposure-void": "node scripts/pilot-apply-sparring-exposure-void-migration.mjs",
+    "pilot:apply-scheduler-class-coaching-request": "node scripts/pilot-apply-scheduler-class-coaching-request-migration.mjs",
     "pilot:apply-family-threads": "node scripts/pilot-apply-family-threads-migration.mjs",
     "pilot:apply-email-alert-switches": "node scripts/pilot-apply-email-alert-switches-migration.mjs",
     "pilot:apply-email-alert-sweep-indexes": "node scripts/pilot-apply-email-alert-sweep-indexes-migration.mjs",

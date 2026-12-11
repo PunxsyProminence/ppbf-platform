@@ -13,14 +13,19 @@
    src/server/pilot/schedulerCancelClass.pg.test.ts. */
 import { NextRequest } from 'next/server';
 
-import { POST } from './route';
+import { GET, POST } from './route';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { guardianAthleteIds } from '@/src/server/pilot/guardianAccess';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { getSafetyGateDefinition, recordSafetyGateEvaluation } from '@/src/server/pilot/safetyGateMatrix';
 import {
   approveCoachingRequestWithSession,
+  getSchedulerClassById,
   getSchedulerCoachingRequestById,
+  listSchedulerStore,
+  registerForClassTransactionally,
   resolveSchedulerCoachingRequest,
+  setSchedulerClassCover,
 } from '@/src/server/pilot/schedulerDb';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
@@ -310,5 +315,77 @@ describe('approving a coaching request books a private session (SCHED-1 22B-F1)'
     expect(response.status).toBe(403);
     expect(mockApprove).not.toHaveBeenCalled();
     expect(mockResolve).not.toHaveBeenCalled();
+  });
+});
+
+/* Overwatch Q3 = A on #2597 (comment 7625727246): the session the approval
+   books stays limited to the approved athlete and the approved coach. A class
+   marked with its coaching request (a) takes no register_class, (b) reaches a
+   family only for its own athlete, (c) takes no cover_class. (d), the public
+   wall, is pinned against a real database in schedulerCancelClass.pg.test.ts. */
+describe('a private session stays with the approved athlete and coach (Q3 = A)', () => {
+  const PRIVATE = {
+    class_id: 'class-private', title: 'Private session', start_at: '2099-01-15T23:00:00.000Z', end_at: '2099-01-16T00:00:00.000Z',
+    location: 'Ring 2', capacity: 1, scheduled_by_account_id: 'acct-admin', coach_account_id: 'acct-coach', status: 'full',
+    created_at: 'now', updated_at: 'now', coaching_request_id: 'req-1',
+  };
+  const ORDINARY = { ...PRIVATE, class_id: 'class-open', title: 'Youth Boxing', capacity: 16, status: 'open', coaching_request_id: null };
+  const APPROVED = { ...PENDING, status: 'approved', assigned_coach_account_id: 'acct-coach' };
+  const OTHER_REQUEST = { ...APPROVED, request_id: 'req-2', athlete_id: 'ath-2' };
+  const OTHER_PRIVATE = { ...PRIVATE, class_id: 'class-private-2', coaching_request_id: 'req-2' };
+
+  beforeEach(() => {
+    (listSchedulerStore as jest.Mock).mockResolvedValue({
+      classes: [PRIVATE, ORDINARY, OTHER_PRIVATE], registrations: [], coaching_requests: [APPROVED, OTHER_REQUEST], attendance: [],
+    });
+  });
+
+  const classIds = async () => ((await (await GET(new NextRequest('http://localhost/api/pilot/scheduler'))).json()).classes as Array<{ class_id: string; coaching_request_id?: string | null }>);
+
+  test('(b) a guardian sees their own athlete\'s private session, marked, and not another family\'s', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('parent', { accountId: 'acct-parent' }));
+    (guardianAthleteIds as jest.Mock).mockResolvedValue(['ath-1']);
+
+    const classes = await classIds();
+
+    expect(classes.map((row) => [row.class_id, row.coaching_request_id])).toEqual([
+      ['class-private', 'req-1'],
+      ['class-open', null],
+    ]);
+  });
+
+  test('(b) an athlete sees only their own private session; one with no athlete id sees none', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('athlete', { accountId: 'acct-ath-2', athleteId: 'ath-2' }));
+    expect((await classIds()).map((row) => row.class_id)).toEqual(['class-open', 'class-private-2']);
+
+    mockRequirePrincipal.mockResolvedValue(principal('athlete', { accountId: 'acct-nobody', athleteId: null }));
+    expect((await classIds()).map((row) => row.class_id)).toEqual(['class-open']);
+  });
+
+  test('staff still read every class', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('organization_admin'));
+    expect((await classIds()).map((row) => row.class_id)).toEqual(['class-private', 'class-open', 'class-private-2']);
+  });
+
+  test('(a) register_class on a private session is refused in words', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('coach', { accountId: 'acct-coach-2' }));
+    (registerForClassTransactionally as jest.Mock).mockResolvedValueOnce({ outcome: 'private_session' });
+
+    const response = await post({ action: 'register_class', class_id: 'class-private', athlete_id: 'ath-1' });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'This is a private session. It takes no other bookings.' });
+  });
+
+  test.each(['coach', 'organization_admin'])('(c) a %s cannot cover a private session; nothing is written', async (role) => {
+    mockRequirePrincipal.mockResolvedValue(principal(role, { accountId: 'acct-coach-2' }));
+    (getSchedulerClassById as jest.Mock).mockResolvedValueOnce(PRIVATE);
+
+    const response = await post({ action: 'cover_class', class_id: 'class-private' });
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: 'A private session keeps the coach the office assigned.' });
+    expect(setSchedulerClassCover).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 });

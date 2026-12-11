@@ -284,6 +284,9 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // session-run-plain (#1523) relaxes pilot.session_script_runs' script columns and redefines
     // the cursor check that session-run-state creates; run first, it would fail on run_state.
     expect(at('session-run-plain')).toBeGreaterThan(at('session-run-state'));
+    // scheduler-class-coaching-request (SCHED-1 22B-F1) adds a column and an index to
+    // pilot.scheduler_classes, which scheduler-tables creates.
+    expect(at('scheduler-class-coaching-request')).toBeGreaterThan(at('scheduler-tables'));
     // session-run-class adds class_id to pilot.session_script_runs (whose live-run index reads
     // run_state, from session-run-state) with a key into pilot.scheduler_classes, and widens
     // pilot.session_run_athletes with a key into pilot.scheduler_attendance; all must exist first.

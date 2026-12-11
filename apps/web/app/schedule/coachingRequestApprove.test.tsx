@@ -11,7 +11,7 @@
 import '@testing-library/jest-dom';
 
 import type { ReactNode } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -36,17 +36,22 @@ const SUMMER = { request_id: 'req-summer', athlete_id: 'athlete-1', preferred_at
 
 type PostAnswer = { ok: boolean; body: Record<string, unknown> };
 
-function installFetchMock(requests: unknown[], answer: PostAnswer = { ok: true, body: { ok: true } }): jest.Mock {
+function installFetchMock(
+  requests: unknown[],
+  answer: PostAnswer = { ok: true, body: { ok: true } },
+  role: 'organization_admin' | 'parent' = 'organization_admin',
+  classes: unknown[] = [],
+): jest.Mock {
   const fetchMock = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const json = (payload: unknown, ok = true) => Promise.resolve({ ok, json: () => Promise.resolve(payload) } as Response);
 
-    if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role: 'organization_admin', athlete_id: null });
+    if (url.endsWith('/api/pilot/auth/session')) return json({ authenticated: true, role, athlete_id: null });
     if (url.endsWith('/api/pilot/athletes/list')) return json({ items: [{ athlete_id: 'athlete-1', full_name: 'My Athlete' }] });
     if (url.endsWith('/api/pilot/admin/staff')) return json({ ok: true, members: MEMBERS });
     if (url.endsWith('/api/pilot/scheduler') && init?.method === 'POST') return json(answer.body, answer.ok);
     if (url.endsWith('/api/pilot/scheduler')) {
-      return json({ ok: true, role: 'organization_admin', classes: [], registrations: [], coaching_requests: requests, attendance: [] });
+      return json({ ok: true, role, classes, registrations: [], coaching_requests: requests, attendance: [] });
     }
     throw new Error(`Unexpected fetch: ${url}`);
   });
@@ -181,5 +186,37 @@ describe('the approve form books a session (SCHED-1 22B-F1)', () => {
     expect(posts(fetchMock)).toEqual([expect.objectContaining({
       request_id: 'req-summer', start_at: '2099-07-01T18:00', length_minutes: 60, location: 'Mat room',
     })]);
+  });
+});
+
+// Overwatch Q3 = A on #2597: a private session takes no other booking and no
+// cover, so the page offers neither (the server refuses both in any case).
+describe('a private session offers no Register and no Cover (Q3 = A)', () => {
+  const start = new Date(Date.now() + 86_400_000).toISOString();
+  const end = new Date(Date.now() + 90_000_000).toISOString();
+  const CLASSES = [
+    { class_id: 'class-private', title: 'Private session', start_at: start, end_at: end, location: 'Ring 2', capacity: 1, coach_account_id: 'acct-jane', status: 'full', registered_count: 1, coaching_request_id: 'req-1' },
+    { class_id: 'class-open', title: 'Youth Boxing', start_at: start, end_at: end, location: 'Main Floor', capacity: 16, coach_account_id: 'acct-jane', status: 'open', registered_count: 0, coaching_request_id: null },
+  ];
+  // The class row: the raised card each class is drawn in (page.tsx, the class list).
+  const card = (title: string) => {
+    const found = screen.getAllByText(title).map((node) => node.closest('div[class*="mat-leather--raised"]')).find(Boolean);
+    if (!found) throw new Error(`no class card for ${title}`);
+    return found as HTMLElement;
+  };
+
+  test.each([['organization_admin' as const], ['parent' as const]])('as %s', async (role) => {
+    installFetchMock([], undefined, role, CLASSES);
+    render(<SchedulerPage />);
+    await screen.findByText('Class Schedule');
+    await screen.findAllByText('Youth Boxing');
+
+    const privateCard = within(card('Private session'));
+    expect(privateCard.queryByRole('button', { name: /^Register/ })).not.toBeInTheDocument();
+    expect(privateCard.queryByRole('button', { name: 'Cover Class' })).not.toBeInTheDocument();
+    // The ordinary class, the control, still offers them.
+    const openCard = within(card('Youth Boxing'));
+    expect(openCard.getByRole('button', { name: /^Register/ })).toBeInTheDocument();
+    if (role === 'organization_admin') expect(openCard.getByRole('button', { name: 'Cover Class' })).toBeInTheDocument();
   });
 });

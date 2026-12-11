@@ -29,6 +29,12 @@ export interface SchedulerClass {
   // do not select it, because reading a class's plan is SP-4's (the W4-5 plan's
   // SP-4 allowlist, #2189).
   script_id?: string | null;
+  // The coaching request whose approval booked this class as a private session
+  // (SCHED-1 22B-F1, Overwatch Q3 = A on #2597), or null for an ordinary class.
+  // Only approveCoachingRequestWithSession writes it. A marked class takes no
+  // register_class and no cover_class, reaches a family only for its own
+  // athlete, and is left off the signed-out public wall.
+  coaching_request_id?: string | null;
 }
 
 export interface SchedulerRegistration {
@@ -88,7 +94,7 @@ export async function listSchedulerStore(organizationId: string): Promise<Schedu
     query<SchedulerClass>(
       `select class_id, title, start_at::text, end_at::text, location, capacity,
               scheduled_by_account_id, coach_account_id, covering_coach_account_id,
-              status, created_at::text, updated_at::text
+              status, created_at::text, updated_at::text, coaching_request_id
        from pilot.scheduler_classes
        where organization_id = $1
        order by start_at asc, created_at desc`,
@@ -142,7 +148,7 @@ export async function getSchedulerClassById(organizationId: string, classId: str
   return queryOne<SchedulerClass>(
     `select class_id, title, start_at::text, end_at::text, location, capacity,
             scheduled_by_account_id, coach_account_id, covering_coach_account_id,
-            status, created_at::text, updated_at::text
+            status, created_at::text, updated_at::text, coaching_request_id
      from pilot.scheduler_classes
      where organization_id = $1 and class_id = $2`,
     [organizationId, classId],
@@ -438,6 +444,7 @@ export type RegisterForClassOutcome =
   | { outcome: 'class_not_found' }
   | { outcome: 'class_cancelled' }
   | { outcome: 'class_ended' }
+  | { outcome: 'private_session' }
   | { outcome: 'already_registered' }
   | { outcome: 'training_hold'; holdId: string; athleteExplanation: string; liftConditionText: string }
   | { outcome: 'registered' | 'waitlisted'; registrationId: string; membershipFlags: MembershipFlag[] };
@@ -461,8 +468,8 @@ export async function registerForClassTransactionally(
   return withTransaction(async (client) => {
     // `ended` on the database's clock, read under the lock, as cancelSchedulerClass
     // reads the start (SCHED-1, 20A-F2).
-    const classResult = await client.query<{ capacity: number; status: string; ended: boolean }>(
-      `select capacity, status, end_at <= now() as ended
+    const classResult = await client.query<{ capacity: number; status: string; ended: boolean; coaching_request_id: string | null }>(
+      `select capacity, status, end_at <= now() as ended, coaching_request_id
        from pilot.scheduler_classes
        where organization_id = $1 and class_id = $2
        for update`,
@@ -476,6 +483,12 @@ export async function registerForClassTransactionally(
     // registration racing a cancel either lands first or is refused (#1536).
     if (classRow.status === 'cancelled') {
       return { outcome: 'class_cancelled' };
+    }
+    // A private session booked by approving a coaching request takes no other
+    // booking (SCHED-1 22B-F1, Overwatch Q3 = A): its one registration was made
+    // by the approval. Nobody can be waitlisted on it, so a cancel promotes nobody.
+    if (classRow.coaching_request_id) {
+      return { outcome: 'private_session' };
     }
 
     // #82 STOP: an active 'all_training' hold refuses the registration
@@ -889,11 +902,11 @@ export async function approveCoachingRequestWithSession(params: {
     await client.query(
       `insert into pilot.scheduler_classes (
          organization_id, class_id, title, start_at, end_at, location, capacity,
-         scheduled_by_account_id, coach_account_id, status, created_at, updated_at
-       ) values ($1, $2, $3, $4, $5, $6, 1, $7, $8, 'full', $9, $9)`,
+         scheduled_by_account_id, coach_account_id, status, created_at, updated_at, coaching_request_id
+       ) values ($1, $2, $3, $4, $5, $6, 1, $7, $8, 'full', $9, $9, $10)`,
       [
         organizationId, session.class_id, session.title, session.start_at, session.end_at, session.location,
-        session.scheduled_by_account_id, params.assignedCoachAccountId, resolvedAt,
+        session.scheduled_by_account_id, params.assignedCoachAccountId, resolvedAt, requestId,
       ],
     );
     await client.query(

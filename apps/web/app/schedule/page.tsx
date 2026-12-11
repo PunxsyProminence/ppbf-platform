@@ -57,6 +57,9 @@ type SchedulerClass = {
   // Staff only: whether the server would accept cancel_class from this
   // caller now (#1536). Never sent to a family.
   can_cancel?: boolean;
+  // Set on a private session booked by approving a coaching request (SCHED-1
+  // 22B-F1): it takes no other booking and no cover, so neither is offered.
+  coaching_request_id?: string | null;
 };
 
 /** One coach the admin can assign a coaching request to (#1536), from
@@ -1060,7 +1063,7 @@ export default function SchedulerPage() {
   const canRegisterFor = (item: SchedulerClass) => {
     const endsMs = Date.parse(item.end_at);
     const ended = Number.isFinite(endsMs) && endsMs <= cancelClockMs;
-    return item.status !== 'cancelled' && !ended && !onClass.has(item.class_id);
+    return item.status !== 'cancelled' && !ended && !onClass.has(item.class_id) && !item.coaching_request_id;
   };
   /* UPCOMING, THEN PAST AND CANCELLED (#1536). A cancelled class, or one
      that has ended, leaves the upcoming list; it is still listed below, so
@@ -1186,7 +1189,7 @@ export default function SchedulerPage() {
             {registerTargetName ? `Register ${registerTargetName}` : 'Register'}
           </button>
         ) : null}
-        {roleCanManageClasses(role) && classIsUpcoming(item) ? (
+        {roleCanManageClasses(role) && classIsUpcoming(item) && !item.coaching_request_id ? (
           <button
             type="button"
             onClick={() => void runAction({ action: 'cover_class', class_id: item.class_id }, 'Coach cover assignment updated.')}

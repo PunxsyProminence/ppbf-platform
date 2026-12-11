@@ -579,7 +579,18 @@ function familyClass(item: SchedulerClass & { registered_count: number }): Famil
     created_at: item.created_at,
     updated_at: item.updated_at,
     registered_count: item.registered_count,
+    // Set only on the family's own private session (familyClasses), so the
+    // page offers it no Register; the id is of a request this reader can read.
+    coaching_request_id: item.coaching_request_id ?? null,
   };
+}
+
+/* SCHED-1 22B-F1 (Overwatch Q3 = A, (b)): a private session reaches a family
+   only for its own athlete -- the one whose coaching request it was booked by,
+   among the requests this reader can already read. Staff see every class. */
+function familyClasses(classes: SchedulerClass[], ownRequests: SchedulerCoachingRequest[]): SchedulerClass[] {
+  const own = new Set(ownRequests.map((row) => row.request_id));
+  return classes.filter((item) => !item.coaching_request_id || own.has(item.coaching_request_id));
 }
 
 type FamilyRegistration = Omit<
@@ -774,22 +785,24 @@ function filterStateForActor(
 
   if (actor.role === 'parent') {
     const allowed = new Set(parentAthleteIds);
+    const coachingRequests = family.coaching_requests.filter((row) => allowed.has(row.athlete_id));
     return {
-      classes: family.classes,
+      classes: familyClasses(family.classes, coachingRequests),
       registrations: family.registrations.filter((row) => allowed.has(row.athlete_id)),
-      coaching_requests: family.coaching_requests.filter((row) => allowed.has(row.athlete_id)),
+      coaching_requests: coachingRequests,
       attendance: family.attendance.filter((row) => allowed.has(row.athlete_id)),
     };
   }
 
   if (actor.role === 'athlete') {
     if (!actor.athleteId) {
-      return { classes: family.classes, registrations: [], coaching_requests: [], attendance: [] };
+      return { classes: familyClasses(family.classes, []), registrations: [], coaching_requests: [], attendance: [] };
     }
+    const coachingRequests = family.coaching_requests.filter((row) => row.athlete_id === actor.athleteId);
     return {
-      classes: family.classes,
+      classes: familyClasses(family.classes, coachingRequests),
       registrations: family.registrations.filter((row) => row.athlete_id === actor.athleteId),
-      coaching_requests: family.coaching_requests.filter((row) => row.athlete_id === actor.athleteId),
+      coaching_requests: coachingRequests,
       attendance: family.attendance.filter((row) => row.athlete_id === actor.athleteId),
     };
   }
@@ -1061,6 +1074,12 @@ export async function POST(request: NextRequest) {
       if (existingClass.status === 'cancelled') {
         throw new ValidationError('This class was cancelled.');
       }
+      // A private session keeps the coach the office approved (SCHED-1 22B-F1,
+      // Overwatch Q3 = A, (c)): covering it would hand another coach a 1:1 with
+      // a minor that no admin chose.
+      if (existingClass.coaching_request_id) {
+        return NextResponse.json({ error: 'A private session keeps the coach the office assigned.' }, { status: 409 });
+      }
       // Route-survey B6: any coach can name themselves covering coach with
       // one POST, and covering a class is what hands them its whole register
       // (resolveRegisterMark). No approval step by ruling; the audit row is
@@ -1253,6 +1272,10 @@ export async function POST(request: NextRequest) {
       // SCHED-1 (20A-F2): checked under the class row lock, on the database clock.
       if (result.outcome === 'class_ended') {
         return NextResponse.json({ error: 'This class has ended.' }, { status: 409 });
+      }
+      // SCHED-1 22B-F1 (Overwatch Q3 = A, (a)): read under the class row lock.
+      if (result.outcome === 'private_session') {
+        return NextResponse.json({ error: 'This is a private session. It takes no other bookings.' }, { status: 409 });
       }
       // A duplicate registration is a caller-visible conflict, not a server
       // fault: thrown here it would carry no jsonError prefix and be masked
