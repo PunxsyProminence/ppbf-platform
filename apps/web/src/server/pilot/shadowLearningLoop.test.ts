@@ -1,5 +1,5 @@
 import { query, queryOne, withTransaction } from './db';
-import { processLearningSignal } from './shadowLearningLoop';
+import { COACH_DECISION_RECOMMENDATION_TYPE, decisionOutcomeEffectiveness, processLearningSignal } from './shadowLearningLoop';
 import { recordRecommendationEffectiveness } from './shadowMetrics';
 import { createShadowResearchRequirement } from './shadowResearch';
 import { evaluateShadowUnlockState, isFeatureEnabled } from './shadowUnlocks';
@@ -421,5 +421,52 @@ describe('SHADOW learning-loop trust gates', () => {
 
       expect(mockQueryOne).not.toHaveBeenCalled();
     });
+  });
+});
+
+/*
+ * SHADOW-1 17F-F5 (Jason, 2026-12-10: "A: Feed learning (Recommended)";
+ * OVERWATCH Q1 A on #2575): a coach's recorded decision outcome becomes the
+ * same human-reviewed effectiveness record a reviewed chat answer is.
+ */
+describe('decisionOutcomeEffectiveness (17F-F5)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  test.each([
+    ['match', 'improved'],
+    ['partial', 'neutral'],
+    ['miss', 'degraded'],
+    ['confounded', 'unknown'],
+  ] as const)('%s is recorded as %s, human-reviewed, keyed by the decision, with no feedback', (matchState, outcome) => {
+    expect(decisionOutcomeEffectiveness({
+      organizationId: 'org-1',
+      decisionId: 'dec-1',
+      matchState,
+      evaluatedByAccountId: 'coach-1',
+    })).toEqual({
+      recommendationType: 'coach_decision',
+      organizationId: 'org-1',
+      userId: 'coach-1',
+      feedbackId: null,
+      recommendationId: 'dec-1',
+      outcome,
+      // Left to recordRecommendationEffectiveness's own score per outcome.
+      effectivenessScore: null,
+      verificationState: 'human_reviewed',
+      humanReviewRequired: false,
+    });
+    expect(COACH_DECISION_RECOMMENDATION_TYPE).toBe('coach_decision');
+  });
+
+  test('it is a pure mapping: no query, no learning event, no unlock read', () => {
+    decisionOutcomeEffectiveness({ organizationId: 'org-1', decisionId: 'dec-1', matchState: 'miss', evaluatedByAccountId: 'coach-1' });
+
+    expect(query).not.toHaveBeenCalled();
+    expect(queryOne).not.toHaveBeenCalled();
+    expect(withTransaction).not.toHaveBeenCalled();
+    expect(recordRecommendationEffectiveness).not.toHaveBeenCalled();
+    expect(evaluateShadowUnlockState).not.toHaveBeenCalled();
   });
 });

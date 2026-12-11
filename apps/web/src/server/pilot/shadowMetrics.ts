@@ -29,7 +29,9 @@ export interface GrowthMetrics {
   // Renamed from recommendationsMade: the count is COUNT(*) of human-reviewed
   // effectiveness rows -- reviewed outcomes -- and was rendered as
   // "Recommendations", implying SHADOW's output volume when it is the review
-  // throughput.
+  // throughput. Since SHADOW-1 17F-F5 it also counts each decision a coach
+  // evaluated (recommendation_type 'coach_decision', one row per decision,
+  // shadowDecisionOutcomes.ts); avgEffectiveness averages their scores too.
   reviewedOutcomes: number;
   researchRequirementsCreated: number;
   researchRequirementsClosed: number;
@@ -42,7 +44,9 @@ export interface GrowthMetrics {
   // whose outcome is 'improved', and 'improved' is what a reviewed thumbs-up
   // is stored as (shadowLearningLoop.ts outcomeToCategory; followed_advice
   // maps there too, but nothing sends it). It is the share of reviewed
-  // answers people rated helpful, not a measured improvement in anyone.
+  // answers people rated helpful, not a measured improvement in anyone. A
+  // coach decision whose outcome matched what was expected is stored as
+  // 'improved' too (17F-F5), so it counts here with the answers.
   reviewedHelpfulRate: number | null;
   unavailableReasons: Record<string, string>;
 }

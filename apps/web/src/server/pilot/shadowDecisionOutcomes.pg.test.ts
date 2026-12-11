@@ -227,15 +227,31 @@ afterAll(async () => {
   });
 });
 
-async function storedCounts(): Promise<{ outcomes: number; audits: number }> {
-  const rows = await db.query<{ outcomes: number; audits: number }>(
+// effectiveness (17F-F5): the coach_decision rows, so every refusal below also
+// proves that a refused outcome feeds no learning record.
+async function storedCounts(): Promise<{ outcomes: number; audits: number; effectiveness: number }> {
+  const rows = await db.query<{ outcomes: number; audits: number; effectiveness: number }>(
     `select
        (select count(*)::int from pilot.shadow_decision_outcomes where organization_id = $1) as outcomes,
        (select count(*)::int from pilot.shadow_audit_entries
-         where organization_id = $1 and entity_type = 'outcome') as audits`,
+         where organization_id = $1 and entity_type = 'outcome') as audits,
+       (select count(*)::int from pilot.shadow_recommendation_effectiveness
+         where organization_id = $1 and recommendation_type = 'coach_decision') as effectiveness`,
     [ORG_ID],
   );
   return rows[0];
+}
+
+async function effectivenessRowsFor(organizationId: string, forDecision: string) {
+  return db.query<{
+    account_id: string; feedback_id: string | null; outcome: string; effectiveness_score: string | null;
+    verification_state: string; human_review_required: boolean;
+  }>(
+    `select account_id, feedback_id, outcome, effectiveness_score, verification_state, human_review_required
+       from pilot.shadow_recommendation_effectiveness
+      where organization_id = $1 and recommendation_type = 'coach_decision' and recommendation_id = $2`,
+    [organizationId, forDecision],
+  );
 }
 
 type Overrides = Partial<Parameters<typeof outcomes.evaluateDecisionOutcome>[0]>;
@@ -280,7 +296,9 @@ describe('evaluateDecisionOutcome observation ids against the real schema', () =
     const before = await storedCounts();
     const row = await evaluate([OWN_FORMULA, OWN_NOTE]);
     expect(row.observation_ids).toEqual([OWN_FORMULA, OWN_NOTE]);
-    expect(await storedCounts()).toEqual({ outcomes: before.outcomes + 1, audits: before.audits + 1 });
+    expect(await storedCounts()).toMatchObject({ outcomes: before.outcomes + 1, audits: before.audits + 1 });
+    // One learning record for the decision however often it is evaluated (17F-F5).
+    expect(await effectivenessRowsFor(ORG_ID, decisionId)).toHaveLength(1);
   });
 
   test('positive control: an empty array and a repeated valid id are still accepted', async () => {
@@ -347,5 +365,78 @@ describe('evaluateDecisionOutcome observation ids against the real schema', () =
     // One valid id repeated past the cap is a single distinct id, and is still refused.
     expect(await refusal(Array.from({ length: MAX_IDS + 1 }, () => OWN_FORMULA))).toEqual(REFUSED);
     await expect(evaluate(Array.from({ length: MAX_IDS }, () => OWN_FORMULA))).resolves.toBeDefined();
+  });
+});
+
+/*
+ * SHADOW-1 17F-F5 (Jason, 2026-12-10: "A: Feed learning (Recommended)";
+ * OVERWATCH Q1 A on #2575): a recorded outcome feeds the learning record and
+ * the SHADOW metrics, through the metrics' own reads, against the real schema.
+ */
+describe('a recorded outcome feeds the learning record and the SHADOW metrics (17F-F5)', () => {
+  async function newDecision(org: string, coach: string): Promise<string> {
+    return (await db.query<{ decision_id: string }>(
+      `insert into pilot.shadow_decisions
+         (organization_id, athlete_id, decision_text, expected_outcome, decided_by_account_id, decided_by_role)
+       values ($1, $2, 'Hold sparring one week', 'Contact exposure returns to baseline', $3, 'coach')
+       returning decision_id`,
+      [org, ATHLETE_ID, coach],
+    ))[0].decision_id;
+  }
+
+  test('one human-reviewed row per decision, the latest evaluation counted once in the metrics', async () => {
+    const { getGrowthMetrics } = await import('./shadowMetrics');
+    const fresh = await newDecision(ORG_ID, COACH_ID);
+    const before = await getGrowthMetrics(ORG_ID);
+
+    await evaluate([], { decisionId: fresh, matchState: 'match' });
+    const rows = await effectivenessRowsFor(ORG_ID, fresh);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      account_id: COACH_ID,
+      feedback_id: null,
+      outcome: 'improved',
+      verification_state: 'human_reviewed',
+      human_review_required: false,
+    });
+    expect(Number(rows[0].effectiveness_score)).toBe(1);
+    const afterFirst = await getGrowthMetrics(ORG_ID);
+    expect(afterFirst.reviewedOutcomes).toBe(before.reviewedOutcomes + 1);
+    expect(afterFirst.avgEffectiveness).not.toBeNull();
+
+    // A second evaluation replaces the first: still one row, the newer judgment.
+    await evaluate([], { decisionId: fresh, matchState: 'miss' });
+    const replaced = await effectivenessRowsFor(ORG_ID, fresh);
+    expect(replaced).toHaveLength(1);
+    expect(replaced[0].outcome).toBe('degraded');
+    expect(Number(replaced[0].effectiveness_score)).toBe(0);
+    expect((await getGrowthMetrics(ORG_ID)).reviewedOutcomes).toBe(before.reviewedOutcomes + 1);
+    // Both outcome rows are kept.
+    expect(await outcomes.listDecisionOutcomes(ORG_ID, fresh)).toHaveLength(2);
+  });
+
+  test('another organization\'s evaluation reaches only that organization\'s metrics', async () => {
+    const { getGrowthMetrics } = await import('./shadowMetrics');
+    const foreign = await newDecision(OTHER_ORG_ID, OTHER_COACH_ID);
+    const ownBefore = await getGrowthMetrics(ORG_ID);
+    const otherBefore = await getGrowthMetrics(OTHER_ORG_ID);
+
+    await outcomes.evaluateDecisionOutcome({
+      organizationId: OTHER_ORG_ID,
+      decisionId: foreign,
+      observationIds: [],
+      matchState: 'partial',
+      evaluatedByAccountId: OTHER_COACH_ID,
+      evaluatedByRole: 'coach',
+    });
+
+    expect(await getGrowthMetrics(ORG_ID)).toMatchObject({
+      reviewedOutcomes: ownBefore.reviewedOutcomes,
+      avgEffectiveness: ownBefore.avgEffectiveness,
+    });
+    expect((await getGrowthMetrics(OTHER_ORG_ID)).reviewedOutcomes).toBe(otherBefore.reviewedOutcomes + 1);
+    expect(await effectivenessRowsFor(ORG_ID, foreign)).toHaveLength(0);
+    // The same decision id asked for from the wrong organization is refused, and counted nowhere.
+    expect(await refusal([], { decisionId: foreign })).toMatchObject({ message: 'Decision not found in this organization scope.' });
   });
 });
