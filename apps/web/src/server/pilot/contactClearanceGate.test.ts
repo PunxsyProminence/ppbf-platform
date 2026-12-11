@@ -388,11 +388,11 @@ describe('one near miss per session, not per contact observation', () => {
 // a sparring segment a coach records goes through this same gate, with no
 // observation value invented for its contact stage.
 describe('a staff-recorded sparring entry goes through the same gate', () => {
-  function entry(contactStage: string | null, sparringType = 'hard') {
+  function entry(contactStage: string | null, sparringType = 'hard', sessionDay: string | null = '2026-12-10') {
     return flagContactWithoutClearance({
       organizationId: 'org-a',
       athleteId: 'ath-1',
-      sparringEntry: { sparringType, contactStage },
+      sparringEntry: { sparringType, contactStage, sessionDay },
       actorAccountId: 'acct-coach',
       actorRole: 'coach',
       contextId: 'sparring_exposure:day:2026-12-10',
@@ -419,7 +419,7 @@ describe('a staff-recorded sparring entry goes through the same gate', () => {
     });
     expect(near.description).toBe(
       'Contact was logged for athlete ath-1, who has no medical administrative status on file. '
-      + "It was a staff-recorded sparring entry, type 'hard', contact stage 'open_sparring'. The entry was kept -- "
+      + "It was a staff-recorded sparring entry for gym day 2026-12-10, type 'hard', contact stage 'open_sparring'. The entry was kept -- "
       + 'it is evidence of what happened and must not be discarded -- but the contact '
       + 'occurred without a current clearance on file and needs review.',
     );
@@ -428,6 +428,7 @@ describe('a staff-recorded sparring entry goes through the same gate', () => {
       source: 'sparring_exposure',
       sparring_type: 'hard',
       contact_stage: 'open_sparring',
+      session_day: '2026-12-10',
       medical_status: 'no_record',
       context_id: 'sparring_exposure:day:2026-12-10',
       observed_at: '2026-12-10T18:00:00.000Z',
@@ -440,7 +441,9 @@ describe('a staff-recorded sparring entry goes through the same gate', () => {
       evaluatedByRole: 'coach',
       contextId: 'sparring_exposure:day:2026-12-10',
       reason: near.description,
-      metadata: { source: 'sparring_exposure', sparring_type: 'hard', contact_stage: 'open_sparring', medical_status: 'no_record' },
+      metadata: {
+        source: 'sparring_exposure', sparring_type: 'hard', contact_stage: 'open_sparring', session_day: '2026-12-10', medical_status: 'no_record',
+      },
     }));
   });
 
@@ -454,10 +457,10 @@ describe('a staff-recorded sparring entry goes through the same gate', () => {
   test('a blank stage counts as contact and says the stage was not recorded', async () => {
     mockStatus.mockResolvedValueOnce({ status: 'pending' });
 
-    await expect(entry(null, 'play')).resolves.toMatchObject({ flagged: true, medicalStatus: 'pending' });
+    await expect(entry(null, 'play', null)).resolves.toMatchObject({ flagged: true, medicalStatus: 'pending' });
     const near = mockFlag.mock.calls[0][0];
-    expect(near.description).toContain("staff-recorded sparring entry, type 'play', contact stage not recorded.");
-    expect(near.metadata).toMatchObject({ contact_stage: null, sparring_type: 'play' });
+    expect(near.description).toContain("staff-recorded sparring entry for gym day not known, type 'play', contact stage not recorded.");
+    expect(near.metadata).toMatchObject({ contact_stage: null, sparring_type: 'play', session_day: null });
   });
 
   test("stage 'none' is not contact: nothing is read, raised or recorded", async () => {
@@ -478,7 +481,7 @@ describe('a staff-recorded sparring entry goes through the same gate', () => {
     expect(mockRecordEvaluation).toHaveBeenCalledWith(expect.objectContaining({
       outcome: 'passed',
       evaluatedByRole: 'coach',
-      metadata: { source: 'sparring_exposure', sparring_type: 'hard', contact_stage: 'controlled_sparring' },
+      metadata: { source: 'sparring_exposure', sparring_type: 'hard', contact_stage: 'controlled_sparring', session_day: '2026-12-10' },
     }));
   });
 

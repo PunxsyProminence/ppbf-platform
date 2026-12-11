@@ -543,6 +543,7 @@ describe("a coach's sparring entry raises the clearance and hold flags", () => {
           source: 'sparring_exposure',
           sparring_type: 'hard',
           contact_stage: 'open_sparring',
+          session_day: DAY,
           context_id: `sparring_exposure:day:${DAY}`,
         });
         expect(row.metadata).not.toHaveProperty('observation_value');
@@ -566,6 +567,72 @@ describe("a coach's sparring entry raises the clearance and hold flags", () => {
       expect(checked.rows).toHaveLength(3);
       expect(new Set(checked.rows.map((row) => `${row.outcome}|${row.evaluated_by_role}|${row.context_id}`)))
         .toEqual(new Set([`flagged|coach|sparring_exposure:day:${DAY}`]));
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a refused entry, a failure while flagging, and an entry with no role: as the case says, and nothing half-done', async () => {
+    const client = await migratedDatabase('stage_obs1_edges');
+    try {
+      await seedGateAndHold(client);
+      const saved = async () =>
+        (await client.query(`select count(*)::int as n from pilot.sparring_exposure where organization_id = $1`, [ORG_ID])).rows[0].n;
+
+      // A medical restriction refuses an open-sparring entry before any flag: nothing saved, nothing raised.
+      await client.query(
+        `insert into pilot.medical_restrictions
+           (organization_id, restriction_id, athlete_id, source, loss_of_consciousness, start_date, minimum_end_date,
+            recorded_by_account_id, recorded_by_role)
+         values ($1, gen_random_uuid(), $2, 'ringside_affidavit', 'none', '2026-10-01', '2026-10-30', $3, 'coach')`,
+        [ORG_ID, OTHER_ATHLETE_ID, COACH_ID],
+      );
+      await expect(coachEntry({ athleteId: OTHER_ATHLETE_ID })).rejects.toMatchObject({ code: 'MEDICAL_RESTRICTION' });
+      expect(await saved()).toBe(0);
+      expect(await nearMisses(client)).toEqual([]);
+
+      // No role given: the segment saves without the flags (sparringExposure.ts actorRole).
+      await coachEntry({ actorRole: undefined });
+      expect(await saved()).toBe(1);
+      expect(await nearMisses(client)).toEqual([]);
+
+      // A failure while flagging fails the save, as on the adult path: contact nobody was told about is not stored.
+      await client.query('alter table pilot.shadow_near_misses rename to shadow_near_misses_away');
+      await expect(coachEntry()).rejects.toMatchObject({ code: '42P01' });
+      await client.query('alter table pilot.shadow_near_misses_away rename to shadow_near_misses');
+      expect(await saved()).toBe(1);
+      expect(await nearMisses(client)).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a linked entry is one session under its activity, apart from the same gym day unlinked', async () => {
+    const client = await migratedDatabase('stage_obs1_linked');
+    try {
+      await seedGateAndHold(client);
+      await client.query(
+        `insert into pilot.activity_log
+           (organization_id, activity_id, person_account_id, athlete_id, activity_domain, activity_type,
+            occurred_on, duration_minutes, capture_method, recorded_by_role, recorded_by_account_id)
+         values ($1, 'act-obs1', $2, $3, 'boxing_training', 'sparring_session', $4, 60, 'door_terminal', 'coach', $5)`,
+        [ORG_ID, ATHLETE_ACCOUNT_ID, ATHLETE_ID, DAY, COACH_ID],
+      );
+
+      await coachEntry({ activityId: 'act-obs1', sessionDate: null });
+      await coachEntry({ activityId: 'act-obs1', sessionDate: null, contactStage: 'conditioned' });
+      await coachEntry();
+
+      const flags = await nearMisses(client);
+      // The linked entry's day is its activity's occurred_on.
+      expect(new Set(flags.map((row) => row.metadata.session_day))).toEqual(new Set([DAY]));
+      const contexts = flags.map((row) => `${row.metadata.trigger}|${row.metadata.context_id}`).sort();
+      expect(contexts).toEqual([
+        `${HOLD}|sparring_exposure:activity:act-obs1`,
+        `${HOLD}|sparring_exposure:day:${DAY}`,
+        `${CLEARANCE}|sparring_exposure:activity:act-obs1`,
+        `${CLEARANCE}|sparring_exposure:day:${DAY}`,
+      ].sort());
     } finally {
       await client.end();
     }
@@ -601,7 +668,7 @@ describe("a coach's sparring entry raises the clearance and hold flags", () => {
       );
       expect(passed.rows).toEqual([{
         outcome: 'passed',
-        metadata: { source: 'sparring_exposure', sparring_type: 'hard', contact_stage: 'open_sparring' },
+        metadata: { source: 'sparring_exposure', sparring_type: 'hard', contact_stage: 'open_sparring', session_day: DAY },
       }]);
     } finally {
       await client.end();

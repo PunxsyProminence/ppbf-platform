@@ -60,6 +60,12 @@ export interface SparringEntryContact {
   readonly sparringType: string;
   /** Contact-ladder stage; null = not recorded. */
   readonly contactStage: string | null;
+  /**
+   * The gym day the entry is for (YYYY-MM-DD), null when not known. Named in
+   * the wording because a coach may enter an earlier day's sheet: the flags
+   * read the clearance and the holds as they stand now, as on the adult's path.
+   */
+  readonly sessionDay: string | null;
 }
 
 /** What one contact flag is asked about: an observation, or a staff-recorded sparring entry. */
@@ -77,10 +83,11 @@ export type ContactFlagInput = {
 
 /**
  * True when the input records contact that occurred. A sparring entry records
- * contact at every stage but 'none'; a blank stage counts, because a blank is
- * unknown and an unknown never reads as zero (Overwatch Q2 A on #2574;
- * OD-2026-12-02-005 item 7), as the medical restriction gate already reads it
- * (medicalRestrictions.ts sparringExposureIsGated).
+ * contact at every stage but 'none', whatever its sparring type; a blank stage
+ * counts, because a blank is unknown and an unknown never reads as zero
+ * (Overwatch Q2 A on #2574; OD-2026-12-02-005 item 7). The medical
+ * restriction gate reads a blank stage the same way (sparringExposureIsGated);
+ * unlike that gate, 'hard' at stage 'none' is not contact here.
  */
 export function recordsContact(input: ContactFlagInput): boolean {
   if (input.sparringEntry) return input.sparringEntry.contactStage !== 'none';
@@ -88,9 +95,10 @@ export function recordsContact(input: ContactFlagInput): boolean {
 }
 
 /** The entry as a flag's wording names it. */
-export function sparringEntryLabel({ sparringType, contactStage }: SparringEntryContact): string {
+export function sparringEntryLabel({ sparringType, contactStage, sessionDay }: SparringEntryContact): string {
   const stage = contactStage === null ? 'contact stage not recorded' : `contact stage '${contactStage}'`;
-  return `staff-recorded sparring entry, type '${sparringType}', ${stage}`;
+  const day = sessionDay === null ? 'gym day not known' : `gym day ${sessionDay}`;
+  return `staff-recorded sparring entry for ${day}, type '${sparringType}', ${stage}`;
 }
 
 /** What was logged, as the clearance flag's wording names it. */
@@ -106,6 +114,7 @@ export function contactEvidenceMetadata(input: ContactFlagInput): Record<string,
     source: 'sparring_exposure',
     sparring_type: input.sparringEntry.sparringType,
     contact_stage: input.sparringEntry.contactStage,
+    session_day: input.sparringEntry.sessionDay,
   };
 }
 

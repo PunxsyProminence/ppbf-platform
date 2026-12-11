@@ -290,7 +290,11 @@ async function flagSparringContact(input: RecordSparringExposureInput): Promise<
   const contact: ContactFlagInput = {
     organizationId: input.organizationId,
     athleteId: input.athleteId,
-    sparringEntry: { sparringType: input.sparringType, contactStage: input.contactStage ?? null },
+    sparringEntry: {
+      sparringType: input.sparringType,
+      contactStage: input.contactStage ?? null,
+      sessionDay: await sparringExposureDay(input),
+    },
     actorAccountId: input.supervisingCoachAccountId,
     actorRole: input.actorRole,
     contextId,

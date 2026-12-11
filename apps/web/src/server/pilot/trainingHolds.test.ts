@@ -547,7 +547,7 @@ describe('flagContactDuringHold for a staff-recorded sparring entry', () => {
     return flagContactDuringHold({
       organizationId: 'org-1',
       athleteId: 'ATH-1',
-      sparringEntry: { sparringType, contactStage },
+      sparringEntry: { sparringType, contactStage, sessionDay: '2026-12-10' },
       actorAccountId: 'acct-coach-1',
       actorRole: 'coach',
       contextId: 'sparring_exposure:activity:act-1',
@@ -566,7 +566,7 @@ describe('flagContactDuringHold for a staff-recorded sparring entry', () => {
     const near = mockFlagNearMiss.mock.calls[0][0];
     expect(near).toMatchObject({ severity: 'high', detectedBy: 'system', detectedByAccountId: 'acct-coach-1', detectedByRole: 'coach' });
     expect(near.description).toBe(
-      "Contact (staff-recorded sparring entry, type 'hard', contact stage 'controlled_sparring') was logged for athlete ATH-1 "
+      "Contact (staff-recorded sparring entry for gym day 2026-12-10, type 'hard', contact stage 'controlled_sparring') was logged for athlete ATH-1 "
       + 'while a training hold covering contact is active (scope: contact_only). The record is kept -- refusing it '
       + 'would only hide the contact -- but a person must look at why a held athlete took contact.',
     );
@@ -575,6 +575,7 @@ describe('flagContactDuringHold for a staff-recorded sparring entry', () => {
       source: 'sparring_exposure',
       sparring_type: 'hard',
       contact_stage: 'controlled_sparring',
+      session_day: '2026-12-10',
       hold_id: 'hold-1',
       hold_scope: 'contact_only',
       context_id: 'sparring_exposure:activity:act-1',
