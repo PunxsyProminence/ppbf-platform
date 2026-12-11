@@ -22,7 +22,7 @@ OBSERVED, against the brief's test "fits the existing alert preferences with no 
 5. Not ruled: OW27-01's options (OD-2026-11-20-001) name no coach-review event, and D, "a coach's message to an athlete", is the nearest; a review is a different record.
 
 ## Questions
-QUESTION FOR App Overwatch (posted again in the PR body for the PR's reader): see below.
+QUESTION FOR App Overwatch: in-app only now, or also a server-side mark or an email lane? The options and the recommendation are in the PR body.
 
 ## Size
 Under the recommended option: about 60 lines outside tests, no migration.
