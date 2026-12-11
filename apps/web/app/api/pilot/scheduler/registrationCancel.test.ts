@@ -56,6 +56,7 @@ jest.mock('@/src/server/pilot/schedulerDb', () => ({
   getSchedulerClassById: jest.fn(),
   getSchedulerCoachingRequestById: jest.fn(),
   getSchedulerRegistrationById: jest.fn(),
+  listCoachDisplayNames: jest.fn(async () => new Map()),
   listLatestClassCoverAudits: jest.fn(async () => new Map()),
   listRegisteredAthleteIdsForClass: jest.fn(),
   listSchedulerStore: jest.fn(),
