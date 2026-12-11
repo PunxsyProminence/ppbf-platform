@@ -13,6 +13,7 @@ import MobilityTestsPanel from '@/components/MobilityTestsPanel';
 import RetestTrainingPanel from '@/components/RetestTrainingPanel';
 import { ASSESSMENTS_PAGE } from '@/components/athleteRecordPages';
 import { takeArrivalAthlete } from '@/components/decisionLoopArrival';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 
 /*
  * Jump test and skill ratings for ONE athlete (map items 7-8).
@@ -202,13 +203,26 @@ export default function CoachAssessmentsPage() {
   // so one athlete's history can never render under another's name.
   const currentAthlete = useRef('');
 
-  const loadAthlete = useCallback(async (id: string): Promise<boolean> => {
+  // Each history read is numbered too: only the newest for the chosen athlete may set state, so a
+  // slow read begun before a save or a return never lands over the newer one (REREAD-4).
+  const latestHistory = useRef(0);
+  // Non-quiet loads in flight. A return re-read waits its turn (skips) while one is, so it can
+  // never supersede a first load and then fail, leaving the screen saying "unavailable".
+  const loudLoads = useRef(0);
+
+  /** `quiet` is a re-read on return: no loading state, and a failure keeps the history on screen. */
+  const loadAthlete = useCallback(async (id: string, quiet = false): Promise<boolean> => {
     if (!id) {
       setData(null);
       setDataState('idle');
       return true;
     }
-    setDataState('loading');
+    if (quiet && loudLoads.current > 0) return true;
+    const request = ++latestHistory.current;
+    if (!quiet) {
+      loudLoads.current += 1;
+      setDataState('loading');
+    }
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/coach/assessments?athlete_id=${encodeURIComponent(id)}`,
@@ -217,14 +231,23 @@ export default function CoachAssessmentsPage() {
       if (!response.ok) throw new Error('assessments');
       const payload = (await response.json()) as AssessmentPayload;
       if (currentAthlete.current !== id) return false;
+      // A newer read for this athlete is on its way and will show; this one is not a failure.
+      if (latestHistory.current !== request) return true;
       setData(payload);
       setDataState('loaded');
       return true;
     } catch {
       if (currentAthlete.current !== id) return false;
+      if (latestHistory.current !== request) return true;
+      if (quiet) {
+        setDataState((state) => (state === 'loaded' ? state : 'unavailable'));
+        return false;
+      }
       setData(null);
       setDataState('unavailable');
       return false;
+    } finally {
+      if (!quiet) loudLoads.current -= 1;
     }
   }, []);
 
@@ -232,15 +255,15 @@ export default function CoachAssessmentsPage() {
   // answer to an earlier selection (even of the same athlete) is dropped.
   const latestQueue = useRef(0);
 
-  const loadQueue = useCallback(async (id: string) => {
+  const loadQueue = useCallback(async (id: string, quiet = false) => {
     const request = ++latestQueue.current;
     const stale = () => latestQueue.current !== request;
-    setQueue([]);
+    if (!quiet) setQueue([]);
     if (!id) {
       setQueueState('idle');
       return;
     }
-    setQueueState('loading');
+    if (!quiet) setQueueState('loading');
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/data-collection-requests?athlete_id=${encodeURIComponent(id)}`,
@@ -254,9 +277,18 @@ export default function CoachAssessmentsPage() {
       setQueueState('loaded');
     } catch {
       if (stale()) return;
-      setQueueState('unavailable');
+      setQueueState((state) => (quiet && state === 'loaded' ? state : 'unavailable'));
     }
   }, []);
+
+  // The chosen athlete's history and open requests are read again when the screen comes back into
+  // view (REREAD-4), so a test another coach saved shows without a reload. Drafts are untouched.
+  const rereadChosen = useCallback(async () => {
+    const id = currentAthlete.current;
+    if (!id) return;
+    await Promise.all([loadAthlete(id, true), loadQueue(id, true)]);
+  }, [loadAthlete, loadQueue]);
+  useRereadOnReturn(rereadChosen);
 
   const bumpRetest = useCallback(() => setRetestRevision((count) => count + 1), []);
 

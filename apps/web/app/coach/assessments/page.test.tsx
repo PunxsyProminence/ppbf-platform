@@ -752,3 +752,78 @@ test('the History section ignores timed entries in its empty line and its count'
   expect(history.textContent).toContain('Showing the newest 0 entries.');
   expect(history.textContent).not.toContain('2.08');
 });
+
+// ---- REREAD-4: the screen comes back into view ----
+let rereadTick = 0;
+function setVisible() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+}
+/** The person comes back to the tab: past the hook's one-second gap, visible, event fired. */
+async function comeBack() {
+  setVisible();
+  rereadTick += 1;
+  const at = Date.now() + 5000 * rereadTick;
+  jest.spyOn(Date, 'now').mockReturnValue(at);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+afterAll(() => jest.restoreAllMocks());
+
+describe('REREAD-4: the page\'s history and open requests on return', () => {
+  const originalImpl = () => fetchMock.getMockImplementation()!;
+
+  test('a test another coach saved shows in the history on return, and a draft is kept', async () => {
+    await chooseAthlete();
+    expect(screen.queryByText(/52/)).toBeNull();
+    fireEvent.change(screen.getByLabelText('Best of 3 (cm)'), { target: { value: '39' } });
+    const answer = originalImpl();
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/coach/assessments?athlete_id=ath-1')) {
+        return { ok: true, status: 200, json: async () => ({ ...PAYLOAD, history: [
+          { assessment_id: 'h9', protocol_id: 'ppbf-jump-cmj-height', kind: 'jump', administered_on: '2026-10-09', value: 52.5, skill_family_id: null, note: '' },
+          ...PAYLOAD.history,
+        ] }) } as Response;
+      }
+      return answer(input, init);
+    });
+    await comeBack();
+    expect(await screen.findByText(/52\.5/)).toBeTruthy();
+    expect((screen.getByLabelText('Best of 3 (cm)') as HTMLInputElement).value).toBe('39');
+  });
+
+  test('a failed re-read keeps the history and the open requests on screen', async () => {
+    await chooseAthlete();
+    expect(screen.getByText('Retest broad jump')).toBeTruthy();
+    fetchMock.mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({}) }) as Response);
+    await comeBack();
+    expect(screen.getByText('Retest broad jump')).toBeTruthy();
+    expect(screen.getAllByText(/41\.5/).length).toBeGreaterThan(0);
+  });
+
+  test('a new open request shows on return', async () => {
+    await chooseAthlete();
+    queueResponse = { status: 200, body: { requests: [...QUEUE, { request_id: 'r9', athlete_id: 'ath-1', request_kind: 'physical_test', prompt_text: 'Retest sprint', capture_hint: '', due_on: null, priority: 'normal' }] } };
+    await comeBack();
+    expect(await screen.findByText('Retest sprint')).toBeTruthy();
+  });
+
+  test('a return re-read waits while the first load is in flight, so a failing one cannot hide it', async () => {
+    let release: () => void = () => {};
+    holdAna = new Promise<void>((resolve) => { release = resolve; });
+    render(<CoachAssessmentsPage />);
+    await act(async () => {});
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } });
+    });
+    holdAna = null; // the first load keeps waiting on the promise it already holds
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('/coach/assessments?athlete_id=ath-1')
+        ? ({ ok: false, status: 500, json: async () => ({}) }) as Response
+        : answer(input, init));
+    await comeBack();
+    await act(async () => { release(); });
+    expect(await screen.findAllByText(/41\.5/)).not.toHaveLength(0);
+  });
+});
