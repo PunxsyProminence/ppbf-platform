@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import AnnouncementBanner from '@/components/AnnouncementBanner';
@@ -214,6 +214,19 @@ export default function SignInPanel({
   const [showPin, setShowPin] = useState(false);
   // What /login?logout=true got back when it did not end the session (SIGNOUT-2).
   const [signOutProblem, setSignOutProblem] = useState<Exclude<SignOutOutcome, 'done'> | null>(null);
+  // That sign-out's outcome, for the doors below to wait on (SIGNOUT-3).
+  const signOutSent = useRef<Promise<SignOutOutcome> | null>(null);
+  // The Microsoft door and the activate link are waiting to leave (SIGNOUT-3).
+  const leaving = useRef(false);
+  // A door whose wait ends after the person has left this page does nothing
+  // (SIGNOUT-3): the wait has no clock, so that can be minutes later.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const authErrorParam = searchParams.get('error');
   const authErrorRefusal = authErrorParam
@@ -237,7 +250,8 @@ export default function SignInPanel({
          change (SIGNOUT-2). */
       clearRoleSession();
       let current = true;
-      void endThisSessionWithOutcome().then((outcome) => {
+      signOutSent.current = endThisSessionWithOutcome();
+      void signOutSent.current.then((outcome) => {
         if (current && outcome !== 'done') setSignOutProblem(outcome);
       });
       return () => {
@@ -290,12 +304,16 @@ export default function SignInPanel({
      cookie whenever its answer arrives; a sign-in sent before that answer
      would have its fresh cookie wiped by it. So the sign-in goes only after
      every sign-out has answered (src/lib/signOut.ts, signOutsAnswered; no
-     clock of its own, Q1 A). The door's busy state shows meanwhile. A
-     sign-out line that landed during the wait was about the last session,
-     not this attempt, so it goes. */
-  async function waitForSignOut(): Promise<void> {
+     clock of its own, Q1 A). The PIN, password and link doors show their
+     busy state meanwhile. A refusal that lands during the wait stays on the
+     panel: the last person is still signed in here, and nobody saw it yet.
+     Says whether this page's own sign-out ended the session (true when it
+     sent none): only then may a door that does not itself put a session in
+     this browser drop ?logout=true from the address. With the last person
+     still signed in, a reload of plain /login would open their page. */
+  async function waitForSignOut(): Promise<boolean> {
     await signOutsAnswered();
-    setSignOutProblem(null);
+    return (await (signOutSent.current ?? Promise.resolve<SignOutOutcome>('done'))) === 'done';
   }
 
   async function requestMagicLink() {
@@ -315,7 +333,8 @@ export default function SignInPanel({
 
     setMagicLinkBusy(true);
     try {
-      await waitForSignOut();
+      const lastSignedOut = await waitForSignOut();
+      if (!mounted.current) return;
       const response = await fetch(`${apiBase()}/api/pilot/auth/magic-link/request`, {
         method: 'POST',
         credentials: 'include',
@@ -348,8 +367,9 @@ export default function SignInPanel({
       }
 
       // The link may be opened in another tab and sign in there; a reload
-      // here must not sign that session out (SIGNOUT-3).
-      dropSignOutFromAddress();
+      // here must not sign that session out (SIGNOUT-3), unless the last
+      // person is still signed in (waitForSignOut).
+      if (lastSignedOut) dropSignOutFromAddress();
       setMagicLinkSent(true);
     } catch {
       setMagicLinkError(MAGIC_LINK_NOT_SENT);
@@ -372,8 +392,11 @@ export default function SignInPanel({
     }
 
     setPasswordBusy(true);
-    // Before the ten seconds start, so the wait does not use them up.
+    // Before the ten seconds start, so the wait does not use them up. The
+    // wait itself has no clock (SIGNOUT-3 Q1 A): the link button stays off
+    // until the sign-out answers or the browser gives up on it.
     await waitForSignOut();
+    if (!mounted.current) return;
     // The PIN door's ten seconds. While this request is out, the link button
     // is off too, so a request that never answers must not hold it shut.
     const controller = new AbortController();
@@ -472,6 +495,7 @@ export default function SignInPanel({
     try {
       // Before the ten seconds start, so the wait does not use them up.
       await waitForSignOut();
+      if (!mounted.current) return;
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10000);
 
@@ -542,11 +566,19 @@ export default function SignInPanel({
 
   const startMicrosoftSignIn = createMicrosoftSignInHandler(apiBase());
   // The Microsoft door leaves the page; it waits first, and Back must not
-  // return to an address that signs out (SIGNOUT-3).
+  // return to an address that signs out the new session (SIGNOUT-3). A
+  // second press while it waits does nothing more.
   async function microsoftSignIn() {
-    await waitForSignOut();
-    dropSignOutFromAddress();
-    startMicrosoftSignIn();
+    if (leaving.current) return;
+    leaving.current = true;
+    try {
+      const lastSignedOut = await waitForSignOut();
+      if (!mounted.current) return;
+      if (lastSignedOut) dropSignOutFromAddress();
+      startMicrosoftSignIn();
+    } finally {
+      leaving.current = false;
+    }
   }
 
   // Activation signs in on /activate, reached without a full load: the same
@@ -555,9 +587,16 @@ export default function SignInPanel({
   async function openActivate(event: MouseEvent<HTMLAnchorElement>) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    await waitForSignOut();
-    dropSignOutFromAddress();
-    router.push('/activate');
+    if (leaving.current) return;
+    leaving.current = true;
+    try {
+      const lastSignedOut = await waitForSignOut();
+      if (!mounted.current) return;
+      if (lastSignedOut) dropSignOutFromAddress();
+      router.push('/activate');
+    } finally {
+      leaving.current = false;
+    }
   }
 
   return (

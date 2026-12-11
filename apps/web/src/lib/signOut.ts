@@ -87,19 +87,19 @@ export type SignOutOutcome = 'done' | keyof typeof SIGN_OUT_WORDS;
  * server's refusal and no answer of its own.
  */
 export async function endThisSessionWithOutcome(fetcher: typeof fetch = fetch): Promise<SignOutOutcome> {
-  let unanswered = false;
+  let noAnswer = false;
   const ended = await endThisSession(async (input, init) => {
     try {
       const response = await fetcher(input, init);
-      if (GATEWAY_STATUSES.has(response.status)) unanswered = true;
+      if (GATEWAY_STATUSES.has(response.status)) noAnswer = true;
       return response;
     } catch (error) {
-      unanswered = true;
+      noAnswer = true;
       throw error;
     }
   });
   if (ended) return 'done';
-  return unanswered ? 'unanswered' : 'refused';
+  return noAnswer ? 'unanswered' : 'refused';
 }
 
 /**

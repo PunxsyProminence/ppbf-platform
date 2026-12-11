@@ -1113,11 +1113,89 @@ describe('SIGNOUT-3: a sign-in on /login?logout=true waits for the sign-out answ
     expect(window.location.search).toBe('');
   });
 
-  test('a refusal that lands during the wait is not shown under the new attempt', async () => {
+  test('a refusal that lands during the wait stays on the panel: the last person is still signed in and nobody has seen it yet', async () => {
+    doorAnswers['/api/pilot/auth/login'] = { status: 401, body: { error: 'Invalid account ID or PIN.' } };
     const { container } = await renderPanel();
     await act(async () => { doors[0][2](container); });
     await answerSignOut({ status: 500 });
-    expect(screen.queryByText(REFUSED)).toBeNull();
+    expect(screen.getByText(REFUSED)).toBeTruthy();
+  });
+
+  test('a PIN sign-in the server accepted drops ?logout=true even after a refused sign-out: the cookie is the new person\'s now', async () => {
+    const { container } = await renderPanel();
+    await act(async () => { doors[0][2](container); });
+    await answerSignOut({ status: 500 });
+    expect(window.location.search).toBe('');
+  });
+
+  test.each<[string, Answer]>([
+    ['refused', { status: 500 }],
+    ['not answered', 'throw'],
+  ])('when the last sign-out was %s, the link, Microsoft and activate doors keep ?logout=true, so a reload never opens the last person\'s page', async (_name, answer) => {
+    const { container } = await renderPanel();
+    await answerSignOut(answer);
+
+    await act(async () => { doors[2][2](container); });
+    await act(async () => {});
+    expect(callsTo('/api/pilot/auth/magic-link/request')).toHaveLength(1);
+    expect(window.location.search).toBe('?logout=true');
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /continue with microsoft/i })); });
+    expect(mockStartMicrosoft).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe('?logout=true');
+
+    await act(async () => { fireEvent.click(container.querySelector('a[href="/activate"]') as HTMLAnchorElement); });
+    expect(router.push).toHaveBeenCalledWith('/activate');
+    expect(window.location.search).toBe('?logout=true');
+  });
+
+  test('a door whose wait ends after the panel has gone sends and opens nothing', async () => {
+    const { container, unmount } = await renderPanel();
+    await act(async () => {
+      doors[0][2](container);
+      doors[1][2](container);
+      fireEvent.click(screen.getByRole('button', { name: /continue with microsoft/i }));
+      fireEvent.click(container.querySelector('a[href="/activate"]') as HTMLAnchorElement);
+    });
+    unmount();
+
+    await answerSignOut({ status: 200 });
+    expect(callsTo('/api/pilot/auth/login')).toHaveLength(0);
+    expect(callsTo('/api/pilot/auth/password/login')).toHaveLength(0);
+    expect(mockStartMicrosoft).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  test('an email link asked for just before the panel goes is not sent after it', async () => {
+    const { container, unmount } = await renderPanel();
+    await act(async () => { doors[2][2](container); });
+    unmount();
+    await answerSignOut({ status: 200 });
+    expect(callsTo('/api/pilot/auth/magic-link/request')).toHaveLength(0);
+  });
+
+  test('pressing Microsoft or the activate link again while waiting leaves only once', async () => {
+    const { container } = await renderPanel();
+    const microsoft = screen.getByRole('button', { name: /continue with microsoft/i });
+    const link = container.querySelector('a[href="/activate"]') as HTMLAnchorElement;
+    let secondLinkClickNotPrevented = true;
+    await act(async () => {
+      fireEvent.click(microsoft);
+      fireEvent.click(microsoft);
+    });
+    await answerSignOut({ status: 200 });
+    expect(mockStartMicrosoft).toHaveBeenCalledTimes(1);
+
+    window.history.replaceState({}, '', '/login?logout=true');
+    await act(async () => {
+      fireEvent.click(link);
+      secondLinkClickNotPrevented = fireEvent.click(link);
+    });
+    await act(async () => {});
+    // The browser's own navigation stays held back on the second click too.
+    expect(secondLinkClickNotPrevented).toBe(false);
+    expect(router.push).toHaveBeenCalledTimes(1);
   });
 
   test('a sign-in the server accepted leaves no ?logout=true behind to sign the new session out on a reload', async () => {
