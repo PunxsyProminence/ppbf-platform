@@ -49,6 +49,8 @@ export interface StoredShadowConversationMessage {
   evidenceSourceGraded?: boolean;
   handoff: string | null;
   createdAt: string;
+  /** The tier this row was written under; null from a server that does not send it. */
+  sessionType?: string | null;
   citations: StoredShadowCitation[];
 }
 
@@ -68,6 +70,8 @@ export interface RestoredShadowMessage {
   evidenceBadge?: ShadowEvidenceBadgeKind;
   handoff?: string;
   citations?: StoredShadowCitation[];
+  /** The answer's own tier ('heavy_bag' | 'quick_round'), when the row names one. */
+  tier?: 'heavy_bag' | 'quick_round';
   feedbackEligible: boolean;
 }
 
@@ -197,6 +201,7 @@ function parseMessage(value: unknown): StoredShadowConversationMessage {
     evidenceSourceGraded: value.evidenceSourceGraded === true,
     handoff: typeof handoff === 'string' && handoff.trim() ? handoff : null,
     createdAt: requiredIsoTimestamp(value, 'createdAt'),
+    sessionType: typeof value.sessionType === 'string' ? value.sessionType : null,
     citations: parseCitations(value.citations),
   };
 }
@@ -524,6 +529,10 @@ export function mapStoredShadowMessage(
     // undefined so the renderer draws no empty Sources block.
     citations: message.role === 'assistant' && message.citations.length > 0
       ? message.citations
+      : undefined,
+    tier: message.role === 'assistant'
+      && (message.sessionType === 'heavy_bag' || message.sessionType === 'quick_round')
+      ? message.sessionType
       : undefined,
     feedbackEligible: message.role === 'assistant' && Boolean(state),
   };
