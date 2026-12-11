@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { apiBase } from '@/lib/apiBase';
@@ -10,6 +10,7 @@ import BackHome from '@/components/BackHome';
 import CoachAttemptRecovery from '@/components/CoachAttemptRecovery';
 import CoachBeyondBest from '@/components/CoachBeyondBest';
 import CoachMissToMake from '@/components/CoachMissToMake';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 
 // The attempt log (owner decision 2026-08-16): quick entry for every
 // attempt -- made OR failed -- because the failed ones are the point. "One
@@ -347,6 +348,12 @@ export default function AttemptLogPage() {
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [athleteId, setAthleteId] = useState('');
   const [attempts, setAttempts] = useState<AttemptRow[]>([]);
+  // CAPS-1: the rows held (a ref beside the state, so a read can see them
+  // without being rebuilt by them), and whether older attempts remain.
+  const attemptsRef = useRef<AttemptRow[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -364,24 +371,26 @@ export default function AttemptLogPage() {
   const canReview = session?.role === 'coach';
   const canMarkPartial = PARTIAL_MARK_ROLES.has(session?.role ?? '');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, {
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        if (!response.ok) return;
-        const payload = (await response.json()) as { items?: AthleteOption[] };
-        if (controller.signal.aborted) return;
-        setAthletes(payload.items ?? []);
-      } catch {
-        // Silent: the picker degrades to empty.
-      }
-    })();
-    return () => controller.abort();
+  // R2 B-F6: a roster that could not be read is said, with a retry, never an
+  // empty picker. Read again on return, like the list below.
+  const [rosterError, setRosterError] = useState(false);
+  const readRoster = useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, {
+        credentials: 'include',
+        signal,
+      });
+      if (!response.ok) throw new Error('roster');
+      const payload = (await response.json()) as { items?: AthleteOption[] };
+      if (signal.aborted) return;
+      setAthletes(payload.items ?? []);
+      setRosterError(false);
+    } catch {
+      if (signal.aborted) return;
+      setRosterError(true);
+    }
   }, []);
+  const reloadRoster = useRereadOnReturn(readRoster);
 
   // The athlete whose attempts are on screen. Rows belong to the athlete they
   // were loaded for: picking another athlete clears them, and an answer for
@@ -404,41 +413,92 @@ export default function AttemptLogPage() {
     }
     currentAthlete.current = id;
     setAttempts([]);
+    attemptsRef.current = [];
+    setHasMore(false);
+    setOlderError(null);
     setErrorMessage(null);
     setListLoading(id !== '');
     setAthleteId(id);
   };
 
-  const reloadAttempts = useCallback(async (id: string, signal?: AbortSignal) => {
-    const response = await fetch(`${apiBase()}/api/pilot/training-attempts?athlete_id=${encodeURIComponent(id)}`, {
-      credentials: 'include',
-      signal,
-    });
+  const pageUrl = (id: string, before?: AttemptRow, limit?: number) =>
+    `${apiBase()}/api/pilot/training-attempts?athlete_id=${encodeURIComponent(id)}`
+    + (limit ? `&limit=${limit}` : '')
+    + (before ? `&before_at=${encodeURIComponent(before.attempted_at)}&before_id=${encodeURIComponent(before.attempt_id)}` : '');
+
+  const fetchPage = useCallback(async (id: string, signal?: AbortSignal, before?: AttemptRow, limit?: number) => {
+    const response = await fetch(pageUrl(id, before, limit), { credentials: 'include', signal });
     if (!response.ok) throw new Error('Unable to load attempts.');
-    const payload = (await response.json()) as { items?: AttemptRow[] };
-    if (currentAthlete.current !== id) return;
-    setAttempts(payload.items ?? []);
+    const payload = (await response.json()) as { items?: AttemptRow[]; has_more?: boolean };
+    return { items: payload.items ?? [], more: payload.has_more === true };
   }, []);
 
+  // Reads the newest attempts again down to the oldest row already held, so a
+  // return (or a review) never drops the older rows the coach scrolled to and
+  // shows a change to any of them (CAPS-1, 20D-F4).
+  const reloadAttempts = useCallback(async (id: string, signal?: AbortSignal) => {
+    const target = attemptsRef.current[attemptsRef.current.length - 1];
+    let rows: AttemptRow[] = [];
+    let more = false;
+    for (let i = 0; i < 10; i += 1) {
+      const page = await fetchPage(id, signal, rows[rows.length - 1], target ? 200 : undefined);
+      rows = [...rows, ...page.items];
+      more = page.more;
+      const last = rows[rows.length - 1];
+      const covered = !target || !last
+        || last.attempted_at < target.attempted_at
+        || (last.attempted_at === target.attempted_at && last.attempt_id <= target.attempt_id);
+      if (!more || covered) break;
+    }
+    if (currentAthlete.current !== id || signal?.aborted) return;
+    attemptsRef.current = rows;
+    setAttempts(rows);
+    setHasMore(more);
+  }, [fetchPage]);
+
+  const showOlder = async () => {
+    const id = athleteId;
+    const oldest = attemptsRef.current[attemptsRef.current.length - 1];
+    if (!id || !oldest || olderLoading) return;
+    setOlderLoading(true);
+    setOlderError(null);
+    try {
+      const page = await fetchPage(id, undefined, oldest);
+      if (currentAthlete.current !== id) return;
+      // A re-read (or another athlete's list) that landed while this was in
+      // flight has replaced the rows: drop the stale page, never append twice.
+      const held = attemptsRef.current;
+      if (held[held.length - 1]?.attempt_id !== oldest.attempt_id) return;
+      const next = [...held, ...page.items];
+      attemptsRef.current = next;
+      setAttempts(next);
+      setHasMore(page.more);
+    } catch {
+      setOlderError('Could not load older attempts.');
+    } finally {
+      setOlderLoading(false);
+    }
+  };
+
   // The loading flag is raised in selectAthlete, not here
-  // (react-hooks/set-state-in-effect); the effect only loads and lowers it.
-  useEffect(() => {
+  // (react-hooks/set-state-in-effect); the read only loads and lowers it. It
+  // runs when the athlete changes and when the screen is returned to. A failed
+  // re-read keeps the rows on screen.
+  const readList = useCallback(async (signal: AbortSignal) => {
     if (!athleteId) return;
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        await reloadAttempts(athleteId, controller.signal);
-        if (controller.signal.aborted) return;
-        setErrorMessage(null);
-        setListLoading(false);
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setErrorMessage(error instanceof Error ? error.message : 'Unable to load attempts.');
-        setListLoading(false);
-      }
-    })();
-    return () => controller.abort();
+    const first = attemptsRef.current.length === 0;
+    try {
+      await reloadAttempts(athleteId, signal);
+      if (signal.aborted) return;
+      if (first) setErrorMessage(null);
+      setListLoading(false);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (first) setErrorMessage(error instanceof Error ? error.message : 'Unable to load attempts.');
+      setListLoading(false);
+    }
   }, [athleteId, reloadAttempts]);
+  useRereadOnReturn(readList);
 
   const handleRecord = async () => {
     if (!athleteId) {
@@ -551,6 +611,14 @@ export default function AttemptLogPage() {
                     <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
                   ))}
                 </select>
+                {rosterError && (
+                  <div className="mt-[var(--s2)]">
+                    <p className="alert-msg" role="alert">Could not read the athlete list.</p>
+                    <button type="button" className="btn btn--ghost min-h-[var(--tap)]" onClick={() => reloadRoster()}>
+                      Try again
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="field">
                 <label className="t-label" htmlFor="attempt-metric">Metric</label>
@@ -642,6 +710,14 @@ export default function AttemptLogPage() {
                 ))}
               </ul>
             )
+          )}
+          {athleteId && !listLoading && !errorMessage && hasMore && (
+            <div className="mt-[var(--s3)]">
+              {olderError && <p className="alert-msg" role="alert">{olderError}</p>}
+              <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={olderLoading} onClick={() => void showOlder()}>
+                {olderLoading ? 'Loading…' : olderError ? 'Try again' : 'Show older'}
+              </button>
+            </div>
           )}
           {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachAttemptRecovery attempts={attempts} />}
           {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachMissToMake key={athleteId} athleteId={athleteId} attempts={attempts} />}
