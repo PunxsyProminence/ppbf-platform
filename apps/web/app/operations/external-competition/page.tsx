@@ -75,6 +75,16 @@ const COMPETITION_ACTIONS: Record<string, Array<{ status: string; label: string 
 // for one athlete are never saved on another's entry.
 const EMPTY_RESULT_FORM = { result: 'won', lesson_note: '' };
 
+// RESULT-1 (24D-F9, 12E-F3): Correct result opens with the entry's own stored
+// result and lesson, so changing one field keeps the other. A stored result
+// that is not a known value is never shown as Won: `result` stays empty and
+// the form says it cannot be read.
+function formForEntry(entry: EntryRow) {
+  if (!entry.result) return EMPTY_RESULT_FORM;
+  const known = RESULT_OPTIONS.some((option) => option.value === entry.result);
+  return { result: known ? entry.result : '', lesson_note: entry.lesson_note ?? '' };
+}
+
 export default function ExternalCompetitionPlatformPage() {
   const [competitions, setCompetitions] = useState<CompetitionRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -497,7 +507,7 @@ export default function ExternalCompetitionPlatformPage() {
                                       )}
                                       {entry.status === 'entered' && resultFor !== entry.entry_id && (
                                         <button type="button" className="btn btn--ghost" disabled={busy}
-                                          onClick={() => { setResultFor(entry.entry_id); setResultForm(EMPTY_RESULT_FORM); }}>
+                                          onClick={() => { setResultFor(entry.entry_id); setResultForm(formForEntry(entry)); }}>
                                           {entry.result ? 'Correct result' : 'Record result'}
                                         </button>
                                       )}
@@ -515,10 +525,16 @@ export default function ExternalCompetitionPlatformPage() {
                                     ) : null}
                                     {resultFor === entry.entry_id && (
                                       <span className="mt-[var(--s2)] grid gap-[var(--s2)] md:max-w-md">
+                                        {resultForm.result === '' && (
+                                          <span role="alert" className="t-body" style={{ fontSize: 'var(--t-sm)' }}>
+                                            The stored result could not be read, so it can't be corrected here.
+                                          </span>
+                                        )}
                                         <span className="field">
                                           <label className="t-label" htmlFor={`result-${entry.entry_id}`}>Result</label>
                                           <select id={`result-${entry.entry_id}`} className="select" value={resultForm.result}
                                             onChange={(e) => setResultForm((f) => ({ ...f, result: e.target.value }))}>
+                                            {resultForm.result === '' && <option value="" disabled>Not readable</option>}
                                             {RESULT_OPTIONS.map((option) => (
                                               <option key={option.value} value={option.value}>{option.label}</option>
                                             ))}
@@ -532,7 +548,7 @@ export default function ExternalCompetitionPlatformPage() {
                                             onChange={(e) => setResultForm((f) => ({ ...f, lesson_note: e.target.value }))} />
                                         </span>
                                         <span className="flex gap-[var(--s2)]">
-                                          <button type="button" className="btn" disabled={busy}
+                                          <button type="button" className="btn" disabled={busy || resultForm.result === ''}
                                             onClick={() => void handleRecordResult(entry.entry_id)}>
                                             Record
                                           </button>
