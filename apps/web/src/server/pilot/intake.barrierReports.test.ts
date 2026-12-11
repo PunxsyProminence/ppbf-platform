@@ -5,6 +5,7 @@ jest.mock('./db', () => ({
 
 import { listBarrierReports } from './intake';
 import { query } from './db';
+import { gymDayIso } from '@/src/lib/gymTime';
 
 const mockQuery = jest.mocked(query);
 
@@ -41,7 +42,9 @@ describe('listBarrierReports athlete_is_adult', () => {
   });
 
   test('an adult is true; a minor, an athlete turning 18 tomorrow, a null and an unreadable dob are false', async () => {
-    const t = new Date();
+    // The gym-zone day, as isMinor reads it, so the case holds in any zone.
+    const todayIso = gymDayIso(new Date()) as string;
+    const t = new Date(`${todayIso}T12:00:00Z`);
     t.setUTCDate(t.getUTCDate() + 1);
     const tomorrowYear = t.getUTCFullYear();
     const tomorrowMonthDay = t.toISOString().slice(5, 10);
