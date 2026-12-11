@@ -140,6 +140,9 @@ export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved 
   const seconds = (value: number) => `${value.toFixed(2)} s`;
   const changeText = (change: TimedChange) => {
     if (change.kind === 'first') return null;
+    if (change.kind === 'no_method') {
+      return `Not compared with ${day(change.previous_on)}: the way a time was taken is not recorded.`;
+    }
     if (change.kind === 'different_method') {
       return `Not compared with ${day(change.previous_on)}: that time was taken another way (${methodLabel(change.previous_method)}).`;
     }
