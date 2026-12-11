@@ -8,11 +8,11 @@ Checked, not answered in: docs/current/OWNER_DECISIONS.md (searched picker, rost
 
 | Finding | Confirmed | Where |
 |---|---|---|
-| 6D-F3 | yes | `apps/web/app/coach/cards/page.tsx`: roster read `:248-261` and programs read `:265-269` have no else branch for a non-ok answer; a thrown read only sets `drillsUnreadable`/`cardsUnreadable` (`:285-286`). The athlete select `:536-542` and program select `:553-560` render empty. `handleIssue` `:361-367` says only "Pick an athlete." / "Pick a program." |
-| 18C-F8 | yes | `app/coach/floor-groups/page.tsx`: roster read `:111-114` ignores a non-ok answer; a throw is caught `:117-120` and reported as a plan-load failure. The "Athlete to place" select `:352-363` renders empty; `handlePlace` `:196-198` says only "Pick an athlete to place." |
-| R2 B-F14 | yes | `app/coach/floor-groups/page.tsx:151-156`: `Number(rotation)` of text gives NaN, JSON turns it into null, and the server (`route.ts:109-113`, whole minutes 1 to 120 or omitted) never sees it as text, so the plan is created with no rotation and no message. |
-| 12E-F9 | yes | `app/operations/external-competition/page.tsx:166-185`: `if (!response.ok) return;` and a silent `catch`; picker `:584-592` empty. |
-| 12E-F9 (same pattern) | yes | `app/operations/wrestling-league/page.tsx:177-196`: same silent return and catch; picker `:565` empty. |
+| 6D-F3 | yes | `apps/web/app/coach/cards/page.tsx`: roster read `:246-262` and programs read `:263-269` have no else branch for a non-ok answer; a thrown read only sets `drillsUnreadable`/`cardsUnreadable` (`:285-286`). The athlete select (`:531`) and program select (`:548`) render empty. `handleIssue` `:361-367` says only "Pick an athlete." / "Pick a program." |
+| 18C-F8 | yes | `app/coach/floor-groups/page.tsx`: roster read `:113-116` ignores a non-ok answer; a throw is caught `:119-121` and reported as a plan-load failure. The "Athlete to place" select `:351` renders empty; `handlePlace` `:192` says only "Pick an athlete to place." |
+| R2 B-F14 | yes | `app/coach/floor-groups/page.tsx:151-156`: `Number(rotation)` of text gives NaN, JSON turns it into null, and the server (`apps/web/app/api/pilot/coach/floor-groups/route.ts:109-113`: whole minutes 1 to 120, and null counts as omitted) accepts it, so the plan is created with no rotation and no message. |
+| 12E-F9 | yes | `app/operations/external-competition/page.tsx:177` and `:182`: `if (!response.ok) return;` and a silent `catch`; picker `:585` empty. |
+| 12E-F9 (same pattern) | yes | `app/operations/wrestling-league/page.tsx:188` and `:193`: same silent return and catch; picker `:565` empty. |
 
 None is already fixed.
 
