@@ -308,4 +308,15 @@ describe('REREAD-4 PR b: the coach\'s Locker on return', () => {
     expect(screen.getByText('10 sessions logged')).toBeTruthy();
     expect(screen.queryByText(/could not be read right now/)).toBeNull();
   });
+
+  test('a refused return read (access removed meanwhile) drops the card instead of keeping it', async () => {
+    stub({ earnedBody: { ...earnedFor('ath-a'), session_seals: [{ sessions: 10, earned_on: '2026-12-01' }] } });
+    await renderPage();
+    await pick('ath-a');
+    expect(screen.getByText('10 sessions logged')).toBeTruthy();
+    stub({ earnedStatus: 403 });
+    await comeBack();
+    expect(screen.queryByText('10 sessions logged')).toBeNull();
+    expect(screen.getByText(/could not be read right now/)).toBeTruthy();
+  });
 });

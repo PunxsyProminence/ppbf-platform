@@ -438,4 +438,29 @@ describe('REREAD-4 PR b: the achievements panel on return', () => {
     render(<AthleteAchievements athleteId="ath_1" />);
     await waitFor(() => expect(screen.getByRole('button', { name: /try again/i })).toBeTruthy());
   });
+
+  it('a failed first read for another athlete never keeps the previous athlete\'s panel', async () => {
+    recognitions = [note('Athlete one note.')];
+    const { container, rerender } = await renderPanel();
+    expect(container.textContent).toContain('Athlete one note.');
+    milestonesFail = true;
+    await act(async () => {
+      rerender(<AthleteAchievements athleteId="ath_2" />);
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: /try again/i })).toBeTruthy());
+    expect(container.textContent).not.toContain('Athlete one note.');
+  });
+
+  it('a refused return read (403) drops the panel instead of keeping it', async () => {
+    recognitions = [note('Refused note.')];
+    const { container } = await renderPanel();
+    expect(container.textContent).toContain('Refused note.');
+    const answer = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => (String(input).includes('/achievements/milestones')
+      ? ({ ok: false, status: 403, json: async () => ({}) } as unknown as Response)
+      : (answer as typeof fetch)(input))) as unknown as typeof fetch;
+    await comeBack();
+    await waitFor(() => expect(screen.getByRole('button', { name: /try again/i })).toBeTruthy());
+    expect(container.textContent).not.toContain('Refused note.');
+  });
 });

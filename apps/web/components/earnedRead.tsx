@@ -16,12 +16,27 @@ import { useRereadOnReturn } from './useRereadOnReturn';
  * retry.
  */
 
+/** A read the server refused (signed out, no longer allowed to read this athlete) says so: a return read drops the card for it and keeps it only for a network error or a server fault. */
+export class EarnedReadError extends Error {
+  constructor(readonly status: number) {
+    super('earned');
+  }
+
+  get refused(): boolean {
+    return this.status === 401 || this.status === 403 || this.status === 404;
+  }
+}
+
+export function wasRefused(error: unknown): boolean {
+  return error instanceof EarnedReadError && error.refused;
+}
+
 export async function readEarnedFor(athleteId: string, signal?: AbortSignal): Promise<EarnedItemsPayload> {
   const response = await fetch(
     `${apiBase()}/api/pilot/earned/athlete?athlete_id=${encodeURIComponent(athleteId)}`,
     { method: 'GET', credentials: 'include', signal },
   );
-  if (!response.ok) throw new Error('earned');
+  if (!response.ok) throw new EarnedReadError(response.status);
   const payload = (await response.json()) as Partial<EarnedItemsPayload> | null;
   if (
     !payload
@@ -84,10 +99,11 @@ export function useEarnedReading(): { reading: EarnedReading; read: (athleteId: 
       const earned = await readEarnedFor(athleteId, signal);
       if (signal.aborted || newest.current !== mine) return;
       setReading({ state: 'loaded', athleteId, earned });
-    } catch {
+    } catch (error) {
       if (signal.aborted || newest.current !== mine) return;
-      // The card already read stays. A read that never landed says so, as the picker's own does.
-      setReading((current) => (current.state === 'loaded' && current.athleteId === athleteId
+      // The card already read stays through a network error or a server fault, never through a
+      // refusal: a guardian whose link was removed meanwhile must not keep the child's card.
+      setReading((current) => (current.state === 'loaded' && current.athleteId === athleteId && !wasRefused(error)
         ? current
         : { state: 'failed', athleteId }));
     }

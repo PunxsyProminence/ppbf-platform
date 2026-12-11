@@ -196,4 +196,14 @@ describe('REREAD-4 PR b: the athlete\'s Locker on return', () => {
     expect(screen.getByText('25 sessions logged')).toBeTruthy();
     expect(screen.queryByText('10 sessions logged')).toBeNull();
   });
+
+  test('a return read after sign-out (the session answers 401) drops the card', async () => {
+    stub();
+    await renderPage();
+    expect(screen.getByText('5 sessions logged')).toBeTruthy();
+    fetchMock.mockImplementation(async (url: string) => (url.endsWith('/api/pilot/auth/session') ? json(401, {}) : json(200, EARNED)));
+    await comeBack();
+    expect(screen.queryByText('5 sessions logged')).toBeNull();
+    expect(screen.getByText(/could not be read right now/)).toBeTruthy();
+  });
 });

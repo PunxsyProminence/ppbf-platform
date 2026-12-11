@@ -305,6 +305,7 @@ export default function CoachStoppedComingPage() {
       // A refusal is a stamp, not an error toast (Law 7).
       if (response.status === 401 || response.status === 403) {
         if (signal?.aborted) return null;
+        if (quiet && newest.current !== mine) return null;
         setRefused(response.status === 401 ? 'signed_out' : 'wrong_door');
         if (inFlight.current) setRefusedDuringPress(true);
         return null;
@@ -319,6 +320,8 @@ export default function CoachStoppedComingPage() {
       if (quiet) {
         setFailed(false);
         setRefused(null);
+        setRefusedByPress(false);
+        setRefusedDuringPress(false);
       }
       return payload;
     } catch {
@@ -415,6 +418,8 @@ export default function CoachStoppedComingPage() {
   const press = async (athlete: StoppedComingAthlete, reachedOut: boolean, button: HTMLElement) => {
     if (inFlight.current) return;
     inFlight.current = true;
+    // A return read already on its way is older than this press: its answer is dropped.
+    newest.current += 1;
     pressedButton.current = button;
     // A take-back first checks the mark with a read ("Checking…"); send() says "Saving…" as the PUT goes.
     setBusy({ athleteId: athlete.athlete_id, phase: reachedOut ? 'saving' : 'checking' });

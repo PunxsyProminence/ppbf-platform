@@ -1034,4 +1034,25 @@ describe('REREAD-4 PR b: stopped coming on return', () => {
     expect(requests(fetchImpl).length).toBe(before + 1);
     await act(async () => { release({ status: 200, body: { outcome: 'marked' } }); });
   });
+
+  test('an older return read that answers 401 after a newer good read does not stamp the page', async () => {
+    const held: Array<(r: { status: number; body: unknown }) => void> = [];
+    let calls = 0;
+    global.fetch = jest.fn(async () => {
+      calls += 1;
+      const reply = calls === 1
+        ? { status: 200, body: LIST }
+        : await new Promise<{ status: number; body: unknown }>((resolve) => { held.push(resolve); });
+      return { ok: reply.status < 300, status: reply.status, json: async () => reply.body };
+    }) as unknown as typeof fetch;
+    await act(async () => { render(<CoachStoppedComingPage />); });
+    expect(screen.getByText('Rosa D.')).toBeTruthy();
+    await comeBack();
+    await comeBack();
+    expect(held).toHaveLength(2);
+    await act(async () => { held[1]({ status: 200, body: LIST }); });
+    await act(async () => { held[0]({ status: 401, body: {} }); });
+    expect(screen.getByText('Rosa D.')).toBeTruthy();
+    expect(document.querySelector('[data-refusal-stamp]')).toBeNull();
+  });
 });

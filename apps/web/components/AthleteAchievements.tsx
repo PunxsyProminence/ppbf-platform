@@ -144,10 +144,21 @@ export default function AthleteAchievements({
   const [closedMarks, setClosedMarks] = useState<ReadonlySet<string>>(new Set());
 
   const isFamily = audience === 'family';
+  const newest = useRef(0);
+  const loudLoads = useRef(0);
+  // The athlete the panel on screen was read for: a failed read keeps it only for the same athlete.
+  const readFor = useRef('');
 
   /** `quiet` is a read on mount or on return (REREAD-4): a failure keeps a panel already read, and an answer for another athlete or an older read is dropped (`signal`). */
   const load = useCallback(async (signal?: AbortSignal, quiet = false) => {
     if (!athleteId) return;
+    // A return read waits while a first, retry or post-save read is in flight; every read is
+    // numbered and only the newest lands, so an older answer never replaces a newer one.
+    if (quiet && loudLoads.current > 0) return;
+    const mine = ++newest.current;
+    if (!quiet) loudLoads.current += 1;
+    // Set when the server refused the read (signed out, no longer allowed): a refusal drops the panel.
+    let refused = false;
 
     try {
       const [milestoneResponse, recognitionResponse, mentorshipResponse] = await Promise.all([
@@ -160,6 +171,7 @@ export default function AthleteAchievements({
       ]);
 
       if (!milestoneResponse.ok) {
+        refused = milestoneResponse.status === 401 || milestoneResponse.status === 403 || milestoneResponse.status === 404;
         throw new Error('unavailable');
       }
 
@@ -169,7 +181,7 @@ export default function AthleteAchievements({
         items?: MilestoneAwardItem[];
       };
 
-      if (signal?.aborted) return;
+      if (signal?.aborted || newest.current !== mine) return;
       setProgram(isProgram(milestoneBody.program) ? milestoneBody.program : DEFAULT_PROGRAM);
       setCompletedSessions(Number(milestoneBody.completed_sessions) || 0);
       setAwards(milestoneBody.items ?? []);
@@ -182,7 +194,7 @@ export default function AthleteAchievements({
          Mentorship has no empty sentence (the section hides), so it needs none. */
       if (recognitionResponse.ok) {
         const body = (await recognitionResponse.json()) as { items?: RecognitionItem[] };
-        if (signal?.aborted) return;
+        if (signal?.aborted || newest.current !== mine) return;
         setRecognitions(body.items ?? []);
         setRecognitionFailed(false);
       } else {
@@ -190,15 +202,19 @@ export default function AthleteAchievements({
       }
       if (mentorshipResponse.ok) {
         const body = (await mentorshipResponse.json()) as { items?: MentorshipItem[] };
-        if (signal?.aborted) return;
+        if (signal?.aborted || newest.current !== mine) return;
         setMentorships(body.items ?? []);
       }
 
-      if (signal?.aborted) return;
+      if (signal?.aborted || newest.current !== mine) return;
+      readFor.current = athleteId;
       setState('ready');
     } catch {
-      if (signal?.aborted) return;
-      setState((current) => (quiet && current === 'ready' ? current : 'unavailable'));
+      if (signal?.aborted || newest.current !== mine) return;
+      const sameAthlete = readFor.current === athleteId;
+      setState((current) => (quiet && sameAthlete && !refused && current === 'ready' ? current : 'unavailable'));
+    } finally {
+      if (!quiet) loudLoads.current -= 1;
     }
   }, [athleteId]);
 
