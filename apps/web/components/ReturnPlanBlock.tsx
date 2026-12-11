@@ -172,8 +172,11 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
   const [note, setNote] = useState({ stepId: '', text: '' });
   const [adding, setAdding] = useState(false);
   const [starting, setStarting] = useState(false);
-  // The "Finish this plan?" confirm is open.
-  const [finishing, setFinishing] = useState(false);
+  // The "Finish this plan?" confirm is open for the plan as it stood when the
+  // coach asked (its steps and their advanced marks). If the steps change
+  // under it (a week added, then advanced), the confirm closes and Finish
+  // must be asked again: an answer is never carried to a different plan.
+  const [finishing, setFinishing] = useState<string | null>(null);
   const [draft, setDraft] = useState(EMPTY_PLAN);
   // True once the route said the plan was saved; while the page reads it in,
   // the block does not also say there is no plan.
@@ -354,7 +357,7 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
       'Plan finished.',
       'finish',
     );
-    if (outcome) setFinishing(false);
+    if (outcome) setFinishing(null);
   };
 
   const field = (name: keyof typeof EMPTY_STEP) => ({
@@ -375,6 +378,8 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
   const active = plan?.status === 'active';
   // Offered only when the route would accept it: an active plan with steps, every one advanced.
   const canFinish = plan !== null && active && plan.steps.length > 0 && plan.current_step_id === null;
+  const stepsAsShown = plan ? plan.steps.map((s) => `${s.step_id}:${s.advanced_at ?? ''}`).join('|') : '';
+  const confirming = canFinish && finishing === stepsAsShown;
 
   const say = (where: string | null) => {
     if (!notice || (where !== null && notice.where !== where)) return null;
@@ -525,16 +530,16 @@ export default function ReturnPlanBlock(props: ReturnPlanBlockProps) {
           )}
           {canFinish && (
             <div className="mt-[var(--s3)]">
-              {finishing ? (
+              {confirming ? (
                 <div role="group" aria-label="Finish this plan">
                   <p className="t-body font-semibold">Finish this plan? Steps can no longer be added or advanced.</p>
                   <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s3)]">
                     <button type="button" className="btn" disabled={off} onClick={() => void finish()}>Yes, finish</button>
-                    <button type="button" className="btn btn--ghost" disabled={off} onClick={() => setFinishing(false)}>Keep it open</button>
+                    <button type="button" className="btn btn--ghost" disabled={off} onClick={() => setFinishing(null)}>Keep it open</button>
                   </div>
                 </div>
               ) : (
-                <button type="button" className="btn" disabled={off} onClick={() => setFinishing(true)}>Finish this plan</button>
+                <button type="button" className="btn" disabled={off} onClick={() => setFinishing(stepsAsShown)}>Finish this plan</button>
               )}
               {say('finish')}
             </div>

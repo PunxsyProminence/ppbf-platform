@@ -779,8 +779,37 @@ test.each([
   fireEvent.click(within(block).getByRole('button', { name: 'Finish this plan' }));
   await act(async () => { fireEvent.click(within(block).getByRole('button', { name: 'Yes, finish' })); });
   expect(writes).toHaveLength(1);
-  expect(within(block).getByRole('alert').textContent).toContain(said);
+  const finishButton = within(block).getByRole('button', { name: 'Finish this plan' });
+  // Beside the button: in the same box as the Finish control, not under the heading.
+  expect(within(finishButton.parentElement as HTMLElement).getByRole('alert').textContent).toContain(said);
+  expect(within(block).getAllByRole('alert')).toHaveLength(1);
   expect(within(block).queryByRole('status')).toBeNull();
   expect(within(block).queryByText(/This plan is finished/)).toBeNull();
+});
+
+test('a confirm left open closes when the plan changes under it: a week added and advanced asks again', async () => {
+  const WEEK4 = { ...STEP, step_id: 'step-4', week_number: 4, intensity_label: 'Light sparring', permitted_contact: 'none' };
+  let stage = 0;
+  const shown = [
+    ALL_ADVANCED,
+    { ...ALL_ADVANCED, steps: [...ALL_ADVANCED.steps, WEEK4], current_step_id: 'step-4' },
+    { ...ALL_ADVANCED, steps: [...ALL_ADVANCED.steps, { ...WEEK4, advanced_at: '2026-09-30T15:00:00.000Z', advancement_note: 'Done without symptoms.' }], current_step_id: null },
+  ];
+  serve(() => respond({ ok: true, plans: [shown[stage]] }), () => { stage += 1; return respond({ ok: true, step: WEEK4 }); });
+  const block = await open();
+  fireEvent.click(within(block).getByRole('button', { name: 'Finish this plan' }));
+  expect(within(block).getByRole('group', { name: 'Finish this plan' })).toBeTruthy();
+  // Add week 4 while the confirm is open, then advance it.
+  fireEvent.click(within(block).getByRole('button', { name: 'Add step' }));
+  const add = within(block).getByRole('form', { name: 'Add a step' });
+  fireEvent.change(within(add).getByLabelText('Week number'), { target: { value: '4' } });
+  fireEvent.change(within(add).getByLabelText('Contact'), { target: { value: 'none' } });
+  fireEvent.change(within(add).getByLabelText('This week\u2019s ceiling, in your words'.replace('\u2019', "'")), { target: { value: 'Light sparring' } });
+  await act(async () => { fireEvent.submit(add); });
+  expect(within(block).queryByRole('group', { name: 'Finish this plan' })).toBeNull();
+  fireEvent.change(within(block).getByLabelText(NOTE), { target: { value: 'Week 4 went fine, no symptoms.' } });
+  await act(async () => { fireEvent.click(within(block).getByRole('button', { name: 'Advance' })); });
+  // Every step is advanced again: Finish is offered, but the old confirm is not reopened.
   expect(within(block).getByRole('button', { name: 'Finish this plan' })).toBeTruthy();
+  expect(within(block).queryByRole('group', { name: 'Finish this plan' })).toBeNull();
 });
