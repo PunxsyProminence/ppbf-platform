@@ -598,3 +598,68 @@ describe('recordCompletion progress: issued workout step vs plain assignment', (
     expect(update?.[1]).toEqual([0, 'assigned', 'org-1', 'asg-1']);
   });
 });
+
+// 20C-F6: a 0 the athlete typed is a number; only an omitted value is "not given".
+describe('recordCompletion reps (20C-F6)', () => {
+  async function insertedReps(repsCompleted?: number) {
+    currentClient.query
+      .mockResolvedValueOnce({ rows: [{ status: 'assigned', drill_id: null }] })
+      .mockResolvedValueOnce({ rows: [{ completion_id: 'c1' }] })
+      .mockResolvedValueOnce({ rows: [{ frequency_per_week: null, status: 'assigned' }] })
+      .mockResolvedValueOnce({ rows: [{ n: '1' }] });
+    await recordCompletion({ organizationId: 'org-1', assignmentId: 'asg-1', athleteId: 'ath-1', repsCompleted });
+    const insert = currentClient.query.mock.calls.find(([sql]) => String(sql).includes('insert into pilot.assignment_completions'));
+    return insert?.[1][5];
+  }
+
+  test('a typed 0 is stored as 0', async () => {
+    expect(await insertedReps(0)).toBe(0);
+  });
+  test('a number is stored as given', async () => {
+    expect(await insertedReps(12)).toBe(12);
+  });
+  test('a non-number (an empty string from a loose caller) stays not given, as before', async () => {
+    expect(await insertedReps('' as unknown as number)).toBeNull();
+  });
+  test('an omitted value stays not given (null)', async () => {
+    expect(await insertedReps(undefined)).toBeNull();
+  });
+});
+
+// 20C-F5: the state follows the completions that still count, both directions.
+describe('verifyCompletion: the step state follows the counting completions (20C-F5)', () => {
+  async function flip(verified: boolean, status: string, counted: number) {
+    currentClient.query
+      .mockResolvedValueOnce({ rows: [{ completion_id: 'c1', assignment_id: 'asg-1' }] }) // the flip
+      .mockResolvedValueOnce({ rows: [{ frequency_per_week: null, status, issued_step: true }] }) // lock
+      .mockResolvedValueOnce({ rows: [{ n: String(counted) }] }); // count of non-disputed
+    await verifyCompletion('c1', 'acct-coach', verified, 'org-1');
+    const update = currentClient.query.mock.calls.find(([sql]) => String(sql).includes('update pilot.drill_assignments'));
+    return update?.[1];
+  }
+
+  test('disputing the only counting completion of a started step sends it back to assigned', async () => {
+    expect(await flip(false, 'in_progress', 0)).toEqual([0, 'assigned', 'org-1', 'asg-1']);
+  });
+  test('a plain assignment in progress with every log disputed also goes back to assigned', async () => {
+    currentClient.query
+      .mockResolvedValueOnce({ rows: [{ completion_id: 'c1', assignment_id: 'asg-1' }] })
+      .mockResolvedValueOnce({ rows: [{ frequency_per_week: 2, status: 'in_progress', issued_step: false }] })
+      .mockResolvedValueOnce({ rows: [{ n: '0' }] });
+    await verifyCompletion('c1', 'acct-coach', false, 'org-1');
+    const update = currentClient.query.mock.calls.find(([sql]) => String(sql).includes('update pilot.drill_assignments'));
+    expect(update?.[1]).toEqual([0, 'assigned', 'org-1', 'asg-1']);
+  });
+  test('verifying a disputed completion moves the step forward again through the same recompute', async () => {
+    expect(await flip(true, 'assigned', 1)).toEqual([100, 'completed', 'org-1', 'asg-1']);
+  });
+  test('a step with another counting completion is not reset by a dispute', async () => {
+    currentClient.query
+      .mockResolvedValueOnce({ rows: [{ completion_id: 'c1', assignment_id: 'asg-1' }] })
+      .mockResolvedValueOnce({ rows: [{ frequency_per_week: null, status: 'in_progress', issued_step: false }] })
+      .mockResolvedValueOnce({ rows: [{ n: '2' }] });
+    await verifyCompletion('c1', 'acct-coach', false, 'org-1');
+    const update = currentClient.query.mock.calls.find(([sql]) => String(sql).includes('update pilot.drill_assignments'));
+    expect(update?.[1]).toEqual([50, 'in_progress', 'org-1', 'asg-1']);
+  });
+});
