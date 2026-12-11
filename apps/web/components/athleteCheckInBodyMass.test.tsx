@@ -322,4 +322,18 @@ describe('a check-in whose weight failed gets its weight added once (CHECKIN-1, 
     await submit();
     expect(screen.queryByRole('button', { name: 'Add body mass' })).toBeNull();
   });
+
+  test('editing the add-weight field after the check-in saved does not put the draft back', async () => {
+    installFetch(false, true);
+    const onDraftChange = jest.fn();
+    const props = { recent: [], loading: false, loadError: null, onSaved: () => undefined, onDraftChange };
+    const { rerender } = render(<AthleteCheckInPanel today={null} {...props} />);
+    fireEvent.change(screen.getByLabelText('Body mass (optional)'), { target: { value: '152.4' } });
+    await submit();
+    await act(async () => { rerender(<AthleteCheckInPanel today={savedRecord() as never} {...props} />); });
+    onDraftChange.mockClear();
+    fireEvent.change(screen.getByLabelText('Body mass'), { target: { value: '153' } });
+    fireEvent.change(screen.getByLabelText('Body mass unit'), { target: { value: 'kg' } });
+    expect(onDraftChange).not.toHaveBeenCalled();
+  });
 });

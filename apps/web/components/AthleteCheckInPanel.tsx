@@ -202,12 +202,17 @@ export default function AthleteCheckInPanel({
   // a reload drops it; nobody is prompted for a weight they did not enter.
   const [addMassOpen, setAddMassOpen] = useState(false);
   const [addMassBusy, setAddMassBusy] = useState(false);
+  const addMassRef = useRef(false);
   const [addMassReads, setAddMassReads] = useState(0);
   const [note, setNote] = useState(draft?.note ?? '');
   const [showExtended, setShowExtended] = useState(draft?.showExtended ?? false);
   useEffect(() => {
+    // Once today's check-in is stored the workspace has cleared the draft; the
+    // add-weight control edits the same fields and must not put it back, or the
+    // next day's form would open with yesterday's answers (CHECKIN-1 review).
+    if (today) return;
     onDraftChange?.({ answers, sleepHours, bodyMass, bodyMassUnit, note, showExtended });
-  }, [answers, sleepHours, bodyMass, bodyMassUnit, note, showExtended, onDraftChange]);
+  }, [today, answers, sleepHours, bodyMass, bodyMassUnit, note, showExtended, onDraftChange]);
   const [saving, setSaving] = useState(false);
   // One save per press (#1529): a ref, because two presses in one tick both
   // read the same `saving` and both got through.
@@ -289,12 +294,13 @@ export default function AthleteCheckInPanel({
   };
 
   const addMass = async () => {
-    if (!today || addMassBusy) return;
+    if (!today || addMassRef.current) return;
     const parsed = Number(bodyMass.trim());
     if (bodyMass.trim() === '' || !Number.isFinite(parsed)) {
       setBodyMassNotice('Body mass must be a number.');
       return;
     }
+    addMassRef.current = true;
     setAddMassBusy(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/athlete/check-in`, {
@@ -319,6 +325,7 @@ export default function AthleteCheckInPanel({
     } catch {
       setBodyMassNotice('Your body mass did not save. Try again.');
     } finally {
+      addMassRef.current = false;
       setAddMassBusy(false);
     }
   };
