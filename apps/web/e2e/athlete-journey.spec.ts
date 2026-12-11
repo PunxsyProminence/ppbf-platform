@@ -191,6 +191,7 @@ test.describe('Athlete journey', () => {
     expect(logged[0]).toEqual({
       assignment_id: ASSIGNMENT.assignment_id,
       athlete_id: ATHLETE_ID,
+      completion_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
       reps_completed: 30,
       notes: 'Hands came back every round.',
     });
@@ -331,6 +332,7 @@ test.describe('Athlete journey', () => {
     expect(logged[0]).toEqual({
       assignment_id: LINKED_ASSIGNMENT.assignment_id,
       athlete_id: ATHLETE_ID,
+      completion_key: expect.stringMatching(/^[0-9a-f-]{36}$/),
       reps_completed: 20,
       notes: 'Read the drill first, then did the rounds.',
     });
