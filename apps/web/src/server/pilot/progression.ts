@@ -519,7 +519,9 @@ export async function assignDrill(params: {
     // Update gap status to assigned. Scoped by organization_id so a gap_id
     // from another organization can never be mutated by this call.
     await client.query(
-      `update pilot.progression_gaps set status = 'assigned' where gap_id = $1 and organization_id = $2`,
+      `update pilot.progression_gaps set status = 'assigned'
+       where gap_id = $1 and organization_id = $2
+         and status in ('identified', 'assigned', 'in_progress')`,
       [params.gapId, params.organizationId],
     );
 

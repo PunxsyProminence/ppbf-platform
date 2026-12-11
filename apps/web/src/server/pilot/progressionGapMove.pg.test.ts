@@ -63,6 +63,7 @@ jest.mock('./db', () => ({
 
 import {
   assignDrill,
+  assignDrill,
   cancelDrillAssignment,
   moveProgressionGap,
 } from './progression';
@@ -336,6 +337,35 @@ describe('staff move a training gap on (22C-F8)', () => {
     await cancelDrillAssignment({ organizationId: ORG_ID, assignmentId, athleteId: ATHLETE_ID });
     await move(cancelledGap, 'defer');
     expect((await move(cancelledGap, 'reopen'))?.status).toBe('identified');
+  });
+
+  test('assigning a drill to a closed gap leaves the gap closed and writes no unaudited status change', async () => {
+    for (const action of ['complete', 'defer'] as const) {
+      const gapId = await bareGap(`assign-after-${action}`);
+      await move(gapId, action);
+      const closed = await gapStatus(gapId);
+      await assignDrill({
+        organizationId: ORG_ID,
+        gapId,
+        athleteId: ATHLETE_ID,
+        assignedByAccountId: COACH_ID,
+        drillId: DRILL_ID,
+      });
+      expect(await gapStatus(gapId)).toBe(closed);
+      expect(await auditRows(gapId)).toHaveLength(1);
+    }
+  });
+
+  test('CONTROL: assigning a drill to an identified gap still marks it assigned', async () => {
+    const gapId = await bareGap('assign-open');
+    await assignDrill({
+      organizationId: ORG_ID,
+      gapId,
+      athleteId: ATHLETE_ID,
+      assignedByAccountId: COACH_ID,
+      drillId: DRILL_ID,
+    });
+    expect(await gapStatus(gapId)).toBe('assigned');
   });
 
   test("another organization's gap, or one under another athlete, is not found and writes nothing", async () => {
