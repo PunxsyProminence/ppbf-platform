@@ -104,7 +104,7 @@ The `launch` job reaches only the GitHub API, Azure Resource Manager and Key Vau
 
 **Secrets:** the key, JWT, token and JIT configuration are add-masked as soon as they exist and are never printed. The JIT configuration stays readable on the execution by Azure readers of the resource group until the runner uses it; `resources.sh check` lists them.
 
-**Re-runs:** use "Re-run all jobs", never "Re-run failed jobs". A work job re-run alone waits for its attempt's single-use runner, which is gone.
+**Re-runs:** use "Re-run all jobs", never "Re-run failed jobs". A work job re-run alone waits for its attempt's single-use runner, which is gone. For `deploy-production` and `release-one-approval`, that wait happens after the production approval and holds `deploy-production-main`, which blocks deploys and production migrations until it is cancelled. Never re-run `release-one-approval`: its jobs refuse any attempt after the first. Dispatch it again.
 
 ## Switching a workflow over
 
@@ -140,7 +140,7 @@ Switched to the launch pattern, with the same switch.
 
 **PR b3:** the last five that can move.
 - `retention-cleanup` and `session-autoclose`: scheduled sweeps with no environment. Their launch is `session-token-cleanup.yml`'s, itself a scheduled sweep; a scheduled run's ref is `main`.
-- `run-checks`: as `check-database`, plus `check`'s own job-level `if:` on the launch, so a `list-check` dispatch starts no runner.
+- `run-checks`: as `check-database`, plus `check`'s own job-level `if:` on the launch, so a `list-check` dispatch starts no runner. A `contested-overlap` dispatch also runs `check`, which refuses it as an unknown check (already so on main). With the switch on, that dispatch now starts a runner first. Narrowing both `if:`s is a follow-up.
 - `seed-reference-data`: the launch waits for `seed-validate`, so a refused target, phrase or package starts no runner, and `seed` waits for both. The file's top level grants no `id-token`, so the launch carries `seed`'s own `permissions:` block. Its route also checks `confirm_target`.
 - `release-one-approval`: the launch waits for `staging`, as `deploy-production.yml`'s waits for `guard`, and `production` waits for both. `staging` stays on GitHub's runner: it needs the three-job split before it can move (App Overwatch, Q2 A on #2562).
 
@@ -169,7 +169,7 @@ Switched to the launch pattern, with the same switch.
   - 15-minute jobs (`approve-library-baseline`, `cleanup-intake-research-requirements`, `cleanup-membership-orphans`, `move-policy-shelf`, `redact-intake-upload-audit`, `repair-research-baseline`, `rescope-library-baseline`, `check-database`): about 37 minutes;
   - `run-checks` (20 minutes): about 32 minutes;
   - 30-minute jobs (`apply-library-rights`, `import-shadow-research`, `load-licensed-excerpts`, `seed-reference-data`): about 22 minutes. `load-licensed-excerpts`' apply writes document by document, so a run cut off part way leaves a partial load: dry-run again for a new fingerprint;
-  - `backfill-chunk-embeddings` and `release-one-approval:production` (60 minutes): a run that uses its full timeout can outlast its runner even with no approval wait. `release-one-approval:production` also queues in the `deploy-production-main` concurrency group, and that wait counts too;
+  - `backfill-chunk-embeddings` and `release-one-approval:production` (60 minutes): a run that uses its full timeout can outlast its runner even with no approval wait. `release-one-approval:production` also queues in the `deploy-production-main` concurrency group, and that wait counts too. It is not transactional (`release-one-approval.yml`, "WHAT THIS DOES NOT DO"): a runner lost after its production migrations leaves production's schema ahead of the running app. Approve it promptly;
   - the scheduled sweeps declare no environment and wait for no approval.
   - Past that, the job can lose its runner mid-run, or wait for a runner that is gone. Cancel the run (which frees its concurrency group, where it has one) and dispatch again.
 - **The test:** `dbJobRunnerRouting.test.ts` holds every allowed job's routing and every launch job's shape, secrets and route.

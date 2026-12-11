@@ -419,6 +419,7 @@ describe('PR b3: the scheduled sweeps, run-checks, seed-reference-data and relea
     const launch = jobs.get('launch') ?? '';
     expect(check).toContain(`  check:\n    needs: launch\n    if: \${{ inputs.check != 'list-check' }}\n    environment: \${{ inputs.target }}\n${RUNS_ON}`);
     expect(key(launch, 'if')).toBe(key(check, 'if'));
+    expect(key(check, 'environment')).toBe('${{ inputs.target }}');
     expect(launch).not.toMatch(/^ {4}(needs|permissions):/m);
     expect(text).not.toMatch(/^ {6}confirm_target:/m);
     expect(Object.keys(route(launch).env)).toEqual(['SWITCH']);
@@ -442,6 +443,23 @@ describe('PR b3: the scheduled sweeps, run-checks, seed-reference-data and relea
     expect(perms(launch)).toBe(perms(seed));
     expect(launch).not.toMatch(/^ {4}if:/m);
     expect(route(launch).script).toContain('[ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$TARGET" = "$CONFIRM_TARGET" ]; then');
+    expect(key(seed, 'environment')).toBe('${{ inputs.target }}');
+    // The launch's "a refused target starts no runner" rests on seed-validate's
+    // first step: its target check, run under bash, refuses both mismatches.
+    const validate = jobs.get('seed-validate') ?? '';
+    expect(/^ {6}- name: (.+)$/m.exec(validate)?.[1]).toBe('Confirm Explicit Target And Apply Intent');
+    const confirm = stepText(validate, 'Confirm Explicit Target And Apply Intent');
+    expect(confirm).not.toMatch(/^ {8}(if|continue-on-error|shell):/m);
+    expect(confirm).toContain('          TARGET: ${{ inputs.target }}\n          CONFIRM_TARGET: ${{ inputs.confirm_target }}\n');
+    const lines = stepScript(confirm).split('\n');
+    expect(lines.slice(0, 2)).toEqual(['set -euo pipefail', 'test "$TARGET" = "$CONFIRM_TARGET"']);
+    const status = (TARGET: string, CONFIRM_TARGET: string) => spawnSync(
+      'bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', lines.slice(0, 2).join('\n')],
+      { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', TARGET, CONFIRM_TARGET } as unknown as NodeJS.ProcessEnv, encoding: 'utf8' },
+    ).status;
+    expect(status('production', 'staging')).not.toBe(0);
+    expect(status('staging', 'production')).not.toBe(0);
+    expect(status('production', 'production')).toBe(0);
     // seed-validate still reads no secret and declares no environment.
     expect(jobs.get('seed-validate')).not.toMatch(/\$\{\{[^}]*secrets/);
     expect(jobs.get('seed-validate')).not.toMatch(/^ {4}environment:/m);
