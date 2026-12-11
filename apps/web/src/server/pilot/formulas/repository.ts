@@ -376,6 +376,17 @@ export async function saveFormulaObservation(
   });
 }
 
+/**
+ * Kinds no formula ever reads (SPAR-3 PR b, OVERWATCH GO A on #2596). A
+ * formula result keeps every input's `dimensions` in its provenance
+ * (engine.ts snapshotProvenance), and the results GET returns provenance to a
+ * linked parent. An adult's sparring partner note is their own free text for
+ * themself and their gym's staff, so neither formula read below returns it:
+ * a run that names its id finds it missing (OBSERVATION_NOT_FOUND), and
+ * detection never sees it in a context.
+ */
+export const NEVER_FORMULA_INPUT_KINDS: readonly ObservationKind[] = Object.freeze(['sparring_partner_note']);
+
 export async function getActiveFormulaObservationsByIds(input: {
   organizationId: string;
   athleteId: string;
@@ -391,13 +402,14 @@ export async function getActiveFormulaObservationsByIds(input: {
      where o.organization_id = $1
        and o.athlete_id = $2
        and o.observation_id = any($3::text[])
+       and o.observation_kind <> all($4::text[])
        and not exists (
          select 1
          from pilot.shadow_formula_observations successor
          where successor.organization_id = o.organization_id
            and successor.supersedes_observation_id = o.observation_id
        )`,
-    [input.organizationId, input.athleteId, ids],
+    [input.organizationId, input.athleteId, ids, [...NEVER_FORMULA_INPUT_KINDS]],
   );
   const byId = new Map(rows.map((row) => [row.observation_id, row]));
   if (byId.size !== ids.length) {
@@ -449,6 +461,7 @@ export async function getActiveObservationsForContext(input: {
      where o.organization_id = $1
        and o.athlete_id = $2
        and o.context_id = $3
+       and o.observation_kind <> all($4::text[])
        and not exists (
          select 1
          from pilot.shadow_formula_observations successor
@@ -456,7 +469,7 @@ export async function getActiveObservationsForContext(input: {
            and successor.supersedes_observation_id = o.observation_id
        )
      order by o.observed_at asc, o.observation_id asc`,
-    [input.organizationId, input.athleteId, input.contextId],
+    [input.organizationId, input.athleteId, input.contextId, [...NEVER_FORMULA_INPUT_KINDS]],
   );
   return rows.map(rowToObservation);
 }
@@ -694,6 +707,14 @@ export const SPARRING_CORRECTABLE_KINDS: readonly ObservationKind[] = Object.fre
   'contact_rounds',
 ]);
 
+/** Every kind the sparring page's recent entries list: the numbers Fix a
+ *  number may correct, and the adult's own partner note (SPAR-3 PR b), which
+ *  is shown on the entry and never offered as a number. */
+export const SPARRING_ENTRY_KINDS: readonly ObservationKind[] = Object.freeze([
+  ...SPARRING_CORRECTABLE_KINDS,
+  'sparring_partner_note',
+]);
+
 /** The sparring page names every entry's context `sparring_<epoch ms>`
  * (app/athlete/dashboard/sparring/page.tsx); that prefix is what marks an
  * entry as one of its own. */
@@ -707,12 +728,16 @@ export interface SparringEntry {
 
 /**
  * One athlete's most recent sparring-page entries, newest first, holding only
- * the active (not superseded) correctable punch numbers.
+ * the active (not superseded) correctable punch numbers and the adult's own
+ * partner note (SPAR-3 PR b; the reader is the athlete or their gym's staff,
+ * never a parent: the observations GET).
  *
  * Narrow on purpose. A sparring context also holds body weight, the contact
- * level, focus and free-text notes; body weight has its own correction path
+ * level, focus and the recovery notes; body weight has its own correction path
  * and its own youth narrowing (athleteBodyMass.ts), and nothing on the fix
- * screen needs the rest, so none of it leaves the database here. The one
+ * screen needs the rest, so none of it leaves the database here. An entry is
+ * a context holding a correctable number; within one, rows come in a fixed
+ * order (kind, then first stored), so the page shows the first partner note. The one
  * contact count listed, contact_rounds, is the rounds number filed a second
  * time, so a rounds fix can replace both (SPAR-2, 20H-F1).
  */
@@ -740,9 +765,12 @@ export async function listRecentSparringEntries(input: {
              and successor.supersedes_observation_id = o.observation_id
          )
      ),
+     -- An entry is a context with a number Fix a number can change: a
+     -- partner note alone is never an entry, and never moves one up.
      recent as (
        select context_id, max(observed_at) as entry_at
        from active
+       where observation_kind = any($6::text[])
        group by context_id
        order by entry_at desc, context_id desc
        limit $5
@@ -750,14 +778,16 @@ export async function listRecentSparringEntries(input: {
      select active.*
      from active
      join recent using (context_id)
-     order by recent.entry_at desc, active.context_id desc, active.observation_kind asc`,
+     order by recent.entry_at desc, active.context_id desc, active.observation_kind asc,
+              active.created_at asc, active.observation_id asc`,
     [
       input.organizationId,
       input.athleteId,
       // Compared as a prefix, not through LIKE: '_' is a LIKE wildcard.
       SPARRING_CONTEXT_PREFIX,
-      [...SPARRING_CORRECTABLE_KINDS],
+      [...SPARRING_ENTRY_KINDS],
       limit,
+      [...SPARRING_CORRECTABLE_KINDS],
     ],
   );
   const entries = new Map<string, NumericObservation[]>();
