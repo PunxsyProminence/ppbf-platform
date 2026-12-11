@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymTimeOfDay, gymDayIso } from '@/src/lib/gymTime';
 import { useRereadOnReturn } from './useRereadOnReturn';
@@ -224,7 +224,13 @@ export default function AthleteImHere({
   // A waitlisted class is full, so it leaves the list: its answer is said under the list.
   const [waitlistNotice, setWaitlistNotice] = useState('');
   const sendingRef = useRef(false);
-  const readAtNow = schedule.state === 'read' ? schedule.readAt : 0;
+  // The newest read of today's classes, kept for the moment an answer ARRIVES: a refusal is stamped
+  // with the read current then, not the one current when the button was pressed, so a read that
+  // landed while the press was out cannot hide the refusal it brings.
+  const latestReadAt = useRef(0);
+  useEffect(() => {
+    latestReadAt.current = schedule.state === 'read' ? schedule.readAt : 0;
+  }, [schedule]);
 
   const read = useMemo(() => {
     if (schedule.state !== 'read') return schedule;
@@ -254,7 +260,7 @@ export default function AthleteImHere({
       });
       const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; recorded?: boolean };
       if (!response.ok || !result.ok) {
-        setAnswers((current) => ({ ...current, [classId]: { readAt: readAtNow, message: result.error || COULD_NOT_SAVE } }));
+        setAnswers((current) => ({ ...current, [classId]: { readAt: latestReadAt.current, message: result.error || COULD_NOT_SAVE } }));
         return;
       }
       if (result.recorded === false) {
@@ -262,7 +268,7 @@ export default function AthleteImHere({
       }
       await onReload();
     } catch {
-      setAnswers((current) => ({ ...current, [classId]: { readAt: readAtNow, message: COULD_NOT_SAVE } }));
+      setAnswers((current) => ({ ...current, [classId]: { readAt: latestReadAt.current, message: COULD_NOT_SAVE } }));
     } finally {
       sendingRef.current = false;
       setSendingClassId(null);
@@ -302,14 +308,14 @@ export default function AthleteImHere({
       };
       if (!response.ok || !result.ok) {
         const message = typeof result.error === 'string' && result.error ? result.error : REGISTER_NOT_DONE;
-        setAnswers((current) => ({ ...current, [classId]: { readAt: readAtNow, message, hold: holdRefusalFrom(result) } }));
+        setAnswers((current) => ({ ...current, [classId]: { readAt: latestReadAt.current, message, hold: holdRefusalFrom(result) } }));
         return;
       }
       // A class that filled since the read waitlists, as it does on /schedule.
       if (result.status === 'waitlisted') setWaitlistNotice(REGISTER_WAITLISTED);
       await onReload();
     } catch {
-      setAnswers((current) => ({ ...current, [classId]: { readAt: readAtNow, message: REGISTER_NOT_DONE } }));
+      setAnswers((current) => ({ ...current, [classId]: { readAt: latestReadAt.current, message: REGISTER_NOT_DONE } }));
     } finally {
       sendingRef.current = false;
       setSendingClassId(null);

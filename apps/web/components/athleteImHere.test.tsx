@@ -480,6 +480,26 @@ describe('REREAD-3 a refusal does not outlive the read it was given against (21D
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  test('REREAD-3 a read that lands while the press is out does not hide the refusal it brings', async () => {
+    serve(REGISTERED, { status: 400, body: { error: 'Check-in is open on the day of the class only.' } });
+    const served = global.fetch;
+    let release: (() => void) | undefined;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'POST') {
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      return (served as unknown as (i: RequestInfo | URL, n?: RequestInit) => Promise<Response>)(input, init);
+    }) as unknown as typeof fetch;
+    await mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: "I'm here" }));
+    });
+    // A return read lands while the press is still out.
+    await comeBack();
+    await act(async () => { release?.(); });
+    expect(await screen.findByText('Check-in is open on the day of the class only.')).toBeTruthy();
+  });
+
   test('REREAD-3 a refusal with no new read stands (it is not dismissible by waiting)', async () => {
     serve(REGISTERED, { status: 400, body: { error: 'Check-in is open on the day of the class only.' } });
     await mount();
