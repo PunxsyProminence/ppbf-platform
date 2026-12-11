@@ -6,7 +6,7 @@
 // and draws the athlete's booked sessions apart from the classes still open.
 
 import '@testing-library/jest-dom';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { AthleteScheduleView, scheduleLists, type ScheduleClassRow } from './AthleteWorkspace';
 
@@ -230,5 +230,81 @@ describe('AthleteScheduleView', () => {
     expect(await screen.findByText('Your schedule could not be loaded.')).toBeInTheDocument();
     expect(screen.queryByText('You have no booked sessions.')).not.toBeInTheDocument();
     expect(screen.queryByText('No upcoming classes are scheduled.')).not.toBeInTheDocument();
+  });
+});
+
+/* SCHED-1 PR a (22A-F1; Overwatch Q1 = A): the athlete cancels their own
+   booking, before the class starts, where they see it. The scheduler decides
+   (can_cancel at the read, cancel_registration itself); two presses; the lists
+   are read again whatever the answer. */
+describe('AthleteScheduleView: cancel a booking', () => {
+  type Answer = { status: number; body: unknown };
+  function serve(registrations: unknown[], classes: ScheduleClassRow[], post: Answer = { status: 200, body: { ok: true, status: 'cancelled' } }) {
+    fetchMock.mockImplementation((_url: unknown, init?: RequestInit) =>
+      init?.method === 'POST' ? respond(post.body, post.status) : respond({ ok: true, classes, registrations }));
+  }
+  const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
+  const reads = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'GET').length;
+  const cancelIn = (mine: HTMLElement) => within(mine).queryByRole('button', { name: /cancel/i });
+
+  test('two presses cancel through the scheduler, and the lists are read again', async () => {
+    serve([{ registration_id: 'r1', class_id: 'b', status: 'registered', can_cancel: true }], [klass('b', 6, { title: 'Sparring Basics' })]);
+    render(<AthleteScheduleView />);
+    const mine = await waitFor(() => section('Your sessions'));
+    expect(cancelIn(mine)).toHaveAccessibleName(/^Cancel ?: Sparring Basics$/);
+
+    await act(async () => {
+      fireEvent.click(cancelIn(mine) as HTMLElement);
+    });
+    expect(posts()).toHaveLength(0);
+    expect(cancelIn(mine)).toHaveTextContent('Press again to cancel');
+
+    await act(async () => {
+      fireEvent.click(cancelIn(mine) as HTMLElement);
+    });
+    await waitFor(() => expect(reads()).toBe(2));
+    expect(posts()).toHaveLength(1);
+    expect(JSON.parse(String((posts()[0][1] as RequestInit).body))).toEqual({ action: 'cancel_registration', registration_id: 'r1' });
+    expect(screen.getByRole('status')).toHaveTextContent('Booking cancelled.');
+  });
+
+  test('a refusal shows the scheduler words and the lists are read again', async () => {
+    serve(
+      [{ registration_id: 'r1', class_id: 'b', status: 'waitlisted', can_cancel: true }],
+      [klass('b', 6, { title: 'Sparring Basics' })],
+      { status: 409, body: { error: 'This class has already started.' } },
+    );
+    render(<AthleteScheduleView />);
+    const mine = await waitFor(() => section('Your sessions'));
+    await act(async () => {
+      fireEvent.click(cancelIn(mine) as HTMLElement);
+    });
+    await act(async () => {
+      fireEvent.click(cancelIn(mine) as HTMLElement);
+    });
+    await waitFor(() => expect(reads()).toBe(2));
+    expect(screen.getByRole('alert')).toHaveTextContent('This class has already started.');
+  });
+
+  test('no Cancel where the scheduler says no, on a class the gym cancelled, or once the class has started', async () => {
+    serve(
+      [
+        { registration_id: 'r1', class_id: 'no', status: 'registered', can_cancel: false },
+        { registration_id: 'r2', class_id: 'off', status: 'registered', can_cancel: true },
+        { registration_id: 'r3', class_id: 'on', status: 'registered', can_cancel: true },
+        { registration_id: 'r4', class_id: 'old', status: 'registered' },
+      ],
+      [
+        klass('no', 6, { title: 'Not Yours To Cancel' }),
+        klass('off', 6, { title: 'Called Off', status: 'cancelled' }),
+        // Started half an hour ago, ends in half an hour: still listed, not cancellable.
+        { ...klass('on', 0), title: 'Running Now', start_at: new Date(NOW - HOUR / 2).toISOString(), end_at: new Date(NOW + HOUR / 2).toISOString() },
+        klass('old', 8, { title: 'Older Reader' }),
+      ],
+    );
+    render(<AthleteScheduleView />);
+    const mine = await waitFor(() => section('Your sessions'));
+    expect(within(mine).getByText('Running Now')).toBeInTheDocument();
+    expect(cancelIn(mine)).toBeNull();
   });
 });

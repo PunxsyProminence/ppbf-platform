@@ -64,10 +64,12 @@ import { requireMicrosoftAuthenticatedPrincipal, requirePrincipal } from './http
 import { classCancelRefusal, coverTakenAtMs } from './schedulerCancelRule';
 import {
   cancelSchedulerClass,
+  cancelSchedulerRegistration,
   getSchedulerClassById,
   listLatestClassCoverAudits,
   registerForClassTransactionally,
   restoreSchedulerClass,
+  markSchedulerRegistrationReviewed,
   setSchedulerClassCover,
   upsertSchedulerAttendance,
 } from './schedulerDb';
@@ -786,5 +788,287 @@ describe('restoreSchedulerClass (lane LRC)', () => {
       await second.end();
       await client.end();
     }
+  });
+});
+
+/* SCHED-1 PR a. 22A-F1: a family cancels a registration before the class
+   starts; the start is read on the database's clock under the class row lock,
+   a cancelled row frees the active-registration unique index, and a freed seat
+   goes to the earliest waitlisted athlete under no all-training hold, keeping
+   that registration's parent-review state exactly (Overwatch GO, Q2 = A).
+   20A-F2: a class that has ended takes no registration. Both athletes seeded
+   above are minors (dob 2011 and 2012). */
+describe('SCHED-1: a family cancels a registration; an ended class takes none', () => {
+  const THIRD_ATHLETE_ID = 'ATH-CANCEL-3';
+
+  async function register(athleteId: string, registrationId: string, reviewed = false) {
+    const now = new Date().toISOString();
+    return registerForClassTransactionally(ORG_ID, CLASS_ID, athleteId, {
+      registration_id: registrationId,
+      class_id: CLASS_ID,
+      athlete_id: athleteId,
+      requested_by_role: reviewed ? 'parent' : 'athlete',
+      requested_by_account_id: reviewed ? PARENT_ACCOUNT_ID : ATHLETE_ACCOUNT_ID,
+      parent_reviewed: reviewed,
+      parent_reviewed_at: reviewed ? now : undefined,
+      parent_reviewer_account_id: reviewed ? PARENT_ACCOUNT_ID : undefined,
+      created_at: now,
+      updated_at: now,
+    });
+  }
+  const row = async (client: Client, registrationId: string) => (await client.query(
+    `select status, parent_reviewed, parent_reviewed_at, parent_reviewer_account_id
+       from pilot.scheduler_registrations where organization_id = $1 and registration_id = $2`,
+    [ORG_ID, registrationId],
+  )).rows[0] as { status: string; parent_reviewed: boolean; parent_reviewed_at: unknown; parent_reviewer_account_id: string | null };
+  const setCapacity = (client: Client, capacity: number) =>
+    client.query(`update pilot.scheduler_classes set capacity = $3 where organization_id = $1 and class_id = $2`, [ORG_ID, CLASS_ID, capacity]);
+  const cancel = (registrationId: string) => cancelSchedulerRegistration(ORG_ID, registrationId, new Date().toISOString());
+
+  test('a cancel before the start: the row reads cancelled, and the athlete can register again', async () => {
+    const client = await freshDatabase('sc_cancel');
+    try {
+      expect((await register(ATHLETE_ID, 'reg-a1')).outcome).toBe('registered');
+
+      expect(await cancel('reg-a1')).toEqual({
+        outcome: 'cancelled', classId: CLASS_ID, athleteId: ATHLETE_ID, previousStatus: 'registered', promoted: null,
+      });
+      expect((await row(client, 'reg-a1')).status).toBe('cancelled');
+      // The active-registration unique index skips a cancelled row.
+      expect((await register(ATHLETE_ID, 'reg-a2')).outcome).toBe('registered');
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a second cancel writes nothing and says already_cancelled', async () => {
+    const client = await freshDatabase('sc_twice');
+    try {
+      await register(ATHLETE_ID, 'reg-a1');
+      await cancel('reg-a1');
+      const after = await classHistory(client);
+
+      expect(await cancel('reg-a1')).toEqual({ outcome: 'already_cancelled' });
+      expect(await classHistory(client)).toEqual(after);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a started class refuses, on the database clock, and nothing changes', async () => {
+    const client = await freshDatabase('sc_started');
+    try {
+      await register(ATHLETE_ID, 'reg-a1');
+      await client.query(
+        `update pilot.scheduler_classes set start_at = now() - interval '1 minute' where organization_id = $1 and class_id = $2`,
+        [ORG_ID, CLASS_ID],
+      );
+      const before = await classHistory(client);
+
+      expect(await cancel('reg-a1')).toEqual({ outcome: 'class_started' });
+      expect(await classHistory(client)).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a cancelled class refuses, and nothing changes', async () => {
+    const client = await freshDatabase('sc_class_off');
+    try {
+      await register(ATHLETE_ID, 'reg-a1');
+      await cancelSchedulerClass(ORG_ID, CLASS_ID, new Date().toISOString());
+      const before = await classHistory(client);
+
+      expect(await cancel('reg-a1')).toEqual({ outcome: 'class_cancelled' });
+      expect(await classHistory(client)).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("another gym's id, or an unknown one, is not_found", async () => {
+    const client = await freshDatabase('sc_other_org');
+    try {
+      await register(ATHLETE_ID, 'reg-a1');
+      expect(await cancelSchedulerRegistration('org-someone-else', 'reg-a1', new Date().toISOString())).toEqual({ outcome: 'not_found' });
+      expect(await cancel('reg-made-up')).toEqual({ outcome: 'not_found' });
+      expect((await row(client, 'reg-a1')).status).toBe('registered');
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a full class with nobody waiting reads open again', async () => {
+    const client = await freshDatabase('sc_reopen');
+    try {
+      await setCapacity(client, 1);
+      await register(ATHLETE_ID, 'reg-a1');
+      expect((await classRow(client)).status).toBe('full');
+
+      await cancel('reg-a1');
+      expect((await classRow(client)).status).toBe('open');
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("the freed seat goes to the earliest waitlisted minor, whose parent-review state is kept exactly", async () => {
+    const client = await freshDatabase('sc_promote');
+    try {
+      await setCapacity(client, 1);
+      await register(ATHLETE_ID, 'reg-a1');
+      expect((await register(OTHER_ATHLETE_ID, 'reg-b1')).outcome).toBe('waitlisted');
+      const reviewBefore = await row(client, 'reg-b1');
+      expect(reviewBefore.parent_reviewed).toBe(false);
+
+      const result = await cancel('reg-a1');
+
+      expect(result).toMatchObject({ outcome: 'cancelled', promoted: { registrationId: 'reg-b1', athleteId: OTHER_ATHLETE_ID } });
+      expect(await row(client, 'reg-b1')).toEqual({ ...reviewBefore, status: 'registered' });
+      // Still a full class: the seat was given, not left open.
+      expect((await classRow(client)).status).toBe('full');
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a promoted registration a guardian already reviewed keeps that review, and its reviewer', async () => {
+    const client = await freshDatabase('sc_promote_reviewed');
+    try {
+      await setCapacity(client, 1);
+      await register(ATHLETE_ID, 'reg-a1');
+      await register(OTHER_ATHLETE_ID, 'reg-b1');
+      await markSchedulerRegistrationReviewed(ORG_ID, 'reg-b1', PARENT_ACCOUNT_ID, '2026-12-01T00:00:00.000Z');
+      const reviewBefore = await row(client, 'reg-b1');
+      expect(reviewBefore.parent_reviewed).toBe(true);
+
+      await cancel('reg-a1');
+
+      expect(await row(client, 'reg-b1')).toEqual({ ...reviewBefore, status: 'registered' });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('an athlete under an active all-training hold is passed over for the next one waiting', async () => {
+    const client = await freshDatabase('sc_promote_hold');
+    try {
+      await client.query(
+        `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, 'Third Athlete', '2010-01-02', 'fly', 'active', 'contact', true, $3, now(), now())`,
+        [ORG_ID, THIRD_ATHLETE_ID, COACH_ID],
+      );
+      await setCapacity(client, 1);
+      await register(ATHLETE_ID, 'reg-a1');
+      await register(OTHER_ATHLETE_ID, 'reg-b1');
+      await register(THIRD_ATHLETE_ID, 'reg-c1');
+      // Placed after the second athlete joined the waitlist.
+      await client.query(
+        `insert into pilot.training_holds (organization_id, hold_id, athlete_id, scope, reason_category, athlete_explanation, placed_by_account_id, placed_by_role)
+         values ($1, 'hold-1', $2, 'all_training', 'medical', 'Rest until the doctor says yes.', $3, 'coach')`,
+        [ORG_ID, OTHER_ATHLETE_ID, COACH_ID],
+      );
+
+      const result = await cancel('reg-a1');
+
+      expect(result).toMatchObject({ promoted: { registrationId: 'reg-c1', athleteId: THIRD_ATHLETE_ID } });
+      expect((await row(client, 'reg-b1')).status).toBe('waitlisted');
+      expect((await row(client, 'reg-c1')).status).toBe('registered');
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a waitlisted cancel promotes nobody and leaves the class as it was', async () => {
+    const client = await freshDatabase('sc_cancel_waiting');
+    try {
+      await setCapacity(client, 1);
+      await register(ATHLETE_ID, 'reg-a1');
+      await register(OTHER_ATHLETE_ID, 'reg-b1');
+      const classBefore = await classRow(client);
+
+      expect(await cancel('reg-b1')).toMatchObject({ outcome: 'cancelled', previousStatus: 'waitlisted', promoted: null });
+      expect((await row(client, 'reg-a1')).status).toBe('registered');
+      expect(await classRow(client)).toEqual(classBefore);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a class that has ended takes no registration; one still running does (20A-F2)', async () => {
+    const client = await freshDatabase('sc_ended');
+    try {
+      await client.query(
+        `update pilot.scheduler_classes set start_at = now() - interval '2 hours', end_at = now() - interval '1 hour'
+          where organization_id = $1 and class_id = $2`,
+        [ORG_ID, CLASS_ID],
+      );
+      const before = await classHistory(client);
+      expect(await register(ATHLETE_ID, 'reg-a1')).toEqual({ outcome: 'class_ended' });
+      expect(await classHistory(client)).toEqual(before);
+
+      await client.query(
+        `update pilot.scheduler_classes set end_at = now() + interval '1 hour' where organization_id = $1 and class_id = $2`,
+        [ORG_ID, CLASS_ID],
+      );
+      expect((await register(ATHLETE_ID, 'reg-a1')).outcome).toBe('registered');
+    } finally {
+      await client.end();
+    }
+  });
+
+  describe('through the route', () => {
+    const asCaller = (accountId: string, role: string, athleteId: string | null = null) =>
+      (requirePrincipal as jest.Mock).mockResolvedValue({
+        accountId, role, organizationId: ORG_ID, athleteId, sessionToken: 'token', authProvider: 'microsoft',
+      });
+    const post = async (body: Record<string, unknown>) => {
+      const response = await schedulerPOST(new NextRequest('http://localhost/api/pilot/scheduler', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }));
+      return { status: response.status, body: await response.json() };
+    };
+    const cancelAudits = async (client: Client) => (await client.query(
+      `select entity_id, actor_role, details from pilot.audit_events
+        where organization_id = $1 and details->>'action' = 'class_registration_cancelled'`,
+      [ORG_ID],
+    )).rows;
+
+    test("the athlete cancels their own, with one audit row; another athlete's answers 404 and stays", async () => {
+      const client = await freshDatabase('sc_route');
+      try {
+        await register(ATHLETE_ID, 'reg-a1');
+        await register(OTHER_ATHLETE_ID, 'reg-b1');
+
+        asCaller(ATHLETE_ACCOUNT_ID, 'athlete', ATHLETE_ID);
+        expect(await post({ action: 'cancel_registration', registration_id: 'reg-b1' })).toEqual({ status: 404, body: { error: 'Not found' } });
+        expect((await row(client, 'reg-b1')).status).toBe('registered');
+        expect(await cancelAudits(client)).toEqual([]);
+
+        expect(await post({ action: 'cancel_registration', registration_id: 'reg-a1' }))
+          .toEqual({ status: 200, body: { ok: true, registration_id: 'reg-a1', status: 'cancelled' } });
+        expect((await row(client, 'reg-a1')).status).toBe('cancelled');
+        expect(await cancelAudits(client)).toEqual([{
+          entity_id: 'reg-a1',
+          actor_role: 'athlete',
+          details: { action: 'class_registration_cancelled', athlete_id: ATHLETE_ID, class_id: CLASS_ID, previous_status: 'registered' },
+        }]);
+      } finally {
+        await client.end();
+      }
+    });
+
+    test('a coach is refused and nothing changes', async () => {
+      const client = await freshDatabase('sc_route_coach');
+      try {
+        await register(ATHLETE_ID, 'reg-a1');
+        asCaller(COACH_ID, 'coach');
+
+        expect((await post({ action: 'cancel_registration', registration_id: 'reg-a1' })).status).toBe(403);
+        expect((await row(client, 'reg-a1')).status).toBe('registered');
+      } finally {
+        await client.end();
+      }
+    });
   });
 });

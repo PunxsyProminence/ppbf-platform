@@ -23,6 +23,7 @@ import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/
 import {
   bulkUpsertSchedulerAttendance,
   cancelSchedulerClass,
+  cancelSchedulerRegistration,
   createSchedulerClasses,
   createSchedulerCoachingRequest,
   getSchedulerClassById,
@@ -67,6 +68,7 @@ type SchedulerAction =
   | 'cancel_class'
   | 'restore_class'
   | 'register_class'
+  | 'cancel_registration'
   | 'parent_review_registration'
   | 'request_coaching'
   | 'review_coaching_request'
@@ -529,10 +531,36 @@ function familyClass(item: SchedulerClass & { registered_count: number }): Famil
 type FamilyRegistration = Omit<
   SchedulerRegistration,
   'requested_by_account_id' | 'parent_reviewer_account_id'
->;
+> & {
+  /** Whether cancel_registration would accept it from this reader now (SCHED-1, 22A-F1). */
+  can_cancel: boolean;
+};
 
-function familyRegistration(row: SchedulerRegistration): FamilyRegistration {
+/* WHO MAY CANCEL A CLASS REGISTRATION (SCHED-1 22A-F1; Overwatch GO on PR a,
+   Q1 = A). The family, with the reach register_class gives it: an athlete their
+   own registration, a guardian a linked child's (assertCanActOnAthlete). Staff
+   get no cancel. Only a registered or waitlisted row, only before its class
+   starts, and never on a cancelled class. A family reader's store is already
+   scoped to its own athletes (filterStateForActor), so this reads only the row
+   and its class. cancel_registration enforces the same, on the database clock. */
+function canCancelRegistration(
+  row: Pick<SchedulerRegistration, 'status' | 'class_id'>,
+  classItem: Pick<SchedulerClass, 'status' | 'start_at'> | undefined,
+  nowMs: number,
+): boolean {
+  if (row.status !== 'registered' && row.status !== 'waitlisted') return false;
+  if (!classItem || classItem.status === 'cancelled') return false;
+  const startsMs = parseInstantAsGymTime(classItem.start_at)?.getTime();
+  return startsMs !== undefined && startsMs > nowMs;
+}
+
+function familyRegistration(
+  row: SchedulerRegistration,
+  classItem: Pick<SchedulerClass, 'status' | 'start_at'> | undefined,
+  nowMs: number,
+): FamilyRegistration {
   return {
+    can_cancel: canCancelRegistration(row, classItem, nowMs),
     registration_id: row.registration_id,
     class_id: row.class_id,
     athlete_id: row.athlete_id,
@@ -768,7 +796,11 @@ export async function GET(request: NextRequest) {
     const adults = await adultAthleteIds(actor.organizationId, [
       ...new Set([...filtered.registrations.map((row) => row.athlete_id), ...(actor.role === 'athlete' && actor.athleteId ? [actor.athleteId] : [])]),
     ]);
-    const registrations = (family ? filtered.registrations.map(familyRegistration) : filtered.registrations).map((row) => ({
+    const classById = new Map(filtered.classes.map((item) => [item.class_id, item]));
+    const readAtMs = Date.now();
+    const registrations = (family
+      ? filtered.registrations.map((row) => familyRegistration(row, classById.get(row.class_id), readAtMs))
+      : filtered.registrations).map((row) => ({
       ...row,
       parent_review_applies: !adults.has(row.athlete_id),
     }));
@@ -1133,6 +1165,10 @@ export async function POST(request: NextRequest) {
       if (result.outcome === 'class_cancelled') {
         return NextResponse.json({ error: 'This class was cancelled.' }, { status: 409 });
       }
+      // SCHED-1 (20A-F2): checked under the class row lock, on the database clock.
+      if (result.outcome === 'class_ended') {
+        return NextResponse.json({ error: 'This class has ended.' }, { status: 409 });
+      }
       // A duplicate registration is a caller-visible conflict, not a server
       // fault: thrown here it would carry no jsonError prefix and be masked
       // as a 500, leaving the parent no way to tell they are already signed up.
@@ -1209,6 +1245,68 @@ export async function POST(request: NextRequest) {
         status: result.outcome,
         membership_flags: result.membershipFlags,
       });
+    }
+
+    if (action === 'cancel_registration') {
+      // Who may: canCancelRegistration's comment. Staff never had a cancel and
+      // this adds none (Q1 = A); they are refused before any row is read.
+      if (actor.role !== 'athlete' && actor.role !== 'parent') {
+        throw new Error('Forbidden: only the athlete or their guardian can cancel a class registration');
+      }
+      const registrationId = requiredString(body.registration_id, 'registration_id');
+
+      // A missing id and another family's id answer with the same 404, as
+      // parent_review_registration does: a refusal never confirms an id is
+      // real. Only a refusal is folded in; a failed lookup stays a fault.
+      const registration = await getSchedulerRegistrationById(actor.organizationId, registrationId);
+      if (!registration) {
+        return hiddenNotFound();
+      }
+      try {
+        await assertCanActOnAthlete(actor, registration.athlete_id);
+      } catch (error) {
+        const refused = error instanceof ForbiddenError
+          || (error instanceof Error && error.message.startsWith('Forbidden'));
+        if (refused) return hiddenNotFound();
+        throw error;
+      }
+
+      const now = new Date().toISOString();
+      const result = await cancelSchedulerRegistration(actor.organizationId, registrationId, now);
+      if (result.outcome === 'not_found') {
+        return hiddenNotFound();
+      }
+      if (result.outcome === 'class_cancelled') {
+        return NextResponse.json({ error: 'This class was cancelled.' }, { status: 409 });
+      }
+      if (result.outcome === 'class_started') {
+        return NextResponse.json({ error: 'This class has already started.' }, { status: 409 });
+      }
+      if (result.outcome === 'already_cancelled') {
+        return NextResponse.json({ error: 'This registration is already cancelled.' }, { status: 409 });
+      }
+
+      await auditSchedulerEvent({
+        event_type: 'update',
+        actor_account_id: actor.accountId,
+        actor_role: actor.role,
+        organization_id: actor.organizationId,
+        entity_type: 'scheduler_registration',
+        entity_id: registrationId,
+        details: {
+          action: 'class_registration_cancelled',
+          athlete_id: result.athleteId,
+          class_id: result.classId,
+          previous_status: result.previousStatus,
+          // The waitlisted registration the freed seat went to (Q2 = A).
+          ...(result.promoted
+            ? { promoted_registration_id: result.promoted.registrationId, promoted_athlete_id: result.promoted.athleteId }
+            : {}),
+        },
+        shadow_mirror: false,
+      });
+
+      return NextResponse.json({ ok: true, registration_id: registrationId, status: 'cancelled' });
     }
 
     if (action === 'parent_review_registration') {
