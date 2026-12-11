@@ -393,6 +393,11 @@ export default function AthleteProgressionIntelligencePage() {
   // TRAIN-3 (22C-F11): one id per intended save, kept until that save lands, so a retry after a
   // lost reply is the same completion. A different drill, count or note is a different save.
   const logKeyRef = useRef<{ signature: string; key: string } | null>(null);
+  // Closing the form, or opening another drill's, ends that save: the next Save log is a new log
+  // even if it reads the same. A retry keeps the form open, so it keeps its key.
+  useEffect(() => {
+    logKeyRef.current = null;
+  }, [loggingAssignmentId]);
   // The drill opened from one assignment, if any. GET only -- see useDrillOpener.
   const drillOpener = useDrillOpener();
   const assignmentContextRef = useRef<HTMLElement | null>(null);

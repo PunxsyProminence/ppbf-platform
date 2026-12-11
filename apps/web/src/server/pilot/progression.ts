@@ -729,6 +729,7 @@ export async function recordCompletion(params: {
       `insert into pilot.assignment_completions (
         completion_id, organization_id, assignment_id, athlete_id, completed_at, reps_completed, notes, verification_status
       ) values ($1, $2, $3, $4, $5, $6, $7, 'pending')
+      on conflict (completion_id) do nothing
       returning completion_id, assignment_id, completed_at, reps_completed, notes, verification_status, verified_at`,
       [
         completionId,
@@ -741,6 +742,15 @@ export async function recordCompletion(params: {
         params.notes || '',
       ],
     );
+
+    // Only a client key can meet an existing id, and only on ANOTHER assignment (the
+    // same assignment's repeat was answered above under its lock): refuse, not a 500.
+    if (!result.rows[0]) {
+      throw new ConflictError(
+        'That save id is already used for a different log. Try the save again.',
+        'COMPLETION_KEY_REUSED',
+      );
+    }
 
     await touchAssignmentProgress(client, params.organizationId, params.assignmentId);
 

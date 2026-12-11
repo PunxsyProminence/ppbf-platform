@@ -304,6 +304,17 @@ describe('a completion retried after a lost reply counts once (22C-F11)', () => 
     expect(await completionCount(assignmentId)).toBe(1);
   });
 
+  test('the same key sent for a different assignment is a conflict, not a server error', async () => {
+    const first = await seedOpenAssignment('once-x1', 4);
+    const second = await seedOpenAssignment('once-x2', 4);
+    const key = '99999999-9999-4999-8999-999999999999';
+    await recordCompletion({ organizationId: ORG_ID, assignmentId: first, athleteId: ATHLETE_ID, completionKey: key });
+    await expect(
+      recordCompletion({ organizationId: ORG_ID, assignmentId: second, athleteId: ATHLETE_ID, completionKey: key }),
+    ).rejects.toMatchObject({ code: 'COMPLETION_KEY_REUSED' });
+    expect(await completionCount(second)).toBe(0);
+  });
+
   test('a key already used in another organization is a conflict and stores nothing', async () => {
     const assignmentId = await seedOpenAssignment('once-org', 4);
     const key = '44444444-4444-4444-8444-444444444444';
