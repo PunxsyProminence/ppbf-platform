@@ -422,6 +422,24 @@ describe('one cutoff for every count, and N days is N days (25D-F4)', () => {
     expect(mockQuery.mock.calls[0][1][2]).toBe('2026-10-28');
   });
 
+  test.each([
+    [1, '2026-10-12', '2026-10-12'],
+    [90, '2026-07-15', '2026-08-29'],
+    [365, '2025-10-13', '2026-04-13'],
+  ])('a %i-day window starts on its own Nth gym day', async (days, start, mid) => {
+    await run('2026-10-12T16:00:00Z', days);
+    expect(mockQuery.mock.calls[0][1][2]).toBe(start);
+    expect(mockQuery.mock.calls[2][1][3]).toBe(mid);
+  });
+
+  test('the readiness early/late halves are cut at the gym-local midpoint', async () => {
+    await run('2026-10-12T16:00:00Z', 28);
+    const sql = mockQuery.mock.calls[1][0] as string;
+    expect(sql).toContain("measured_at < ($4::date::timestamp at time zone 'America/New_York')");
+    expect(sql).toContain("measured_at >= ($4::date::timestamp at time zone 'America/New_York')");
+    expect(sql).not.toContain('$4::timestamptz');
+  });
+
   test('readiness is cut at gym-local midnight, not a UTC instant', async () => {
     await run('2026-10-12T16:00:00Z', 7);
     const sql = mockQuery.mock.calls[1][0] as string;
