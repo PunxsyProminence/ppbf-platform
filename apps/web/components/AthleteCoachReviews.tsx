@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
 import { reviewDecisionWords } from '@/src/shared/reviewDecisionWords';
+
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 /*
  * The coach's reviews of the signed-in athlete's own sessions, read only
@@ -85,41 +87,61 @@ function writeSeenPoint(athleteId: string, point: number): void {
 
 const createdMs = (review: Review) => Date.parse(review.createdAt);
 
+const PAGE = 5;
+
+/*
+ * COACHREVIEWS-2: the caller gives every completed session, newest first. The
+ * 5 newest are read first; "Show older reviews" reads the next 5 each press
+ * (one list read per session, the route unchanged). Reads run again on return
+ * to the tab (useRereadOnReturn); reads already held stay drawn meanwhile.
+ */
 export function AthleteCoachReviews({ athleteId, sessions }: { athleteId: string; sessions: ReadonlyArray<{ sessionId: string; label?: string }> }) {
   // Read once per athlete, before anything is written, so this view keeps its New marks.
-  const seenPoint = useMemo(() => (typeof window === 'undefined' ? null : readSeenPoint(athleteId)), [athleteId]);
-  const ids = [athleteId, ...sessions.map((session) => session.sessionId)].join('\u0000');
-  const [held, setHeld] = useState<{ ids: string; reads: Record<string, Read> }>({ ids: '', reads: {} });
-  useEffect(() => {
-    const controller = new AbortController();
-    for (const id of ids.split('\u0000').slice(1)) {
-      void readSession(id, controller.signal).then((read) => {
-        if (controller.signal.aborted) return;
-        setHeld((prev) => ({ ids, reads: { ...(prev.ids === ids ? prev.reads : {}), [id]: read } }));
-      });
-    }
-    return () => controller.abort();
-  }, [ids]);
+  const storedPoint = useMemo(() => (typeof window === 'undefined' ? null : readSeenPoint(athleteId)), [athleteId]);
+  // A browser with no point yet: the first settled read is this view's baseline, so a later arrival is New.
+  const [baseline, setBaseline] = useState<{ athleteId: string; point: number } | null>(null);
+  const seenPoint = storedPoint ?? (baseline?.athleteId === athleteId ? baseline.point : null);
+  const [shown, setShown] = useState<{ athleteId: string; count: number }>({ athleteId, count: PAGE });
+  const count = shown.athleteId === athleteId ? shown.count : PAGE;
+  const visible = sessions.slice(0, count);
+  const hasOlder = sessions.length > count;
+  const visibleKey = visible.map((session) => session.sessionId).join('\u0000');
+  const [held, setHeld] = useState<{ athleteId: string; reads: Record<string, Read> }>({ athleteId: '', reads: {} });
+  const read = useCallback(async (signal: AbortSignal) => {
+    const ids = visibleKey ? visibleKey.split('\u0000') : [];
+    await Promise.all(ids.map(async (id) => {
+      const result = await readSession(id, signal);
+      if (signal.aborted) return;
+      setHeld((prev) => ({ athleteId, reads: { ...(prev.athleteId === athleteId ? prev.reads : {}), [id]: result } }));
+    }));
+  }, [athleteId, visibleKey]);
+  useRereadOnReturn(read);
 
-  const reads = held.ids === ids ? held.reads : {};
-  // The point moves only when every read loaded: a failed session's review must still be New when it loads later.
-  const sessionIds = ids.split('\u0000').slice(1);
-  const settled = sessionIds.length > 0 && sessionIds.every((id) => reads[id]?.state === 'loaded');
+  const reads = held.athleteId === athleteId ? held.reads : {};
+  // The point moves only when every visible read loaded: a failed session's review must still be New when it loads later.
+  const settled = visible.length > 0 && visible.every((session) => reads[session.sessionId]?.state === 'loaded');
   const drawnMax = (() => {
     let max = 0;
-    for (const session of sessions) {
-      const read = reads[session.sessionId];
-      if (read?.state !== 'loaded') continue;
-      for (const review of read.reviews) if (createdMs(review) > max) max = createdMs(review);
+    for (const session of visible) {
+      const r = reads[session.sessionId];
+      if (r?.state !== 'loaded') continue;
+      for (const review of r.reviews) if (createdMs(review) > max) max = createdMs(review);
     }
     return max;
   })();
   useEffect(() => {
     if (!settled) return;
+    if (storedPoint === null && baseline?.athleteId !== athleteId) setBaseline({ athleteId, point: drawnMax });
     if (seenPoint === null || drawnMax > seenPoint) writeSeenPoint(athleteId, drawnMax);
-  }, [settled, seenPoint, drawnMax, athleteId]);
+  }, [settled, storedPoint, baseline, seenPoint, drawnMax, athleteId]);
+  // The last press found nothing: its 5 sessions are all read and none has a review.
+  const lastBatch = count > PAGE ? sessions.slice(count - PAGE, count) : [];
+  const lastBatchEmpty = lastBatch.length > 0 && lastBatch.every((session) => {
+    const r = reads[session.sessionId];
+    return r?.state === 'loaded' && r.reviews.length === 0;
+  });
   const rows: ReactNode[] = [];
-  for (const session of sessions) {
+  for (const session of visible) {
     const read = reads[session.sessionId];
     if (!read || read.state === 'loading') continue;
     const label = session.label;
@@ -145,11 +167,17 @@ export function AthleteCoachReviews({ athleteId, sessions }: { athleteId: string
       );
     }
   }
-  if (rows.length === 0) return null;
+  if (rows.length === 0 && !hasOlder && !lastBatchEmpty) return null;
   return (
     <section className="space-y-[var(--s2)]" aria-label="Coach reviews of your sessions">
       <p className="t-label">Coach Reviews</p>
       <ul className="space-y-[var(--s3)]">{rows}</ul>
+      {lastBatchEmpty ? <p className="t-body text-[color:var(--bone-300)]">No reviews in the next older sessions.</p> : null}
+      {hasOlder ? (
+        <button type="button" className="t-label" onClick={() => setShown({ athleteId, count: count + PAGE })}>
+          Show older reviews
+        </button>
+      ) : null}
     </section>
   );
 }

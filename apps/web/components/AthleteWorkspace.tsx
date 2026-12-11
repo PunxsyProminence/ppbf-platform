@@ -1604,7 +1604,8 @@ export default function AthleteWorkspace() {
   const noteSendFailed = notesSaveState === 'failed'
     && notesFailedDraft === notesDraft
     && noteAction !== null;
-  const recentSessions = storedSessions.filter((session) => session.completed).slice(0, 5);
+  const completedSessions = storedSessions.filter((session) => session.completed);
+  const recentSessions = completedSessions.slice(0, 5);
   // The answer for the session that is open now, or null. See postSessionEffort.
   const answeredEffort = postSessionEffort !== null && activeSessionRecord !== null
     && postSessionEffort.sessionId === activeSessionRecord.sessionId
@@ -3959,7 +3960,7 @@ export default function AthleteWorkspace() {
                     {backendAthleteId ? (
                       <AthleteCoachReviews
                         athleteId={backendAthleteId}
-                        sessions={recentSessions.map((session) => ({ sessionId: session.sessionId, label: formatCalendarDay(session.date) }))}
+                        sessions={completedSessions.map((session) => ({ sessionId: session.sessionId, label: formatCalendarDay(session.date) }))}
                       />
                     ) : null}
                   </div>

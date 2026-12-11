@@ -14,7 +14,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { AthleteCoachReviews } from './AthleteCoachReviews';
 
@@ -85,7 +85,7 @@ test('one session failing does not hide another\'s review', async () => {
 test('the athlete workspace mounts the reviews under Your Last Sessions', () => {
   const source = readFileSync(join(__dirname, 'AthleteWorkspace.tsx'), 'utf8');
   expect(source).toContain("from './AthleteCoachReviews'");
-  expect(source).toMatch(/<AthleteCoachReviews[\s\S]{0,200}recentSessions\.map/);
+  expect(source).toMatch(/<AthleteCoachReviews[\s\S]{0,200}completedSessions\.map/);
   expect(source).toMatch(/<AthleteCoachReviews\s+athleteId=\{backendAthleteId\}/);
 });
 
@@ -170,4 +170,63 @@ test('a failed session holds the point back, so its older review is New when it 
   render(<AthleteCoachReviews athleteId="ath-1" sessions={two} />);
   await waitFor(() => expect(text()).toContain('Coach Lee'));
   expect(document.querySelectorAll('strong').length).toBe(2);
+});
+
+// COACHREVIEWS-2: every review reachable, and a new one appears after a return.
+const many = (n: number) => Array.from({ length: n }, (_v, i) => ({ sessionId: `m${i + 1}`, label: `Day ${i + 1}` }));
+const returnToTab = () => act(async () => { window.dispatchEvent(new Event('focus')); });
+
+test('a review on the 7th session is reached with Show older reviews, 5 sessions at a time', async () => {
+  answers.m7 = { status: 200, body: { items: [row({ review_id: 'r7', session_id: 'm7', coach_name: 'Coach Old' })] } };
+  for (let i = 1; i <= 6; i += 1) answers[`m${i}`] = { status: 200, body: { items: [] } };
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={many(7)} />);
+  await waitFor(() => expect(urls).toHaveLength(5));
+  expect(text()).not.toContain('Coach Old');
+  fireEvent.click(screen.getByRole('button', { name: 'Show older reviews' }));
+  await waitFor(() => expect(text()).toContain('Coach Old'));
+  expect(urls.some((u) => u.endsWith('session_id=m7'))).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Show older reviews' })).toBeNull();
+});
+
+test('a press that finds nothing says so', async () => {
+  for (let i = 1; i <= 7; i += 1) answers[`m${i}`] = { status: 200, body: { items: [] } };
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={many(7)} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Show older reviews' }));
+  await waitFor(() => expect(text()).toContain('No reviews in the next older sessions.'));
+});
+
+test('a review that arrives while the screen is open appears after a return, marked New', async () => {
+  window.localStorage.setItem(SEEN('ath-1'), String(Date.parse('2026-12-01T15:00:00Z')));
+  answers.s1 = { status: 200, body: { items: [row()] } };
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={one} />);
+  await waitFor(() => expect(text()).toContain('Coach Dana'));
+  answers.s1 = { status: 200, body: { items: [row(), row({ review_id: 'r2', coach_name: 'Coach Lee', created_at: '2026-12-09T10:00:00Z' })] } };
+  await new Promise((r) => setTimeout(r, 1100));
+  await returnToTab();
+  await waitFor(() => expect(text()).toContain('Coach Lee'));
+  expect(document.querySelectorAll('strong').length).toBe(1);
+});
+
+test('first time on a browser: a review that arrives after a return is still New', async () => {
+  answers.s1 = { status: 200, body: { items: [row()] } };
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={one} />);
+  await waitFor(() => expect(window.localStorage.getItem(SEEN('ath-1'))).not.toBeNull());
+  answers.s1 = { status: 200, body: { items: [row(), row({ review_id: 'r2', coach_name: 'Coach Lee', created_at: '2026-12-09T10:00:00Z' })] } };
+  await new Promise((r) => setTimeout(r, 1100));
+  await returnToTab();
+  await waitFor(() => expect(text()).toContain('Coach Lee'));
+  expect(text()).toContain('New ·');
+  expect(document.querySelectorAll('strong').length).toBe(1);
+});
+
+test('a failed re-read shows the failed line for that session and keeps the other', async () => {
+  answers.s1 = { status: 200, body: { items: [row()] } };
+  answers.s2 = { status: 200, body: { items: [row({ review_id: 'r2', session_id: 's2', coach_name: 'Coach Lee' })] } };
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={[{ sessionId: 's1' }, { sessionId: 's2' }]} />);
+  await waitFor(() => expect(text()).toContain('Coach Lee'));
+  answers.s1 = { status: 500, body: {} };
+  await new Promise((r) => setTimeout(r, 1100));
+  await returnToTab();
+  await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(1));
+  expect(text()).toContain('Coach Lee');
 });
