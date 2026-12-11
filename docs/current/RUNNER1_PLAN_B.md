@@ -83,11 +83,11 @@ No launch job declares an environment. None adds an approval, and no work job lo
 
 | What | Held by |
 |---|---|
-| Every step of every work job, the job env, `timeout-minutes`, job `permissions`, `if` | Named test: each work job's text, minus its `needs:` and `runs-on:` lines, hashes equal to main `92d6afc8`'s (SHA-256 pins) |
-| Each file outside its jobs: `on:`, inputs, `permissions:`, `concurrency:`, env | Named test: preamble hash pins from main |
+| Every step of every work job, the job env, `timeout-minutes`, job `permissions`, `if` | Revert check in the PR evidence: each file, with its launch job and its work job's `needs:` line removed and `runs-on: ubuntu-latest` restored, is byte-identical to main `92d6afc8`'s. **Changed in the build:** the plan had SHA-256 pins in the test, but whole-file pins would fail every later edit by another lane, so the check runs once per PR and is recorded there. |
+| Each file outside its jobs: `on:`, inputs, `permissions:`, `concurrency:`, env | The same revert check |
 | `environment:` lines | Named test: each file's environment lines are the same set, on the same job, as on main. None is on a launch job |
 | Behaviour with `PPBF_AZURE_DB_RUNNER` unset | Named test runs each launch's route step under bash: unset, `''` or `false` give `azure=false`, so the gated steps skip and `runs-on` falls back to `"ubuntu-latest"`. The work job then runs where it ran before, with the same steps |
-| Secret scope | No `secrets.` reference is added or moved; the named test counts each file's `secrets.` references against main |
+| Secret scope | The work job's secret references are unchanged (revert check). Each launch job reads only `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` for its Azure login, as every launch job on main does (named test). **Corrected in the build:** the plan first said no `secrets.` reference is added. |
 | The guard refuses release-one-approval's `staging` job | Unchanged; `ghRunnerImage.test.ts:97` |
 
 ## Tests that change (OBSERVED: each asserts today's layout)
