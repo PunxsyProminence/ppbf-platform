@@ -2,12 +2,14 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { ValidationError } from '@/src/server/pilot/errors';
-import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { hiddenNotFound, jsonError, parseSafeLimit, requirePrincipal } from '@/src/server/pilot/http';
 import { medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import {
+  ATTEMPT_PAGE_DEFAULT,
+  ATTEMPT_PAGE_MAX,
   isAttemptContextType,
   isAttemptMetricKind,
-  listAttempts,
+  listAttemptsPage,
   MAX_PARTIAL_TEXT_LENGTH,
   recordAttempt,
 } from '@/src/server/pilot/trainingAttempts';
@@ -42,8 +44,30 @@ export async function GET(request: NextRequest) {
       throw new ValidationError('Unknown metric_kind.');
     }
 
-    const items = await listAttempts(principal.organizationId, athleteId, { metricKind });
-    return NextResponse.json({ items });
+    // CAPS-1: "Show older". The cursor is the last row the reader holds; both
+    // halves or neither. The access check above has already passed.
+    const beforeAt = request.nextUrl.searchParams.get('before_at');
+    const beforeId = request.nextUrl.searchParams.get('before_id');
+    if ((beforeAt === null) !== (beforeId === null)) {
+      throw new ValidationError('before_at and before_id go together.');
+    }
+    let before: { attemptedAt: string; attemptId: string } | undefined;
+    if (beforeAt !== null && beforeId !== null) {
+      const when = new Date(beforeAt);
+      if (beforeAt.trim() === '' || beforeId.trim() === '' || Number.isNaN(when.getTime())) {
+        throw new ValidationError('before_at must be a date and before_id an attempt id.');
+      }
+      before = { attemptedAt: when.toISOString(), attemptId: beforeId };
+    }
+    const limit = parseSafeLimit(request.nextUrl.searchParams.get('limit'), ATTEMPT_PAGE_DEFAULT, ATTEMPT_PAGE_MAX);
+    if (limit === null) throw new ValidationError('Invalid limit parameter.');
+
+    const { items, hasMore } = await listAttemptsPage(principal.organizationId, athleteId, {
+      metricKind,
+      limit,
+      before,
+    });
+    return NextResponse.json({ items, has_more: hasMore });
   } catch (error) {
     return jsonError(error);
   }
