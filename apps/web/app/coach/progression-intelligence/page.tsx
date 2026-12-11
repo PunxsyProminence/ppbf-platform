@@ -426,6 +426,8 @@ export default function CoachProgressionIntelligencePage() {
     setNewGap(EMPTY_GAP);
     setShowAssignForm(false);
     setAssignForm(EMPTY_ASSIGN);
+    // 21C-F6: an open "Why?" row belongs to the athlete it was opened for; coming back shows it closed.
+    setOpenWhy(new Set());
     selectedAthleteRef.current = athleteId;
     setSelectedAthlete(athleteId);
   };

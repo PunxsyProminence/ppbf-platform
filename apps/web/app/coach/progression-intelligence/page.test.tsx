@@ -3511,4 +3511,24 @@ describe('21C-F1 / 21C-F4 / 21C-F6: the athlete on screen owns the screen', () =
     expect(within(screen.getByTestId('gap-why-gap-2')).getByText('Average readiness: 2.2')).toBeTruthy();
     expect(within(screen.getByTestId('gap-why-gap-2')).queryByText('Reading…')).toBeNull();
   });
+
+  test('21C-F6: coming back to the first athlete after a dropped "Why?" reply shows the row closed, and asking again reads it', async () => {
+    const world = fresh();
+    world.whyGate = gate();
+    await start(world);
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await press('Why?');
+    await pick(B);
+    await screen.findByText('Guard drops after the third round.');
+    await act(async () => {
+      world.whyGate?.open();
+    });
+    await pick(A);
+    await screen.findByText('Rear foot stays flat through the cross.');
+    expect(screen.queryByTestId('gap-why-gap-1')).toBeNull();
+
+    await press('Why?');
+    const why = await screen.findByTestId('gap-why-gap-1');
+    await within(why).findByText('Average readiness: 1.1');
+  });
 });
