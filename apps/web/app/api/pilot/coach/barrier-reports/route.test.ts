@@ -46,6 +46,7 @@ function barrierReport(athleteId: string) {
     note_type: 'transportation_barrier',
     note_text: 'We lost our ride on Tuesdays.',
     created_at: '2026-08-10T10:00:00.000Z',
+    athlete_is_adult: false,
   };
 }
 
@@ -152,4 +153,21 @@ test('caps the requested limit', async () => {
   await GET(request('http://localhost/api/pilot/coach/barrier-reports?limit=5000'));
 
   expect(mockListReports).toHaveBeenCalledWith('org-1', ['ath-1'], 50);
+});
+
+// ADULTWORDS-2 (21I-F3): the route passes the derived boolean through unchanged and adds no date of birth.
+test('passes athlete_is_adult through and the response carries no date of birth', async () => {
+  mockRequirePrincipal.mockResolvedValueOnce(principal());
+  mockListAthletes.mockResolvedValueOnce(['ath-1', 'ath-2']);
+  mockListReports.mockResolvedValueOnce({
+    reports: [{ ...barrierReport('ath-1'), athlete_is_adult: true }, barrierReport('ath-2')],
+    truncated: false,
+  });
+
+  const response = await GET(request());
+
+  const text = await response.text();
+  const payload = JSON.parse(text) as { barrierReports: Array<{ athlete_id: string; athlete_is_adult: boolean }> };
+  expect(payload.barrierReports.map((r) => [r.athlete_id, r.athlete_is_adult])).toEqual([['ath-1', true], ['ath-2', false]]);
+  expect(text).not.toMatch(/dob|birth/i);
 });
