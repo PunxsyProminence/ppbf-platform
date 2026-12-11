@@ -438,6 +438,162 @@ function WhatToScorePanel() {
   );
 }
 
+// EDIT, PROPOSE AND RETIRE ON A GYM-WRITTEN DRILL (DRILLSCREEN-1, 26A-F3). The
+// controls the server already accepts for a drill with no reference: PATCH
+// /api/pilot/drills (edit; active: false retires) and POST
+// /api/pilot/drills/proposals. Both routes admit coach, organization_admin and
+// admin, the roles `canEdit` names, so the page offers them to exactly those.
+// Only changed fields are sent; a refusal is shown in the server's words.
+type GymDrillMode = 'edit' | 'propose' | null;
+
+function cueList(text: string): string[] {
+  return text.split('\n').map((cue) => cue.trim()).filter(Boolean);
+}
+
+function GymDrillControls({ drill, disabled, onBusy, onChanged }: {
+  readonly drill: Drill;
+  readonly disabled: boolean;
+  readonly onBusy: (busy: boolean) => void;
+  readonly onChanged: () => Promise<void>;
+}) {
+  const [mode, setMode] = useState<GymDrillMode>(null);
+  const [name, setName] = useState(drill.name);
+  const [category, setCategory] = useState(drill.category);
+  const [focus, setFocus] = useState(drill.focus);
+  const [difficulty, setDifficulty] = useState<string>(drill.difficulty);
+  const [cueText, setCueText] = useState(drill.cues.join('\n'));
+  const [rationale, setRationale] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const inFlight = useRef(false);
+  const id = drill.drill_id;
+
+  function open(next: GymDrillMode) {
+    setName(drill.name);
+    setCategory(drill.category);
+    setFocus(drill.focus);
+    setDifficulty(drill.difficulty);
+    setCueText(drill.cues.join('\n'));
+    setRationale('');
+    setError('');
+    setNotice('');
+    setMode(next);
+  }
+
+  /** What changed, in the shape both routes take. */
+  function changes(): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    if (name.trim() !== drill.name) out.name = name.trim();
+    if (category.trim() !== drill.category) out.category = category.trim();
+    if (focus.trim() !== drill.focus) out.focus = focus.trim();
+    if (difficulty !== drill.difficulty) out.difficulty = difficulty;
+    const cues = cueList(cueText);
+    if (JSON.stringify(cues) !== JSON.stringify(drill.cues)) out.cues = cues;
+    return out;
+  }
+
+  async function send(url: string, method: 'PATCH' | 'POST', body: unknown, failed: string): Promise<boolean> {
+    if (inFlight.current) return false;
+    inFlight.current = true;
+    setBusy(true);
+    onBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await fetch(`${apiBase()}${url}`, {
+        method,
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) throw new Error(payload.error || failed);
+      return true;
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : failed);
+      return false;
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+      onBusy(false);
+    }
+  }
+
+  async function save() {
+    const changed = changes();
+    if (Object.keys(changed).length === 0) { setError('Nothing was changed.'); return; }
+    if (mode === 'edit') {
+      if (!await send('/api/pilot/drills', 'PATCH', { drill_id: id, ...changed }, 'The drill could not be saved.')) return;
+      setMode(null);
+      await onChanged();
+    } else {
+      if (!rationale.trim()) { setError('A proposal needs a reason.'); return; }
+      if (!await send('/api/pilot/drills/proposals', 'POST',
+        { based_on_drill_id: id, rationale: rationale.trim(), proposed_change: changed }, 'The proposal could not be sent.')) return;
+      setMode(null);
+      setNotice('Proposed. It is waiting for review.');
+      await onChanged();
+    }
+  }
+
+  async function retire() {
+    if (!await send('/api/pilot/drills', 'PATCH', { drill_id: id, active: false }, 'The drill could not be retired.')) return;
+    await onChanged();
+  }
+
+  const fieldId = (key: string) => `gym-drill-${key}-${id}`;
+  return (
+    <div className="mt-[var(--s3)]">
+      {mode === null ? (
+        <div className="flex flex-wrap gap-[var(--s3)]">
+          <button type="button" className="btn btn--ghost" disabled={disabled || busy} onClick={() => open('edit')} aria-label={`Edit: ${drill.name}`}>Edit</button>
+          <button type="button" className="btn btn--ghost" disabled={disabled || busy} onClick={() => open('propose')} aria-label={`Propose a change: ${drill.name}`}>Propose a change</button>
+          <button type="button" className="btn btn--ghost" disabled={disabled || busy} onClick={() => void retire()} aria-label={`Retire: ${drill.name}`}>{busy ? 'Saving…' : 'Retire'}</button>
+          <p className="t-body basis-full">Retiring stops new assignments. Assigned work that is still open keeps its instructions.</p>
+        </div>
+      ) : (
+        <form className="space-y-[var(--s3)]" aria-label={`${mode === 'edit' ? 'Edit' : 'Propose a change'} form: ${drill.name}`} onSubmit={(event) => { event.preventDefault(); void save(); }}>
+          <div className="field">
+            <label htmlFor={fieldId('name')} className="t-label">Name</label>
+            <input id={fieldId('name')} value={name} onChange={(e) => setName(e.target.value)} className="input input--kiosk" />
+          </div>
+          <div className="field">
+            <label htmlFor={fieldId('category')} className="t-label">Category</label>
+            <input id={fieldId('category')} value={category} onChange={(e) => setCategory(e.target.value)} className="input input--kiosk" />
+          </div>
+          <div className="field">
+            <label htmlFor={fieldId('focus')} className="t-label">What it is for</label>
+            <textarea id={fieldId('focus')} value={focus} onChange={(e) => setFocus(e.target.value)} rows={2} className="textarea input--kiosk" />
+          </div>
+          <div className="field">
+            <label htmlFor={fieldId('cues')} className="t-label">Coaching cues, one per line</label>
+            <textarea id={fieldId('cues')} value={cueText} onChange={(e) => setCueText(e.target.value)} rows={4} className="textarea input--kiosk font-mono" />
+          </div>
+          <div className="field">
+            <label htmlFor={fieldId('difficulty')} className="t-label">Difficulty</label>
+            <select id={fieldId('difficulty')} value={difficulty} onChange={(e) => setDifficulty(e.target.value)} className="select input--kiosk">
+              {DIFFICULTIES.map((level) => <option key={level} value={level}>{level}</option>)}
+            </select>
+          </div>
+          {mode === 'propose' && (
+            <div className="field">
+              <label htmlFor={fieldId('rationale')} className="t-label">Why this change</label>
+              <textarea id={fieldId('rationale')} value={rationale} onChange={(e) => setRationale(e.target.value)} rows={2} className="textarea input--kiosk" />
+            </div>
+          )}
+          <div className="flex flex-wrap gap-[var(--s3)]">
+            <button type="submit" className="btn btn--primary" disabled={busy}>{busy ? 'Saving…' : mode === 'edit' ? 'Save' : 'Send proposal'}</button>
+            <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => setMode(null)}>Cancel</button>
+          </div>
+        </form>
+      )}
+      {error && <p role="alert" className="t-body mt-[var(--s3)] font-semibold text-[color:var(--bone-100)]"><span aria-hidden="true">▲</span> <span>{error}</span></p>}
+      {notice && <p role="status" className="t-body mt-[var(--s3)]">{notice}</p>}
+    </div>
+  );
+}
+
 function CoachDrillLibrary() {
   const [drills, setDrills] = useState<Drill[]>([]);
   const [loading, setLoading] = useState(true);
@@ -490,6 +646,7 @@ function CoachDrillLibrary() {
   // and whether its save -- the request and the re-reads after it -- is running.
   const [editingId, setEditingId] = useState('');
   const [editBusy, setEditBusy] = useState(false);
+  const [gymDrillBusy, setGymDrillBusy] = useState(false);
   // A "Looks right" press that did not land: the server's words, or that its outcome is not known.
   // Shown beside the opened drill, and focused, so a coach sees it where they pressed.
   const [looksRightError, setLooksRightError] = useState('');
@@ -635,7 +792,7 @@ function CoachDrillLibrary() {
   // actions are disabled. Its notice, its alert, its re-read detail and its
   // focus move all describe THAT action on THAT drill, so none of them may
   // land on another drill or be mixed up with a second action.
-  const actionInFlight = promotingReferenceId !== '' || changingLifecycle || markingFloorTestedId !== '' || editBusy || savingHomeSafe;
+  const actionInFlight = promotingReferenceId !== '' || changingLifecycle || markingFloorTestedId !== '' || editBusy || savingHomeSafe || gymDrillBusy;
   // While the Edit form is open, Cancel is its one way out: Back and every
   // control that opens a drill would close it and drop what the coach typed.
   const leavingLocked = actionInFlight || editingId !== '';
@@ -1658,6 +1815,15 @@ function CoachDrillLibrary() {
                       </li>
                     ))}
                   </ul>
+                )}
+                {canEdit && !drill.reference_drill_id && (
+                  <GymDrillControls
+                    key={drill.drill_id}
+                    drill={drill}
+                    disabled={leavingLocked}
+                    onBusy={setGymDrillBusy}
+                    onChanged={async () => { await Promise.all([load(), loadWaiting()]); }}
+                  />
                 )}
                 <button
                   type="button"
