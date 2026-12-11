@@ -6,7 +6,7 @@ import { formatGymDateShort, formatGymDateTimeShort } from '@/src/lib/gymTime';
 
 // GAIN-1 (CAP-G-013): "After a miss: beyond the best recorded before it" on the
 // coach attempt log. It renders only the rows the page already loaded for the
-// athlete on screen (the attempts GET's newest 50, behind the page's existing
+// athlete on screen (the attempts the page has loaded, behind the page's existing
 // gate); it fetches nothing and writes nothing. What happened, never why: no
 // cause, score, rate, verdict or label. The rule is in src/lib/beyondBest.ts.
 
@@ -101,19 +101,21 @@ export default function CoachBeyondBest({ athleteId, attempts }: { athleteId: st
   // As RECOVER-1: a row without its reviewed result cannot be read as made or missed.
   const unreadable = attempts.some((row) => row.effective_made === undefined);
   const entries = unreadable ? [] : buildBeyondBestEntries(attempts, athleteId);
+  // How many of this athlete's attempts were read (other athletes' rows are not read).
+  const readCount = attempts.filter((row) => row.athlete_id == null || row.athlete_id === athleteId).length;
   return (
     <section className="mat-leather mt-[var(--s5)] rounded-[var(--r-lg)] p-[var(--s4)]" aria-labelledby="beyond-best-heading">
       <h2 id="beyond-best-heading" className="t-label">After a miss: beyond the best recorded before it</h2>
       <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
         Each missed attempt below, this athlete&apos;s best at the same metric and place recorded before it, and the
-        first later attempt that went beyond that best. From the {attempts.length} {attempts.length === 1 ? 'attempt' : 'attempts'} read for this athlete: a best recorded
+        first later attempt that went beyond that best. From the {readCount} {readCount === 1 ? 'attempt' : 'attempts'} read for this athlete: a best recorded
         before them is not counted. Disputed and partly done attempts set no best and do not count as going beyond
         it. What happened, not why.
       </p>
       {unreadable ? (
         <p className="t-body mt-[var(--s3)]">Not shown: these attempts came without their reviewed result.</p>
       ) : entries.length === 0 ? (
-        <p className="t-body mt-[var(--s3)]">No missed attempts in the {attempts.length} {attempts.length === 1 ? 'attempt' : 'attempts'} read for this athlete.</p>
+        <p className="t-body mt-[var(--s3)]">No missed attempts in the {readCount} {readCount === 1 ? 'attempt' : 'attempts'} read for this athlete.</p>
       ) : (
         <ul className="mt-[var(--s3)] space-y-[var(--s2)]">
           {entries.map((entry) => {

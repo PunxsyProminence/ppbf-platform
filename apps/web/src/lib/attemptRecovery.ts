@@ -9,7 +9,8 @@
 //   abstains), the verdict falseProgress.ts already counts. Where it is empty and
 //   the effective target and achieved are both present, it is read from them by
 //   the row's direction (the same comparison as trainingAttempts.computeMade).
-// - a partly-done attempt is neither a make nor a miss (FAIL-1, Q2 A on #2495);
+// - a partly-done attempt is neither a make nor a miss (FAIL-1, Q2 A on #2495),
+//   unless a coach has corrected it: the correction replaces the mark (ATTREAD-1);
 //   so are a measurement (no target) and a disputed attempt. A neither attempt
 //   still counts as an attempt in between.
 // - "the same thing": same athlete, metric, direction, context type and context id.

@@ -101,7 +101,8 @@ describe('CoachBeyondBest', () => {
 
   test("another athlete's rows are not shown", () => {
     render(<CoachBeyondBest athleteId="ath-1" attempts={[attempt({ athlete_id: 'ath-2' })]} />);
-    expect(screen.getByText('No missed attempts in the 1 attempt read for this athlete.')).toBeTruthy();
+    // The other athlete's row is not read, so it is not counted.
+    expect(screen.getByText('No missed attempts in the 0 attempts read for this athlete.')).toBeTruthy();
   });
 
   test('says how many attempts were read, however many Show older loaded', () => {
