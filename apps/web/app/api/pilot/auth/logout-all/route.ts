@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { revokeOwnSessionsInOrganization } from '@/src/server/pilot/auth';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { sanitizedSqlState } from '@/src/server/pilot/db';
 import { PILOT_SESSION_COOKIE } from '@/src/server/pilot/env';
 import { jsonError, requirePrincipalForSignOut } from '@/src/server/pilot/http';
 
@@ -47,6 +48,21 @@ export const runtime = 'nodejs';
  * serves no data, so requirePrincipal's bootstrap-PIN stop protects nothing
  * here (http.ts).
  */
+// Every session is already revoked when this runs, so a lost audit row must
+// not turn a done sign-out into an error with the dead cookie left in place
+// (review 21G-F4). Same non-fatal shape as auth/login's auditLoginEvent: the
+// row is still attempted, and a failure logs only a fixed event name and a
+// valid SQLSTATE.
+async function auditLogoutAllEvent(event: Parameters<typeof writePilotAuditEvent>[0]): Promise<void> {
+  try {
+    await writePilotAuditEvent(event);
+  } catch (error) {
+    const rawCode = error && typeof error === 'object' && 'code' in error ? (error as { code: unknown }).code : undefined;
+    const code = sanitizedSqlState(rawCode);
+    console.error({ event: 'pilot-auth-logout-all-audit-write-failed', ...(code ? { code } : {}) });
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     const principal = await requirePrincipalForSignOut(request);
@@ -59,8 +75,9 @@ export async function POST(request: NextRequest) {
     /* After the revocation, matching the admin route's ordering rather than
        inventing a different one. The principal is already in memory, so the
        record is written from resolved values and not from a re-read of rows
-       whose sessions have just been revoked. */
-    await writePilotAuditEvent({
+       whose sessions have just been revoked. A revoke that throws never gets
+       here: it answers an error and the device stays signed in. */
+    await auditLogoutAllEvent({
       event_type: 'update',
       actor_account_id: principal.accountId,
       actor_role: principal.role,

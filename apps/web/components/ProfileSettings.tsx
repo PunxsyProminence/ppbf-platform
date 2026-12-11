@@ -38,6 +38,8 @@ type Saving = 'idle' | 'saving' | 'saved' | 'failed';
 
 const PANEL = 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]';
 const HEADING = 't-eyebrow';
+// Sign out everywhere with no answer to read: neither "signed out" nor "still signed in" (21G-F4).
+const SIGN_OUT_UNCONFIRMED = 'Could not confirm the sign-out. Try again.';
 const HELP = 'text-[length:var(--t-xs)] text-[color:var(--bone-400)] leading-[1.5]';
 const CHOICE_BASE =
   'inline-flex min-h-[var(--tap)] items-center gap-[var(--s3)] rounded-[var(--r-sm)] border-2 px-[var(--s4)] '
@@ -201,13 +203,23 @@ export default function ProfileSettings() {
         credentials: 'include',
       });
       const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!response.ok || !payload.ok) {
+      /* Review 21G-F4: the route now answers ok once the sessions are revoked,
+         even if its audit row was lost, so an error answer here means the
+         revoke itself did not happen and "still signed in" is true. An OK
+         answer whose body did not arrive, or no answer at all, leaves this
+         screen unable to know, and it says only that (Overwatch, #2572). */
+      if (!response.ok) {
         setSignOutEverywhereError(payload.error ?? 'That did not sign you out. You are still signed in here.');
         setSigningOutEverywhere(false);
         return;
       }
+      if (!payload.ok) {
+        setSignOutEverywhereError(SIGN_OUT_UNCONFIRMED);
+        setSigningOutEverywhere(false);
+        return;
+      }
     } catch {
-      setSignOutEverywhereError('That did not sign you out. You are still signed in here.');
+      setSignOutEverywhereError(SIGN_OUT_UNCONFIRMED);
       setSigningOutEverywhere(false);
       return;
     }

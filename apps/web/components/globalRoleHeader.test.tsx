@@ -702,7 +702,7 @@ describe('/wall: a way out for whoever is signed in, and nothing for the TV', ()
     expect(screen.getAllByRole('button')).toHaveLength(1);
   });
 
-  it('signs out from /wall the way the bar does', () => {
+  it('signs out from /wall the way the bar does', async () => {
     const fetchMock = jest.fn(async () => ({ ok: true, status: 200, json: async () => ({}) } as unknown as Response));
     global.fetch = fetchMock as unknown as typeof fetch;
     renderAs('athlete');
@@ -715,7 +715,148 @@ describe('/wall: a way out for whoever is signed in, and nothing for the TV', ()
       expect.stringContaining('/api/pilot/auth/logout'),
       expect.objectContaining({ method: 'POST', credentials: 'include', keepalive: true }),
     );
+    // The exit now waits for the server's answer (review 21G-F3).
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/login'));
     expect(mockClearRoleSession).toHaveBeenCalled();
-    expect(mockReplace).toHaveBeenCalledWith('/login');
+  });
+});
+
+/* Review 21G-F3. Logout used to fire the request and leave for /login whatever
+   came back, so a sign-out the server refused (the session still alive in the
+   HttpOnly cookie) was shown as done. It now waits: OK or 401 is done (the
+   same rule as the gym tablet's idle sign-out, src/lib/signOut.ts); a refusal
+   keeps this device signed in and says so; no answer at all says only that
+   the sign-out could not be confirmed (Overwatch, #2572). */
+describe('Logout waits for the server and says what really happened (21G-F3)', () => {
+  const originalFetch = global.fetch;
+  let logoutAnswers: Array<() => Promise<Response>>;
+  let logoutCalls: number;
+
+  beforeEach(() => {
+    logoutAnswers = [];
+    logoutCalls = 0;
+    global.fetch = jest.fn(async (url: RequestInfo | URL) => {
+      if (String(url).includes('/api/pilot/auth/logout')) {
+        logoutCalls += 1;
+        const next = logoutAnswers.shift();
+        if (next) return next();
+        return { ok: true, status: 200, json: async () => ({ ok: true }) } as unknown as Response;
+      }
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  const answer = (status: number) => async () =>
+    ({ ok: status >= 200 && status < 300, status, json: async () => ({}) } as unknown as Response);
+
+  async function pressLogout() {
+    await act(async () => {
+      screen.getByRole('button', { name: 'Logout' }).click();
+    });
+  }
+
+  it('an OK answer clears this device and goes to /login', async () => {
+    logoutAnswers.push(answer(200));
+    renderAs('coach');
+
+    await pressLogout();
+
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/login'));
+    expect(mockClearRoleSession).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a 401 (no session left to end) counts as signed out', async () => {
+    logoutAnswers.push(answer(401));
+    renderAs('athlete');
+
+    await pressLogout();
+
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/login'));
+    expect(mockClearRoleSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('a refused sign-out keeps this device signed in and says so, with the mark', async () => {
+    logoutAnswers.push(answer(500));
+    renderAs('coach');
+
+    await pressLogout();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('That did not sign you out. You are still signed in here.');
+    expect(alert.textContent).toContain('\u25b2');
+    expect(mockClearRoleSession).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect((screen.getByRole('button', { name: 'Logout' }) as HTMLButtonElement).disabled).toBe(false);
+
+    // Pressed again and done this time: the device leaves.
+    logoutAnswers.push(answer(200));
+    await pressLogout();
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/login'));
+    expect(mockClearRoleSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('no answer at all says only that the sign-out could not be confirmed', async () => {
+    logoutAnswers.push(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    renderAs('parent');
+
+    await pressLogout();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Could not confirm the sign-out. Try again.');
+    expect(alert.textContent).not.toMatch(/signed (in|out)/i);
+    expect(mockClearRoleSession).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('a refusal on /wall is said on the wall exit itself', async () => {
+    mockUsePathname.mockReturnValue('/wall');
+    logoutAnswers.push(answer(503));
+    renderAs('athlete');
+
+    await pressLogout();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.closest('[data-wall-session-exit]')).not.toBeNull();
+    expect(alert.textContent).toContain('You are still signed in here.');
+    expect(mockClearRoleSession).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('a second press while the first is out sends no second request', async () => {
+    let release: (value: Response) => void = () => {};
+    logoutAnswers.push(() => new Promise<Response>((resolve) => { release = resolve; }));
+    renderAs('coach');
+
+    await pressLogout();
+    expect((screen.getByRole('button', { name: 'Logout' }) as HTMLButtonElement).disabled).toBe(true);
+    await pressLogout();
+    expect(logoutCalls).toBe(1);
+
+    await act(async () => {
+      release({ ok: true, status: 200, json: async () => ({}) } as unknown as Response);
+    });
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/login'));
+  });
+
+  it('a later session on this device does not inherit the last one\'s failure line', async () => {
+    logoutAnswers.push(answer(500));
+    mockSnapshot.mockReturnValue({ role: 'coach', expiresAt: Date.now() + 60_000 } as never);
+    const { rerender } = render(<GlobalRoleHeader />);
+    await pressLogout();
+    await screen.findByRole('alert');
+
+    // The same mounted bar (it lives in the layout) now reads someone else's
+    // session from the cache, e.g. after the idle sign-out and a new sign-in.
+    mockSnapshot.mockReturnValue({ role: 'athlete', expiresAt: Date.now() + 60_000 } as never);
+    rerender(<GlobalRoleHeader />);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect((screen.getByRole('button', { name: 'Logout' }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

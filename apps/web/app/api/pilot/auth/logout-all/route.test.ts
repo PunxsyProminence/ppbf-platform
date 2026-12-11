@@ -24,6 +24,8 @@ jest.mock('@/src/server/pilot/auth', () => {
 jest.mock('@/src/server/pilot/db', () => ({
   query: jest.fn(),
   queryOne: jest.fn(),
+  // The real one: the route's non-fatal audit helper logs only what it passes.
+  sanitizedSqlState: jest.requireActual('@/src/server/pilot/db').sanitizedSqlState,
 }));
 
 jest.mock('@/src/server/pilot/audit', () => ({
@@ -162,6 +164,45 @@ describe('POST /api/pilot/auth/logout-all', () => {
     expect(response.status).not.toBe(200);
     expect(revocationCall()).toBeUndefined();
     expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  /* Review 21G-F4. Every session is revoked before the audit write, so a lost
+     audit row must not answer an error and leave the dead cookie in place (the
+     screen then said "You are still signed in here"). The row is still
+     attempted; its failure is logged with a fixed event name and a valid
+     SQLSTATE only. */
+  test('a failed audit write still answers signed out and clears the cookie', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockResolvePrincipal.mockResolvedValueOnce(principal());
+    mockQueryOne.mockResolvedValueOnce(membership());
+    mockAudit.mockRejectedValueOnce(Object.assign(new Error('insert failed for acct-guardian-1'), { code: '57P01' }));
+
+    const response = await POST(makeRequest());
+
+    expect(revocationCall()?.[1]).toEqual(['acct-guardian-1', 'org-1']);
+    expect(mockAudit).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ ok: true });
+    const cookie = response.cookies.get('ppbf_pilot_session');
+    expect(cookie?.value).toBe('');
+    expect(cookie?.maxAge).toBe(0);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith({ event: 'pilot-auth-logout-all-audit-write-failed', code: '57P01' });
+    error.mockRestore();
+  });
+
+  test('a revoke that fails still answers an error and keeps the cookie: the device is still signed in', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockResolvePrincipal.mockResolvedValueOnce(principal());
+    mockQueryOne.mockResolvedValueOnce(membership());
+    mockQuery.mockRejectedValueOnce(new Error('the database went away'));
+
+    const response = await POST(makeRequest());
+
+    expect(response.status).toBe(500);
+    expect(response.cookies.get('ppbf_pilot_session')).toBeUndefined();
+    expect(mockAudit).not.toHaveBeenCalled();
+    error.mockRestore();
   });
 
   test('a platform owner can sign out their own sessions', async () => {

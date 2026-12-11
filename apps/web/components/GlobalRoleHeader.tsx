@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   clearRoleSession,
   getRoleSessionSnapshot,
@@ -24,6 +24,7 @@ import SafetyAttentionBadge from "./SafetyAttentionBadge";
 import SoundToggle from "./SoundToggle";
 import TabletIdleSignOut from "./TabletIdleSignOut";
 import { markSessionBoundary } from "@/src/lib/gymTabletMark";
+import { endThisSession } from "@/src/lib/signOut";
 import { CONTROL_EXIT, CONTROL_QUIET } from "./sessionBarControls";
 
 // The queue the "Tell Us" box fills is worked by the people who can act on it:
@@ -59,6 +60,18 @@ const EYEBROW =
 /* The bar's controls are --tap (55px) tall already; on /wall, where a child at
    a tablet may be standing back from it, they are --tap wide as well. */
 const WALL_EXIT_WIDTH = "min-w-[var(--tap)] justify-center";
+/* A sign-out that did not happen is said on the bar, in bone on the leather
+   (the ramp's contrast promise on ink leather) at the kiosk minimum, with the
+   ▲ mark so colour is not the only channel (Law 3). */
+const SIGN_OUT_PROBLEM = "t-body text-[length:var(--t-md)] text-[color:var(--bone-100)]";
+
+/* Review 21G-F3. "failed": the server answered and did not end the session.
+   "unconfirmed": the request never got an answer, so this screen cannot know
+   whether the session ended, and says only that (Overwatch, #2572). */
+const SIGN_OUT_WORDS = {
+  failed: "That did not sign you out. You are still signed in here.",
+  unconfirmed: "Could not confirm the sign-out. Try again.",
+} as const;
 
 /* Control geometry now lives in sessionBarControls.ts, because FeedbackBox and
    SoundToggle render on this same bar and could not reach these constants from
@@ -70,6 +83,14 @@ export default function GlobalRoleHeader() {
   const pathname = usePathname();
   const session = useSyncExternalStore(subscribeRoleSession, getRoleSessionSnapshot, () => null);
   const isWallRoute = pathname === "/wall" || pathname?.startsWith("/wall/");
+  /* Held against the session it was pressed for, so a later session on this
+     device (an idle sign-out, someone else signing in) never inherits a
+     "still signed in" line or a disabled Logout from the one before. */
+  const [signOutAttempt, setSignOutAttempt] = useState<{
+    state: "pending" | keyof typeof SIGN_OUT_WORDS;
+    session: typeof session;
+  } | null>(null);
+  const signOutState = signOutAttempt && signOutAttempt.session === session ? signOutAttempt.state : "idle";
 
   /* This bar is the one component mounted on every route (see app/layout.tsx),
      so it is the only place guaranteed to run regardless of which page-level
@@ -168,6 +189,13 @@ export default function GlobalRoleHeader() {
 
      This is placed AFTER every hook above deliberately: an early return before
      useSyncExternalStore would make the hook order depend on the route. */
+  const signOutProblem = signOutState === "failed" || signOutState === "unconfirmed" ? (
+    <p role="alert" className={SIGN_OUT_PROBLEM}>
+      <span aria-hidden="true">▲ </span>
+      <span>{SIGN_OUT_WORDS[signOutState]}</span>
+    </p>
+  ) : null;
+
   if (isWallRoute) {
     if (!session) {
       return null;
@@ -181,9 +209,10 @@ export default function GlobalRoleHeader() {
         <ChromeLink href="/dashboard" className={`${CONTROL_QUIET} ${WALL_EXIT_WIDTH}`}>
           Home
         </ChromeLink>
-        <button type="button" onClick={signOut} className={`${CONTROL_EXIT} ${WALL_EXIT_WIDTH}`}>
+        <button type="button" onClick={() => void signOut()} disabled={signOutState === "pending"} className={`${CONTROL_EXIT} ${WALL_EXIT_WIDTH}`}>
           Logout
         </button>
+        {signOutProblem}
         <TabletIdleSignOut showPlate={false} />
       </div>
     );
@@ -228,18 +257,33 @@ export default function GlobalRoleHeader() {
     );
   }
 
-  function signOut() {
-    // credentials matters here: cross-origin (SWA static + Container App API)
-    // a fetch without it does not carry the session cookie, so the server had
-    // nothing to revoke and "logout" silently left the session alive.
-    /* keepalive, because the branch below may unload this document
-       immediately. An ordinary fetch is cancelled when that happens, so the
-       server would never revoke the session -- "logout" that leaves the
-       session alive, which is the exact defect the credentials note above
-       exists to prevent, reintroduced by making the exit a document load.
-       keepalive asks the browser to finish the request after the page is
-       gone; it is bounded to 64 KiB, and this request has no body. */
-    void fetch(`${apiBase()}/api/pilot/auth/logout`, { method: 'POST', credentials: 'include', keepalive: true });
+  /* WAITS FOR THE ANSWER (review 21G-F3). This used to fire the request and
+     leave for /login whatever came back, so a sign-out the server refused --
+     the session still alive in the HttpOnly cookie -- was shown as done. It
+     now asks endThisSession (src/lib/signOut.ts, the gym tablet's idle
+     sign-out uses the same rule): OK or 401 is done, anything else is not.
+     That helper keeps `credentials: 'include'`, without which the server has
+     no session to revoke (cross-origin: SWA static + Container App API), and
+     `keepalive`, so a camera page's document-load exit cannot cancel it.
+     Not done: this device stays signed in, keeps its role cache, and is told
+     so; Logout can be pressed again. */
+  async function signOut() {
+    if (signOutState === "pending") return;
+    setSignOutAttempt({ state: "pending", session });
+    let unanswered = false;
+    const ended = await endThisSession(async (input, init) => {
+      try {
+        return await fetch(input, init);
+      } catch (error) {
+        unanswered = true;
+        throw error;
+      }
+    });
+    if (!ended) {
+      setSignOutAttempt({ state: unanswered ? "unconfirmed" : "failed", session });
+      return;
+    }
+    setSignOutAttempt(null);
     clearRoleSession();
     /* A CAMERA DOCUMENT IS LEFT BY LOADING, even on the way out.
        router.replace is a soft navigation, so signing out from a
@@ -374,9 +418,10 @@ export default function GlobalRoleHeader() {
           <ChromeLink href="/dashboard" className={CONTROL_QUIET}>
             Home
           </ChromeLink>
-          <button type="button" onClick={signOut} className={CONTROL_EXIT}>
+          <button type="button" onClick={() => void signOut()} disabled={signOutState === "pending"} className={CONTROL_EXIT}>
             Logout
           </button>
+          {signOutProblem}
         </div>
       </div>
       {/* THE JOB BAR, tablet and desk (AS-4, U2-4b; scrub Q13 A: "tags on
