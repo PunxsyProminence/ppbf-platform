@@ -2104,7 +2104,8 @@ export default function AthleteWorkspace() {
       const totals = data.summary;
       setTrainingSummary(
         totals
-          && Number.isInteger(totals.completed_count) && Number.isInteger(totals.total_count)
+          && Number.isInteger(totals.completed_count) && (totals.completed_count as number) >= 0
+          && Number.isInteger(totals.total_count) && (totals.total_count as number) >= 0
           && (totals.first_session_date === null || typeof totals.first_session_date === 'string')
           ? {
               completedCount: totals.completed_count as number,
