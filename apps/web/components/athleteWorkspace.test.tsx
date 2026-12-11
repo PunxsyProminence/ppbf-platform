@@ -5242,6 +5242,34 @@ describe('the training card is fed the RPE that was stored, not a substitute', (
   });
 });
 
+// CAPS-1 (19E-F1): the card asks for 60 rows plus the ledger's totals, and
+// counts from the totals, so the 233 seal is reachable.
+describe('the training card counts from the server totals', () => {
+  test('asks for 60 rows and the summary, and shows the ledger count, not the rows', async () => {
+    storedSessions = [openSessionRow({ session_id: 'session_done', completed_flag: true, rpe: '7' })];
+    const inner = global.fetch as unknown as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+    const seen: string[] = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/pilot/sessions/list')) {
+        seen.push(url);
+        return jsonResponse({
+          items: storedSessions,
+          summary: { completed_count: 240, total_count: 251, first_session_date: '2025-03-04' },
+        });
+      }
+      return inner(input, init);
+    }) as unknown as typeof fetch;
+
+    await renderWorkspace();
+    openTab('Dashboard');
+
+    expect(await screen.findByText(/since .*2025/)).toBeTruthy();
+    expect(screen.getByText('240')).toBeTruthy();
+    expect(seen.some((url) => url.includes('limit=60') && url.includes('summary=1'))).toBe(true);
+  });
+});
+
 // THE SELF-REPORT'S PRESENTATION MAY NOT OUT-CLAIM ITS AUTHORITY. #597 removed
 // the check-in slider's power over the generated work, but the copy around it
 // kept the old voice: a card headed "Current Readiness" over a "Readiness to

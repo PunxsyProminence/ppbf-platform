@@ -254,4 +254,59 @@ describe('what an athlete receives from the sessions read', () => {
 
     expect(body).toEqual({ items: [STORED] });
   });
+
+  // CAPS-1 (19E-F1): the training card's totals, opt-in.
+  test('summary=1 adds the completed count, total count and earliest date for the checked athlete and org', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne
+      .mockResolvedValueOnce({ athlete_id: 'ath-1' }) // access check
+      .mockResolvedValueOnce({ completed_count: '240', total_count: '251', first_session_date: '2025-03-04' });
+    const rows = [{ session_id: 's-2', athlete_id: 'ath-1', date: '2026-08-12', rpe: 7, notes: 'n', completed_flag: true }];
+    mockQuery.mockResolvedValueOnce(rows);
+
+    const res = await GET(new NextRequest('http://localhost/api/pilot/sessions/list?athlete_id=ath-1&limit=60&summary=1'));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      items: rows,
+      summary: { completed_count: 240, total_count: 251, first_session_date: '2025-03-04' },
+    });
+    const [sql, params] = mockQueryOne.mock.calls[1];
+    expect(String(sql)).toContain('organization_id = $1 and athlete_id = $2');
+    expect(params).toEqual(['org-1', 'ath-1']);
+    expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 'ath-1', 60, 0]);
+  });
+
+  test('an athlete with no sessions gets zero counts and a null first date', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne
+      .mockResolvedValueOnce({ athlete_id: 'ath-1' })
+      .mockResolvedValueOnce({ completed_count: '0', total_count: '0', first_session_date: null });
+    mockQuery.mockResolvedValueOnce([]);
+
+    const res = await GET(new NextRequest('http://localhost/api/pilot/sessions/list?athlete_id=ath-1&summary=1'));
+
+    expect((await res.json()).summary).toEqual({ completed_count: 0, total_count: 0, first_session_date: null });
+  });
+
+  test('without summary=1 the body is exactly { items } and no aggregate runs', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockQuery.mockResolvedValueOnce([]);
+
+    const res = await GET(listRequest('ath-1'));
+
+    expect(await res.json()).toEqual({ items: [] });
+    expect(mockQueryOne).toHaveBeenCalledTimes(1);
+  });
+
+  test('a refused athlete never reaches the summary read', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce(null);
+
+    const res = await GET(new NextRequest('http://localhost/api/pilot/sessions/list?athlete_id=ath-x&summary=1'));
+
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(mockQueryOne).toHaveBeenCalledTimes(1);
+  });
 });

@@ -293,3 +293,40 @@ describe('a session nobody rated is not a session rated zero', () => {
     expect(screen.getByText(/sessions logged/i)).toBeTruthy();
   });
 });
+
+// CAPS-1 (19E-F1): the server's totals, not the newest rows, decide the count,
+// the "since" date and the hidden-stamp line.
+describe('a card given the ledger totals', () => {
+  const sixty = Array.from({ length: 60 }, (_, i) => session({
+    session_id: `s-${i}`,
+    date: `2026-06-${String((i % 28) + 1).padStart(2, '0')}`,
+  }));
+
+  it('counts every completed session, not the rows it was handed', () => {
+    render(<TrainingCard sessions={sixty} summary={{ completedCount: 240, totalCount: 251, firstSessionDate: '2025-03-04' }} />);
+    expect(screen.getByText('240')).toBeTruthy();
+    expect(screen.getByText(/sessions logged/i)).toBeTruthy();
+    // 233 is earned and no further seal is offered.
+    expect(screen.queryByText(/more to 233/)).toBeNull();
+  });
+
+  it('says "since" the first session of the ledger, not of the newest rows', () => {
+    render(<TrainingCard sessions={sixty} summary={{ completedCount: 240, totalCount: 251, firstSessionDate: '2025-03-04' }} />);
+    expect(screen.getByText(/since .*2025/)).toBeTruthy();
+  });
+
+  it('counts the hidden stamps from the total', () => {
+    render(<TrainingCard sessions={sixty} summary={{ completedCount: 240, totalCount: 251, firstSessionDate: '2025-03-04' }} />);
+    expect(screen.getByText(/Showing the most recent 60\. 191 earlier sessions are still counted above\./)).toBeTruthy();
+  });
+
+  it('shows the empty card only when the ledger itself is empty', () => {
+    render(<TrainingCard sessions={[]} summary={{ completedCount: 0, totalCount: 0, firstSessionDate: null }} />);
+    expect(screen.getByText(/no sessions on the card yet/i)).toBeTruthy();
+  });
+
+  it('with no summary it reads its rows alone, as before', () => {
+    render(<TrainingCard sessions={sixty} />);
+    expect(screen.getByText('60')).toBeTruthy();
+  });
+});
