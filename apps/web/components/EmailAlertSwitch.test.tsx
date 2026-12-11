@@ -7,8 +7,8 @@
  *
  * What must hold:
  *   - it is shown only to those the route offers a switch to; an athlete
- *     under 18, a refused role or a failed first read see nothing at all (L1
- *     rule: no new message, warning or gate). The adult athlete's part
+ *     under 18 or a refused role see nothing at all (L1 rule: no new message,
+ *     warning or gate); a failed first read says so and offers Retry (ALERTSW-1). The adult athlete's part
  *     (EM-2b-3) is EmailAlertAddress.test.tsx;
  *   - a save sends exactly { switched_on } to the self-scoped route, naming no
  *     account;
@@ -215,8 +215,6 @@ test.each([
   // EM-2b-3: an adult athlete is shown the panel (EmailAlertAddress.test.tsx), but only with both address fields.
   ['an adult athlete answer without address_confirmed and code_pending', offered('adult_athlete', false)],
   ['a role the route refuses (403)', () => response({ ok: false, error: 'Forbidden' }, 403)],
-  ['a first read that fails (500)', () => response({ ok: false }, 500)],
-  ['a first read that throws', () => Promise.reject(new Error('offline'))],
   ['an answer missing switched_on', () => response({ ok: true, offered: true, user_type: 'staff' })],
   ['an unknown user type', offered('volunteer', false)],
 ])('%s sees nothing at all: no panel, no message', async (_label, get) => {
@@ -228,6 +226,38 @@ test.each([
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(container).toBeEmptyDOMElement();
   expect(screen.queryByText(/email/i)).not.toBeInTheDocument();
+});
+
+describe('a failed first read (ALERTSW-1)', () => {
+  test.each([
+    ['a server error (500)', () => response({ ok: false }, 500)],
+    ['a throw', () => Promise.reject(new Error('offline'))],
+  ])('%s says so and offers Retry, never looking like no setting', async (_label, get) => {
+    mockRoute([get]);
+    render(<EmailAlertSwitch styles={STYLES} />);
+    expect(await screen.findByText('Couldn\u2019t load this setting.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'On' })).toBeNull();
+  });
+
+  test('Retry runs the same read, and a good read shows the switch', async () => {
+    const fetchMock = mockRoute([() => response({ ok: false }, 500), offered('staff', false)]);
+    render(<EmailAlertSwitch styles={STYLES} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Email alerts are off.')).toBeInTheDocument();
+    expect(screen.queryByText('Couldn\u2019t load this setting.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  test('a Retry that fails again keeps the line; one answered not offered shows nothing', async () => {
+    mockRoute([() => response({}, 500), () => response({}, 500), () => response({ ok: true, offered: false })]);
+    const { container } = render(<EmailAlertSwitch styles={STYLES} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
 });
 
 test('a refused save shows what the server holds, not what was asked for', async () => {
