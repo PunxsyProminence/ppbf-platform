@@ -123,14 +123,14 @@ describe('the approve form books a session (SCHED-1 22B-F1)', () => {
     expect(posts(fetchMock)).toEqual([]);
   });
 
-  test.each([['0'], [''], ['1.5'], ['abc']])('a length of "%s" is refused on the form and nothing is sent', async (length) => {
+  test.each([['0'], [''], ['1.5'], ['abc'], ['481']])('a length of "%s" is refused on the form and nothing is sent', async (length) => {
     const fetchMock = await renderWith([WINTER]);
 
     fireEvent.change(field('Location', 'req-winter'), { target: { value: 'Ring 2' } });
     fireEvent.change(field('Length (minutes)', 'req-winter'), { target: { value: length } });
     await pressApprove();
 
-    expect(await screen.findByText('Enter the session length in whole minutes.')).toBeInTheDocument();
+    expect(await screen.findByText('Enter the session length in whole minutes, up to 480.')).toBeInTheDocument();
     expect(posts(fetchMock)).toEqual([]);
   });
 

@@ -855,6 +855,10 @@ export async function approveCoachingRequestWithSession(params: {
   session: Pick<SchedulerClass, 'class_id' | 'title' | 'start_at' | 'end_at' | 'location' | 'scheduled_by_account_id'>;
   registration: Omit<SchedulerRegistration, 'status' | 'class_id' | 'athlete_id'>;
   resolvedAt: string;
+  // The approval's audit row, naming the class: written on this transaction,
+  // so the approval and the session never land without it (as
+  // setSchedulerClassCover's cover row does).
+  audit: PilotAuditEvent;
 }): Promise<ApproveCoachingRequestOutcome> {
   const { organizationId, requestId, session, registration, resolvedAt } = params;
   return withTransaction(async (client) => {
@@ -912,6 +916,7 @@ export async function approveCoachingRequestWithSession(params: {
         where organization_id = $1 and request_id = $2 and status = 'pending'`,
       [organizationId, requestId, params.assignedCoachAccountId, resolvedAt],
     );
+    await writePilotAuditEvent(params.audit, client);
 
     // Non-blocking, as on any registration (registerForClassTransactionally).
     const membershipFlags = await listMembershipFlagsForAthlete(organizationId, athleteId, client);

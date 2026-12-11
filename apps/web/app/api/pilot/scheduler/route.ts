@@ -39,7 +39,6 @@ import {
   resolveSchedulerCoachingRequest,
   restoreSchedulerClass,
   setSchedulerClassCover,
-  type ApproveCoachingRequestOutcome,
   type SchedulerAttendance,
   type SchedulerClass,
   type SchedulerCoachingRequest,
@@ -1477,7 +1476,9 @@ export async function POST(request: NextRequest) {
         if (!named) {
           throw new Error('Missing assigned_coach_account_id: an approval must name the coach to assign');
         }
-        const startAt = toIso(body.start_at, 'start_at');
+        // The family's preferred time unless the admin names another (the
+        // form fills it in; an API caller may leave it out).
+        const startAt = body.start_at === undefined ? coachingRequest.preferred_at : toIso(body.start_at, 'start_at');
         const lengthMinutes = body.length_minutes === undefined ? 60 : requiredInt(body.length_minutes, 'length_minutes');
         if (lengthMinutes < 1 || lengthMinutes > SESSION_MAX_MINUTES) {
           throw new ValidationError(`length_minutes must be between 1 and ${SESSION_MAX_MINUTES}`);
@@ -1512,8 +1513,9 @@ export async function POST(request: NextRequest) {
       }
 
       const resolvedAt = new Date().toISOString();
-      let booked: Extract<ApproveCoachingRequestOutcome, { outcome: 'approved' }> | null = null;
       if (decision === 'approve' && session && assignedCoachAccountId) {
+        const classId = randomUUID();
+        const registrationId = randomUUID();
         // One transaction: the request row is locked on 'pending', the hold
         // and the start are checked, then the class, the registration and the
         // approval are written together or not at all.
@@ -1522,7 +1524,7 @@ export async function POST(request: NextRequest) {
           requestId,
           assignedCoachAccountId,
           session: {
-            class_id: randomUUID(),
+            class_id: classId,
             title: 'Private session',
             start_at: session.startAt,
             end_at: session.endAt,
@@ -1532,7 +1534,7 @@ export async function POST(request: NextRequest) {
           // A staff booking, so not parent-reviewed: register_class's rule
           // (reviewed only when a parent books).
           registration: {
-            registration_id: randomUUID(),
+            registration_id: registrationId,
             requested_by_role: actorRole,
             requested_by_account_id: actor.accountId,
             parent_reviewed: false,
@@ -1540,6 +1542,24 @@ export async function POST(request: NextRequest) {
             updated_at: resolvedAt,
           },
           resolvedAt,
+          // Resolving who may coach a minor 1:1 is a safeguarding-relevant
+          // decision; its row names the session it booked.
+          audit: {
+            event_type: 'update',
+            actor_account_id: actor.accountId,
+            actor_role: actor.role,
+            organization_id: actor.organizationId,
+            entity_type: 'scheduler_coaching_request',
+            entity_id: requestId,
+            details: {
+              action: 'coaching_request_approved',
+              athlete_id: coachingRequest.athlete_id,
+              assigned_coach_account_id: assignedCoachAccountId,
+              class_id: classId,
+              registration_id: registrationId,
+            },
+            shadow_mirror: false,
+          },
         });
         if (outcome.outcome === 'not_pending') {
           throw new Error('Unsupported: coaching request was already resolved');
@@ -1555,21 +1575,29 @@ export async function POST(request: NextRequest) {
             'Coaching request approval refused: active all-training hold',
           );
         }
-        booked = outcome;
-      } else {
-        const applied = await resolveSchedulerCoachingRequest({
-          organizationId: actor.organizationId,
-          requestId,
-          status: 'declined',
-          assignedCoachAccountId: null,
-          resolvedAt,
+        return NextResponse.json({
+          ok: true,
+          request_id: requestId,
+          status: 'approved',
+          assigned_coach_account_id: assignedCoachAccountId,
+          class_id: outcome.classId,
+          membership_flags: outcome.membershipFlags,
         });
-        // The CAS re-checks 'pending', so two admins racing the same request
-        // serialize -- the loser is told it was already resolved rather than
-        // silently overwriting the committed decision.
-        if (!applied) {
-          throw new Error('Unsupported: coaching request was already resolved');
-        }
+      }
+
+      // Only a decline reaches here: an approval returned above.
+      const applied = await resolveSchedulerCoachingRequest({
+        organizationId: actor.organizationId,
+        requestId,
+        status: decision === 'approve' ? 'approved' : 'declined',
+        assignedCoachAccountId,
+        resolvedAt,
+      });
+      // The CAS re-checks 'pending', so two admins racing the same request
+      // serialize -- the loser is told it was already resolved rather than
+      // silently overwriting the committed decision.
+      if (!applied) {
+        throw new Error('Unsupported: coaching request was already resolved');
       }
 
       // Resolving who may coach a minor 1:1 is a safeguarding-relevant
@@ -1585,7 +1613,6 @@ export async function POST(request: NextRequest) {
           action: decision === 'approve' ? 'coaching_request_approved' : 'coaching_request_declined',
           athlete_id: coachingRequest.athlete_id,
           ...(assignedCoachAccountId ? { assigned_coach_account_id: assignedCoachAccountId } : {}),
-          ...(booked ? { class_id: booked.classId, registration_id: booked.registrationId } : {}),
         },
         shadow_mirror: false,
       });
@@ -1595,7 +1622,6 @@ export async function POST(request: NextRequest) {
         request_id: requestId,
         status: decision === 'approve' ? 'approved' : 'declined',
         ...(assignedCoachAccountId ? { assigned_coach_account_id: assignedCoachAccountId } : {}),
-        ...(booked ? { class_id: booked.classId, membership_flags: booked.membershipFlags } : {}),
       });
     }
 

@@ -184,15 +184,34 @@ describe('approving a coaching request books a private session (SCHED-1 22B-F1)'
     // The approval goes through the booking transaction only.
     expect(mockResolve).not.toHaveBeenCalled();
 
-    expect(mockAudit).toHaveBeenCalledTimes(1);
-    const [event] = mockAudit.mock.calls[0];
-    expect(event).toMatchObject({ entity_type: 'scheduler_coaching_request', entity_id: 'req-1' });
-    expect(event.details).toEqual({
-      action: 'coaching_request_approved',
-      athlete_id: 'ath-1',
-      assigned_coach_account_id: 'acct-coach',
-      class_id: 'class-x',
-      registration_id: 'reg-x',
+    // The audit row goes into the booking transaction (written there on its
+    // client) and names the class and registration the transaction makes.
+    expect(mockAudit).not.toHaveBeenCalled();
+    expect(args.audit).toEqual({
+      event_type: 'update',
+      actor_account_id: 'acct-admin',
+      actor_role: 'organization_admin',
+      organization_id: 'org-1',
+      entity_type: 'scheduler_coaching_request',
+      entity_id: 'req-1',
+      details: {
+        action: 'coaching_request_approved',
+        athlete_id: 'ath-1',
+        assigned_coach_account_id: 'acct-coach',
+        class_id: args.session.class_id,
+        registration_id: args.registration.registration_id,
+      },
+      shadow_mirror: false,
+    });
+  });
+
+  test('with no start given, the session starts at the preferred time', async () => {
+    const response = await approve({ start_at: undefined });
+
+    expect(response.status).toBe(200);
+    expect(mockApprove.mock.calls[0][0].session).toMatchObject({
+      start_at: '2099-01-15T23:00:00.000Z',
+      end_at: '2099-01-16T00:00:00.000Z',
     });
   });
 
@@ -209,7 +228,7 @@ describe('approving a coaching request books a private session (SCHED-1 22B-F1)'
   test.each([
     ['no location', { location: undefined }],
     ['a blank location', { location: '   ' }],
-    ['no start', { start_at: undefined }],
+    ['a blank start', { start_at: '  ' }],
     ['a start that is not a time', { start_at: 'next tuesday' }],
     ['a zero length', { length_minutes: 0 }],
     ['a length past the bound', { length_minutes: 481 }],

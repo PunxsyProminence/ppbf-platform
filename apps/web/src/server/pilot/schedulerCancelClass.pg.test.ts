@@ -1239,7 +1239,11 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
       where organization_id = $1 and details->>'action' = 'coaching_request_approved'`,
     [ORG_ID],
   )).rows;
-  const approveDirect = (startAt: string, ids: { classId?: string; registrationId?: string } = {}) =>
+  const approveDirect = (
+    startAt: string,
+    ids: { classId?: string; registrationId?: string } = {},
+    eventType: 'update' | 'not-an-event-type' = 'update',
+  ) =>
     approveCoachingRequestWithSession({
       organizationId: ORG_ID,
       requestId: REQUEST_ID,
@@ -1261,6 +1265,16 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
         updated_at: new Date().toISOString(),
       },
       resolvedAt: new Date().toISOString(),
+      audit: {
+        event_type: eventType as 'update',
+        actor_account_id: ADMIN_ID,
+        actor_role: 'organization_admin',
+        organization_id: ORG_ID,
+        entity_type: 'scheduler_coaching_request',
+        entity_id: REQUEST_ID,
+        details: { action: 'coaching_request_approved', athlete_id: ATHLETE_ID, class_id: ids.classId ?? 'class-private-1' },
+        shadow_mirror: false,
+      },
     });
   const inADay = () => new Date(Date.now() + 86_400_000).toISOString();
 
@@ -1309,7 +1323,8 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
           },
         }]);
 
-        // Capacity 1: anyone else who books it waits.
+        // Today another athlete can still waitlist onto it: that is the gap
+        // put to Overwatch as Q3 on #2597, pinned here as it stands.
         const other = await registerForClassTransactionally(ORG_ID, classId, OTHER_ATHLETE_ID, {
           registration_id: 'reg-other', class_id: classId, athlete_id: OTHER_ATHLETE_ID,
           requested_by_role: 'coach', requested_by_account_id: COACH_ID, parent_reviewed: false,
@@ -1382,6 +1397,40 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
 
       expect(await sessions(client)).toEqual([]);
       expect(await requestRow(client)).toEqual({ status: 'pending', assigned_coach_account_id: null });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('all or nothing: an audit row that cannot be written leaves no class, no registration and the request pending', async () => {
+    const client = await freshDatabase('sc_approve_audit_atomic');
+    try {
+      await insertRequest(client);
+
+      // An event type the audit table's check constraint refuses.
+      await expect(approveDirect(inADay(), {}, 'not-an-event-type')).rejects.toThrow();
+
+      expect(await sessions(client)).toEqual([]);
+      expect(await sessionRegistrations(client)).toEqual([]);
+      expect(await requestRow(client)).toEqual({ status: 'pending', assigned_coach_account_id: null });
+      expect(await approvalAudits(client)).toEqual([]);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a held athlete with a start that has passed hears the hold, as register_class orders it', async () => {
+    const client = await freshDatabase('sc_approve_hold_first');
+    try {
+      await insertRequest(client);
+      await client.query(
+        `insert into pilot.training_holds (organization_id, hold_id, athlete_id, scope, reason_category, athlete_explanation, placed_by_account_id, placed_by_role)
+         values ($1, 'hold-1', $2, 'all_training', 'medical', 'Rest until the doctor says yes.', $3, 'coach')`,
+        [ORG_ID, ATHLETE_ID, COACH_ID],
+      );
+
+      expect((await approveDirect(new Date(Date.now() - 60_000).toISOString())).outcome).toBe('training_hold');
+      expect(await sessions(client)).toEqual([]);
     } finally {
       await client.end();
     }

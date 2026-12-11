@@ -1279,7 +1279,10 @@ describe('review_coaching_request', () => {
       }),
     );
     expect(mockResolveRequest).not.toHaveBeenCalled();
-    const [event] = mockAuditEvent.mock.calls[0];
+    // SCHED-1 22B-F1: the approval's audit row is written inside its booking
+    // transaction, so it reaches the transaction rather than the audit writer.
+    expect(mockAuditEvent).not.toHaveBeenCalled();
+    const event = mockApproveRequest.mock.calls[0][0].audit;
     expect(event).toMatchObject({
       entity_type: 'scheduler_coaching_request',
       entity_id: 'req-1',

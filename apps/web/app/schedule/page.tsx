@@ -148,6 +148,8 @@ function gymDateTimeLocalValue(iso: string): string {
 /* The approve form's private session (SCHED-1 22B-F1, Overwatch GO Q1 = A):
    a length in minutes unless the admin changes it. */
 const PRIVATE_SESSION_DEFAULT_MINUTES = 60;
+// The route's bound (SESSION_MAX_MINUTES in app/api/pilot/scheduler/route.ts).
+const PRIVATE_SESSION_MAX_MINUTES = 480;
 
 /* The data's status words, said to a person (parent walk 2026-10-19 item 9:
    "Status: pending", "Status: registered"). Wording PROPOSED. */
@@ -2071,6 +2073,7 @@ export default function SchedulerPage() {
                                 id={`approve-length-${item.request_id}`}
                                 type="number"
                                 min={1}
+                                max={PRIVATE_SESSION_MAX_MINUTES}
                                 value={approveSessionInputs[item.request_id]?.lengthMinutes ?? String(PRIVATE_SESSION_DEFAULT_MINUTES)}
                                 onChange={(e) =>
                                   setApproveSessionInputs((current) => ({
@@ -2117,8 +2120,8 @@ export default function SchedulerPage() {
                                   showError('Enter when the session starts first.');
                                   return;
                                 }
-                                if (!lengthText || !Number.isInteger(lengthMinutes) || lengthMinutes < 1) {
-                                  showError('Enter the session length in whole minutes.');
+                                if (!lengthText || !Number.isInteger(lengthMinutes) || lengthMinutes < 1 || lengthMinutes > PRIVATE_SESSION_MAX_MINUTES) {
+                                  showError(`Enter the session length in whole minutes, up to ${PRIVATE_SESSION_MAX_MINUTES}.`);
                                   return;
                                 }
                                 if (!location) {
