@@ -780,6 +780,47 @@ describe('Film Study review queue', () => {
     expect(screen.queryByText('No Film Study observations awaiting review.')).toBeNull();
   });
 
+  test('the queue read asks for state=all, keeps pending and corrected in the queue, and lists accepted notes; rejected is not drawn (23C-F4)', async () => {
+    global.fetch = mockFetch({
+      videos: () => [video({ status: 'ready' })],
+      proposals: () => [
+        proposal(),
+        proposal({ proposal_id: 'prop-2', review_state: 'corrected', observation_text: 'Corrected pending.', corrected_observation_text: 'Mid-rework wording.' }),
+        proposal({ proposal_id: 'prop-3', review_state: 'accepted', observation_text: 'Model words.', corrected_observation_text: 'Coach words.' }),
+        proposal({ proposal_id: 'prop-4', review_state: 'accepted', observation_text: 'Plain accepted.' }),
+        proposal({ proposal_id: 'prop-5', review_state: 'rejected', observation_text: 'Rejected words.' }),
+      ],
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    await screen.findByText('Athlete kept guard low in round 2.');
+    const urls = (global.fetch as jest.Mock).mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.includes('/film-study/proposals?state=all'))).toBe(true);
+    expect(urls.some((u) => u.includes('/film-study/proposals?state=pending'))).toBe(false);
+    const accepted = within(screen.getByRole('region', { name: 'Accepted Film Study notes' }));
+    expect(accepted.getByText('Coach words.')).toBeTruthy();
+    expect(accepted.getByText('Plain accepted.')).toBeTruthy();
+    expect(accepted.queryByText('Model words.')).toBeNull();
+    expect(accepted.queryByText('Mid-rework wording.')).toBeNull();
+    expect(screen.queryByText('Rejected words.')).toBeNull();
+    expect(screen.getAllByRole('button', { name: 'Accept' })).toHaveLength(2);
+  });
+
+  test('a saved upload note shows on its library row, and none when empty (23C-F4)', async () => {
+    global.fetch = mockFetch({
+      videos: () => [
+        video({ notes: 'Focus on the jab.' }),
+        video({ video_session_id: 'vid-2', title: 'Other', notes: '' }),
+      ],
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    await screen.findByText('Focus on the jab.');
+    expect(screen.queryByTestId('upload-note-vid-2')).toBeNull();
+  });
+
   test('accepting a proposal sends the accepted verdict and removes it from the queue', async () => {
     let recordedVerdict: string | undefined;
     global.fetch = mockFetch({
@@ -792,7 +833,10 @@ describe('Film Study review queue', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Accept' }));
 
-    await waitFor(() => expect(screen.queryByText('Athlete kept guard low in round 2.')).toBeNull());
+    // It leaves the queue and shows in the accepted section instead.
+    await waitFor(() => expect(screen.getAllByText('Athlete kept guard low in round 2.')).toHaveLength(1));
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    within(screen.getByRole('region', { name: 'Accepted Film Study notes' })).getByText('Athlete kept guard low in round 2.');
     expect(recordedVerdict).toBe('accepted');
   });
 
