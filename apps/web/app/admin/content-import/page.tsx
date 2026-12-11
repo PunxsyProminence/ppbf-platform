@@ -56,10 +56,13 @@ type Result =
     readonly auditId: string | null;
     readonly written: Record<string, WrittenDataset>;
     readonly auditMirror: string;
-    /** Each new:<short-name> the import wrote and the id it now has, and the chosen files rewritten with them (27A-F6). */
-    readonly minted: readonly MintedId[];
-    readonly rewrittenFiles: readonly { readonly name: string; readonly text: string }[];
   };
+
+/** Each new:<short-name> an import wrote and the id it now has, and the chosen files rewritten with them (27A-F6). */
+interface HandBack {
+  readonly minted: readonly MintedId[];
+  readonly rewrittenFiles: readonly { readonly name: string; readonly text: string }[];
+}
 
 interface MintedId {
   readonly kind: string;
@@ -257,6 +260,10 @@ function ContentImportScreen() {
   const [plan, setPlan] = useState<PlanView | null>(null);
   const [applied, setApplied] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  // Kept apart from `result`, which a Check clears: a Check pressed after an
+  // Apply (to see it went through) must not lose the new ids and files. Only
+  // choosing new files, or another import, replaces it.
+  const [handBack, setHandBack] = useState<HandBack | null>(null);
   const [prompt, setPrompt] = useState<PromptState>({ kind: 'idle' });
 
   async function choose(chosen: File[]) {
@@ -265,6 +272,7 @@ function ContentImportScreen() {
     setPlan(null);
     setApplied(false);
     setResult(null);
+    setHandBack(null);
     setReading(true);
     try {
       const read = await Promise.all(chosen.map(async (file) => ({
@@ -326,9 +334,8 @@ function ContentImportScreen() {
           auditId: payload.audit_id ?? null,
           written: payload.written ?? {},
           auditMirror: payload.audit_mirror ?? 'not reported',
-          minted: payload.minted ?? [],
-          rewrittenFiles: payload.rewritten_files ?? [],
         });
+        setHandBack(payload.minted?.length ? { minted: payload.minted, rewrittenFiles: payload.rewritten_files ?? [] } : null);
       }
     } catch {
       // The request may or may not have reached the server. Say so; never
@@ -524,6 +531,21 @@ function ContentImportScreen() {
               {busy === 'check' ? 'Checking...' : 'Check these files'}
             </button>
 
+            {handBack ? (
+              <NewIds
+                minted={handBack.minted}
+                rewrittenFiles={handBack.rewrittenFiles}
+                inUse={handBack.rewrittenFiles.every((rewrite) => files.some((file) => file.name === rewrite.name && file.text === rewrite.text))}
+                onUse={() => {
+                  // Same names, the new ids in place of new:. Check reads the files shown.
+                  setFiles((current) => current.map((file) => {
+                    const rewrite = handBack.rewrittenFiles.find((candidate) => candidate.name === file.name);
+                    return rewrite ? { ...file, text: rewrite.text, bytes: new Blob([rewrite.text]).size } : file;
+                  }));
+                }}
+              />
+            ) : null}
+
             {result?.kind === 'refused' && result.httpStatus < 500 ? (
               <div>
                 {result.httpStatus === 401 ? (
@@ -681,21 +703,6 @@ function ContentImportScreen() {
                     Import <span className="t-data">{result.importId}</span>, audit record <span className="t-data">{result.auditId ?? 'not reported'}</span>
                     {result.auditMirror === 'failed' ? '. The content is saved; only the SHADOW copy of the audit record failed.' : '.'}
                   </p>
-                ) : null}
-                {result.minted.length > 0 ? (
-                  <NewIds
-                    minted={result.minted}
-                    rewrittenFiles={result.rewrittenFiles}
-                    inUse={result.rewrittenFiles.every((rewrite) => files.some((file) => file.name === rewrite.name && file.text === rewrite.text))}
-                    onUse={() => {
-                      // Same names, the new ids in place of new:. The applied
-                      // plan stays on screen; Check reads the files shown.
-                      setFiles((current) => current.map((file) => {
-                        const rewrite = result.rewrittenFiles.find((candidate) => candidate.name === file.name);
-                        return rewrite ? { ...file, text: rewrite.text, bytes: new Blob([rewrite.text]).size } : file;
-                      }));
-                    }}
-                  />
                 ) : null}
               </div>
             ) : null}

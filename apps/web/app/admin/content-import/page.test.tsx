@@ -245,6 +245,10 @@ test('after Apply, the new ids are listed, the rewritten files offered, and "Use
   reply = { status: 200, body: planBody() };
   await checkFiles();
   expect(sent(2)).toEqual({ files: [{ name: 'seed_drill_library.csv', text: REWRITTEN }] });
+  // A Check after Apply does not lose the new ids or the files; only choosing new files does.
+  expect(screen.getByRole('region', { name: 'New ids' }).textContent).toContain('new:jab-ladder → drl_0000000000000a');
+  await chooseFiles([new File([DRILLS_CSV], 'seed_drill_library.csv', { type: 'text/csv' })]);
+  expect(screen.queryByRole('region', { name: 'New ids' })).toBeNull();
 });
 
 test('after Apply with no new items, no New ids block is shown', async () => {
