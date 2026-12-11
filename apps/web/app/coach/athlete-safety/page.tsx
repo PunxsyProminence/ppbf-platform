@@ -27,6 +27,7 @@ import {
 import { TRAINING_HOLD_GLYPH, TRAINING_HOLD_LABEL } from '@/components/RefusalStamp';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
+import { isMinor } from '@/src/lib/minorAge';
 import ReturnPlanBlock, { type Outcome } from '@/components/ReturnPlanBlock';
 import WorkAxis from '@/components/WorkAxis';
 import { type RecheckOutcome, recheckLine } from '@/components/saveFailureWords';
@@ -68,7 +69,7 @@ const REPORTED_BY: Record<string, string> = {
   coach_observed: 'A coach saw it', clinician: 'A clinician stated it',
 };
 
-interface RosterAthlete { athlete_id: string; full_name?: string }
+interface RosterAthlete { athlete_id: string; full_name?: string; dob?: string | null }
 
 interface Injury {
   injury_id: string;
@@ -675,6 +676,9 @@ export default function AthleteSafetyPage() {
   // Said under each section's heading, so the athlete is named wherever the page opens.
   const chosen = (roster ?? []).find((a) => a.athlete_id === athleteId);
   const chosenName = chosen ? chosen.full_name || chosen.athlete_id : '';
+  // OD-2026-10-07-008: the guardian link goes dormant at 18, so a post to an adult's family page reaches
+  // no guardian. No roster row, or no readable dob, counts as a minor (OD-2026-10-04-010).
+  const chosenIsAdult = !!chosen && !isMinor(chosen.dob, new Date());
 
   return (
     <RoleStandaloneView roleLabel="Coach Workspace" routeLabel="/coach/athlete-safety" allowedRoles={['coach', 'admin']} room="clinic" showShellHeader={false}>
@@ -876,11 +880,13 @@ export default function AthleteSafetyPage() {
             <h2 className="t-command text-[length:var(--t-lg)]">Post to the Family&apos;s Page</h2>
             <p className="t-label mt-[var(--s1)] mb-[var(--s3)]">{chosenName}</p>
             <FamilyNotesPosted athleteId={athleteId} refreshKey={0} />
-            {/* The post itself is written on the Decision Loop (AS-5 Q7b = A). */}
-            <Link href={`${DECISION_LOOP_PAGE}#${POST_TO_FAMILY_SECTION}`} className="btn btn--ghost mt-[var(--s3)]"
-              onClick={(event) => { if (isPlainClick(event)) handOffArrivalAthlete(athleteId, DECISION_LOOP_PAGE); }}>
-              Post to the Family&apos;s Page
-            </Link>
+            {/* The post itself is written on the Decision Loop (AS-5 Q7b = A). Not offered for an adult. */}
+            {!chosenIsAdult && (
+              <Link href={`${DECISION_LOOP_PAGE}#${POST_TO_FAMILY_SECTION}`} className="btn btn--ghost mt-[var(--s3)]"
+                onClick={(event) => { if (isPlainClick(event)) handOffArrivalAthlete(athleteId, DECISION_LOOP_PAGE); }}>
+                Post to the Family&apos;s Page
+              </Link>
+            )}
           </section>
         )}
 
