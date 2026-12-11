@@ -152,13 +152,77 @@ test('a server that did not revoke still says you are still signed in here', asy
   expect(clearRoleSession).not.toHaveBeenCalled();
 });
 
-test('a 401 (no session left on this cookie, e.g. after an unconfirmed try) leaves for /login', async () => {
-  await renderCorner(() => ({ ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) }) as unknown as Response);
+/* SIGNOUT-4 (review 24F-F6): logout-all answers 401 before it reads whose
+   account this is, so a 401 means NOTHING was revoked -- this device's session
+   had already expired or been ended, and every other device stays signed in.
+   The screen must never treat that as done. */
+describe('SIGNOUT-4: a 401 from logout-all is never reported as done', () => {
+  const ALREADY_OUT = 'This device was already signed out. Sign in again, then use Sign out of every device.';
+  const unauthorized = () =>
+    ({ ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) }) as unknown as Response;
 
-  fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
+  test('a 401 says this device was already signed out, and stays on the page', async () => {
+    await renderCorner(unauthorized);
 
-  await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'));
-  expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(ALREADY_OUT);
+    expect(alert.textContent).not.toMatch(/every device (is|was|has been) signed out|signed out everywhere/i);
+    expect(screen.getByRole('button', { name: 'Sign in again' })).toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+    expect(clearRoleSession).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Sign out of every device' })).toBeEnabled();
+  });
+
+  test('"Sign in again" takes the ordinary sign-out exit to /login', async () => {
+    await renderCorner(unauthorized);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in again' }));
+
+    expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith('/login');
+  });
+
+  test('a real success still leaves for /login with no line and no "Sign in again"', async () => {
+    await renderCorner(() => jsonResponse({ ok: true }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'));
+    expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).not.toBeInTheDocument();
+  });
+
+  test('after the 401 line, pressing it again and succeeding leaves for /login', async () => {
+    const answers = [unauthorized, () => jsonResponse({ ok: true })];
+    await renderCorner(() => (answers.shift() ?? unauthorized)());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(ALREADY_OUT);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/login'));
+    expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).not.toBeInTheDocument();
+  });
+
+  test('a refusal after the 401 line drops the "Sign in again" offer and says you are still signed in', async () => {
+    const answers = [unauthorized, () => jsonResponse({}, false)];
+    await renderCorner(() => (answers.shift() ?? unauthorized)());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
+    await screen.findByRole('button', { name: 'Sign in again' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of every device' }));
+
+    expect(await screen.findByText('That did not sign you out. You are still signed in here.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in again' })).not.toBeInTheDocument();
+    expect(replace).not.toHaveBeenCalled();
+  });
 });
 
 test('a gateway\'s 504 says the sign-out could not be confirmed', async () => {
