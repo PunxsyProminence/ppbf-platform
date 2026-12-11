@@ -7,8 +7,8 @@
  * GO on #2228).
  *
  * What must hold:
- *   - it is shown only to those the route offers push to; anyone else, or a
- *     first read that fails, sees nothing at all (L1 rule);
+ *   - it is shown only to those the route offers push to; anyone else sees
+ *     nothing, and a first read that fails sees the load line and Retry (ALERTSW-1);
  *   - no control that does nothing (QE A): one plain line, and no On or Off,
  *     on a gym tablet (OW27-17 B), in a Home Screen app window (QJ A, fail
  *     closed), where the browser has no push, and where pop-ups are blocked;
@@ -161,7 +161,6 @@ describe('who sees it', () => {
     ['not offered, though a key comes with it', () => response({ ok: true, offered: false, public_key: PUBLIC_KEY })],
     ['refused (403)', () => response({ error: 'Forbidden' }, 403)],
     ['signed out (401)', () => response({ error: 'Unauthorized' }, 401)],
-    ['a failed read (500)', () => response({}, 500)],
     ['an answer with no key', () => response({ ok: true, offered: true })],
   ])('%s: nothing at all, and nothing more is asked', async (_label, get) => {
     const fetchMock = mockRoute({ GET: get });
@@ -170,6 +169,37 @@ describe('who sees it', () => {
     expect(screen.queryByText(HEADING)).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
     expect(browser.calls).toEqual(['GET']);
+  });
+
+  test.each([
+    ['a server error (500)', () => response({}, 500)],
+    ['a throw', () => { throw new Error('offline'); }],
+    ['a 200 that cannot be read', () => ({ ok: true, status: 200, json: async () => { throw new Error('bad'); } } as unknown as Response)],
+  ])('a failed first read (%s): the load line and Retry, never like no setting', async (_label, get) => {
+    mockRoute({ GET: get });
+    await mount();
+    expect(await screen.findByText('Couldn\u2019t load this setting.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'On' })).toBeNull();
+  });
+
+  test('Retry runs the same read; a good read shows the switch, a not-offered one shows nothing', async () => {
+    let n = 0;
+    const fetchMock = mockRoute({ GET: () => (++n === 1 ? response({}, 500) : n === 2 ? OFFERED(null) : response({ ok: true, offered: false })) });
+    await mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: 'Off' })).toBeInTheDocument();
+    expect(screen.queryByText('Couldn\u2019t load this setting.')).toBeNull();
+    expect(fetchMock.mock.calls.filter(([, init]) => (init?.method ?? 'GET') === 'GET')).toHaveLength(2);
+  });
+
+  test('a Retry answered not offered shows nothing', async () => {
+    let n = 0;
+    mockRoute({ GET: () => (++n === 1 ? response({}, 500) : response({ ok: true, offered: false })) });
+    await mount();
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Retry' })); });
+    await waitFor(() => expect(screen.queryByText(HEADING)).toBeNull());
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   test('offered, in a browser tab with push: the control, Off, in words', async () => {

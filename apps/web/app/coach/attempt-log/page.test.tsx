@@ -810,3 +810,76 @@ describe('WRONGREC-1 the record form belongs to one athlete', () => {
     expect((screen.getByLabelText('Achieved') as HTMLInputElement).value).toBe('12');
   });
 });
+
+// CAPS-1: every attempt can be reached, the list shows the athlete's new
+// attempts after a return, and a roster that could not be read is said.
+describe('paging, return and the roster', () => {
+  const all = Array.from({ length: 120 }, (_, i) => ({
+    ...MISSED_ATTEMPT,
+    attempt_id: `att-${String(i).padStart(3, '0')}`,
+    note: `row ${i}`,
+    attempted_at: new Date(Date.UTC(2026, 8, 7, 18, 0, 0) - i * 60000).toISOString(),
+  }));
+  let server: Array<Record<string, unknown>> = all;
+  let rosterFails = 0;
+
+  function pagedFetch() {
+    return jest.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://x');
+      if (url.pathname.includes('/athletes/list')) {
+        if (rosterFails > 0) { rosterFails -= 1; return { ok: false, json: async () => ({}) } as Response; }
+        return { ok: true, json: async () => ({ items: [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }] }) } as Response;
+      }
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      const beforeAt = url.searchParams.get('before_at');
+      const beforeId = url.searchParams.get('before_id');
+      const eligible = server.filter((r) => !beforeAt
+        || String(r.attempted_at) < beforeAt
+        || (String(r.attempted_at) === beforeAt && String(r.attempt_id) < String(beforeId)));
+      return { ok: true, json: async () => ({ items: eligible.slice(0, limit), has_more: eligible.length > limit }) } as Response;
+    }) as unknown as typeof fetch;
+  }
+
+  async function pickAthlete() {
+    await act(async () => { render(<AttemptLogPage />); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } }); });
+  }
+
+  beforeEach(() => { server = all; rosterFails = 0; global.fetch = pagedFetch(); });
+
+  test('Show older reaches every attempt, none repeated', async () => {
+    await pickAthlete();
+    await screen.findByText('row 0');
+    expect(screen.queryByText('row 50')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older' })); });
+    await screen.findByText('row 50');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older' })); });
+    await screen.findByText('row 119');
+    expect(screen.getAllByText(/^row \d+$/)).toHaveLength(120);
+    expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+  });
+
+  test('a return shows the athlete\'s new attempt and keeps the older rows already loaded', async () => {
+    await pickAthlete();
+    await screen.findByText('row 0');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older' })); });
+    await screen.findByText('row 60');
+    server = [{ ...MISSED_ATTEMPT, attempt_id: 'att-new', note: 'brand new', attempted_at: '2026-09-07T18:05:00.000Z' }, ...all];
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+    await screen.findByText('brand new');
+    expect(screen.getByText('row 60')).toBeTruthy();
+  });
+
+  test('a failed roster read says so and Try again fills the picker', async () => {
+    rosterFails = 1;
+    await act(async () => { render(<AttemptLogPage />); });
+    await screen.findByText('Could not read the athlete list.');
+    expect(screen.queryByRole('option', { name: 'Jordan P.' })).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    expect(await screen.findByRole('option', { name: 'Jordan P.' })).toBeTruthy();
+    expect(screen.queryByText('Could not read the athlete list.')).toBeNull();
+  });
+});

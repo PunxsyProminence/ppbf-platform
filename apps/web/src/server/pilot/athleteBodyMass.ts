@@ -26,14 +26,24 @@ import { isMinor } from './wallDisplay';
 // in the gym reads the youth's check-in without it.
 //
 // THE FLAG (Jason 2026-10-04: ">5% in 7 days", then "B: any >5% within 7
-// days"): raised when, up or down, by more than 5% of the earlier weight,
-// either (1) the latest weigh-in differs from the one closest to seven days
-// earlier (within a day either side -- MVP-12), or (2) any two weigh-ins in
-// the seven days up to the latest one differ. The sentence names the larger.
+// days"; OD-2026-10-04-006, -016): raised when, up or down, by more than 5% of
+// the earlier weight, either (1) the latest weigh-in differs from the one
+// closest to seven days earlier (MVP-12), or (2) any two weigh-ins in the
+// seven days up to the latest one differ. The sentence names the larger.
 // It is a prompt for the coach to talk to the athlete; nothing acts on it.
+//
+// SEVEN DAYS IS 168 HOURS (WEIGH-1, 19A-F6). Two weigh-ins are compared only
+// when the later one is at most 7 x 24 hours after the earlier one, in both
+// checks. Before this, check (1) took the weigh-in closest to seven days back
+// from a day either side, so a change over eight days could raise the flag
+// and the sentence read "in 8 days". Now the span it names rounds to 7 days
+// at most.
 
 export const BODY_MASS_FLAG_PERCENT = 5;
 export const BODY_MASS_WINDOW_DAYS = 7;
+// MVP-12's tolerance around "seven days back". The pick in summarizeBodyMass
+// uses only the side nearer the latest weigh-in (6 to 7 days before it),
+// never more than 7 days before it.
 export const BODY_MASS_TOLERANCE_HOURS = 24;
 export const BODY_MASS_POLICY_VERSION = 'check-in-body-mass-2026-10-04';
 // Bounds on what a check-in will accept, in kilograms: roughly 44-550 lb.
@@ -47,8 +57,8 @@ export type BodyMassUnit = (typeof BODY_MASS_UNITS)[number];
 const KG_PER_LB = 0.45359237;
 const HOUR_MS = 60 * 60 * 1_000;
 const DAY_MS = 24 * HOUR_MS;
-// How far back the read looks. A week plus the tolerance is all the flag
-// needs; the rest lets "latest" show a weigh-in from earlier in the month.
+// How far back the read looks. A week is all the flag needs; the rest lets
+// "latest" show a weigh-in from earlier in the month.
 const LOOKBACK_DAYS = 30;
 
 export function toKilograms(value: number, unit: BodyMassUnit): number {
@@ -283,13 +293,16 @@ export async function summarizeBodyMass(
   };
   const currentMs = Date.parse(current.observedAt);
 
-  // 1. MVP-12, unchanged: the latest weigh-in against the one closest to seven
-  //    days earlier, within a day either side.
+  // 1. MVP-12: the latest weigh-in against the one closest to seven days
+  //    earlier, from those 6 to 7 days back. Never further back than 7 days
+  //    (168 hours): a pair further apart is not "in 7 days" (WEIGH-1, 19A-F6).
   let sevenDay: ReturnType<typeof describeChange> | null = null;
   const target = currentMs - BODY_MASS_WINDOW_DAYS * DAY_MS;
   let prior: WeighIn | undefined;
   for (const candidate of weighIns) {
-    const distance = Math.abs(Date.parse(candidate.observedAt) - target);
+    const candidateMs = Date.parse(candidate.observedAt);
+    if (candidateMs < target) continue;
+    const distance = Math.abs(candidateMs - target);
     if (distance > BODY_MASS_TOLERANCE_HOURS * HOUR_MS) continue;
     if (!prior || distance < Math.abs(Date.parse(prior.observedAt) - target)) prior = candidate;
   }
@@ -389,18 +402,20 @@ export async function bodyMassVisibleTo(
 // same rule: OD-2026-10-12-016, Jason: "Any coach all coaches coach all
 // athletes"). Everyone else is refused: a parent, the organization admin and the platform owner.
 //
-// WHEN: an entry observed in the last BODY_MASS_CORRECTION_DAYS days -- the
-// recommended 7, plus the day of tolerance MVP-12 allows when it picks the
-// weigh-in "7 days earlier" (BODY_MASS_TOLERANCE_HOURS). Without that day an
-// 8-day-old entry could raise the flag and not be correctable. The window is
-// counted from the original entry's time, so correcting a correction does not
-// extend it.
+// WHEN: an entry observed in the last BODY_MASS_CORRECTION_DAYS days, 8 -- a
+// lane and Overwatch technical call (OD-2026-10-04-029), kept at 8 by
+// Overwatch in WEIGH-1 (Q = A), so who may correct and when are unchanged.
+// Since WEIGH-1 (19A-F6) the flag compares weigh-ins at most 7 days before
+// the LATEST weigh-in, while this window counts back from NOW. With a weigh-in
+// yesterday, the entry the flag compares against can be 8 days old, and the
+// eighth day is what keeps that entry correctable. The window is counted from
+// the original entry's time, so correcting a correction does not extend it.
 //
 // LEFT OUT FROM BOTH SIDES: the generic observations route refuses to supersede
 // a body_weight entry, and summarizeBodyMass counts only a body_weight
 // successor as replacing one, so no other path can make a weight disappear.
 
-export const BODY_MASS_CORRECTION_DAYS = BODY_MASS_WINDOW_DAYS + BODY_MASS_TOLERANCE_HOURS / 24;
+export const BODY_MASS_CORRECTION_DAYS = 8;
 
 /** Is an entry observed at this time still inside the correction window? */
 export function bodyMassCorrectable(observedAt: string, now: Date = new Date()): boolean {

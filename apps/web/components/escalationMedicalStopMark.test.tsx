@@ -136,6 +136,7 @@ function installCoachFetch(rows: Array<Record<string, unknown>>): void {
     if (url.includes('/api/pilot/coach/pain-reports')) {
       return jsonResponse({ ok: true, painReports: [], windowDays: 14, truncated: false });
     }
+    if (url.includes('/api/pilot/coach/shared-session-notes')) return jsonResponse({ ok: true, sharedNotes: [], truncated: false });
     if (url.includes('/api/pilot/coach/barrier-reports')) return jsonResponse({ ok: true, barrierReports: [], truncated: false });
     if (url.includes('/api/pilot/escalations')) return jsonResponse({ ok: true, escalations: rows });
     throw new Error(`Unexpected fetch: ${url}`);
