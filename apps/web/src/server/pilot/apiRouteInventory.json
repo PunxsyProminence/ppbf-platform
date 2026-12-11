@@ -5723,6 +5723,36 @@
     }
   },
   {
+    "id": "app/api/pilot/coach/shared-session-notes/route.ts#GET",
+    "method": "GET",
+    "path": "/api/pilot/coach/shared-session-notes",
+    "gate": "requirePrincipal + requireRole(coach, organization_admin, admin) + per-athlete assertActorCanAccessAthlete",
+    "rolesAdmitted": [
+      "coach",
+      "organization_admin",
+      "admin"
+    ],
+    "athleteData": true,
+    "writes": false,
+    "coachReachRule": "applied",
+    "missingGate": false,
+    "looksWrong": "",
+    "confidence": "high",
+    "notes": "Lane COACHNEED-1 PR a (23B-F4; OVERWATCH: GO on #2602). Lists the session notes athletes shared today for the coach home needs-you list: the same readers as athlete-session-note (same three roles, then assertActorCanAccessAthlete for every athlete with a session today; a refusal filters, any other error fails the read). Note text only for allowed athletes; athlete name, note as stored, session start time; no RPE, author or other column. Same gym-day and newest-row rule as getTodaySessionNote; withdrawn and system notes are not listed. Organization from the session.",
+    "mechanical": {
+      "sessionGates": [
+        "requirePrincipal"
+      ],
+      "authorizationGates": [
+        "requireRole",
+        "assertActorCanAccessAthlete"
+      ],
+      "roleLiterals": [
+        "admin,coach,organization_admin"
+      ]
+    }
+  },
+  {
     "id": "app/api/pilot/coach/athlete-sleep-trend/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/athlete-sleep-trend",

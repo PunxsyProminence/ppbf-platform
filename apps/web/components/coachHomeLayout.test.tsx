@@ -68,6 +68,7 @@ function installFetch(routes: Routes = {}): jest.Mock {
     if (url.includes('/api/pilot/coach/pain-reports')) {
       return jsonResponse({ ok: true, painReports: [], windowDays: 14, truncated: false });
     }
+    if (url.includes('/api/pilot/coach/shared-session-notes')) return jsonResponse({ ok: true, sharedNotes: [], truncated: false });
     if (url.includes('/api/pilot/coach/barrier-reports')) return jsonResponse({ ok: true, barrierReports: [], truncated: false });
     if (url.includes('/api/pilot/escalations')) return jsonResponse({ ok: true, escalations: [] });
     // The classes and rounds above the names (lane W4-3, FN-4b): a healthy read with no class running.
