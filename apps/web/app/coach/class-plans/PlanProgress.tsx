@@ -117,20 +117,23 @@ function SessionRow(props: {
       </p>
       <p className="t-body text-[color:var(--bone-300)]">
         {session.state
-          ? `${STATE_TEXT[session.state]} on ${session.marked_on}`
+          ? (session.marked_on ? `${STATE_TEXT[session.state]} on ${session.marked_on}` : `${STATE_TEXT[session.state]} (block completed)`)
           : 'Not marked'}
         {props.issued && ' · Issued from here'}
       </p>
       <div className="mt-[var(--s2)] flex flex-wrap gap-[var(--s2)]">
         <button type="button" className="btn" disabled={props.busy} onClick={() => props.onMark('done')}>Mark done</button>
         <button type="button" className="btn btn--ghost" disabled={props.busy} onClick={() => props.onMark('skipped')}>Skip</button>
-        {session.state && (
+        {session.state && session.marked_on && (
           <button type="button" className="btn btn--ghost" disabled={props.busy} onClick={props.onUndo}>Undo</button>
         )}
-        {session.template && (
+        {session.template && !session.template.withdrawn && (
           <button type="button" className="btn btn--ghost" disabled={props.busy} onClick={props.onIssue}>Issue this session</button>
         )}
       </div>
+      {session.template?.withdrawn && (
+        <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">This workout template has been withdrawn, so it cannot be issued.</p>
+      )}
     </li>
   );
 }

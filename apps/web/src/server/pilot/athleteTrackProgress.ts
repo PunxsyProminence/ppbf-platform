@@ -158,7 +158,9 @@ export async function markTrackSession(input: MarkTrackSessionInput): Promise<Tr
        values ($1, $2, $3, $4, $5::date, $6, $7)
        on conflict (organization_id, block_id, block_session_id) do update
          set state = excluded.state, marked_on = excluded.marked_on,
-             marked_by_account_id = excluded.marked_by_account_id, issue_id = excluded.issue_id,
+             marked_by_account_id = excluded.marked_by_account_id,
+             -- A re-mark keeps the saved link unless the coach names another (26D-F5).
+             issue_id = coalesce(excluded.issue_id, pilot.athlete_track_session_progress.issue_id),
              updated_at = now()
        returning block_id, block_session_id, state, marked_on::text as marked_on, issue_id,
                  updated_at::text as updated_at, (xmax = 0) as inserted`,
