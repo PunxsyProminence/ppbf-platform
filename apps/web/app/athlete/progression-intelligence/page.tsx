@@ -972,9 +972,14 @@ export default function AthleteProgressionIntelligencePage() {
                                       {completion.notes && (
                                         <p className="mt-[var(--s3)] text-[length:var(--t-md)] italic text-[color:var(--bone-300)]">&ldquo;{completion.notes}&rdquo;</p>
                                       )}
-                                      {completion.verified_at && (
+                                      {completion.verified_at && completion.verification_status === 'verified' && (
                                         <p className="mt-[var(--s2)] text-[length:var(--t-md)] font-medium text-[color:var(--cleared-ink)]">
                                           ✓ Verified on {formatGymDateShort(completion.verified_at)}
+                                        </p>
+                                      )}
+                                      {completion.verified_at && completion.verification_status === 'disputed' && (
+                                        <p className="mt-[var(--s2)] text-[length:var(--t-md)] font-medium">
+                                          ▲ Disputed on {formatGymDateShort(completion.verified_at)}
                                         </p>
                                       )}
                                     </div>

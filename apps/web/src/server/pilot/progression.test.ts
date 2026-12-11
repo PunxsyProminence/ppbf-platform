@@ -553,3 +553,48 @@ describe('assertNewAssignmentMeetsCueRule: the optional transaction client (lane
     expect(client.query).toHaveBeenCalledTimes(1);
   });
 });
+
+// 17B-F1, owner ruling 2026-12-10 "A: One log": one counted log completes an issued
+// workout step; a plain assignment keeps its four logs (25% each).
+describe('recordCompletion progress: issued workout step vs plain assignment', () => {
+  const params = { organizationId: 'org-1', assignmentId: 'asg-1', athleteId: 'ath-1' };
+
+  async function logs(lockRow: Record<string, unknown>, counted: number) {
+    currentClient.query
+      .mockResolvedValueOnce({ rows: [{ status: 'assigned' }] }) // lock + status check
+      .mockResolvedValueOnce({ rows: [{ completion_id: 'c1' }] }) // insert
+      .mockResolvedValueOnce({ rows: [lockRow] }) // touchAssignmentProgress lock
+      .mockResolvedValueOnce({ rows: [{ n: String(counted) }] }); // count
+    await recordCompletion(params);
+    const update = currentClient.query.mock.calls.find(([sql]) =>
+      String(sql).includes('update pilot.drill_assignments'),
+    );
+    return { update, lock: String(currentClient.query.mock.calls[2][0]) };
+  }
+
+  test('an issued step with no frequency is 100% and completed after one log', async () => {
+    const { update, lock } = await logs({ frequency_per_week: null, status: 'assigned', issued_step: true }, 1);
+    expect(lock).toContain('pilot.workout_issue_steps');
+    expect(update?.[1]).toEqual([100, 'completed', 'org-1', 'asg-1']);
+  });
+
+  test('a plain assignment with no frequency keeps 25% per log: one log is 25% and in progress', async () => {
+    const { update } = await logs({ frequency_per_week: null, status: 'assigned', issued_step: false }, 1);
+    expect(update?.[1]).toEqual([25, 'in_progress', 'org-1', 'asg-1']);
+  });
+
+  test('a plain assignment completes at its fourth log, not before', async () => {
+    const { update } = await logs({ frequency_per_week: null, status: 'in_progress', issued_step: false }, 4);
+    expect(update?.[1]).toEqual([100, 'completed', 'org-1', 'asg-1']);
+  });
+
+  test('a plain assignment with a frequency still counts against it', async () => {
+    const { update } = await logs({ frequency_per_week: 2, status: 'assigned', issued_step: false }, 1);
+    expect(update?.[1]).toEqual([50, 'in_progress', 'org-1', 'asg-1']);
+  });
+
+  test('an issued step with every log disputed counts nothing and stays assigned', async () => {
+    const { update } = await logs({ frequency_per_week: null, status: 'assigned', issued_step: true }, 0);
+    expect(update?.[1]).toEqual([0, 'assigned', 'org-1', 'asg-1']);
+  });
+});

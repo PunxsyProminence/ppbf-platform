@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTimeShort } from '@/src/lib/gymTime';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 /**
  * FROM YOUR COACH (#1542, FC-06).
@@ -33,27 +34,27 @@ export default function FromYourCoach() {
   const [read, setRead] = useState<ReadState>({ state: 'loading' });
   const [shownCount, setShownCount] = useState(PAGE_SIZE);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/athlete/coach-messages`, {
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        const payload = (await response.json().catch(() => ({}))) as { items?: unknown };
-        if (controller.signal.aborted) return;
-        if (!response.ok || !Array.isArray(payload.items)) {
-          setRead({ state: 'failed' });
-          return;
-        }
-        setRead({ state: 'loaded', items: payload.items as CoachMessage[] });
-      } catch {
-        if (!controller.signal.aborted) setRead({ state: 'failed' });
+  // Read on mount and again when the screen comes back into view, so a new
+  // coach message reaches an open Dashboard (REREAD-1). A re-read that fails
+  // is the same as a first read that fails; `shownCount` is kept either way.
+  const load = useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athlete/coach-messages`, {
+        credentials: 'include',
+        signal,
+      });
+      const payload = (await response.json().catch(() => ({}))) as { items?: unknown };
+      if (signal.aborted) return;
+      if (!response.ok || !Array.isArray(payload.items)) {
+        setRead({ state: 'failed' });
+        return;
       }
-    })();
-    return () => controller.abort();
+      setRead({ state: 'loaded', items: payload.items as CoachMessage[] });
+    } catch {
+      if (!signal.aborted) setRead({ state: 'failed' });
+    }
   }, []);
+  useRereadOnReturn(load);
 
   return (
     <section aria-label="From your coach" className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">

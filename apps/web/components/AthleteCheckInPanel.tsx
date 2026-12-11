@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
@@ -18,6 +18,7 @@ import { formatGymDateNumeric } from '@/src/lib/gymTime';
 
 import { BodyMassEntryList, parseBodyMassEntries, postBodyMassCorrection, type BodyMassEntryView } from './BodyMassCorrection';
 import SleepTrend from './SleepTrend';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 // The athlete's own "I'm here, and this is how I am".
 //
@@ -512,28 +513,31 @@ function OwnBodyMass({ onCorrected }: { onCorrected: () => void }) {
   const [read, setRead] = useState<OwnBodyMassRead | null>(null);
   const path = '/api/pilot/athlete/check-in/body-mass';
 
-  const accept = (value: unknown) => {
+  const accept = useCallback((value: unknown) => {
     const record = value as { latest?: { pounds?: unknown; observed_at?: unknown } | null; correctable_entries?: unknown } | null;
     if (!record) return setRead(null);
     const latest = record.latest && typeof record.latest.pounds === 'number' && typeof record.latest.observed_at === 'string'
       ? { pounds: record.latest.pounds, observed_at: record.latest.observed_at }
       : null;
     setRead({ latest, correctable_entries: parseBodyMassEntries(record.correctable_entries) });
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}${path}`, { method: 'GET', credentials: 'include' });
-        const payload = response?.ok ? ((await response.json()) as { body_mass?: unknown }) : null;
-        if (!cancelled) accept(payload?.body_mass ?? null);
-      } catch {
-        // No weight shown.
-      }
-    })();
-    return () => { cancelled = true; };
   }, []);
+
+  // Read on mount and again when the screen comes back into view, so a coach's
+  // body-mass correction reaches an open panel (REREAD-1). The newest read wins.
+  // Only the newest answer lands: a read begun before a correction must not
+  // put the pre-correction weight back.
+  const newest = useRef(0);
+  const readAgain = useCallback(async (signal: AbortSignal) => {
+    const mine = ++newest.current;
+    try {
+      const response = await fetch(`${apiBase()}${path}`, { method: 'GET', credentials: 'include', signal });
+      const payload = response?.ok ? ((await response.json()) as { body_mass?: unknown }) : null;
+      if (!signal.aborted && mine === newest.current) accept(payload?.body_mass ?? null);
+    } catch {
+      // No weight shown.
+    }
+  }, [accept]);
+  useRereadOnReturn(readAgain);
 
   if (!read) return null;
   return (
@@ -549,6 +553,7 @@ function OwnBodyMass({ onCorrected }: { onCorrected: () => void }) {
           const result = await postBodyMassCorrection(path, { observation_id: entry.observation_id }, value, unit);
           if (result.ok) {
             onCorrected();
+            newest.current += 1;
             if (result.payload) accept(result.payload.body_mass ?? null);
           }
           return result;
