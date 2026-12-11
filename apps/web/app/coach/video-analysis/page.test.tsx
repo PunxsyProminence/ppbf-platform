@@ -821,6 +821,21 @@ describe('Film Study review queue', () => {
     expect(screen.queryByTestId('upload-note-vid-2')).toBeNull();
   });
 
+  test('a corrected proposal, once accepted, shows the coach wording in the accepted section (23C-F4)', async () => {
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => [proposal({ review_state: 'corrected', corrected_observation_text: 'Coach wording.' })],
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept' }));
+
+    const accepted = within(screen.getByRole('region', { name: 'Accepted Film Study notes' }));
+    await waitFor(() => expect(accepted.getByText('Coach wording.')).toBeTruthy());
+    expect(accepted.queryByText('Athlete kept guard low in round 2.')).toBeNull();
+  });
+
   test('accepting a proposal sends the accepted verdict and removes it from the queue', async () => {
     let recordedVerdict: string | undefined;
     global.fetch = mockFetch({

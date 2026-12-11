@@ -1182,7 +1182,7 @@ export default function CoachVideoAnalysisPage() {
             wording where one was carried forward, else the original. */}
         <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]" aria-labelledby="accepted-film-study-heading">
           <h2 id="accepted-film-study-heading" className="t-eyebrow">Accepted Film Study notes</h2>
-          {acceptedProposals.length === 0 ? (
+          {proposalsError ? null : acceptedProposals.length === 0 ? (
             <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">No accepted notes yet for athletes you can see.</p>
           ) : (
             <ul className="mt-[var(--s3)] list-none space-y-[var(--s3)] p-0">

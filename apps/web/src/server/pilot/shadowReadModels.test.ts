@@ -1540,6 +1540,27 @@ describe('the athlete\'s own accepted Film Study observations in the observation
     expect(film[0]?.label).toBe('Hands drop after the jab.');
   });
 
+  test('two notes on one video both get its id; with several videos only the openable one is set; a fault in the video read gives null, not a failed feed (23C-F3)', async () => {
+    answerWithVideos(['video-9'], [
+      acceptedRow(),
+      acceptedRow({ proposal_id: 'prop-2' }),
+      acceptedRow({ proposal_id: 'prop-3', video_session_id: 'video-tagged' }),
+    ]);
+    const items = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }));
+    const ids = Object.fromEntries(items.filter((i) => i.source === 'film_study').map((i) => [i.id, i.video_session_id]));
+    expect(ids).toEqual({ 'film-study-prop-1': 'video-9', 'film-study-prop-2': 'video-9', 'film-study-prop-3': null });
+    expect(videoReads()[0]![1]).toEqual(['org-1', 'ath-1', ['video-9', 'video-tagged']]);
+
+    answer({ film: [acceptedRow()] });
+    const base = mockQuery.getMockImplementation()!;
+    mockQuery.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (String(sql).includes('pilot.video_sessions')) throw new Error('db down');
+      return base(sql, params);
+    });
+    const faulted = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }));
+    expect(faulted.filter((i) => i.source === 'film_study').map((i) => i.video_session_id)).toEqual([null]);
+  });
+
   test('the response carries no other video field (23C-F3)', async () => {
     answerWithVideos(['video-9'], [acceptedRow()]);
 

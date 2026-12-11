@@ -284,7 +284,19 @@ describe("a coach's accepted Film Study notes, on the athlete's film screen (17F
     expect(screen.queryByText('Note number 11.')).toBeNull();
   });
 
-  test('no Show all control when five or fewer notes', async () => {
+  test('no Show all control at exactly five notes; one at six', async () => {
+    const make = (n: number) => Array.from({ length: n }, (_, i) => filmNote({ id: `film-study-${i}`, label: `Note number ${i}.` }));
+    global.fetch = mockFetch({ observations: make(5) }) as unknown as typeof fetch;
+    const { unmount } = render(<AthleteVideoAnalysisPage />);
+    await screen.findByText('Note number 4.');
+    expect(screen.queryByRole('button', { name: /Show all/ })).toBeNull();
+    unmount();
+    global.fetch = mockFetch({ observations: make(6) }) as unknown as typeof fetch;
+    render(<AthleteVideoAnalysisPage />);
+    await screen.findByRole('button', { name: 'Show all 6' });
+  });
+
+  test('no Show all control when a single note', async () => {
     global.fetch = mockFetch({ observations: [filmNote()] }) as unknown as typeof fetch;
     render(<AthleteVideoAnalysisPage />);
     await screen.findByText('Hands drop after the jab.');
