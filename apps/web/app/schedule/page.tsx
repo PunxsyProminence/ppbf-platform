@@ -508,9 +508,12 @@ export default function SchedulerPage() {
   // "Loading scheduler...", every time a dropdown changes.
   // `quiet`: re-read after an action without replacing the page with
   // "Loading scheduler…", so the scroll position and the open form stay (UXB-16).
-  // When the page's own last load ended (REREAD-2: the return read skips one right after it).
+  // When the page's own last load ended, and how many are running (REREAD-2: the return read skips
+  // one right after a load and one while another runs, so it never races the page's own reads).
   const lastLoadStartedAt = useRef(0);
-  const loadSchedulerState = useCallback(async (options?: { quiet?: boolean }) => {
+  const loadsRunning = useRef(0);
+  const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean }) => {
+    loadsRunning.current += 1;
     if (!options?.quiet) setLoading(true);
     if (!options?.quiet) showError('');
     if (options?.quiet) {
@@ -635,6 +638,9 @@ export default function SchedulerPage() {
         }
       }
     } catch (error) {
+      // A read on return that fails leaves the page as it is: a loaded schedule is not replaced by
+      // an error the coach did not ask for (REREAD-2).
+      if (options?.background) return;
       if (!schedulerRead) setSchedulerFailed(true);
       // A TypeError is the browser's own network failure text ("Failed to fetch").
       showError(error instanceof Error && !(error instanceof TypeError) && error.message
@@ -642,6 +648,7 @@ export default function SchedulerPage() {
         : 'The schedule could not be reached. Check the connection and try again.');
     } finally {
       lastLoadStartedAt.current = Date.now();
+      loadsRunning.current -= 1;
       setLoading(false);
       if (options?.quiet) {
         refreshesInFlight.current -= 1;
@@ -658,14 +665,13 @@ export default function SchedulerPage() {
   // The coach's open schedule reads again when the screen comes back into view (REREAD-2), so an
   // athlete's registration shows without a reload. Return only, no timer: this is an office screen.
   // Quiet, so the open form and scroll stay. Only for the roles that pass roleCanOverrideAttendance;
-  // an athlete's, a parent's, or a not-yet-known role's page makes no extra read. A read within two
-  // seconds of the page's own last load is skipped, so the role arriving does not read twice.
+  // an athlete's, a parent's, or a not-yet-known role's page makes no extra read. A read while a load
+  // runs, or within two seconds after one, is skipped, so the role arriving does not read twice.
   const coachRereadsOnReturn = roleCanOverrideAttendance(role);
   const rereadForCoach = useCallback(async () => {
     if (!coachRereadsOnReturn) return;
-    if (Date.now() - lastLoadStartedAt.current < 2000) return;
-    lastLoadStartedAt.current = Date.now();
-    await loadSchedulerState({ quiet: true });
+    if (loadsRunning.current > 0 || Date.now() - lastLoadStartedAt.current < 2000) return;
+    await loadSchedulerState({ quiet: true, background: true });
   }, [coachRereadsOnReturn, loadSchedulerState]);
   useRereadOnReturn(rereadForCoach);
 

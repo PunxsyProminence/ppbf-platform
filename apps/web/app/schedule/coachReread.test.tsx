@@ -118,3 +118,37 @@ test.each(['athlete', 'parent'])('a %s makes no extra read on return', async (ro
   await comeBack();
   expect(schedulerReads).toBe(before);
 });
+
+test('a read on return that fails leaves the loaded schedule as it is, with no error shown', async () => {
+  await open('coach');
+  const working = global.fetch as jest.Mock;
+  global.fetch = jest.fn(async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+  await comeBack();
+  expect(screen.getAllByText(/Seats: 0\/16/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/could not be loaded just now/)).toBeNull();
+  expect(screen.queryByText(/could not be reached/)).toBeNull();
+  global.fetch = working;
+});
+
+test('the role arriving while the page\'s own load is still running starts no second read, even on a slow connection', async () => {
+  serve('coach');
+  const fast = global.fetch as jest.Mock;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/api/pilot/scheduler')) await gate;
+    return fast(input, init);
+  }) as unknown as typeof fetch;
+  await act(async () => {
+    render(<SchedulerPage />);
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(10_000);
+  });
+  expect(schedulerReads).toBe(0);
+  await act(async () => {
+    release();
+  });
+  await screen.findByText('Class Schedule');
+  expect(schedulerReads).toBe(1);
+});
