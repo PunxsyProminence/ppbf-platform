@@ -318,10 +318,12 @@ describe('gate 3 -- travel waiver', () => {
 
 // Codex CX-1 review: the entry transaction holds a pool connection, so nothing
 // inside it may wait for a second one (pool max 10, no acquire timeout -- ten
-// concurrent entries would hang the process). Gate 1 reads through the pool,
-// so it runs before the transaction; the hold gate's evaluation rows are
-// written through the pool, so they are written after it ends.
-describe('runCompetitionEntryUnderSafetyLock keeps pool reads and writes outside its transaction', () => {
+// concurrent entries would hang the process). Gate 1 and the gate-row lookup
+// read through the pool, so they run before the transaction. GATEHIST-1
+// (12E-F11): an entry's 'passed' row is written on the entry's own
+// transaction, so the two save together; refusal rows are written through
+// the pool after the rollback.
+describe('runCompetitionEntryUnderSafetyLock keeps pool reads outside its transaction', () => {
   const mockWithTransaction = withTransaction as jest.Mock;
   const mockLock = lockCompetitionSafety as jest.Mock;
   let events: string[];
@@ -330,10 +332,13 @@ describe('runCompetitionEntryUnderSafetyLock keeps pool reads and writes outside
   beforeEach(() => {
     events = [];
     mockAssertAccess.mockImplementation(async () => { events.push('gate1'); });
+    mockGetGate.mockImplementation(async () => { events.push('gate-row'); return GATE_ROW; });
     mockLock.mockImplementation(async () => { events.push('lock'); });
     mockFindHold.mockImplementation(async () => { events.push('hold-read'); return null; });
     mockWaiverStatus.mockImplementation(async () => { events.push('travel-read'); return 'signed'; });
-    mockRecordEvaluation.mockImplementation(async () => { events.push('record'); });
+    mockRecordEvaluation.mockImplementation(async (_row: unknown, tx?: unknown) => {
+      events.push(tx === TX ? 'record-in-tx' : 'record-pool');
+    });
     mockWithTransaction.mockImplementation(async (fn: (c: unknown) => Promise<unknown>) => {
       events.push('begin');
       try {
@@ -353,12 +358,73 @@ describe('runCompetitionEntryUnderSafetyLock keeps pool reads and writes outside
       write,
     );
 
-  test('entered: gate 1 before begin, reads on the transaction, evaluation after commit', async () => {
+  test('entered: gate 1 and the gate row before begin, reads on the transaction, the passed row before commit', async () => {
     await expect(run()).resolves.toBe('entry');
-    expect(events).toEqual(['gate1', 'begin', 'lock', 'hold-read', 'travel-read', 'insert', 'commit', 'record']);
+    expect(events).toEqual(['gate1', 'gate-row', 'begin', 'lock', 'hold-read', 'travel-read', 'insert', 'record-in-tx', 'commit']);
     expect(mockFindHold).toHaveBeenCalledWith('org-1', 'ath-1', TX);
     expect(mockWaiverStatus).toHaveBeenCalledWith('org-1', 'ath-1', 'travel', TX);
-    expect(mockRecordEvaluation).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'passed' }));
+    expect(mockRecordEvaluation).toHaveBeenCalledTimes(1);
+    expect(mockRecordEvaluation).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'passed' }), TX);
+  });
+
+  test('a failed gate-history write rolls the entry back and surfaces its error, never an error for a saved entry', async () => {
+    const historyFault = new Error('history insert failed');
+    mockRecordEvaluation.mockImplementation(async (_row: unknown, tx?: unknown) => {
+      events.push(tx === TX ? 'record-in-tx' : 'record-pool');
+      if (tx === TX) throw historyFault;
+    });
+
+    await expect(run()).rejects.toBe(historyFault);
+    expect(events).toEqual([
+      'gate1', 'gate-row', 'begin', 'lock', 'hold-read', 'travel-read', 'insert', 'record-in-tx', 'rollback', 'gate-row', 'record-pool',
+    ]);
+    expect(events).not.toContain('commit');
+  });
+
+  test('a pre-migration safety_gates table still enters the child, recording nothing', async () => {
+    mockGetGate.mockImplementation(async () => {
+      events.push('gate-row');
+      throw Object.assign(new Error('relation "pilot.safety_gates" does not exist'), { code: '42P01' });
+    });
+
+    await expect(run()).resolves.toBe('entry');
+    expect(events).toEqual(['gate1', 'gate-row', 'begin', 'lock', 'hold-read', 'travel-read', 'insert', 'commit']);
+    expect(mockRecordEvaluation).not.toHaveBeenCalled();
+  });
+
+  test('an organization with no training_hold gate row enters the child, recording nothing', async () => {
+    mockGetGate.mockImplementation(async () => { events.push('gate-row'); return null; });
+
+    await expect(run()).resolves.toBe('entry');
+    expect(events).toContain('commit');
+    expect(mockRecordEvaluation).not.toHaveBeenCalled();
+  });
+
+  test('a gate-row lookup fault does not commit an entry without its row', async () => {
+    const fault = Object.assign(new Error('connection reset'), { code: '08006' });
+    mockGetGate.mockImplementation(async () => { events.push('gate-row'); throw fault; });
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(run()).rejects.toBe(fault);
+    expect(events).toContain('rollback');
+    expect(events).not.toContain('commit');
+    errorLog.mockRestore();
+  });
+
+  test('a gate-row lookup fault does not replace a hold refusal', async () => {
+    mockGetGate.mockImplementation(async () => {
+      events.push('gate-row');
+      throw Object.assign(new Error('connection reset'), { code: '08006' });
+    });
+    mockFindHold.mockImplementation(async () => {
+      events.push('hold-read');
+      return { hold_id: 'hold-1', scope: 'contact_only', athlete_explanation: '', lift_condition_text: '' };
+    });
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(run()).rejects.toBeInstanceOf(ForbiddenError);
+    expect(events).not.toContain('insert');
+    errorLog.mockRestore();
   });
 
   test('refused by a hold: the blocked row is written after the rollback and the refusal still surfaces', async () => {
@@ -368,7 +434,7 @@ describe('runCompetitionEntryUnderSafetyLock keeps pool reads and writes outside
     });
 
     await expect(run()).rejects.toBeInstanceOf(ForbiddenError);
-    expect(events).toEqual(['gate1', 'begin', 'lock', 'hold-read', 'rollback', 'record']);
+    expect(events).toEqual(['gate1', 'gate-row', 'begin', 'lock', 'hold-read', 'rollback', 'gate-row', 'record-pool']);
     expect(mockRecordEvaluation).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'blocked' }));
   });
 
