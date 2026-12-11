@@ -227,15 +227,31 @@ afterAll(async () => {
   });
 });
 
-async function storedCounts(): Promise<{ outcomes: number; audits: number }> {
-  const rows = await db.query<{ outcomes: number; audits: number }>(
+// effectiveness (17F-F5): the coach_decision rows, so every refusal below also
+// proves that a refused outcome feeds no learning record.
+async function storedCounts(): Promise<{ outcomes: number; audits: number; effectiveness: number }> {
+  const rows = await db.query<{ outcomes: number; audits: number; effectiveness: number }>(
     `select
        (select count(*)::int from pilot.shadow_decision_outcomes where organization_id = $1) as outcomes,
        (select count(*)::int from pilot.shadow_audit_entries
-         where organization_id = $1 and entity_type = 'outcome') as audits`,
+         where organization_id = $1 and entity_type = 'outcome') as audits,
+       (select count(*)::int from pilot.shadow_recommendation_effectiveness
+         where organization_id = $1 and recommendation_type = 'coach_decision') as effectiveness`,
     [ORG_ID],
   );
   return rows[0];
+}
+
+async function effectivenessRowsFor(organizationId: string, forDecision: string) {
+  return db.query<{
+    account_id: string; feedback_id: string | null; outcome: string; effectiveness_score: string | null;
+    verification_state: string; human_review_required: boolean;
+  }>(
+    `select account_id, feedback_id, outcome, effectiveness_score, verification_state, human_review_required
+       from pilot.shadow_recommendation_effectiveness
+      where organization_id = $1 and recommendation_type = 'coach_decision' and recommendation_id = $2`,
+    [organizationId, forDecision],
+  );
 }
 
 type Overrides = Partial<Parameters<typeof outcomes.evaluateDecisionOutcome>[0]>;
@@ -280,7 +296,9 @@ describe('evaluateDecisionOutcome observation ids against the real schema', () =
     const before = await storedCounts();
     const row = await evaluate([OWN_FORMULA, OWN_NOTE]);
     expect(row.observation_ids).toEqual([OWN_FORMULA, OWN_NOTE]);
-    expect(await storedCounts()).toEqual({ outcomes: before.outcomes + 1, audits: before.audits + 1 });
+    expect(await storedCounts()).toMatchObject({ outcomes: before.outcomes + 1, audits: before.audits + 1 });
+    // One learning record for the decision however often it is evaluated (17F-F5).
+    expect(await effectivenessRowsFor(ORG_ID, decisionId)).toHaveLength(1);
   });
 
   test('positive control: an empty array and a repeated valid id are still accepted', async () => {
@@ -347,5 +365,175 @@ describe('evaluateDecisionOutcome observation ids against the real schema', () =
     // One valid id repeated past the cap is a single distinct id, and is still refused.
     expect(await refusal(Array.from({ length: MAX_IDS + 1 }, () => OWN_FORMULA))).toEqual(REFUSED);
     await expect(evaluate(Array.from({ length: MAX_IDS }, () => OWN_FORMULA))).resolves.toBeDefined();
+  });
+});
+
+/*
+ * SHADOW-1 17F-F5 (Jason, 2026-12-10: "A: Feed learning (Recommended)";
+ * OVERWATCH Q1 A on #2575): a recorded outcome feeds the learning record and
+ * the SHADOW metrics, through the metrics' own reads, against the real schema.
+ */
+describe('a recorded outcome feeds the learning record and the SHADOW metrics (17F-F5)', () => {
+  async function newDecision(org: string, coach: string): Promise<string> {
+    return (await db.query<{ decision_id: string }>(
+      `insert into pilot.shadow_decisions
+         (organization_id, athlete_id, decision_text, expected_outcome, decided_by_account_id, decided_by_role)
+       values ($1, $2, 'Hold sparring one week', 'Contact exposure returns to baseline', $3, 'coach')
+       returning decision_id`,
+      [org, ATHLETE_ID, coach],
+    ))[0].decision_id;
+  }
+
+  test('one human-reviewed row per decision, the latest evaluation counted once in the metrics', async () => {
+    const { getGrowthMetrics } = await import('./shadowMetrics');
+    const fresh = await newDecision(ORG_ID, COACH_ID);
+    const before = await getGrowthMetrics(ORG_ID);
+
+    await evaluate([], { decisionId: fresh, matchState: 'match' });
+    const rows = await effectivenessRowsFor(ORG_ID, fresh);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      account_id: COACH_ID,
+      feedback_id: null,
+      outcome: 'improved',
+      verification_state: 'human_reviewed',
+      human_review_required: false,
+    });
+    expect(Number(rows[0].effectiveness_score)).toBe(1);
+    const afterFirst = await getGrowthMetrics(ORG_ID);
+    expect(afterFirst.reviewedOutcomes).toBe(before.reviewedOutcomes + 1);
+    expect(afterFirst.avgEffectiveness).not.toBeNull();
+
+    // A second evaluation replaces the first: still one row, the newer judgment.
+    await evaluate([], { decisionId: fresh, matchState: 'miss' });
+    const replaced = await effectivenessRowsFor(ORG_ID, fresh);
+    expect(replaced).toHaveLength(1);
+    expect(replaced[0].outcome).toBe('degraded');
+    expect(Number(replaced[0].effectiveness_score)).toBe(0);
+    expect((await getGrowthMetrics(ORG_ID)).reviewedOutcomes).toBe(before.reviewedOutcomes + 1);
+    // Both outcome rows are kept.
+    expect(await outcomes.listDecisionOutcomes(ORG_ID, fresh)).toHaveLength(2);
+  });
+
+  test('another organization\'s evaluation reaches only that organization\'s metrics', async () => {
+    const { getGrowthMetrics } = await import('./shadowMetrics');
+    const foreign = await newDecision(OTHER_ORG_ID, OTHER_COACH_ID);
+    const ownBefore = await getGrowthMetrics(ORG_ID);
+    const otherBefore = await getGrowthMetrics(OTHER_ORG_ID);
+
+    await outcomes.evaluateDecisionOutcome({
+      organizationId: OTHER_ORG_ID,
+      decisionId: foreign,
+      observationIds: [],
+      matchState: 'partial',
+      evaluatedByAccountId: OTHER_COACH_ID,
+      evaluatedByRole: 'coach',
+    });
+
+    expect(await getGrowthMetrics(ORG_ID)).toMatchObject({
+      reviewedOutcomes: ownBefore.reviewedOutcomes,
+      avgEffectiveness: ownBefore.avgEffectiveness,
+    });
+    expect((await getGrowthMetrics(OTHER_ORG_ID)).reviewedOutcomes).toBe(otherBefore.reviewedOutcomes + 1);
+    expect(await effectivenessRowsFor(ORG_ID, foreign)).toHaveLength(0);
+    // The same decision id asked for from the wrong organization is refused, and counted nowhere.
+    expect(await refusal([], { decisionId: foreign })).toMatchObject({ message: 'Decision not found in this organization scope.' });
+  });
+
+  test('a confounded evaluation keeps its unscored row but reaches no figure; scored rows still count (Q2 A)', async () => {
+    const { getGrowthMetrics } = await import('./shadowMetrics');
+    const fresh = await newDecision(ORG_ID, COACH_ID);
+    const before = await getGrowthMetrics(ORG_ID);
+
+    await evaluate([], { decisionId: fresh, matchState: 'confounded' });
+    const rows = await effectivenessRowsFor(ORG_ID, fresh);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ outcome: 'unknown', effectiveness_score: null, verification_state: 'human_reviewed' });
+    expect(await getGrowthMetrics(ORG_ID)).toMatchObject({
+      reviewedOutcomes: before.reviewedOutcomes,
+      avgEffectiveness: before.avgEffectiveness,
+      reviewedHelpfulRate: before.reviewedHelpfulRate,
+    });
+
+    // The coach re-evaluates it as a match: the one row is now scored, and counts once.
+    await evaluate([], { decisionId: fresh, matchState: 'match' });
+    expect((await getGrowthMetrics(ORG_ID)).reviewedOutcomes).toBe(before.reviewedOutcomes + 1);
+
+    // A scored reviewed chat row still counts as before: the filter drops only unscored rows.
+    await db.query(
+      `insert into pilot.shadow_recommendation_effectiveness
+         (organization_id, account_id, recommendation_id, recommendation_type, outcome, effectiveness_score,
+          verification_state, human_review_required)
+       values ($1, $2, 'msg-q2', 'session', 'degraded', 0.1, 'human_reviewed', false)`,
+      [ORG_ID, COACH_ID],
+    );
+    expect((await getGrowthMetrics(ORG_ID)).reviewedOutcomes).toBe(before.reviewedOutcomes + 2);
+    await db.query(
+      `delete from pilot.shadow_recommendation_effectiveness where organization_id = $1 and recommendation_id = 'msg-q2'`,
+      [ORG_ID],
+    );
+  });
+
+  test('two evaluations of one decision at the same time still leave one row: the decision lock queues them', async () => {
+    // Make the two transactions overlap for certain. A separate client holds a
+    // SHARE lock on the effectiveness table, so each evaluation stops at its
+    // delete of the decision's earlier row. Without the `for update` read,
+    // both wait there; once released, neither sees the other's uncommitted
+    // row, both insert (feedback_id is null, so ON CONFLICT never fires), and
+    // two rows commit. With it, the second waits on the decision row and its
+    // delete then sees, and removes, the first one's committed row.
+    const fresh = await newDecision(ORG_ID, COACH_ID);
+    // Two pooled connections open before the race, so neither call waits on
+    // a connection being made.
+    await Promise.all([db.query('select pg_sleep(0.05)'), db.query('select pg_sleep(0.05)')]);
+    const blocker = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await blocker.connect();
+    let both: Promise<unknown> | undefined;
+    try {
+      await blocker.query('begin');
+      await blocker.query('lock table pilot.shadow_recommendation_effectiveness in share mode');
+      both = Promise.all([
+        evaluate([], { decisionId: fresh, matchState: 'match' }),
+        evaluate([], { decisionId: fresh, matchState: 'miss' }),
+      ]);
+      // Wait until both evaluations are waiting on a lock (the effectiveness
+      // table, or the decision row), so neither has committed yet.
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const waiting = await blocker.query<{ n: number }>(
+          `select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and pid <> pg_backend_pid() and wait_event_type = 'Lock'`,
+        );
+        if (waiting.rows[0].n >= 2) break;
+        if (Date.now() > deadline) throw new Error('the two evaluations never both waited on a lock');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    } finally {
+      await blocker.query('commit');
+      await blocker.end();
+    }
+    await both;
+    expect(await effectivenessRowsFor(ORG_ID, fresh)).toHaveLength(1);
+    expect(await outcomes.listDecisionOutcomes(ORG_ID, fresh)).toHaveLength(2);
+  });
+
+  test('a failed effectiveness write rolls the outcome back: no outcome, no audit entry, no row', async () => {
+    const fresh = await newDecision(ORG_ID, COACH_ID);
+    // Test-only: make the effectiveness insert fail for new coach_decision
+    // rows. NOT VALID leaves the rows already written alone.
+    await db.query(
+      `alter table pilot.shadow_recommendation_effectiveness
+         add constraint test_refuse_coach_decision check (recommendation_type <> 'coach_decision') not valid`,
+    );
+    try {
+      const before = await storedCounts();
+      await expect(evaluate([], { decisionId: fresh })).rejects.toThrow(/test_refuse_coach_decision/);
+      expect(await storedCounts()).toEqual(before);
+      expect(await outcomes.listDecisionOutcomes(ORG_ID, fresh)).toHaveLength(0);
+    } finally {
+      await db.query('alter table pilot.shadow_recommendation_effectiveness drop constraint test_refuse_coach_decision');
+    }
+    await evaluate([], { decisionId: fresh });
+    expect(await effectivenessRowsFor(ORG_ID, fresh)).toHaveLength(1);
   });
 });

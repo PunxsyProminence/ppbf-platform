@@ -324,6 +324,8 @@ describe('POST /api/pilot/coach/sparring-exposure', () => {
     expect(input).toEqual({
       organizationId: ORG,
       supervisingCoachAccountId: 'coach-record',
+      // OBS-1 PR b (18D-F5): the role reaches the contact flags.
+      actorRole: 'coach',
       athleteId: 'ath-kid',
       sessionDate: GYM_DAY,
       sparringType: 'technical',
@@ -367,6 +369,21 @@ describe('POST /api/pilot/coach/sparring-exposure', () => {
       expect(response.status).toBe(400);
       expect(mockRecord).not.toHaveBeenCalled();
     }
+  });
+
+  // OBS-1 PR b (18D-F5; Overwatch Q1 A on #2574): the recorder's own role
+  // reaches the clearance and hold flags in recordSparringExposure, and the
+  // answer carries nothing new: flags, not a warning.
+  test.each([
+    ['coach', COACH_OF_RECORD],
+    ['organization_admin', ORG_ADMIN],
+    ['admin', LEGACY_ADMIN],
+  ])('the %s recording the entry is passed as the actor role; the answer is unchanged', async (role, who) => {
+    mockRequirePrincipal.mockResolvedValue(who);
+    const response = await POST(postRequest(VALID_BODY));
+    expect(response.status).toBe(201);
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({ actorRole: role, supervisingCoachAccountId: who.accountId });
+    expect(Object.keys(await response.json()).sort()).toEqual(['app_notes', 'cap_check', 'entry']);
   });
 
   test.each([
