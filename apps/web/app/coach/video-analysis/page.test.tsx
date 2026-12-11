@@ -864,6 +864,60 @@ describe('Film Study keeps watching a long job', () => {
     },
   );
 
+  test.each([429, 500, 503])('a resumed job answered with %s keeps its saved id and is read again', async (status) => {
+    jest.useFakeTimers();
+    window.localStorage.setItem(STORAGE_KEY, '{"vid-1":"job-9"}');
+    let answer: () => Response = () => json({ error: 'try later' }, status);
+    const fetchMock = mockFetch({
+      videos: () => [video({ status: 'ready' })],
+      pollFilmStudyJob: () => answer(),
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+    await advance(0);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{"vid-1":"job-9"}');
+    expect(button().disabled).toBe(true);
+
+    answer = completed;
+    await advance(15_000);
+    expect(screen.getByText('Film Study: Video analysis job completed.')).toBeTruthy();
+    expect(button().disabled).toBe(false);
+  });
+
+  test.each([500, 502, 503])('an answer %s with no job status mid-watch does not end the watch or drop the saved id', async (status) => {
+    let answer: () => Response = processing;
+    await setup(() => answer());
+    await advance(SIX_MINUTES_MS + 60_000);
+    answer = () => ({ ok: false, status, json: async () => { throw new Error('not json'); } }) as unknown as Response;
+    await advance(120_000);
+    expect(button().disabled).toBe(true);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{"vid-1":"job-1"}');
+    answer = completed;
+    await advance(60_000);
+    expect(screen.getByText('Film Study: Video analysis job completed.')).toBeTruthy();
+    expect(button().disabled).toBe(false);
+  });
+
+  test('a request that resolves after the page is gone starts no read but keeps its saved id', async () => {
+    jest.useFakeTimers();
+    let release: (r: Response) => void = () => {};
+    const fetchMock = mockFetch({
+      videos: () => [video({ status: 'ready' })],
+      requestFilmStudy: () => new Promise<Response>((resolve) => { release = resolve; }) as unknown as Response,
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    const view = render(<CoachVideoAnalysisPage />);
+    await advance(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Request Film Study' }));
+    await advance(0);
+    view.unmount();
+    release(json({ ok: true, jobId: 'job-1', status: 'queued', message: 'Film Study queued.' }, 202));
+    await advance(SIX_MINUTES_MS);
+    expect(pollCalls(fetchMock)).toBe(0);
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('{"vid-1":"job-1"}');
+  });
+
   test('leaving the page stops the reads', async () => {
     const { fetchMock, view } = await setup(processing);
     await advance(6_000);

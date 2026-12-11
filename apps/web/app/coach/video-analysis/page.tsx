@@ -148,7 +148,7 @@ const FILM_STUDY_POLL_IDLE_MS = 60_000; // after the slow phase, for as long as 
 const FILM_STUDY_STILL_PROCESSING_MESSAGE =
   'Still processing. This page keeps checking and will show the result here when it lands. '
   + 'If this never resolves, background jobs may not be enabled for this environment.';
-const FILM_STUDY_RESUMED_MESSAGE = 'Checking on the Film Study job you started...';
+const FILM_STUDY_RESUMED_MESSAGE = 'Checking on this video\'s Film Study job...';
 
 // Job ids only, keyed by video session id: no title, athlete or account value.
 const FILM_STUDY_JOB_STORAGE_KEY = 'ppbf.filmStudyJobs.v1';
@@ -379,6 +379,9 @@ export default function CoachVideoAnalysisPage() {
         : attempt < phaseEnd ? FILM_STUDY_POLL_SLOW_MS : FILM_STUDY_POLL_IDLE_MS);
 
     filmStudyActive.current[videoSessionId] = jobId;
+    // A request that lands after the page is gone keeps its saved id (for the
+    // next visit) but starts no chain.
+    if (filmStudyGone.current) return;
     clearTimeout(filmStudyTimers.current[videoSessionId]);
     filmStudyTimers.current[videoSessionId] = setTimeout(() => {
       void (async () => {
@@ -410,12 +413,19 @@ export default function CoachVideoAnalysisPage() {
             });
             return;
           }
+          // A resumed job answered with a server error or throttle is not
+          // known to be over: keep the saved id and try again.
+          if (resumed && !res.ok) return next();
           const data = (await res.json().catch(() => ({}))) as {
             status?: FilmStudyJobStatus;
             message?: string;
             reason?: string;
           };
           if (stale()) return;
+          // An answer with no job status in it (a 5xx, a throttle, an HTML error
+          // page during a deploy) says nothing about the job: keep watching. A
+          // refused session (401, 403) cannot recover by waiting: it ends as before.
+          if (data.status === undefined && res.status !== 401 && res.status !== 403) return next();
           const status = data.status ?? 'failed';
           const message =
             (status === 'failed' && data.reason && FILM_STUDY_CONSENT_MESSAGES[data.reason])
