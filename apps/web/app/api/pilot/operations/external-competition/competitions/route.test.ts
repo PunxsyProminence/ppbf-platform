@@ -119,3 +119,20 @@ test('an unknown status is a 400, not a transition attempt', async () => {
   expect(response.status).toBe(400);
   expect(mockSetStatus).not.toHaveBeenCalled();
 });
+
+test('competitions route: sanctioning body over 200 refused', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({ role: 'organization_admin' }));
+  const post = (sanctioning_body: string) => POST(bodyRequest('POST', {
+    competition_name: 'Open', competition_date: '2026-12-20', sanctioning_body,
+  }));
+
+  const refused = await post(`  ${'x'.repeat(201)}  `);
+  expect(refused.status).toBe(400);
+  expect((await refused.json()).error).toBe('Unsupported sanctioning_body: no longer than 200 characters');
+  expect(mockCreate).not.toHaveBeenCalled();
+
+  mockCreate.mockResolvedValue({ competition_id: 'c1' });
+  expect((await post('x'.repeat(200))).status).toBe(200);
+  expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ sanctioningBody: 'x'.repeat(200) }));
+  expect((await post('')).status).toBe(200);
+});
