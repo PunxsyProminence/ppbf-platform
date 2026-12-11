@@ -457,3 +457,68 @@ describe('where it sits and what it is called', () => {
     expect(athleteScreens).not.toMatch(/'Start check-in'/);
   });
 });
+
+describe('REREAD-3 a refusal does not outlive the read it was given against (21D-F2)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  async function comeBack() {
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  }
+
+  test('REREAD-3 after a re-read shows the button usable, the old refusal is gone', async () => {
+    serve(REGISTERED, { status: 400, body: { error: 'Check-in is open on the day of the class only.' } });
+    await mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: "I'm here" }));
+    });
+    expect(screen.getByRole('alert').textContent).toBe('Check-in is open on the day of the class only.');
+    await comeBack();
+    expect(screen.getByRole('button', { name: "I'm here" })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('REREAD-3 a read that lands while the press is out does not hide the refusal it brings', async () => {
+    serve(REGISTERED, { status: 400, body: { error: 'Check-in is open on the day of the class only.' } });
+    const served = global.fetch;
+    let release: (() => void) | undefined;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'POST') {
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      return (served as unknown as (i: RequestInfo | URL, n?: RequestInit) => Promise<Response>)(input, init);
+    }) as unknown as typeof fetch;
+    await mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: "I'm here" }));
+    });
+    // A return read lands while the press is still out.
+    await comeBack();
+    await act(async () => { release?.(); });
+    expect(await screen.findByText('Check-in is open on the day of the class only.')).toBeTruthy();
+  });
+
+  test('REREAD-3 a training-hold refusal stays after a re-read: that read says nothing about the hold', async () => {
+    serve({ ...REGISTERED, registrations: [] }, {
+      status: 403,
+      body: { error: 'Training hold: registration is paused', athlete_explanation: 'Rest the shoulder.', lift_condition: 'When your coach says.' },
+    });
+    await mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Register: / }));
+    });
+    await comeBack();
+    expect(screen.getByRole('alert').textContent).toContain('Rest the shoulder.');
+  });
+
+  test('REREAD-3 a refusal with no new read stands (it is not dismissible by waiting)', async () => {
+    serve(REGISTERED, { status: 400, body: { error: 'Check-in is open on the day of the class only.' } });
+    await mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: "I'm here" }));
+    });
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
+});

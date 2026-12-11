@@ -236,7 +236,14 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // view (REREAD-1), so a hold lifted or expired by someone else leaves this section. The
   // unread-after-wait rule below only ever fills a reading that has never been answered; a read
   // begun for another athlete, or superseded by a newer one, lands nothing.
+  // Re-reads are numbered as they are sent, the return read below and the end-date timer alike (REREAD-3, 21E-F3). `clearanceShownSeq` is the newest
+  // one whose ANSWER is on screen: an older answer arriving late never paints
+  // over it, and a newer one always may.
+  const clearanceReadSeq = useRef(0);
+  const clearanceShownSeq = useRef(0);
   const readBoth = useCallback(async (signal: AbortSignal) => {
+    clearanceReadSeq.current += 1;
+    const seq = clearanceReadSeq.current;
     const overdue = setTimeout(() => {
       if (signal.aborted) return;
       setHold((now) => (now === undefined ? 'unavailable' : now));
@@ -249,7 +256,8 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
     );
     // readClearance never throws: whatever goes wrong is 'unavailable'.
     const clearanceRead = readClearance(athleteId).then((reading) => {
-      if (signal.aborted) return;
+      if (signal.aborted || seq <= clearanceShownSeq.current) return;
+      clearanceShownSeq.current = seq;
       // An unreadable re-read keeps the end date it was waiting on, as the end-date read does, so
       // it goes on being asked.
       setClearance((shown) => (reading.clearance === 'unavailable' && !reading.ends_at && shown?.ends_at
@@ -266,11 +274,6 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   const endsAt = clearance?.ends_at && (clearance.clearance === 'cleared' || clearance.clearance === 'unavailable')
     ? clearance.ends_at
     : null;
-  // Re-reads are numbered as they are sent. `clearanceShownSeq` is the newest
-  // one whose ANSWER is on screen: an older answer arriving late never paints
-  // over it, and a newer one always may.
-  const clearanceReadSeq = useRef(0);
-  const clearanceShownSeq = useRef(0);
   useEffect(() => {
     if (!endsAt) return undefined;
     let live = true;
