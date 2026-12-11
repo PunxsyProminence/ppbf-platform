@@ -24,7 +24,8 @@ import { formatGymDateTimeShort } from '@/src/lib/gymTime';
  * reply from the gym this guardian had not seen carries "New" for the visit
  * and is recorded as seen when at least half of it is on screen (FC-05 Q-1 A);
  * a failed write is not repeated at once: the watch is set again 30 seconds later, at most
- * MARK_TRIES times for a reply in a visit, and again whenever Messages is reopened (REREAD-6, 14B-F4).
+ * MARK_TRIES times for a reply in a visit; a reply that used them up is watched again when Messages
+ * is opened again (REREAD-6, 14B-F4).
  *
  * The box for a new message is kept per child: words written about one child
  * are never sent about another after the picker changes.
@@ -220,10 +221,16 @@ export default function ParentFamilyThreads({
   // watch below. Tries are counted per reply; the timers die with the panel.
   const [rewatch, setRewatch] = useState(0);
   const markFailures = useRef<Map<string, number>>(new Map());
+  // Replies whose mark failed MARK_TRIES times in this visit: not watched until the panel is
+  // opened again (a new instance). Kept here, not in the hook's readsSent, which outlives the panel.
+  const markGaveUp = useRef<Set<string>>(new Set());
+  const panelLive = useRef(true);
   const rewatchTimers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
   useEffect(() => {
     const timers = rewatchTimers.current;
+    panelLive.current = true;
     return () => {
+      panelLive.current = false;
       timers.forEach(clearTimeout);
       timers.clear();
     };
@@ -237,7 +244,7 @@ export default function ParentFamilyThreads({
     const recorded = seenRef.current;
     const unseen = new Set(
       read.items.flatMap((thread) => thread.posts)
-        .filter((post) => post.from === 'staff' && post.new_to_me && !recorded.has(post.post_id) && !sent.has(post.post_id))
+        .filter((post) => post.from === 'staff' && post.new_to_me && !recorded.has(post.post_id) && !sent.has(post.post_id) && !markGaveUp.current.has(post.post_id))
         .map((post) => post.post_id),
     );
     if (unseen.size === 0) return;
@@ -257,9 +264,10 @@ export default function ParentFamilyThreads({
           const tries = (markFailures.current.get(postId) ?? 0) + 1;
           markFailures.current.set(postId, tries);
           if (tries >= MARK_TRIES) {
-            sent.add(postId);
+            markGaveUp.current.add(postId);
             return;
           }
+          if (!panelLive.current) return;
           const timer = setTimeout(() => {
             rewatchTimers.current.delete(timer);
             setRewatch((n) => n + 1);

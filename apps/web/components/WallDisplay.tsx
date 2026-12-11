@@ -515,6 +515,10 @@ export default function WallDisplay() {
           setRoundTimer(error.timer ? { ...error.timer, readAt: Date.now() } : null);
           setLive(error.live ? { ...error.live, readAt: Date.now() } : null);
         }
+        if (!(error instanceof UnpairedReadError) && quotesRef.current.length > 0 && quotesReadAtRef.current !== null) {
+          // The whole read failed, so the quotes were not re-read either: dated, not fresh (12A-F8).
+          setQuotesStaleSince(quotesReadAtRef.current);
+        }
         if (!(error instanceof BoardMissError)) {
           // The read itself failed: no fresh timer, so back off as for any outage.
           roundsLive = false;
@@ -1288,7 +1292,7 @@ function Today({ sessions, zone }: { sessions: readonly WallSession[]; zone?: st
  */
 /** The read-state line under a quote that came from a library the TV could not re-read (12A-F8). */
 export function quotesNotCheckedLine(sinceMs: number, zone?: string): string {
-  return `Quotes not checked since ${formatIn(new Date(sinceMs), zone, { hour: 'numeric', minute: '2-digit' })}`;
+  return `Quotes not checked since ${formatIn(new Date(sinceMs), zone, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
 }
 
 function Marquee({ board, daily, quotesStaleSince, zone }: { board: WallBoard; daily: DailySaying | null; quotesStaleSince: number | null; zone?: string }) {

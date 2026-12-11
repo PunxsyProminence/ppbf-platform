@@ -94,4 +94,14 @@ describe('a failed quotes read is not shown as fresh (12A-F8)', () => {
     await settle();
     expect(container.querySelector('.marquee-idle-status')).toBeNull();
   });
+
+  it('dates the quotes when the whole poll fails, not only when the quotes read is null', async () => {
+    answer(LIBRARY);
+    const { container } = render(<WallDisplay />);
+    await settle();
+    global.fetch = jest.fn().mockRejectedValue(new Error('offline')) as unknown as typeof fetch;
+    await poll();
+    expect(container.querySelector('.marquee-idle-status')?.textContent)
+      .toBe(quotesNotCheckedLine(Date.parse('2026-08-03T18:30:00.000Z'), 'America/New_York'));
+  });
 });

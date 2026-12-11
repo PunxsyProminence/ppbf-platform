@@ -139,3 +139,19 @@ test(`a refusal that keeps coming back stops after ${MARK_TRIES} tries`, async (
   expect(watched()).toEqual([]);
   expect(marks).toBe(MARK_TRIES);
 });
+
+test('a reply whose tries ran out is watched again when Messages is opened again', async () => {
+  install(() => false);
+  const { rerender } = await openAndFailOnce();
+  for (let attempt = 2; attempt <= MARK_TRIES; attempt += 1) {
+    await act(async () => { jest.advanceTimersByTime(MARK_RETRY_MS); });
+    await flush();
+    await act(async () => show('p2'));
+    await flush();
+  }
+  expect(watched()).toEqual([]);
+  rerender(<Hub onTab={false} />);
+  rerender(<Hub />);
+  await flush();
+  expect(watched()).toEqual(['p2']);
+});
