@@ -583,5 +583,8 @@ export async function listAthleteAssessmentHistory(
      limit $4`,
     [organizationId, athleteId, PPBF_PROTOCOL_IDS, HISTORY_LIMIT + 1],
   );
-  return { entries: rows.slice(0, HISTORY_LIMIT).map(toEntry), truncated: rows.length > HISTORY_LIMIT };
+  // An entry with no stored number is left out here, so no reader (athlete or coach) gets a
+  // null or a 0 in its place (25D-F7).
+  const entries = rows.slice(0, HISTORY_LIMIT).map(toEntry).filter((entry) => Number.isFinite(entry.value));
+  return { entries, truncated: rows.length > HISTORY_LIMIT };
 }

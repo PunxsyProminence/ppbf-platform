@@ -19,24 +19,32 @@ describe('readStoredNumber', () => {
 });
 
 describe('history entries from empty stored values', () => {
-  it('leaves empty jump, rating and shuttle values as NaN and keeps a real 0', async () => {
+  it('leaves out an empty jump or rating value and keeps a real 0', async () => {
     mockQuery.mockResolvedValueOnce([
       { ...base, assessment_id: 'a1', protocol_id: 'ppbf-jump-cmj-height', assessment_type: 'x', result: { value: null } },
       { ...base, assessment_id: 'a2', protocol_id: 'ppbf-skill-rating-jab', assessment_type: 'x', result: { level: '' } },
       { ...base, assessment_id: 'a3', protocol_id: 'ppbf-jump-cmj-height', assessment_type: 'x', result: { value: 0 } },
     ]);
     const { entries } = await listAthleteAssessmentHistory('org', 'ath');
-    expect(Number.isNaN(entries[0].value)).toBe(true);
-    expect(Number.isNaN(entries[1].value)).toBe(true);
-    expect(entries[2].value).toBe(0);
+    expect(entries.map((e) => e.assessment_id)).toEqual(['a3']);
+    expect(entries[0].value).toBe(0);
   });
-  it('leaves an empty mobility value as NaN', async () => {
+  it('keeps a shuttle with a level but no shuttle number, and leaves out one with no level', async () => {
+    mockQuery.mockResolvedValueOnce([
+      { ...base, assessment_id: 's1', protocol_id: 'ppbf-shuttle-20m', assessment_type: 'x', result: { level: 7, shuttle: '' } },
+      { ...base, assessment_id: 's2', protocol_id: 'ppbf-shuttle-20m', assessment_type: 'x', result: { level: '', shuttle: 3 } },
+    ]);
+    const { entries } = await listAthleteAssessmentHistory('org', 'ath');
+    expect(entries.map((e) => e.assessment_id)).toEqual(['s1']);
+    expect(Number.isNaN(entries[0].shuttle)).toBe(true);
+  });
+  it('leaves out an empty mobility value', async () => {
     mockQuery.mockResolvedValueOnce([
       { ...base, assessment_id: 'm1', protocol_id: 'p', result: { value: '' }, test_name: 't', test_active: true },
       { ...base, assessment_id: 'm2', protocol_id: 'p', result: { value: 0 }, test_name: 't', test_active: true },
     ]);
     const { readings } = await listMobilityReadings('org', 'ath');
-    expect(Number.isNaN(readings[0].value)).toBe(true);
-    expect(readings[1].value).toBe(0);
+    expect(readings.map((r) => r.assessment_id)).toEqual(['m2']);
+    expect(readings[0].value).toBe(0);
   });
 });

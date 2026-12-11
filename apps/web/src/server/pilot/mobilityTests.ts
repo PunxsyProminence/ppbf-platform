@@ -392,5 +392,7 @@ export async function listMobilityReadings(
      limit $4`,
     [organizationId, athleteId, MOBILITY_PREFIX, MOBILITY_HISTORY_LIMIT + 1],
   );
-  return { readings: rows.slice(0, MOBILITY_HISTORY_LIMIT).map(toReading), truncated: rows.length > MOBILITY_HISTORY_LIMIT };
+  // A reading with no stored number is left out, never shown as 0 (25D-F7).
+  const readings = rows.slice(0, MOBILITY_HISTORY_LIMIT).map(toReading).filter((reading) => Number.isFinite(reading.value));
+  return { readings, truncated: rows.length > MOBILITY_HISTORY_LIMIT };
 }
