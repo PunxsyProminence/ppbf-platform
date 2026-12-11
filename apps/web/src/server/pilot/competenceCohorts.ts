@@ -1,16 +1,31 @@
-import { gymDayIso } from '@/src/lib/gymTime';
+import { randomUUID } from 'node:crypto';
 
-import { query, queryOne } from './db';
+import type { PoolClient, QueryResultRow } from 'pg';
+
+import { gymDayIso } from '@/src/lib/gymTime';
+import { staffDisplayNameFor } from '@/src/shared/coachDisplayName';
+
+import { type ActorIdentity, assertActorCanAccessAthlete, isOrganizationAdminRole } from './access';
+import { writePilotAuditEvent } from './audit';
+import { query, queryOne, withTransaction } from './db';
+import { accountDeletedSql } from './deletedAccountSignIn';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from './errors';
+import { storedStaffNameSql } from './staffDisplayNameRead';
 
 // pilot.competence_levels, pilot.athlete_competence, pilot.cohort_definitions
 // and pilot.v_athlete_tenure are owned by
-// infra/azure/pilot_slice_postgres_competence_cohorts_migration.sql, applied
-// through the apply-migrations workflow like every other table. Nothing here
-// issues DDL.
+// infra/azure/pilot_slice_postgres_competence_cohorts_migration.sql, and
+// pilot.cohort_signoffs by pilot_slice_postgres_cohort_signoffs_migration.sql,
+// applied through the apply-migrations workflow like every other table.
+// Nothing here issues DDL.
 //
-// READ-ONLY MODULE. Recording a competence level is a coach judgement with its
-// own evidence and audit requirements; this module reads what has been
-// recorded and works out which rooms an athlete currently fits.
+// READS, PLUS THE COHORT SIGN-OFF WRITER. Recording a competence level is a
+// coach judgement with its own evidence and audit requirements, written by
+// competenceWrite.ts; this module reads what has been recorded and works out
+// which rooms an athlete currently fits. The one thing it writes is a coach's
+// sign-off of an athlete into a room that requires one (lane COHORT-1, 25F-F2;
+// recordCohortSignoff / withdrawCohortSignoff at the end of this file). A
+// sign-off never admits an athlete the room's rules do not.
 //
 // AGE IS NOT A GROUPING AXIS. Athletes group by competence and time in the
 // programme. Age enters only where a rulebook binds it -- round structure and
@@ -98,6 +113,19 @@ const COHORT_FIELDS =
   + 'required_domains, tenure_bands, min_age_regulatory, max_age_regulatory, regulatory_basis, '
   + 'contact_permitted, requires_coach_approval, notes, active_flag';
 
+/**
+ * Runs a read on the pool, or on a writer's transaction. The sign-off writer
+ * re-reads levels and tenure on its own client, under its athlete-row lock,
+ * through the same statements the report uses.
+ */
+type ReadRows = <T extends QueryResultRow>(text: string, params: unknown[]) => Promise<T[]>;
+
+const poolRows: ReadRows = (text, params) => query(text, params);
+
+function clientRows(client: PoolClient): ReadRows {
+  return async <T extends QueryResultRow>(text: string, params: unknown[]) => (await client.query<T>(text, params)).rows;
+}
+
 /** The gym's competence ladder, lowest rung first. */
 export async function listCompetenceLevels(organizationId: string): Promise<CompetenceLevelRow[]> {
   return query<CompetenceLevelRow>(
@@ -120,8 +148,9 @@ export async function listCompetenceLevels(organizationId: string): Promise<Comp
 export async function getAthleteCompetence(
   organizationId: string,
   athleteId: string,
+  read: ReadRows = poolRows,
 ): Promise<AthleteCompetenceRow[]> {
-  return query<AthleteCompetenceRow>(
+  return read<AthleteCompetenceRow>(
     `select c.organization_id, c.competence_id, c.athlete_id, c.domain, c.level_key,
             l.ordinal, l.display_name, c.basis, c.assessment_id, c.assessed_by_account_id,
             c.assessed_on, c.evidence_note
@@ -148,8 +177,9 @@ export async function getAthleteCompetence(
 export async function getAthleteTenure(
   organizationId: string,
   athleteId: string,
+  read: ReadRows = poolRows,
 ): Promise<AthleteTenureRow | null> {
-  return queryOne<AthleteTenureRow>(
+  const rows = await read<AthleteTenureRow>(
     // sessions_logged is count(*), which Postgres types as bigint and the
     // driver hands back as a STRING. Cast it so the declared number type is
     // true rather than a lie a caller would only discover doing arithmetic.
@@ -164,6 +194,7 @@ export async function getAthleteTenure(
      where organization_id = $1 and athlete_id = $2`,
     [organizationId, athleteId],
   );
+  return rows[0] ?? null;
 }
 
 /** The cohort rules. Inactive definitions are hidden unless asked for. */
@@ -195,6 +226,20 @@ export interface CohortFit {
   contact_permitted: string;
   /** The cited rulebook, when this cohort carries an age bound. Empty otherwise. */
   regulatory_basis: string;
+  /**
+   * The standing coach sign-off into this room, or null when there is none.
+   * Filled by getAthleteCohortReport; evaluateCohortFit, which reads no
+   * database, always leaves it null. A sign-off never changes `eligible`.
+   */
+  signoff: CohortSignoff | null;
+}
+
+export interface CohortSignoff {
+  signoff_id: string;
+  /** When it was recorded, an ISO timestamp in UTC. */
+  signed_off_at: string;
+  /** Who recorded it, as the gym names its staff; null when nobody can be named. */
+  signed_off_by_name: string | null;
 }
 
 export interface CohortFitInput {
@@ -327,6 +372,7 @@ export function evaluateCohortFit(input: CohortFitInput, cohort: CohortDefinitio
     requires_coach_approval: cohort.requires_coach_approval,
     contact_permitted: cohort.contact_permitted,
     regulatory_basis: cohort.regulatory_basis,
+    signoff: null,
   };
 }
 
@@ -366,10 +412,11 @@ export async function getAthleteCohortReport(
     return null;
   }
 
-  const [competence, tenure, cohorts] = await Promise.all([
+  const [competence, tenure, cohorts, signoffs] = await Promise.all([
     getAthleteCompetence(organizationId, athleteId),
     getAthleteTenure(organizationId, athleteId),
     listCohortDefinitions(organizationId, { discipline: options.discipline }),
+    listStandingCohortSignoffs(organizationId, athleteId),
   ]);
 
   const ageYears = ageOnGymDay(String(athlete.dob), gymToday(options.now));
@@ -390,6 +437,236 @@ export async function getAthleteCohortReport(
     tenure,
     age_years: ageYears,
     competence,
-    fits: cohorts.map((cohort) => evaluateCohortFit(fitInput, cohort)),
+    fits: cohorts.map((cohort) => ({
+      ...evaluateCohortFit(fitInput, cohort),
+      signoff: signoffs.get(cohort.cohort_id) ?? null,
+    })),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Cohort sign-off (lane COHORT-1 PR a, 25F-F2; OVERWATCH GO on #2627).
+//
+// A room with requires_coach_approval needs a coach to approve each athlete
+// into it (contentImport/specs/competence.ts: "A coach must approve each
+// athlete into the cohort"). This records that approval and withdraws it.
+//
+// WHO. A coach of the athlete's gym or an organization admin -- the level
+// writer's guard (competenceWrite.ts): the role first, because the access
+// guard also admits an athlete to their own record and a parent to a linked
+// child's, and neither may sign anyone off; then assertActorCanAccessAthlete.
+// Withdraw is open to the same people, not only the one who signed.
+//
+// WHEN. Only into an active room of this gym that requires approval, and only
+// while the athlete fits its rules -- the screen asks for a sign-off only on a
+// room that fits. A sign-off is approval on top of the rules, never instead of
+// them: if the athlete later drops out of the rules the room reads "Not yet"
+// whatever is signed, and the sign-off stays on record until withdrawn.
+//
+// HISTORY, IN PLACE (D6). A withdraw marks the standing row; signing off
+// again adds a row. Recording over a standing sign-off, or withdrawing when
+// none stands, writes nothing (changed: false). Each write carries one audit
+// row on the same transaction.
+//
+// Nothing else reads a sign-off: no session, sparring or contact check
+// refuses on it.
+
+export interface CohortSignoffInput {
+  athleteId: string;
+  cohortId: string;
+}
+
+export interface CohortSignoffResult {
+  /** False when nothing was written: already signed off, or nothing to withdraw. */
+  changed: boolean;
+  /** The sign-off recorded, found standing, or withdrawn; null when none stood to withdraw. */
+  signoff_id: string | null;
+  cohort_id: string;
+}
+
+/** The standing sign-offs for one athlete, keyed by cohort. */
+async function listStandingCohortSignoffs(
+  organizationId: string,
+  athleteId: string,
+): Promise<Map<string, CohortSignoff>> {
+  // The signer is named only while their account stands and they belong to
+  // this gym (familySupportRecords.ts, the rule achievements.ts names staff by).
+  const rows = await query<{
+    cohort_id: string; signoff_id: string; signed_off_at: string;
+    signer_email: string | null; signer_display_name: string | null;
+  }>(
+    `select s.cohort_id, s.signoff_id,
+            to_char(s.signed_off_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as signed_off_at,
+            acc.login_email as signer_email,
+            ${storedStaffNameSql('s.organization_id', 'acc.account_id')} as signer_display_name
+       from pilot.cohort_signoffs s
+       left join pilot.accounts acc
+         on acc.account_id = s.signed_off_by_account_id and not ${accountDeletedSql('acc')}
+        and (acc.organization_id = s.organization_id or exists (
+              select 1 from pilot.organization_memberships om
+               where om.account_id = acc.account_id and om.organization_id = s.organization_id and om.active_flag))
+      where s.organization_id = $1 and s.athlete_id = $2 and s.withdrawn_at is null`,
+    [organizationId, athleteId],
+  );
+  return new Map(rows.map((row) => [row.cohort_id, {
+    signoff_id: row.signoff_id,
+    signed_off_at: row.signed_off_at,
+    signed_off_by_name: staffDisplayNameFor(row.signer_display_name, row.signer_email),
+  }]));
+}
+
+function requiredText(value: unknown, field: string): string {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new ValidationError(`Missing ${field}.`);
+  }
+  return value.trim();
+}
+
+/** Validates a request body. The organization never comes from here. */
+export function parseCohortSignoffBody(body: unknown): CohortSignoffInput {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new ValidationError('Request body must be a JSON object.');
+  }
+  const raw = body as Record<string, unknown>;
+  return { athleteId: requiredText(raw.athlete_id, 'athlete_id'), cohortId: requiredText(raw.cohort_id, 'cohort_id') };
+}
+
+/**
+ * The role, then the athlete guard, then the athlete row locked for the rest
+ * of the transaction -- the lock the level writer takes, so a level change and
+ * a sign-off for one athlete never interleave, and a delete that lands after
+ * the guard is seen. Returns the athlete's date of birth for the fit.
+ */
+async function lockAthleteForSignoff(
+  actor: ActorIdentity,
+  athleteId: string,
+  client: PoolClient,
+): Promise<{ dob: string }> {
+  const athlete = await client.query<{ dob: string; deleted_at: string | null }>(
+    `select to_char(dob, 'YYYY-MM-DD') as dob, deleted_at from pilot.athletes
+     where organization_id = $1 and athlete_id = $2
+     for no key update`,
+    [actor.organizationId, athleteId],
+  );
+  if (athlete.rows.length === 0 || athlete.rows[0].deleted_at !== null) {
+    // The refusal the guard gives, so losing a race to a delete does not read
+    // differently from a missing athlete.
+    throw new Error('Forbidden: athlete does not belong to organization');
+  }
+  return { dob: athlete.rows[0].dob };
+}
+
+async function assertMaySignOff(actor: ActorIdentity, athleteId: string): Promise<void> {
+  if (actor.role !== 'coach' && !isOrganizationAdminRole(actor.role)) {
+    throw new ForbiddenError('Only a coach or an organization admin can sign an athlete off into a cohort.');
+  }
+  // A coach or an admin of the athlete's own gym (a coach's reach is the whole
+  // gym, issue #1480); a deleted athlete fails here.
+  await assertActorCanAccessAthlete(actor, athleteId);
+}
+
+export async function recordCohortSignoff(
+  actor: ActorIdentity,
+  input: CohortSignoffInput,
+  options: { now?: Date } = {},
+): Promise<CohortSignoffResult> {
+  await assertMaySignOff(actor, input.athleteId);
+  const organizationId = actor.organizationId;
+
+  return withTransaction(async (client) => {
+    const { dob } = await lockAthleteForSignoff(actor, input.athleteId, client);
+
+    const cohort = (await client.query<CohortDefinitionRow>(
+      `select ${COHORT_FIELDS} from pilot.cohort_definitions
+       where organization_id = $1 and cohort_id = $2`,
+      [organizationId, input.cohortId],
+    )).rows[0];
+    if (!cohort || !cohort.active_flag) {
+      throw new NotFoundError('No active cohort with that id in this gym.', 'COHORT_NOT_FOUND');
+    }
+    if (!cohort.requires_coach_approval) {
+      throw new ValidationError('This cohort does not need a coach to sign anyone off.', 'COHORT_NEEDS_NO_SIGNOFF');
+    }
+
+    const standing = (await client.query<{ signoff_id: string }>(
+      `select signoff_id from pilot.cohort_signoffs
+       where organization_id = $1 and athlete_id = $2 and cohort_id = $3 and withdrawn_at is null`,
+      [organizationId, input.athleteId, input.cohortId],
+    )).rows[0];
+    if (standing) {
+      return { changed: false, signoff_id: standing.signoff_id, cohort_id: input.cohortId };
+    }
+
+    // The fit, re-read on this transaction under the athlete lock, through the
+    // report's own statements and rule.
+    const read = clientRows(client);
+    const [competence, tenure] = await Promise.all([
+      getAthleteCompetence(organizationId, input.athleteId, read),
+      getAthleteTenure(organizationId, input.athleteId, read),
+    ]);
+    const competenceByDomain: Partial<Record<CompetenceDomain, number>> = {};
+    for (const row of competence) competenceByDomain[row.domain] = row.ordinal;
+    const fit = evaluateCohortFit({
+      competenceByDomain,
+      tenureBand: tenure?.tenure_band ?? null,
+      ageYears: ageOnGymDay(String(dob), gymToday(options.now)),
+    }, cohort);
+    if (!fit.eligible) {
+      throw new ConflictError('The athlete does not fit this cohort\'s rules yet, so there is nothing to sign off.', 'COHORT_NOT_FIT');
+    }
+
+    const signoffId = `cso_${randomUUID()}`;
+    await client.query(
+      `insert into pilot.cohort_signoffs
+         (organization_id, signoff_id, athlete_id, cohort_id, signed_off_by_account_id, signed_off_by_role)
+       values ($1,$2,$3,$4,$5,$6)`,
+      [organizationId, signoffId, input.athleteId, input.cohortId, actor.accountId, actor.role],
+    );
+    await writePilotAuditEvent({
+      event_type: 'create',
+      actor_account_id: actor.accountId,
+      actor_role: actor.role,
+      organization_id: organizationId,
+      entity_type: 'cohort_signoff',
+      entity_id: signoffId,
+      details: { athlete_id: input.athleteId, cohort_id: input.cohortId },
+    }, client);
+
+    return { changed: true, signoff_id: signoffId, cohort_id: input.cohortId };
+  });
+}
+
+export async function withdrawCohortSignoff(
+  actor: ActorIdentity,
+  input: CohortSignoffInput,
+): Promise<CohortSignoffResult> {
+  await assertMaySignOff(actor, input.athleteId);
+  const organizationId = actor.organizationId;
+
+  return withTransaction(async (client) => {
+    await lockAthleteForSignoff(actor, input.athleteId, client);
+
+    const withdrawn = (await client.query<{ signoff_id: string }>(
+      `update pilot.cohort_signoffs
+          set withdrawn_by_account_id = $4, withdrawn_by_role = $5, withdrawn_at = now()
+        where organization_id = $1 and athlete_id = $2 and cohort_id = $3 and withdrawn_at is null
+        returning signoff_id`,
+      [organizationId, input.athleteId, input.cohortId, actor.accountId, actor.role],
+    )).rows[0];
+    if (!withdrawn) {
+      return { changed: false, signoff_id: null, cohort_id: input.cohortId };
+    }
+
+    await writePilotAuditEvent({
+      event_type: 'update',
+      actor_account_id: actor.accountId,
+      actor_role: actor.role,
+      organization_id: organizationId,
+      entity_type: 'cohort_signoff',
+      entity_id: withdrawn.signoff_id,
+      details: { athlete_id: input.athleteId, cohort_id: input.cohortId, action: 'withdrawn' },
+    }, client);
+
+    return { changed: true, signoff_id: withdrawn.signoff_id, cohort_id: input.cohortId };
+  });
 }
