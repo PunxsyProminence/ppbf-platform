@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import type { OwnAssessmentResult, OwnAssessmentsResponse } from '@/app/api/pilot/athlete/assessments/route';
 
 /*
@@ -25,7 +26,8 @@ export type OwnAssessmentsRead =
   | { state: 'loading' }
   | { state: 'refused' }
   | { state: 'failed' }
-  | { state: 'readable'; data: OwnAssessmentsResponse };
+  /* `refreshFailed`: a read after a good one failed; the last good data stays (REREAD-3, 21F-F2). */
+  | { state: 'readable'; data: OwnAssessmentsResponse; refreshFailed?: boolean };
 
 const KINDS: readonly string[] = ['jump', 'timed', 'shuttle', 'skill_rating', 'mobility'];
 
@@ -39,44 +41,48 @@ function isDrawable(value: unknown): value is OwnAssessmentResult {
     && typeof number === 'number' && Number.isFinite(number);
 }
 
-/** One read of the route per mount. A refusal and a failure both leave the tab hidden. */
+/**
+ * The route is read on mount and again each time the screen comes back into view (REREAD-3,
+ * 21F-F1). While no read has succeeded the tab stays hidden and the next return tries again: a
+ * refusal and a failure both look like nothing, so minors and unknown ages see today's rail. Once
+ * a read has succeeded, a failed re-read keeps the tab and the last results and says they could
+ * not be refreshed; a refusal after a good read (the server now says not an adult) drops the tab.
+ */
 export function useOwnAssessmentResults(): OwnAssessmentsRead {
   const [read, setRead] = useState<OwnAssessmentsRead>({ state: 'loading' });
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/athlete/assessments`, {
-          method: 'GET',
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-        if (response.status === 403) {
-          setRead({ state: 'refused' });
-          return;
-        }
-        const payload = response.ok ? ((await response.json()) as Partial<OwnAssessmentsResponse>) : null;
-        if (controller.signal.aborted) return;
-        if (!payload || payload.ok !== true || !Array.isArray(payload.results) || !Array.isArray(payload.mobility)) {
-          setRead({ state: 'failed' });
-          return;
-        }
-        setRead({
-          state: 'readable',
-          data: {
-            ...(payload as OwnAssessmentsResponse),
-            results: payload.results.filter(isDrawable),
-            mobility: payload.mobility.filter(isDrawable),
-          },
-        });
-      } catch {
-        if (!controller.signal.aborted) setRead({ state: 'failed' });
+  const readOnce = useCallback(async (signal: AbortSignal) => {
+    const failed = () => setRead((shown) => (shown.state === 'readable' ? { ...shown, refreshFailed: true } : { state: 'failed' }));
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athlete/assessments`, {
+        method: 'GET',
+        credentials: 'include',
+        signal,
+      });
+      if (signal.aborted) return;
+      if (response.status === 403) {
+        setRead({ state: 'refused' });
+        return;
       }
-    })();
-    return () => controller.abort();
+      const payload = response.ok ? ((await response.json()) as Partial<OwnAssessmentsResponse>) : null;
+      if (signal.aborted) return;
+      if (!payload || payload.ok !== true || !Array.isArray(payload.results) || !Array.isArray(payload.mobility)) {
+        failed();
+        return;
+      }
+      setRead({
+        state: 'readable',
+        data: {
+          ...(payload as OwnAssessmentsResponse),
+          results: payload.results.filter(isDrawable),
+          mobility: payload.mobility.filter(isDrawable),
+        },
+      });
+    } catch {
+      if (!signal.aborted) failed();
+    }
   }, []);
+  useRereadOnReturn(readOnce);
 
   return read;
 }
@@ -152,7 +158,7 @@ const SECTIONS: { kind: OwnAssessmentResult['kind']; title: string }[] = [
 const BODY = 'text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]';
 
 /** The adult athlete's own results, newest first within each kind, read only. */
-export default function AthleteAssessmentResults({ data }: { data: OwnAssessmentsResponse }) {
+export default function AthleteAssessmentResults({ data, refreshFailed = false }: { data: OwnAssessmentsResponse; refreshFailed?: boolean }) {
   const all = [...data.results, ...data.mobility];
   return (
     <>
@@ -183,6 +189,7 @@ export default function AthleteAssessmentResults({ data }: { data: OwnAssessment
         <p className={BODY}>Older results are not shown here.</p>
       )}
       {data.mobility_unavailable && <p className={BODY}>Mobility results could not be loaded.</p>}
+      {refreshFailed && <p className={BODY} role="status">Your results could not be refreshed just now.</p>}
     </>
   );
 }

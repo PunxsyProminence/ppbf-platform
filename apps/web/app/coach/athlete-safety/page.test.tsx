@@ -1950,6 +1950,47 @@ describe('Athlete Safety (lane AS-5)', () => {
           }
         });
 
+        // REREAD-3 (21E-F3): the read on return is numbered with the end-date reads. An older
+        // one that answers late never paints over a newer one, whichever way it was begun.
+        test('REREAD-3 a slow return read that answered "cleared" does not bring it back after the end-date read said lapsed', async () => {
+          jest.useFakeTimers();
+          jest.setSystemTime(new Date('2026-10-01T15:59:00.000Z'));
+          const base = global.fetch;
+          let reads = 0;
+          global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+            if (String(url).includes('/api/pilot/shadow/medical-status?athleteId=ath-1')) {
+              reads += 1;
+              const n = reads;
+              if (n === 1) return { ok: true, status: 200, json: async () => IN_FORCE };
+              if (n === 2) {
+                // The return read: slow, and it was answered before the end date.
+                await new Promise<void>((resolve) => { setTimeout(resolve, 40_000); });
+                return { ok: true, status: 200, json: async () => IN_FORCE };
+              }
+              return { ok: true, status: 200, json: async () => LAPSED };
+            }
+            return (base as unknown as (u: string, i?: RequestInit) => Promise<Response>)(url, init);
+          }) as unknown as typeof fetch;
+          try {
+            await openAthlete();
+            await waitFor(() => expect(badge()?.textContent).toBe('✓cleared'));
+            await advance(30_000);
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+            await act(async () => {
+              document.dispatchEvent(new Event('visibilitychange'));
+            });
+            expect(reads).toBe(2);
+            // The end date passes: that read says lapsed while the return read is still out.
+            await advance(31_000);
+            await waitFor(() => expect(badge()?.textContent).toBe('▲clearance expired'));
+            // The return read now answers its older "cleared": it must not replace the newer reading.
+            await advance(40_000);
+            expect(badge()?.textContent).toBe('▲clearance expired');
+          } finally {
+            jest.useRealTimers();
+          }
+        });
+
         test('a re-read that never answers is said as unread after the wait, and the date is still asked about', async () => {
           jest.useFakeTimers();
           jest.setSystemTime(new Date('2026-10-01T15:59:00.000Z'));

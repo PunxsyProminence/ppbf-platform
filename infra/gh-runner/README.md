@@ -104,7 +104,7 @@ The `launch` job reaches only the GitHub API, Azure Resource Manager and Key Vau
 
 **Secrets:** the key, JWT, token and JIT configuration are add-masked as soon as they exist and are never printed. The JIT configuration stays readable on the execution by Azure readers of the resource group until the runner uses it; `resources.sh check` lists them.
 
-**Re-runs:** use "Re-run all jobs", never "Re-run failed jobs". A work job re-run alone waits for its attempt's single-use runner, which is gone.
+**Re-runs:** use "Re-run all jobs", never "Re-run failed jobs". A work job re-run alone waits for its attempt's single-use runner, which is gone. For `deploy-production` and `release-one-approval`, that wait happens after the production approval and holds `deploy-production-main`, which blocks deploys and production migrations until it is cancelled. Never re-run `release-one-approval`: its jobs refuse any attempt after the first. Dispatch it again.
 
 ## Switching a workflow over
 
@@ -136,7 +136,13 @@ Switched to the launch pattern, with the same switch.
 
 **PR b1:** the six jobs below. Each has `target` and `confirm_target` inputs and `environment: <target>`. Each launch is a copy of `cleanup-audit-test-records.yml`'s, whose route also needs `confirm_target` to equal `target`. A mistyped dispatch starts no runner, and the job's own first step refuses it on GitHub's runner.
 
-The next PRs add their own rows and say how each launch differs.
+**PR b2:** five more jobs of the same shape, and `check-database.yml:check`. `check-database` has a `target` input but no `confirm_target`, so its launch is a copy of `session-token-cleanup.yml`'s: the switch and `main` only.
+
+**PR b3:** the last five that can move.
+- `retention-cleanup` and `session-autoclose`: scheduled sweeps with no environment. Their launch is `session-token-cleanup.yml`'s, itself a scheduled sweep; a scheduled run's ref is `main`.
+- `run-checks`: as `check-database`, plus `check`'s own job-level `if:` on the launch, so a `list-check` dispatch starts no runner. A `contested-overlap` dispatch also runs `check`, which refuses it as an unknown check (already so on main). With the switch on, that dispatch now starts a runner first. Narrowing both `if:`s is a follow-up.
+- `seed-reference-data`: the launch waits for `seed-validate`, so a refused target, phrase or package starts no runner, and `seed` waits for both. The file's top level grants no `id-token`, so the launch carries `seed`'s own `permissions:` block. Its route also checks `confirm_target`.
+- `release-one-approval`: the launch waits for `staging`, as `deploy-production.yml`'s waits for `guard`, and `production` waits for both. `staging` stays on GitHub's runner: it needs the three-job split before it can move (App Overwatch, Q2 A on #2562).
 
 | Workflow | Job | Launch copied from |
 |---|---|---|
@@ -146,7 +152,24 @@ The next PRs add their own rows and say how each launch differs.
 | `cleanup-intake-research-requirements.yml` | `cleanup` | `cleanup-audit-test-records.yml` |
 | `cleanup-membership-orphans.yml` | `cleanup` | `cleanup-audit-test-records.yml` |
 | `import-shadow-research.yml` | `import` | `cleanup-audit-test-records.yml` |
+| `load-licensed-excerpts.yml` | `load` | `cleanup-audit-test-records.yml` |
+| `move-policy-shelf.yml` | `move` | `cleanup-audit-test-records.yml` |
+| `redact-intake-upload-audit.yml` | `redact` | `cleanup-audit-test-records.yml` |
+| `repair-research-baseline.yml` | `repair` | `cleanup-audit-test-records.yml` |
+| `rescope-library-baseline.yml` | `rescope` | `cleanup-audit-test-records.yml` |
+| `check-database.yml` | `check` | `session-token-cleanup.yml` |
+| `retention-cleanup.yml` | `sweep` | `session-token-cleanup.yml` |
+| `session-autoclose.yml` | `sweep` | `session-token-cleanup.yml` |
+| `run-checks.yml` | `check` | `session-token-cleanup.yml`, plus `if:` |
+| `seed-reference-data.yml` | `seed` | `cleanup-audit-test-records.yml`, plus `needs: seed-validate` and `permissions:` |
+| `release-one-approval.yml` | `production` | `deploy-production.yml` (`needs: staging`) |
 
-- **Still on GitHub's runner:** `dbJobRunnerRouting.test.ts` lists them in HELD, with why. `backup.yml:dump` stays until a run log shows `sudo -n true` and the PostgreSQL apt repository working on the Azure runner. The rest move in the next PRs (`docs/current/RUNNER1_PLAN_B.md`).
-- **Approval waits and timeouts:** a runner starts before its job's environment approval, so a dispatch with `target: production` waits for reviewers on a runner that lives at most 3600 s. `backfill-chunk-embeddings` (`timeout-minutes: 60`) can outlast its runner when the approval or the launch takes long. Approve within about 50 minutes. Past that, the job waits for a runner that is gone while the run holds its concurrency group: cancel the run and dispatch again.
+- **Still on GitHub's runner:** `dbJobRunnerRouting.test.ts` lists them in HELD, with why. Only `backup.yml:dump` is left: it stays until a run log shows `sudo -n true` and the PostgreSQL apt repository working on the Azure runner. `release-one-approval.yml:staging` is not on the allow-list and is a follow-up (`docs/current/RUNNER1_PLAN_B.md`, Q2).
+- **Approval waits and timeouts:** a runner starts before its job's environment approval, so a dispatch with `target: production` waits for reviewers on a runner that lives at most 3600 s from the start of its execution. That 3600 s covers the wait for the runner to come online (up to 480 s), the approval wait and the job itself. For a job to keep its full `timeout-minutes`, approve within about 52 minutes minus that timeout:
+  - 15-minute jobs (`approve-library-baseline`, `cleanup-intake-research-requirements`, `cleanup-membership-orphans`, `move-policy-shelf`, `redact-intake-upload-audit`, `repair-research-baseline`, `rescope-library-baseline`, `check-database`): about 37 minutes;
+  - `run-checks` (20 minutes): about 32 minutes;
+  - 30-minute jobs (`apply-library-rights`, `import-shadow-research`, `load-licensed-excerpts`, `seed-reference-data`): about 22 minutes. `load-licensed-excerpts`' apply writes document by document, so a run cut off part way leaves a partial load: dry-run again for a new fingerprint;
+  - `backfill-chunk-embeddings` and `release-one-approval:production` (60 minutes): a run that uses its full timeout can outlast its runner even with no approval wait. `release-one-approval:production` also queues in the `deploy-production-main` concurrency group, and that wait counts too. It is not transactional (`release-one-approval.yml`, "WHAT THIS DOES NOT DO"): a runner lost after its production migrations leaves production's schema ahead of the running app. Approve it promptly;
+  - the scheduled sweeps declare no environment and wait for no approval.
+  - Past that, the job can lose its runner mid-run, or wait for a runner that is gone. Cancel the run (which frees its concurrency group, where it has one) and dispatch again.
 - **The test:** `dbJobRunnerRouting.test.ts` holds every allowed job's routing and every launch job's shape, secrets and route.

@@ -13,7 +13,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 const push = jest.fn();
 const replace = jest.fn();
@@ -51,10 +51,12 @@ describe('/change-pin offers the session bar\'s sign-out', () => {
     expect(logout.closest('form')).toBeNull();
   });
 
-  test('pressing Logout posts to /api/pilot/auth/logout with credentials, clears the cache and lands on /login', () => {
+  test('pressing Logout posts to /api/pilot/auth/logout with credentials, clears the cache and lands on /login', async () => {
     render(<ChangePinPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
+    });
 
     const fetchMock = global.fetch as unknown as jest.Mock;
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -89,10 +91,12 @@ describe('/change-pin offers the session bar\'s sign-out', () => {
     expect(buttons.map((button) => button.textContent)).toEqual(['Save My PIN', 'Logout']);
   });
 
-  test('pressing Logout does not touch the PIN endpoint', () => {
+  test('pressing Logout does not touch the PIN endpoint', async () => {
     render(<ChangePinPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
+    });
 
     const fetchMock = global.fetch as unknown as jest.Mock;
     const urls = fetchMock.mock.calls.map(([url]) => String(url));
@@ -110,29 +114,26 @@ describe('/change-pin offers the session bar\'s sign-out', () => {
     expect(page).toContain('className={CONTROL_EXIT}');
     expect(header).toContain('className={CONTROL_EXIT}');
 
-    /* The bar's Logout now waits for the route's answer through endThisSession
-       (src/lib/signOut.ts; review 21G-F3, SIGNOUT-1), so the two no longer
-       share one literal fetch line. Until change-pin moves onto
-       endThisSession too (SIGNOUT-2), each side is held to the request that
-       actually ends the session: change-pin's own line, and the helper the
-       bar calls, both posting to /auth/logout with the cookie and keepalive. */
+    /* Both now wait for the route's answer through the one helper,
+       endThisSessionWithOutcome (src/lib/signOut.ts; review 21G-F3, SIGNOUT-1
+       and SIGNOUT-2), so neither carries a literal logout line: each is held
+       to the helper, and the helper's request to the cookie and keepalive. */
     const logoutLine = (source: string) => source
       .split(/\r?\n/)
-      .filter((line) => line.includes('auth/logout') && line.includes('fetch'))
-      .map((line) => line.trim());
-    const pageLine = logoutLine(page);
-    expect(pageLine).toHaveLength(1);
-    expect(pageLine[0]).toContain("method: 'POST'");
-    expect(pageLine[0]).toContain("credentials: 'include'");
-    expect(pageLine[0]).toContain('keepalive: true');
-
-    expect(header).toMatch(/import \{ endThisSession \} from ["']@\/src\/lib\/signOut["'];/);
-    expect(header).toContain('await endThisSession(');
+      .filter((line) => line.includes('auth/logout') && line.includes('fetch'));
+    for (const source of [page, header]) {
+      expect(source).toMatch(/import \{[^}]*\bendThisSessionWithOutcome\b[^}]*\} from ["']@\/src\/lib\/signOut["'];/);
+      expect(source).toContain('await endThisSessionWithOutcome(');
+      expect(logoutLine(source)).toHaveLength(0);
+    }
     const helper = readFileSync(path.join(web, 'src', 'lib', 'signOut.ts'), 'utf8');
     const helperCall = helper.slice(helper.indexOf('/api/pilot/auth/logout'), helper.indexOf('});', helper.indexOf('/api/pilot/auth/logout')));
     expect(helperCall).toContain("method: 'POST'");
     expect(helperCall).toContain("credentials: 'include'");
     expect(helperCall).toContain('keepalive: true');
+    // The outcome function is endThisSession's answer, not a second request.
+    const outcome = helper.slice(helper.indexOf('export async function endThisSessionWithOutcome'));
+    expect(outcome).toContain('await endThisSession(');
   });
 
   /* Lane U1, SC2-4: the page is a kiosk surface now, and the refusal must not
@@ -143,6 +144,123 @@ describe('/change-pin offers the session bar\'s sign-out', () => {
     const page = readFileSync(path.resolve(__dirname, 'page.tsx'), 'utf8');
     expect(page).toContain(`<p className="alert-title" style={{ fontSize: 'var(--t-md)' }}>PIN refused</p>`);
     expect(page).toContain(`<p className="alert-msg" style={{ fontSize: 'var(--t-md)' }}>{error}</p>`);
+  });
+});
+
+/* SIGNOUT-2: Logout waits for the answer, as the session bar's does
+   (GlobalRoleHeader.tsx, src/lib/signOut.ts). OK or 401 leaves; a refusal or
+   no answer of its own stays on this page and says so, in the bar's words. */
+describe('/change-pin Logout says when it did not sign out', () => {
+  const REFUSED = 'That did not sign you out. You are still signed in here.';
+  const UNANSWERED = 'Could not confirm the sign-out. Try again.';
+
+  function answerWith(status: number) {
+    global.fetch = jest.fn(async () => ({ ok: status >= 200 && status < 300, status, json: async () => ({}) })) as unknown as typeof fetch;
+  }
+
+  async function pressLogout() {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
+    });
+  }
+
+  function logoutButton() {
+    return screen.getByRole('button', { name: 'Logout' }) as HTMLButtonElement;
+  }
+
+  test('a 401 (no session left to end) counts as signed out', async () => {
+    answerWith(401);
+    render(<ChangePinPage />);
+    await pressLogout();
+
+    expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith('/login');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('a refusal stays here, keeps the cache and says so, with the mark, at the kiosk size', async () => {
+    answerWith(500);
+    render(<ChangePinPage />);
+    await pressLogout();
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain(REFUSED);
+    expect(alert.textContent).toContain('\u25b2');
+    expect(alert.className).not.toMatch(/\bt-body\b/);
+    expect(alert.className).toContain('text-[length:var(--t-md)]');
+    expect(clearRoleSession).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(logoutButton().disabled).toBe(false);
+    // The PIN form is still there to use.
+    expect(screen.getByRole('button', { name: 'Save My PIN' })).toBeTruthy();
+
+    // Pressed again and done this time: the device leaves.
+    answerWith(200);
+    await pressLogout();
+    expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith('/login');
+  });
+
+  test('no answer at all says only that the sign-out could not be confirmed', async () => {
+    global.fetch = jest.fn(async () => { throw new TypeError('Failed to fetch'); }) as unknown as typeof fetch;
+    render(<ChangePinPage />);
+    await pressLogout();
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain(UNANSWERED);
+    expect(alert.textContent).not.toMatch(/signed (in|out)/i);
+    expect(clearRoleSession).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  test.each([502, 503, 504])('a gateway\'s %i is not taken as the server refusing', async (status) => {
+    answerWith(status);
+    render(<ChangePinPage />);
+    await pressLogout();
+
+    expect(screen.getByRole('alert').textContent).toContain(UNANSWERED);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  test('Logout is disabled while its request is out, and a second press sends no second request', async () => {
+    let release: (status: number) => void = () => {};
+    global.fetch = jest.fn(() => new Promise((resolve) => {
+      release = (status: number) => resolve({ ok: status >= 200 && status < 300, status, json: async () => ({}) });
+    })) as unknown as typeof fetch;
+    render(<ChangePinPage />);
+
+    await pressLogout();
+    expect(logoutButton().disabled).toBe(true);
+    await pressLogout();
+    expect((global.fetch as unknown as jest.Mock)).toHaveBeenCalledTimes(1);
+
+    await act(async () => { release(200); });
+    expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith('/login');
+  });
+
+  /* The PIN-change flow posts no logout (the change-pin route ends every
+     session itself) and keeps its order: the done screen, then /login. */
+  test('a saved PIN still shows the done screen, then goes to /login, without a logout request', async () => {
+    jest.useFakeTimers();
+    try {
+      render(<ChangePinPage />);
+      fireEvent.change(screen.getByLabelText('Your current PIN'), { target: { value: '111111' } });
+      fireEvent.change(screen.getByLabelText('Your new PIN'), { target: { value: '222222' } });
+      fireEvent.change(screen.getByLabelText('Type your new PIN again'), { target: { value: '222222' } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save My PIN' }));
+      });
+
+      expect(screen.getByRole('heading', { level: 1, name: 'PIN updated' })).toBeTruthy();
+      expect(push).not.toHaveBeenCalled();
+      act(() => { jest.advanceTimersByTime(1800); });
+      expect(push).toHaveBeenCalledWith('/login');
+      const urls = (global.fetch as unknown as jest.Mock).mock.calls.map(([url]) => String(url));
+      expect(urls.some((url) => url.includes('/api/pilot/auth/logout'))).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 

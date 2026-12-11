@@ -291,26 +291,25 @@ test('signing out does not lose the logout request to the unload', () => {
     .split(/\r?\n/)
     .filter((line) => line.includes('auth/logout') && line.includes('fetch('));
 
-  const catalog = readFileSync(path.join(WEB, 'components', 'CardCatalog.tsx'), 'utf8');
-  // Matched on the line, not with a balanced-paren regex: the URL contains
-  // `${apiBase()}` and its closing paren would end the match early.
-  const logout = logoutLines(catalog);
-  expect(logout).toHaveLength(1);
-  expect(logout[0]).toContain('keepalive: true');
-  expect(logout[0]).toContain("credentials: 'include'");
-
-  /* The session bar's Logout now waits for the answer through endThisSession
-     (review 21G-F3, SIGNOUT-1), so its request is the helper's: the bar goes
-     through it, and the helper's request carries both. */
-  const header = readFileSync(path.join(WEB, 'components', 'GlobalRoleHeader.tsx'), 'utf8');
-  expect(header).toMatch(/import \{ endThisSession \} from ["']@\/src\/lib\/signOut["'];/);
-  expect(header).toContain('await endThisSession(');
-  expect(logoutLines(header)).toHaveLength(0);
+  /* Every sign-out here now waits for the answer through the one helper,
+     endThisSessionWithOutcome (review 21G-F3; SIGNOUT-1 moved the session bar,
+     SIGNOUT-2 the catalog), so its request is the helper's: each control goes
+     through it with no literal logout fetch of its own, and the helper's
+     request carries both keepalive and the cookie. */
+  for (const file of ['CardCatalog.tsx', 'GlobalRoleHeader.tsx']) {
+    const source = readFileSync(path.join(WEB, 'components', file), 'utf8');
+    expect({ file, imports: /import \{[^}]*\bendThisSessionWithOutcome\b[^}]*\} from ["']@\/src\/lib\/signOut["'];/.test(source) })
+      .toEqual({ file, imports: true });
+    expect({ file, awaits: source.includes('await endThisSessionWithOutcome(') }).toEqual({ file, awaits: true });
+    expect({ file, literal: logoutLines(source) }).toEqual({ file, literal: [] });
+  }
   const helper = readFileSync(path.join(WEB, 'src', 'lib', 'signOut.ts'), 'utf8');
   const start = helper.indexOf('/api/pilot/auth/logout');
   const request = helper.slice(start, helper.indexOf('});', start));
   expect(request).toContain('keepalive: true');
   expect(request).toContain("credentials: 'include'");
+  // The outcome function asks endThisSession, so it is the same request.
+  expect(helper.slice(helper.indexOf('export async function endThisSessionWithOutcome'))).toContain('await endThisSession(');
 });
 
 test('an upload in flight is not silently thrown away by the exits we just hardened', () => {
