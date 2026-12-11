@@ -1752,6 +1752,23 @@ describe('SPAR-2b', () => {
       expect(new Set(posts.slice(firstTry).map((post) => post.contextId))).toEqual(new Set([posts[0].contextId]));
     });
 
+    test('SPAR-2b: a whole-session landed count on record does not stand for a lost per-type one', async () => {
+      const { container } = install({
+        // The per-type landed count never reached the server; the whole-session one did.
+        answer: (body) => (body.kind === 'punch_landed' && body.idempotencyKey === `${body.contextId}-punch_landed`
+          ? { lost: true, ok: false }
+          : {}),
+        entries: listFrom,
+      });
+      await submit(container);
+      expect(status().textContent).toMatch(/^Some of it saved, some did not/);
+      const firstTry = posts.length;
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(logButton().disabled).toBe(false));
+      await waitFor(() => expect(posts.length).toBe(firstTry + 1));
+      expect(posts[firstTry]).toEqual(expect.objectContaining({ kind: 'punch_landed', idempotencyKey: `${posts[0].contextId}-punch_landed` }));
+    });
+
     test('SPAR-2b: nothing found is "Nothing saved"', async () => {
       const { container } = install({ answer: () => ({ lost: true, ok: false }), entries: () => [] });
       await submit(container);
