@@ -40,6 +40,9 @@ const PANEL = 'mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4
 const HEADING = 't-eyebrow';
 // Sign out everywhere with no answer to read: neither "signed out" nor "still signed in" (21G-F4).
 const SIGN_OUT_UNCONFIRMED = 'Could not confirm the sign-out. Try again.';
+// Sign out everywhere answered 401: this device had no live session, so nothing was revoked (24F-F6).
+const SIGN_OUT_THIS_DEVICE_ALREADY_OUT =
+  'This device was already signed out. Sign in again, then use Sign out of every device.';
 // Answered by a gateway in front of the API, possibly after the revoke ran.
 const GATEWAY_STATUSES = new Set([502, 503, 504]);
 const HELP = 'text-[length:var(--t-xs)] text-[color:var(--bone-400)] leading-[1.5]';
@@ -71,6 +74,7 @@ export default function ProfileSettings() {
   const fileInput = useRef<HTMLInputElement | null>(null);
   const [signOutEverywhereError, setSignOutEverywhereError] = useState<string | null>(null);
   const [signingOutEverywhere, setSigningOutEverywhere] = useState(false);
+  const [signInAgainOffered, setSignInAgainOffered] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -196,14 +200,16 @@ export default function ProfileSettings() {
 
      Not the People page's "Sign Out Everywhere": that is an admin acting on
      somebody else's account. This acts on your own, so it is worded as yours. */
+  const leaveSignedOut = useCallback(() => {
+    clearRoleSession();
+    if (requiresDocumentLoad(pathname, '/login')) window.location.replace('/login');
+    else router.replace('/login');
+  }, [pathname, router]);
+
   const signOutEverywhere = useCallback(async () => {
-    const leaveSignedOut = () => {
-      clearRoleSession();
-      if (requiresDocumentLoad(pathname, '/login')) window.location.replace('/login');
-      else router.replace('/login');
-    };
     setSigningOutEverywhere(true);
     setSignOutEverywhereError(null);
+    setSignInAgainOffered(false);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/auth/logout-all`, {
         method: 'POST',
@@ -216,11 +222,21 @@ export default function ProfileSettings() {
          answer whose body did not arrive, or no answer at all, leaves this
          screen unable to know, and it says only that (Overwatch, #2572); so
          does a gateway's own 502/503/504, which may follow a done revoke. */
-      // 401: no session is left on this device's cookie (the earlier try may
-      // well have ended it), the state asked for here: the same rule as the
-      // session bar's sign-out (src/lib/signOut.ts).
+      /* 401 is NOT done here (review 24F-F6). The route refuses before it
+         knows whose account this is (logout-all/route.ts: the principal is
+         read before the revoke), so a 401 means nothing was revoked: this
+         device's session had already expired or been ended, and every other
+         device is exactly as it was. The session bar's sign-out counts a 401
+         as done because it only asks to end THIS session (src/lib/signOut.ts);
+         this asks to end the others too. So the screen says what is true and
+         offers the way on: sign in, then press it again. It does not leave by
+         itself, so the line is read before the page changes. If an earlier
+         press's answer was lost and its revoke did run, the line is still
+         true, and pressing it again after signing in is harmless. */
       if (response.status === 401) {
-        leaveSignedOut();
+        setSignOutEverywhereError(SIGN_OUT_THIS_DEVICE_ALREADY_OUT);
+        setSignInAgainOffered(true);
+        setSigningOutEverywhere(false);
         return;
       }
       if (GATEWAY_STATUSES.has(response.status)) {
@@ -244,7 +260,7 @@ export default function ProfileSettings() {
       return;
     }
     leaveSignedOut();
-  }, [pathname, router]);
+  }, [leaveSignedOut]);
 
   if (loadError) {
     return (
@@ -446,6 +462,11 @@ export default function ProfileSettings() {
           >
             {signingOutEverywhere ? 'Signing out…' : 'Sign out of every device'}
           </button>
+          {signInAgainOffered && (
+            <button type="button" className="btn btn--ghost" onClick={leaveSignedOut}>
+              Sign in again
+            </button>
+          )}
         </div>
         {signOutEverywhereError && (
           <p role="alert" className="text-[length:var(--t-xs)] text-[color:var(--restricted-ink)]"><span aria-hidden="true">▲ </span><span>{signOutEverywhereError}</span></p>
