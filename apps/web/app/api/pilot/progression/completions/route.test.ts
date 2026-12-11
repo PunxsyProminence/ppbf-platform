@@ -21,6 +21,8 @@ jest.mock('@/src/server/pilot/db', () => ({
   withTransaction: jest.fn(),
 }));
 
+jest.mock('@/src/server/pilot/audit', () => ({ writePilotAuditEvent: jest.fn() }));
+
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
@@ -258,6 +260,31 @@ describe('POST /api/pilot/progression/completions', () => {
     expect((await res.json()).completion_id).toBe('c1');
   });
 
+  test('a completion_key that is not a UUID is refused before any write (TRAIN-3)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'athlete', athleteId: 'ath-1' }));
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1', completion_key: 'not-a-uuid' }));
+    expect(res.status).toBe(400);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('a UUID completion_key is stored as the completion id, so a retry is the same row (TRAIN-3)', async () => {
+    const key = '11111111-1111-4111-8111-111111111111';
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'athlete', athleteId: 'ath-1' }));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockQueryOne.mockResolvedValueOnce(assignmentRow());
+    mockQuery
+      .mockResolvedValueOnce([{ status: 'assigned' }]) // lock
+      .mockResolvedValueOnce([]) // no stored row for the key
+      .mockResolvedValueOnce([{ completion_id: `completion_${key}`, assignment_id: 'asg-1', verification_status: 'pending' }])
+      .mockResolvedValueOnce([{ frequency_per_week: null, status: 'assigned' }])
+      .mockResolvedValueOnce([{ n: '1' }])
+      .mockResolvedValueOnce([]);
+    const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1', completion_key: key.toUpperCase() }));
+    expect(res.status).toBe(201);
+    const insert = mockQuery.mock.calls.find(([sql]) => String(sql).includes('insert into pilot.assignment_completions'));
+    expect(insert?.[1][0]).toBe(`completion_${key}`);
+  });
+
   test('403 when an unassigned coach tries to verify a completion', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', athleteId: null }));
     mockQueryOne.mockResolvedValueOnce(null);
@@ -276,6 +303,7 @@ describe('POST /api/pilot/progression/completions', () => {
       .mockResolvedValueOnce([{ frequency_per_week: null, status: 'assigned' }]) // lock assignment
       .mockResolvedValueOnce([{ n: '1' }]) // count
       .mockResolvedValueOnce([]) // update percentage
+      .mockResolvedValueOnce([{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }]) // verifyCompletion reads the row for update
       .mockResolvedValueOnce([{ completion_id: 'c1', assignment_id: 'asg-1', verification_status: 'verified' }]); // verifyCompletion
     const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1', verify: true, verified: true }));
     expect(res.status).toBe(201);
@@ -295,6 +323,7 @@ describe('POST /api/pilot/progression/completions', () => {
       .mockResolvedValueOnce([{ frequency_per_week: null, status: 'assigned' }])
       .mockResolvedValueOnce([{ n: '1' }])
       .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }])
       .mockResolvedValueOnce([{ completion_id: 'c1', assignment_id: 'asg-1', verification_status: 'disputed' }]);
     const res = await POST(postRequest({ assignment_id: 'asg-1', athlete_id: 'ath-1', verify: true, verified: false }));
     expect(res.status).toBe(201);
@@ -323,6 +352,7 @@ describe('POST /api/pilot/progression/completions', () => {
       .mockResolvedValueOnce([
         { completion_id: 'c1', assignment_id: 'asg-1', athlete_id: 'ath-1' },
       ]) // getCompletionById ownership check, before any write
+      .mockResolvedValueOnce([{ athlete_id: 'ath-1', verification_status: 'pending', verified_by_account_id: null, verified_at: null }]) // verifyCompletion reads the row for update
       .mockResolvedValueOnce([
         {
           completion_id: 'c1',
@@ -446,6 +476,7 @@ describe('POST /api/pilot/progression/completions -- no new logs on cancelled wo
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'coach', athleteId: null }));
     mockQuery
       .mockResolvedValueOnce([{ completion_id: 'c1', assignment_id: 'asg-cancelled', athlete_id: 'ath-1' }]) // getCompletionById
+      .mockResolvedValueOnce([{ athlete_id: 'ath-1', verification_status: 'verified', verified_by_account_id: 'acct-1', verified_at: null }]) // verifyCompletion reads the row for update
       .mockResolvedValueOnce([
         {
           completion_id: 'c1',

@@ -70,6 +70,8 @@ let storedGoals: Array<Record<string, unknown>> = [];
 // The athlete's own media-consent read (is_adult feeds the weight-goal hint): null = fails.
 let mediaConsentIsAdult: boolean | null = false;
 let goalUpdateFails = false;
+// ATHWORK-1: when set, goals/update waits for this to resolve.
+let goalUpdateGate: Promise<void> | null = null;
 let sessionCreateFails = false;
 let sessionCreateDrops = false;
 let sessionCreateLandsThenDrops = false;
@@ -263,6 +265,7 @@ beforeEach(() => {
   heldDraftSaves = [];
   storedGoals = [];
   goalUpdateFails = false;
+  goalUpdateGate = null;
   sessionCreateFails = false;
   sessionCreateDrops = false;
   sessionCreateLandsThenDrops = false;
@@ -432,11 +435,19 @@ beforeEach(() => {
       } as unknown as Response;
     }
     if (url.includes('/api/pilot/goals/list')) {
-      return jsonResponse({ items: storedGoals });
+      // The route's own paging (ATHWORK-1): smart_only leaves own-words out in
+      // the read, then limit and offset page what is left.
+      const params = new URL(url, 'http://localhost').searchParams;
+      let rows = storedGoals as Array<Record<string, unknown>>;
+      if (params.get('smart_only') === '1') rows = rows.filter((row) => row.goal_kind !== 'own_words');
+      const limit = Number(params.get('limit') ?? 200);
+      const offset = Number(params.get('offset') ?? 0);
+      return jsonResponse({ items: rows.slice(offset, offset + limit) });
     }
     // Must be matched before the bare /api/pilot/goals branch below, which is
     // held open on purpose for the double-click test.
     if (url.includes('/api/pilot/goals/update')) {
+      if (goalUpdateGate) await goalUpdateGate;
       return jsonResponse(goalUpdateFails ? { error: 'Internal server error' } : { ok: true }, !goalUpdateFails);
     }
     // Still answered, so a component that went back to reading or writing a
@@ -6712,4 +6723,61 @@ describe('the open tab is kept in the address', () => {
 // from a clean one.
 afterEach(() => {
   window.history.replaceState(null, '', '/');
+});
+
+// ATHWORK-1: the adult's goals and assigned work.
+describe('ATHWORK-1 goals and assigned work', () => {
+  test('22B-F6: while one goal saves, every other goal\'s progress control is disabled, not dropped', async () => {
+    storedGoals = [storedGoal({ goal_id: 'goal_a', title: 'Goal A' }), storedGoal({ goal_id: 'goal_b', title: 'Goal B' })];
+    let release: () => void = () => {};
+    goalUpdateGate = new Promise<void>((resolve) => { release = resolve; });
+    await openGoals();
+
+    fireEvent.change(await screen.findByLabelText('Report progress for Goal A'), { target: { value: '40' } });
+
+    await waitFor(() => expect((screen.getByLabelText('Report progress for Goal B') as HTMLSelectElement).disabled).toBe(true));
+    expect((screen.getByLabelText('Report progress for Goal A') as HTMLSelectElement).disabled).toBe(true);
+
+    await act(async () => { release(); await Promise.resolve(); });
+    await waitFor(() => expect((screen.getByLabelText('Report progress for Goal B') as HTMLSelectElement).disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText('Report progress for Goal B'), { target: { value: '70' } });
+    await waitFor(() => expect(postedTo('/api/pilot/goals/update').map((c) => c.body.goal_id)).toEqual(['goal_a', 'goal_b']));
+  });
+
+  test('21B-F1: past 200 goals, an older SMART goal still draws and own-words rows do not take its place', async () => {
+    const smart = Array.from({ length: 250 }, (_, i) => storedGoal({
+      goal_id: `smart_${i}`, title: `Smart goal ${i}`, goal_kind: 'smart',
+    }));
+    const own = Array.from({ length: 30 }, (_, i) => storedGoal({
+      goal_id: `own_${i}`, title: `Own ${i}`, goal_kind: 'own_words',
+    }));
+    // Newest first, as the route returns them: own-words rows crowd the front.
+    storedGoals = [...own, ...smart];
+    await openGoals();
+
+    expect(await screen.findByText('Smart goal 249')).toBeTruthy();
+    const listCalls = fetchCalls.filter((c) => c.url.includes('/api/pilot/goals/list'));
+    expect(listCalls.some((c) => c.url.includes('smart_only=1') && c.url.includes('offset=200'))).toBe(true);
+    expect(screen.getAllByLabelText(/^Report progress for Smart goal/)).toHaveLength(250);
+  });
+
+  test('3B-F3: work a coach assigns while the athlete is away appears when they return', async () => {
+    storedAssignments = [assignment({ assignment_id: 'as-1', drill_display_name: 'First drill' })];
+    await renderWorkspace();
+    expect(await screen.findByText('1 still to do.')).toBeTruthy();
+
+    storedAssignments = [
+      assignment({ assignment_id: 'as-1', drill_display_name: 'First drill' }),
+      assignment({ assignment_id: 'as-2', drill_display_name: 'New drill' }),
+    ];
+    await act(async () => {
+      jest.useFakeTimers();
+      jest.advanceTimersByTime(2000);
+      jest.useRealTimers();
+      window.dispatchEvent(new Event('focus'));
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByText('2 still to do.')).toBeTruthy();
+  });
 });
