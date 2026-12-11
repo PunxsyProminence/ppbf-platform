@@ -1691,7 +1691,10 @@ export default function CoachWorkspace() {
      state of a gym at 4pm, not a finding. Only a FAILED read moves anyone to
      'Unavailable', and it moves everyone, because what failed was the
      question and not any one answer. */
+  const attendanceReadSeq = useRef(0);
   const loadAttendanceToday = useCallback(async (signal?: AbortSignal) => {
+    // Numbered as it starts: an older answer never replaces a newer one (REREAD-3).
+    const mine = ++attendanceReadSeq.current;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/attendance-today`, {
         method: 'GET',
@@ -1729,7 +1732,7 @@ export default function CoachWorkspace() {
         return { ...athlete, attendance: 'Unknown' as const };
       }));
     } catch {
-      if (signal?.aborted) return;
+      if (signal?.aborted || mine !== attendanceReadSeq.current) return;
       /* Everyone, not just the ones without a mark: the read that failed
          covered the whole roster, so no athlete's attendance on this screen
          rests on anything. Leaving stale marks up would be worse than saying
@@ -1850,6 +1853,10 @@ export default function CoachWorkspace() {
     }
   }, []);
 
+  // Board reads (the first load's and every re-read) are numbered as they start; the newest answer
+  // seen is kept so a first load overtaken by a re-read shows that one, never an older board.
+  const readinessReadSeq = useRef(0);
+  const newestBoard = useRef<{ seq: number; board: ReadinessBoardRead } | null>(null);
   const applyReadinessBoard = useCallback((board: ReadinessBoardRead) => {
     if (board.state === 'ok') {
       setCheckedInToday(board.checkedIn);
@@ -1874,8 +1881,10 @@ export default function CoachWorkspace() {
       readinessMounted.current = true;
       return;
     }
+    const mineSeq = ++readinessReadSeq.current;
     const board = await readReadinessBoard(signal);
-    if (signal.aborted) return;
+    if (signal.aborted || mineSeq !== readinessReadSeq.current) return;
+    newestBoard.current = { seq: mineSeq, board };
     applyReadinessBoard(board);
     setAthletes((prior) => prior.map((athlete) => {
       const readiness = board.state === 'ok' ? (board.statusByAthlete.get(athlete.id) ?? 'UNKNOWN') : 'UNKNOWN';
@@ -1969,7 +1978,10 @@ export default function CoachWorkspace() {
       // roster UNKNOWN rather than inventing a color (see the Athlete
       // interface comment: unknown is never clear). The read and its rules
       // live in readReadinessBoard, which the re-read on return shares.
-      const board = await readReadinessBoard();
+      const mineSeq = ++readinessReadSeq.current;
+      let board = await readReadinessBoard();
+      if (newestBoard.current && newestBoard.current.seq > mineSeq) board = newestBoard.current.board;
+      else newestBoard.current = { seq: mineSeq, board };
       applyReadinessBoard(board);
       if (board.state === 'ok') {
         for (const athlete of athleteList) {

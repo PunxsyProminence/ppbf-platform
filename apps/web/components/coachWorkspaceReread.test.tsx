@@ -81,6 +81,33 @@ describe('REREAD-3 coach readiness board and marks', () => {
   });
 });
 
+describe('REREAD-3 readiness: the newest read wins', () => {
+  test('REREAD-3 a slow older board read that failed does not replace a newer good one', async () => {
+    let boardReads = 0;
+    let releaseHeld: (() => void) | undefined;
+    global.fetch = jest.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/api/pilot/athletes/list')) return jsonResponse({ items: [ATHLETE] });
+      if (url.includes('/api/pilot/coach/readiness-board')) {
+        boardReads += 1;
+        if (boardReads === 2) {
+          await new Promise<void>((resolve) => { releaseHeld = resolve; });
+          return jsonResponse({ error: 'x' }, false);
+        }
+        return jsonResponse({ items: [] });
+      }
+      return jsonResponse(HEALTHY_EMPTY);
+    }) as unknown as typeof fetch;
+    await act(async () => { render(<CoachWorkspace />); });
+    await comeBack();
+    await comeBack();
+    expect(boardReads).toBe(3);
+    await act(async () => { releaseHeld?.(); });
+    expect(screen.queryByText(/Readiness could not be read/)).toBeNull();
+    expect(screen.getByText(/No fresh readiness check-ins/)).toBeTruthy();
+  });
+});
+
 describe('REREAD-3 escalations: the newest read wins', () => {
   test('REREAD-3 a late return read does not drop the escalation Refresh just showed', async () => {
     const ESCALATION = {
