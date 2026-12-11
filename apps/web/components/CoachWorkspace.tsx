@@ -225,6 +225,16 @@ type TabID = 'dashboard' | 'development' | 'goals' | 'tasks' | 'assessments' | '
  * `badge` property type-checks fine and just never renders, with no compiler
  * signal pointing at the cause.
  */
+/** One read of the readiness board (REREAD-3): what to show, or that the read failed. */
+type ReadinessBoardRead =
+  | {
+    state: 'ok';
+    checkedIn: ReadonlySet<string>;
+    statusByAthlete: ReadonlyMap<string, 'GREEN' | 'YELLOW' | 'RED'>;
+    contextual: Array<{ athleteId: string; band: 'GREEN' | 'YELLOW' | 'RED'; score: number | null }>;
+  }
+  | { state: 'error' };
+
 interface CoachTabBadge {
   readonly tone: BadgeTone;
   readonly label: string;
@@ -1681,11 +1691,15 @@ export default function CoachWorkspace() {
      state of a gym at 4pm, not a finding. Only a FAILED read moves anyone to
      'Unavailable', and it moves everyone, because what failed was the
      question and not any one answer. */
-  const loadAttendanceToday = useCallback(async () => {
+  const attendanceReadSeq = useRef(0);
+  const loadAttendanceToday = useCallback(async (signal?: AbortSignal) => {
+    // Numbered as it starts: an older answer never replaces a newer one (REREAD-3).
+    const mine = ++attendanceReadSeq.current;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/attendance-today`, {
         method: 'GET',
         credentials: 'include',
+        signal,
       });
       if (!response.ok) throw new Error('attendance');
       const payload = (await response.json()) as {
@@ -1693,6 +1707,7 @@ export default function CoachWorkspace() {
         mine?: string[];
         marks?: Array<{ athlete_id: string; status: 'present' | 'absent' | 'excused' }>;
       };
+      if (signal?.aborted) return;
       const byAthlete = new Map(
         (payload.marks ?? []).map((mark) => [mark.athlete_id, mark.status] as const),
       );
@@ -1717,6 +1732,7 @@ export default function CoachWorkspace() {
         return { ...athlete, attendance: 'Unknown' as const };
       }));
     } catch {
+      if (signal?.aborted || mine !== attendanceReadSeq.current) return;
       /* Everyone, not just the ones without a mark: the read that failed
          covered the whole roster, so no athlete's attendance on this screen
          rests on anything. Leaving stale marks up would be worse than saying
@@ -1776,6 +1792,107 @@ export default function CoachWorkspace() {
       }
     })();
   }, []);
+
+  /* The readiness board read, one place for the first load and the re-read on return (REREAD-3).
+     It only reads and decides; applyReadinessBoard puts the answer on screen. */
+  const readReadinessBoard = useCallback(async (signal?: AbortSignal): Promise<ReadinessBoardRead> => {
+    try {
+      const readinessResponse = await fetch(`${apiBase()}/api/pilot/coach/readiness-board`, {
+        method: 'GET',
+        credentials: 'include',
+        signal,
+      });
+      if (!readinessResponse.ok) return { state: 'error' };
+      const board = (await readinessResponse.json()) as {
+        items?: Array<{
+          athlete_id: string;
+          status: 'GREEN' | 'YELLOW' | 'RED';
+          score?: number;
+          method?: string;
+          reliability_status?: string;
+          validity_status?: string;
+        }>;
+        checked_in_today?: string[];
+      };
+      const items = board.items ?? [];
+      /* ITEM 2: AN UNVALIDATED ROW IS NOT PROMOTED TO A BAND.
+         GREEN/YELLOW/RED on this roster is an authoritative reading a coach
+         acts on -- it drives the alert count, the dot and the floor-plan
+         badge. A score whose method nobody established cannot carry that,
+         so it does not become one: the athlete stays UNKNOWN, which this
+         tile already refuses to read as "clear", and the raw judgement is
+         kept beside it so nothing is lost.
+         The stored row is untouched. This decides what may be PRESENTED as
+         a measurement, not what is kept. */
+      const usable = new Set(items
+        .filter((entry) => isReadinessMethodValidated({
+          method: entry.method ?? 'UNKNOWN',
+          reliability_status: entry.reliability_status ?? '',
+          validity_status: entry.validity_status ?? '',
+        }))
+        .map((entry) => entry.athlete_id));
+      return {
+        state: 'ok',
+        checkedIn: new Set(board.checked_in_today ?? []),
+        statusByAthlete: new Map(items
+          .filter((entry) => usable.has(entry.athlete_id))
+          .map((entry) => [entry.athlete_id, entry.status] as const)),
+        /* The contextual judgements, preserved with their raw value so a
+           coach can still see a colleague wrote something down -- as an
+           opinion, under its caveat, never as a rung. */
+        contextual: items
+          .filter((entry) => !usable.has(entry.athlete_id))
+          .map((entry) => ({
+            athleteId: entry.athlete_id,
+            band: entry.status,
+            score: typeof entry.score === 'number' ? entry.score : null,
+          })),
+      };
+    } catch {
+      return { state: 'error' };
+    }
+  }, []);
+
+  // Board reads (the first load's and every re-read) are numbered as they start; the newest answer
+  // seen is kept so a first load overtaken by a re-read shows that one, never an older board.
+  const readinessReadSeq = useRef(0);
+  const newestBoard = useRef<{ seq: number; board: ReadinessBoardRead } | null>(null);
+  const applyReadinessBoard = useCallback((board: ReadinessBoardRead) => {
+    if (board.state === 'ok') {
+      setCheckedInToday(board.checkedIn);
+      setContextualReadiness(board.contextual);
+      setReadinessFeedState('loaded');
+    } else {
+      // A failed re-read must not leave an earlier read's check-ins standing;
+      // UNKNOWN across the board -- the tile says so instead of claiming zero flags.
+      setCheckedInToday(new Set());
+      setReadinessFeedState('error');
+    }
+  }, []);
+
+  /* Back in view, and on the floor timer: the board and today's marks are read again so a
+     check-in or a mark made elsewhere reaches a coach who has left this open (REREAD-3, 21F-F3).
+     Quiet (no "loading" over a board already shown); a failure shows as the first read's does.
+     The first read is loadAthletes', so the hook's mount read is skipped. A superseded read lands
+     nothing. */
+  const readinessMounted = useRef(false);
+  const rereadReadiness = useCallback(async (signal: AbortSignal) => {
+    if (!readinessMounted.current) {
+      readinessMounted.current = true;
+      return;
+    }
+    const mineSeq = ++readinessReadSeq.current;
+    const board = await readReadinessBoard(signal);
+    if (signal.aborted || mineSeq !== readinessReadSeq.current) return;
+    newestBoard.current = { seq: mineSeq, board };
+    applyReadinessBoard(board);
+    setAthletes((prior) => prior.map((athlete) => {
+      const readiness = board.state === 'ok' ? (board.statusByAthlete.get(athlete.id) ?? 'UNKNOWN') : 'UNKNOWN';
+      return athlete.readiness === readiness ? athlete : { ...athlete, readiness };
+    }));
+    await loadAttendanceToday(signal);
+  }, [readReadinessBoard, applyReadinessBoard, loadAttendanceToday]);
+  useRereadOnReturn(rereadReadiness, { everyMs: COACH_TILES_REFRESH_MS });
 
   // Fetch athletes for the organization
   const loadAthletes = useCallback(async () => {
@@ -1859,75 +1976,18 @@ export default function CoachWorkspace() {
       // faces read: the server returns only athletes with a FRESH check-in,
       // so everyone else stays UNKNOWN -- and a failed feed leaves the whole
       // roster UNKNOWN rather than inventing a color (see the Athlete
-      // interface comment: unknown is never clear).
-      try {
-        const readinessResponse = await fetch(`${apiBase()}/api/pilot/coach/readiness-board`, {
-          method: 'GET',
-          credentials: 'include',
-        });
-        if (readinessResponse.ok) {
-          const board = (await readinessResponse.json()) as {
-            items?: Array<{
-              athlete_id: string;
-              status: 'GREEN' | 'YELLOW' | 'RED';
-              score?: number;
-              method?: string;
-              reliability_status?: string;
-              validity_status?: string;
-            }>;
-            checked_in_today?: string[];
-          };
-          const items = board.items ?? [];
-          setCheckedInToday(new Set(board.checked_in_today ?? []));
-          /* ITEM 2: AN UNVALIDATED ROW IS NOT PROMOTED TO A BAND.
-             GREEN/YELLOW/RED on this roster is an authoritative reading a coach
-             acts on -- it drives the alert count, the dot and the floor-plan
-             badge. A score whose method nobody established cannot carry that,
-             so it does not become one: the athlete stays UNKNOWN, which this
-             tile already refuses to read as "clear", and the raw judgement is
-             kept beside it so nothing is lost.
-             The stored row is untouched. This decides what may be PRESENTED as
-             a measurement, not what is kept. */
-          const usable = new Set(items
-            .filter((entry) => isReadinessMethodValidated({
-              method: entry.method ?? 'UNKNOWN',
-              reliability_status: entry.reliability_status ?? '',
-              validity_status: entry.validity_status ?? '',
-            }))
-            .map((entry) => entry.athlete_id));
-          const statusByAthlete = new Map(items
-            .filter((entry) => usable.has(entry.athlete_id))
-            .map((entry) => [entry.athlete_id, entry.status]));
-          /* The contextual judgements, preserved with their raw value so a
-             coach can still see a colleague wrote something down -- as an
-             opinion, under its caveat, never as a rung. */
-          setContextualReadiness(items
-            .filter((entry) => !usable.has(entry.athlete_id))
-            .map((entry) => ({
-              athleteId: entry.athlete_id,
-              band: entry.status,
-              score: typeof entry.score === 'number' ? entry.score : null,
-            })));
-          for (const athlete of athleteList) {
-            const status = statusByAthlete.get(athlete.id);
-            if (status) athlete.readiness = status;
-          }
-          // Whether ANY reading on this board came from an established method.
-          // Today nothing does -- every score in pilot.readiness was typed by
-          // staff during intake against unvalidated defaults -- so the caveat
-          // below shows. It is computed from the feed rather than hardcoded so
-          // it stops showing on its own if a validated method is ever wired,
-          // instead of becoming a stale disclaimer nobody removes.
-          setReadinessFeedState('loaded');
-        } else {
-          // A failed re-read must not leave an earlier read's check-ins standing.
-          setCheckedInToday(new Set());
-          setReadinessFeedState('error');
+      // interface comment: unknown is never clear). The read and its rules
+      // live in readReadinessBoard, which the re-read on return shares.
+      const mineSeq = ++readinessReadSeq.current;
+      let board = await readReadinessBoard();
+      if (newestBoard.current && newestBoard.current.seq > mineSeq) board = newestBoard.current.board;
+      else newestBoard.current = { seq: mineSeq, board };
+      applyReadinessBoard(board);
+      if (board.state === 'ok') {
+        for (const athlete of athleteList) {
+          const status = board.statusByAthlete.get(athlete.id);
+          if (status) athlete.readiness = status;
         }
-      } catch {
-        // UNKNOWN across the board -- the tile says so instead of claiming zero flags.
-        setCheckedInToday(new Set());
-        setReadinessFeedState('error');
       }
 
       setAthletes(athleteList);
@@ -1950,7 +2010,7 @@ export default function CoachWorkspace() {
     } finally {
       setAthletesLoading(false);
     }
-  }, [loadAttendanceToday]);
+  }, [loadAttendanceToday, readReadinessBoard, applyReadinessBoard]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -2051,7 +2111,13 @@ export default function CoachWorkspace() {
   // `signal` is given by the re-read below (mount, back in view, every two minutes while in view):
   // that read is quiet (no "loading" over a list already shown), and a superseded one lands nothing.
   // The Refresh and Retry buttons call it with none, as before. A failure shows the same either way.
+  // Reads are numbered as they start (REREAD-3, 21E-F2): an older reply, answer or failure, never
+  // replaces a newer one, so a timer read begun before the coach pressed Refresh cannot take back
+  // what Refresh just showed.
+  const escalationsReadSeq = useRef(0);
   const loadEscalations = useCallback(async (signal?: AbortSignal) => {
+    const mine = ++escalationsReadSeq.current;
+    const superseded = () => signal?.aborted || mine !== escalationsReadSeq.current;
     if (!signal) setEscalationsLoading(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/escalations?status=open`, {
@@ -2063,7 +2129,7 @@ export default function CoachWorkspace() {
         throw new Error('Safety escalations could not be loaded.');
       }
       const payload = (await response.json()) as { escalations?: CoachEscalation[] };
-      if (signal?.aborted) return;
+      if (superseded()) return;
       const incoming = payload.escalations ?? [];
       // A background read never takes back an acknowledgement this screen has already shown: one
       // begun before the coach's tap must not put the old row back. Refresh and the first read
@@ -2076,11 +2142,11 @@ export default function CoachWorkspace() {
         : incoming));
       setEscalationsError('');
     } catch (error) {
-      if (signal?.aborted) return;
+      if (superseded()) return;
       setEscalations([]);
       setEscalationsError(error instanceof Error ? error.message : 'Safety escalations could not be loaded.');
     } finally {
-      if (!signal?.aborted) setEscalationsLoading(false);
+      if (!superseded()) setEscalationsLoading(false);
     }
   }, []);
   useRereadOnReturn(loadEscalations, { everyMs: COACH_TILES_REFRESH_MS });

@@ -110,11 +110,29 @@ describe('/change-pin offers the session bar\'s sign-out', () => {
     expect(page).toContain('className={CONTROL_EXIT}');
     expect(header).toContain('className={CONTROL_EXIT}');
 
+    /* The bar's Logout now waits for the route's answer through endThisSession
+       (src/lib/signOut.ts; review 21G-F3, SIGNOUT-1), so the two no longer
+       share one literal fetch line. Until change-pin moves onto
+       endThisSession too (SIGNOUT-2), each side is held to the request that
+       actually ends the session: change-pin's own line, and the helper the
+       bar calls, both posting to /auth/logout with the cookie and keepalive. */
     const logoutLine = (source: string) => source
       .split(/\r?\n/)
-      .filter((line) => line.includes('auth/logout') && line.includes('fetch('))
+      .filter((line) => line.includes('auth/logout') && line.includes('fetch'))
       .map((line) => line.trim());
-    expect(logoutLine(page)).toEqual(logoutLine(header));
+    const pageLine = logoutLine(page);
+    expect(pageLine).toHaveLength(1);
+    expect(pageLine[0]).toContain("method: 'POST'");
+    expect(pageLine[0]).toContain("credentials: 'include'");
+    expect(pageLine[0]).toContain('keepalive: true');
+
+    expect(header).toMatch(/import \{ endThisSession \} from ["']@\/src\/lib\/signOut["'];/);
+    expect(header).toContain('await endThisSession(');
+    const helper = readFileSync(path.join(web, 'src', 'lib', 'signOut.ts'), 'utf8');
+    const helperCall = helper.slice(helper.indexOf('/api/pilot/auth/logout'), helper.indexOf('});', helper.indexOf('/api/pilot/auth/logout')));
+    expect(helperCall).toContain("method: 'POST'");
+    expect(helperCall).toContain("credentials: 'include'");
+    expect(helperCall).toContain('keepalive: true');
   });
 
   /* Lane U1, SC2-4: the page is a kiosk surface now, and the refusal must not

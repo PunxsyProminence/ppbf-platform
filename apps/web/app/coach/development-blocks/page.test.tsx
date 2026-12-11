@@ -148,6 +148,12 @@ interface Stubs {
   outcomeWriteOk?: boolean;
   outcomeWriteError?: string;
   holdOutcomeWrite?: () => Promise<void>;
+  /** 21B-F3: a write that reaches the server but whose reply never arrives. */
+  loseReply?: boolean;
+  /** Runs when a write reaches the server, to change what a later read returns. */
+  onWrite?: () => void;
+  /** Every read of blocks, objectives, sessions and reviews fails once a write has been seen. */
+  readsFailAfterWrite?: boolean;
 }
 
 function outcomeRow(overrides: Record<string, unknown> = {}) {
@@ -225,9 +231,11 @@ function runOptionRow(overrides: Record<string, unknown> = {}) {
 }
 
 const writes: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
+let writeSeen = false;
 
 function installFetch(stubs: Stubs = {}): jest.Mock {
   writes.length = 0;
+  writeSeen = false;
   const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('/api/pilot/coach/athletes')) {
@@ -266,12 +274,15 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
       }
       if (method === 'GET') {
         return {
-          ok: stubs.objectivesOk ?? true,
-          status: stubs.objectivesOk === false ? 503 : 200,
+          ok: (stubs.objectivesOk ?? true) && !(stubs.readsFailAfterWrite && writeSeen),
+          status: (stubs.objectivesOk ?? true) && !(stubs.readsFailAfterWrite && writeSeen) ? 200 : 503,
           json: async () => ({ ok: true, objectives: stubs.objectives ?? [] }),
         } as Response;
       }
       writes.push({ method, url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+      writeSeen = true;
+      stubs.onWrite?.();
+      if (stubs.loseReply) throw new TypeError('network lost');
       return {
         ok: stubs.objectiveWriteOk ?? true,
         status: stubs.objectiveWriteOk === false ? 400 : 200,
@@ -294,12 +305,15 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
       }
       if (method === 'GET') {
         return {
-          ok: stubs.blocksOk ?? true,
-          status: stubs.blocksOk === false ? 503 : 200,
+          ok: (stubs.blocksOk ?? true) && !(stubs.readsFailAfterWrite && writeSeen),
+          status: (stubs.blocksOk ?? true) && !(stubs.readsFailAfterWrite && writeSeen) ? 200 : 503,
           json: async () => ({ ok: true, blocks: stubs.blocks ?? [] }),
         } as Response;
       }
       writes.push({ method, url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+      writeSeen = true;
+      stubs.onWrite?.();
+      if (stubs.loseReply) throw new TypeError('network lost');
       if (stubs.holdWrite) {
         await stubs.holdWrite();
       }
@@ -315,8 +329,8 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
       const method = init?.method ?? 'GET';
       if (method === 'GET') {
         return {
-          ok: stubs.reviewReadOk ?? true,
-          status: stubs.reviewReadOk === false ? 503 : 200,
+          ok: (stubs.reviewReadOk ?? true) && !(stubs.readsFailAfterWrite && writeSeen),
+          status: (stubs.reviewReadOk ?? true) && !(stubs.readsFailAfterWrite && writeSeen) ? 200 : 503,
           json: async () => ({
             ok: true,
             reviews: stubs.reviews ?? [],
@@ -325,6 +339,9 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
         } as Response;
       }
       writes.push({ method, url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+      writeSeen = true;
+      stubs.onWrite?.();
+      if (stubs.loseReply) throw new TypeError('network lost');
       return {
         ok: stubs.reviewWriteOk ?? true,
         status: stubs.reviewWriteOk === false ? 400 : 201,
@@ -348,6 +365,9 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
         } as Response;
       }
       writes.push({ method, url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+      writeSeen = true;
+      stubs.onWrite?.();
+      if (stubs.loseReply) throw new TypeError('network lost');
       return {
         ok: stubs.objectiveWriteOk ?? true,
         status: stubs.objectiveWriteOk === false ? 400 : 200,
@@ -369,12 +389,15 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
       }
       if (method === 'GET') {
         return {
-          ok: stubs.linkedSessionsOk ?? true,
-          status: stubs.linkedSessionsOk === false ? 503 : 200,
+          ok: (stubs.linkedSessionsOk ?? true) && !(stubs.readsFailAfterWrite && writeSeen),
+          status: (stubs.linkedSessionsOk ?? true) && !(stubs.readsFailAfterWrite && writeSeen) ? 200 : 503,
           json: async () => ({ ok: true, sessions: stubs.linkedSessions ?? [] }),
         } as Response;
       }
       writes.push({ method, url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+      writeSeen = true;
+      stubs.onWrite?.();
+      if (stubs.loseReply) throw new TypeError('network lost');
       if (stubs.holdWrite) {
         await stubs.holdWrite();
       }
@@ -396,6 +419,9 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
         } as Response;
       }
       writes.push({ method, url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+      writeSeen = true;
+      stubs.onWrite?.();
+      if (stubs.loseReply) throw new TypeError('network lost');
       if (stubs.holdOutcomeWrite) {
         await stubs.holdOutcomeWrite();
       }
@@ -3095,5 +3121,146 @@ describe('WRONGREC-1 PR b a block typed for one athlete stays with that athlete'
 
     expect(screen.getByText('Block saved.')).toBeTruthy();
     expect(value('Title')).toBe('Next block for Rosa');
+  });
+});
+
+describe('a save whose reply is lost (21B-F3)', () => {
+  const NEW_BLOCK = {
+    block_id: 'blk-new', title: 'Spring block', starts_on: '2026-09-01', ends_on: '2026-10-13',
+  };
+
+  async function fillBlock() {
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: NEW_BLOCK.title } });
+    fireEvent.change(screen.getByLabelText('Starts on'), { target: { value: NEW_BLOCK.starts_on } });
+    fireEvent.change(screen.getByLabelText('Ends on'), { target: { value: NEW_BLOCK.ends_on } });
+  }
+  const save = () => act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /Save plan|Saving/ }));
+  });
+  const posts = () => writes.filter((write) => write.method === 'POST');
+
+  test('the block is there: it says so, shows it and clears the form', async () => {
+    const stubs: Stubs = {
+      blocks: [], loseReply: true,
+      onWrite: () => { stubs.blocks = [blockRow(NEW_BLOCK)]; },
+    };
+    await renderPage(stubs);
+    await pickAthlete('ath-1');
+    await fillBlock();
+    await save();
+
+    expect(screen.getByText('The reply was lost, but the block was saved. It is in the list below.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Nothing was stored/);
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('');
+    expect(posts()).toHaveLength(1);
+  });
+
+  test('the block is not there: it says so and keeps the form', async () => {
+    await renderPage({ blocks: [], loseReply: true });
+    await pickAthlete('ath-1');
+    await fillBlock();
+    await save();
+
+    expect(screen.getByText('The reply was lost and the block is not in the list. You can save it again.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Nothing was stored/);
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe(NEW_BLOCK.title);
+  });
+
+  test('an identical block that was already there is not mistaken for the new one', async () => {
+    await renderPage({ blocks: [blockRow(NEW_BLOCK)], loseReply: true });
+    await pickAthlete('ath-1');
+    await fillBlock();
+    await save();
+
+    expect(screen.getByText(/is not in the list/)).toBeTruthy();
+  });
+
+  test('the re-read fails: nothing is claimed, and a second tap checks instead of writing a second block', async () => {
+    const stubs: Stubs = {
+      blocks: [], loseReply: true, readsFailAfterWrite: true,
+      onWrite: () => { stubs.blocks = [blockRow(NEW_BLOCK)]; },
+    };
+    await renderPage(stubs);
+    await pickAthlete('ath-1');
+    await fillBlock();
+    await save();
+
+    expect(screen.getByText('The reply was lost and the list could not be re-read. Check the list before saving again.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Nothing was stored/);
+
+    // The server comes back; the next tap looks and does not send.
+    stubs.readsFailAfterWrite = false;
+    await save();
+    expect(posts()).toHaveLength(1);
+    expect(screen.getByText('The reply was lost, but the block was saved. It is in the list below.')).toBeTruthy();
+  });
+
+  test('no list loaded before the send: a successful re-read releases the hold, so Save is not stuck', async () => {
+    const stubs: Stubs = { blocks: [], blocksOk: false, loseReply: true, onWrite: () => { stubs.blocksOk = true; } };
+    await renderPage(stubs);
+    await pickAthlete('ath-1');
+    await fillBlock();
+    await save();
+    expect(screen.getByText(/cannot say whether this block is new/)).toBeTruthy();
+
+    await save();
+    expect(posts()).toHaveLength(2);
+  });
+
+  test('a title typed with trailing spaces is still found, because the server stores it trimmed', async () => {
+    const stubs: Stubs = {
+      blocks: [], loseReply: true,
+      onWrite: () => { stubs.blocks = [blockRow(NEW_BLOCK)]; },
+    };
+    await renderPage(stubs);
+    await pickAthlete('ath-1');
+    await fillBlock();
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: `${NEW_BLOCK.title}  ` } });
+    await save();
+
+    expect(screen.getByText('The reply was lost, but the block was saved. It is in the list below.')).toBeTruthy();
+    expect(posts()).toHaveLength(1);
+  });
+
+  test('a lost objective save is re-read and reported', async () => {
+    const stubs: Stubs = {
+      blocks: [blockRow()], objectives: [], loseReply: true,
+      onWrite: () => { stubs.objectives = [objectiveRow({ objective_id: 'obj-new', domain: 'conditioning', objective: 'Three hard rounds.' })]; },
+    };
+    await renderPage(stubs);
+    await pickAthlete('ath-1');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Objectives' })); });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Domain'), { target: { value: 'conditioning' } });
+      fireEvent.change(screen.getByLabelText('What this is trying to move'), { target: { value: 'Three hard rounds.' } });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add objective' })); });
+
+    expect(screen.getByText('The reply was lost, but the objective was saved. The list below shows it.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Nothing was stored/);
+  });
+
+  test('a lost session link that did not land says the session is not linked', async () => {
+    await renderPage({ blocks: [blockRow()], loseReply: true, linkedSessions: [] });
+    await pickAthlete('ath-1');
+    await openSessions();
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Link a session'), { target: { value: 'run-1' } });
+    });
+
+    expect(screen.getByText('The reply was lost and the session is not linked. You can try again.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Nothing was stored/);
+  });
+
+  test('a lost review whose re-read fails claims nothing either way', async () => {
+    await renderPage({ blocks: [blockRow()], loseReply: true, readsFailAfterWrite: true });
+    await pickAthlete('ath-1');
+    await openReview();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record review' }));
+    });
+
+    expect(screen.getByText('The reply was lost and the list could not be re-read. Check the list before trying again.')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/Nothing was stored/);
   });
 });
