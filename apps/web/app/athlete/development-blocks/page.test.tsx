@@ -239,6 +239,21 @@ describe('reading your own plan', () => {
   });
 });
 
+describe('the event could not be read (21B-F2)', () => {
+  test('says the event could not be read and still shows the plan', async () => {
+    await renderPage({ blocks: [planBlock({ target: null, target_unreadable: true })] });
+
+    expect(screen.getByText(/event this plan is working toward could not be read/i)).toBeTruthy();
+    expect(screen.getByText('Winter technical block')).toBeTruthy();
+  });
+
+  test('says nothing about an event when every lookup worked', async () => {
+    await renderPage({ blocks: [planBlock()] });
+
+    expect(screen.queryByText(/could not be read/i)).toBeNull();
+  });
+});
+
 describe('what a block is preparing for (ADULTCOACH-1, 16E-F4)', () => {
   const target = (overrides: Record<string, unknown> = {}) => ({
     kind: 'competition',
