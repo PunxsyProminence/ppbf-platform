@@ -774,3 +774,27 @@ it("shows the server's reason for a refused Promote on that row", async () => {
   expect(refusal.getAttribute('role')).toBe('alert');
   expect(callsTo(fetchMock, '/intake/review-action')).toHaveLength(1);
 });
+
+it('does not call a lost connection on Promote a refusal', async () => {
+  const fetchMock = consoleFetchMock({
+    reads: {
+      '/shadow/review-projection': async () =>
+        jsonResponse({ ok: true, queue: [{ ...queueEntry, status: 'approved' }] }),
+      '/intake/review-action': async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    },
+  });
+  mockUsePilotSession.mockReturnValue(session('organization_admin'));
+  global.fetch = fetchMock as unknown as typeof fetch;
+  render(<AdminShadowConsolePage />);
+  await screen.findByText(/Board packet intake/);
+  fireEvent.click(screen.getByRole('button', { name: 'VIEW' }));
+  fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: '{"athlete_id":"a-1"}' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'IMPORT' }));
+  });
+  await waitFor(() => expect(document.body.textContent).toContain('Promotion could not be confirmed'));
+  expect(screen.queryByTestId('promote-refusal')).toBeNull();
+  expect(document.body.textContent).not.toContain('Failed to fetch');
+});

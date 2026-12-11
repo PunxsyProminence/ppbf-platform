@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { useCameraRecorder } from '@/components/useCameraRecorder';
 import { apiBase } from '@/lib/apiBase';
@@ -436,7 +436,8 @@ export default function TeachShadowCapturePage() {
      closure it was sent from may belong to a take Finish has since taken off
      (TSCAP-1, 21A-F3). */
   const shownTakeIdRef = useRef<string | null>(null);
-  useEffect(() => {
+  // Layout effect: set at commit, before any later reply can run.
+  useLayoutEffect(() => {
     shownTakeIdRef.current = takeId;
   }, [takeId]);
   const takeMarks = session?.current_take?.marks ?? null;

@@ -442,6 +442,9 @@ function routeForDestination(destination: IntakeDestination): string {
   return '/admin/shadow';
 }
 
+// The server said no to a Promote (a non-OK reply carrying its own words).
+class PromoteRefusal extends Error {}
+
 function parsePromotionPayloadFromNotes(notes: string): Record<string, unknown> | null {
   const trimmed = notes.trim();
   if (!trimmed.startsWith('{')) {
@@ -1554,7 +1557,7 @@ export default function AdminShadowConsolePage() {
 
     const promotePayload = (await promoteResponse.json()) as { error?: string; athlete_id?: string };
     if (!promoteResponse.ok) {
-      throw new Error(promotePayload.error || 'Promotion failed');
+      throw new PromoteRefusal(promotePayload.error || 'Promotion failed');
     }
 
     await refreshBackendQueue();
@@ -1610,13 +1613,18 @@ export default function AdminShadowConsolePage() {
     try {
       promotePayload = await processPromotion(item);
     } catch (error) {
-      const reason = error instanceof Error && error.message ? error.message : 'Promotion failed';
-      setPromoteRefusals((current) => ({ ...current, [item.id]: reason }));
+      // Only the server's own refusal goes on the row. A lost connection or a
+      // failed re-read after the server accepted is not a refusal: it gets a
+      // generic console line and no browser error text.
+      const refused = error instanceof PromoteRefusal;
+      if (refused) setPromoteRefusals((current) => ({ ...current, [item.id]: error.message }));
       appendConsoleLog({
         source: 'SHADOW',
         dataType: item.dataType,
         status: 'Promotion Blocked',
-        message: reason,
+        message: refused
+          ? error.message
+          : 'Promotion could not be confirmed. Reload the queue to see whether it went through.',
         destination: item.suggestedDestination,
       });
       return;
