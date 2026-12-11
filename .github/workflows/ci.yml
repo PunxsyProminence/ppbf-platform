@@ -613,11 +613,15 @@ jobs:
 
   # Not sharded: the jest suite-attendance check reads one whole run, and
   # sharding it needs a change to the web app's jest setup.
+  # timeout-minutes 45 (was 30, 2026-12-11): the whole job took 22.5 min on run
+  # 48719197723; on run 48719862710 (#2578) the "Run all fast regression tests"
+  # step alone took 28.6 min and the job was cancelled at 30 min with all 1528
+  # suites passed, so validate went red.
   unit:
     needs: classify
     if: needs.classify.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CI: true
 
