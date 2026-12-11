@@ -442,6 +442,19 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
       + 'through /api/pilot/coach/injuries; the athlete and their guardians read their own injuries through the '
       + 'family projection, which never selects this column (owner decision 2026-10-04).',
   },
+  'assessments.conditions_note': {
+    tier: 'organization',
+    enforcedBy: [
+      'intake.ts#assessmentColumnsForReader',
+      '../../../app/api/pilot/athlete/assessments/route.ts#fromHistory',
+      '../../../app/api/pilot/athlete/assessments/route.ts#fromMobility',
+    ],
+    note:
+      'Free text a staff member typed about the conditions of a test. Staff-only by Jason\'s ATHL-1 Q2 '
+      + 'ruling ("the note stays staff-only", quoted in assessmentResults.ts, restated in mobilityTests.ts). The '
+      + 'athlete-record read selects it only for staff (assessmentColumnsForReader), and the adult athlete\'s '
+      + 'own results route (20D-F1 A) builds its answer from an allowlist that leaves it out.',
+  },
   'shadow_formula_observations.check_in_answers': {
     tier: 'athlete_record',
     enforcedBy: [

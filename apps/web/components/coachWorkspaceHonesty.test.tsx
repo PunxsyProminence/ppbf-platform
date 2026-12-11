@@ -991,6 +991,76 @@ describe('safety escalations inbox', () => {
     expect(screen.queryByText(/No open escalations for your athletes/)).not.toBeNull();
     expect(screen.queryByText(/Escalations may exist that are not shown here/)).toBeNull();
   });
+
+  // REREAD-1 (20B-F5): the inbox reads again when the screen comes back into view and every two
+  // minutes while it is in view. The read is quiet, a failure shows as it always has, and an
+  // acknowledgement already shown is never taken back by a read that still says "open".
+  describe('re-reads on return (REREAD-1)', () => {
+    async function comeBack() {
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    }
+
+    test('a new escalation appears on return, with no "checking" flash over the list', async () => {
+      let list = [escalation()];
+      let gate: ((response: Response) => void) | null = null;
+      let reads = 0;
+      await renderWorkspace({
+        athletesList: rosterWithNames,
+        escalationsGet: () => {
+          reads += 1;
+          if (reads === 1) return jsonResponse({ ok: true, escalations: list });
+          return new Promise<Response>((resolve) => { gate = resolve; }) as unknown as Response;
+        },
+      });
+      openTab('Goals');
+      expect(screen.queryAllByText(/Pain score 8 reported after sparring round/).length).toBeGreaterThan(0);
+      list = [escalation(), escalation({ escalation_id: 'esc_2', source_type: 'near_miss', severity: 'critical', reason: 'Second one just in.' })];
+      await comeBack();
+      // The read is out: the list stays and nothing says it is checking.
+      expect(screen.queryByText('Checking for open escalations...')).toBeNull();
+      expect(screen.queryAllByText(/Pain score 8 reported after sparring round/).length).toBeGreaterThan(0);
+      await act(async () => {
+        gate!(jsonResponse({ ok: true, escalations: list }));
+      });
+      expect(screen.queryAllByText(/Second one just in\./).length).toBeGreaterThan(0);
+    });
+
+    test('a failed read on return says so, and never "no escalations"', async () => {
+      let reads = 0;
+      await renderWorkspace({
+        athletesList: rosterWithNames,
+        escalationsGet: () => {
+          reads += 1;
+          return reads === 1
+            ? jsonResponse({ ok: true, escalations: [escalation()] })
+            : jsonResponse({ error: 'boom' }, { ok: false, status: 500 });
+        },
+      });
+      openTab('Goals');
+      await comeBack();
+      expect(screen.queryByText(/Escalations may exist that are not shown here/)).not.toBeNull();
+      expect(screen.queryByText(/No open escalations for your athletes/)).toBeNull();
+    });
+
+    test('a read that still says "open" does not take back an acknowledgement the coach already made', async () => {
+      await renderWorkspace({
+        athletesList: rosterWithNames,
+        escalationsGet: () => jsonResponse({ ok: true, escalations: [escalation()] }),
+        escalationsPost: () => jsonResponse({ ok: true, escalation: escalation({ status: 'acknowledged' }) }),
+      });
+      openTab('Goals');
+      pressArmed(screen.getByRole('button', { name: 'Acknowledge' }));
+      await act(async () => {});
+      expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+      await comeBack();
+      expect(screen.queryByRole('button', { name: 'Acknowledge' })).toBeNull();
+      expect(screen.queryByText(/Closing it out is an admin decision/)).not.toBeNull();
+    });
+  });
 });
 
 // The read-back: what has already been said about a session, shown before the

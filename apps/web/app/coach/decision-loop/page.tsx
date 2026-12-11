@@ -13,6 +13,7 @@ import MessageAthlete from '@/components/MessageAthlete';
 import ShadowCoachRecommendationDraft from '@/components/ShadowCoachRecommendationDraft';
 import { POST_TO_FAMILY_SECTION, takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { formatGymDate, formatGymDateTimeShort, formatGymDay } from '@/src/lib/gymTime';
+import { isMinor } from '@/src/lib/minorAge';
 import { isPainReportNearMiss, painReportLabel, painScoreFromMetadata } from '@/src/shared/painScoreLabel';
 import BackHome from '@/components/BackHome';
 import ClusterNav from '@/components/ClusterNav';
@@ -29,6 +30,7 @@ type MatchState = 'match' | 'partial' | 'miss' | 'confounded';
 interface AthleteListItem {
   athlete_id: string;
   full_name?: string;
+  dob?: string | null;
 }
 
 interface MedicalStatusRow {
@@ -427,6 +429,10 @@ const PREVIOUS_ATHLETE_WRITE_FAILED =
 export default function DecisionLoopReviewPage() {
   const [athletes, setAthletes] = useState<AthleteListItem[]>([]);
   const [athleteId, setAthleteId] = useState('');
+  // OD-2026-10-07-008: the guardian link goes dormant at 18, so a post to an adult's family page reaches no
+  // guardian. No roster row, or no readable dob, counts as a minor (OD-2026-10-04-010).
+  const chosenAthlete = athletes.find((a) => a.athlete_id === athleteId);
+  const chosenIsAdult = !!chosenAthlete && !isMinor(chosenAthlete.dob, new Date());
   const [loading, setLoading] = useState(false);
   /* THE RECORDS ON SCREEN CARRY THE ATHLETE THEY WERE READ FOR. They used to
      be four loose pieces of state that only a successful read replaced, so a
@@ -1103,7 +1109,7 @@ export default function DecisionLoopReviewPage() {
   // feed.
   async function handleMessageHome(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!athleteId || !messageHomeText.trim() || messageHomeSubmitting) return;
+    if (!athleteId || chosenIsAdult || !messageHomeText.trim() || messageHomeSubmitting) return;
     setMessageHomeMessage('');
     markSubmitting('messageHome', athleteId, true);
     const writeConfirmed = beginWrite('messageHome');
@@ -1724,40 +1730,44 @@ export default function DecisionLoopReviewPage() {
               {/* Post to the family's page */}
               <section id={POST_TO_FAMILY_SECTION} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
                 <h2 className="t-command text-[length:var(--t-lg)]">Post to the Family&apos;s Page</h2>
-                <p className="t-muted mt-[var(--s2)]">
-                  A note to the athlete&apos;s family -- they&apos;ll see it on their Messages tab.
-                  Give it a due date to mark it as something the family needs to do by then.
-                  The family can reply under each message, and their replies show below it.
-                </p>
+                {!chosenIsAdult && (
+                  <>
+                  <p className="t-muted mt-[var(--s2)]">
+                    A note to the athlete&apos;s family -- they&apos;ll see it on their Messages tab.
+                    Give it a due date to mark it as something the family needs to do by then.
+                    The family can reply under each message, and their replies show below it.
+                  </p>
 
-                {messageHomeMessage && (
-                  <p className="t-body mt-[var(--s3)] text-[color:var(--brass-300)]">{messageHomeMessage}</p>
+                  {messageHomeMessage && (
+                    <p className="t-body mt-[var(--s3)] text-[color:var(--brass-300)]">{messageHomeMessage}</p>
+                  )}
+
+                  <form onSubmit={handleMessageHome} className="mt-[var(--s4)] space-y-[var(--s3)]">
+                    <label className="field block">
+                      <span className="t-label">Message</span>
+                      <textarea
+                        value={messageHomeText}
+                        onChange={(event) => editDraft('messageHomeText', event.target.value)}
+                        className="textarea min-h-[56px]"
+                      />
+                    </label>
+                    <label className="field block">
+                      <span className="t-label">Due by (optional)</span>
+                      <input
+                        type="date"
+                        value={messageHomeDueDate}
+                        onChange={(event) => editDraft('messageHomeDueDate', event.target.value)}
+                        disabled={messageHomeSubmitting}
+                        className="input"
+                      />
+                    </label>
+                    <button type="submit" className="btn btn--ghost" disabled={messageHomeSubmitting}>
+                      {messageHomeSubmitting ? 'Posting…' : 'Post to Family'}
+                    </button>
+                    {errorUnder('messageHome')}
+                  </form>
+                  </>
                 )}
-
-                <form onSubmit={handleMessageHome} className="mt-[var(--s4)] space-y-[var(--s3)]">
-                  <label className="field block">
-                    <span className="t-label">Message</span>
-                    <textarea
-                      value={messageHomeText}
-                      onChange={(event) => editDraft('messageHomeText', event.target.value)}
-                      className="textarea min-h-[56px]"
-                    />
-                  </label>
-                  <label className="field block">
-                    <span className="t-label">Due by (optional)</span>
-                    <input
-                      type="date"
-                      value={messageHomeDueDate}
-                      onChange={(event) => editDraft('messageHomeDueDate', event.target.value)}
-                      disabled={messageHomeSubmitting}
-                      className="input"
-                    />
-                  </label>
-                  <button type="submit" className="btn btn--ghost" disabled={messageHomeSubmitting}>
-                    {messageHomeSubmitting ? 'Posting…' : 'Post to Family'}
-                  </button>
-                  {errorUnder('messageHome')}
-                </form>
 
                 <FamilyNotesPosted athleteId={athleteId} refreshKey={familyNotesRefresh} />
                 <FamilyObservations athleteId={athleteId} />

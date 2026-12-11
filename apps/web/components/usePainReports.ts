@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { PAIN_FEED_LIMIT, painReportCount, type PainReportCount } from '@/components/CoachLiveTiles';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import type { PainReporter } from '@/src/server/pilot/formulas/painReportAlert';
 import type { ShadowNearMissSeverity } from '@/src/server/pilot/shadowNearMisses';
 
@@ -252,13 +253,13 @@ export function usePainReports(options: {
     read();
   }, [read]);
 
-  useEffect(() => {
+  // Reads on mount, when the screen comes back into view, and (with refreshMs) on a timer that
+  // skips a hidden tab (REREAD-1). All of them read quietly: the last answer stays until the new
+  // one arrives, and `read`'s own sequence drops an older answer.
+  const readQuietly = useCallback(async () => {
     read();
-    if (!refreshMs) return undefined;
-    // The timed refresh reads quietly: the last answer stays until the new one arrives.
-    const id = setInterval(read, refreshMs);
-    return () => clearInterval(id);
-  }, [read, refreshMs]);
+  }, [read]);
+  useRereadOnReturn(readQuietly, { everyMs: refreshMs });
 
   return { ...state, reload };
 }

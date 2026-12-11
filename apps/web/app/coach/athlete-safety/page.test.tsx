@@ -22,7 +22,7 @@ import type { ReactNode } from 'react';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { formatGymDateNumeric } from '@/src/lib/gymTime';
+import { formatGymDateNumeric, gymDayIso } from '@/src/lib/gymTime';
 
 import CoachInjuriesPage from './page';
 import {
@@ -1395,6 +1395,45 @@ describe('Athlete Safety (lane AS-5)', () => {
         .toEqual([['training-holds?athlete_id=ath-1&status=active', 'GET']]);
     });
 
+    // REREAD-1 (20G-F5): the section reads again when the screen comes back into view.
+    describe('re-reads on return', () => {
+      async function comeBack() {
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+        await act(async () => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+      }
+      afterEach(() => jest.restoreAllMocks());
+
+      test('a hold lifted or expired by someone else leaves the open section', async () => {
+        holdsReply = { ok: true, holds: [HOLD] };
+        await openAthlete();
+        await within(section()).findByText('TRAINING HOLD');
+        holdsReply = { ok: true, holds: [] };
+        await comeBack();
+        await waitFor(() => expect(within(section()).queryByText('TRAINING HOLD')).toBeNull());
+      });
+
+      test('a hold placed meanwhile appears on the open section', async () => {
+        await openAthlete();
+        await waitFor(() => expect(section().getAttribute('aria-busy')).toBe('false'));
+        expect(within(section()).queryByText('TRAINING HOLD')).toBeNull();
+        holdsReply = { ok: true, holds: [HOLD] };
+        await comeBack();
+        expect(await within(section()).findByText('TRAINING HOLD')).toBeTruthy();
+      });
+
+      test('a re-read that fails says unread, never "no hold"', async () => {
+        holdsReply = { ok: true, holds: [HOLD] };
+        await openAthlete();
+        await within(section()).findByText('TRAINING HOLD');
+        holdsStatus = 500;
+        await comeBack();
+        expect(await within(section()).findByText(UNREAD)).toBeTruthy();
+      });
+    });
+
     // The board's surface rule (owner decision 2026-08-15): what the athlete reads, and nothing else.
     test('only what the athlete reads is shown: no staff reason, category, lift note, account or hold id reaches the page', async () => {
       holdsReply = { ok: true, holds: [{ ...HOLD, ...STAFF_ONLY, hold_id: 'STAFF-ONLY-hold-id' }] };
@@ -1979,5 +2018,49 @@ describe('Athlete Safety (lane AS-5)', () => {
     const source = readFileSync(path.join(__dirname, 'page.tsx'), 'utf8');
     expect(source).not.toMatch(/does not pause training/);
     expect(source).toMatch(/place a Training Hold for that/);
+  });
+});
+
+// ADULTWORDS-1 (walk 20 "New 3"; OD-2026-10-07-008: the guardian link goes dormant at 18, so a post to an
+// adult's family page reaches no guardian). The family link is not offered for an adult athlete. The age is the
+// roster row's own dob through isMinor(); a missing or unreadable dob counts as a minor (OD-2026-10-04-010).
+describe('the family-page link and an adult athlete', () => {
+  const todayIso = gymDayIso(new Date()) as string;
+  const [yearNow, monthDay] = [Number(todayIso.slice(0, 4)), todayIso.slice(5)];
+  const tomorrow = new Date(`${todayIso}T12:00:00Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const tomorrowMonthDay = tomorrow.toISOString().slice(5, 10);
+
+  function rosterWith(row: Record<string, unknown>) {
+    const inner = global.fetch as unknown as (url: string, init?: RequestInit) => Promise<unknown>;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/list')) {
+        return { ok: true, json: async () => ({ items: [{ athlete_id: 'ath-1', full_name: 'Jordan Doe', ...row }] }) };
+      }
+      return inner(url, init);
+    }) as unknown as typeof fetch;
+  }
+  const familyLink = () => screen.queryByRole('link', { name: "Post to the Family's Page" });
+
+  test.each([
+    ['adult (30 years old)', { dob: `${yearNow - 30}-06-15` }],
+    ['turns 18 today (an adult from local midnight)', { dob: `${yearNow - 18}-${monthDay}` }],
+  ])('an adult athlete: %s is not offered the post link, and the section and its heading stay', async (_name, row) => {
+    rosterWith(row);
+    await openAthlete();
+    expect(familyLink()).toBeNull();
+    expect(screen.getByRole('heading', { name: "Post to the Family's Page" })).toBeTruthy();
+  });
+
+  test.each([
+    ['a minor (12 years old)', { dob: `${yearNow - 12}-06-15` }],
+    ['turns 18 tomorrow (still a minor)', { dob: `${yearNow - 18}-${tomorrowMonthDay}` }],
+    ['an unknown age (no dob)', {}],
+    ['an unknown age (null dob)', { dob: null }],
+    ['an unknown age (unreadable dob)', { dob: 'not a date' }],
+  ])('%s is still offered the post link, exactly as before', async (_name, row) => {
+    rosterWith(row);
+    await openAthlete();
+    expect(familyLink()?.getAttribute('href')).toBe('/coach/decision-loop#post-to-family');
   });
 });
