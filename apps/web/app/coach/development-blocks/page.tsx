@@ -1014,7 +1014,7 @@ export default function CoachDevelopmentBlocksPage() {
       const found = list !== null && objectivesBefore !== null && list.some((row) => (
         !objectivesBefore.has(row.objective_id)
         && row.domain === sentObjective.domain
-        && row.objective === sentObjective.objective
+        && row.objective === sentObjective.objective.trim()
       ));
       reportLostReply(
         list === null || objectivesBefore === null ? 'unread' : found ? 'done' : 'missing',
@@ -1178,7 +1178,14 @@ export default function CoachDevelopmentBlocksPage() {
         'the review was recorded',
         'the review is not in the list',
       );
-      if (found) setReviewForms((prior) => ({ ...prior, [blockId]: { ...EMPTY_REVIEW_FORM } }));
+      if (found) {
+        // Only while the form still holds what was sent; words typed since stay.
+        setReviewForms((prior) => (
+          JSON.stringify(prior[blockId] ?? EMPTY_REVIEW_FORM) === JSON.stringify(form)
+            ? { ...prior, [blockId]: { ...EMPTY_REVIEW_FORM } }
+            : prior
+        ));
+      }
     } finally {
       setReviewBusyBlockId(null);
     }
@@ -1265,16 +1272,22 @@ export default function CoachDevelopmentBlocksPage() {
         setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
         return;
       }
-      if (list === null || before === null) {
+      if (list === null) {
         unconfirmedSaveRef.current = { athleteId: savedFor, sent: sentThen, before };
         setErrorMessage('The reply was lost and the list could not be re-read. Check the list before saving again.');
         return;
       }
+      // The list was read, so the hold is released either way.
       unconfirmedSaveRef.current = null;
+      if (before === null) {
+        // No list had been loaded before the send, so nothing says which block is new.
+        setErrorMessage('The reply was lost. The list was re-read, but it cannot say whether this block is new. Check the list before saving again.');
+        return;
+      }
       const day = (value: string) => String(value).slice(0, 10);
       const found = list.some((row) => (
         !before.has(row.block_id)
-        && row.title === sentThen.title
+        && row.title === sentThen.title.trim()
         && day(row.starts_on) === day(sentThen.starts_on)
         && day(row.ends_on) === day(sentThen.ends_on)
       ));

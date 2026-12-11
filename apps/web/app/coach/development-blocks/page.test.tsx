@@ -3195,6 +3195,33 @@ describe('a save whose reply is lost (21B-F3)', () => {
     expect(screen.getByText('The reply was lost, but the block was saved. It is in the list below.')).toBeTruthy();
   });
 
+  test('no list loaded before the send: a successful re-read releases the hold, so Save is not stuck', async () => {
+    const stubs: Stubs = { blocks: [], blocksOk: false, loseReply: true, onWrite: () => { stubs.blocksOk = true; } };
+    await renderPage(stubs);
+    await pickAthlete('ath-1');
+    await fillBlock();
+    await save();
+    expect(screen.getByText(/cannot say whether this block is new/)).toBeTruthy();
+
+    await save();
+    expect(posts()).toHaveLength(2);
+  });
+
+  test('a title typed with trailing spaces is still found, because the server stores it trimmed', async () => {
+    const stubs: Stubs = {
+      blocks: [], loseReply: true,
+      onWrite: () => { stubs.blocks = [blockRow(NEW_BLOCK)]; },
+    };
+    await renderPage(stubs);
+    await pickAthlete('ath-1');
+    await fillBlock();
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: `${NEW_BLOCK.title}  ` } });
+    await save();
+
+    expect(screen.getByText('The reply was lost, but the block was saved. It is in the list below.')).toBeTruthy();
+    expect(posts()).toHaveLength(1);
+  });
+
   test('a lost objective save is re-read and reported', async () => {
     const stubs: Stubs = {
       blocks: [blockRow()], objectives: [], loseReply: true,
