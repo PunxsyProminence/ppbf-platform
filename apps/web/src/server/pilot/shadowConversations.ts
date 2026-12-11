@@ -65,6 +65,10 @@ export interface ShadowConversationMessage {
   evidenceSourceGraded?: boolean;
   handoff: string | null;
   createdAt: string;
+  /** The tier this row was written under (its own `session_type`), so a
+   * reopened conversation labels each answer with its own, not the
+   * conversation's latest (21G-F2). */
+  sessionType?: ShadowConversationSessionType | null;
   citations?: Array<{
     evidenceId: string;
     token: string;
@@ -572,6 +576,7 @@ export async function loadConversationMessages(input: {
     response_state: ShadowStoredResponseState | null;
     evidence_tier: ShadowStoredEvidenceTier | null;
     handoff: string | null;
+    session_type: ShadowConversationSessionType | null;
     created_at: Date;
     citations: Array<{
       evidenceId: string;
@@ -592,6 +597,7 @@ export async function loadConversationMessages(input: {
        m.response_state,
        m.evidence_tier,
        m.handoff,
+       m.session_type,
        m.created_at,
        coalesce(
          jsonb_agg(
@@ -658,7 +664,7 @@ export async function loadConversationMessages(input: {
        and m.account_id = $2
        and m.conversation_id = $3
        and s.deleted_at is null
-     group by m.message_id, m.role, m.content, m.response_state, m.evidence_tier, m.handoff, m.created_at
+     group by m.message_id, m.role, m.content, m.response_state, m.evidence_tier, m.handoff, m.session_type, m.created_at
      order by m.created_at desc,
               case m.role when 'assistant' then 1 else 0 end desc,
               m.message_id desc
@@ -705,6 +711,7 @@ export async function loadConversationMessages(input: {
       evidenceSourceGraded: row.role === 'assistant' && row.response_state === 'ok' && current !== null,
       handoff: row.handoff,
       createdAt: row.created_at.toISOString(),
+      sessionType: row.session_type ?? null,
       // Named fields only: the passage source, its hash and the grading
       // fields stay on the server.
       citations: cited.map(({ evidenceId, token, sourceTitle, documentName, passageSource, passageSha }) => {

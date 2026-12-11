@@ -144,6 +144,28 @@ describe('SHADOW session client', () => {
     });
   });
 
+  test('an answer carries the tier it was written under; other values, a user turn and a missing field carry none (21G-F2)', () => {
+    const base = {
+      messageId: 'm', content: 'x', responseState: 'ok' as const, evidenceTier: null, handoff: null,
+      createdAt: '2026-07-24T12:00:00.000Z', citations: [],
+    };
+    expect(mapStoredShadowMessage({ ...base, role: 'assistant', sessionType: 'quick_round' }).tier).toBe('quick_round');
+    expect(mapStoredShadowMessage({ ...base, role: 'assistant', sessionType: 'heavy_bag' }).tier).toBe('heavy_bag');
+    expect(mapStoredShadowMessage({ ...base, role: 'assistant', sessionType: 'film_study' }).tier).toBeUndefined();
+    expect(mapStoredShadowMessage({ ...base, role: 'assistant', sessionType: null }).tier).toBeUndefined();
+    expect(mapStoredShadowMessage({ ...base, role: 'user', sessionType: 'heavy_bag' }).tier).toBeUndefined();
+  });
+
+  test('the loader keeps each row\'s sessionType, and none from a server that does not send it (21G-F2)', async () => {
+    const row = (sessionType?: unknown) => ({
+      messageId: 'm', role: 'assistant', content: 'x', responseState: 'ok', evidenceTier: null, handoff: null,
+      createdAt: '2026-07-24T12:00:00.000Z', citations: [], ...(sessionType === undefined ? {} : { sessionType }),
+    });
+    const fetchImpl = jest.fn().mockResolvedValue(jsonResponse({ success: true, messages: [row('heavy_bag'), row()] }));
+    const messages = await loadOwnedShadowSessionMessages('', 'c-1', undefined, fetchImpl);
+    expect(messages.map((m) => m.sessionType)).toEqual(['heavy_bag', null]);
+  });
+
   test('an ungraded assistant message restores at the flattest tier, never a better one', () => {
     // Rows written before evidence_tier existed have no grade to recover. The
     // renderer used to default these to EMERGING -- the second darkest, meaning

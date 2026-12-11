@@ -32,6 +32,7 @@ import {
   ShadowSessionsRequestError,
   type OwnedShadowConversation,
   type ShadowEvidenceBadgeKind,
+  type StoredShadowConversationMessage,
 } from '@/client/shadowSessions';
 import { formatGymClock24, formatGymDateShort } from '@/src/lib/gymTime';
 import { roleWords } from '@/src/shared/roleWords';
@@ -428,6 +429,59 @@ function getProfileTierLabel(profileTier?: ShadowMessage['profileTier']): string
   return ` · Tier: ${tierLabel}`;
 }
 
+/** What a Heavy Bag answer says when the page stopped watching for it. */
+const STILL_PROCESSING_TEXT = 'Still processing. This page stopped checking, but the job continues -- a Heavy Bag answer will be added to this conversation when it completes (reopen the session to see it), and reports appear under Scout Reports.';
+
+/** How long a page watches for a queued answer: 30 reads 2s apart, then 45 reads
+ *  10s apart (about 8.5 minutes), for a fresh question and a reopened one alike. */
+const QUEUED_ANSWER_POLL_PHASES = [
+  { attempts: 30, intervalMs: 2_000 },
+  { attempts: 45, intervalMs: 10_000 },
+];
+
+/** A stored conversation, as the page draws it. Each answer keeps the tier it
+ *  was written under (its own sessionType); a row that names none falls back to
+ *  the conversation's current type (21G-F2). */
+function mapRestoredMessages(
+  storedMessages: StoredShadowConversationMessage[],
+  conversationSessionType: string,
+): ShadowMessage[] {
+  const conversationTier = conversationSessionType === 'heavy_bag'
+    ? 'heavy_bag'
+    : conversationSessionType === 'quick_round'
+      ? 'quick_round'
+      : undefined;
+  return storedMessages.map((storedMessage) => {
+    const mapped = mapStoredShadowMessage(storedMessage);
+    return {
+      ...mapped,
+      tier: mapped.type === 'shadow'
+        ? (storedMessage.sessionType == null ? conversationTier : mapped.tier)
+        : undefined,
+      // evidenceTier and handoff come from the stored row, so a reopened
+      // conversation shows the grade the answer was given and keeps its
+      // "Talk to someone about this" banner.
+      evidenceTier: mapped.type === 'shadow' ? mapped.evidenceTier : undefined,
+      evidenceAlsoCites: mapped.type === 'shadow' ? mapped.evidenceAlsoCites : undefined,
+      evidenceBadge: mapped.type === 'shadow' ? mapped.evidenceBadge : undefined,
+      handoff: mapped.type === 'shadow' ? mapped.handoff : undefined,
+      citations: mapped.type === 'shadow' ? mapped.citations : undefined,
+      // A live reply's facts, not stored with the message: a reopened
+      // conversation shows neither the "No verified Library evidence" notice
+      // nor "Passed to the gym administrator." (F-054). The research row it
+      // describes exists regardless; the line is dropped here, on purpose.
+      evidenceNotice: undefined,
+      researchFiled: undefined,
+    };
+  });
+}
+
+/** A Heavy Bag conversation whose last stored message is the athlete's own
+ *  question: the answer is still being written in the background. */
+function isAnswerPending(sessionType: string, stored: StoredShadowConversationMessage[]): boolean {
+  return sessionType === 'heavy_bag' && stored.length > 0 && stored[stored.length - 1]!.role === 'user';
+}
+
 function ShadowChatPageContent() {
   const router = useRouter();
   const [userRole, setUserRole] = useState<string>(() => (typeof window !== 'undefined' ? readRoleSession()?.role ?? '' : ''));
@@ -504,6 +558,11 @@ function ShadowChatPageContent() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const restoreAbortRef = useRef<AbortController | null>(null);
   const restoreRequestIdRef = useRef(0);
+  // The reopened-pending watch (21G-F1) runs while this holds the id it was
+  // started with; a new chat, another restore, a send or leaving the page
+  // changes it and the watch ends.
+  const pendingWatchRef = useRef(0);
+  useEffect(() => () => { pendingWatchRef.current += 1; }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -852,6 +911,7 @@ function ShadowChatPageContent() {
   }
 
   function handleNewChat() {
+    pendingWatchRef.current += 1;
     restoreRequestIdRef.current += 1;
     restoreAbortRef.current?.abort();
     restoreAbortRef.current = null;
@@ -864,8 +924,41 @@ function ShadowChatPageContent() {
     setSessionNotice(undefined);
   }
 
+  // A reopened conversation whose answer is still being written (21G-F1): read
+  // the stored messages again, on the live poll's schedule, until the answer is
+  // there, and show it as a reopen would. Ends when pendingWatchRef changes.
+  async function watchReopenedPendingAnswer(session: OwnedShadowConversation, watchId: number): Promise<void> {
+    const placeholderId = `pending-${session.conversationId}`;
+    for (const intervalMs of QUEUED_ANSWER_POLL_PHASES.flatMap((phase) => Array<number>(phase.attempts).fill(phase.intervalMs))) {
+      await new Promise<void>((resolve) => { window.setTimeout(resolve, intervalMs); });
+      if (pendingWatchRef.current !== watchId) return;
+      try {
+        const stored = await loadOwnedShadowSessionMessages(apiBase(), session.conversationId);
+        if (pendingWatchRef.current !== watchId) return;
+        if (!isAnswerPending(session.sessionType, stored)) {
+          setMessages(mapRestoredMessages(stored, session.sessionType));
+          return;
+        }
+      } catch (error) {
+        if (pendingWatchRef.current !== watchId) return;
+        if (error instanceof ShadowSessionsRequestError && isSessionDeathStatus(error.status)) {
+          clearRoleSession();
+          router.replace('/login');
+        }
+        return;
+      }
+    }
+    if (pendingWatchRef.current !== watchId) return;
+    setMessages((prev) => prev.map((msg) => (
+      msg.id === placeholderId
+        ? { ...msg, text: STILL_PROCESSING_TEXT, isAsync: false, state: 'queued' }
+        : msg
+    )));
+  }
+
   async function handleRestoreSession(session: OwnedShadowConversation): Promise<void> {
     if (isLoading) return;
+    pendingWatchRef.current += 1;
     const requestId = restoreRequestIdRef.current + 1;
     restoreRequestIdRef.current = requestId;
     restoreAbortRef.current?.abort();
@@ -882,32 +975,20 @@ function ShadowChatPageContent() {
       );
       if (controller.signal.aborted || restoreRequestIdRef.current !== requestId) return;
 
-      const restoredTier = session.sessionType === 'heavy_bag'
-        ? 'heavy_bag'
-        : session.sessionType === 'quick_round'
-          ? 'quick_round'
-          : undefined;
-      const restoredMessages: ShadowMessage[] = storedMessages.map((storedMessage) => {
-        const mapped = mapStoredShadowMessage(storedMessage);
-        return {
-          ...mapped,
-          tier: mapped.type === 'shadow' ? restoredTier : undefined,
-          // evidenceTier and handoff come from the stored row, so a reopened
-          // conversation shows the grade the answer was given and keeps its
-          // "Talk to someone about this" banner.
-          evidenceTier: mapped.type === 'shadow' ? mapped.evidenceTier : undefined,
-          evidenceAlsoCites: mapped.type === 'shadow' ? mapped.evidenceAlsoCites : undefined,
-          evidenceBadge: mapped.type === 'shadow' ? mapped.evidenceBadge : undefined,
-          handoff: mapped.type === 'shadow' ? mapped.handoff : undefined,
-          citations: mapped.type === 'shadow' ? mapped.citations : undefined,
-          // A live reply's facts, not stored with the message: a reopened
-          // conversation shows neither the "No verified Library evidence" notice
-          // nor "Passed to the gym administrator." (F-054). The research row it
-          // describes exists regardless; the line is dropped here, on purpose.
-          evidenceNotice: undefined,
-          researchFiled: undefined,
-        };
-      });
+      const restoredMessages: ShadowMessage[] = mapRestoredMessages(storedMessages, session.sessionType);
+      const pending = isAnswerPending(session.sessionType, storedMessages);
+      if (pending) {
+        restoredMessages.push({
+          id: `pending-${session.conversationId}`,
+          type: 'shadow',
+          text: 'Your Heavy Bag Session is queued.',
+          timestamp: formatTimestamp(),
+          tier: 'heavy_bag',
+          isAsync: true,
+          state: 'queued',
+          evidenceTier: NO_SERVER_EVIDENCE_TIER,
+        });
+      }
 
       setConversationId(session.conversationId);
       setConversationAthleteId(session.athleteId ?? undefined);
@@ -916,6 +997,7 @@ function ShadowChatPageContent() {
         session.sessionType === 'heavy_bag'
         && allowedSessionTypes.includes('heavy_bag'),
       );
+      if (pending) void watchReopenedPendingAnswer(session, pendingWatchRef.current);
     } catch (error) {
       if (controller.signal.aborted || restoreRequestIdRef.current !== requestId) return;
       if (error instanceof ShadowSessionsRequestError) {
@@ -1285,11 +1367,7 @@ function ShadowChatPageContent() {
     // generated guidance was displayed", which was false. Fast phase for the
     // quick outcomes, then a slow phase that comfortably covers tick + P95
     // generation (~8.5 minutes total).
-    const phases = [
-      { attempts: 30, intervalMs: 2_000 },
-      { attempts: 45, intervalMs: 10_000 },
-    ];
-    const schedule = phases.flatMap((phase) => Array<number>(phase.attempts).fill(phase.intervalMs));
+    const schedule = QUEUED_ANSWER_POLL_PHASES.flatMap((phase) => Array<number>(phase.attempts).fill(phase.intervalMs));
 
     for (const delayMs of schedule) {
       let status: ShadowJobStatusResult | null;
@@ -1396,7 +1474,7 @@ function ShadowChatPageContent() {
             // is appended to this conversation server-side regardless, so
             // the message says where it will appear instead of implying the
             // work was lost.
-            text: 'Still processing. This page stopped checking, but the job continues -- a Heavy Bag answer will be added to this conversation when it completes (reopen the session to see it), and reports appear under Scout Reports.',
+            text: STILL_PROCESSING_TEXT,
             isAsync: false,
             state: 'queued',
             evidenceTier: NO_SERVER_EVIDENCE_TIER,
@@ -1454,6 +1532,7 @@ function ShadowChatPageContent() {
   async function handleSendMessage(e: SyntheticEvent) {
     e.preventDefault();
     if (!userInput.trim() || isLoading || restoringSessionId) return;
+    pendingWatchRef.current += 1;
 
     const rawQuestion = userInput.trim();
     // Refused here, before the box is cleared, so the question is still there
