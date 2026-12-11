@@ -1975,3 +1975,109 @@ describe('TRAIN-2: the athlete\'s completion history', () => {
     expect(await sent('')).not.toHaveProperty('reps_completed');
   });
 });
+
+// TRAIN-2 PR b (20C-F4, 21C-F5): after the athlete's own log, and on return, the Skill Path and
+// the reasons for the gaps are read again; the cards stay on screen while they are.
+describe('TRAIN-2: the page reads again after a log and on return', () => {
+  const asg = {
+    assignment_id: 'asg-a', gap_id: null, drill_name: 'Jab rounds', drill_description: 'Three rounds.',
+    drill_difficulty: 'foundational', rep_count: 30, completion_percentage: 0, status: 'assigned',
+    created_at: '2026-08-20T10:00:00.000Z',
+  };
+  const gap = (id: string) => ({
+    gap_id: id, athlete_id: 'athlete-001', gap_type: 'technique', gap_description: `Gap ${id}`,
+    severity: 'high', status: 'identified', created_at: '2026-07-30T12:00:00.000Z',
+  });
+  const path = (family: string) => ({
+    steps: [{ step: 1, families: [{ familyId: 'SKILL-01', name: family, prerequisites: [] }] }],
+    acrossAll: [], records: { 'SKILL-01': { state: 'not_mapped' } }, unlinked: 0,
+  });
+
+  interface World {
+    gaps: unknown[];
+    why: Array<{ gap_id: string; explanation: string }>;
+    whyOk: boolean;
+    path: unknown;
+    pathOk: boolean;
+    pathReads: number;
+    whyReads: number;
+    gapReads: number;
+  }
+  function start(world: World) {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+      const bad = () => ({ ok: false, status: 500, json: async () => ({}) }) as Response;
+      if (url.endsWith(SESSION_PATH)) return ok({ authenticated: true, athlete_id: 'athlete-001' });
+      if (url.includes('/progression/completions') && init?.method === 'POST') return ok({ ok: true });
+      if (url.includes('/progression/gap-justification')) { world.whyReads += 1; return world.whyOk ? ok({ items: world.why }) : bad(); }
+      if (url.includes('/progression/gaps')) { world.gapReads += 1; return ok({ items: world.gaps }); }
+      if (url.includes('/progression/assignments')) return ok({ items: [asg], workouts: [] });
+      if (url.includes('/progression/completions')) return ok({ items: [] });
+      if (url.includes('/athlete/skill-progression')) { world.pathReads += 1; return world.pathOk ? ok(world.path) : bad(); }
+      return ok({ items: [] });
+    }) as unknown as typeof fetch;
+  }
+  const world = (): World => ({ gaps: [gap('g1')], why: [{ gap_id: 'g1', explanation: 'Reason one.' }], whyOk: true, path: path('Stance'), pathOk: true, pathReads: 0, whyReads: 0, gapReads: 0 });
+
+  async function saveLog() {
+    const card = (await screen.findByText('Jab rounds')).closest('.mat-leather') as HTMLElement;
+    fireEvent.click(within(card).getAllByRole('button', { name: 'Log completion' })[0]);
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Save log' })); });
+  }
+  const comeBack = async () => {
+    await act(async () => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+      await new Promise((r) => setTimeout(r, 1100));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  test('after a log the Skill Path is read again and the new answer is drawn; a failed re-read keeps the good one (20C-F4)', async () => {
+    const w = world();
+    start(w);
+    await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+    await screen.findByText('Stance');
+    expect(w.pathReads).toBe(1);
+    w.path = path('Stance and guard');
+    await saveLog();
+    await screen.findByText('Stance and guard');
+    expect(w.pathReads).toBe(2);
+    w.pathOk = false;
+    await saveLog();
+    await waitFor(() => expect(w.pathReads).toBe(3));
+    expect(screen.getByText('Stance and guard')).toBeTruthy();
+    expect(screen.queryByText(/skill path did not load/i)).toBeNull();
+  });
+
+  test('a gap that arrives with the reload gets its reason, and a failed first read of the reasons is retried (21C-F5)', async () => {
+    const w = world();
+    w.whyOk = false;
+    start(w);
+    await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+    await screen.findByText('The reasons for these gaps could not be read.');
+    w.whyOk = true;
+    w.gaps = [gap('g1'), gap('g2')];
+    w.why = [{ gap_id: 'g1', explanation: 'Reason one.' }, { gap_id: 'g2', explanation: 'Reason two.' }];
+    await saveLog();
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /Why this gap/ })).toHaveLength(2));
+    expect(screen.queryByText('The reasons for these gaps could not be read.')).toBeNull();
+  });
+
+  test('a return to the screen reads again, and the cards stay put instead of the loading state (20C-F4)', async () => {
+    const w = world();
+    start(w);
+    await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+    await screen.findByText('Stance');
+    const gapsBefore = w.gapReads;
+    w.path = path('Stance, new');
+    await comeBack();
+    await screen.findByText('Stance, new');
+    expect(w.gapReads).toBeGreaterThan(gapsBefore);
+    expect(screen.queryByText(/Loading your progression data/)).toBeNull();
+    expect(screen.getByText('Jab rounds')).toBeTruthy();
+  });
+});
