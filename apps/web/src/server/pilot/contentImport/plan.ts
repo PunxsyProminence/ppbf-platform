@@ -95,6 +95,8 @@ export function compareUnits(a: UnitPlan, b: UnitPlan): number {
   return datasetOrder(a.dataset) - datasetOrder(b.dataset) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
 }
 
+const writes = (unit: UnitPlan) => unit.outcome === 'new' || unit.outcome === 'new_version';
+
 function computePlanHash(organizationId: string, actor: ImportActor, datasets: DatasetName[], units: UnitPlan[], blocking: Finding[]): string {
   const unitRows = [...units].sort(compareUnits).map((unit) => [
     unit.dataset,
@@ -114,9 +116,10 @@ function computePlanHash(organizationId: string, actor: ImportActor, datasets: D
     // Likewise only on a held item.
     ...(unit.heldBy ? [unit.heldBy] : []),
     // Only on a unit that writes versioned rows: the ids it writes (27A-F2)
-    // and the drill versions its steps are pinned to (27A-F3).
-    ...(unit.writeIdsSha256 ? ['write_ids', unit.writeIdsSha256] : []),
-    ...(unit.drillPins?.length ? ['drill_pins', ...unit.drillPins] : []),
+    // and the drill versions its steps are pinned to (27A-F3). A unit turned
+    // held or reject after they were set writes nothing, so they do not count.
+    ...(writes(unit) && unit.writeIdsSha256 ? ['write_ids', unit.writeIdsSha256] : []),
+    ...(writes(unit) && unit.drillPins?.length ? ['drill_pins', ...unit.drillPins] : []),
   ]);
   const findingRows = blocking
     .map((finding) => JSON.stringify([finding.code, finding.file, finding.line ?? null, finding.column ?? null, finding.key ?? null, finding.message]))

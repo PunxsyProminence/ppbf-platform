@@ -830,7 +830,8 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
         const isNew = unit.outcome === 'new';
         const id = item.writeId;
         const childIds = item.childIds;
-        const pins = new Map((unit.drillPins ?? []).map((pin) => pin.split('=') as [string, string]));
+        // 'lineage=drill_id': split at the first '=' only.
+        const pins = new Map((unit.drillPins ?? []).map((pin) => [pin.slice(0, pin.indexOf('=')), pin.slice(pin.indexOf('=') + 1)] as const));
         if (!id || !childIds) throw new Error(`content-import: ${config.dataset.name} ${unit.key} was planned without the ids it writes`);
 
         const values = new Map<string, unknown>([

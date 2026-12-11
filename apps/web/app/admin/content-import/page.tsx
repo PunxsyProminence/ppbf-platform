@@ -58,6 +58,11 @@ type Result =
     readonly auditMirror: string;
   };
 
+/** A file name as the route keys it (upload.ts: trimmed, backslashes as /), so a rewrite finds its chosen file. */
+function routeName(name: string): string {
+  return name.trim().replace(/\\/g, '/');
+}
+
 /** Each new:<short-name> an import wrote and the id it now has, and the chosen files rewritten with them (27A-F6). */
 interface HandBack {
   readonly minted: readonly MintedId[];
@@ -535,11 +540,11 @@ function ContentImportScreen() {
               <NewIds
                 minted={handBack.minted}
                 rewrittenFiles={handBack.rewrittenFiles}
-                inUse={handBack.rewrittenFiles.every((rewrite) => files.some((file) => file.name === rewrite.name && file.text === rewrite.text))}
+                inUse={handBack.rewrittenFiles.every((rewrite) => files.some((file) => routeName(file.name) === rewrite.name && file.text === rewrite.text))}
                 onUse={() => {
                   // Same names, the new ids in place of new:. Check reads the files shown.
                   setFiles((current) => current.map((file) => {
-                    const rewrite = handBack.rewrittenFiles.find((candidate) => candidate.name === file.name);
+                    const rewrite = handBack.rewrittenFiles.find((candidate) => candidate.name === routeName(file.name));
                     return rewrite ? { ...file, text: rewrite.text, bytes: new Blob([rewrite.text]).size } : file;
                   }));
                 }}
