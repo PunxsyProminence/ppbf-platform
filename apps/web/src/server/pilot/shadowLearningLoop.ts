@@ -341,6 +341,55 @@ function effectivenessFor(
   };
 }
 
+/**
+ * A DECISION OUTCOME A COACH RECORDED, AS A LEARNING RECORD (SHADOW-1 17F-F5;
+ * Jason, 2026-12-10: "A: Feed learning (Recommended)"; OVERWATCH Q1 A on
+ * #2575: the learning record and the metrics, no migration).
+ *
+ * The same effectiveness row a reviewed chat answer gets, so getGrowthMetrics
+ * counts it with no change to its reads: human_reviewed, because a recorded
+ * outcome is always a person's judgment (shadowDecisionOutcomes.ts), keyed by
+ * the decision, with no feedback row. The score is the one
+ * recordRecommendationEffectiveness gives each outcome. 'confounded' -- something
+ * else changed at the same time -- supports no conclusion, so it is 'unknown',
+ * with no score.
+ *
+ * What this does NOT reach: shadow_learning_events (its feedback_id is NOT
+ * NULL), and so not the unlock counts that read it (shadowUnlocks.ts); nor
+ * remembered facts, Library flags or research requirements, which stay driven
+ * by chat feedback through processLearningSignal.
+ */
+export const COACH_DECISION_RECOMMENDATION_TYPE = 'coach_decision';
+
+const DECISION_MATCH_OUTCOME: Record<
+  'match' | 'partial' | 'miss' | 'confounded',
+  'improved' | 'neutral' | 'degraded' | 'unknown'
+> = {
+  match: 'improved',
+  partial: 'neutral',
+  miss: 'degraded',
+  confounded: 'unknown',
+};
+
+export function decisionOutcomeEffectiveness(input: {
+  organizationId: string;
+  decisionId: string;
+  matchState: 'match' | 'partial' | 'miss' | 'confounded';
+  evaluatedByAccountId: string;
+}): Parameters<typeof recordRecommendationEffectiveness>[0] {
+  return {
+    recommendationType: COACH_DECISION_RECOMMENDATION_TYPE,
+    organizationId: input.organizationId,
+    userId: input.evaluatedByAccountId,
+    feedbackId: null,
+    recommendationId: input.decisionId,
+    outcome: DECISION_MATCH_OUTCOME[input.matchState],
+    effectivenessScore: null,
+    verificationState: 'human_reviewed',
+    humanReviewRequired: false,
+  };
+}
+
 async function handlePositiveOutcome(
   signal: LearningSignal,
   actions: string[],

@@ -14392,7 +14392,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "decision-outcomes/route.ts:38 requireRole; :47 assertActorCanAccessDecision resolves the decision athlete (getDecisionAthleteId) then assertActorCanAccessAthlete (:23-33); failure returns hiddenNotFound. Reads outcomes of one decision.",
+    "notes": "decision-outcomes/route.ts:42 requireRole; :51 assertActorCanAccessDecision resolves the decision athlete (getDecisionAthleteId) then assertActorCanAccessAthlete (:27-37); failure returns hiddenNotFound. Reads outcomes of one decision.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -14422,7 +14422,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "decision-outcomes/route.ts:69 requireRole; :89 assertActorCanAccessDecision before evaluateDecisionOutcome. evaluateDecisionOutcome also restricts observationIds to the decision athlete (shadowDecisionOutcomes.ts ~:51-65). Writes an outcome row.",
+    "notes": "decision-outcomes/route.ts:73 requireRole; :93 assertActorCanAccessDecision before evaluateDecisionOutcome. evaluateDecisionOutcome also restricts observationIds to the decision athlete (shadowDecisionOutcomes.ts :56-87). Writes an outcome row and, in the same transaction, the decision's one human-reviewed coach_decision row in shadow_recommendation_effectiveness (:118-131; SHADOW-1 17F-F5), so its readiness check (:91, WRITE_REQUIRED_TABLES) names that table.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
