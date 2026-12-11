@@ -10,9 +10,9 @@ Rulings checked: docs/current/OWNER_DECISIONS.md searched for capture session, j
 ## Findings at origin/main `cc8384a` (OBSERVED)
 
 ### 11E-F3: CONFIRMED. A coach who joined someone else's session is not put back in it after a reload.
-- `apps/web/src/server/pilot/captureSessions.ts:240-266` `findMyOpenSession`: matches only `created_by_account_id = $2 and state = 'open'` (:262). The comment at :244-246 says "A phone that merely joined is not found here, because a join is not recorded". (The brief cited :243-246.)
-- `apps/web/app/api/pilot/video/capture-session/route.ts`, `action === 'join'` (about :330-345): looks up the session by code (`findOpenSessionByJoinCode`) and returns it. Nothing is written.
-- `GET ?mine=1` (same route, about :388-396) calls `findMyOpenSession`. The capture page reads it on load (`app/teach-shadow/capture/page.tsx:369`). So a creator is put back in their session and a joiner is not.
+- `apps/web/src/server/pilot/captureSessions.ts:240-266` `findMyOpenSession`: matches only `created_by_account_id = $2 and state = 'open'` (:259). The comment at :244-246 says "A phone that merely joined is not found here, because a join is not recorded". (The brief cited :243-246.)
+- `apps/web/app/api/pilot/video/capture-session/route.ts`, `action === 'join'` (:309-324): looks up the session by code (`findOpenSessionByJoinCode`) and returns it. Nothing is written.
+- `GET ?mine=1` (same route, :365-371) calls `findMyOpenSession`. The capture page reads it on load (`app/teach-shadow/capture/page.tsx:369`). So a creator is put back in their session and a joiner is not.
 - No existing column or table records a join. `pilot.recording_session_participants` (capture-participants migration) records the athlete a session is of, not a coach device, so it cannot be reused.
 
 ### 14E-F5: CONFIRMED. After a reload, a proposal that was already escalated offers Escalate again.
