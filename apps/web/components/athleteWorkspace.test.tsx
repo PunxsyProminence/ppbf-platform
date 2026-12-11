@@ -5604,7 +5604,7 @@ describe('A-FIN-01: the session note is the athlete\'s words, or a placeholder t
   // Lane REC, REC-1 (plan #2394; Overwatch GO Q1 A): a past session opens by its id from
   // sessions/get, which sends the athlete named fields of their own session. The detail's
   // fields and states are pinned in recordDetails.test.tsx; this pins the workspace's half.
-  test('Details on a last session reads that one session and shows it; no coach review is asked for', async () => {
+  test('Details on a last session reads that one session and shows it; coach-reviews/get is never asked (the list is, COACHREVIEWS-1)', async () => {
     storedSessions = [openSessionRow({
       session_id: 'session_a', notes: 'Hands were down in round three.', completed_flag: true,
       created_at: '2026-08-01T17:00:00.000Z', updated_at: '2026-08-01T18:30:00.000Z',
@@ -5630,7 +5630,7 @@ describe('A-FIN-01: the session note is the athlete\'s words, or a placeholder t
     expect(await screen.findByText('50 minutes')).toBeTruthy();
     expect(screen.getByText('RPE 6, your own rating after the session')).toBeTruthy();
     expect(screen.getByText('You checked out')).toBeTruthy();
-    expect(fetchCalls.filter((call) => call.url.includes('/api/pilot/coach-reviews'))).toEqual([]);
+    expect(fetchCalls.filter((call) => call.url.includes('/api/pilot/coach-reviews/get'))).toEqual([]);
     expect(fetchCalls.filter((call) => call.url.includes('/api/pilot/goals/get'))).toEqual([]);
   });
 
