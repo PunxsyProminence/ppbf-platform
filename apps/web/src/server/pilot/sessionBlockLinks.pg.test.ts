@@ -817,13 +817,13 @@ describe('the module linking sessions to blocks (real database)', () => {
         [ORG_ID],
       );
 
-      const runs = await listSelectableRuns(ORG_ID);
+      const { runs } = await listSelectableRuns(ORG_ID);
       expect(runs.map((row) => row.run_id)).toEqual(['run-1']);
       expect(runs[0]).toMatchObject({ script_name: 'Tuesday Technical', delivered_on: '2026-08-10' });
 
       // The other gym's run is not offered here, and this gym's is not offered
       // there.
-      const theirs = await listSelectableRuns(OTHER_ORG_ID);
+      const { runs: theirs } = await listSelectableRuns(OTHER_ORG_ID);
       expect(theirs.map((row) => row.run_id)).toEqual(['run-other']);
     } finally {
       await client.end();
@@ -859,8 +859,57 @@ describe('a plain session and its links', () => {
         what_worked: 'Pads only, sharp.',
       });
 
-      const offered = await listSelectableRuns(ORG_ID);
+      const { runs: offered } = await listSelectableRuns(ORG_ID);
       expect(offered.find((row) => row.run_id === 'run-plain')).toMatchObject({ script_id: null, script_name: 'Plain session' });
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+// RUNS-1 (26C-F5, 26C-F6): the picker tells runs apart and reaches older ones.
+describe('the session picker pages, filters by day and says when and who', () => {
+  test('keyset pages in order, the day filter applies before the cap, a foreign cursor finds nothing', async () => {
+    const client = await seededDatabase('sbl_picker_pages');
+    try {
+      // Three runs of one plan on one day, settled, created a minute apart; run-1 and run-2 from
+      // the seed are on 2026-08-10 and 2026-08-17.
+      await client.query(
+        `insert into pilot.session_script_runs
+           (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
+            run_state, started_at, ended_at, paused_seconds, created_at)
+         values ($1, 'run-a', 'scr-1', 1, $2, '2026-08-20', 'completed', '2026-08-20T16:00:00Z', '2026-08-20T17:00:00Z', 0, '2026-08-20T17:00:00Z'),
+                ($1, 'run-b', 'scr-1', 1, $3, '2026-08-20', 'completed', '2026-08-20T18:00:00Z', '2026-08-20T19:00:00Z', 0, '2026-08-20T19:00:00Z'),
+                ($1, 'run-c', 'scr-1', 1, $2, '2026-08-20', 'abandoned', '2026-08-20T20:00:00Z', '2026-08-20T20:30:00Z', 0, '2026-08-20T20:30:00Z')`,
+        [ORG_ID, COACH_ID, SECOND_COACH_ID],
+      );
+
+      const first = await listSelectableRuns(ORG_ID, { limit: 2 });
+      expect(first.runs.map((row) => row.run_id)).toEqual(['run-c', 'run-b']);
+      expect(first.has_more).toBe(true);
+      // What tells the two apart: the start instant and who ran it (class is null: open gym).
+      expect(new Date(first.runs[1].started_at as string).toISOString()).toBe('2026-08-20T18:00:00.000Z');
+      expect(first.runs[1]).toMatchObject({ delivered_by_account_id: SECOND_COACH_ID, class_title: null });
+
+      const second = await listSelectableRuns(ORG_ID, { limit: 2, before: 'run-b' });
+      expect(second.runs.map((row) => row.run_id)).toEqual(['run-a', 'run-2']);
+      expect(second.has_more).toBe(true);
+
+      const last = await listSelectableRuns(ORG_ID, { limit: 2, before: 'run-2' });
+      expect(last.runs.map((row) => row.run_id)).toEqual(['run-1']);
+      expect(last.has_more).toBe(false);
+
+      // The day filter is applied before the cap: with a cap of one, the first page on or
+      // before 2026-08-17 is run-2, not an empty page cut from the newest runs.
+      const onOrBefore = await listSelectableRuns(ORG_ID, { limit: 1, onOrBefore: '2026-08-17' });
+      expect(onOrBefore.runs.map((row) => row.run_id)).toEqual(['run-2']);
+      expect(onOrBefore.has_more).toBe(true);
+
+      // Another gym's run as the cursor finds nothing here, and nothing of the other gym leaks.
+      const foreign = await listSelectableRuns(ORG_ID, { before: 'run-other' });
+      expect(foreign).toEqual({ runs: [], has_more: false });
+      const unknown = await listSelectableRuns(ORG_ID, { before: 'no-such-run' });
+      expect(unknown).toEqual({ runs: [], has_more: false });
     } finally {
       await client.end();
     }

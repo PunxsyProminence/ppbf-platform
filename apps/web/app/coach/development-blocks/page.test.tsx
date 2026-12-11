@@ -115,6 +115,9 @@ interface Stubs {
   objectiveWriteError?: string;
   runOptionsOk?: boolean;
   runOptions?: Array<Record<string, unknown>>;
+  // RUNS-1 (26C-F6): answers the picker read by its URL, for paging and the day filter; 'fail' is
+  // a failed read.
+  runOptionsByUrl?: (url: string) => { runs: Array<Record<string, unknown>>; has_more?: boolean } | 'fail';
   linkedSessionsOk?: boolean;
   linkedSessions?: Array<Record<string, unknown>>;
   linkOk?: boolean;
@@ -381,6 +384,11 @@ function installFetch(stubs: Stubs = {}): jest.Mock {
       // The picker branch, matched before the per-block read exactly as the
       // route tells them apart.
       if (method === 'GET' && url.includes('runs=options')) {
+        if (stubs.runOptionsByUrl) {
+          const answer = stubs.runOptionsByUrl(url);
+          if (answer === 'fail') return { ok: false, status: 503, json: async () => ({ ok: false }) } as Response;
+          return { ok: true, status: 200, json: async () => ({ ok: true, ...answer }) } as Response;
+        }
         return {
           ok: stubs.runOptionsOk ?? true,
           status: stubs.runOptionsOk === false ? 503 : 200,
@@ -1710,6 +1718,100 @@ describe('the sessions panel counts nothing', () => {
 
     expect(screen.getByText(/list of delivered sessions could not be read/i)).toBeTruthy();
     expect(screen.queryByText(/No session has been delivered and finished/i)).toBeNull();
+  });
+});
+
+// RUNS-1 (REVIEW-3P 26C-F5, 26C-F6): the picker tells two runs of one plan on one day apart, and
+// reaches runs older than the first fifty, with a day filter applied by the route before its cap.
+describe('the session picker tells runs apart and reaches older ones', () => {
+  const optionTexts = () => Array.from((screen.getByLabelText('Link a session') as HTMLSelectElement).options)
+    .map((option) => option.textContent);
+
+  test('two runs of one plan on one day differ by start time, class and who ran it', async () => {
+    await renderPage({
+      blocks: [blockRow()],
+      runOptions: [
+        runOptionRow({ run_id: 'run-late', started_at: '2026-09-08T22:00:00.000Z', class_title: 'Evening class', delivered_by_name: 'Coach B', delivered_by_me: false }),
+        runOptionRow({ run_id: 'run-early', started_at: '2026-09-08T16:00:00.000Z', class_title: null, delivered_by_name: 'Coach A', delivered_by_me: true }),
+        runOptionRow({ run_id: 'run-legacy', started_at: null }),
+      ],
+    });
+    await pickAthlete('ath-1');
+    await openSessions();
+
+    const [, late, early, legacy] = optionTexts();
+    // 22:00Z and 16:00Z are 6:00 PM and 12:00 PM at the gym (America/New_York in September).
+    expect(late).toBe('Tuesday Technical — September 8, 2026, 6:00 PM · Evening class · Run by Coach B');
+    expect(early).toBe('Tuesday Technical — September 8, 2026, 12:00 PM · You');
+    // No start instant on record: no time is shown, never a made-up one.
+    expect(legacy).toBe('Tuesday Technical — September 8, 2026');
+    expect(late).not.toBe(early);
+  });
+
+  test('"Show older sessions" reads the page after the last run shown and appends it', async () => {
+    const urls: string[] = [];
+    await renderPage({
+      blocks: [blockRow()],
+      runOptionsByUrl: (url) => {
+        urls.push(url);
+        return url.includes('before=run-2')
+          ? { runs: [runOptionRow({ run_id: 'run-3', script_name: 'Old plan' })], has_more: false }
+          : { runs: [runOptionRow({ run_id: 'run-1' }), runOptionRow({ run_id: 'run-2' })], has_more: true };
+      },
+    });
+    await pickAthlete('ath-1');
+    await openSessions();
+    expect(optionTexts()).toHaveLength(3);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older sessions' }));
+    });
+
+    expect(urls.some((url) => url.includes('runs=options') && url.includes('before=run-2'))).toBe(true);
+    const texts = optionTexts();
+    expect(texts).toHaveLength(4);
+    expect(texts[3]).toMatch(/^Old plan — /);
+    // Nothing older: the button goes.
+    expect(screen.queryByRole('button', { name: 'Show older sessions' })).toBeNull();
+  });
+
+  test('a failed "show older" read says so and keeps the runs already offered', async () => {
+    await renderPage({
+      blocks: [blockRow()],
+      runOptionsByUrl: (url) => (url.includes('before=')
+        ? 'fail'
+        : { runs: [runOptionRow({ run_id: 'run-1' })], has_more: true }),
+    });
+    await pickAthlete('ath-1');
+    await openSessions();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show older sessions' }));
+    });
+
+    expect(screen.getByText(/Older sessions could not be read just now/)).toBeTruthy();
+    expect(optionTexts()).toHaveLength(2);
+  });
+
+  test('the day filter re-reads the first page with on_or_before and says when nothing matches', async () => {
+    const urls: string[] = [];
+    await renderPage({
+      blocks: [blockRow()],
+      runOptionsByUrl: (url) => {
+        urls.push(url);
+        return url.includes('on_or_before=') ? { runs: [], has_more: false } : { runs: [runOptionRow()], has_more: false };
+      },
+    });
+    await pickAthlete('ath-1');
+    await openSessions();
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Delivered on or before'), { target: { value: '2026-01-31' } });
+    });
+
+    expect(urls.some((url) => url.includes('on_or_before=2026-01-31') && !url.includes('before=run'))).toBe(true);
+    expect(screen.getByText(/No finished session was delivered on or before that day/)).toBeTruthy();
+    expect(screen.queryByLabelText('Link a session')).toBeNull();
   });
 });
 

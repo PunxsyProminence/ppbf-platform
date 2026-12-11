@@ -59,6 +59,13 @@ export const dynamic = 'force-dynamic';
 
 const LINK_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
+// A real calendar day, not only the shape: 2026-02-30 is refused rather than handed to the database.
+function isCalendarDay(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const day = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value;
+}
+
 function trimmedParam(request: NextRequest, name: string): string {
   return request.nextUrl.searchParams.get(name)?.trim() ?? '';
 }
@@ -95,10 +102,33 @@ export async function GET(request: NextRequest) {
     requireRole(principal, [...LINK_ROLES]);
 
     // The picker branch, matched first: it takes no id of either kind.
+    // Paged (26C-F6): before= is the last run already shown, on_or_before= a gym day that is
+    // applied before the cap. Each option carries what tells two runs of one plan on one day apart
+    // (26C-F5): start instant, class title, and who ran it by display name; never the account id.
     if (trimmedParam(request, 'runs') === 'options') {
-      const runs = await listSelectableRuns(principal.organizationId);
+      const before = trimmedParam(request, 'before');
+      const onOrBefore = trimmedParam(request, 'on_or_before');
+      if (onOrBefore && !isCalendarDay(onOrBefore)) {
+        return NextResponse.json({ ok: false, error: 'on_or_before must be a date (YYYY-MM-DD).' }, { status: 400 });
+      }
+      const page = await listSelectableRuns(principal.organizationId, {
+        before: before || undefined,
+        onOrBefore: onOrBefore || undefined,
+      });
+      const names = await coachNamesByAccount(principal.organizationId, page.runs.map((run) => run.delivered_by_account_id));
+      const runs = page.runs.map((run) => ({
+        run_id: run.run_id,
+        script_id: run.script_id,
+        script_name: run.script_name,
+        delivered_on: run.delivered_on,
+        run_state: run.run_state,
+        started_at: run.started_at,
+        class_title: run.class_title,
+        delivered_by_name: names.get(run.delivered_by_account_id) ?? 'A coach',
+        delivered_by_me: run.delivered_by_account_id === principal.accountId,
+      }));
       return NextResponse.json(
-        { ok: true, runs },
+        { ok: true, runs, has_more: page.has_more },
         { headers: { 'Cache-Control': 'no-store' } },
       );
     }
