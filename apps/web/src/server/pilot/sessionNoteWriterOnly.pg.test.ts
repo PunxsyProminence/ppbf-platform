@@ -38,6 +38,21 @@ jest.mock('./db', () => ({
     const result = await activeClient.query(text, params);
     return result.rows[0] ?? null;
   }),
+  // sessions/update runs the write and its audit row in one transaction
+  // (SESSNOTE-1, 28C-F8): the same embedded client, wrapped the way db.ts
+  // wraps a pooled one.
+  withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    await activeClient.query('BEGIN');
+    try {
+      const result = await fn(activeClient);
+      await activeClient.query('COMMIT');
+      return result;
+    } catch (error) {
+      await activeClient.query('ROLLBACK');
+      throw error;
+    }
+  }),
 }));
 
 jest.mock('./http', () => ({
