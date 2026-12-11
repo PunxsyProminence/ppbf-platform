@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useRef, useState, type FormEvent } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import { formatGymDay } from '@/src/lib/gymTime';
 import { leftRightDifferences, type LeftRightLine } from '@/src/lib/mobilityDifference';
 
@@ -109,25 +110,34 @@ export default function MobilityTestsPanel({ athleteId, athleteName, onSaved }: 
 
   // A reload after a save: a failed reload keeps what is on screen (and the save's message)
   // rather than replacing the panel with "unavailable" after a reading was written.
+  // Every read is numbered; only the newest may set state, so an older answer (a slow return
+  // read, a reload begun before another) never replaces a newer one (REREAD-4).
+  const newest = useRef(0);
   const reload = useCallback(async (): Promise<boolean> => {
+    const mine = ++newest.current;
     const payload = await fetchMobility(athleteId);
     if (!payload) return false;
-    setData(payload);
-    setLoadState('loaded');
+    if (newest.current === mine) {
+      setData(payload);
+      setLoadState('loaded');
+    }
     return true;
   }, [athleteId]);
 
-  useEffect(() => {
-    let live = true;
-    void fetchMobility(athleteId).then((payload) => {
-      if (!live) return;
+  // Reads on mount and when the screen comes back into view. A re-read that fails keeps what is
+  // on screen; only a panel that never read says it is unavailable.
+  const read = useCallback(async (signal: AbortSignal) => {
+    const mine = ++newest.current;
+    const payload = await fetchMobility(athleteId);
+    if (signal.aborted || newest.current !== mine) return;
+    if (payload) {
       setData(payload);
-      setLoadState(payload ? 'loaded' : 'unavailable');
-    });
-    return () => {
-      live = false;
-    };
+      setLoadState('loaded');
+    } else {
+      setLoadState((state) => (state === 'loaded' ? state : 'unavailable'));
+    }
   }, [athleteId]);
+  useRereadOnReturn(read);
 
   async function post(body: Record<string, unknown>, done: string): Promise<boolean> {
     setSaving(true);

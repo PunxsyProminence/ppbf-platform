@@ -137,3 +137,38 @@ test('a saved time calls onSaved once; a refused save and a panel with no onSave
   await act(async () => { fireEvent.click(screen.getByText('Save time')); });
   expect(onSaved).toHaveBeenCalledTimes(1);
 });
+
+// ---- REREAD-4: the screen comes back into view ----
+let rereadTick = 0;
+function setVisible() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+}
+/** The person comes back to the tab: past the hook's one-second gap, visible, event fired. */
+async function comeBack() {
+  setVisible();
+  rereadTick += 1;
+  const at = Date.now() + 5000 * rereadTick;
+  jest.spyOn(Date, 'now').mockReturnValue(at);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+afterAll(() => jest.restoreAllMocks());
+
+describe('REREAD-4: the timed-test panel on return', () => {
+  test('a time another coach saved shows on return', async () => {
+    await act(async () => { render(<AthleticismTestsPanel athleteId="ath-1" athleteName="" />); });
+    expect(screen.queryByText('1.99 s')).toBeNull();
+    fetchMock.mockImplementation(async () => respond(200, { ...PAYLOAD, history: [timed('t9', 'ppbf-sprint-10m', '2026-12-09', 1.99, 'phone_app'), ...PAYLOAD.history] }));
+    await comeBack();
+    expect(screen.getByText('1.99 s')).toBeTruthy();
+  });
+
+  test('a failed re-read keeps the times on screen', async () => {
+    await act(async () => { render(<AthleticismTestsPanel athleteId="ath-1" athleteName="" />); });
+    fetchMock.mockImplementation(async () => respond(500, {}));
+    await comeBack();
+    expect(screen.getByText('2.08 s')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

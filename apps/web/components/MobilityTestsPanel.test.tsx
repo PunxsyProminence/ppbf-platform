@@ -243,3 +243,42 @@ test('a saved reading calls onSaved once; a refused save does not', async () => 
   await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
   expect(onSaved).toHaveBeenCalledTimes(1);
 });
+
+// ---- REREAD-4: the screen comes back into view ----
+let rereadTick = 0;
+function setVisible() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+}
+/** The person comes back to the tab: past the hook's one-second gap, visible, event fired. */
+async function comeBack() {
+  setVisible();
+  rereadTick += 1;
+  const at = Date.now() + 5000 * rereadTick;
+  jest.spyOn(Date, 'now').mockReturnValue(at);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+afterAll(() => jest.restoreAllMocks());
+
+describe('REREAD-4: the mobility panel on return', () => {
+  test('a reading another coach saved shows on return', async () => {
+    await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" />); });
+    expect(screen.queryByText('44 degrees')).toBeNull();
+    fetchMock.mockImplementation(async () => respond(200, { ...PAYLOAD, mobility_readings: [
+      { assessment_id: 'r9', protocol_id: 'ppbf-mobility-hip-ir', test_name: 'Hip internal rotation (lying face down)', test_active: true,
+        administered_on: '2026-12-09', side: 'right', value: 44, unit: 'deg', method: 'goniometer', assessor_role: 'coach', note: '' },
+      ...PAYLOAD.mobility_readings,
+    ] }));
+    await comeBack();
+    expect(screen.getByText('44 degrees')).toBeTruthy();
+  });
+
+  test('a failed re-read keeps the readings on screen', async () => {
+    await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" />); });
+    fetchMock.mockImplementation(async () => respond(500, {}));
+    await comeBack();
+    expect(screen.getByText('38 degrees')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

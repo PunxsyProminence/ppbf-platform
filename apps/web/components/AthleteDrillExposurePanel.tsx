@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import type { AthleteDrillExposure, ExposureBucket } from '@/src/server/pilot/athleteDrillExposure';
 
 // ONE ATHLETE'S DRILL EXPOSURE, AS RAW TOTALS.
@@ -89,36 +90,40 @@ export default function AthleteDrillExposurePanel({ athleteId }: { athleteId: st
     setLoading(true);
   };
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const params = new URLSearchParams({ athlete_id: athleteId });
-        if (requested.from) params.set('from', requested.from);
-        if (requested.to) params.set('to', requested.to);
-        const response = await fetch(`${apiBase()}/api/pilot/coach/athlete-drill-exposure?${params}`, {
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        const payload = await response.json().catch(() => null);
-        if (controller.signal.aborted) return;
-        if (!response.ok || !payload?.drillSessions) {
-          const message = typeof payload?.error === 'string' ? payload.error : null;
-          throw new Error(message ?? 'This athlete’s drill exposure could not be read.');
-        }
-        setData(payload as AthleteDrillExposure);
-        setError(null);
-        setShown(payload.window);
-      } catch (caught) {
-        if (controller.signal.aborted) return;
-        setData(null);
-        setError(caught instanceof Error ? caught.message : 'This athlete’s drill exposure could not be read.');
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
+  // The athlete and window the totals on screen were read for. A re-read that fails keeps them
+  // (and says so); a read for another athlete or window never leaves the old totals up.
+  const dataFor = useRef('');
+
+  // Reads on mount, when the window changes, and when the screen comes back into view (REREAD-4).
+  const read = useCallback(async (signal: AbortSignal) => {
+    const key = `${athleteId}|${requested.from}|${requested.to}`;
+    try {
+      const params = new URLSearchParams({ athlete_id: athleteId });
+      if (requested.from) params.set('from', requested.from);
+      if (requested.to) params.set('to', requested.to);
+      const response = await fetch(`${apiBase()}/api/pilot/coach/athlete-drill-exposure?${params}`, {
+        credentials: 'include',
+        signal,
+      });
+      const payload = await response.json().catch(() => null);
+      if (signal.aborted) return;
+      if (!response.ok || !payload?.drillSessions) {
+        const message = typeof payload?.error === 'string' ? payload.error : null;
+        throw new Error(message ?? 'This athlete’s drill exposure could not be read.');
       }
-    })();
-    return () => controller.abort();
+      dataFor.current = key;
+      setData(payload as AthleteDrillExposure);
+      setError(null);
+      setShown(payload.window);
+    } catch (caught) {
+      if (signal.aborted) return;
+      if (dataFor.current !== key) setData(null);
+      setError(caught instanceof Error ? caught.message : 'This athlete’s drill exposure could not be read.');
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
   }, [athleteId, requested]);
+  useRereadOnReturn(read);
 
   const sessions = data?.drillSessions;
 

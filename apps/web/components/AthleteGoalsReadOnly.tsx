@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useId, useState } from 'react';
+import React, { useCallback, useId, useState } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateShort } from '@/src/lib/gymTime';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 /* AN ATHLETE'S GOALS, READ-ONLY (lane N8-05, F-047).
  *
@@ -107,18 +108,23 @@ export default function AthleteGoalsReadOnly({
   const headingId = useId();
   const [held, setHeld] = useState<Held | null>(null);
 
-  useEffect(() => {
+  // Read on mount and again whenever the screen comes back into view (REREAD-4), so progress the
+  // athlete reported meanwhile shows without a reload. A re-read that fails keeps the list already
+  // shown; only a list never read says it could not be read.
+  const read = useCallback(async (signal: AbortSignal) => {
     if (!athleteId) return;
-    const controller = new AbortController();
-    const { signal } = controller;
     const id = encodeURIComponent(athleteId);
-    const publish = (line: Partial<Omit<Held, 'athleteId'>>) => {
+    const publish = (key: 'own' | 'smart', line: Held['own'] | Held['smart']) => {
       if (signal.aborted) return;
-      setHeld((prior) => (prior && prior.athleteId === athleteId
-        ? { ...prior, ...line }
-        : { athleteId, own: { state: 'loading' }, smart: { state: 'loading' }, ...line }));
+      setHeld((prior) => {
+        const same = prior && prior.athleteId === athleteId ? prior : null;
+        const base: Held = same ?? { athleteId, own: { state: 'loading' }, smart: { state: 'loading' } };
+        // A failed re-read leaves the last good list in place.
+        if (line.state === 'failed' && base[key].state === 'loaded') return base;
+        return { ...base, [key]: line } as Held;
+      });
     };
-    const read = async <T,>(url: string, parse: (payload: unknown) => T[] | null): Promise<Read<T>> => {
+    const fetchList = async <T,>(url: string, parse: (payload: unknown) => T[] | null): Promise<Read<T>> => {
       try {
         const response = await fetch(url, { method: 'GET', credentials: 'include', signal });
         if (!response.ok) return { state: 'failed' };
@@ -128,10 +134,12 @@ export default function AthleteGoalsReadOnly({
         return { state: 'failed' };
       }
     };
-    void read(`${apiBase()}/api/pilot/goals/personal?athlete_id=${id}`, parseOwn).then((own) => publish({ own }));
-    void read(`${apiBase()}/api/pilot/goals/list?athlete_id=${id}&smart_only=1`, parseSmart).then((smart) => publish({ smart }));
-    return () => controller.abort();
+    await Promise.all([
+      fetchList(`${apiBase()}/api/pilot/goals/personal?athlete_id=${id}`, parseOwn).then((own) => publish('own', own)),
+      fetchList(`${apiBase()}/api/pilot/goals/list?athlete_id=${id}&smart_only=1`, parseSmart).then((smart) => publish('smart', smart)),
+    ]);
   }, [athleteId]);
+  useRereadOnReturn(read);
 
   const shown = held?.athleteId === athleteId ? held : null;
   const own: Read<OwnWordsGoal> = shown?.own ?? { state: 'loading' };

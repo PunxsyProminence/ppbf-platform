@@ -150,3 +150,53 @@ it('shows a failed read as a failure, never as an empty record', async () => {
   expect(screen.queryByTestId('no-drill-sessions')).toBeNull();
   expect(screen.queryByRole('table')).toBeNull();
 });
+
+// ---- REREAD-4: the screen comes back into view ----
+let rereadTick = 0;
+function setVisible() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+}
+/** The person comes back to the tab: past the hook's one-second gap, visible, event fired. */
+async function comeBack() {
+  setVisible();
+  rereadTick += 1;
+  const at = Date.now() + 5000 * rereadTick;
+  jest.spyOn(Date, 'now').mockReturnValue(at);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+afterAll(() => jest.restoreAllMocks());
+
+describe('REREAD-4: the drill exposure panel on return', () => {
+  test('new rounds logged meanwhile show on return, for the window the coach chose', async () => {
+    const fetchMock = installFetch(payload());
+    await renderPanel();
+    expect(await screen.findByText('Total: 7 rounds')).toBeTruthy();
+    const next = payload({ rounds: { total: 9, attempts: 3, byContext: [{ contextType: 'open_sparring', rounds: 9, attempts: 3 }], disputedExcluded: 0 } });
+    fetchMock.mockImplementation(async () => ({ ok: true, status: 200, json: async () => next }));
+    await comeBack();
+    expect(await screen.findByText('Total: 9 rounds')).toBeTruthy();
+    expect(screen.queryByText('Total: 7 rounds')).toBeNull();
+  });
+
+  test('a failed re-read keeps the totals on screen and says they could not be read', async () => {
+    const fetchMock = installFetch(payload());
+    await renderPanel();
+    expect(await screen.findByText('Total: 7 rounds')).toBeTruthy();
+    fetchMock.mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+    await comeBack();
+    expect(screen.getByText('Total: 7 rounds')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('could not be read');
+  });
+
+  test('a failed read for a window the coach just chose does not leave the old window\'s totals up', async () => {
+    const fetchMock = installFetch(payload());
+    await renderPanel();
+    expect(await screen.findByText('Total: 7 rounds')).toBeTruthy();
+    fetchMock.mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+    await act(async () => { fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-09-01' } }); });
+    expect(screen.queryByText('Total: 7 rounds')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain('could not be read');
+  });
+});

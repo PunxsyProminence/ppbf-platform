@@ -543,7 +543,8 @@ const POST_SESSION_MINUTES_MAX = 300;
 /**
  * THE SCHEDULE TAB'S READ (WO-N5-01, OD-2026-10-08-009 D13).
  *
- * The unified scheduler stays the booking authority: this view books nothing,
+ * The unified scheduler stays the booking authority: this view books nothing
+ * (its one write is the athlete's own cancel, through the scheduler, SCHED-1);
  * it reads GET /api/pilot/scheduler -- the same call /schedule makes -- and
  * draws two lists. The route already scopes what an athlete gets: every class
  * in the gym (the catalogue), and only this athlete's own registrations, each
@@ -566,6 +567,8 @@ export interface ScheduleRegistrationRow {
   registration_id: string;
   class_id: string;
   status: 'registered' | 'waitlisted' | 'cancelled';
+  /** Whether the scheduler would accept this athlete's cancel at the read (SCHED-1, 22A-F1). */
+  can_cancel?: boolean;
 }
 
 const BOOKING_WORD: Record<'registered' | 'waitlisted', string> = {
@@ -635,6 +638,50 @@ export function AthleteScheduleView() {
     | { state: 'ready'; classes: ScheduleClassRow[]; registrations: ScheduleRegistrationRow[]; readAt: number }
   >({ state: 'loading' });
   const [readAttempt, setReadAttempt] = useState(0);
+  /* CANCEL A BOOKING (SCHED-1, 22A-F1; Overwatch Q1 = A). The athlete cancels
+     their own booking before the class starts, through the scheduler, which
+     decides (can_cancel at the read, and cancel_registration itself). A second
+     press cancels. Whatever the answer, the lists are read again, so a refusal
+     (the class started, or it was already cancelled) leaves nothing stale. The
+     clock ticks so the button leaves a class that starts while the tab is open. */
+  const [clockMs, setClockMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setClockMs(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  const [confirmCancelId, setConfirmCancelId] = useState('');
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelAnswer, setCancelAnswer] = useState<{ ok: boolean; words: string } | null>(null);
+  const cancelBooking = async (registrationId: string) => {
+    if (cancelBusy) return;
+    setCancelBusy(true);
+    setCancelAnswer(null);
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/scheduler`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'cancel_registration', registration_id: registrationId }),
+      });
+      const result = (await response.json().catch(() => null)) as { ok?: boolean; error?: unknown } | null;
+      if (response.ok && result?.ok === true) {
+        setCancelAnswer({ ok: true, words: 'Booking cancelled.' });
+      } else {
+        setCancelAnswer({
+          ok: false,
+          words: typeof result?.error === 'string' && result.error
+            ? result.error
+            : 'That did not go through. Check your sessions before trying again.',
+        });
+      }
+    } catch {
+      setCancelAnswer({ ok: false, words: 'That did not go through. Check your sessions before trying again.' });
+    } finally {
+      // Busy until the re-read lands (the read effect clears it), so the old
+      // row's button cannot send a second cancel meanwhile.
+      setReadAttempt((n) => n + 1);
+    }
+  };
 
   useEffect(() => {
     let live = true;
@@ -647,8 +694,10 @@ export function AthleteScheduleView() {
         }
         // "Upcoming" is measured from the moment of the read, not re-taken on every render.
         if (live) setRead({ state: 'ready', classes: payload.classes, registrations: payload.registrations, readAt: Date.now() });
+        if (live) setCancelBusy(false);
       } catch {
         if (live) setRead({ state: 'failed' });
+        if (live) setCancelBusy(false);
       }
     })();
     return () => {
@@ -663,6 +712,10 @@ export function AthleteScheduleView() {
     // Never an empty list: an unread schedule and an empty one mean opposite things.
     return (
       <div className="space-y-[var(--s3)]">
+        {/* A cancel's answer stays said even when the read after it fails. */}
+        {cancelAnswer ? (
+          <p className="t-body" role={cancelAnswer.ok ? 'status' : 'alert'}>{cancelAnswer.words}</p>
+        ) : null}
         <p className="t-body" role="alert">Your schedule could not be loaded.</p>
         <button
           type="button"
@@ -683,6 +736,9 @@ export function AthleteScheduleView() {
     <div className="space-y-[var(--s5)]">
       <section className={`${PANEL_RAISED} space-y-[var(--s3)]`} aria-label="Your sessions">
         <h3 className="t-label">Your sessions</h3>
+        {cancelAnswer ? (
+          <p className="t-body" role={cancelAnswer.ok ? 'status' : 'alert'}>{cancelAnswer.words}</p>
+        ) : null}
         {booked.length === 0 ? (
           <p className="t-body text-[color:var(--bone-300)]">You have no booked sessions.</p>
         ) : (
@@ -696,6 +752,24 @@ export function AthleteScheduleView() {
                   </p>
                 </div>
                 <span className="t-label">{item.status === 'cancelled' ? 'Class cancelled' : BOOKING_WORD[registration.status]}</span>
+                {registration.can_cancel && item.status !== 'cancelled' && Date.parse(item.start_at) > clockMs ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (confirmCancelId !== registration.registration_id) {
+                        setConfirmCancelId(registration.registration_id);
+                        return;
+                      }
+                      setConfirmCancelId('');
+                      void cancelBooking(registration.registration_id);
+                    }}
+                    disabled={cancelBusy}
+                    className="btn btn--ghost disabled:opacity-60"
+                  >
+                    {confirmCancelId === registration.registration_id ? 'Press again to cancel' : 'Cancel'}
+                    <span className="sr-only">: {item.title}</span>
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>
