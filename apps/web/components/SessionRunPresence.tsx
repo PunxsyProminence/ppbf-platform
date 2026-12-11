@@ -7,6 +7,7 @@ import BehaviourSampleWindow from '@/components/BehaviourSampleWindow';
 import SessionStaffNotesPanel from '@/components/SessionStaffNotesPanel';
 import { unknownOffPage, unknownOutcomeWords } from '@/components/SessionRunClass';
 import { keepSave, saveQueueAccountConfirmed, saveQueueGeneration, subscribeSaveQueue, type KeptSave } from '@/src/lib/saveQueue';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { formatGymTimeOfDay } from '@/src/lib/gymTime';
 import { attendanceMethodWords } from '@/src/shared/attendanceMethodWords';
 
@@ -109,6 +110,9 @@ export function registerLine(onRegister: number, named: number, unnamed: number)
 
 // The route's own refusals: when one of these comes back, the server said no and wrote nothing.
 const REFUSAL_STATUSES = new Set([400, 401, 403, 404, 409, 422]);
+
+/** How often the open class screen reads the class register again while in view (REREAD-2). */
+const REGISTER_REREAD_MS = 30_000;
 
 // Up to this many athletes, the whole gym is listed; past it, only those marked here until asked.
 const COLLAPSE_AT = 30;
@@ -307,29 +311,35 @@ export default function SessionRunPresence({
     return registerState && registerState.classId === registerClassId ? registerState : { state: 'loading' };
   }, [registerClassId, registerState]);
 
-  const readRegister = useCallback(async () => {
+  // A background read (on return, on the timer) is quiet: it never sets registerBusy, so the button
+  // keeps its label and nothing flashes; a failure shows as it always has. The button's own read is
+  // the loud one. A superseded or aborted read lands nothing.
+  const readRegister = useCallback(async (options?: { signal?: AbortSignal; quiet?: boolean }) => {
     if (!registerClassId) return;
+    const { signal, quiet = false } = options ?? {};
     const ticket = latestRegisterRead.current + 1;
     latestRegisterRead.current = ticket;
-    setRegisterBusy(true);
+    if (!quiet) setRegisterBusy(true);
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/scheduler`, { method: 'GET', credentials: 'include' });
+      const response = await fetch(`${apiBase()}/api/pilot/scheduler`, { method: 'GET', credentials: 'include', signal });
       const payload = (await response.json().catch(() => null)) as unknown;
       const present = response.ok ? registerPresent(payload, registerClassId) : null;
       if (!present) throw new Error('unreadable');
-      if (latestRegisterRead.current !== ticket) return;
+      if (signal?.aborted || latestRegisterRead.current !== ticket) return;
       setRegister({ classId: registerClassId, state: 'loaded', present, readAt: Date.now() });
     } catch {
-      if (latestRegisterRead.current === ticket) setRegister({ classId: registerClassId, state: 'unavailable' });
+      if (!signal?.aborted && latestRegisterRead.current === ticket) setRegister({ classId: registerClassId, state: 'unavailable' });
     } finally {
+      // The newest read clears the button's busy state, whichever kind it was, so a press that a
+      // background read overtook cannot leave the button stuck.
       if (latestRegisterRead.current === ticket) setRegisterBusy(false);
     }
   }, [registerClassId]);
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void readRegister();
-  }, [readRegister]);
+  // Reads on mount, when the screen comes back into view, and every 30 seconds while it is in view
+  // (REREAD-2), so an athlete's "I'm here" shows on the coach's open class screen.
+  const readRegisterBackground = useCallback((signal: AbortSignal) => readRegister({ signal, quiet: true }), [readRegister]);
+  useRereadOnReturn(readRegisterBackground, { everyMs: REGISTER_REREAD_MS });
 
   // HERE TAPS KEPT ON THE OPEN PAGE (W4 item 7, OQ-4; OW27-34 A, OW27-35 A). A tap whose answer is
   // lost is kept and sent again until it goes through, with the milliseconds since the tap, so a late

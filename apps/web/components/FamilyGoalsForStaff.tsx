@@ -108,7 +108,9 @@ function GoalFields({ draft, onChange, idPrefix }: Readonly<{ draft: Draft; onCh
   );
 }
 
-export default function FamilyGoalsForStaff({ athleteId }: Readonly<{ athleteId: string }>) {
+// canAdd false (an adult athlete, ADULTWORDS-2, OD-2026-10-07-008: the guardian link is dormant at 18, so a new
+// family goal would reach nobody): the Add form is not offered. The list and the staff goals' own controls stay.
+export default function FamilyGoalsForStaff({ athleteId, canAdd = true }: Readonly<{ athleteId: string; canAdd?: boolean }>) {
   const [read, setRead] = useState<ReadState>({ state: 'loading' });
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [editing, setEditing] = useState<{ goalId: string; draft: Draft } | null>(null);
@@ -342,7 +344,7 @@ export default function FamilyGoalsForStaff({ athleteId }: Readonly<{ athleteId:
 
       {/* Only once the list has loaded: a goal saved into a list that never
           loaded would have nowhere to show. */}
-      {shown.state === 'loaded' && (
+      {canAdd && shown.state === 'loaded' && (
         <form onSubmit={(event) => void add(event)} className="space-y-[var(--s2)]" aria-label="Add a goal for the family">
           {/* PROPOSED copy: form heading and button. */}
           <h4 className="t-label">Add a goal for the family</h4>

@@ -121,7 +121,10 @@ export default function CutStudyClipPage() {
     listsReading.current += 1;
     try {
       const [footageResponse, projectsResponse] = await Promise.all([
-        fetch(`${apiBase()}/api/pilot/teach-shadow/released`, { credentials: 'include' }),
+        // The whole gym's released footage, not only this coach's (17G-F10),
+        // at the route's ceiling of 100: a gym's newest 50 files would leave a
+        // coach's own older takes off the picker sooner than their own 50 did.
+        fetch(`${apiBase()}/api/pilot/teach-shadow/released?scope=gym&limit=100`, { credentials: 'include' }),
         fetch(`${apiBase()}/api/pilot/calibration/projects`, { credentials: 'include' }),
       ]);
 
