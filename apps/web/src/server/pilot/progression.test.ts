@@ -653,6 +653,18 @@ describe('verifyCompletion: the step state follows the counting completions (20C
   test('verifying a disputed completion moves the step forward again through the same recompute', async () => {
     expect(await flip(true, 'assigned', 1)).toEqual([100, 'completed', 'org-1', 'asg-1']);
   });
+  test('disputing the completion that finished an issued step takes the step back to assigned at 0% (a wrong Verify)', async () => {
+    expect(await flip(false, 'completed', 0)).toEqual([0, 'assigned', 'org-1', 'asg-1']);
+  });
+  test('disputing the completion that finished a plain assignment takes it back to assigned', async () => {
+    currentClient.query
+      .mockResolvedValueOnce({ rows: [{ completion_id: 'c1', assignment_id: 'asg-1' }] })
+      .mockResolvedValueOnce({ rows: [{ frequency_per_week: 1, status: 'completed', issued_step: false }] })
+      .mockResolvedValueOnce({ rows: [{ n: '0' }] });
+    await verifyCompletion('c1', 'acct-coach', false, 'org-1');
+    const update = currentClient.query.mock.calls.find(([sql]) => String(sql).includes('update pilot.drill_assignments'));
+    expect(update?.[1]).toEqual([0, 'assigned', 'org-1', 'asg-1']);
+  });
   test('a step with another counting completion is not reset by a dispute', async () => {
     currentClient.query
       .mockResolvedValueOnce({ rows: [{ completion_id: 'c1', assignment_id: 'asg-1' }] })

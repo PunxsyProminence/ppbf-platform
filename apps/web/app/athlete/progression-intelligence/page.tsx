@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import StepNotes from '@/components/IssuedWorkoutStepNotes';
 import RabbitHole from '@/components/RabbitHole';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import DrillDetail from '@/components/drills/DrillDetail';
 import { readAssignmentInstruction } from '@/components/drills/drillInstructionRead';
 import { useDrillOpener } from '@/components/drills/useDrillOpener';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { apiBase } from '@/lib/apiBase';
 import { formatCalendarDay } from '@/lib/calendarDay';
 import { formatGymDateShort } from '@/src/lib/gymTime';
@@ -260,31 +261,42 @@ function FamilyRecordLine({ record }: { record: PathRecord | undefined }) {
   );
 }
 
-function SkillProgressionPath() {
+function SkillProgressionPath({ reloadToken }: { reloadToken: number }) {
   const [path, setPath] = useState<SkillPath | null>(null);
   const [failed, setFailed] = useState(false);
+  // Whether a good answer is on screen: a failed re-read must not wipe it (20C-F4).
+  const havePathRef = useRef(false);
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = await fetch(`${apiBase()}/api/pilot/athlete/skill-progression`, {
-          method: 'GET',
-          credentials: 'include',
-        });
-        if (!res.ok) throw new Error(PATH_DID_NOT_LOAD, { cause: { status: res.status } });
-        const data = (await res.json()) as Partial<SkillPath> | null;
-        // A body without the path's shape is a failed read, not an empty path.
-        if (!data || !Array.isArray(data.steps) || !Array.isArray(data.acrossAll) || !data.records) {
-          throw new Error(PATH_DID_NOT_LOAD);
-        }
-        setPath(data as SkillPath);
-      } catch (err) {
-        // Logged, not displayed -- same rule as every other line on this page.
-        console.error({ event: 'athlete-skill-path-load-failed', error: err });
-        setFailed(true);
+  // Read when the screen opens, after the athlete's own log (`reloadToken` changes the read's
+  // identity) and when the screen comes back into view. Each read aborts the one before it.
+  const read = useCallback(async (signal: AbortSignal) => {
+    void reloadToken;
+    try {
+      const res = await fetch(`${apiBase()}/api/pilot/athlete/skill-progression`, {
+        method: 'GET',
+        credentials: 'include',
+        signal,
+      });
+      if (signal.aborted) return;
+      if (!res.ok) throw new Error(PATH_DID_NOT_LOAD, { cause: { status: res.status } });
+      const data = (await res.json()) as Partial<SkillPath> | null;
+      if (signal.aborted) return;
+      // A body without the path's shape is a failed read, not an empty path.
+      if (!data || !Array.isArray(data.steps) || !Array.isArray(data.acrossAll) || !data.records) {
+        throw new Error(PATH_DID_NOT_LOAD);
       }
-    })();
-  }, []);
+      havePathRef.current = true;
+      setPath(data as SkillPath);
+      setFailed(false);
+    } catch (err) {
+      if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+      // Logged, not displayed -- same rule as every other line on this page.
+      console.error({ event: 'athlete-skill-path-load-failed', error: err });
+      // The line only stands where there is no good answer to keep.
+      if (!havePathRef.current) setFailed(true);
+    }
+  }, [reloadToken]);
+  useRereadOnReturn(read);
 
   return (
     <section aria-labelledby="skill-path-heading" className="mt-[var(--s6)]">
@@ -404,105 +416,128 @@ export default function AthleteProgressionIntelligencePage() {
     })();
   }, []);
 
-  useEffect(() => {
+  // Whether this screen has had a good read: only the first read shows the loading state, so a
+  // re-read after a log or on return never replaces the cards the athlete is looking at (20C-F4).
+  const loadedOnceRef = useRef(false);
+
+  const readPage = useCallback(async (signal: AbortSignal) => {
     if (!athleteId) return;
+    void reloadToken; // a log changes this read's identity, so the hook reads again
+    try {
+      if (!loadedOnceRef.current) setLoading(true);
+      // Only a load error is cleared here: a log that did not save keeps its line through a re-read.
+      setErrorMessage((current) => (current === LOG_DID_NOT_SAVE ? current : null));
+      setLoadFailed(false);
 
-    const fetchData = async () => {
-      try {
-        setLoading(true);
-        setErrorMessage(null);
-        setLoadFailed(false);
+      const gapsRes = await fetch(`${apiBase()}/api/pilot/progression/gaps?athlete_id=${encodeURIComponent(athleteId)}`, {
+        method: 'GET',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        signal,
+      });
+      if (signal.aborted) return;
+      // The status rides along on `cause` -- logged for diagnosis below, never rendered.
+      if (!gapsRes.ok) throw new Error(GAPS_DID_NOT_LOAD, { cause: { status: gapsRes.status } });
+      const gapsData = await gapsRes.json();
+      if (signal.aborted) return;
+      const nextGaps = gapsData.items || [];
 
-        const gapsRes = await fetch(`${apiBase()}/api/pilot/progression/gaps?athlete_id=${encodeURIComponent(athleteId)}`, {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-        });
-        // The status rides along on `cause` -- logged for diagnosis below, never rendered.
-        if (!gapsRes.ok) throw new Error(GAPS_DID_NOT_LOAD, { cause: { status: gapsRes.status } });
-        const gapsData = await gapsRes.json();
-        setGaps(gapsData.items || []);
+      const assignRes = await fetch(`${apiBase()}/api/pilot/progression/assignments?athlete_id=${encodeURIComponent(athleteId)}`, {
+        method: 'GET',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        signal,
+      });
+      if (signal.aborted) return;
+      if (!assignRes.ok) throw new Error(DRILLS_DID_NOT_LOAD, { cause: { status: assignRes.status } });
+      const assignData = await assignRes.json();
+      if (signal.aborted) return;
+      // Read before either is set, so the list is never drawn with its
+      // assignments and without the shape that orders them.
+      const issuedWorkouts = readDatedWorkouts(assignData.workouts);
+      const nextAssignments = assignData.items || [];
 
-        const assignRes = await fetch(`${apiBase()}/api/pilot/progression/assignments?athlete_id=${encodeURIComponent(athleteId)}`, {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-        });
-        if (!assignRes.ok) throw new Error(DRILLS_DID_NOT_LOAD, { cause: { status: assignRes.status } });
-        const assignData = await assignRes.json();
-        // Read before either is set, so the list is never drawn with its
-        // assignments and without the shape that orders them.
-        const issuedWorkouts = readDatedWorkouts(assignData.workouts);
-        setAssignments(assignData.items || []);
-        setWorkouts(issuedWorkouts);
-
-        if ((assignData.items || []).length > 0) {
-          const allCompletions: AssignmentCompletion[] = [];
-          const unread = new Set<string>();
-          for (const assignment of assignData.items) {
-            const compRes = await fetch(`${apiBase()}/api/pilot/progression/completions?assignment_id=${assignment.assignment_id}`, {
-              method: 'GET',
-              headers: { 'Content-Type': 'application/json' },
-              credentials: 'include',
-            });
-            if (compRes.ok) {
-              const compData = await compRes.json();
-              allCompletions.push(...(compData.items || []));
-            } else {
-              console.error({ event: 'athlete-progression-history-failed', status: compRes.status });
-              unread.add(assignment.assignment_id);
-            }
+      let nextCompletions: AssignmentCompletion[] = [];
+      let nextUnread = new Set<string>();
+      if (nextAssignments.length > 0) {
+        const allCompletions: AssignmentCompletion[] = [];
+        const unread = new Set<string>();
+        for (const assignment of assignData.items) {
+          const compRes = await fetch(`${apiBase()}/api/pilot/progression/completions?assignment_id=${assignment.assignment_id}`, {
+            method: 'GET',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            signal,
+          });
+          if (signal.aborted) return;
+          if (compRes.ok) {
+            const compData = await compRes.json();
+            if (signal.aborted) return;
+            allCompletions.push(...(compData.items || []));
+          } else {
+            console.error({ event: 'athlete-progression-history-failed', status: compRes.status });
+            unread.add(assignment.assignment_id);
           }
-          setCompletions(allCompletions);
-          setHistoryUnread(unread);
-        } else {
-          setCompletions([]);
-          setHistoryUnread(new Set());
         }
-      } catch (err) {
-        // Logged, not displayed -- the status and the stack stay available to
-        // whoever is debugging the gym's tablet.
-        console.error({ event: 'athlete-progression-load-failed', error: err });
+        nextCompletions = allCompletions;
+        nextUnread = unread;
+      }
+      // Everything lands together after the last await, so a re-read that fails or is replaced
+      // part-way never leaves new assignments beside the previous completions.
+      setGaps(nextGaps);
+      setAssignments(nextAssignments);
+      setWorkouts(issuedWorkouts);
+      setCompletions(nextCompletions);
+      setHistoryUnread(nextUnread);
+      loadedOnceRef.current = true;
+    } catch (err) {
+      if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+      // Logged, not displayed -- the status and the stack stay available to
+      // whoever is debugging the gym's tablet.
+      console.error({ event: 'athlete-progression-load-failed', error: err });
+      // A failed RE-read keeps the good screen as it was, with no alert over data that read fine.
+      if (!loadedOnceRef.current) {
         setErrorMessage(err instanceof Error && ATHLETE_LOAD_COPY.has(err.message) ? err.message : SCREEN_DID_NOT_LOAD);
         setLoadFailed(true);
-      } finally {
-        setLoading(false);
       }
-    };
-
-    void fetchData();
+    } finally {
+      // An aborted read hands the screen to the read that replaced it.
+      if (!signal.aborted) setLoading(false);
+    }
   }, [athleteId, reloadToken]);
+  useRereadOnReturn(readPage);
 
   // The athlete's own gap justification, through the route as it is (the athlete's session is the
   // only athlete it will answer for). A gap with no sentence has no "Why" control; nothing is made up.
-  useEffect(() => {
+  // Read again after a log (a new gap arrives with its reason, a failed first read is retried) and
+  // when the screen comes back into view (21C-F5).
+  const readWhy = useCallback(async (signal: AbortSignal) => {
     if (!athleteId) return;
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(
-          `${apiBase()}/api/pilot/progression/gap-justification?athlete_id=${encodeURIComponent(athleteId)}`,
-          { credentials: 'include', signal: controller.signal },
-        );
-        if (controller.signal.aborted) return;
-        if (!response.ok) throw new Error('gap justification refused');
-        const payload = (await response.json()) as { items?: Array<{ gap_id?: string; explanation?: string }> };
-        if (controller.signal.aborted) return;
-        const sentences: Record<string, string> = {};
-        for (const item of payload.items ?? []) {
-          if (typeof item.gap_id === 'string' && typeof item.explanation === 'string' && item.explanation) {
-            sentences[item.gap_id] = item.explanation;
-          }
+    void reloadToken;
+    try {
+      const response = await fetch(
+        `${apiBase()}/api/pilot/progression/gap-justification?athlete_id=${encodeURIComponent(athleteId)}`,
+        { credentials: 'include', signal },
+      );
+      if (signal.aborted) return;
+      if (!response.ok) throw new Error('gap justification refused');
+      const payload = (await response.json()) as { items?: Array<{ gap_id?: string; explanation?: string }> };
+      if (signal.aborted) return;
+      const sentences: Record<string, string> = {};
+      for (const item of payload.items ?? []) {
+        if (typeof item.gap_id === 'string' && typeof item.explanation === 'string' && item.explanation) {
+          sentences[item.gap_id] = item.explanation;
         }
-        setWhy({ athleteId, sentences });
-      } catch (err) {
-        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
-        console.error({ event: 'athlete-gap-justification-failed', error: err });
-        setWhy({ athleteId, sentences: null });
       }
-    })();
-    return () => controller.abort();
-  }, [athleteId]);
+      setWhy({ athleteId, sentences });
+    } catch (err) {
+      if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+      console.error({ event: 'athlete-gap-justification-failed', error: err });
+      // A failed re-read keeps the reasons already read for this athlete.
+      setWhy((current) => (current.athleteId === athleteId && current.sentences ? current : { athleteId, sentences: null }));
+    }
+  }, [athleteId, reloadToken]);
+  useRereadOnReturn(readWhy);
 
   const handleLogCompletion = async (assignmentId: string) => {
     if (!athleteId || logBusyRef.current) return;
@@ -533,6 +568,7 @@ export default function AthleteProgressionIntelligencePage() {
       setLoggingAssignmentId(null);
       setLogReps('');
       setLogNotes('');
+      setErrorMessage(null);
       setReloadToken((t) => t + 1);
     } catch (err) {
       // Logged, not displayed.
@@ -1101,7 +1137,7 @@ export default function AthleteProgressionIntelligencePage() {
         )}
 
         <div className={openedAssignment ? 'hidden' : undefined}>
-          <SkillProgressionPath />
+          <SkillProgressionPath reloadToken={reloadToken} />
         </div>
       </div>
     </RoleStandaloneView>

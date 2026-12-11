@@ -2159,3 +2159,45 @@ describe('the notes a sparring-level card answers with', () => {
     expect(screen.queryByTestId('cards-app-notes')).toBeNull();
   });
 });
+
+// TRAIN-2 PR b (22C-F1, 20C-F1, 22C-F2): the Cards page says the reps as logged, a disputed
+// completion can be verified, and a verified one can be disputed, through the same call.
+describe('TRAIN-2: reps, Verify on a disputed row, Dispute on a verified row', () => {
+  const comp = (id: string, status: string, reps: number | null) => ({
+    completion_id: id, completed_at: '2026-08-21T09:00:00Z', reps_completed: reps, notes: '',
+    verification_status: status, verified_at: null,
+  });
+  const GROUP = {
+    ...CARD_GROUP,
+    cards: [{ ...CARD_GROUP.cards[0], completions: [comp('c-zero', 'pending', 0), comp('c-blank', 'disputed', null), comp('c-ten', 'verified', 10)] }],
+  };
+
+  test('each completion says its reps: 0 reads Reps: 0, a blank reads Reps not given', async () => {
+    installFetch({ cardsList: [GROUP] });
+    await act(async () => { render(<CoachCardsPage />); });
+    const lines = (await screen.findAllByTestId('completion-reps')).map((n) => n.textContent);
+    expect(lines).toEqual(['Reps: 0', 'Reps not given', 'Reps: 10']);
+  });
+
+  test('disputed offers Verify only, verified offers Dispute only; each posts through the existing completions call', async () => {
+    const calls = installFetch({ cardsList: [GROUP] });
+    await act(async () => { render(<CoachCardsPage />); });
+    await screen.findAllByTestId('completion-reps');
+    // pending: Verify + Dispute; disputed: Verify; verified: Dispute.
+    expect(screen.getAllByRole('button', { name: 'Verify' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Dispute' })).toHaveLength(2);
+    const disputedRow = screen.getByText('Reps not given').closest('div')!.parentElement as HTMLElement;
+    await act(async () => { fireEvent.click(within(disputedRow).getByRole('button', { name: 'Verify' })); });
+    const verifiedRow = screen.getByText('Reps: 10').closest('div')!.parentElement as HTMLElement;
+    await act(async () => { fireEvent.click(within(verifiedRow).getByRole('button', { name: 'Dispute' })); });
+    await waitFor(() => {
+      const bodies = calls
+        .filter((c) => c.url.includes('/api/pilot/progression/completions') && c.init?.method === 'POST')
+        .map((c) => JSON.parse(String(c.init!.body)));
+      expect(bodies).toEqual([
+        { completion_id: 'c-blank', athlete_id: 'ath-1', verify: true, verified: true },
+        { completion_id: 'c-ten', athlete_id: 'ath-1', verify: true, verified: false },
+      ]);
+    });
+  });
+});
