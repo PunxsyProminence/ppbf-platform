@@ -2,13 +2,15 @@
 // catalog. Named test for this PR; db is mocked, so the refusals are the
 // module's own, not the database's.
 
-import { queryOne } from './db';
+import { query, queryOne } from './db';
 import { ValidationError } from './errors';
 import { createMembership } from './programMemberships';
 import { startPhase } from './programPhases';
 import { resolveProgramName } from './programs';
 
 jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
+
+const mockQuery = query as jest.Mock;
 
 const mockQueryOne = queryOne as jest.Mock;
 
@@ -86,11 +88,11 @@ describe('phases name only programs in the list (26D-F7)', () => {
   test('the phase is stored under the catalog spelling', async () => {
     mockQueryOne
       .mockResolvedValueOnce(ACTIVE) // resolve
-      .mockResolvedValueOnce(null) // no open phase
       .mockResolvedValueOnce({ phase_id: 'p' }) // insert
       .mockResolvedValueOnce({ phase_id: 'p' }); // getPhase
+    mockQuery.mockResolvedValueOnce([]); // no open phase
     await startPhase(input);
-    expect(mockQueryOne.mock.calls[1][1]).toEqual(['org-1', 'Junior Boxing']);
-    expect(mockQueryOne.mock.calls[2][1][2]).toBe('Junior Boxing');
+    expect(mockQuery.mock.calls[0][1]).toEqual(['org-1', 'Junior Boxing']);
+    expect(mockQueryOne.mock.calls[1][1][2]).toBe('Junior Boxing');
   });
 });

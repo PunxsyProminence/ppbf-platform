@@ -61,14 +61,16 @@ export async function startPhase(input: {
 }): Promise<ProgramPhaseRow | null> {
   // Names come from the gym's program list; an unknown one is refused.
   const programName = await resolveProgramName(input.organizationId, input.programName, { refuseArchived: false });
-  const open = await queryOne<{ phase_id: string; started_on: string }>(
+  // Older rows may hold a variant spelling ('junior boxing'); every open
+  // phase of this program by the catalog's own key is the one being replaced.
+  const openPhases = await query<{ phase_id: string; started_on: string }>(
     `select phase_id, started_on::text as started_on from pilot.program_phases
-     where organization_id = $1 and program_name = $2 and ended_on is null`,
+     where organization_id = $1 and lower(btrim(program_name)) = lower(btrim($2)) and ended_on is null`,
     [input.organizationId, programName],
   );
 
-  if (open) {
-    if (input.startedOn <= open.started_on) return null;
+  if (openPhases.some((open) => input.startedOn <= open.started_on)) return null;
+  for (const open of openPhases) {
     await queryOne(
       `update pilot.program_phases
        set ended_on = ($3::date - 1), updated_at = now()

@@ -282,6 +282,23 @@ describe('program phases migration', () => {
 // -- none of which a raw-SQL insert can exercise, because none of it is a
 // database constraint.
 describe('the real program-phase lifecycle against real rows', () => {
+  test('an open phase stored under a variant spelling is closed by a new phase for the catalog name', async () => {
+    const client = await freshDatabase('phases_legacy_spelling');
+    activeClient = client;
+    try {
+      await client.query(migrationSql);
+      await seedPrograms(client);
+      await insertPhase(client, 'ph-legacy', { program_name: 'youth boxing', started_on: '2026-01-01' });
+      const next = await startPhase({
+        organizationId: ORG_ID, programName: 'Youth Boxing', phaseName: 'Prep', startedOn: '2026-03-01', createdByAccountId: ADMIN_ID,
+      });
+      expect(next).toMatchObject({ program_name: 'Youth Boxing', ended_on: null });
+      await expect(getPhase(ORG_ID, 'ph-legacy')).resolves.toMatchObject({ ended_on: '2026-02-28' });
+    } finally {
+      await client.end();
+    }
+  });
+
   test('a name outside the gym list is refused with nothing written; a case variant is stored as the catalog spelling', async () => {
     const client = await freshDatabase('phases_names');
     activeClient = client;
