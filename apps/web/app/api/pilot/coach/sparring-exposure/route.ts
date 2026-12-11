@@ -454,6 +454,7 @@ export async function POST(request: NextRequest) {
         ...entry,
         organizationId: principal.organizationId,
         supervisingCoachAccountId: principal.accountId,
+        actorRole: principal.role,
       });
       // After the save, never before: a cap can only warn.
       const check = await capCheck(actorOf(principal), entry.athleteId, saved.session_date ?? gymToday(), {

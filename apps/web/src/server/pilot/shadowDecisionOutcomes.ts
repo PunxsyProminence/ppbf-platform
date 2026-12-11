@@ -1,6 +1,8 @@
 import { query, withTransaction } from './db';
 import { ValidationError } from './errors';
 import { writeShadowAuditEntry } from './shadowAuditEntries';
+import { COACH_DECISION_RECOMMENDATION_TYPE, decisionOutcomeEffectiveness } from './shadowLearningLoop';
+import { recordRecommendationEffectiveness } from './shadowMetrics';
 
 export type ShadowDecisionMatchState = 'match' | 'partial' | 'miss' | 'confounded';
 
@@ -39,9 +41,12 @@ export async function evaluateDecisionOutcome(input: {
   evaluatedByRole: string;
 }): Promise<ShadowDecisionOutcomeRow> {
   return withTransaction(async (client) => {
+    // FOR UPDATE: two evaluations of one decision queue behind each other, so
+    // the effectiveness row below is replaced, never doubled (17F-F5).
     const decision = await client.query<{ decision_id: string; athlete_id: string }>(
       `select decision_id, athlete_id from pilot.shadow_decisions
-       where organization_id = $1 and decision_id = $2`,
+       where organization_id = $1 and decision_id = $2
+       for update`,
       [input.organizationId, input.decisionId],
     );
     if (decision.rows.length === 0) {
@@ -100,6 +105,30 @@ export async function evaluateDecisionOutcome(input: {
     if (!row) {
       throw new Error('Unable to record SHADOW decision outcome.');
     }
+
+    /*
+     * THE OUTCOME FEEDS LEARNING AND THE METRICS (SHADOW-1 17F-F5; Jason,
+     * 2026-12-10: "A: Feed learning (Recommended)"; OVERWATCH Q1 A on #2575).
+     * One human-reviewed effectiveness row per decision, the latest evaluation
+     * replacing the one before, as one feedback has one row; every outcome row
+     * above is kept. Same client, same transaction: if this write fails the
+     * outcome is refused, so an outcome is never recorded uncounted. The row
+     * carries no athlete id, notes or observation ids.
+     */
+    await client.query(
+      `delete from pilot.shadow_recommendation_effectiveness
+       where organization_id = $1 and recommendation_type = $2 and recommendation_id = $3`,
+      [input.organizationId, COACH_DECISION_RECOMMENDATION_TYPE, row.decision_id],
+    );
+    await recordRecommendationEffectiveness(
+      decisionOutcomeEffectiveness({
+        organizationId: input.organizationId,
+        decisionId: row.decision_id,
+        matchState: row.match_state,
+        evaluatedByAccountId: input.evaluatedByAccountId,
+      }),
+      client,
+    );
 
     await writeShadowAuditEntry(client, {
       organizationId: input.organizationId,

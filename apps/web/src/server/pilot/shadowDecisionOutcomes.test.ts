@@ -69,7 +69,9 @@ describe('evaluateDecisionOutcome', () => {
     });
 
     expect(result.match_state).toBe('match');
-    expect(clientQuery).toHaveBeenCalledTimes(3);
+    // decision (locked), id check, outcome insert, then the decision's
+    // effectiveness row replaced: delete and insert (17F-F5).
+    expect(clientQuery).toHaveBeenCalledTimes(5);
     // The id check is scoped to the decision's own organization and athlete.
     expect(clientQuery.mock.calls[1][1]).toEqual(['org-1', 'ath-1', ['obs-1', 'obs-2']]);
     expect(mockWriteAudit).toHaveBeenCalledTimes(1);
@@ -95,6 +97,121 @@ describe('evaluateDecisionOutcome', () => {
 
     expect(clientQuery).toHaveBeenCalledTimes(2);
     expect(mockWriteAudit).not.toHaveBeenCalled();
+  });
+});
+
+/*
+ * SHADOW-1 17F-F5 (Jason, 2026-12-10: "A: Feed learning (Recommended)";
+ * OVERWATCH Q1 A on #2575): a recorded outcome feeds the learning record and
+ * the metrics -- one human-reviewed coach_decision effectiveness row per
+ * decision, written in the outcome's own transaction under FOR UPDATE.
+ */
+describe('a recorded outcome feeds the learning record and the metrics (17F-F5)', () => {
+  const input = (overrides: Record<string, unknown> = {}) => ({
+    organizationId: 'org-1',
+    decisionId: 'dec-1',
+    observationIds: [] as string[],
+    matchState: 'match' as const,
+    evaluatedByAccountId: 'coach-1',
+    evaluatedByRole: 'coach',
+    ...overrides,
+  });
+
+  function transactionAnswering(matchState: string, failEffectiveness = false) {
+    const clientQuery = jest.fn(async (sql: string, params?: unknown[]) => {
+      void params;
+      const text = String(sql);
+      if (text.includes('from pilot.shadow_decisions')) return { rows: [{ decision_id: 'dec-1', athlete_id: 'ath-1' }] };
+      if (text.includes('insert into pilot.shadow_decision_outcomes')) {
+        return { rows: [outcomeRow({ match_state: matchState, observation_ids: [] })] };
+      }
+      if (failEffectiveness && text.includes('INSERT INTO pilot.shadow_recommendation_effectiveness')) {
+        throw new Error('effectiveness write failed');
+      }
+      return { rows: [] };
+    });
+    mockWithTransaction.mockImplementation(async (callback) => callback({ query: clientQuery } as never));
+    return clientQuery;
+  }
+
+  const sqlOf = (clientQuery: jest.Mock) => clientQuery.mock.calls.map(([sql]) => String(sql).replace(/\s+/g, ' '));
+
+  test('the decision is locked, its earlier row removed, and one row written, all on the transaction client, in that order', async () => {
+    const clientQuery = transactionAnswering('match');
+
+    await evaluateDecisionOutcome(input());
+
+    const sql = sqlOf(clientQuery);
+    expect(sql[0]).toMatch(/from pilot\.shadow_decisions .*for update$/);
+    const outcomeAt = sql.findIndex((text) => text.includes('insert into pilot.shadow_decision_outcomes'));
+    const removeAt = sql.findIndex((text) => text.startsWith('delete from pilot.shadow_recommendation_effectiveness'));
+    const writeAt = sql.findIndex((text) => text.includes('INSERT INTO pilot.shadow_recommendation_effectiveness'));
+    expect(outcomeAt).toBeGreaterThan(0);
+    expect(removeAt).toBeGreaterThan(outcomeAt);
+    expect(writeAt).toBeGreaterThan(removeAt);
+    expect(sql.filter((text) => text.includes('INSERT INTO pilot.shadow_recommendation_effectiveness'))).toHaveLength(1);
+    expect(sql[removeAt]).toContain('organization_id = $1 and recommendation_type = $2 and recommendation_id = $3');
+    expect(clientQuery.mock.calls[removeAt][1]).toEqual(['org-1', 'coach_decision', 'dec-1']);
+    // Nothing goes around the transaction.
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['match', 'improved', 1],
+    ['partial', 'neutral', 0.5],
+    ['miss', 'degraded', 0],
+    ['confounded', 'unknown', null],
+  ] as const)('%s is stored as %s with score %s, human-reviewed, keyed by the decision, with no feedback', async (matchState, outcome, score) => {
+    const clientQuery = transactionAnswering(matchState);
+
+    await evaluateDecisionOutcome(input({ matchState }));
+
+    const write = clientQuery.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO pilot.shadow_recommendation_effectiveness'));
+    expect(write).toBeDefined();
+    // (organization_id, account_id, feedback_id, recommendation_id,
+    //  recommendation_type, outcome, effectiveness_score,
+    //  verification_state, human_review_required)
+    expect(write![1]).toEqual(['org-1', 'coach-1', null, 'dec-1', 'coach_decision', outcome, score, 'human_reviewed', false]);
+  });
+
+  test('the row carries no athlete id, notes or observation ids', async () => {
+    const clientQuery = transactionAnswering('match');
+
+    await evaluateDecisionOutcome(input({ observationIds: [], notes: 'Kept the private note here.' }));
+
+    const write = clientQuery.mock.calls.find(([sql]) => String(sql).includes('INSERT INTO pilot.shadow_recommendation_effectiveness'));
+    const wire = JSON.stringify(write![1]);
+    expect(wire).not.toContain('ath-1');
+    expect(wire).not.toContain('Kept the private note');
+  });
+
+  test('a failed effectiveness write refuses the outcome: the error leaves the transaction and no audit entry is written', async () => {
+    transactionAnswering('match', true);
+
+    await expect(evaluateDecisionOutcome(input())).rejects.toThrow('effectiveness write failed');
+
+    expect(mockWriteAudit).not.toHaveBeenCalled();
+  });
+
+  test('a refused observation id writes no effectiveness row', async () => {
+    const clientQuery = jest.fn()
+      .mockResolvedValueOnce({ rows: [{ decision_id: 'dec-1', athlete_id: 'ath-1' }] })
+      .mockResolvedValueOnce({ rows: [{ matched: 0 }] });
+    mockWithTransaction.mockImplementation(async (callback) => callback({ query: clientQuery } as never));
+
+    await expect(evaluateDecisionOutcome(input({ observationIds: ['obs-foreign'] }))).rejects.toMatchObject({ status: 400 });
+
+    expect(sqlOf(clientQuery).some((text) => text.includes('shadow_recommendation_effectiveness'))).toBe(false);
+  });
+
+  test('a decision outside this organization writes no effectiveness row', async () => {
+    const clientQuery = jest.fn().mockResolvedValue({ rows: [] });
+    mockWithTransaction.mockImplementation(async (callback) => callback({ query: clientQuery } as never));
+
+    await expect(evaluateDecisionOutcome(input({ organizationId: 'org-2' }))).rejects.toThrow('Decision not found');
+
+    expect(clientQuery).toHaveBeenCalledTimes(1);
+    expect(clientQuery.mock.calls[0][1]).toEqual(['org-2', 'dec-1']);
   });
 });
 

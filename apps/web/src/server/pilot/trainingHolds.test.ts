@@ -541,6 +541,97 @@ describe('flagContactDuringHold (the REGRESS rung)', () => {
   });
 });
 
+// Lane OBS-1 PR b (18D-F5; Jason "A: Same flags"; Overwatch Q1-Q3 A on #2574).
+describe('flagContactDuringHold for a staff-recorded sparring entry', () => {
+  function entry(contactStage: string | null, sparringType = 'hard') {
+    return flagContactDuringHold({
+      organizationId: 'org-1',
+      athleteId: 'ATH-1',
+      sparringEntry: { sparringType, contactStage, sessionDay: '2026-12-10' },
+      actorAccountId: 'acct-coach-1',
+      actorRole: 'coach',
+      contextId: 'sparring_exposure:activity:act-1',
+      observedAt: '2026-12-10T18:00:00.000Z',
+    });
+  }
+
+  test('an entry during a contact-covering hold raises the same high near miss, naming the entry', async () => {
+    mockQueryOne.mockResolvedValueOnce({ hold_id: 'hold-1', scope: 'contact_only' });
+
+    await expect(entry('controlled_sparring')).resolves.toEqual({ flagged: true, holdId: 'hold-1', scope: 'contact_only' });
+
+    expect(mockFindNearMiss).toHaveBeenCalledWith(
+      'org-1', 'ATH-1', 'contact_observation_during_training_hold', 'sparring_exposure:activity:act-1',
+    );
+    const near = mockFlagNearMiss.mock.calls[0][0];
+    expect(near).toMatchObject({ severity: 'high', detectedBy: 'system', detectedByAccountId: 'acct-coach-1', detectedByRole: 'coach' });
+    expect(near.description).toBe(
+      "Contact (staff-recorded sparring entry for gym day 2026-12-10, type 'hard', contact stage 'controlled_sparring') was logged for athlete ATH-1 "
+      + 'while a training hold covering contact is active (scope: contact_only). The record is kept -- refusing it '
+      + 'would only hide the contact -- but a person must look at why a held athlete took contact.',
+    );
+    expect(near.metadata).toEqual({
+      trigger: 'contact_observation_during_training_hold',
+      source: 'sparring_exposure',
+      sparring_type: 'hard',
+      contact_stage: 'controlled_sparring',
+      session_day: '2026-12-10',
+      hold_id: 'hold-1',
+      hold_scope: 'contact_only',
+      context_id: 'sparring_exposure:activity:act-1',
+      observed_at: '2026-12-10T18:00:00.000Z',
+    });
+  });
+
+  test('a blank stage counts as contact (Overwatch Q2 A)', async () => {
+    mockQueryOne.mockResolvedValueOnce({ hold_id: 'hold-1', scope: 'all_training' });
+
+    await expect(entry(null, 'play')).resolves.toMatchObject({ flagged: true });
+    expect(mockFlagNearMiss.mock.calls[0][0].description).toContain("type 'play', contact stage not recorded)");
+  });
+
+  test("stage 'none' never reads holds at all", async () => {
+    await expect(entry('none')).resolves.toEqual({ flagged: false });
+    expect(mockQueryOne).not.toHaveBeenCalled();
+    expect(mockFlagNearMiss).not.toHaveBeenCalled();
+  });
+
+  test('a later segment of the same session raises no second near miss', async () => {
+    mockQueryOne.mockResolvedValueOnce({ hold_id: 'hold-1', scope: 'all_training' });
+    mockFindNearMiss.mockResolvedValueOnce({ near_miss_id: 'nm-existing' } as never);
+
+    await expect(entry('open_sparring')).resolves.toMatchObject({ flagged: true });
+    expect(mockFlagNearMiss).not.toHaveBeenCalled();
+  });
+});
+
+describe("flagContactDuringHold on the adult's observation path is worded exactly as before", () => {
+  test('description and metadata', async () => {
+    mockQueryOne.mockResolvedValueOnce({ hold_id: 'hold-1', scope: 'contact_only' });
+
+    await flagContactDuringHold({
+      organizationId: 'org-1', athleteId: 'ATH-1', kind: 'contact_level', value: 2,
+      actorAccountId: 'acct-1', actorRole: 'athlete', contextId: 'ctx-1', observedAt: '2026-08-06T12:00:00Z',
+    });
+
+    const near = mockFlagNearMiss.mock.calls[0][0];
+    expect(near.description).toBe(
+      'Contact (contact_level) was logged for athlete ATH-1 while a training hold covering contact is active '
+      + '(scope: contact_only). The record is kept -- refusing it would only hide the contact -- but a person '
+      + 'must look at why a held athlete took contact.',
+    );
+    expect(near.metadata).toEqual({
+      trigger: 'contact_observation_during_training_hold',
+      observation_kind: 'contact_level',
+      observation_value: 2,
+      hold_id: 'hold-1',
+      hold_scope: 'contact_only',
+      context_id: 'ctx-1',
+      observed_at: '2026-08-06T12:00:00Z',
+    });
+  });
+});
+
 describe('module boundary', () => {
   test('the module source never mentions gym_status -- a hold is not a membership state', () => {
     // Two migrations already refused to overload gym_status with new
