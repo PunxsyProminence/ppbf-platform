@@ -229,4 +229,7 @@ test('a failed re-read shows the failed line for that session and keeps the othe
   await returnToTab();
   await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(1));
   expect(text()).toContain('Coach Lee');
+  // The review already drawn for the failed session stays on screen.
+  expect(text()).toContain('Coach Dana');
+  expect(text()).toContain('could not be refreshed');
 });

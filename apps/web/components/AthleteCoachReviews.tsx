@@ -18,7 +18,7 @@ import { useRereadOnReturn } from './useRereadOnReturn';
  */
 
 type Review = { reviewId: string; coachName: string; decision: string; notes: string; createdAt: string };
-type Read = { state: 'loading' } | { state: 'failed' } | { state: 'loaded'; reviews: Review[] };
+type Read = { state: 'loading' } | { state: 'failed' } | { state: 'loaded'; reviews: Review[]; refreshFailed?: boolean };
 
 function parseReviews(payload: unknown, sessionId: string): Review[] | null {
   if (typeof payload !== 'object' || payload === null) return null;
@@ -112,14 +112,20 @@ export function AthleteCoachReviews({ athleteId, sessions }: { athleteId: string
     await Promise.all(ids.map(async (id) => {
       const result = await readSession(id, signal);
       if (signal.aborted) return;
-      setHeld((prev) => ({ athleteId, reads: { ...(prev.athleteId === athleteId ? prev.reads : {}), [id]: result } }));
+      setHeld((prev) => {
+        const before = prev.athleteId === athleteId ? prev.reads : {};
+        // A failed re-read never erases a review already drawn: it stays, with the failed line beside it.
+        const held = before[id];
+        const next: Read = result.state === 'failed' && held?.state === 'loaded' ? { ...held, refreshFailed: true } : result;
+        return { athleteId, reads: { ...before, [id]: next } };
+      });
     }));
   }, [athleteId, visibleKey]);
   useRereadOnReturn(read);
 
   const reads = held.athleteId === athleteId ? held.reads : {};
   // The point moves only when every visible read loaded: a failed session's review must still be New when it loads later.
-  const settled = visible.length > 0 && visible.every((session) => reads[session.sessionId]?.state === 'loaded');
+  const settled = visible.length > 0 && visible.every((session) => { const r = reads[session.sessionId]; return r?.state === 'loaded' && !r.refreshFailed; });
   const drawnMax = (() => {
     let max = 0;
     for (const session of visible) {
@@ -152,6 +158,13 @@ export function AthleteCoachReviews({ athleteId, sessions }: { athleteId: string
         </li>,
       );
       continue;
+    }
+    if (read.refreshFailed) {
+      rows.push(
+        <li key={`${session.sessionId}:refresh-failed`}>
+          <p role="alert" className="t-body text-[color:var(--restricted-ink)]">Coach reviews{label ? ` for ${label}` : ''} could not be refreshed.</p>
+        </li>,
+      );
     }
     for (const review of read.reviews) {
       rows.push(
