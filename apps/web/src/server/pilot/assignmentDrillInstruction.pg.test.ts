@@ -887,7 +887,7 @@ describe('assignments that link to no reference instruction (real database)', ()
 
     // "Your gym wrote this drill" is provenance; the athlete is not told it.
     await expect(openAssignment(ORG_A, ASG_GYM, 'athlete')).resolves.toEqual({ state: 'unavailable' });
-    await expect(openAssignment(ORG_A, ASG_GYM, 'coach')).resolves.toEqual({ state: 'gym_written' });
+    await expect(openAssignment(ORG_A, ASG_GYM, 'coach')).resolves.toEqual({ state: 'gym_written', gym_cues: expect.anything() });
   });
 
   test('every reason there is nothing to open reaches the athlete as the same bytes, while staff keep the reasons', async () => {
