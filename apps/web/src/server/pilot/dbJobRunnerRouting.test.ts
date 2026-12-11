@@ -35,18 +35,12 @@ const read = (file: string): string => fs.readFileSync(path.join(WORKFLOWS, file
 const ALLOWED = fs.readFileSync(path.join(REPO_ROOT, 'infra/gh-runner/allowed-jobs.txt'), 'utf8')
   .split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
 
-const LATER_PR = 'Switched in a later PR of RUNNER-1 (docs/current/RUNNER1_PLAN_B.md, "PR split").';
 /** Allowed jobs still on GitHub's runner, and why. */
 const HELD: Record<string, string> = {
   'backup.yml:dump':
     'Installs its PostgreSQL client with sudo apt-get (backup.yml, "Install The Matching PostgreSQL Client"); '
     + 'sudo on the Azure runner is UNVERIFIED (infra/gh-runner/README.md). App Overwatch, Q1 on #2562: stays '
     + 'until a run log shows `sudo -n true` and an apt-get update from apt.postgresql.org succeeding there.',
-  'retention-cleanup.yml:sweep': LATER_PR,
-  'session-autoclose.yml:sweep': LATER_PR,
-  'run-checks.yml:check': LATER_PR,
-  'seed-reference-data.yml:seed': LATER_PR,
-  'release-one-approval.yml:production': LATER_PR,
 };
 
 /**
@@ -57,10 +51,21 @@ const HELD: Record<string, string> = {
 const WORK_IF: Record<string, string> = {
   'cleanup-test-logins.yml:report': "inputs.mode == 'report'",
   'cleanup-test-logins.yml:apply': "inputs.mode == 'apply'",
+  'run-checks.yml:check': "${{ inputs.check != 'list-check' }}",
 };
 
 /** The only keys a launch job may set (anything else, `if:`, `continue-on-error:` or `environment:` above all, changes when it runs or how it fails). */
 const LAUNCH_KEYS = new Set(['needs', 'runs-on', 'timeout-minutes', 'outputs', 'steps']);
+
+/**
+ * The two launches with one more key, each written out in full (PR b3, plan shapes D and E):
+ * - run-checks.yml: `check`'s own `if:`, so a list-check dispatch starts no runner;
+ * - seed-reference-data.yml: `seed`'s own permissions, because the file's top level grants no id-token.
+ */
+const LAUNCH_EXTRA: Record<string, Record<string, string>> = {
+  'run-checks.yml:launch': { if: "    if: ${{ inputs.check != 'list-check' }}\n" },
+  'seed-reference-data.yml:launch': { permissions: '    permissions:\n      id-token: write\n      contents: read\n    outputs:\n' },
+};
 
 /** PR b1: the six shape-A jobs (target + confirm_target, environment named by target). */
 const B1 = [
@@ -194,7 +199,7 @@ describe('every allowed database job takes its runner from a launch job, unless 
       expect({ entry, allowed: ALLOWED.includes(entry) }).toEqual({ entry, allowed: true });
       expect(why.length).toBeGreaterThan(20);
     }
-    expect(routed.length).toBeGreaterThanOrEqual(22);
+    expect(routed.length).toBeGreaterThanOrEqual(27);
   });
 
   it.each(routed)('%s', (entry) => {
@@ -225,8 +230,9 @@ describe('every allowed database job takes its runner from a launch job, unless 
 });
 
 describe('every launch job has the pilot\'s shape', () => {
-  it('finds the launch jobs (the pilots\' five, PR a\'s four, b1\'s six, b2\'s six)', () => {
-    expect(LAUNCHES.length).toBeGreaterThanOrEqual(21);
+  it('finds the launch jobs (the pilots\' five, PR a\'s four, b1\'s six, b2\'s six, b3\'s five)', () => {
+    expect(LAUNCHES.length).toBeGreaterThanOrEqual(26);
+    for (const label of Object.keys(LAUNCH_EXTRA)) expect(LAUNCHES.map(([l]) => l)).toContain(label);
   });
 
   it.each(LAUNCHES.map(([label, f]) => [label, f]))('%s: after every work job in its file', (_label, file) => {
@@ -235,12 +241,14 @@ describe('every launch job has the pilot\'s shape', () => {
     expect(names.slice(firstLaunch).every(isLaunch)).toBe(true);
   });
 
-  it.each(LAUNCHES)('%s: GitHub\'s runner, 12 minutes, no environment, no other job keys, no continue-on-error, the fallback, exactly five steps', (_label, _file, block) => {
+  it.each(LAUNCHES)('%s: GitHub\'s runner, 12 minutes, no environment, no other job keys, no continue-on-error, the fallback, exactly five steps', (label, _file, block) => {
     expect(key(block, 'runs-on')).toBe('ubuntu-latest');
     expect(key(block, 'timeout-minutes')).toBe('12');
     expect(block).not.toMatch(/^ {4}environment:/m);
     expect(block).toContain(`      runs-on: \${{ steps.azure.outputs.runs-on || '"ubuntu-latest"' }}\n`);
-    expect([...block.matchAll(/^ {4}([a-z-]+):/gm)].map((m) => m[1]).filter((k) => !LAUNCH_KEYS.has(k))).toEqual([]);
+    const extra = LAUNCH_EXTRA[label] ?? {};
+    expect([...block.matchAll(/^ {4}([a-z-]+):/gm)].map((m) => m[1]).filter((k) => !LAUNCH_KEYS.has(k)).sort()).toEqual(Object.keys(extra).sort());
+    for (const text of Object.values(extra)) expect(block).toContain(text);
     expect(block).not.toContain('continue-on-error');
     // Exactly five step items, every one named: an unnamed `- run:` added at the end is a sixth.
     expect(block.match(/^ {6}- /gm)).toHaveLength(STEP_NAMES.length);
@@ -365,5 +373,93 @@ describe('PR b2: the other five shape-A jobs, and check-database (shape B)', () 
     const { env, script } = route(jobBlocks(text).get('launch') ?? '');
     expect(Object.keys(env)).toEqual(['SWITCH']);
     expect(script).toContain('if [ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then');
+  });
+});
+
+describe('PR b3: the scheduled sweeps, run-checks, seed-reference-data and release-one-approval', () => {
+  const B3 = [
+    'retention-cleanup.yml:sweep',
+    'session-autoclose.yml:sweep',
+    'run-checks.yml:check',
+    'seed-reference-data.yml:seed',
+    'release-one-approval.yml:production',
+  ];
+  const RUNS_ON = '    runs-on: ${{ fromJSON(needs.launch.outputs.runs-on) }}\n';
+
+  it.each(B3)('%s: allow-listed, its launch not; the launch is last and declares no environment', (entry) => {
+    const [file] = entry.split(':');
+    expect(ALLOWED).toContain(entry);
+    expect(ALLOWED).not.toContain(`${file}:launch`);
+    const jobs = jobBlocks(read(file));
+    expect([...jobs.keys()].at(-1)).toBe('launch');
+    expect(jobs.get('launch')).not.toMatch(/^ {4}environment:/m);
+  });
+
+  it.each(['retention-cleanup.yml', 'session-autoclose.yml'])('%s (shape C): a scheduled sweep with no environment; the route is the switch and main only', (file) => {
+    const text = read(file);
+    const jobs = jobBlocks(text);
+    expect([...jobs.keys()]).toEqual(['sweep', 'launch']);
+    expect(text).toContain(`\njobs:\n  sweep:\n    needs: launch\n${RUNS_ON}`);
+    expect(text).toMatch(/^ {2}schedule:\n/m);
+    expect(text).not.toMatch(/^ {4}environment:/m);
+    const launch = jobs.get('launch') ?? '';
+    expect(launch).not.toMatch(/^ {4}(needs|if|permissions):/m);
+    const { env, script } = route(launch);
+    expect(Object.keys(env)).toEqual(['SWITCH']);
+    expect(script).toContain('if [ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then');
+    // A scheduled run's ref is the default branch.
+    expect(runRoute(script, { SWITCH: 'true', GITHUB_REF: 'refs/heads/main' })).toBe('azure=true');
+  });
+
+  it('run-checks.yml (shape D): the launch carries check\'s own if, so a list-check dispatch starts no runner; no confirm_target', () => {
+    const text = read('run-checks.yml');
+    const jobs = jobBlocks(text);
+    expect([...jobs.keys()]).toEqual(['list-check', 'contested-overlap', 'check', 'launch']);
+    const check = jobs.get('check') ?? '';
+    const launch = jobs.get('launch') ?? '';
+    expect(check).toContain(`  check:\n    needs: launch\n    if: \${{ inputs.check != 'list-check' }}\n    environment: \${{ inputs.target }}\n${RUNS_ON}`);
+    expect(key(launch, 'if')).toBe(key(check, 'if'));
+    expect(launch).not.toMatch(/^ {4}(needs|permissions):/m);
+    expect(text).not.toMatch(/^ {6}confirm_target:/m);
+    expect(Object.keys(route(launch).env)).toEqual(['SWITCH']);
+    // The jobs that never reach a database do not wait for the launch.
+    for (const job of ['list-check', 'contested-overlap']) expect(needsOf(jobs.get(job) ?? '')).toEqual([]);
+  });
+
+  it('seed-reference-data.yml (shape E): the launch waits for seed-validate, carries seed\'s permissions, and checks confirm_target', () => {
+    const text = read('seed-reference-data.yml');
+    const jobs = jobBlocks(text);
+    expect([...jobs.keys()]).toEqual(['seed-validate', 'seed', 'launch']);
+    const seed = jobs.get('seed') ?? '';
+    const launch = jobs.get('launch') ?? '';
+    expect(needsOf(seed)).toEqual(['seed-validate', 'launch']);
+    expect(seed).toContain(RUNS_ON);
+    expect(needsOf(launch)).toEqual(['seed-validate']);
+    // The top level grants no id-token, which is why the launch needs its own.
+    expect(text).toContain('\npermissions:\n  contents: read\n\n');
+    const perms = (block: string) => /^ {4}permissions:\n((?: {6}.+\n)+)/m.exec(block)?.[1];
+    expect(perms(launch)).toBe('      id-token: write\n      contents: read\n');
+    expect(perms(launch)).toBe(perms(seed));
+    expect(launch).not.toMatch(/^ {4}if:/m);
+    expect(route(launch).script).toContain('[ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$TARGET" = "$CONFIRM_TARGET" ]; then');
+    // seed-validate still reads no secret and declares no environment.
+    expect(jobs.get('seed-validate')).not.toMatch(/\$\{\{[^}]*secrets/);
+    expect(jobs.get('seed-validate')).not.toMatch(/^ {4}environment:/m);
+    expect(text.match(/^ {4}environment:/gm)).toHaveLength(1);
+  });
+
+  it('release-one-approval.yml (shape F): the launch starts after staging; production waits for both; one approval, on production', () => {
+    const text = read('release-one-approval.yml');
+    const jobs = jobBlocks(text);
+    expect([...jobs.keys()]).toEqual(['staging', 'production', 'launch']);
+    const production = jobs.get('production') ?? '';
+    const launch = jobs.get('launch') ?? '';
+    expect(production).toContain(`  production:\n    needs: [staging, launch]\n${RUNS_ON}`);
+    expect(key(production, 'environment')).toBe('production');
+    expect(key(jobs.get('staging') ?? '', 'runs-on')).toBe('ubuntu-latest');
+    expect(needsOf(launch)).toEqual(['staging']);
+    expect(launch).not.toMatch(/^ {4}(if|permissions):/m);
+    expect(Object.keys(route(launch).env)).toEqual(['SWITCH']);
+    expect([...text.matchAll(/^ {4}environment: (.+)$/gm)].map((m) => m[1])).toEqual(['staging', 'production']);
   });
 });
