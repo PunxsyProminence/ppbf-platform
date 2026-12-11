@@ -55,6 +55,9 @@ export async function POST(request: NextRequest) {
 
     // The bout side refuses a body over this limit on every linked bout, and
     // nothing edits the body after the save, so it is refused here (25C-F7).
+    if (body.sanctioning_body != null && typeof body.sanctioning_body !== 'string') {
+      throw new ValidationError('Unsupported sanctioning_body: text only');
+    }
     const sanctioningBody = typeof body.sanctioning_body === 'string' ? body.sanctioning_body.trim() : undefined;
     if (sanctioningBody && sanctioningBody.length > SANCTIONING_BODY_MAX) {
       throw new ValidationError(`Unsupported sanctioning_body: no longer than ${SANCTIONING_BODY_MAX} characters`);

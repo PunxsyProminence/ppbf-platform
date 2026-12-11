@@ -138,9 +138,10 @@ export async function setCompetitionStatus(input: {
     // The row stays locked through the move. A bout being recorded into this
     // competition reads it `for share` (boutRecords.ts), which this lock
     // conflicts with, so a cancel and a bout at the same moment cannot both
-    // commit: one waits for the other. `no key` (App Overwatch on #2328): an
-    // entry added meanwhile takes only the foreign key's `for key share` on
-    // this row, and does not wait.
+    // commit: one waits for the other. `no key` (App Overwatch on #2328) keeps a
+    // foreign-key insert's `for key share` from waiting; an entry add and a
+    // first result now read the row `for share` themselves (COMP-1), so they
+    // wait for this move and then read the true status.
     const current = (await client.query<CompetitionRow>(
       `select ${COMPETITION_FIELDS} from pilot.external_competitions
        where organization_id = $1 and competition_id = $2
@@ -271,7 +272,7 @@ export async function recordEntryResult(input: {
          join pilot.external_competitions c
            on c.organization_id = e.organization_id and c.competition_id = e.competition_id
         where e.organization_id = $1 and e.entry_id = $2 and e.status = 'entered'
-          for update of e
+          for update of e for share of c
      ), written as (
        update pilot.external_competition_entries e
           set result = $3, lesson_note = $4, updated_at = now()
@@ -286,7 +287,6 @@ export async function recordEntryResult(input: {
   if (row.blocked) {
     throw new ValidationError('Unsupported entry_id: the competition was cancelled, so a first result cannot be recorded');
   }
-  if (!row) return null;
 
   const listed = await listCompetitionEntries(input.organizationId, row.competition_id);
   return listed.find((entry) => entry.entry_id === input.entryId) ?? null;
