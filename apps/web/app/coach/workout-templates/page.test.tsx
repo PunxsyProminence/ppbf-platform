@@ -1802,6 +1802,7 @@ describe('issue to athlete', () => {
 
         await issueTo();
         await screen.findByRole('alert');
+        expect(window.sessionStorage.length).toBe(1);
         cleanup(); // the reload: the old page and its in-memory keys are gone
 
         // A reload: a fresh page, a fresh in-memory Map, the same tab.
@@ -1843,6 +1844,31 @@ describe('issue to athlete', () => {
           getItem.mockRestore();
           setItem.mockRestore();
         }
+      });
+
+      it('an already-issued answer removes the stored key too', async () => {
+        mockIssues([NO_ANSWER, () => statusResponse(200, ALREADY_BODY)]);
+
+        await issueTo();
+        await screen.findByRole('alert');
+        expect(window.sessionStorage.length).toBe(1);
+        await issueAgain();
+        await issuedStatus();
+
+        expect(window.sessionStorage.length).toBe(0);
+      });
+
+      it('a blank stored key, or one of another template, is not sent', async () => {
+        window.sessionStorage.setItem('ppbf.workoutIssueKey:' + JSON.stringify(['wt-1', 'ath-1']), '   ');
+        window.sessionStorage.setItem('ppbf.workoutIssueKey:' + JSON.stringify(['wt-2', 'ath-1']), 'other-templates-key');
+        const fetchMock = mockIssues([() => statusResponse(201, ISSUED_BODY)]);
+
+        await issueTo('ath-1');
+        await issuedStatus();
+
+        const [key] = keysSent(fetchMock) as string[];
+        expect(key.trim()).not.toBe('');
+        expect(key).not.toBe('other-templates-key');
       });
 
       it('a stored key of another athlete is not reused, and a blank or over-long one is ignored', async () => {
