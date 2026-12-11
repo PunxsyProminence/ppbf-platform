@@ -32,7 +32,7 @@ None is already fixed.
 `app/coach/intervention-protocols/page.tsx`, `app/coach/intervention-executions/page.tsx`, `app/coach/intervention-review/page.tsx`, `src/server/pilot/interventionEvidence.ts`, and their tests (`page.test.tsx` x3, `interventionEvidence.test.ts`). Not touched: `interventionExecutions.ts`, routes, `InterventionComparePanel.tsx`, any role, gate, reader or audit line.
 
 ## Named test (PR a)
-`npx vitest run app/coach/intervention-protocols/page.test.tsx app/coach/intervention-executions/page.test.tsx app/coach/intervention-review/page.test.tsx src/server/pilot/interventionEvidence.test.ts`
+`npx jest app/coach/intervention-protocols/page.test.tsx app/coach/intervention-executions/page.test.tsx app/coach/intervention-review/page.test.tsx src/server/pilot/interventionEvidence.test.ts`
 Negative control: the same new cases run against origin/main's source and must fail (recorded in the PR).
 
 ## Rules that stay
