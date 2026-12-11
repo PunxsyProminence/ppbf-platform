@@ -539,6 +539,9 @@ interface CoachBarrierReport {
   note_type: string;
   note_text: string;
   created_at: string;
+  /** ADULTWORDS-2 (OD-2026-10-07-008): the server's answer, from the stored dob; the guardian link is dormant at 18.
+   *  Only an explicit true hides the family-page wording; missing or false keeps it (unknown age is a minor). */
+  athlete_is_adult?: boolean;
 }
 
 const BARRIER_TYPE_LABEL: Record<string, string> = {
@@ -2785,7 +2788,10 @@ export default function CoachWorkspace() {
         details: [],
         body: report.note_text,
         // The Decision Loop opens on this report's athlete, as the pain link above does (CS-03).
-        link: { href: '/coach/decision-loop', label: "Open Decision Loop to Post to the Family's Page", athleteId: report.athlete_id },
+        // No link for an adult: the family-page form it points at is not offered for them (ADULTWORDS-1).
+        link: report.athlete_is_adult === true
+          ? undefined
+          : { href: '/coach/decision-loop', label: "Open Decision Loop to Post to the Family's Page", athleteId: report.athlete_id },
       });
     }
     return queue;
@@ -3191,13 +3197,15 @@ export default function CoachWorkspace() {
                     </div>
                   </div>
                   <p className="text-sm text-[color:var(--bone-200)]">{report.note_text}</p>
-                  <p className="text-[length:var(--t-md)] text-[color:var(--bone-400)]">
-                    Answer the family through Post to the Family&apos;s Page on the Decision Loop.
-                  </p>
+                  {report.athlete_is_adult !== true && (
+                    <p className="text-[length:var(--t-md)] text-[color:var(--bone-400)]">
+                      Answer the family through Post to the Family&apos;s Page on the Decision Loop.
+                    </p>
+                  )}
                 </article>
               ))}
 
-              {!boardShown && (
+              {!boardShown && !barrierReports.every((report) => report.athlete_is_adult === true) && (
                 <Link href="/coach/decision-loop" className="btn btn--ghost">
                   Open Decision Loop to Post to the Family&apos;s Page
                 </Link>

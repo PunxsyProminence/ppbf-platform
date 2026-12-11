@@ -21,6 +21,7 @@ import {
   resolveFamilyReader,
 } from './familyGuardianView';
 import { refuseGuardianLinkToAdult } from './guardianAccess';
+import { isMinor } from './wallDisplay';
 import type { ReadinessMethod } from './readinessProvenance';
 import { getShadowEventTimeline, getShadowReviewProjection } from './shadowReadModels';
 
@@ -1033,6 +1034,10 @@ export interface BarrierReportRow {
   note_type: string;
   note_text: string;
   created_at: string;
+  // ADULTWORDS-2 (OD-2026-10-07-008: the guardian link goes dormant at 18). Derived here from the stored dob with
+  // the same isMinor() as everywhere else; an unknown or unreadable dob is false (a minor, OD-2026-10-04-010).
+  // The dob itself never leaves listBarrierReports.
+  athlete_is_adult: boolean;
 }
 
 // Which athletes have a barrier report on file at all -- the candidate list
@@ -1064,9 +1069,10 @@ export async function listBarrierReports(
 ): Promise<{ reports: BarrierReportRow[]; truncated: boolean }> {
   if (athleteIds.length === 0) return { reports: [], truncated: false };
 
-  const rows = await query<BarrierReportRow>(
+  const rows = await query<Omit<BarrierReportRow, 'athlete_is_adult'> & { athlete_dob: string | null }>(
     `select co.note_id, co.athlete_id, ath.full_name as athlete_name,
-            acc.role as reporter_role, co.note_type, co.note_text, co.created_at::text
+            acc.role as reporter_role, co.note_type, co.note_text, co.created_at::text,
+            to_char(ath.dob, 'YYYY-MM-DD') as athlete_dob
      from pilot.coach_observations co
      join pilot.accounts acc on acc.account_id = co.coach_account_id
      join pilot.athletes ath
@@ -1079,8 +1085,13 @@ export async function listBarrierReports(
     [organizationId, athleteIds, [...BARRIER_NOTE_TYPES], limit + 1],
   );
 
+  const now = new Date();
   return {
-    reports: rows.slice(0, limit),
+    // The dob is read only to answer "adult or not" and is dropped here.
+    reports: rows.slice(0, limit).map(({ athlete_dob, ...report }) => ({
+      ...report,
+      athlete_is_adult: !isMinor(athlete_dob, now),
+    })),
     truncated: rows.length > limit,
   };
 }
