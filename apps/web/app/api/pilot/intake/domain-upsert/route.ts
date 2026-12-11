@@ -19,6 +19,7 @@ import {
   createAssessment,
   createAttendance,
   createCoachObservation,
+  createCoachObservationOnce,
   createReadiness,
   linkGuardianAthlete,
   upsertEmergencyContact,
@@ -29,6 +30,8 @@ import {
 
 export const runtime = 'nodejs';
 
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function asString(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
@@ -153,11 +156,10 @@ export async function POST(request: NextRequest) { // NOSONAR
     // The authority check and the access check stay above this on purpose: a
     // refused request must still leave its shadow_authority_checks row.
     //
-    // NOT CLOSED HERE, and both can still end in a duplicate on resend: a
-    // COMMIT whose acknowledgement is lost or indeterminate (the data may
-    // exist although this route answers 500), and a successful write whose
-    // HTTP response never reaches the browser. Both need a request key from
-    // the page, which is a separate change.
+    // A lost COMMIT acknowledgement, or a reply that never reaches the
+    // browser, is closed for a coach message (coach_note) by the page's
+    // note_id (LOSTREPLY-1): the resend is the same row. Other entity types
+    // carry no request key and can still duplicate on resend.
     const entityId = await withTransaction(async (client) => {
       let entityId = '';
       // What the audit row says beyond the athlete. A waiver names its type and
@@ -267,14 +269,38 @@ export async function POST(request: NextRequest) { // NOSONAR
             throw new ValidationError('A message to the athlete needs some text, up to 4000 characters.');
           }
         }
-        entityId = await createCoachObservation({
-          organizationId: principal.organizationId,
-          athleteId,
-          coachAccountId: principal.accountId,
-          authorRole: principal.role,
-          noteType,
-          noteText,
-        }, client);
+        // LOSTREPLY-1 (23B-F6): a page that keeps one note_id per intended
+        // send can repeat it after a lost reply. The same id is the same
+        // note: no second row, the same answer, and no second audit row (the
+        // first send wrote its own in its own transaction).
+        const noteKey = payload.note_id;
+        if (noteKey !== undefined) {
+          if (typeof noteKey !== 'string' || !UUID_PATTERN.test(noteKey)) {
+            throw new ValidationError('note_id must be a UUID.');
+          }
+          const once = await createCoachObservationOnce({
+            organizationId: principal.organizationId,
+            athleteId,
+            coachAccountId: principal.accountId,
+            authorRole: principal.role,
+            noteType,
+            noteText,
+            noteId: noteKey.toLowerCase(),
+          }, client);
+          if (once.replayed) {
+            return once.noteId;
+          }
+          entityId = once.noteId;
+        } else {
+          entityId = await createCoachObservation({
+            organizationId: principal.organizationId,
+            athleteId,
+            coachAccountId: principal.accountId,
+            authorRole: principal.role,
+            noteType,
+            noteText,
+          }, client);
+        }
       } else if (guardianLink) {
         const { parentId, guardianAccountId } = guardianLink;
         await upsertGuardian({
