@@ -224,6 +224,20 @@ describe('GET carries each proposal\'s escalations (VIDSTATE-1)', () => {
     expect(payload.proposals[1].escalations).toEqual([]);
   });
 
+  test('a failed escalation read does not fail the queue: proposals go out without the field', async () => {
+    mockEscalations.mockRejectedValue(Object.assign(new Error('boom'), { code: '57014' }));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const response = await GET(req('GET'));
+
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload.proposals).toHaveLength(1);
+    expect(payload.proposals[0]).not.toHaveProperty('escalations');
+    expect(warn).toHaveBeenCalledWith('film-study proposals escalation read failed', { code: '57014' });
+    warn.mockRestore();
+  });
+
   test('the escalation read is scoped to the caller\'s organization', async () => {
     mockPrincipal.mockResolvedValue({ accountId: 'admin-2', organizationId: 'org-2', role: 'organization_admin' } as never);
     await GET(req('GET'));

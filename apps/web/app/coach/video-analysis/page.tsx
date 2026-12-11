@@ -320,11 +320,16 @@ export default function CoachVideoAnalysisPage() {
   const [escalatingProposalId, setEscalatingProposalId] = useState<string | null>(null);
   // Proposals filed during this visit, keyed by proposal id, holding the rule
   // they were filed under -- so the row says what happened and cannot be
-  // filed twice from here by a second click. Filings from earlier visits come
-  // back on the proposal itself (escalationsFor below).
+  // filed twice from here by a second click. Filings from earlier visits, or
+  // by another coach, come back on the proposal itself; escalationsFor shows
+  // the server's list plus any filing from this visit it does not name yet.
   const [escalatedProposals, setEscalatedProposals] = useState<Record<string, ProposalEscalation[]>>({});
-  const escalationsFor = (proposal: FilmStudyProposal): ProposalEscalation[] =>
-    escalatedProposals[proposal.proposal_id] ?? proposal.escalations ?? [];
+  const escalationsFor = (proposal: FilmStudyProposal): ProposalEscalation[] => {
+    const fromServer = proposal.escalations ?? [];
+    const named = new Set(fromServer.map((filing) => filing.rule_name));
+    const thisVisit = (escalatedProposals[proposal.proposal_id] ?? []).filter((filing) => !named.has(filing.rule_name));
+    return [...fromServer, ...thisVisit];
+  };
 
   const [validation, setValidation] = useState<FilmStudyValidationReport | null>(null);
   const [validationSummary, setValidationSummary] = useState('');
@@ -637,15 +642,21 @@ export default function CoachVideoAnalysisPage() {
           details: { source: 'film_study_proposal', proposal_id: proposal.proposal_id },
         }),
       });
-      // 409: already filed under this rule (a filing from another visit or
-      // another coach). Nothing new was written, and the row says it is filed.
-      if (!res.ok && res.status !== 409) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(err.error ?? `Could not escalate to Compliance (${res.status}).`);
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string; violation_id?: unknown };
+        // 409 naming the existing violation: already filed under this rule (on
+        // another visit or by another coach). Nothing new was written, and the
+        // row says it is filed. Any other refusal is shown as before.
+        if (!(res.status === 409 && typeof err.violation_id === 'string')) {
+          throw new Error(err.error ?? `Could not escalate to Compliance (${res.status}).`);
+        }
       }
       setEscalatedProposals((current) => ({
         ...current,
-        [proposal.proposal_id]: [...escalationsFor(proposal), { rule_name: rule.rule_name, severity: rule.severity }],
+        [proposal.proposal_id]: [
+          ...(current[proposal.proposal_id] ?? []),
+          { rule_name: rule.rule_name, severity: rule.severity },
+        ],
       }));
       setProposalsError('');
     } catch (err) {

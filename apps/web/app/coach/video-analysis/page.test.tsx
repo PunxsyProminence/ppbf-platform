@@ -1350,6 +1350,66 @@ describe('escalating a proposal to Compliance', () => {
     expect(screen.queryByRole('button', { name: 'Escalate to Compliance' })).toBeNull();
   });
 
+  // Review A-1: a filing from this visit does not hide what a later queue
+  // read returns (another coach's filing), and is not named twice.
+  test('a later queue read adds another coach\'s filing beside this visit\'s, without naming one twice', async () => {
+    let reads = 0;
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => {
+        reads += 1;
+        return reads === 1
+          ? [proposal()]
+          : [proposal({
+            review_state: 'corrected',
+            corrected_observation_text: 'Guard low in round 3.',
+            escalations: [
+              { rule_name: 'Physical Injury Prevention', severity: 'critical' },
+              { rule_name: 'Proper Technique & Form', severity: 'high' },
+            ],
+          })];
+      },
+      complianceRules: rulesResponse,
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    fireEvent.change(await screen.findByLabelText(RULE_LABEL), { target: { value: 'rule-injury' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Escalate to Compliance' }));
+    await screen.findByText(/Filed as a compliance violation under “Physical Injury Prevention” \(critical\)\./);
+
+    fireEvent.change(screen.getByLabelText('Corrected observation (only needed if you are correcting)'), {
+      target: { value: 'Guard low in round 3.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Correct' }));
+
+    await screen.findByText(
+      /under “Physical Injury Prevention” \(critical\), “Proper Technique & Form” \(high\)\. This observation/,
+    );
+  });
+
+  test('a 409 that names no existing violation is shown as a refusal, not as filed', async () => {
+    global.fetch = mockFetch({
+      videos: () => [],
+      proposals: () => [proposal()],
+      complianceRules: rulesResponse,
+      fileViolation: () => ({
+        ok: false,
+        status: 409,
+        json: async () => ({ error: 'Some other conflict.' }),
+      }) as Response,
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoAnalysisPage />);
+
+    fireEvent.change(await screen.findByLabelText(RULE_LABEL), { target: { value: 'rule-injury' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Escalate to Compliance' }));
+
+    await screen.findByText('Some other conflict.');
+    expect(screen.queryByText(/Filed as a compliance violation/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Escalate to Compliance' })).toBeTruthy();
+  });
+
   test('a failed rules read says Escalate is unavailable, instead of silently offering no control', async () => {
     global.fetch = mockFetch({
       videos: () => [],
