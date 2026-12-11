@@ -1873,7 +1873,14 @@ export default function AthleteWorkspace() {
 
       const data = (await response.json()) as { items?: GoalRow[] };
       const allItems = data.items || [];
-      const items = smartRows.filter((item) => item.goal_kind !== 'own_words');
+      // Pages are separate reads, so a goal created between them can shift a
+      // row onto two pages: one card per goal id.
+      const seenGoalIds = new Set<string>();
+      const items = smartRows.filter((item) => {
+        if (item.goal_kind === 'own_words' || seenGoalIds.has(item.goal_id)) return false;
+        seenGoalIds.add(item.goal_id);
+        return true;
+      });
       const ownWordsStillOpen = allItems.filter(
         (item) => item.goal_kind === 'own_words' && (item.status ?? '').toLowerCase() === 'active',
       ).length;
@@ -1954,7 +1961,10 @@ export default function AthleteWorkspace() {
 
     try {
       // A re-read on return does not flash "loading" over work already shown.
-      if (assignedWorkReadOnceRef.current !== backendAthleteId) setAssignedWorkLoading(true);
+      if (assignedWorkReadOnceRef.current !== backendAthleteId) {
+        setAssignedWorkLoading(true);
+        setAssignedWorkError(null);
+      }
       const response = await fetch(
         `${apiBase()}/api/pilot/progression/assignments?athlete_id=${encodeURIComponent(backendAthleteId)}`,
         { method: 'GET', credentials: 'include', signal },
