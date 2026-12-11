@@ -537,5 +537,10 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     expect(at('reset-entries')).toBeGreaterThan(at('data-retention-deletion'));
     // confidence-entries checks the writer against pilot.accounts.deleted_at too.
     expect(at('confidence-entries')).toBeGreaterThan(at('data-retention-deletion'));
+    // barrier-report-handled-marks keys each mark to its report by
+    // (organization_id, note_id, athlete_id) over
+    // uq_pilot_coach_observations_org_note_athlete, which family-message-reads
+    // creates; its SQL refuses to run without it.
+    expect(at('barrier-report-handled-marks')).toBeGreaterThan(at('family-message-reads'));
   });
 });
