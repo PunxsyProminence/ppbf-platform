@@ -20,6 +20,7 @@ export interface TimedReading {
 
 export type TimedChange =
   | { kind: 'first' }
+  | { kind: 'no_method'; previous_on: string }
   | { kind: 'different_method'; previous_on: string; previous_method: string }
   | { kind: 'same'; previous_on: string }
   | { kind: 'less' | 'more'; amount: number; previous_on: string };
@@ -35,6 +36,9 @@ export interface TimedGroup<R extends TimedReading = TimedReading> {
   /** Newest first. */
   lines: TimedLine<R>[];
 }
+
+/** A result with no method (missing or blank, as in old records) is shown, never compared. */
+const hasMethod = (r: TimedReading) => typeof r.timing?.method === 'string' && r.timing.method.trim() !== '';
 
 const newestFirst = (a: TimedReading, b: TimedReading) =>
   b.administered_on.localeCompare(a.administered_on) || b.recorded_at.localeCompare(a.recorded_at);
@@ -52,6 +56,9 @@ export function timedTestChanges<R extends TimedReading>(readings: readonly R[],
         lines: rows.map((reading, index) => {
           const previous = rows[index + 1];
           if (!previous) return { reading, change: { kind: 'first' } };
+          if (!hasMethod(previous) || !hasMethod(reading)) {
+            return { reading, change: { kind: 'no_method', previous_on: previous.administered_on } };
+          }
           if (previous.timing.method !== reading.timing.method) {
             return {
               reading,

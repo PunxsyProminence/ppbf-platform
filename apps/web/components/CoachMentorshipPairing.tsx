@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { RosterAthlete } from './CoachRecognitionPad';
 import { apiBase } from '@/lib/apiBase';
@@ -66,12 +66,22 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
      API has — there is deliberately no "every mentorship in the gym" endpoint,
      since a whole-gym list is one `group by` away from a ranking. The mentor
      selected here is the athlete asked about. */
+  // MENTOR-1 (23F-F6): reads are numbered and tied to the athlete now picked; an older answer,
+  // or one for another athlete, never replaces what the newest read set.
+  const newest = useRef(0);
+  const pickedRef = useRef('');
+  const closingRef = useRef<Set<string>>(new Set());
   const loadFor = useCallback(async (athleteId: string) => {
+    // A late re-read from pair() or close() for an athlete no longer picked must not take a
+    // number, or it would cancel the read for the athlete now on screen.
+    if (athleteId !== pickedRef.current) return;
+    const mine = ++newest.current;
     if (!athleteId) {
       setPairings([]);
       setPairingsUnreadable(false);
       return;
     }
+    const current = () => newest.current === mine && pickedRef.current === athleteId;
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/achievements/mentorships?athlete_id=${encodeURIComponent(athleteId)}`,
@@ -79,17 +89,22 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
       );
       if (!response.ok) throw new Error('unavailable');
       const body = (await response.json()) as { items?: MentorshipRow[] };
+      if (!current()) return;
       setPairings(body.items ?? []);
       setPairingsUnreadable(false);
     } catch {
+      if (!current()) return;
       setPairings([]);
       setPairingsUnreadable(true);
     }
   }, []);
 
   useEffect(() => {
-    // Deferred behind an await so no state is set while the effect body runs.
+    pickedRef.current = mentorId;
+    // Nothing from the previous athlete stays up while this one is read.
     void (async () => {
+      setPairings([]);
+      setPairingsUnreadable(false);
       await loadFor(mentorId);
     })();
   }, [mentorId, loadFor]);
@@ -130,6 +145,9 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
   }, [mentorId, menteeId, saving, loadFor]);
 
   const close = useCallback(async (mentorshipId: string) => {
+    // One close per press: a double press must not let a second, refused DELETE overwrite "Closed."
+    if (closingRef.current.has(mentorshipId)) return;
+    closingRef.current.add(mentorshipId);
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/achievements/mentorships?mentorship_id=${encodeURIComponent(mentorshipId)}`,
@@ -138,9 +156,15 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
       if (response.ok) {
         setMessage('Closed. It stays in the record as something that happened.');
         await loadFor(mentorId);
+        return;
       }
+      // MENTOR-1 (23F-F7): the server's refusal, then the plain "did not save".
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      setMessage(typeof payload.error === 'string' && payload.error ? payload.error : 'That did not save.');
     } catch {
-      /* Silent: the pairing stays open, which is what the server still holds. */
+      setMessage('That did not save.');
+    } finally {
+      closingRef.current.delete(mentorshipId);
     }
   }, [mentorId, loadFor]);
 

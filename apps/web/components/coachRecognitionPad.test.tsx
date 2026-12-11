@@ -39,6 +39,8 @@ jest.mock('./useGymSound', () => ({
   }),
 }));
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 type Call = { url: string; method: string; body: Record<string, unknown> };
 
 // jsdom carries no fetch and no Response, so responses are the minimal shape
@@ -114,6 +116,7 @@ it('sends in two taps: the name, then the sentence', async () => {
     athlete_id: 'ath_2',
     kind: 'showed_up_hard_day',
     note: '',
+    recognition_id: expect.stringMatching(UUID),
   });
 });
 
@@ -285,7 +288,7 @@ describe('WRONGREC-1 the note belongs to the athlete it was written to', () => {
     });
     const posted = calls.filter((call) => call.method === 'POST');
     expect(posted).toHaveLength(1);
-    expect(posted[0].body).toEqual({ athlete_id: 'ath_2', kind: 'showed_up_hard_day', note: '' });
+    expect(posted[0].body).toEqual({ athlete_id: 'ath_2', kind: 'showed_up_hard_day', note: '', recognition_id: expect.stringMatching(UUID) });
   });
 
   it('WRONGREC-1 a send that fails after the coach moved on says so in the ruled words', async () => {
@@ -360,5 +363,49 @@ describe('WRONGREC-1 the note belongs to the athlete it was written to', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Marcus Bell' }));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+// LOSTREPLY-1 (23F-F10): one id per intended send, reused on retry.
+describe('LOSTREPLY-1 recognition send key', () => {
+  const ids = () => calls.filter((call) => call.method === 'POST').map((call) => call.body.recognition_id);
+
+  it('a send tried again after a failure carries the same recognition_id', async () => {
+    await renderPad();
+    fireEvent.click(screen.getByRole('button', { name: 'Ada Rivera' }));
+    postFails = true;
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Good partner' }));
+    });
+    postFails = false;
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Good partner' }));
+    });
+    expect(ids()).toHaveLength(2);
+    expect(ids()[1]).toBe(ids()[0]);
+  });
+
+  it('the next recognition after a confirmed save, and another sentence, get a new id', async () => {
+    await renderPad();
+    fireEvent.click(screen.getByRole('button', { name: 'Ada Rivera' }));
+    postFails = true;
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Good partner' }));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Showed up anyway' }));
+    });
+    postFails = false;
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Showed up anyway' }));
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Ada Rivera' }));
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Showed up anyway' }));
+    });
+    const [first, second, third, fourth] = ids();
+    expect(second).not.toBe(first);
+    expect(third).toBe(second);
+    expect(fourth).not.toBe(third);
   });
 });
