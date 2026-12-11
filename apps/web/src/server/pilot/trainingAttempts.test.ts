@@ -1,4 +1,5 @@
-import { query, queryOne } from './db';
+import { query, queryOne, withTransaction } from './db';
+import { assertNoMedicalRestriction } from './medicalRestrictions';
 import {
   CONTEXT_ID_REFUSAL,
   DEFAULT_DIRECTION,
@@ -14,7 +15,12 @@ import {
 // time is a MISS, a target-less attempt carries no verdict, and every read
 // and write is org-scoped with the athlete tenancy check first.
 
-jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn() }));
+jest.mock('./db', () => ({ query: jest.fn(), queryOne: jest.fn(), withTransaction: jest.fn() }));
+// The medical gate has its own pg suite; here it is a spy, so the order of the
+// checks can be pinned.
+jest.mock('./medicalRestrictions', () => ({ assertNoMedicalRestriction: jest.fn(async () => undefined) }));
+const mockMedical = assertNoMedicalRestriction as jest.Mock;
+const mockTransaction = withTransaction as jest.Mock;
 
 const mockQuery = query as jest.Mock;
 const mockQueryOne = queryOne as jest.Mock;
@@ -85,7 +91,7 @@ describe('recordAttempt context id (ATTEMPTS-1, 26E-F2)', () => {
   test.each([
     ['session', 'pilot.sessions', 'session_id = $3'],
     ['drill_assignment', 'pilot.drill_assignments', 'assignment_id = $3'],
-    ['assessment', 'pilot.assessments', 'assessment_id::text = $3'],
+    ['assessment', 'pilot.assessments', 'assessment_id::text = lower($3)'],
   ] as const)('%s: the id is read against this athlete in this organization, then stored', async (contextType, table, idPredicate) => {
     mockQueryOne
       .mockResolvedValueOnce({ athlete_id: 'ath-1' })
@@ -152,6 +158,28 @@ describe('recordAttempt context id (ATTEMPTS-1, 26E-F2)', () => {
 
     expect(String(mockQueryOne.mock.calls[1][0])).toContain('insert into pilot.training_attempts');
     expect((mockQueryOne.mock.calls[1][1] as unknown[])[4]).toBeNull();
+  });
+
+  test('with a partly-done mark, a refused id writes nothing (the transaction is never opened)', async () => {
+    mockQueryOne
+      .mockResolvedValueOnce({ athlete_id: 'ath-1' })
+      .mockResolvedValueOnce(null);
+
+    await expect(recordAttempt({
+      ...base, contextType: 'drill_assignment', contextId: 'asg-of-someone-else',
+      partial: { held: 'the jab', didNotHold: 'the slip' },
+    })).rejects.toThrow(CONTEXT_ID_REFUSAL);
+    expect(mockTransaction).not.toHaveBeenCalled();
+    expect(mockQueryOne).toHaveBeenCalledTimes(2);
+  });
+
+  test('the medical refusal still comes first for a sparring context sent with an id', async () => {
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockMedical.mockRejectedValueOnce(new Error('medical stop'));
+
+    await expect(recordAttempt({ ...base, contextType: 'open_sparring', contextId: 'anything' }))
+      .rejects.toThrow('medical stop');
+    expect(mockQueryOne).toHaveBeenCalledTimes(1);
   });
 
   test('an athlete outside the organization is still a null before any record read', async () => {

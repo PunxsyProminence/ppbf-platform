@@ -87,7 +87,7 @@ const CONTEXT_RECORDS: Partial<Record<AttemptContextType, string>> = {
   drill_assignment: `select 1 from pilot.drill_assignments
      where organization_id = $1 and athlete_id = $2 and assignment_id = $3`,
   assessment: `select 1 from pilot.assessments
-     where organization_id = $1 and athlete_id = $2 and assessment_id::text = $3`,
+     where organization_id = $1 and athlete_id = $2 and assessment_id::text = lower($3)`,
 };
 
 export const MAX_CONTEXT_ID_LENGTH = 200;
@@ -239,8 +239,16 @@ export async function recordAttempt(input: {
   );
   if (!athlete) return null;
 
-  // ATTEMPTS-1: checked before anything is written. A blank id is no id.
   const contextType = input.contextType ?? 'open_floor';
+
+  // P22b: refused on today's gym day (an attempt is stamped when recorded).
+  // The route has already checked role and standing on the athlete.
+  if (MEDICAL_RESTRICTION_GATED_CONTEXTS.has(contextType)) {
+    await assertNoMedicalRestriction({ organizationId: input.organizationId, athleteId: input.athleteId });
+  }
+
+  // ATTEMPTS-1: checked after the medical check (whose refusal keeps coming
+  // first) and before anything is written. A blank id is no id.
   const contextId = input.contextId?.trim() ? input.contextId.trim() : null;
   if (contextId !== null) {
     const recordSql = CONTEXT_RECORDS[contextType];
@@ -249,12 +257,6 @@ export async function recordAttempt(input: {
     }
     const record = await queryOne(recordSql, [input.organizationId, input.athleteId, contextId]);
     if (!record) throw new ValidationError(CONTEXT_ID_REFUSAL);
-  }
-
-  // P22b: refused on today's gym day (an attempt is stamped when recorded).
-  // The route has already checked role and standing on the athlete.
-  if (MEDICAL_RESTRICTION_GATED_CONTEXTS.has(contextType)) {
-    await assertNoMedicalRestriction({ organizationId: input.organizationId, athleteId: input.athleteId });
   }
 
   const direction = input.direction ?? DEFAULT_DIRECTION[input.metricKind];

@@ -918,6 +918,11 @@ describe('ATTEMPTS-1 an attempt\'s context id names a record of that athlete', (
     expect(await attemptCount()).toBe(0);
   });
 
+  test('an assessment id in capitals names the same assessment', async () => {
+    const row = await record('assessment', ids.assessment.toUpperCase());
+    expect(row?.context_id).toBe(ids.assessment.toUpperCase());
+  });
+
   test('a blank id is no id', async () => {
     const row = await record('drill_assignment', '  ');
     expect(row?.context_id).toBeNull();

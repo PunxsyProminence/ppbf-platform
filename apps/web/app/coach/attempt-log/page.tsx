@@ -441,9 +441,13 @@ export default function AttemptLogPage() {
       setAssignmentRead({ athleteId, items: payload.items ?? [], failed: false });
     } catch {
       if (signal.aborted) return;
-      setAssignmentRead((prev) => (prev && prev.athleteId === athleteId && prev.items
-        ? prev
-        : { athleteId, items: null, failed: true }));
+      // A failed re-read keeps the list already read for this athlete, and says
+      // the read failed, so an out-of-date list is never shown as current.
+      setAssignmentRead((prev) => ({
+        athleteId,
+        items: prev && prev.athleteId === athleteId ? prev.items : null,
+        failed: true,
+      }));
     }
   }, [athleteId, needAssignments]);
   const reloadAssignments = useRereadOnReturn(readAssignments);
@@ -452,7 +456,8 @@ export default function AttemptLogPage() {
 
   const contextLabelFor = (attempt: AttemptRow) => {
     const base = attempt.context_type.replaceAll('_', ' ');
-    if (attempt.context_type !== 'drill_assignment' || !attempt.context_id || !assignments?.items) return base;
+    if (attempt.context_type !== 'drill_assignment' || !attempt.context_id) return base;
+    if (!assignments?.items) return assignments?.failed ? `${base} (name could not be read)` : base;
     const found = assignments.items.find((a) => a.assignment_id === attempt.context_id);
     return found ? `${base}: ${assignmentName(found)}` : `${base} (assignment not found)`;
   };
@@ -707,15 +712,20 @@ export default function AttemptLogPage() {
               </div>
               {form.context_type === 'drill_assignment' && athleteId && (
                 <div className="field md:col-span-2">
-                  {assignments?.failed ? (
-                    <div>
-                      <p className="alert-msg" role="alert">Could not read this athlete&apos;s drill assignments.</p>
+                  {assignments?.failed && (
+                    <div className="mb-[var(--s2)]">
+                      <p className="alert-msg" role="alert">
+                        {assignments.items
+                          ? 'Could not read this athlete\'s drill assignments again; the list below may be out of date.'
+                          : 'Could not read this athlete\'s drill assignments.'}
+                      </p>
                       <button type="button" className="btn btn--ghost min-h-[var(--tap)]" onClick={() => reloadAssignments()}>
                         Try again
                       </button>
                     </div>
-                  ) : !assignments?.items ? (
-                    <span className="working">Reading drill assignments…</span>
+                  )}
+                  {!assignments?.items ? (
+                    assignments?.failed ? null : <span className="working">Reading drill assignments…</span>
                   ) : openAssignments.length === 0 ? (
                     <p className="t-body" role="status">
                       This athlete has no open drill assignments. Pick another context.

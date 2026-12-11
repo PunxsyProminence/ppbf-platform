@@ -982,6 +982,31 @@ describe('ATTEMPTS-1 the drill assignment an attempt was for', () => {
     expect(await screen.findByLabelText('Which assignment')).toBeTruthy();
   });
 
+  test('a failed re-read keeps the list but says it may be out of date', async () => {
+    const capture = { posts: [] as unknown[], urls: [] as string[] };
+    await open(capture);
+    await screen.findByLabelText('Which assignment');
+    const fetchMock = global.fetch as unknown as jest.Mock;
+    const ok = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+      (String(input).includes('/progression/assignments') ? ({ ok: false, json: async () => ({}) } as Response) : ok(input, init)));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+
+    expect(await screen.findByText(/the list below may be out of date/)).toBeTruthy();
+    expect(screen.getByLabelText('Which assignment')).toBeTruthy();
+  });
+
+  test('when the names cannot be read, the card says so rather than a bare context', async () => {
+    const capture = { posts: [] as unknown[], urls: [] as string[] };
+    global.fetch = assignmentFetch(capture, { assignmentFails: 99, attempts: [
+      { ...MISSED_ATTEMPT, attempt_id: 'a1', context_type: 'drill_assignment', context_id: 'asg-done', note: 'one' },
+    ] });
+    await act(async () => { render(<AttemptLogPage />); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Athlete'), { target: { value: 'ath-1' } }); });
+
+    expect(await screen.findByText(/drill assignment \(name could not be read\)/)).toBeTruthy();
+  });
+
   test('switching athlete clears the pick, and the next athlete\'s list is their own', async () => {
     const capture = { posts: [] as unknown[], urls: [] as string[] };
     await open(capture);
