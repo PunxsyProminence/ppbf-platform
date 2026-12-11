@@ -3226,6 +3226,25 @@ describe('TRAIN-1: the athlete on screen, late answers, and unread completions',
     expect(screen.queryByText('Rear foot stays flat through the cross.')).toBeNull();
   });
 
+  test("the new athlete's load landing after the named failure does not wipe it", async () => {
+    let releasePost: () => void = () => {};
+    let releaseB: () => void = () => {};
+    const fetchMock = world({
+      holdPost: new Promise<void>((resolve) => { releasePost = resolve; }),
+      holdB: new Promise<void>((resolve) => { releaseB = resolve; }),
+      postOk: false,
+    });
+    await startCreateGap(fetchMock);
+    await select('athlete-002');
+
+    await act(async () => { releasePost(); });
+    expect(await screen.findByText('Failed to create gap (this was for athlete-001)')).toBeTruthy();
+
+    await act(async () => { releaseB(); });
+    expect(await screen.findByText('Guard drops after the third round.')).toBeTruthy();
+    expect(screen.getByText('Failed to create gap (this was for athlete-001)')).toBeTruthy();
+  });
+
   test('a gap that fails for the athlete still on screen keeps the plain message, with no athlete named', async () => {
     let releasePost: () => void = () => {};
     const fetchMock = world({ holdPost: new Promise<void>((resolve) => { releasePost = resolve; }), postOk: false });

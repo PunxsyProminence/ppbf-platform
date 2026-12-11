@@ -613,7 +613,9 @@ export default function CoachProgressionIntelligencePage() {
       setCompletionsUnread(nextUnread);
       setLoadedFor(athleteId);
       setProgressionUnreadable(false);
-      setErrorMessage('');
+      // A failure that names ANOTHER athlete ("(this was for ...)") belongs to a write the coach
+      // moved on from; this athlete's load landing must not wipe it (TRAIN-1 review).
+      setErrorMessage((current) => (/\(this was for [^)]*\)$/.test(current) ? current : ''));
     } catch (error) {
       // A superseded or unmounted load is not something a coach needs to
       // read: it was cancelled on purpose. Swallowing it HERE, rather than in
