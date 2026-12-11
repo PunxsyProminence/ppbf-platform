@@ -1562,22 +1562,34 @@ export default function CoachWorkspace() {
     }
   }, []);
 
-  const loadSharedSessionNotes = useCallback(async () => {
-    setSharedNotesRead((current) => ({ ...current, state: 'loading' }));
+  /* Read again on return to the screen and every COACH_TILES_REFRESH_MS, as
+     the escalations are (REREAD-1): a note shared, or withdrawn, while the home
+     is open shows without a reload, and a tablet left open past gym midnight
+     drops yesterday's. A background read (it carries the hook's signal) does
+     not flash "checking"; an older answer never lands over a newer one. */
+  const sharedNotesReadSeq = useRef(0);
+  const loadSharedSessionNotes = useCallback(async (signal?: AbortSignal) => {
+    const mine = ++sharedNotesReadSeq.current;
+    const superseded = () => signal?.aborted || mine !== sharedNotesReadSeq.current;
+    if (!signal) setSharedNotesRead((current) => ({ ...current, state: 'loading' }));
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/shared-session-notes`, {
         method: 'GET',
         credentials: 'include',
+        signal,
       });
       if (!response.ok) throw new Error('Unable to load shared session notes');
       const parsed = parseSharedSessionNotes(await response.json());
+      if (superseded()) return;
       if (!parsed) throw new Error('Unable to load shared session notes');
       setSharedNotesRead({ state: 'loaded', notes: parsed.notes, truncated: parsed.truncated, error: '' });
     } catch {
+      if (superseded()) return;
       // Never "none shared": the strip shows "?" and the failed feed instead.
       setSharedNotesRead({ state: 'error', notes: [], truncated: false, error: 'Unable to load shared session notes' });
     }
   }, []);
+  useRereadOnReturn(loadSharedSessionNotes, { everyMs: COACH_TILES_REFRESH_MS });
 
   /* Whether this coach has a session on the floor right now. Same contract as
      /coach/session-scripts' own check -- { run: null } is a successful answer,
@@ -1829,13 +1841,12 @@ export default function CoachWorkspace() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadBarrierReports();
-    void loadSharedSessionNotes();
     void loadCardsToVerify();
     void loadLiveRun();
     void loadTodayClasses();
     void loadCredentials();
     void loadDevelopment();
-  }, [loadBarrierReports, loadSharedSessionNotes, loadCardsToVerify, loadLiveRun, loadTodayClasses, loadCredentials, loadDevelopment]);
+  }, [loadBarrierReports, loadCardsToVerify, loadLiveRun, loadTodayClasses, loadCredentials, loadDevelopment]);
 
   useEffect(() => {
     void (async () => {

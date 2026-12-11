@@ -261,6 +261,7 @@ describe('COACHNEED-1 PR a: listAthletesWithSessionToday and listTodaySharedSess
     expect(params).toEqual([ORG, '2026-09-25']);
     expect(String(sql)).toContain(`(created_at at time zone '${GYM_TIME_ZONE}')::date = $2::date`);
     expect(String(sql)).not.toMatch(/\bnotes\b/);
+    expect(String(sql)).toContain('where organization_id = $1');
   });
 
   it('reads nothing when no athlete is allowed', async () => {
@@ -278,6 +279,12 @@ describe('COACHNEED-1 PR a: listAthletesWithSessionToday and listTodaySharedSess
     expect(String(sql)).toContain('athlete_id = any($2::text[])');
     expect(String(sql)).toContain(`(created_at at time zone '${GYM_TIME_ZONE}')::date = $3::date`);
     expect(String(sql)).not.toMatch(/\brpe\b/);
+    // Another gym's session or name is never read: athlete ids repeat across
+    // gyms (pilot.athletes is keyed by organization and athlete).
+    expect(String(sql)).toContain('where organization_id = $1');
+    expect(String(sql)).toMatch(/on ath\.organization_id = \$1 and ath\.athlete_id = s\.athlete_id and ath\.deleted_at is null/);
+    // Newest session first, as the strip shows them.
+    expect(String(sql)).toMatch(/\) s\s+join[\s\S]*order by s\.created_at desc\s*$/);
   });
 
   it('a withdrawn note, a system line and an empty note are not shared notes', async () => {
@@ -293,7 +300,8 @@ describe('COACHNEED-1 PR a: listAthletesWithSessionToday and listTodaySharedSess
         athlete_id: 'a4',
         athlete_name: 'Name a4',
         note: 'Knee hurts going down stairs.\nStill want to spar.',
-        session_started_at: '2026-09-25 22:00:00+00',
+        // Postgres's text form leaves as ISO.
+        session_started_at: '2026-09-25T22:00:00.000Z',
       }],
       truncated: false,
     });

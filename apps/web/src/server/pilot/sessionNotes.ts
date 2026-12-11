@@ -215,6 +215,11 @@ export async function isSessionRunningForAthleteToday(
  * and at the end of the gym day (OVERWATCH: GO on #2602).
  */
 
+function toIsoInstant(value: string): string {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toISOString();
+}
+
 /** Athletes with a session row started on today's gym day. Ids only: no note is read. */
 export async function listAthletesWithSessionToday(
   organizationId: string,
@@ -269,7 +274,7 @@ export async function listTodaySharedSessionNotes(
        order by athlete_id, created_at desc
      ) s
      join pilot.athletes ath
-       on ath.organization_id = $1 and ath.athlete_id = s.athlete_id
+       on ath.organization_id = $1 and ath.athlete_id = s.athlete_id and ath.deleted_at is null
      order by s.created_at desc`,
     [organizationId, [...athleteIds], gymDay],
   );
@@ -283,7 +288,9 @@ export async function listTodaySharedSessionNotes(
       athlete_id: row.athlete_id,
       athlete_name: row.athlete_name,
       note: row.notes,
-      session_started_at: row.session_started_at,
+      // created_at::text is Postgres's own format; ISO leaves here, so no
+      // browser has to parse a non-ISO string.
+      session_started_at: toIsoInstant(row.session_started_at),
     }));
   return { notes: shared.slice(0, limit), truncated: shared.length > limit };
 }

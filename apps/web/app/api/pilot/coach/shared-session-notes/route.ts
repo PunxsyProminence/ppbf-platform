@@ -12,10 +12,12 @@ export const runtime = 'nodejs';
 //
 // THE SAME READERS AS THAT ROUTE, asked per athlete (OVERWATCH: GO on #2602):
 // the same three staff roles, then assertActorCanAccessAthlete for every
-// athlete with a session today (coach of record, a live coverage grant, or an
-// organization admin; OD-2026-10-05-024 ruling 2). A refusal leaves that
-// athlete out, and nothing about them is read. Any other failure fails the
-// whole read: a shortened list would read as "nobody shared anything".
+// athlete with a session today. Since issue #1480 that is every coach of the
+// athlete's own gym, or an organization admin, for a live athlete (access.ts,
+// assertCoachReachesAthlete), as for the pain and barrier feeds on the same
+// strip. A refusal leaves that athlete out, and nothing about them is read.
+// Any other failure fails the whole read: a shortened list would read as
+// "nobody shared anything".
 // The organization is always the session's own; there is no parameter for it.
 //
 // No email: no alert kind covers a session note, and a new one waits for the
@@ -33,7 +35,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ ok: false, error: 'limit is invalid.' }, { status: 400 });
     }
 
-    const candidates = await listAthletesWithSessionToday(principal.organizationId);
+    // One instant for both reads, so a request across gym midnight asks both about the same day.
+    const now = new Date();
+    const candidates = await listAthletesWithSessionToday(principal.organizationId, now);
     const decisions = await Promise.allSettled(
       candidates.map((athleteId) => assertActorCanAccessAthlete(principal, athleteId)),
     );
@@ -50,7 +54,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const page = await listTodaySharedSessionNotes(principal.organizationId, allowed, limit);
+    const page = await listTodaySharedSessionNotes(principal.organizationId, allowed, limit, now);
     return NextResponse.json(
       { ok: true, truncated: page.truncated, sharedNotes: page.notes },
       { headers: { 'cache-control': 'private, no-store' } },

@@ -60,7 +60,7 @@ beforeEach(() => {
 // COACHNEED-1 PR a (23B-F4): the coach home's needs-you list of shared notes,
 // read by exactly the readers of /api/pilot/coach/athlete-session-note.
 describe('COACHNEED-1 PR a: shared session notes route', () => {
-  test('the coach of record gets the note of an athlete they may read', async () => {
+  test('a coach gets the note of an athlete they may read', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
     mockListAthletes.mockResolvedValueOnce(['ath-1']);
     mockListNotes.mockResolvedValueOnce({ notes: [shared('ath-1')], truncated: false });
@@ -72,21 +72,21 @@ describe('COACHNEED-1 PR a: shared session notes route', () => {
     const payload = (await response.json()) as { sharedNotes: unknown[]; truncated: boolean };
     expect(payload.sharedNotes).toEqual([shared('ath-1')]);
     expect(payload.truncated).toBe(false);
-    expect(mockListAthletes).toHaveBeenCalledWith('org-1');
-    expect(mockListNotes).toHaveBeenCalledWith('org-1', ['ath-1'], 25);
+    expect(mockListAthletes).toHaveBeenCalledWith('org-1', expect.any(Date));
+    expect(mockListNotes).toHaveBeenCalledWith('org-1', ['ath-1'], 25, expect.any(Date));
   });
 
   test('an athlete the caller may not read is left out before any note is read', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal());
     mockListAthletes.mockResolvedValueOnce(['ath-mine', 'ath-other']);
     mockAssertAccess.mockImplementation(async (_principal, athleteId) => {
-      if (athleteId === 'ath-other') throw new Error('Forbidden: coach not assigned to athlete');
+      if (athleteId === 'ath-other') throw new Error('Forbidden: athlete does not belong to organization');
     });
 
     const response = await GET(request());
 
     expect(response.status).toBe(200);
-    expect(mockListNotes).toHaveBeenCalledWith('org-1', ['ath-mine'], 25);
+    expect(mockListNotes).toHaveBeenCalledWith('org-1', ['ath-mine'], 25, expect.any(Date));
   });
 
   test('every candidate is asked with the caller\'s own principal', async () => {
@@ -114,6 +114,30 @@ describe('COACHNEED-1 PR a: shared session notes route', () => {
     expect(mockListNotes).not.toHaveBeenCalled();
   });
 
+  test('a rejection that is not an Error fails the read too', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal());
+    mockListAthletes.mockResolvedValueOnce(['ath-1']);
+    mockAssertAccess.mockImplementation(async () => {
+      throw 'Forbidden: not an Error object';
+    });
+
+    const response = await GET(request());
+
+    expect(response.status).toBe(500);
+    expect(mockListNotes).not.toHaveBeenCalled();
+  });
+
+  test('both reads ask about the same instant', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal());
+    mockListAthletes.mockResolvedValueOnce(['ath-1']);
+
+    await GET(request());
+
+    const asked = mockListAthletes.mock.calls[0][1];
+    expect(asked).toBeInstanceOf(Date);
+    expect(mockListNotes.mock.calls[0][3]).toBe(asked);
+  });
+
   test.each(['athlete', 'parent', 'volunteer', 'platform_owner'])('the %s role is refused before anything is read', async (role) => {
     mockRequirePrincipal.mockResolvedValueOnce(principal({ role }));
 
@@ -137,7 +161,7 @@ describe('COACHNEED-1 PR a: shared session notes route', () => {
     mockListAthletes.mockResolvedValue(['ath-1']);
 
     await GET(request('http://localhost/api/pilot/coach/shared-session-notes?limit=500'));
-    expect(mockListNotes).toHaveBeenLastCalledWith('org-1', ['ath-1'], 50);
+    expect(mockListNotes).toHaveBeenLastCalledWith('org-1', ['ath-1'], 50, expect.any(Date));
 
     const bad = await GET(request('http://localhost/api/pilot/coach/shared-session-notes?limit=abc'));
     expect(bad.status).toBe(400);
@@ -157,6 +181,6 @@ describe('COACHNEED-1 PR a: shared session notes route', () => {
 
     await GET(request('http://localhost/api/pilot/coach/shared-session-notes?organization_id=org-2'));
 
-    expect(mockListAthletes).toHaveBeenCalledWith('org-1');
+    expect(mockListAthletes).toHaveBeenCalledWith('org-1', expect.any(Date));
   });
 });

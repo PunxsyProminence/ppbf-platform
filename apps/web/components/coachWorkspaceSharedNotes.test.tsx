@@ -184,3 +184,53 @@ describe('COACHNEED-1 PR a: shared session notes in Needs you now', () => {
     expect(needs().getByText(/More shared session notes exist than are listed/)).toBeTruthy();
   });
 });
+
+describe('COACHNEED-1 PR a: the shared notes are read again while the home is open (review finding)', () => {
+  let clock = 1_000_000;
+  beforeEach(() => {
+    clock = 1_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => clock);
+  });
+
+  async function comeBack() {
+    clock += 5000;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  }
+
+  test('a note shared after the home opened shows on return, and a withdrawn one leaves', async () => {
+    let rows: Array<Record<string, unknown>> = [];
+    const fetchMock = await renderWorkspace({
+      sharedNotes: () => jsonResponse({ ok: true, truncated: false, sharedNotes: rows }),
+    });
+    const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/pilot/coach/shared-session-notes')).length;
+    expect(reads()).toBe(1);
+    expect(countValue('session-notes')).toBe('0');
+
+    rows = [sharedNote()];
+    await comeBack();
+    expect(reads()).toBe(2);
+    expect(countValue('session-notes')).toBe('1');
+    expect(needs().getByRole('heading', { name: 'Jordan P.' })).toBeTruthy();
+
+    rows = [];
+    await comeBack();
+    expect(countValue('session-notes')).toBe('0');
+    expect(needs().queryByRole('heading', { name: 'Jordan P.' })).toBeNull();
+  });
+
+  test('a background read that fails says so; it does not keep showing the old list as current', async () => {
+    let fail = false;
+    await renderWorkspace({
+      sharedNotes: () => (fail
+        ? jsonResponse({ error: 'boom' }, { ok: false, status: 500 })
+        : jsonResponse({ ok: true, truncated: false, sharedNotes: [sharedNote()] })),
+    });
+    expect(countValue('session-notes')).toBe('1');
+
+    fail = true;
+    await comeBack();
+    expect(countValue('session-notes')).toBe('?');
+  });
+});
