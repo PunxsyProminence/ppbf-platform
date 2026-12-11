@@ -80,6 +80,7 @@ function installFetch(severity: string, escalationMetadata: Record<string, unkno
     if (url.includes('/api/pilot/coach/pain-reports')) {
       return jsonResponse({ ok: true, painReports: [painReport('nm_1', severity)], windowDays: 14, truncated: false });
     }
+    if (url.includes('/api/pilot/coach/shared-session-notes')) return jsonResponse({ ok: true, sharedNotes: [], truncated: false });
     if (url.includes('/api/pilot/coach/barrier-reports')) return jsonResponse({ ok: true, barrierReports: [], truncated: false });
     if (url.includes('/api/pilot/escalations')) return jsonResponse({ ok: true, escalations: [escalation('esc_1', severity, escalationMetadata)] });
     throw new Error(`Unexpected fetch: ${url}`);
