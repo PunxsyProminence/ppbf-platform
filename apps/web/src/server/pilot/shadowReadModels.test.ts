@@ -1,10 +1,17 @@
 import { query, queryOne } from './db';
+import { assertConsentCoversVideo } from './videoPlaybackConsent';
 import { FAMILY_HIDDEN_EVENT_NAMES, FAMILY_HIDDEN_METRIC_NAMES, FAMILY_READABLE_ENTITY_ID_TYPES, listShadowEvents, listShadowTelemetry, listShadowAuthorityChecks, getShadowReviewProjection, getShadowResearchProjection, getShadowKnowledgeProjection, getShadowObservationProjection } from './shadowReadModels';
 import { LIBRARY_QUESTION_COACH_SENTENCE } from './researchFamilyView';
 import type { ShadowReadContext } from './shadowReadModels';
 import type { PilotRole } from './contracts';
 import { COACH_ALLOWED_AUDIT_ENTITY_TYPES, FAMILY_ALLOWED_AUDIT_ENTITY_TYPES } from './auditReadAllowlist';
 
+jest.mock('./videoPlaybackConsent', () => ({
+  assertConsentCoversVideo: jest.fn(async () => undefined),
+}));
+jest.mock('./videoClipTags', () => ({
+  untaggedVideoSql: jest.fn(async () => 'and /* untagged */ true'),
+}));
 jest.mock('./db', () => ({
   query: jest.fn(),
   queryOne: jest.fn(),
@@ -1450,6 +1457,22 @@ describe('the athlete\'s own accepted Film Study observations in the observation
     });
   }
 
+  /** The athlete's openable videos: what video_sessions answers, by id. */
+  function answerWithVideos(openable: string[], film: unknown[]) {
+    answer({ film });
+    const base = mockQuery.getMockImplementation()!;
+    mockQuery.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (String(sql).includes('pilot.video_sessions')) {
+        return openable.map((video_session_id) => ({ video_session_id }));
+      }
+      return base(sql, params);
+    });
+  }
+
+  function videoReads() {
+    return mockQuery.mock.calls.filter(([sql]) => String(sql).includes('pilot.video_sessions'));
+  }
+
   function filmReads() {
     return mockQuery.mock.calls.filter(([sql]) => String(sql).includes(FILM_TABLE));
   }
@@ -1473,9 +1496,82 @@ describe('the athlete\'s own accepted Film Study observations in the observation
       entity_id: null,
       review_state: 'approved',
       created_at: '2026-12-01T10:00:00.000Z',
+      video_session_id: null,
     }]);
     const wire = JSON.stringify(film);
     for (const hidden of ['coach-acct-5', 'vision-deploy-2', 'video-9', 'evidence-3', 'model_proposed']) {
+      expect(wire).not.toContain(hidden);
+    }
+  });
+
+  test('a note on a video of the athlete\'s own gets the id (23C-F3)', async () => {
+    answerWithVideos(['video-9'], [acceptedRow()]);
+
+    const items = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }));
+
+    expect(items.filter((item) => item.source === 'film_study')[0]?.video_session_id).toBe('video-9');
+    // The video read is the list route's rule: own athlete, ready, Film Study
+    // media only, untagged, in the session's organization.
+    const [sql, params] = videoReads()[0]!;
+    const text = String(sql).replace(/\s+/g, ' ');
+    expect(text).toContain('organization_id = $1');
+    expect(text).toContain('athlete_id = $2');
+    expect(text).toContain("status = 'ready'");
+    expect(text).toContain('capture_take_id is null');
+    expect(text).toContain('untagged');
+    expect(params).toEqual(['org-1', 'ath-1', ['video-9']]);
+  });
+
+  test('a note on a video the athlete cannot open gets null: not theirs, not ready, tagged or Teach Shadow (the read returns no row), or consent withdrawn (23C-F3)', async () => {
+    // Another athlete's video, an unready one, a tagged staff-only clip and a
+    // capture take are all filtered by the video read, which returns nothing.
+    answerWithVideos([], [acceptedRow(), acceptedRow({ proposal_id: 'prop-2', video_session_id: 'video-other' })]);
+    const none = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }));
+    expect(none.filter((item) => item.source === 'film_study').map((item) => item.video_session_id)).toEqual([null, null]);
+
+    // Consent withdrawn or photo-only: the video is theirs and ready, but the
+    // playback consent check refuses.
+    answerWithVideos(['video-9'], [acceptedRow()]);
+    (assertConsentCoversVideo as jest.Mock).mockRejectedValueOnce(new Error('Blocked: withdrawn'));
+    const withdrawn = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }));
+    const film = withdrawn.filter((item) => item.source === 'film_study');
+    expect(film).toHaveLength(1);
+    expect(film[0]?.video_session_id).toBeNull();
+    expect(film[0]?.label).toBe('Hands drop after the jab.');
+  });
+
+  test('two notes on one video both get its id; with several videos only the openable one is set; a fault in the video read gives null, not a failed feed (23C-F3)', async () => {
+    answerWithVideos(['video-9'], [
+      acceptedRow(),
+      acceptedRow({ proposal_id: 'prop-2' }),
+      acceptedRow({ proposal_id: 'prop-3', video_session_id: 'video-tagged' }),
+    ]);
+    const items = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }));
+    const ids = Object.fromEntries(items.filter((i) => i.source === 'film_study').map((i) => [i.id, i.video_session_id]));
+    expect(ids).toEqual({ 'film-study-prop-1': 'video-9', 'film-study-prop-2': 'video-9', 'film-study-prop-3': null });
+    expect(videoReads()[0]![1]).toEqual(['org-1', 'ath-1', ['video-9', 'video-tagged']]);
+
+    answer({ film: [acceptedRow()] });
+    const base = mockQuery.getMockImplementation()!;
+    mockQuery.mockImplementation(async (sql: string, params?: unknown[]) => {
+      if (String(sql).includes('pilot.video_sessions')) throw new Error('db down');
+      return base(sql, params);
+    });
+    const faulted = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }));
+    expect(faulted.filter((i) => i.source === 'film_study').map((i) => i.video_session_id)).toEqual([null]);
+  });
+
+  test('the response carries no other video field (23C-F3)', async () => {
+    answerWithVideos(['video-9'], [acceptedRow()]);
+
+    const items = await getShadowObservationProjection(context({ actorRole: 'athlete', athleteId: 'ath-1' }));
+
+    const film = items.filter((item) => item.source === 'film_study');
+    expect(Object.keys(film[0]!).sort()).toEqual([
+      'created_at', 'entity_id', 'entity_type', 'id', 'label', 'review_state', 'source', 'video_session_id',
+    ]);
+    const wire = JSON.stringify(film);
+    for (const hidden of ['evidence-3', 'coach-acct-5', 'vision-deploy-2', 'model_proposed']) {
       expect(wire).not.toContain(hidden);
     }
   });

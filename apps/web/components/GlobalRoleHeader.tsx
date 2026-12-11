@@ -24,7 +24,7 @@ import SafetyAttentionBadge from "./SafetyAttentionBadge";
 import SoundToggle from "./SoundToggle";
 import TabletIdleSignOut from "./TabletIdleSignOut";
 import { markSessionBoundary } from "@/src/lib/gymTabletMark";
-import { endThisSession } from "@/src/lib/signOut";
+import { endThisSessionWithOutcome, SIGN_OUT_WORDS } from "@/src/lib/signOut";
 import { CONTROL_EXIT, CONTROL_QUIET } from "./sessionBarControls";
 
 // The queue the "Tell Us" box fills is worked by the people who can act on it:
@@ -66,18 +66,10 @@ const WALL_EXIT_WIDTH = "min-w-[var(--tap)] justify-center";
    sheet's unlayered `.t-body` (14px, bone-200) would outrank both utilities. */
 const SIGN_OUT_PROBLEM = "text-[length:var(--t-md)] leading-[1.4] text-[color:var(--bone-100)]";
 
-/* A gateway in front of the API answers these itself, possibly after the
-   revoke ran, so they say nothing about whether the session ended. */
-const GATEWAY_STATUSES = new Set([502, 503, 504]);
-
-/* Review 21G-F3. "failed": the server answered and did not end the session.
-   "unconfirmed": the request never got an answer of its own (no response, or
-   a gateway's 502/503/504), so this screen cannot know
-   whether the session ended, and says only that (Overwatch, #2572). */
-const SIGN_OUT_WORDS = {
-  failed: "That did not sign you out. You are still signed in here.",
-  unconfirmed: "Could not confirm the sign-out. Try again.",
-} as const;
+/* Review 21G-F3: what a sign-out that did not end the session says, and which
+   answers count as no answer, are in src/lib/signOut.ts (SIGN_OUT_WORDS,
+   GATEWAY_STATUSES), one copy shared with the search palette, change-pin and
+   /login?logout=true (SIGNOUT-2). */
 
 /* Control geometry now lives in sessionBarControls.ts, because FeedbackBox and
    SoundToggle render on this same bar and could not reach these constants from
@@ -205,7 +197,7 @@ export default function GlobalRoleHeader() {
 
      This is placed AFTER every hook above deliberately: an early return before
      useSyncExternalStore would make the hook order depend on the route. */
-  const signOutProblem = signOutState === "failed" || signOutState === "unconfirmed" ? (
+  const signOutProblem = signOutState === "refused" || signOutState === "unanswered" ? (
     <p role="alert" className={SIGN_OUT_PROBLEM}>
       <span aria-hidden="true">▲ </span>
       <span>{SIGN_OUT_WORDS[signOutState]}</span>
@@ -276,8 +268,9 @@ export default function GlobalRoleHeader() {
   /* WAITS FOR THE ANSWER (review 21G-F3). This used to fire the request and
      leave for /login whatever came back, so a sign-out the server refused --
      the session still alive in the HttpOnly cookie -- was shown as done. It
-     now asks endThisSession (src/lib/signOut.ts, the gym tablet's idle
-     sign-out uses the same rule): OK or 401 is done, anything else is not.
+     now asks endThisSessionWithOutcome (src/lib/signOut.ts; endThisSession,
+     the gym tablet's idle sign-out's rule): OK or 401 is done, anything else
+     is not, split into a refusal and no answer.
      That helper keeps `credentials: 'include'`, without which the server has
      no session to revoke (cross-origin: SWA static + Container App API), and
      `keepalive`, so a camera page's document-load exit cannot cancel it.
@@ -287,19 +280,9 @@ export default function GlobalRoleHeader() {
     if (signOutState === "pending") return;
     const pressedIn = stretch;
     setSignOutAttempt({ state: "pending", stretch: pressedIn });
-    let unanswered = false;
-    const ended = await endThisSession(async (input, init) => {
-      try {
-        const response = await fetch(input, init);
-        if (GATEWAY_STATUSES.has(response.status)) unanswered = true;
-        return response;
-      } catch (error) {
-        unanswered = true;
-        throw error;
-      }
-    });
-    if (!ended) {
-      setSignOutAttempt({ state: unanswered ? "unconfirmed" : "failed", stretch: pressedIn });
+    const outcome = await endThisSessionWithOutcome();
+    if (outcome !== "done") {
+      setSignOutAttempt({ state: outcome, stretch: pressedIn });
       return;
     }
     setSignOutAttempt(null);

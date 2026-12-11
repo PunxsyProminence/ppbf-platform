@@ -103,8 +103,11 @@ describe(`${FILE}: what a dispatch can ask for`, () => {
     expect(text).toContain('      mode:\n        description: Report the rows (dry run), or redact them\n        required: true\n        default: dry-run\n        type: choice\n        options:\n          - dry-run\n          - apply\n');
   });
 
-  test('one job, in the environment named by target: a production dispatch waits for that environment', () => {
-    expect([...text.matchAll(/^ {2}([a-z-]+):\n {4}environment:/gm)].map((m) => m[1])).toEqual(['redact']);
+  // Lane RUNNER-1, PR b2: redact takes its runner from a launch job, which
+  // declares no environment (dbJobRunnerRouting.test.ts holds its shape).
+  test('one job in the environment named by target: a production dispatch waits for that environment', () => {
+    expect([...text.matchAll(/^ {2}([a-z-]+):\n(?: {4}needs: launch\n)? {4}environment:/gm)].map((m) => m[1])).toEqual(['redact']);
+    expect(text.match(/^ {4}environment:/gm)).toHaveLength(1);
     expect(text).toContain('    environment: ${{ inputs.target }}\n');
     expect(text).toContain('  group: redact-intake-upload-audit-${{ inputs.target }}\n  cancel-in-progress: false\n');
     expect(text).toContain("      PPBF_INTAKE_AUDIT_REDACT_APPLY: ${{ inputs.mode == 'apply' }}\n");
