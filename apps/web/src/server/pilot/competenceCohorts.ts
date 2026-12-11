@@ -576,9 +576,13 @@ export async function recordCohortSignoff(
   return withTransaction(async (client) => {
     const { dob } = await lockAthleteForSignoff(actor, input.athleteId, client);
 
+    // Shared-locked, so an edit to this room's rules (the content import, in
+    // place) waits for this record or lands before it is read -- never between
+    // the fit check and the insert.
     const cohort = (await client.query<CohortDefinitionRow>(
       `select ${COHORT_FIELDS} from pilot.cohort_definitions
-       where organization_id = $1 and cohort_id = $2`,
+       where organization_id = $1 and cohort_id = $2
+       for share`,
       [organizationId, input.cohortId],
     )).rows[0];
     if (!cohort || !cohort.active_flag) {

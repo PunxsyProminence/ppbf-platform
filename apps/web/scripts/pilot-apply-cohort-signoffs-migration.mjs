@@ -38,14 +38,18 @@ export const EXPECTED_COLUMNS = [
 ];
 
 /**
- * The table's own constraints, each compared IN FULL against the text Postgres
- * stores. The athlete key must cascade (the retention purge deletes athletes
- * outright); the withdraw check must hold all-or-nothing.
+ * Every constraint on the table, each compared IN FULL against the text
+ * Postgres stores, and no others. The athlete and gym keys must cascade (the
+ * retention purge deletes athletes outright); the withdraw check must hold
+ * all-or-nothing.
  */
 export const EXPECTED_CONSTRAINTS = [
   'pilot_cohort_signoffs_athlete_fk=FOREIGN KEY (organization_id, athlete_id) REFERENCES pilot.athletes(organization_id, athlete_id) ON DELETE CASCADE',
   'pilot_cohort_signoffs_cohort_fk=FOREIGN KEY (organization_id, cohort_id) REFERENCES pilot.cohort_definitions(organization_id, cohort_id)',
+  'pilot_cohort_signoffs_org_fk=FOREIGN KEY (organization_id) REFERENCES pilot.organizations(organization_id) ON DELETE CASCADE',
   'pilot_cohort_signoffs_pkey=PRIMARY KEY (organization_id, signoff_id)',
+  'pilot_cohort_signoffs_signer_fk=FOREIGN KEY (signed_off_by_account_id) REFERENCES pilot.accounts(account_id)',
+  'pilot_cohort_signoffs_withdrawer_fk=FOREIGN KEY (withdrawn_by_account_id) REFERENCES pilot.accounts(account_id)',
   'pilot_cohort_signoffs_withdrawn_check=CHECK ((((withdrawn_by_account_id IS NULL) AND (withdrawn_by_role IS NULL) AND (withdrawn_at IS NULL)) OR ((withdrawn_by_account_id IS NOT NULL) AND (withdrawn_by_role IS NOT NULL) AND (withdrawn_at IS NOT NULL))))',
 ];
 
@@ -55,8 +59,8 @@ export const EXPECTED_INDEX =
 
 // Readiness asserts the result, not the attempt: each piece is read back from
 // the catalog on pilot.cohort_signoffs, so a same-named object elsewhere does
-// not pass. The two account keys are checked by name only (their text is the
-// plain reference every account key prints).
+// not pass. The table's constraints are exactly EXPECTED_CONSTRAINTS: each one
+// present, validated and equal in full, and no other.
 export const READINESS_QUERY = `
   select
     ${TABLE} is not null as table_ready,
@@ -72,9 +76,12 @@ export const READINESS_QUERY = `
                where c.conrelid = ${TABLE} and c.convalidated
                  and c.conname || '=' || pg_get_constraintdef(c.oid) = expected))
        from unnest(${textArray(EXPECTED_CONSTRAINTS)}) as expected) as constraints_ready,
-    (select count(*) = 2 from pg_constraint c
-      where c.conrelid = ${TABLE} and c.contype = 'f'
-        and c.confrelid = to_regclass('pilot.accounts')) as account_keys_ready,
+    (select array_agg(c.conname || '=' || pg_get_constraintdef(c.oid) order by c.conname)
+       from pg_constraint c
+      -- Keys and checks only: newer Postgres also lists each NOT NULL here
+      -- (contype 'n'), and columns_ready already compares nullability.
+      where c.conrelid = ${TABLE} and c.contype in ('p', 'f', 'c', 'u', 'x'))
+      = ${textArray(EXPECTED_CONSTRAINTS)} as constraints_exact,
     exists (
       select 1 from pg_index i
        where i.indrelid = ${TABLE} and i.indisvalid

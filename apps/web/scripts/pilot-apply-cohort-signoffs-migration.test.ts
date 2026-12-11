@@ -15,7 +15,7 @@ const RUNNER = pathToFileURL(path.resolve(__dirname, 'pilot-apply-cohort-signoff
 type Readiness = 'none' | 'ready' | 'not_ready';
 
 const READY_ROW = {
-  table_ready: true, columns_ready: true, constraints_ready: true, account_keys_ready: true, standing_index_ready: true,
+  table_ready: true, columns_ready: true, constraints_ready: true, constraints_exact: true, standing_index_ready: true,
 };
 
 function runStub(failOnMigrationSql: boolean, readiness: Readiness): { statements: string[]; message: string; code?: string } {

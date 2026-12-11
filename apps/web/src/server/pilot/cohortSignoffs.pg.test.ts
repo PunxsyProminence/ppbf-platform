@@ -33,6 +33,7 @@ import { Client } from 'pg';
 
 import { staffDisplayNameFor } from '@/src/shared/coachDisplayName';
 
+import * as access from './access';
 import type { ActorIdentity } from './access';
 import {
   getAthleteCohortReport,
@@ -412,6 +413,31 @@ describe('recordCohortSignoff', () => {
     expect((await fitFor(FITS))?.signoff?.signed_off_by_name).toBeNull();
   });
 
+  test('the signer is named by the name the gym typed, and a deleted signer is not named', async () => {
+    await client.query(
+      `insert into pilot.organization_memberships (account_id, organization_id, role) values ($1,$2,'coach')`,
+      [OTHER_COACH, ORG],
+    );
+    await client.query(
+      `insert into pilot.account_profiles (organization_id, account_id, staff_display_name) values ($1,$2,'Typed Name')`,
+      [ORG, OTHER_COACH],
+    );
+    try {
+      await recordCohortSignoff(otherCoach, into(FITS));
+      expect((await fitFor(FITS))?.signoff?.signed_off_by_name).toBe(staffDisplayNameFor('Typed Name', null));
+      expect(staffDisplayNameFor('Typed Name', null)).toContain('Typed Name');
+
+      await client.query(`update pilot.accounts set deleted_at = now() where account_id = $1`, [OTHER_COACH]);
+      const fit = await fitFor(FITS);
+      expect(fit?.signoff).not.toBeNull();
+      expect(fit?.signoff?.signed_off_by_name).toBeNull();
+    } finally {
+      await client.query(`update pilot.accounts set deleted_at = null where account_id = $1`, [OTHER_COACH]);
+      await client.query(`delete from pilot.account_profiles where account_id = $1`, [OTHER_COACH]);
+      await client.query(`delete from pilot.organization_memberships where account_id = $1`, [OTHER_COACH]);
+    }
+  });
+
   test('signing off again while a sign-off stands writes nothing', async () => {
     const first = await recordCohortSignoff(coach, into(FITS));
     const again = await recordCohortSignoff(otherCoach, into(FITS));
@@ -424,6 +450,53 @@ describe('recordCohortSignoff', () => {
     const refusal = recordCohortSignoff(coach, into(TOO_HIGH));
     await expect(refusal).rejects.toBeInstanceOf(ConflictError);
     await expect(recordCohortSignoff(coach, into(TOO_HIGH))).rejects.toMatchObject({ code: 'COHORT_NOT_FIT' });
+    await expectNothingWritten();
+  });
+
+  test('the fit re-check applies the regulatory age bound on the gym day, and the tenure band', async () => {
+    // Born 2012-06-15. A room from 15 years old, by a cited rule, and a room
+    // that takes only established athletes (this athlete has logged nothing).
+    await client.query(
+      `insert into pilot.cohort_definitions
+         (organization_id, cohort_id, cohort_name, min_level_ordinal, max_level_ordinal, min_age_regulatory,
+          regulatory_basis, contact_permitted, requires_coach_approval)
+       values ($1,'coh-cso-age','From 15',1,4,15,'Test rulebook s.1','none',true)`,
+      [ORG],
+    );
+    await client.query(
+      `insert into pilot.cohort_definitions
+         (organization_id, cohort_id, cohort_name, min_level_ordinal, max_level_ordinal, tenure_bands,
+          contact_permitted, requires_coach_approval)
+       values ($1,'coh-cso-tenure','Established',1,4,'established','none',true)`,
+      [ORG],
+    );
+    await expect(recordCohortSignoff(coach, into('coh-cso-tenure'))).rejects.toMatchObject({ code: 'COHORT_NOT_FIT' });
+
+    // 03:00 UTC on the birthday is still the evening before at the gym: 14.
+    const eveBefore = new Date('2027-06-15T03:00:00Z');
+    await expect(recordCohortSignoff(coach, into('coh-cso-age'), { now: eveBefore })).rejects.toMatchObject({ code: 'COHORT_NOT_FIT' });
+    await expectNothingWritten();
+
+    // The birthday at the gym: 15, and the room fits.
+    const birthday = new Date('2027-06-15T16:00:00Z');
+    const result = await recordCohortSignoff(coach, into('coh-cso-age'), { now: birthday });
+    expect(result.changed).toBe(true);
+    expect((await signoffRows()).map((r) => r.cohort_id)).toEqual(['coh-cso-age']);
+  });
+
+  test('a delete that lands after the athlete guard is seen under the lock, and nothing is written', async () => {
+    // The guard passes, then the athlete is deleted before the transaction
+    // starts: only the re-check under the row lock can refuse it.
+    const guard = jest.spyOn(access, 'assertActorCanAccessAthlete').mockImplementation(async () => {
+      await client.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [ORG, ATH]);
+    });
+    try {
+      await expect(recordCohortSignoff(coach, into(FITS))).rejects.toThrow(/Forbidden/);
+      await expect(withdrawCohortSignoff(coach, into(FITS))).rejects.toThrow(/Forbidden/);
+      expect(guard).toHaveBeenCalledTimes(2);
+    } finally {
+      guard.mockRestore();
+    }
     await expectNothingWritten();
   });
 

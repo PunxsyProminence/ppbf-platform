@@ -45,17 +45,24 @@
 -- opens the transaction.
 
 create table if not exists pilot.cohort_signoffs (
-  organization_id          text not null references pilot.organizations(organization_id) on delete cascade,
+  organization_id          text not null,
   signoff_id               text not null,
   athlete_id               text not null,
   cohort_id                text not null,
-  signed_off_by_account_id text not null references pilot.accounts(account_id),
+  signed_off_by_account_id text not null,
   signed_off_by_role       text not null,
   signed_off_at            timestamptz not null default now(),
-  withdrawn_by_account_id  text null references pilot.accounts(account_id),
+  withdrawn_by_account_id  text null,
   withdrawn_by_role        text null,
   withdrawn_at             timestamptz null,
   constraint pilot_cohort_signoffs_pkey primary key (organization_id, signoff_id),
+  -- Every key is named, so the runner's readiness read can compare each in full.
+  constraint pilot_cohort_signoffs_org_fk foreign key (organization_id)
+    references pilot.organizations(organization_id) on delete cascade,
+  constraint pilot_cohort_signoffs_signer_fk foreign key (signed_off_by_account_id)
+    references pilot.accounts(account_id),
+  constraint pilot_cohort_signoffs_withdrawer_fk foreign key (withdrawn_by_account_id)
+    references pilot.accounts(account_id),
   constraint pilot_cohort_signoffs_athlete_fk foreign key (organization_id, athlete_id)
     references pilot.athletes(organization_id, athlete_id) on delete cascade,
   constraint pilot_cohort_signoffs_cohort_fk foreign key (organization_id, cohort_id)
