@@ -164,7 +164,8 @@ Checked, not answered in: `RUNNER1_PLAN_A.md` (the reviewer's note deferred rele
 - **Q2: A.** "Switch `release-one-approval.yml:production` in b3, with the same approval-wait note as deploy-production. Record its `staging` job as a follow-up: it needs the three-job split before it can move."
 - **Timing:** "IMAGE bump PR #2563 merges first, then `resources.sh create --apply` and runner-guard-check. b1 may merge after that."
 - **Not answered there:** whether this GO covers b2 and b3. The GO names b1, so b2 and b3 each wait for their own GO.
-- **Q3** (asked in the build, issuecomment-7606368519): does the b1 GO supersede Q-R8-1 B for `apply-library-rights.yml`? See "Tests that change".
+- **Q3: A** (issuecomment-7606721878): "The b1 GO supersedes my Q-R8-1 B on #2285 for both `apply-library-rights.yml:apply` and, in b2, `load-licensed-excerpts.yml:load`." The question was asked in the build (issuecomment-7606368519). The stale "WHERE IT RUNS" comment and the contract-test header now cite it.
+- **O6:** done, per Overwatch: image `sha256:e7ef99f1...`, guard check run 48688583310 passed.
 
 ## Risks and notes
 

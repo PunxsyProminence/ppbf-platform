@@ -6,8 +6,9 @@
 // PPBF_RIGHTS_APPLY becomes 'true', and only in the tool step; missing rows are
 // allowed for the staging target only; the guard refuses an apply without the
 // phrase and a fingerprint, and a dry run that carries either; the job runs in
-// the environment named by `target`, on GitHub's runner (Q-R8-1 B on #2285)
-// and is on the runner allow-list; free text reaches the shell only through
+// the environment named by `target`, on the runner its launch job names
+// (RUNNER-1 b1; App Overwatch's Q3 A on #2562, issuecomment-7606721878,
+// supersedes Q-R8-1 B on #2285) and is on the runner allow-list; free text reaches the shell only through
 // the environment. The guard, tool and record steps are extracted and RUN by
 // bash (npm replaced by a function), the method of
 // cleanupAuditTestRecordsWorkflowContract.test.ts.

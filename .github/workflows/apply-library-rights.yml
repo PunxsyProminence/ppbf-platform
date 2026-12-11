@@ -26,9 +26,12 @@ name: apply-library-rights
 # classes, statuses and counts, never a title; a database error prints its
 # name, code and constraint only.
 #
-# WHERE IT RUNS: GitHub's runner, with the db-preflight check, as
-# load-licensed-excerpts.yml (Q-R8-1 B on #2285). A production run that hits
-# PROBE_TIMEOUT on a runner the database firewall does not admit is re-run.
+# WHERE IT RUNS: the runner the `launch` job names (lane RUNNER-1, PR b1). That
+# is a single-use Azure runner when PPBF_AZURE_DB_RUNNER is 'true', the run is
+# from main and confirm_target matches; otherwise GitHub's runner, with the
+# db-preflight check. App Overwatch's Q3 A on #2562 (issuecomment-7606721878)
+# supersedes Q-R8-1 B on #2285, which kept the job on GitHub's runner only to
+# avoid an image rebuild before a dispatch.
 # Dispatch-only for the reason in scripts/lib/postgres-write-target.mjs.
 #
 # operation register (lane R8, R8-2) registers on the platform shelf the 85
