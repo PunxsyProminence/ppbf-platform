@@ -563,6 +563,10 @@ test('the share locks: a cancel, a withdrawal or a restriction void not yet comm
 
 describe('cancelling a competition with a recorded bout (App Overwatch answer A on #2326)', () => {
   const cancel = (competitionId: string) => setCompetitionStatus({ organizationId: ORG_ID, competitionId, status: 'cancelled' });
+  const entryCount = async (competitionId: string) => (await activeClient!.query(
+    'select count(*)::int as n from pilot.external_competition_entries where organization_id = $1 and competition_id = $2', [ORG_ID, competitionId])).rows[0].n as number;
+  const resultOf = async (entryId: string) => (await activeClient!.query(
+    'select result from pilot.external_competition_entries where organization_id = $1 and entry_id = $2', [ORG_ID, entryId])).rows[0].result as string | null;
   const statusOf = async (competitionId: string) => (await activeClient!.query(
     `select status from pilot.external_competitions where organization_id = $1 and competition_id = $2`, [ORG_ID, competitionId],
   )).rows[0].status;
@@ -615,16 +619,46 @@ describe('cancelling a competition with a recorded bout (App Overwatch answer A 
     expect(await listBouts(ORG_ID, ATHLETE_ID)).toHaveLength(1);
   });
 
-  test('an entry added to the same competition does not wait on a status change (App Overwatch on #2328)', async () => {
+  test('an entry added while a cancel is in flight waits for it, then is refused (COMP-1; replaces the #2328 no-wait case, App Overwatch GO on #2623)', async () => {
     await freshDatabase('bouts_status_entry_add');
     const meet = await competitionEntry({ status: 'planned', athleteId: OTHER_ATHLETE_ID });
-    const change = await heldOnAnotherConnection(() => setCompetitionStatus({ organizationId: ORG_ID, competitionId: meet.competitionId, status: 'completed' }));
-    const add = addCompetitionEntry({ organizationId: ORG_ID, competitionId: meet.competitionId, athleteId: ATHLETE_ID, createdByAccountId: ADMIN_ID })
-      .then((value) => value, (error) => error);
-    const firstToSettle = await Promise.race([add, new Promise((resolve) => setTimeout(() => resolve('still waiting'), 2_000))]);
-    expect(await change.commit()).toMatchObject({ status: 'completed' }); // let it go before any check can fail
-    expect(firstToSettle).toMatchObject({ athlete_id: ATHLETE_ID, status: 'entered' });
-    expect(await add).toBe(firstToSettle);
-    expect(await statusOf(meet.competitionId)).toBe('completed');
+    const cancelled = await heldOnAnotherConnection(() => cancel(meet.competitionId));
+    const add = await waitsFor(
+      () => addCompetitionEntry({ organizationId: ORG_ID, competitionId: meet.competitionId, athleteId: ATHLETE_ID, createdByAccountId: ADMIN_ID }),
+      cancelled.commit,
+    );
+    expect(add).toBeInstanceOf(ValidationError);
+    expect(await statusOf(meet.competitionId)).toBe('cancelled');
+    expect(await entryCount(meet.competitionId)).toBe(1);
+  });
+
+  test('COMP-1 cancelled competition: no new entry, no re-entry, no first result; correction, withdraw and earlier records stay', async () => {
+    await freshDatabase('comp1_cancelled');
+    const meet = await competitionEntry({ status: 'planned', athleteId: OTHER_ATHLETE_ID });
+    await recordEntryResult({ organizationId: ORG_ID, entryId: meet.entryId, result: 'won' });
+    const withdrawn = await competitionEntry({ status: 'planned', entryStatus: 'withdrawn' });
+    const noResult = await competitionEntry({ status: 'planned' });
+    await Promise.all([meet, withdrawn, noResult].map((m) => cancel(m.competitionId)));
+
+    const add = (competitionId: string, athleteId: string) =>
+      addCompetitionEntry({ organizationId: ORG_ID, competitionId, athleteId, createdByAccountId: ADMIN_ID }).catch((e) => e);
+    expect(await add(meet.competitionId, ATHLETE_ID)).toMatchObject({ message: 'Unsupported competition_id: the competition was cancelled' });
+    expect(await add(withdrawn.competitionId, ATHLETE_ID)).toBeInstanceOf(ValidationError); // re-entry
+    expect(await entryCount(meet.competitionId)).toBe(1);
+
+    const first = await recordEntryResult({ organizationId: ORG_ID, entryId: noResult.entryId, result: 'won' }).catch((e) => e);
+    expect(first).toBeInstanceOf(ValidationError);
+    expect(await resultOf(noResult.entryId)).toBeNull();
+
+    // The result made before the cancellation stays; correcting it is allowed.
+    expect(await resultOf(meet.entryId)).toBe('won');
+    expect(await recordEntryResult({ organizationId: ORG_ID, entryId: meet.entryId, result: 'draw' })).toMatchObject({ result: 'draw' });
+    // A withdrawn entry still reads as not found for a result.
+    expect(await recordEntryResult({ organizationId: ORG_ID, entryId: withdrawn.entryId, result: 'won' })).toBeNull();
+    expect(await withdrawCompetitionEntry({ organizationId: ORG_ID, entryId: meet.entryId })).toMatchObject({ status: 'withdrawn' });
+
+    // Reopened to planned, entering works again.
+    await setCompetitionStatus({ organizationId: ORG_ID, competitionId: noResult.competitionId, status: 'planned' });
+    expect(await add(noResult.competitionId, OTHER_ATHLETE_ID)).toMatchObject({ athlete_id: OTHER_ATHLETE_ID, status: 'entered' });
   });
 });
