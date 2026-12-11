@@ -65,6 +65,7 @@ jest.mock('./db', () => ({
 }));
 
 import type { ActorIdentity } from './access';
+import { redateRestFromToday } from './athletePlanAdvance';
 import { planBlockDates, startAthleteOnTrack } from './athleteTrackStart';
 import type { PilotRole } from './contracts';
 import { ForbiddenError, ValidationError } from './errors';
@@ -428,43 +429,115 @@ describe('starting an athlete on a track', () => {
     }
   });
 
-  test('W6-FIX #2271:224: a repeat that matches only part of a start (some blocks re-dated since) writes nothing and says why', async () => {
+  test('REDATE-1 17C-F6: after a re-date, re-sending the original start day returns the existing start and writes nothing', async () => {
+    const client = await database('ts_redate');
+    try {
+      const auditCount = async () => (await client.query(`select count(*)::int as n from pilot.audit_events`)).rows[0].n;
+      // A day well behind today, so "Re-date the rest from today" always moves the whole start.
+      const input = { actor: COACH, athleteId: ADULT_ID, trackId: FT1_TRACK_ID, startsOn: '2026-01-05' };
+      const first = await startAthleteOnTrack(input);
+      expect(first?.created).toBe(true);
+      const startDays = async () => (await client.query<{ start_day: string | null }>(
+        `select start_day::text as start_day from pilot.athlete_development_blocks
+          where organization_id = $1 and athlete_id = $2 order by starts_on, block_id`,
+        [ORG_ID, ADULT_ID],
+      )).rows.map((row) => row.start_day);
+      expect(await startDays()).toEqual(['2026-01-05', '2026-01-05', '2026-01-05']);
+
+      // The coach re-dates the plan with the real click: every block (all drafts) moves.
+      const redated = await redateRestFromToday(COACH, first!.blocks[0].block_id);
+      expect(redated?.blocks.map((block) => block.block_id)).toEqual(first!.blocks.map((block) => block.block_id));
+      const moved = await developmentBlocks(client, ADULT_ID);
+      expect(moved.map((row) => row.starts_on)).not.toContain('2026-01-05');
+      const audits = await auditCount();
+
+      // The original day, re-sent: the same start, as it is now; nothing written.
+      const again = await startAthleteOnTrack(input);
+      expect(again?.created).toBe(false);
+      expect(again?.blocks.map((block) => block.block_id)).toEqual(first!.blocks.map((block) => block.block_id));
+      expect(again?.blocks.map((block) => block.starts_on)).toEqual(redated!.blocks.map((block) => block.starts_on));
+      expect(again?.blocks.map((block) => block.block_order)).toEqual([1, 2, 3]);
+      expect(await developmentBlocks(client, ADULT_ID)).toEqual(moved);
+      expect(await auditCount()).toBe(audits);
+      // The re-date never touched the start day.
+      expect(await startDays()).toEqual(['2026-01-05', '2026-01-05', '2026-01-05']);
+
+      // The day it was re-dated to, re-sent: the same start too (the date check, as before).
+      const current = await startAthleteOnTrack({ ...input, startsOn: redated!.blocks[0].starts_on });
+      expect(current?.created).toBe(false);
+      expect(current?.blocks.map((block) => block.block_id)).toEqual(first!.blocks.map((block) => block.block_id));
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(3);
+      expect(await auditCount()).toBe(audits);
+
+      // A day that was never this start's day is a new start, with its own start day.
+      const fresh = await startAthleteOnTrack({ ...input, startsOn: '2026-02-02' });
+      expect(fresh?.created).toBe(true);
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(6);
+      expect((await startDays()).filter((day) => day === '2026-02-02')).toHaveLength(3);
+      expect(await auditCount()).toBe(audits + 1);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('REDATE-1: block one completed and the rest re-dated is the same start; a start with a block gone is refused with nothing written', async () => {
     const client = await database('ts_partial');
     try {
+      const auditCount = async () => (await client.query(`select count(*)::int as n from pilot.audit_events`)).rows[0].n;
       const input = { actor: COACH, athleteId: ADULT_ID, trackId: FT1_TRACK_ID, startsOn: '2026-12-01' };
       const first = await startAthleteOnTrack(input);
-      // The coach completed block one and re-dated the rest a week later.
+      // The coach completed block one and re-dated the rest a week later. Before REDATE-1 this
+      // matched only part of the start by date and was refused; by its start day it is the start.
       const [, ...moved] = first!.blocks.map((block) => block.block_id);
       await client.query(`update pilot.athlete_development_blocks set status = 'completed' where block_id = $1`, [first!.blocks[0].block_id]);
       await client.query(
         `update pilot.athlete_development_blocks set starts_on = starts_on + 7, ends_on = ends_on + 7 where block_id = any($1::text[])`,
         [moved],
       );
-      const audits = (await client.query(`select count(*)::int as n from pilot.audit_events`)).rows[0].n;
-      await expect(startAthleteOnTrack(input)).rejects.toMatchObject({
-        code: 'TRACK_START_CHANGED',
-        message: 'Part of this start was changed after it was made, so it cannot be told apart from a new start. Check Development blocks.',
-      });
+      const audits = await auditCount();
+      const again = await startAthleteOnTrack(input);
+      expect(again?.created).toBe(false);
+      expect(again?.blocks.map((block) => block.block_id)).toEqual(first!.blocks.map((block) => block.block_id));
+      expect(again?.blocks.map((block) => block.status)).toEqual(['completed', 'draft', 'draft']);
       expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(3);
-      expect((await client.query(`select count(*)::int as n from pilot.audit_events`)).rows[0].n).toBe(audits);
 
-      // None of it matching is a new start, as before.
+      // Every block moved by an edit (not the re-date click): still the same start.
       await client.query(
         `update pilot.athlete_development_blocks set starts_on = starts_on + 7, ends_on = ends_on + 7 where block_id = $1`,
         [first!.blocks[0].block_id],
       );
-      expect((await startAthleteOnTrack(input))?.created).toBe(true);
-      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(6);
+      expect((await startAthleteOnTrack(input))?.created).toBe(false);
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(3);
+      expect(await auditCount()).toBe(audits);
+
+      // One of its blocks deleted: it cannot be told apart from a new start, so nothing is written.
+      await client.query(`delete from pilot.athlete_development_blocks where block_id = $1`, [first!.blocks[2].block_id]);
+      await expect(startAthleteOnTrack(input)).rejects.toMatchObject({
+        code: 'TRACK_START_CHANGED',
+        message: 'Part of this start was changed after it was made, so it cannot be told apart from a new start. Check Development blocks.',
+      });
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(2);
+      expect(await auditCount()).toBe(audits);
+
+      // A different day is still a new start.
+      expect((await startAthleteOnTrack({ ...input, startsOn: '2027-01-12' }))?.created).toBe(true);
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(5);
     } finally {
       await client.end();
     }
   });
 
-  test('W6-FIX #2271:224: blocks that each match but come from two different starts are not this start', async () => {
+  test('W6-FIX #2271:224, for a start made before start_day: dates still decide, and blocks from two different starts are not this start', async () => {
     const client = await database('ts_mixed');
     try {
       const input = { actor: COACH, athleteId: ADULT_ID, trackId: FT1_TRACK_ID, startsOn: '2026-12-01' };
       const first = await startAthleteOnTrack(input);
+      // As a start written before the column: no start day (nothing was backfilled).
+      await client.query(`update pilot.athlete_development_blocks set start_day = null where athlete_id = $1`, [ADULT_ID]);
+      const repeat = await startAthleteOnTrack(input);
+      expect(repeat?.created).toBe(false);
+      expect(repeat?.blocks.map((block) => block.block_id)).toEqual(first!.blocks.map((block) => block.block_id));
+
       // Block two now reads as written by another start (an hour later).
       await client.query(
         `update pilot.athlete_development_blocks set created_at = created_at + interval '1 hour' where block_id = $1`,
@@ -472,6 +545,14 @@ describe('starting an athlete on a track', () => {
       );
       await expect(startAthleteOnTrack(input)).rejects.toMatchObject({ code: 'TRACK_START_CHANGED' });
       expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(3);
+
+      // Such a start with every block moved still reads by its dates, so its old day is a new start, as before.
+      await client.query(
+        `update pilot.athlete_development_blocks set starts_on = starts_on + 7, ends_on = ends_on + 7 where athlete_id = $1`,
+        [ADULT_ID],
+      );
+      expect((await startAthleteOnTrack(input))?.created).toBe(true);
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(6);
     } finally {
       await client.end();
     }
