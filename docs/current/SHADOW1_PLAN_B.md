@@ -168,3 +168,53 @@ A GO without an answer to Q1 is read as A.
 - **PR c (17F-F5)** starts after this one merges, as its own draft PR with its own plan and GO.
 - Preliminary read at `458a0286`, to be re-confirmed: decision outcomes are keyed by decision id (`shadowDecisionOutcomes.ts:84-97`, `:119-127`). The learning loop and the Scout metrics read `pilot.shadow_recommendation_effectiveness`, keyed by feedback and message ids (`shadowLearningLoop.ts:326-341`, `shadowMetrics.ts:155-170`).
 - If a migration is needed, PR c's plan names it and waits for GO.
+
+## As built (after the GO)
+
+OVERWATCH: GO on PR b (issuecomment-7605560768, 2026-12-11 00:40Z), Q1 A, with an added test: the note shows and playback is refused, both with consent withdrawn. Built at `6b73cf4`; review fixes `8e2522c`, `087a98d`; origin/main `e1db316` merged in at `b9c08bc` (it changes none of these files).
+
+- 17F-F6: as planned, plus (review 2) the accepted notes keep the feed's filters: first page only, none for a request narrowed to an entity, event, metric or correlation id, `created_after` by acceptance time.
+- 17G-F10: as planned, plus (review 1) the cut screen asks for `limit=100`, the route's ceiling.
+- `apiRouteInventory.json`: the two notes and the released route's `gate` text.
+- Size: about 136 lines added and 21 removed outside tests (most of it comments).
+- Q2 (a note whose Film Study video is archived) is open on the PR; the code is option A.
+
+## Evidence
+
+Named test, at `087a98d`:
+
+```bash
+cd apps/web && npx jest src/server/pilot/shadowReadModels.test.ts app/athlete/video-analysis/page.test.tsx app/api/pilot/teach-shadow/released/route.test.ts app/teach-shadow/cut/page.test.tsx app/teach-shadow/page.test.tsx src/server/pilot/teachShadow/takeMarksIsolation.test.ts src/server/pilot/apiRouteInventory.convention.test.ts
+```
+
+Result: 7 suites, 366 passed. `npm run typecheck` and eslint on the changed files: clean.
+
+Negative control (tests from `6b73cf4`, the five source files from `7e16f0d`): 52 of 297 cases fail. They include all six new read-model cases that need the fix (own accepted note, accepted-only read, corrected wording, not crowded out, no consent read, failed read fails), the one-word page case, the `scope=gym` route cases and every cut-page case (the URL is matched exactly). Cases that pass on main as well, and are guards rather than proof: the role and deleted-athlete no-read cases, and two page cases ("an accepted note shows", "with consent withdrawn") because main's page already shows a sentence the feed sends. The server cases carry the fix.
+
+## Evidence applicability
+
+### EVIDENCE APPLICABILITY - 17F-F6, the athlete sees the Film Study observations their coach accepted
+
+- CLAIM: An athlete's observation feed carries their own coach-accepted Film Study observations (review_state accepted, their own live id, the session's organization), in the coach's settled wording, as approved, with no account, model, origin or video id. No other role gets them or triggers the read. The feed reads no consent row; with consent withdrawn the note shows on the film screen and the video's playback is refused.
+- PROPERTY: the items `getShadowObservationProjection` returns, the SQL and bind parameters of the Film Study read, the queries run per role, and the athlete film screen's rendered text with a 409 consent refusal on Play.
+- INSTRUMENT: jest: `shadowReadModels.test.ts` (new 16 cases in one describe), `app/athlete/video-analysis/page.test.tsx` (new 3).
+- SUBJECT: 087a98dd1d0fce2dfdd6dc131dc161334c92dc6a
+- EXECUTION PATH: the real read model and the real `listReviewedFilmStudyMaterial` and `accessibleAthleteIds`, with `db` query and queryOne mocked by table; the real page module in jsdom with fetch mocked.
+- POSITIVE CONTROL: the existing read-model and page cases (family filters, system event names left off, coach notes, consent refusal words) still pass.
+- NEGATIVE CONTROL: 6 read-model cases and 1 page case fail against `7e16f0d`'s source.
+- EVIDENCE LEVEL: UNIT
+- BLIND SPOTS: Not run against a real Postgres (the pg suite seeds no proposals), a browser, staging or production. The playback refusal itself is the video route's existing behaviour and its own tests, not re-run here. The athlete workspace's SHADOW tab, which reads the same feed, is not tested here.
+- VERDICT: APPLICABLE
+
+### EVIDENCE APPLICABILITY - 17G-F10, the cutter lists the whole gym's released teaching footage
+
+- CLAIM: GET /api/pilot/teach-shadow/released?scope=gym gives any annotator (coach or organization admin) the whole gym's ready teaching footage, organization from the session, no archived rows; non-annotators are refused and an unknown scope is a 400, both with nothing read. Without scope the list is unchanged (a coach's own uploads, ready and archived). The cut screen asks for scope=gym and limit=100; the Teach Shadow home asks with no scope.
+- PROPERTY: the response status and items, the SQL text and bind parameters of the released read, and the URLs each page fetches.
+- INSTRUMENT: jest: `released/route.test.ts` (new 14 cases, the ~91 case retitled citing the ruling), `cut/page.test.tsx` (new 1; the URL matched exactly in every case), `app/teach-shadow/page.test.tsx` (unchanged, pins the home URL).
+- SUBJECT: 087a98dd1d0fce2dfdd6dc131dc161334c92dc6a
+- EXECUTION PATH: the real route handler and `readReleasedTeachingFootage` with `requirePrincipal`, `db` and takeMarks mocked; the real cut and home pages in jsdom with fetch mocked.
+- POSITIVE CONTROL: the home list's own-uploads case, the admin whole-gym case, the teaching-only filter and the archived-row case still pass.
+- NEGATIVE CONTROL: the scope=gym and 400 route cases and every cut-page case fail against `7e16f0d`'s source.
+- EVIDENCE LEVEL: UNIT
+- BLIND SPOTS: Not run against a real Postgres, a browser, staging or production. Past 100 ready files the oldest fall off the cutter (no paging).
+- VERDICT: APPLICABLE
