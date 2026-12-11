@@ -121,6 +121,8 @@ export default function AthleteAchievements({
   const [completedSessions, setCompletedSessions] = useState(0);
   const [state, setState] = useState<LoadState>('loading');
   const [recognitionFailed, setRecognitionFailed] = useState(false);
+  // MENTOR-1 (23F-F5): a mentorship read that could not be read is said, not hidden.
+  const [mentorshipFailed, setMentorshipFailed] = useState(false);
   const [savingProgram, setSavingProgram] = useState(false);
   // Save truth (WO-N5-02): a press that is saving says so, and one the server did not keep says
   // that, instead of leaving the screen as if nothing had been pressed. Success is the screen
@@ -167,7 +169,7 @@ export default function AthleteAchievements({
         fetch(`${apiBase()}/api/pilot/achievements/recognition?athlete_id=${encodeURIComponent(athleteId)}`,
           { method: 'GET', credentials: 'include', signal }),
         fetch(`${apiBase()}/api/pilot/achievements/mentorships?athlete_id=${encodeURIComponent(athleteId)}`,
-          { method: 'GET', credentials: 'include', signal }),
+          { method: 'GET', credentials: 'include', signal }).catch(() => null),
       ]);
 
       if (!milestoneResponse.ok) {
@@ -191,7 +193,7 @@ export default function AthleteAchievements({
          compliments is louder than the thing it is apologising for. But the
          wall must not claim "nothing here yet" when it simply could not be
          read, so a failed read gets one quiet line in place of that sentence.
-         Mentorship has no empty sentence (the section hides), so it needs none. */
+         Mentorship has no empty sentence (the section hides when empty), but a failed read says so (MENTOR-1). */
       if (recognitionResponse.ok) {
         const body = (await recognitionResponse.json()) as { items?: RecognitionItem[] };
         if (signal?.aborted || newest.current !== mine) return;
@@ -200,10 +202,22 @@ export default function AthleteAchievements({
       } else {
         setRecognitionFailed(true);
       }
-      if (mentorshipResponse.ok) {
-        const body = (await mentorshipResponse.json()) as { items?: MentorshipItem[] };
-        if (signal?.aborted || newest.current !== mine) return;
-        setMentorships(body.items ?? []);
+      // MENTOR-1 (23F-F5): a failed read says so and keeps the last good list, but only for the
+      // athlete it was read for; a refusal (signed out, not allowed) drops the list.
+      let mentorshipBody: { items?: MentorshipItem[] } | null = null;
+      let mentorshipRefused = false;
+      if (mentorshipResponse?.ok) {
+        mentorshipBody = (await mentorshipResponse.json().catch(() => null)) as { items?: MentorshipItem[] } | null;
+      } else if (mentorshipResponse) {
+        mentorshipRefused = [401, 403, 404].includes(mentorshipResponse.status);
+      }
+      if (signal?.aborted || newest.current !== mine) return;
+      if (mentorshipBody) {
+        setMentorships(mentorshipBody.items ?? []);
+        setMentorshipFailed(false);
+      } else {
+        setMentorshipFailed(true);
+        if (mentorshipRefused || readFor.current !== athleteId) setMentorships([]);
       }
 
       if (signal?.aborted || newest.current !== mine) return;
@@ -484,9 +498,17 @@ export default function AthleteAchievements({
       {/* ------------------------------------------------------------------ */}
       {/* MENTORSHIP — visible on both sides.                                 */}
       {/* ------------------------------------------------------------------ */}
-      {mentorships.length > 0 && (
+      {(mentorships.length > 0 || mentorshipFailed) && (
         <div className="mt-[var(--s5)]">
           <h4 className="t-label">{isFamily ? names.name('card:who-they-train-with') : names.name('card:who-you-train-with')}</h4>
+          {mentorshipFailed && (
+            <p
+              className={`mt-[var(--s3)] ${isFamily ? 't-muted' : 'text-[length:var(--t-md)] text-[color:var(--card-ink-muted)]'}`}
+              data-testid="mentorship-unreadable"
+            >
+              {`${isFamily ? names.name('card:who-they-train-with') : names.name('card:who-you-train-with')} could not be read just now.`}
+            </p>
+          )}
           <ul className="mt-[var(--s3)] space-y-[var(--s2)]" role="list">
             {mentorships.map((link) => {
               const iAmMentor = link.mentor_athlete_id === athleteId;

@@ -17,7 +17,8 @@ import {
 } from '@/src/shared/coachDisplayName';
 
 import { query, queryOne } from './db';
-import type { PoolClient } from 'pg';
+import { ConflictError } from './errors';
+import type { PoolClient, QueryResultRow } from 'pg';
 import { accountDeletedSql } from './deletedAccountSignIn';
 import { storedStaffNameSql } from './staffDisplayNameRead';
 
@@ -423,7 +424,46 @@ export async function createRecognition(params: {
   coachDisplayName: string;
   kind: string;
   note?: string;
-}): Promise<Recognition> {
+}, client?: PoolClient): Promise<Recognition> {
+  const { recognition } = await insertRecognition(params, undefined, client);
+  return recognition;
+}
+
+/**
+ * createRecognition for a send the page may repeat (LOSTREPLY-1, 23F-F10).
+ *
+ * The page makes one UUID per intended send and reuses it on a retry after a
+ * lost reply. The row's id is `recog_<uuid>` and pilot.recognitions is already
+ * primary key (organization_id, recognition_id), so the insert skips a repeat
+ * and the schema is unchanged. A repeat is the SAME recognition only for the
+ * same athlete, author, kind and note; anything else under that id is a
+ * conflict, so an id cannot overwrite or probe another record. `replayed`
+ * tells the caller the first send already wrote its audit row.
+ */
+export async function createRecognitionOnce(params: {
+  organizationId: string;
+  athleteId: string;
+  coachAccountId: string;
+  coachDisplayName: string;
+  kind: string;
+  note?: string;
+  requestId: string;
+}, client?: PoolClient): Promise<{ recognition: Recognition; replayed: boolean }> {
+  return insertRecognition(params, `recog_${params.requestId.toLowerCase()}`, client);
+}
+
+async function insertRecognition(
+  params: {
+    organizationId: string;
+    athleteId: string;
+    coachAccountId: string;
+    coachDisplayName: string;
+    kind: string;
+    note?: string;
+  },
+  fixedId: string | undefined,
+  client?: PoolClient,
+): Promise<{ recognition: Recognition; replayed: boolean }> {
   // Checked here and by pilot_recognitions_kind_check. Both, deliberately: the
   // constraint is the thing that cannot be bypassed, and this is the thing that
   // gives the coach a sentence instead of SQLSTATE 23514.
@@ -435,13 +475,16 @@ export async function createRecognition(params: {
   // should not lose what they typed to a validation error — and the cap is what
   // keeps this a sentence rather than a report.
   const note = (params.note ?? '').trim().slice(0, RECOGNITION_NOTE_MAX);
-  const recognitionId = `recog_${Date.now()}_${randomUUID().substring(0, 8)}`;
+  const recognitionId = fixedId ?? `recog_${Date.now()}_${randomUUID().substring(0, 8)}`;
+  const run = async <T extends QueryResultRow>(text: string, values: unknown[]): Promise<T[]> =>
+    client ? (await client.query<T>(text, values)).rows : query<T>(text, values);
 
-  const rows = await query<Recognition>(
+  const rows = await run<Recognition>(
     `insert into pilot.recognitions (
        organization_id, recognition_id, athlete_id, coach_account_id,
        coach_display_name, kind, note
      ) values ($1,$2,$3,$4,$5,$6,$7)
+     ${fixedId ? 'on conflict (organization_id, recognition_id) do nothing' : ''}
      returning ${RECOGNITION_FIELDS}`,
     [
       params.organizationId,
@@ -453,8 +496,39 @@ export async function createRecognition(params: {
       note,
     ],
   );
+  if (rows.length > 0) {
+    return { recognition: rows[0], replayed: false };
+  }
 
-  return rows[0];
+  const stored = await run<Recognition & { coach_account_id: string }>(
+    `select ${RECOGNITION_FIELDS}, coach_account_id
+     from pilot.recognitions
+     where organization_id = $1 and recognition_id = $2`,
+    [params.organizationId, recognitionId],
+  );
+  const row = stored[0];
+  if (
+    !row
+    || row.athlete_id !== params.athleteId
+    || row.coach_account_id !== params.coachAccountId
+    || row.kind !== params.kind
+    || row.note !== note
+  ) {
+    throw new ConflictError('That recognition id is already used for a different recognition.');
+  }
+  // Never returns the coach account id (see Recognition): only the fields of
+  // RECOGNITION_FIELDS are copied out.
+  return {
+    recognition: {
+      recognition_id: row.recognition_id,
+      athlete_id: row.athlete_id,
+      coach_display_name: row.coach_display_name,
+      kind: row.kind,
+      note: row.note,
+      created_at: row.created_at,
+    } as Recognition,
+    replayed: true,
+  };
 }
 
 /**
