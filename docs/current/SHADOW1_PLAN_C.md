@@ -4,7 +4,7 @@ STATUS: BLOCKED (built and reviewed; QUESTION FOR App Overwatch Q2 below, on wha
 
 ```text
 SESSION: SHADOW-1 PR c
-MIGRATIONS: NONE (option A below; option C would need one, named there)
+MIGRATIONS: NONE
 STACKED ON: NONE (PR a #2545 merged as 7e16f0d; PR b #2561 merged as 5759126525b3551f64c08c57d29fcf0aa704fe43)
 CONTESTED: NONE (open PRs #2574, #2573, #2572, #2571, #2570, #2569, #2568, #2567, #2564, #2479, #2408, #2364 checked with gh api on 2026-12-11: none changes or names a file below)
 SCOPE: App Overwatch lane brief SHADOW-1 of 2026-12-10, PR c (17F-F5), from the outside review's training-with-SHADOW round (REVIEW-3P, 2026-12-10)
