@@ -182,6 +182,21 @@ describe('GET: the family reads the name of the coach who took the request', () 
     expect(JSON.stringify(payload)).not.toContain(COACH_ID);
   });
 
+  test('a failed name read leaves the name unknown and the schedule still loads', async () => {
+    mockRequirePrincipal.mockResolvedValue(athlete());
+    mockCoachNames.mockRejectedValue(new Error('connection reset'));
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await GET(new NextRequest('http://localhost/api/pilot/scheduler'));
+    const payload = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(payload.coaching_requests[0].assigned_coach_name).toBeNull();
+    expect(JSON.stringify(payload)).not.toContain(COACH_ID);
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
   test('no approved request visible: the read is asked for nobody', async () => {
     mockRequirePrincipal.mockResolvedValue(athlete());
     mockListStore.mockResolvedValue({
@@ -194,7 +209,8 @@ describe('GET: the family reads the name of the coach who took the request', () 
     const payload = await read();
 
     expect(payload.coaching_requests.map((row: { assigned_coach_name: unknown }) => row.assigned_coach_name)).toEqual([null, null]);
-    expect(mockCoachNames.mock.calls.every(([, ids]) => (ids as string[]).length === 0)).toBe(true);
+    expect(mockCoachNames).toHaveBeenCalledTimes(1);
+    expect(mockCoachNames).toHaveBeenCalledWith('org-1', []);
   });
 });
 

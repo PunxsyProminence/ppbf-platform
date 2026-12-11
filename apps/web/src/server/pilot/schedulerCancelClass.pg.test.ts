@@ -1145,7 +1145,9 @@ describe('the coach name a family reads for a coaching request (SCHED-1 20A-F1)'
                 ('acct-login', 'jordan.lee7@gym.example', 'coach', $1, 'microsoft'),
                 ('acct-elsewhere', 'sam.w@gym.example', 'coach', $2, 'microsoft'),
                 ('acct-left', 'casey@gym.example', 'coach', $1, 'microsoft'),
-                ('acct-role', 'coach@gym.example', 'coach', $1, 'microsoft')`,
+                ('acct-role', 'coach@gym.example', 'coach', $1, 'microsoft'),
+                ('acct-gone', 'robin.q@gym.example', 'coach', $1, 'microsoft'),
+                ('acct-guardian-role', 'alex.m@gym.example', 'coach', $1, 'microsoft')`,
         [ORG_ID, OTHER_ORG],
       );
       await client.query(
@@ -1154,30 +1156,40 @@ describe('the coach name a family reads for a coaching request (SCHED-1 20A-F1)'
                 ('acct-login', $1, 'coach', true),
                 ('acct-elsewhere', $2, 'coach', true),
                 ('acct-left', $1, 'coach', false),
-                ('acct-role', $1, 'coach', true)`,
+                ('acct-role', $1, 'coach', true),
+                ('acct-gone', $1, 'coach', true),
+                ('acct-guardian-role', $1, 'parent', true)`,
         [ORG_ID, OTHER_ORG],
       );
       await client.query(
         `insert into pilot.account_profiles (organization_id, account_id, staff_display_name)
          values ($1, 'acct-typed', 'Pat Rivera'),
                 ($2, 'acct-elsewhere', 'Morgan Typed Elsewhere'),
-                ($1, 'acct-left', 'Taylor Typed Before Leaving')`,
+                ($1, 'acct-left', 'Taylor Typed Before Leaving'),
+                ($1, 'acct-gone', 'Drew Typed Before Deletion'),
+                ($1, 'acct-guardian-role', 'Jamie Typed As Guardian')`,
         [ORG_ID, OTHER_ORG],
       );
 
+      await client.query(`update pilot.accounts set deleted_at = now() where account_id = 'acct-gone'`);
+
       const names = await listCoachDisplayNames(ORG_ID, [
         'acct-typed', 'acct-login', 'acct-elsewhere', 'acct-left', 'acct-role', 'acct-nobody', 'acct-typed',
+        'acct-gone', 'acct-guardian-role',
       ]);
 
       expect(Object.fromEntries(names)).toEqual({
         'acct-typed': 'Coach Pat Rivera',
         'acct-login': 'Coach Jordan Lee',
-        // Another gym's typed name is never read here.
-        'acct-elsewhere': 'Coach Sam W',
+        // Another gym's coach: neither that gym's typed name nor its login names anybody here.
+        'acct-elsewhere': 'Your coach',
         // A membership that has ended no longer lends the typed name.
         'acct-left': 'Coach Casey',
         'acct-role': 'Your coach',
         'acct-nobody': 'Your coach',
+        // A deleted account's typed name is not read; neither is one typed for a non-staff membership.
+        'acct-gone': 'Coach Robin Q',
+        'acct-guardian-role': 'Coach Alex M',
       });
       for (const name of names.values()) {
         expect(name).not.toMatch(/@|acct-|gym\.example/);

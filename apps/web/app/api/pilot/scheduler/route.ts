@@ -814,10 +814,14 @@ export async function GET(request: NextRequest) {
     const classById = new Map(filtered.classes.map((item) => [item.class_id, item]));
     const readAtMs = Date.now();
     // Read only for a family, and only for the approved requests it can already see.
+    // A failed read leaves the name unknown (null) rather than failing the schedule.
     const coachNames = family
       ? await listCoachDisplayNames(actor.organizationId, filtered.coaching_requests.flatMap((row) => (
         row.status === 'approved' && row.assigned_coach_account_id ? [row.assigned_coach_account_id] : []
-      )))
+      ))).catch((error: unknown) => {
+        console.error('scheduler GET: coach names could not be read', { errorClass: error instanceof Error ? error.name : typeof error });
+        return new Map<string, string>();
+      })
       : new Map<string, string>();
     const markedKeys = new Set(filtered.attendance.map((row) => `${row.class_id}\u0000${row.athlete_id}`));
     const registrations = (family

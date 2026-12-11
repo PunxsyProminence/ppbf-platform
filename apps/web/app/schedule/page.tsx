@@ -524,9 +524,12 @@ export default function SchedulerPage() {
     };
   }, []);
   // The class the page chose itself for a family, and the gym day it chose it
-  // on: when the day changes and the family has not chosen another, the page
-  // chooses again for the new day (SCHED-1 20A-F3). A family's own choice stays.
+  // on: when the day changes and the family has not chosen since, the page
+  // chooses again for the new day (SCHED-1 20A-F3). Any choice the family makes
+  // clears it, so their own choice stays. Written outside state updaters only,
+  // which React may run twice (StrictMode).
   const autoPick = useRef<{ classId: string; day: string | null } | null>(null);
+  const selectedRef = useRef('');
 
   const athleteMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -558,7 +561,9 @@ export default function SchedulerPage() {
   const loadsRunning = useRef(0);
   const loadSchedulerState = useCallback(async (options?: { quiet?: boolean; background?: boolean }) => {
     loadsRunning.current += 1;
-    setCancelClockMs(Date.now());
+    // One reading of the clock per load, for the page's clock and its "today" alike.
+    const readAt = Date.now();
+    setCancelClockMs(readAt);
     if (!options?.quiet) setLoading(true);
     if (!options?.quiet) showError('');
     if (options?.quiet) {
@@ -597,7 +602,7 @@ export default function SchedulerPage() {
         // A family opens on today's class when there is one, so "I'm here"
         // is in front of them without hunting through the picker (#1524).
         const isFamilyReader = !roleCanOverrideAttendance(auth.role);
-        const todayIso = gymDayIso(Date.now());
+        const todayIso = gymDayIso(readAt);
         // Staff open on today's class, the one running now or nearest it, and
         // never a cancelled one (#1536 review). Not the first on the list: the
         // list is oldest first, so that was a class from weeks ago (pilot
@@ -606,13 +611,11 @@ export default function SchedulerPage() {
           ? familyDefaultClassId(scheduler.classes, scheduler.registrations || [], auth.athlete_id, todayIso) ?? scheduler.classes[0].class_id
           : defaultStaffAttendanceClassId(scheduler.classes, Date.now()) ?? scheduler.classes[0].class_id;
         if (isFamilyReader) {
-          // A family's selection is kept unless it is the page's own pick from an earlier day.
-          setSelectedClassId((current) => {
-            const auto = autoPick.current;
-            if (current && !(auto && current === auto.classId && auto.day !== todayIso)) return current;
+          // Only a page with nothing chosen picks here; a new day's pick is the effect's (below).
+          if (!selectedRef.current) {
             autoPick.current = { classId: firstClassId, day: todayIso };
-            return firstClassId;
-          });
+            setSelectedClassId(firstClassId);
+          }
         } else {
           setSelectedClassId((current) => current || firstClassId);
         }
@@ -979,6 +982,14 @@ export default function SchedulerPage() {
   const isFamily = !roleCanOverrideAttendance(role);
   const selectedClass = classes.find((item) => item.class_id === selectedClassId) ?? null;
   const today = gymDayIso(cancelClockMs);
+  useEffect(() => {
+    selectedRef.current = selectedClassId;
+  }, [selectedClassId]);
+  // The family's own choice of class: the page stops choosing for them.
+  const chooseClass = (classId: string) => {
+    autoPick.current = null;
+    setSelectedClassId(classId);
+  };
   // Past midnight on an open page: the family's page-chosen class follows the day.
   useEffect(() => {
     const auto = autoPick.current;
@@ -1135,7 +1146,7 @@ export default function SchedulerPage() {
           <button
             type="button"
             onClick={() => {
-              setSelectedClassId(item.class_id);
+              chooseClass(item.class_id);
               if (!targetAthlete) {
                 showError('Select an athlete first before registering.');
                 return;
@@ -1682,7 +1693,7 @@ export default function SchedulerPage() {
                     aria-label="Class"
                     value={pickerHasSelection ? selectedClassId : ''}
                     onChange={(e) => {
-                      setSelectedClassId(e.target.value);
+                      chooseClass(e.target.value);
                       setCheckInHold(null);
                     }}
                     className="input"
@@ -1948,8 +1959,10 @@ export default function SchedulerPage() {
                       <p className="t-command" style={{ fontSize: 'var(--t-sm)' }}>{recordName(item.athlete_id)}</p>
                       <p className="text-[color:var(--bone-300)]">
                         Preferred: {formatGymStamp(item.preferred_at)} | Status: {coachingRequestStatusText(item, cancelClockMs)}
-                        {item.status === 'approved' && item.assigned_coach_name
-                          ? ` | ${item.assigned_coach_name}`
+                        {/* A family reads the name the server built; when it could not
+                            be read, the line says so rather than naming nobody. */}
+                        {item.status === 'approved' && isFamily
+                          ? ` | ${item.assigned_coach_name || 'coach name not available'}`
                           : item.status === 'approved' && item.assigned_coach_account_id
                             ? ` | ${staffName(item.assigned_coach_account_id)}`
                             : ''}

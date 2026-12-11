@@ -17,7 +17,7 @@
 
 import '@testing-library/jest-dom';
 
-import type { ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 jest.mock('next/link', () => ({
@@ -136,9 +136,9 @@ function install() {
   }) as unknown as typeof fetch;
 }
 
-async function renderPage() {
+async function renderPage(strict = false) {
   await act(async () => {
-    render(<SchedulerPage />);
+    render(strict ? <StrictMode><SchedulerPage /></StrictMode> : <SchedulerPage />);
   });
   await act(async () => {
     await jest.advanceTimersByTimeAsync(0);
@@ -222,6 +222,47 @@ describe('20A-F3: a page left open past midnight moves to the new day', () => {
     expect(selectedClass()).toBe('class-morning');
   });
 
+  // React runs state updaters and mount effects twice in StrictMode (development
+  // builds); the page's own pick must not depend on running once (review of PR b).
+  test('in StrictMode: the tick and a read both move the page-picked class to the new day', async () => {
+    requests = [coaching('pending')];
+    requestsAfterPost = [coaching('withdrawn')];
+    await renderPage(true);
+    expect(selectedClass()).toBe('class-night');
+
+    clock = AFTER_MIDNIGHT;
+    fireEvent.click(withdrawButton()!);
+    await act(async () => {
+      fireEvent.click(withdrawButton()!);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(selectedClass()).toBe('class-morning');
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(15_000);
+    });
+    expect(selectedClass()).toBe('class-morning');
+  });
+
+  test('a class the family picks again by hand after midnight stays picked (review of PR b)', async () => {
+    await renderPage(true);
+    const picker = () => screen.getByRole('combobox', { name: 'Class' });
+    fireEvent.change(picker(), { target: { value: 'class-friday' } });
+
+    clock = AFTER_MIDNIGHT;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(15_000);
+    });
+    // Back to last night's class, chosen by hand this time.
+    fireEvent.change(picker(), { target: { value: 'class-night' } });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(15_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    expect(selectedClass()).toBe('class-night');
+  });
+
   test('a class the family chose themselves stays chosen across midnight', async () => {
     await renderPage();
     fireEvent.change(screen.getByRole('combobox', { name: 'Class' }), { target: { value: 'class-friday' } });
@@ -265,6 +306,13 @@ describe('20A-F1: the family sees which coach took the request', () => {
 
     expect(requestRow()).toHaveTextContent('Status: Approved | Coach Dana');
     expect(document.body.textContent).not.toContain('@');
+  });
+
+  test('an approved request whose coach name could not be read says so, rather than naming nobody', async () => {
+    requests = [coaching('approved', { can_withdraw: false, assigned_coach_name: null })];
+    await renderPage();
+
+    expect(requestRow()).toHaveTextContent('Status: Approved | coach name not available');
   });
 
   test('the page names a coach only on an approved request, even if a name came with another', async () => {

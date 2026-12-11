@@ -775,7 +775,8 @@ export async function getSchedulerCoachingRequestById(
  * account id or the login, only the name built from them, as familyGoals.ts and
  * athleteCoachMessages.ts build it. The name the gym typed counts only while the
  * account is an active staff member of THIS organization (storedStaffNameSql);
- * otherwise the login's name, or "Your coach" when the login names nobody.
+ * otherwise the name built from the login of a coach of this organization, or
+ * "Your coach" when that names nobody.
  */
 export async function listCoachDisplayNames(
   organizationId: string,
@@ -788,7 +789,10 @@ export async function listCoachDisplayNames(
     `select a.account_id, a.login_email,
             ${storedStaffNameSql('$1', 'a.account_id')} as staff_display_name
        from pilot.accounts a
-      where a.account_id = any($2::text[])`,
+      where a.account_id = any($2::text[])
+        -- The organization review_coaching_request checks the coach against
+        -- (assertActiveCoachAccount): a login from another gym names nobody here.
+        and a.organization_id = $1`,
     [organizationId, wanted],
   );
   const found = new Map(rows.map((row) => [row.account_id, row]));
