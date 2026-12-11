@@ -413,11 +413,17 @@ export async function alertCoachToPainReport(input: {
     const alertKey = deterministicKey('pain-report-event', { dedupeKey, nearMissId });
     await client.query('savepoint pain_report_event');
     try {
+      // Bounded below by the near miss's own created_at, so the look uses the
+      // (organization_id, created_at) index instead of reading the gym's
+      // whole feed under the lock: both columns default to now(), the
+      // transaction's start, so the event is never older than its near miss.
       const written = await client.query(
         `select 1 from pilot.shadow_events
          where organization_id = $1 and event_name = $2 and entity_id = $3 and payload->>'alert_key' = $4
+           and created_at >= (select created_at from pilot.shadow_near_misses
+                              where organization_id = $1 and near_miss_id = $5::uuid)
          limit 1`,
-        [input.organizationId, PAIN_REPORT_PENDING_REVIEW_EVENT_NAME, input.athleteId, alertKey],
+        [input.organizationId, PAIN_REPORT_PENDING_REVIEW_EVENT_NAME, input.athleteId, alertKey, nearMissId],
       );
       if (written.rows.length === 0) {
         await emitShadowEvent({ ...event, payload: { ...event.payload, alert_key: alertKey } }, client);

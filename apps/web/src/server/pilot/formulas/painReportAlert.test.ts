@@ -462,7 +462,7 @@ describe('OBS-1: one alert per pain report', () => {
   ) {
     const insertClient = {
       query: jest.fn<Promise<{ rows: unknown[] }>, [string, unknown[]?]>(async (text) => (
-        /from pilot\.shadow_near_misses/.test(text) ? { rows: [{ near_miss_id: 'near-miss-1', ...stored }] } : { rows: [] })),
+        /metadata->>'dedupe_key'/.test(text) ? { rows: [{ near_miss_id: 'near-miss-1', ...stored }] } : { rows: [] })),
     };
     mockFlagNearMiss.mockImplementation(async (input) => {
       await input.withinTransaction?.(insertClient as never, { ...storedRow, near_miss_id: 'near-miss-2' } as never);
@@ -593,7 +593,7 @@ describe('OBS-1: one alert per pain report', () => {
 
   test('a stored near miss with another note is not this report: the new one is kept, with its note and event', async () => {
     const insertClient = {
-      query: jest.fn<Promise<{ rows: unknown[] }>, [string, unknown[]?]>(async (text) => (/from pilot\.shadow_near_misses/.test(text)
+      query: jest.fn<Promise<{ rows: unknown[] }>, [string, unknown[]?]>(async (text) => (/metadata->>'dedupe_key'/.test(text)
         ? { rows: [{ near_miss_id: 'near-miss-0', athlete_note: 'clicks when I squat', athlete_note_admin_only: false }] }
         : { rows: [] })),
     };
