@@ -9,7 +9,7 @@ import type {
   PilotSessionRecord,
   SessionCloseMethod,
 } from './contracts';
-import { query, queryOne } from './db';
+import { query, queryOne, withTransaction } from './db';
 import { ConflictError, ForbiddenError } from './errors';
 import { assertSessionClearOfMedicalRestriction } from './medicalRestrictions';
 
@@ -224,11 +224,13 @@ export interface SessionWriteOptions {
    */
   readonly reopen?: boolean;
   /**
-   * Runs the write on the caller's transaction, so the route can commit the
-   * session and its audit row together or neither (28C-F8). Omitted, each
-   * statement autocommits on a pooled connection as before.
+   * Runs in the SAME transaction as the session write, after it (the route's
+   * audit row), so both commit or neither does (28C-F8). The medical gate
+   * reads first, on its own pooled connection, before the transaction takes
+   * one: a gate read inside it would hold two connections per write and could
+   * starve the pool. Omitted, the write autocommits as before.
    */
-  readonly client?: PoolClient;
+  readonly afterWrite?: (client: PoolClient) => Promise<void>;
 }
 
 /**
@@ -258,8 +260,27 @@ export async function upsertSession(
     sessionType: payload.session_type,
     update: guard.mode === 'update',
   });
+  const { afterWrite } = options;
+  if (!afterWrite) {
+    await writeSessionRow(organizationId, payload, guard, options);
+    return;
+  }
+  await withTransaction(async (client) => {
+    await writeSessionRow(organizationId, payload, guard, options, client);
+    await afterWrite(client);
+  });
+}
+
+/** upsertSession's write, after the medical gate; on `client` when given. */
+async function writeSessionRow(
+  organizationId: string,
+  payload: PilotSession,
+  guard: SessionWriteGuard,
+  options: SessionWriteOptions,
+  client?: PoolClient,
+): Promise<void> {
   const run = async <T extends QueryResultRow>(text: string, params: unknown[]): Promise<T[]> => (
-    options.client ? (await options.client.query<T>(text, params)).rows : query<T>(text, params)
+    client ? (await client.query<T>(text, params)).rows : query<T>(text, params)
   );
   const closeMethod: SessionCloseMethod | null = options.closedBy === 'athlete'
     ? 'athlete_check_out'
@@ -283,8 +304,14 @@ export async function upsertSession(
       `update pilot.sessions
        set athlete_id = $3,
            date = $4,
-           rpe = $5,
-           rpe_method = $6,
+           -- A write that leaves a closed row closed without closing it
+           -- itself (a note share from a page that still shows it open)
+           -- replays the page's stale effort; the check-out's answer stays
+           -- (SESSNOTE-1: a note never changes the session). A write that
+           -- sends completed_flag true (check-out, a staff correction) sets
+           -- them as before.
+           rpe = case when not $8::boolean and completed_flag and not $19::boolean then rpe else $5 end,
+           rpe_method = case when not $8::boolean and completed_flag and not $19::boolean then rpe_method else $6 end,
            notes = case when $13::boolean then $7 else notes end,
            -- A closed row stays closed unless the caller asked to reopen it
            -- ($19, SessionWriteOptions.reopen): a note write sends false
@@ -353,8 +380,8 @@ export async function upsertSession(
       if (!guard.noteWriter) {
         const storedSql = 'select notes from pilot.sessions where organization_id = $1 and session_id = $2 and athlete_id = $3';
         const storedParams = [organizationId, payload.session_id, guard.expectedAthleteId];
-        const stored = options.client
-          ? (await options.client.query<{ notes: string }>(storedSql, storedParams)).rows[0] ?? null
+        const stored = client
+          ? (await client.query<{ notes: string }>(storedSql, storedParams)).rows[0] ?? null
           : await queryOne<{ notes: string }>(storedSql, storedParams);
         if (stored && (stored.notes.trim() !== payload.notes || payload.athlete_id !== guard.expectedAthleteId)) {
           throw new ForbiddenError(SESSION_NOTE_NOT_WRITER_MESSAGE, 'SESSION_NOTE_WRITER_ONLY');

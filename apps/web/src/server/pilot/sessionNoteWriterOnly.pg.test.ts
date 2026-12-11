@@ -455,3 +455,29 @@ describe('only the writer changes a session note', () => {
     }
   });
 });
+
+describe('the session write and its audit row commit together (SESSNOTE-1, 28C-F8)', () => {
+  test('an audit failure rolls the note back: the athlete is told it failed, and it really did not land', async () => {
+    const client = await freshDatabase('note_audit_rollback');
+    try {
+      activeClient = client;
+      await athleteStartsSession();
+      const audit = jest.requireMock('./audit').writePilotAuditEvent as jest.Mock;
+      let seenInsideTransaction: string | null = null;
+      audit.mockImplementationOnce(async (_event: unknown, txClient: Client) => {
+        // The note write already ran on this same transaction...
+        seenInsideTransaction = (await txClient.query(`select notes from pilot.sessions`)).rows[0].notes;
+        // ...and then the audit row fails.
+        throw new Error('audit insert failed');
+      });
+
+      const response = await writeAs(WRITER, body({ notes: 'actually feeling better now' }));
+
+      expect(seenInsideTransaction).toBe('actually feeling better now');
+      expect(response.status).toBeGreaterThanOrEqual(500);
+      expect(await storedNote(client)).toBe(ATHLETE_TEXT);
+    } finally {
+      await client.end();
+    }
+  });
+});

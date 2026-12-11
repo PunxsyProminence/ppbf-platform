@@ -671,6 +671,10 @@ describe('a write that does not close a session never reopens it (SESSNOTE-1, 28
       await upsertSession(ORG_ID, noteWrite('out-note', 'shared after'), { mode: 'update', expectedAthleteId: ATHLETE_ID, noteWriter: false }, UPDATE_ROUTE_STAFF);
 
       expect(await notesOf(client, 'out-note')).toBe('shared after');
+      // The page replayed its stale rpe (null, UNKNOWN); the check-out's
+      // effort answer stays (reviewer finding on #2656).
+      const effort = (await client.query(`select rpe, rpe_method from pilot.sessions where session_id = 'out-note'`)).rows[0];
+      expect(effort).toEqual({ rpe: '6', rpe_method: SELF_REPORT }); // numeric comes back as a string
       const row = await readClose(client, 'out-note');
       expect(row.completed_flag).toBe(true);
       expect(row.checked_out_at!.getTime()).toBe(closed.checked_out_at!.getTime());

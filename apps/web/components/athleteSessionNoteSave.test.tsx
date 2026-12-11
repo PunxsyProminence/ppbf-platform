@@ -35,7 +35,10 @@ const SESSION_ID = 'session_sessnote_1';
 const NOTE = 'Head is ringing a bit after the last round.';
 const FAILED_LINE = 'That did not reach your coach -- try again.';
 
+const PLACEHOLDER = 'No athlete note provided at check-in.';
+
 const fetchCalls: FetchCall[] = [];
+let sessionNotes = 'Auto check-in readiness GREEN';
 let updateAnswer: Answer = { status: 200, body: { ok: true } };
 let getAnswer: Answer = { status: 200, body: { found: false } };
 
@@ -60,7 +63,7 @@ function openSession() {
     date: now.slice(0, 10),
     rpe: null,
     rpe_method: 'UNKNOWN',
-    notes: 'Auto check-in readiness GREEN',
+    notes: sessionNotes,
     completed_flag: false,
     created_at: now,
     updated_at: now,
@@ -75,6 +78,7 @@ const calls = (path: string) => fetchCalls.filter((call) => call.url.includes(pa
 
 beforeEach(() => {
   fetchCalls.length = 0;
+  sessionNotes = 'Auto check-in readiness GREEN';
   updateAnswer = { status: 200, body: { ok: true } };
   getAnswer = { status: 200, body: { found: false } };
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -171,5 +175,25 @@ describe('a note save with an uncertain answer re-reads before saying it failed 
 
     expect(await screen.findByText(FAILED_LINE)).toBeTruthy();
     expect(calls('/api/pilot/sessions/get')).toHaveLength(0);
+  });
+
+  test('a withdrawal whose reply is lost: the re-read finds the no-note placeholder, so the withdrawal stands', async () => {
+    sessionNotes = NOTE;
+    updateAnswer = 'throw';
+    getAnswer = storedRow(PLACEHOLDER);
+    render(<AthleteWorkspace />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+    const box = await screen.findByPlaceholderText(/Session notes for your coach/);
+    fireEvent.change(box, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw from coach' }));
+    await waitFor(() => expect(calls('/api/pilot/sessions/update')).toHaveLength(1));
+
+    expect(calls('/api/pilot/sessions/update')[0].body.notes).toBe(PLACEHOLDER);
+    expect(await screen.findByText('Only you can see this until you share it.')).toBeTruthy();
+    expect(screen.queryByText(FAILED_LINE)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Withdraw from coach' })).toBeNull();
   });
 });

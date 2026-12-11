@@ -2,7 +2,6 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
-import { withTransaction } from '@/src/server/pilot/db';
 import { getSessionById, upsertSession } from '@/src/server/pilot/entities';
 import { sessionMedicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
@@ -46,31 +45,32 @@ export async function POST(request: NextRequest) {
     // note the coach could already read. Now a failure here means nothing
     // was stored. No route passes reopen (Overwatch ruling A on #2656), so a
     // write to a closed session keeps it closed.
-    await withTransaction(async (client) => {
-      await upsertSession(
-        principal.organizationId,
-        payload,
-        {
-          mode: 'update',
-          expectedAthleteId: current.athlete_id,
-          noteWriter: isSessionNoteWriter(principal, current.athlete_id),
-        },
+    await upsertSession(
+      principal.organizationId,
+      payload,
+      {
+        mode: 'update',
+        expectedAthleteId: current.athlete_id,
+        noteWriter: isSessionNoteWriter(principal, current.athlete_id),
+      },
+      {
         // Check-out lands here with completed_flag true. The close record's
         // method is the signed-in role -- the athlete's own check-out, or a
         // coach/admin completing it for them -- never anything in the body.
-        { closedBy: principal.role === 'athlete' ? 'athlete' : 'staff', client },
-      );
-
-      await writePilotAuditEvent({
-        event_type: 'update',
-        actor_account_id: principal.accountId,
-        actor_role: principal.role,
-        organization_id: principal.organizationId,
-        entity_type: 'session',
-        entity_id: payload.session_id,
-        details: { athlete_id: payload.athlete_id },
-      }, client);
-    });
+        closedBy: principal.role === 'athlete' ? 'athlete' : 'staff',
+        // In the write's own transaction: the audit row (and its SHADOW
+        // mirrors) commit with the session or not at all.
+        afterWrite: (client) => writePilotAuditEvent({
+          event_type: 'update',
+          actor_account_id: principal.accountId,
+          actor_role: principal.role,
+          organization_id: principal.organizationId,
+          entity_type: 'session',
+          entity_id: payload.session_id,
+          details: { athlete_id: payload.athlete_id },
+        }, client),
+      },
+    );
 
     return NextResponse.json({
       ok: true,
