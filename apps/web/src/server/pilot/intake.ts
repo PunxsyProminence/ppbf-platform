@@ -971,6 +971,66 @@ export async function createCoachObservation(params: {
   return noteId;
 }
 
+/**
+ * createCoachObservation for a send the page may repeat (LOSTREPLY-1, 23B-F6).
+ *
+ * The page makes one note_id per intended send and reuses it on a retry after
+ * a lost reply. pilot.coach_observations is already primary key
+ * (organization_id, note_id), so the insert skips a repeat and nothing is
+ * added to the schema. A repeat is the SAME record only when the stored row
+ * has the same athlete, the same author, the same type and the same words;
+ * anything else under that id is refused, so an id cannot overwrite or probe
+ * another note. `replayed` tells the caller the first send already wrote its
+ * audit, shadow and metric rows.
+ */
+export async function createCoachObservationOnce(params: {
+  organizationId: string;
+  athleteId: string;
+  coachAccountId: string;
+  authorRole: PilotRole;
+  noteType: string;
+  noteText: string;
+  noteId: string;
+}, client?: PoolClient): Promise<{ noteId: string; replayed: boolean }> {
+  const inserted = await writeRows<{ note_id: string }>(
+    client,
+    `insert into pilot.coach_observations
+     (organization_id, note_id, athlete_id, coach_account_id, author_role, note_type, note_text)
+     values ($1,$2,$3,$4,$5,$6,$7)
+     on conflict (organization_id, note_id) do nothing
+     returning note_id`,
+    [
+      params.organizationId,
+      params.noteId,
+      params.athleteId,
+      params.coachAccountId,
+      params.authorRole,
+      params.noteType,
+      params.noteText,
+    ],
+  );
+  if (inserted.length > 0) {
+    return { noteId: params.noteId, replayed: false };
+  }
+  const stored = await readOne<{ athlete_id: string; coach_account_id: string; note_type: string; note_text: string }>(
+    client,
+    `select athlete_id, coach_account_id, note_type, note_text
+     from pilot.coach_observations
+     where organization_id = $1 and note_id = $2`,
+    [params.organizationId, params.noteId],
+  );
+  if (
+    !stored
+    || stored.athlete_id !== params.athleteId
+    || stored.coach_account_id !== params.coachAccountId
+    || stored.note_type !== params.noteType
+    || stored.note_text !== params.noteText
+  ) {
+    throw new ConflictError('That message id is already used for a different message. Try the send again.');
+  }
+  return { noteId: params.noteId, replayed: true };
+}
+
 export interface ParentMessageRow {
   note_id: string;
   athlete_id: string;

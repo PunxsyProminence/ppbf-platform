@@ -73,7 +73,7 @@ test('sends the words to that athlete as an athlete message, clears the box, and
   expect(posts(fetchMock)).toEqual([{
     entity_type: 'coach_note',
     athlete_id: 'ath-1',
-    payload: { note_type: 'athlete_message', note_text: 'Great work on the jab.' },
+    payload: { note_type: 'athlete_message', note_text: 'Great work on the jab.', note_id: expect.stringMatching(/^[0-9a-f-]{36}$/) },
   }]);
   expect(String(fetchMock.mock.calls.find((call) => (call[1] as RequestInit | undefined)?.method === 'POST')![0])).toContain('/api/pilot/intake/domain-upsert');
   expect(screen.getByLabelText('Message to the athlete')).toHaveValue('');
@@ -160,4 +160,42 @@ test('the box holds the same 4000-character limit the server enforces on an athl
   await renderForm();
 
   expect(screen.getByLabelText('Message to the athlete')).toHaveAttribute('maxLength', '4000');
+});
+
+// LOSTREPLY-1 (23B-F6): one note_id per intended send, reused on a retry.
+const NOTE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const noteIds = (fetchMock: jest.Mock) => posts(fetchMock).map((body) => (body.payload as { note_id?: string }).note_id);
+
+async function sendWords(words: string) {
+  fireEvent.change(screen.getByLabelText('Message to the athlete'), { target: { value: words } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send to athlete' }));
+  });
+}
+
+test('LOSTREPLY-1 a send retried after a lost reply carries the same note_id', async () => {
+  let attempt = 0;
+  const fetchMock = routedFetch({
+    send: () => {
+      attempt += 1;
+      if (attempt === 1) throw new Error('network');
+      return jsonResponse({ ok: true, entity_type: 'coach_note', entity_id: 'n1', athlete_id: 'ath-1' });
+    },
+  });
+  await renderForm();
+  await sendWords('Great work on the jab.');
+  await sendWords('Great work on the jab.');
+  const ids = noteIds(fetchMock);
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toMatch(NOTE_ID);
+  expect(ids[1]).toBe(ids[0]);
+});
+
+test('LOSTREPLY-1 the next message after a confirmed save, and edited words, get a new note_id', async () => {
+  const fetchMock = routedFetch();
+  await renderForm();
+  await sendWords('First.');
+  await sendWords('First.');
+  const ids = noteIds(fetchMock);
+  expect(ids[1]).not.toBe(ids[0]);
 });

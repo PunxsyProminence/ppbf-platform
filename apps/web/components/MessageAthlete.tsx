@@ -39,6 +39,11 @@ export default function MessageAthlete({ athleteId }: Readonly<{ athleteId: stri
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'sent' | 'failed'; text: string } | null>(null);
   const sendingRef = useRef(false);
+  // LOSTREPLY-1 (23B-F6): one id per intended send. Made when a send starts,
+  // reused on a retry of the same words after a lost reply, dropped after a
+  // confirmed save or when the words change. The server treats the same id as
+  // the same note.
+  const sendKeyRef = useRef<{ words: string; id: string } | null>(null);
   const [sent, setSent] = useState<SentState>({ state: 'loading' });
   const [sentReads, setSentReads] = useState(0);
   const [shownCount, setShownCount] = useState(PAGE_SIZE);
@@ -71,6 +76,12 @@ export default function MessageAthlete({ athleteId }: Readonly<{ athleteId: stri
     sendingRef.current = true;
     setBusy(true);
     setNotice(null);
+    if (sendKeyRef.current?.words !== words) {
+      sendKeyRef.current = typeof globalThis.crypto?.randomUUID === 'function'
+        ? { words, id: globalThis.crypto.randomUUID() }
+        : null;
+    }
+    const noteId = sendKeyRef.current?.id;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/intake/domain-upsert`, {
         method: 'POST',
@@ -79,7 +90,7 @@ export default function MessageAthlete({ athleteId }: Readonly<{ athleteId: stri
         body: JSON.stringify({
           entity_type: 'coach_note',
           athlete_id: athleteId,
-          payload: { note_type: 'athlete_message', note_text: words },
+          payload: { note_type: 'athlete_message', note_text: words, ...(noteId ? { note_id: noteId } : {}) },
         }),
       });
       const payload = (await response.json().catch(() => null)) as
@@ -94,6 +105,7 @@ export default function MessageAthlete({ athleteId }: Readonly<{ athleteId: stri
       ) {
         throw new Error(typeof payload?.error === 'string' && payload.error ? payload.error : 'The message did not send.');
       }
+      sendKeyRef.current = null;
       setText('');
       setNotice({ tone: 'sent', text: "Sent. It is on the athlete's Dashboard under From your coach." });
       setSentReads((count) => count + 1);

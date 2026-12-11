@@ -8,7 +8,7 @@ import { assertShadowAuthority } from '@/src/server/pilot/shadowAuthority';
 import { emitShadowEvent } from '@/src/server/pilot/shadowEvents';
 import { writeShadowTelemetryEvent } from '@/src/server/pilot/shadowTelemetry';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { createCoachObservation, createReadiness, linkGuardianAthlete, upsertGuardian, upsertWaiver } from '@/src/server/pilot/intake';
+import { createCoachObservation, createCoachObservationOnce, createReadiness, linkGuardianAthlete, upsertGuardian, upsertWaiver } from '@/src/server/pilot/intake';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { ConflictError } from '@/src/server/pilot/errors';
 import { GuardianLinkEndedError } from '@/src/server/pilot/guardianAccess';
@@ -55,6 +55,7 @@ jest.mock('@/src/server/pilot/intake', () => {
   return {
     ...actual,
     createCoachObservation: jest.fn(),
+    createCoachObservationOnce: jest.fn(),
     upsertGuardian: jest.fn(),
     linkGuardianAthlete: jest.fn(),
     createReadiness: jest.fn(),
@@ -73,6 +74,7 @@ beforeEach(() => {
 });
 const mockAccess = assertActorCanAccessAthlete as jest.Mock;
 const mockCreate = createCoachObservation as jest.Mock;
+const mockCreateOnce = createCoachObservationOnce as jest.Mock;
 const mockCreateReadiness = createReadiness as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 const mockAssertActiveParent = assertActiveParentAccount as jest.Mock;
@@ -753,4 +755,62 @@ describe('recording a paper waiver from Waiver Compliance (#1526)', () => {
     expect(response.status).toBe(403);
     expect(mockUpsertWaiver).not.toHaveBeenCalled();
   });
+});
+
+// LOSTREPLY-1 (23B-F6): a coach message re-sent after a lost reply is one record.
+const NOTE_ID = '3f2b8a54-6a1e-4d0f-9d51-0c4f0a1b2c3d';
+const MESSAGE_BODY = {
+  entity_type: 'coach_note',
+  athlete_id: 'ath-1',
+  payload: { note_type: 'athlete_message', note_text: 'Great work.', note_id: NOTE_ID },
+};
+
+test('LOSTREPLY-1 a message with a note_id is written once under that id, with its audit row', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockCreateOnce.mockResolvedValue({ noteId: NOTE_ID, replayed: false });
+
+  const response = await POST(postRequest(MESSAGE_BODY));
+  expect(await response.json()).toMatchObject({ ok: true, entity_id: NOTE_ID });
+  expect(mockCreateOnce).toHaveBeenCalledWith(expect.objectContaining({ noteId: NOTE_ID, coachAccountId: 'acct-coach-1' }), TX_CLIENT);
+  expect(mockCreate).not.toHaveBeenCalled();
+  expect(mockAudit).toHaveBeenCalledTimes(1);
+});
+
+test('LOSTREPLY-1 the same note_id sent again answers the same and writes no second audit, shadow or metric row', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockCreateOnce.mockResolvedValue({ noteId: NOTE_ID, replayed: true });
+
+  const response = await POST(postRequest(MESSAGE_BODY));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ ok: true, entity_id: NOTE_ID, athlete_id: 'ath-1' });
+  expect(mockAudit).not.toHaveBeenCalled();
+  expect(mockShadowEvent).not.toHaveBeenCalled();
+  expect(mockTelemetry).not.toHaveBeenCalled();
+});
+
+test('LOSTREPLY-1 a note_id used for a different message is refused, nothing else written', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockCreateOnce.mockRejectedValue(new ConflictError('That message id is already used for a different message. Try the send again.'));
+
+  const response = await POST(postRequest(MESSAGE_BODY));
+  expect(response.status).toBe(409);
+  expect(mockAudit).not.toHaveBeenCalled();
+});
+
+test('LOSTREPLY-1 a note_id that is not a UUID is refused before any write', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+
+  const response = await POST(postRequest({ ...MESSAGE_BODY, payload: { ...MESSAGE_BODY.payload, note_id: 'not-a-uuid' } }));
+  expect(response.status).toBe(400);
+  expect(mockCreateOnce).not.toHaveBeenCalled();
+  expect(mockCreate).not.toHaveBeenCalled();
+});
+
+test('LOSTREPLY-1 a message with no note_id still takes the old path', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({}));
+  mockCreate.mockResolvedValue('note-9');
+
+  await POST(postRequest({ ...MESSAGE_BODY, payload: { note_type: 'athlete_message', note_text: 'Hi.' } }));
+  expect(mockCreate).toHaveBeenCalledTimes(1);
+  expect(mockCreateOnce).not.toHaveBeenCalled();
 });
