@@ -1143,12 +1143,12 @@ describe('OBS-1: the answer says what was stored', () => {
     await postObservation(jsonRequest(painBody));
     await postObservation(jsonRequest(painBody));
     expect(mockFlagNearMiss).toHaveBeenCalledTimes(2);
-    const [first, second] = mockFlagNearMiss.mock.calls.map(([input]) => input.dedupe?.key);
+    const [first, second] = mockFlagNearMiss.mock.calls.map(([input]) => input.metadata?.dedupe_key);
     expect(first).toEqual(expect.stringMatching(/^pain-report-alert_[0-9a-f]{64}$/));
     expect(second).toBe(first);
 
     await postObservation(jsonRequest({ ...painBody, idempotencyKey: 'pain_1765400000001-pain_report', contextId: 'pain_1765400000001' }));
-    expect(mockFlagNearMiss.mock.calls[2]![0].dedupe?.key).not.toBe(first);
+    expect(mockFlagNearMiss.mock.calls[2]![0].metadata?.dedupe_key).not.toBe(first);
   });
 
   test('19A-F2: a save that fails after the alert answers its error and that the coach has the report', async () => {

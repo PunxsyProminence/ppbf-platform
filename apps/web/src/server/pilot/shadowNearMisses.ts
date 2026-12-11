@@ -34,7 +34,7 @@ export interface ShadowNearMissRow {
  * detection: knowing who filed the observation that tripped the rule is the
  * useful provenance, and the column is nullable rather than required.
  */
-export interface FlagNearMissInput {
+export async function flagNearMiss(input: {
   organizationId: string;
   athleteId: string;
   decisionId?: string | null;
@@ -52,148 +52,88 @@ export interface FlagNearMissInput {
    * near misses here may carry it; painReportReviewReaders.test.ts).
    */
   withinTransaction?: (client: PoolClient, row: ShadowNearMissRow) => Promise<void>;
-  /**
-   * Once per alert however often its sender retries (OBS-1, 19A-F1). Inside
-   * the transaction: a lock on (organization, key), so two sends at once are
-   * taken one after the other; then this athlete's near miss with the key.
-   * When there is one, no second row, audit entry or escalation is written
-   * and `withinTransaction` does not run; `onFound` does, and the stored near
-   * miss is returned marked `reused: true`. Otherwise the insert runs as
-   * without it, with the key added to the metadata as `dedupe_key`.
-   */
-  dedupe?: NearMissDedupe;
-}
-
-export async function flagNearMiss(input: FlagNearMissInput): Promise<ShadowNearMissRow & { readonly reused?: true }> {
-  const { dedupe, ...nearMiss } = input;
+}): Promise<ShadowNearMissRow> {
   return withTransaction(async (client) => {
-    if (!dedupe) return insertNearMiss(client, nearMiss);
-    await client.query(
-      `select pg_advisory_xact_lock(hashtextextended('pilot.shadow_near_misses|' || $1 || '|' || $2, 0))`,
-      [nearMiss.organizationId, dedupe.key],
-    );
-    const stored = await client.query<ShadowNearMissRow>(
-      `select near_miss_id, organization_id, athlete_id, decision_id, description, severity, detected_by, detected_by_account_id, metadata, created_at
-       from pilot.shadow_near_misses
-       where organization_id = $1
-         and athlete_id = $2
-         and metadata->>'dedupe_key' = $3
-       order by created_at asc`,
-      [nearMiss.organizationId, nearMiss.athleteId, dedupe.key],
-    );
-    for (const row of stored.rows) {
-      if (!dedupe.sameAs || await dedupe.sameAs(client, row)) {
-        await dedupe.onFound?.(client, row);
-        return { ...row, reused: true as const };
+    // A cited decision must be about the same athlete, in the same gym. The
+    // column's foreign key is on decision_id alone, and the route clears only
+    // the athlete in the body, so nothing else stopped a near miss about one
+    // child from pointing at another child's decision (CL-A16). Missing,
+    // another athlete's and another gym's all answer the same 404. Compared
+    // as lowercase text so a malformed id is a 404 rather than a cast error,
+    // and an uppercase UUID still matches.
+    if (input.decisionId) {
+      const decision = await client.query(
+        `select 1 from pilot.shadow_decisions
+         where organization_id = $1 and decision_id::text = lower($2) and athlete_id = $3`,
+        [input.organizationId, input.decisionId, input.athleteId],
+      );
+      if (decision.rows.length === 0) {
+        throw new NotFoundError('Decision not found for this athlete.', 'SHADOW_NEAR_MISS_DECISION_NOT_FOUND');
       }
     }
-    return insertNearMiss(client, {
-      ...nearMiss,
-      metadata: { ...(nearMiss.metadata ?? {}), dedupe_key: dedupe.key },
-    });
-  });
-}
 
-/**
- * How flagNearMiss's `dedupe` tells a resend of one alert from a new one. `key` is
- * the caller's identity for the alert (a digest; it is stored in the near
- * miss's metadata as `dedupe_key`). `sameAs`, when given, is asked about each
- * stored near miss carrying the key, inside the lock, and a near miss it
- * refuses does not count as this one: the caller's way to compare what it may
- * not put in the key.
- */
-export interface NearMissDedupe {
-  readonly key: string;
-  readonly sameAs?: (client: PoolClient, row: ShadowNearMissRow) => Promise<boolean>;
-  /**
-   * Runs inside the lock when a stored near miss is this one, before it is
-   * returned: the caller's chance to complete, once, what an earlier send
-   * left out. painReportAlert.ts writes the shadow event there if it is
-   * missing.
-   */
-  readonly onFound?: (client: PoolClient, row: ShadowNearMissRow) => Promise<void>;
-}
-
-async function insertNearMiss(client: PoolClient, input: FlagNearMissInput): Promise<ShadowNearMissRow> {
-  // A cited decision must be about the same athlete, in the same gym. The
-  // column's foreign key is on decision_id alone, and the route clears only
-  // the athlete in the body, so nothing else stopped a near miss about one
-  // child from pointing at another child's decision (CL-A16). Missing,
-  // another athlete's and another gym's all answer the same 404. Compared
-  // as lowercase text so a malformed id is a 404 rather than a cast error,
-  // and an uppercase UUID still matches.
-  if (input.decisionId) {
-    const decision = await client.query(
-      `select 1 from pilot.shadow_decisions
-       where organization_id = $1 and decision_id::text = lower($2) and athlete_id = $3`,
-      [input.organizationId, input.decisionId, input.athleteId],
+    const result = await client.query<ShadowNearMissRow>(
+      `insert into pilot.shadow_near_misses
+       (organization_id, athlete_id, decision_id, description, severity, detected_by, detected_by_account_id, metadata)
+       values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
+       returning near_miss_id, organization_id, athlete_id, decision_id, description, severity, detected_by, detected_by_account_id, metadata, created_at`,
+      [
+        input.organizationId,
+        input.athleteId,
+        input.decisionId ?? null,
+        input.description,
+        input.severity,
+        input.detectedBy ?? 'human',
+        input.detectedByAccountId,
+        JSON.stringify(input.metadata ?? {}),
+      ],
     );
-    if (decision.rows.length === 0) {
-      throw new NotFoundError('Decision not found for this athlete.', 'SHADOW_NEAR_MISS_DECISION_NOT_FOUND');
+
+    const row = result.rows[0];
+    if (!row) {
+      throw new Error('Unable to record SHADOW near miss.');
     }
-  }
 
-  const result = await client.query<ShadowNearMissRow>(
-    `insert into pilot.shadow_near_misses
-     (organization_id, athlete_id, decision_id, description, severity, detected_by, detected_by_account_id, metadata)
-     values ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
-     returning near_miss_id, organization_id, athlete_id, decision_id, description, severity, detected_by, detected_by_account_id, metadata, created_at`,
-    [
-      input.organizationId,
-      input.athleteId,
-      input.decisionId ?? null,
-      input.description,
-      input.severity,
-      input.detectedBy ?? 'human',
-      input.detectedByAccountId,
-      JSON.stringify(input.metadata ?? {}),
-    ],
-  );
+    await writeShadowAuditEntry(client, {
+      organizationId: input.organizationId,
+      entityType: 'near_miss',
+      entityId: row.near_miss_id,
+      action: 'flagged',
+      actorAccountId: input.detectedByAccountId,
+      actorRole: input.detectedByRole,
+      afterState: { severity: row.severity, decisionId: row.decision_id },
+    });
 
-  const row = result.rows[0];
-  if (!row) {
-    throw new Error('Unable to record SHADOW near miss.');
-  }
+    if (input.withinTransaction) {
+      await input.withinTransaction(client, row);
+    }
 
-  await writeShadowAuditEntry(client, {
-    organizationId: input.organizationId,
-    entityType: 'near_miss',
-    entityId: row.near_miss_id,
-    action: 'flagged',
-    actorAccountId: input.detectedByAccountId,
-    actorRole: input.detectedByRole,
-    afterState: { severity: row.severity, decisionId: row.decision_id },
+    // High/critical near misses escalate automatically -- see
+    // escalationLadder.ts's module doc for why this is the one chokepoint
+    // both contactClearanceGate.ts and painReportAlert.ts flow through, and
+    // why 'low'/'moderate' stay pull-only rather than escalating every near
+    // miss into noise. Same transaction as the near-miss insert above: one
+    // severe enough to escalate must never commit without its escalation.
+    if (shouldAutoEscalateNearMiss(row.severity)) {
+      await fileEscalation(
+        {
+          organizationId: input.organizationId,
+          sourceType: 'near_miss',
+          sourceId: row.near_miss_id,
+          athleteId: row.athlete_id,
+          severity: row.severity,
+          reason: row.description,
+          triggeredBy: 'system',
+          triggeredByAccountId: input.detectedByAccountId,
+          triggeredByRole: input.detectedByRole,
+          metadata: { near_miss_id: row.near_miss_id, trigger: (row.metadata as { trigger?: string } | null)?.trigger },
+        },
+        client,
+      );
+    }
+
+    return row;
   });
-
-  if (input.withinTransaction) {
-    await input.withinTransaction(client, row);
-  }
-
-  // High/critical near misses escalate automatically -- see
-  // escalationLadder.ts's module doc for why this is the one chokepoint
-  // both contactClearanceGate.ts and painReportAlert.ts flow through, and
-  // why 'low'/'moderate' stay pull-only rather than escalating every near
-  // miss into noise. Same transaction as the near-miss insert above: one
-  // severe enough to escalate must never commit without its escalation.
-  if (shouldAutoEscalateNearMiss(row.severity)) {
-    await fileEscalation(
-      {
-        organizationId: input.organizationId,
-        sourceType: 'near_miss',
-        sourceId: row.near_miss_id,
-        athleteId: row.athlete_id,
-        severity: row.severity,
-        reason: row.description,
-        triggeredBy: 'system',
-        triggeredByAccountId: input.detectedByAccountId,
-        triggeredByRole: input.detectedByRole,
-        metadata: { near_miss_id: row.near_miss_id, trigger: (row.metadata as { trigger?: string } | null)?.trigger },
-      },
-      client,
-    );
-  }
-
-  return row;
 }
 
 /**

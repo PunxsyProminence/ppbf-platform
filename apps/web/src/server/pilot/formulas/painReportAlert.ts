@@ -202,6 +202,18 @@ export class PainReportAlertIncompleteError extends Error {
 }
 
 /**
+ * Thrown inside the near miss's insert transaction when this send is a retry
+ * of a report already raised, to roll that transaction back. Caught in
+ * alertCoachToPainReport; never leaves this module.
+ */
+class AlreadyRaised extends Error {
+  constructor(readonly nearMissId: string, readonly storedNoteAdminOnly: boolean) {
+    super('This pain report was already raised.');
+    this.name = 'AlreadyRaised';
+  }
+}
+
+/**
  * Files the note's escalation for one pain-report near miss, at most once
  * (Overwatch's condition on OBS-1 PR a): a lock on the near miss, then a
  * look for its escalation (filePainNoteEscalation writes `channel` and
@@ -293,7 +305,7 @@ async function filePainNoteEscalationNow(
  * the same report finds the near miss already raised and raises nothing more.
  *
  * WHAT COMMITS TOGETHER: the near miss, its audit entry, the note, the shadow
- * event and the automatic escalation, in one transaction -- except that a
+ * event and the automatic escalation, in one transaction (flagNearMiss's) -- except that a
  * failed event insert is rolled back alone (a savepoint), so it can never take
  * a disclosure in the note down with it (PR 2 reviewer A;
  * painReportNotes.pg.test.ts). Then the note's escalation. The event and the
@@ -344,7 +356,8 @@ export async function alertCoachToPainReport(input: {
   // compares for the same entry (repository.ts observationIdentity), from the
   // same account under the same key. A sha256, so nothing in it can be read
   // back. The note is deliberately NOT in it (a digest of a short note could
-  // be guessed by a reader of the metadata); sameAs compares it instead.
+  // be guessed by a reader of the metadata); the stored note is compared
+  // instead, so a resend with a different note is its own report.
   const dedupeKey = deterministicKey('pain-report-alert', {
     organizationId: input.organizationId,
     athleteId: input.athleteId,
@@ -355,10 +368,12 @@ export async function alertCoachToPainReport(input: {
     dimensions: input.dimensions,
     observedAt: input.observedAt,
   });
-  // The stored note's admin-only flag, read by sameAs on a retry: the retry's
-  // escalation is filed as the stored note was, not as a fresh scan would
-  // route it now (painNoteVerdictFor reads earlier notes, this one included).
-  let storedNoteAdminOnly = false;
+  // Every send of one report takes this lock before it looks, so two sends at
+  // once raise one alert (the pattern of behaviourSampleWindows.ts).
+  const lockReport = (client: PoolClient) => client.query(
+    `select pg_advisory_xact_lock(hashtextextended('pilot.pain_report_alert|' || $1 || '|' || $2, 0))`,
+    [input.organizationId, dedupeKey],
+  );
 
   // 'PENDING' is load-bearing: shadowReadModels.toReviewState reads it out of
   // the event name to show the coach that this item is still unreviewed.
@@ -383,19 +398,19 @@ export async function alertCoachToPainReport(input: {
       reporter_role: reporter,
     },
   };
-  // The event, written once per near miss, on the near miss's own transaction
-  // and under its lock: by the first send, and by a retry when the first
-  // send's failed. Behind a savepoint, so a failed event insert never takes
-  // the near miss, its note or its escalations with it -- a disclosure in the
-  // note still reaches a person (PR 2 reviewer A; painReportNotes.pg.test.ts)
-  // -- and the athlete is told the coach has the report (19A-F2).
+  // The event, written once per near miss and under the report's lock: by the
+  // first send, and by a retry when the first send's failed. Behind a
+  // savepoint, so a failed event insert never takes the near miss, its note
+  // or its escalations with it -- a disclosure in the note still reaches a
+  // person (PR 2 reviewer A; painReportNotes.pg.test.ts) -- and the athlete
+  // is told the coach has the report (19A-F2).
   let eventError: unknown = null;
-  const writeEventOnce = async (client: PoolClient, row: ShadowNearMissRow) => {
+  const writeEventOnce = async (client: PoolClient, nearMissId: string) => {
     // One event per near miss (a sha256 over the report's key and the near
     // miss): how a retry knows its event was already written (OBS-1, 19A-F1),
     // while a resend with a different note, which is its own near miss, gets
     // its own event.
-    const alertKey = deterministicKey('pain-report-event', { dedupeKey, nearMissId: row.near_miss_id });
+    const alertKey = deterministicKey('pain-report-event', { dedupeKey, nearMissId });
     await client.query('savepoint pain_report_event');
     try {
       const written = await client.query(
@@ -414,67 +429,93 @@ export async function alertCoachToPainReport(input: {
     }
   };
 
-  const nearMiss = await flagNearMiss({
-    dedupe: {
-      key: dedupeKey,
-      // A resend with a different note is a different report: it raises its
-      // own alert rather than losing the second note.
-      sameAs: async (client, row) => {
-        const stored = await client.query<{ athlete_note: string | null; athlete_note_admin_only: boolean | null }>(
-          `select athlete_note, athlete_note_admin_only from pilot.shadow_near_misses
-           where organization_id = $1 and near_miss_id = $2::uuid`,
-          [input.organizationId, row.near_miss_id],
+  // A retry finds the report already raised INSIDE the insert's transaction
+  // (shadowNearMisses.ts is not changed: it is a SHADOW context contract
+  // source) and throws AlreadyRaised, which rolls that whole transaction back
+  // -- the new near miss, its audit entry and, since the escalation runs
+  // after this hook, any escalation -- so a retry raises nothing more.
+  let nearMissId: string;
+  let created: boolean;
+  // The stored note's admin-only flag on a retry: the retry's escalation is
+  // filed as the stored note was, not as a fresh scan would route it now
+  // (painNoteVerdictFor reads earlier notes, this one included).
+  let storedNoteAdminOnly = false;
+  try {
+    const row = await flagNearMiss({
+      withinTransaction: async (client, inserted: ShadowNearMissRow) => {
+        await lockReport(client);
+        const earlier = await client.query<{ near_miss_id: string; athlete_note: string | null; athlete_note_admin_only: boolean | null }>(
+          `select near_miss_id, athlete_note, athlete_note_admin_only from pilot.shadow_near_misses
+           where organization_id = $1 and athlete_id = $2 and metadata->>'dedupe_key' = $3 and near_miss_id <> $4::uuid
+           order by created_at`,
+          [input.organizationId, input.athleteId, dedupeKey, inserted.near_miss_id],
         );
-        const found = stored.rows[0];
-        if ((found?.athlete_note ?? null) !== note) return false;
-        storedNoteAdminOnly = found?.athlete_note_admin_only === true;
-        return true;
+        const same = earlier.rows.find((stored) => (stored.athlete_note ?? null) === note);
+        if (same) {
+          throw new AlreadyRaised(same.near_miss_id, same.athlete_note_admin_only === true);
+        }
+        if (note !== null && verdict !== null) {
+          await storePainNote(
+            client,
+            { organizationId: input.organizationId, nearMissId: inserted.near_miss_id },
+            note,
+            verdict,
+          );
+        }
+        await writeEventOnce(client, inserted.near_miss_id);
       },
-      onFound: (client, row) => writeEventOnce(client, row),
-    },
-    withinTransaction: async (client, row: ShadowNearMissRow) => {
-      if (note !== null && verdict !== null) {
-        await storePainNote(
-          client,
-          { organizationId: input.organizationId, nearMissId: row.near_miss_id },
-          note,
-          verdict,
-        );
-      }
-      await writeEventOnce(client, row);
-    },
-    organizationId: input.organizationId,
-    athleteId: input.athleteId,
-    description: describe(input.athleteId, value, input.dimensions, reporter),
-    severity,
-    detectedBy: 'system',
-    detectedByAccountId: input.actorAccountId,
-    detectedByRole: input.actorRole,
-    metadata: {
-      trigger: PAIN_REPORT_TRIGGER,
-      severity_1_10: value,
-      location: input.dimensions.location ?? null,
-      pain_type: input.dimensions.painType ?? null,
-      context_id: input.contextId,
-      observed_at: input.observedAt,
-      // PROVENANCE, PERSISTED ON THE ROW.
-      //
-      // `detectedByRole` above does NOT land here: pilot.shadow_near_misses has
-      // detected_by_account_id but no detected_by_role column, so that argument
-      // reaches only the audit event and the escalation. Every pain report
-      // written before 2026-08-24 therefore has no reporter role anywhere on
-      // its row, which is why the read path resolves those to 'unknown' rather
-      // than assuming.
-      //
-      // It goes in metadata rather than in a new column because metadata is
-      // already how this record carries its own shape (`trigger` is the only
-      // thing distinguishing a pain report from a hand-flagged near miss), and
-      // a migration is not needed to stop writing a false sentence.
-      reporter_role: reporter,
-    },
-  });
-
-  const created = nearMiss.reused !== true;
+      organizationId: input.organizationId,
+      athleteId: input.athleteId,
+      description: describe(input.athleteId, value, input.dimensions, reporter),
+      severity,
+      detectedBy: 'system',
+      detectedByAccountId: input.actorAccountId,
+      detectedByRole: input.actorRole,
+      metadata: {
+        trigger: PAIN_REPORT_TRIGGER,
+        severity_1_10: value,
+        location: input.dimensions.location ?? null,
+        pain_type: input.dimensions.painType ?? null,
+        context_id: input.contextId,
+        observed_at: input.observedAt,
+        // PROVENANCE, PERSISTED ON THE ROW.
+        //
+        // `detectedByRole` above does NOT land here: pilot.shadow_near_misses has
+        // detected_by_account_id but no detected_by_role column, so that argument
+        // reaches only the audit event and the escalation. Every pain report
+        // written before 2026-08-24 therefore has no reporter role anywhere on
+        // its row, which is why the read path resolves those to 'unknown' rather
+        // than assuming.
+        //
+        // It goes in metadata rather than in a new column because metadata is
+        // already how this record carries its own shape (`trigger` is the only
+        // thing distinguishing a pain report from a hand-flagged near miss), and
+        // a migration is not needed to stop writing a false sentence.
+        reporter_role: reporter,
+        // How a retry finds this report (a sha256; OBS-1, 19A-F1).
+        dedupe_key: dedupeKey,
+      },
+    });
+    nearMissId = row.near_miss_id;
+    created = true;
+  } catch (error) {
+    if (!(error instanceof AlreadyRaised)) throw error;
+    nearMissId = error.nearMissId;
+    created = false;
+    storedNoteAdminOnly = error.storedNoteAdminOnly;
+    // The earlier send's event, if it failed: on its own short transaction
+    // (the insert's was rolled back and its connection released), under the
+    // same lock. The coach already has the report, so a failure here is
+    // answered as "coach notified, not saved", never as a plain error.
+    try {
+      await withTransaction(async (client) => {
+        await lockReport(client);
+        await writeEventOnce(client, nearMissId);
+      });
+    } catch (completionError) {
+      eventError = completionError;
+    }
+  }
 
   // Straight after the near miss commits. Never throws: see
   // filePainNoteEscalation for why the athlete's response must not depend on
@@ -487,7 +528,7 @@ export async function alertCoachToPainReport(input: {
       : { adminOnly: storedNoteAdminOnly, disclosure: painNoteVerdict(note).disclosure };
     if (noteVerdict !== null) {
       await filePainNoteEscalationOnce(
-        { organizationId: input.organizationId, athleteId: input.athleteId, nearMissId: nearMiss.near_miss_id },
+        { organizationId: input.organizationId, athleteId: input.athleteId, nearMissId },
         noteVerdict,
         created,
       );
