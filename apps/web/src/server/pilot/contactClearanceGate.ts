@@ -50,6 +50,66 @@ export function isContactObservation(kind: string, value: number | null): boolea
 }
 
 /**
+ * A sparring segment a coach or admin recorded (sparringExposure.ts), as the
+ * two contact flags read it (lane OBS-1 PR b, 18D-F5: "A: Same flags").
+ * It has no observation value: its contact stage is a ladder rung, not a
+ * point on the 0-3 contact-level scale, and no mapping between the two is
+ * made (OD-2026-10-17-018 "A: Counts only").
+ */
+export interface SparringEntryContact {
+  readonly sparringType: string;
+  /** Contact-ladder stage; null = not recorded. */
+  readonly contactStage: string | null;
+}
+
+/** What one contact flag is asked about: an observation, or a staff-recorded sparring entry. */
+export type ContactFlagInput = {
+  organizationId: string;
+  athleteId: string;
+  actorAccountId: string;
+  actorRole: string;
+  contextId: string;
+  observedAt: string;
+} & (
+  | { kind: string; value: number | null; sparringEntry?: undefined }
+  | { sparringEntry: SparringEntryContact; kind?: undefined; value?: undefined }
+);
+
+/**
+ * True when the input records contact that occurred. A sparring entry records
+ * contact at every stage but 'none'; a blank stage counts, because a blank is
+ * unknown and an unknown never reads as zero (Overwatch Q2 A on #2574;
+ * OD-2026-12-02-005 item 7), as the medical restriction gate already reads it
+ * (medicalRestrictions.ts sparringExposureIsGated).
+ */
+export function recordsContact(input: ContactFlagInput): boolean {
+  if (input.sparringEntry) return input.sparringEntry.contactStage !== 'none';
+  return isContactObservation(input.kind, input.value);
+}
+
+/** The entry as a flag's wording names it. */
+export function sparringEntryLabel({ sparringType, contactStage }: SparringEntryContact): string {
+  const stage = contactStage === null ? 'contact stage not recorded' : `contact stage '${contactStage}'`;
+  return `staff-recorded sparring entry, type '${sparringType}', ${stage}`;
+}
+
+/** What was logged, as the clearance flag's wording names it. */
+function contactEvidenceText(input: ContactFlagInput): string {
+  if (!input.sparringEntry) return `Observation '${input.kind}' recorded a value of ${input.value}.`;
+  return `It was a ${sparringEntryLabel(input.sparringEntry)}.`;
+}
+
+/** What was logged, as a flag's metadata carries it. A sparring entry carries no observation value. */
+export function contactEvidenceMetadata(input: ContactFlagInput): Record<string, unknown> {
+  if (!input.sparringEntry) return { observation_kind: input.kind, observation_value: input.value };
+  return {
+    source: 'sparring_exposure',
+    sparring_type: input.sparringEntry.sparringType,
+    contact_stage: input.sparringEntry.contactStage,
+  };
+}
+
+/**
  * Severity for contact logged without a current clearance.
  *
  * 'not_cleared' and 'restricted' are affirmative medical decisions that this
@@ -67,7 +127,7 @@ function severityForStatus(status: string): ShadowNearMissSeverity {
   return status === 'not_cleared' || status === 'restricted' ? 'critical' : 'high';
 }
 
-function describe(status: string, kind: string, value: number, athleteId: string): string {
+function describe(status: string, input: ContactFlagInput): string {
   let situation: string;
   if (status === 'no_record') {
     situation = 'has no medical administrative status on file';
@@ -77,8 +137,9 @@ function describe(status: string, kind: string, value: number, athleteId: string
     situation = `has medical administrative status '${status}', not 'cleared'`;
   }
 
-  return `Contact was logged for athlete ${athleteId}, who ${situation}. `
-    + `Observation '${kind}' recorded a value of ${value}. The observation was kept -- `
+  const kept = input.sparringEntry ? 'entry' : 'observation';
+  return `Contact was logged for athlete ${input.athleteId}, who ${situation}. `
+    + `${contactEvidenceText(input)} The ${kept} was kept -- `
     + 'it is evidence of what happened and must not be discarded -- but the contact '
     + 'occurred without a current clearance on file and needs review.';
 }
@@ -136,17 +197,8 @@ export interface ContactClearanceOutcome {
  * a code change; that is a per-org configuration decision, not an override
  * of an individual evaluation's outcome -- no such override exists.
  */
-export async function flagContactWithoutClearance(input: {
-  organizationId: string;
-  athleteId: string;
-  kind: string;
-  value: number | null;
-  actorAccountId: string;
-  actorRole: string;
-  contextId: string;
-  observedAt: string;
-}): Promise<ContactClearanceOutcome> {
-  if (!isContactObservation(input.kind, input.value)) {
+export async function flagContactWithoutClearance(input: ContactFlagInput): Promise<ContactClearanceOutcome> {
+  if (!recordsContact(input)) {
     return { flagged: false };
   }
 
@@ -161,7 +213,7 @@ export async function flagContactWithoutClearance(input: {
   // stated expiry is no longer one either -- isClearanceCurrent owns that time
   // bound so this gate and the recommendation gate cannot disagree about it.
   const record = await getLatestMedicalAdministrativeStatus(input.organizationId, input.athleteId);
-  const value = input.value as number;
+  const evidence = contactEvidenceMetadata(input);
 
   if (isClearanceCurrent(record)) {
     // pilot.safety_gate_evaluations has a foreign key to (organization_id,
@@ -179,7 +231,7 @@ export async function flagContactWithoutClearance(input: {
         evaluatedByAccountId: input.actorAccountId,
         evaluatedByRole: input.actorRole,
         contextId: input.contextId,
-        metadata: { observation_kind: input.kind, observation_value: value },
+        metadata: evidence,
         evaluatedAt: input.observedAt,
       });
     }
@@ -210,15 +262,14 @@ export async function flagContactWithoutClearance(input: {
     await flagNearMiss({
       organizationId: input.organizationId,
       athleteId: input.athleteId,
-      description: describe(status, input.kind, value, input.athleteId),
+      description: describe(status, input),
       severity,
       detectedBy: 'system',
       detectedByAccountId: input.actorAccountId,
       detectedByRole: input.actorRole,
       metadata: {
         trigger: NEAR_MISS_TRIGGER,
-        observation_kind: input.kind,
-        observation_value: value,
+        ...evidence,
         medical_status: status,
         context_id: input.contextId,
         observed_at: input.observedAt,
@@ -235,15 +286,11 @@ export async function flagContactWithoutClearance(input: {
       gateKey: GATE_KEY,
       athleteId: input.athleteId,
       outcome: 'flagged',
-      reason: describe(status, input.kind, value, input.athleteId),
+      reason: describe(status, input),
       evaluatedByAccountId: input.actorAccountId,
       evaluatedByRole: input.actorRole,
       contextId: input.contextId,
-      metadata: {
-        observation_kind: input.kind,
-        observation_value: value,
-        medical_status: status,
-      },
+      metadata: { ...evidence, medical_status: status },
       evaluatedAt: input.observedAt,
     });
   }

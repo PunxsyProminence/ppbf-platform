@@ -41,7 +41,9 @@ const mockFindExisting = findNearMissByTriggerContext as jest.Mock;
 const mockGetGate = getSafetyGateDefinition as jest.Mock;
 const mockRecordEvaluation = recordSafetyGateEvaluation as jest.Mock;
 
-function call(overrides: Partial<Parameters<typeof flagContactWithoutClearance>[0]> = {}) {
+type ObservationInput = Extract<Parameters<typeof flagContactWithoutClearance>[0], { kind: string }>;
+
+function call(overrides: Partial<ObservationInput> = {}) {
   return flagContactWithoutClearance({
     organizationId: 'punxsy_prominence',
     athleteId: 'Neeko-001',
@@ -379,5 +381,168 @@ describe('one near miss per session, not per contact observation', () => {
     await call({ contextId: 'sparring_next_week' });
 
     expect(mockFlag).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Lane OBS-1 PR b (18D-F5; Jason "A: Same flags"; Overwatch Q1-Q3 A on #2574):
+// a sparring segment a coach records goes through this same gate, with no
+// observation value invented for its contact stage.
+describe('a staff-recorded sparring entry goes through the same gate', () => {
+  function entry(contactStage: string | null, sparringType = 'hard') {
+    return flagContactWithoutClearance({
+      organizationId: 'org-a',
+      athleteId: 'ath-1',
+      sparringEntry: { sparringType, contactStage },
+      actorAccountId: 'acct-coach',
+      actorRole: 'coach',
+      contextId: 'sparring_exposure:day:2026-12-10',
+      observedAt: '2026-12-10T18:00:00.000Z',
+    });
+  }
+
+  test('an uncleared athlete raises one near miss naming the entry, with no observation value', async () => {
+    mockStatus.mockResolvedValueOnce(null);
+
+    await expect(entry('open_sparring')).resolves.toEqual({
+      flagged: true, medicalStatus: 'no_record', severity: 'high', lesson: GATE_LESSON,
+    });
+
+    expect(mockFlag).toHaveBeenCalledTimes(1);
+    const near = mockFlag.mock.calls[0][0];
+    expect(near).toMatchObject({
+      organizationId: 'org-a',
+      athleteId: 'ath-1',
+      detectedBy: 'system',
+      detectedByAccountId: 'acct-coach',
+      detectedByRole: 'coach',
+      severity: 'high',
+    });
+    expect(near.description).toBe(
+      'Contact was logged for athlete ath-1, who has no medical administrative status on file. '
+      + "It was a staff-recorded sparring entry, type 'hard', contact stage 'open_sparring'. The entry was kept -- "
+      + 'it is evidence of what happened and must not be discarded -- but the contact '
+      + 'occurred without a current clearance on file and needs review.',
+    );
+    expect(near.metadata).toEqual({
+      trigger: 'contact_observation_without_medical_clearance',
+      source: 'sparring_exposure',
+      sparring_type: 'hard',
+      contact_stage: 'open_sparring',
+      medical_status: 'no_record',
+      context_id: 'sparring_exposure:day:2026-12-10',
+      observed_at: '2026-12-10T18:00:00.000Z',
+    });
+    expect(mockRecordEvaluation).toHaveBeenCalledTimes(1);
+    expect(mockRecordEvaluation).toHaveBeenCalledWith(expect.objectContaining({
+      gateKey: 'contact_medical_clearance',
+      outcome: 'flagged',
+      evaluatedByAccountId: 'acct-coach',
+      evaluatedByRole: 'coach',
+      contextId: 'sparring_exposure:day:2026-12-10',
+      reason: near.description,
+      metadata: { source: 'sparring_exposure', sparring_type: 'hard', contact_stage: 'open_sparring', medical_status: 'no_record' },
+    }));
+  });
+
+  test('a restricted athlete is critical, as on the adult path', async () => {
+    mockStatus.mockResolvedValueOnce({ status: 'restricted' });
+
+    await expect(entry('light_technical', 'technical')).resolves.toMatchObject({ flagged: true, severity: 'critical' });
+  });
+
+  // Overwatch Q2 A: a blank stage is unknown, and an unknown never reads as zero.
+  test('a blank stage counts as contact and says the stage was not recorded', async () => {
+    mockStatus.mockResolvedValueOnce({ status: 'pending' });
+
+    await expect(entry(null, 'play')).resolves.toMatchObject({ flagged: true, medicalStatus: 'pending' });
+    const near = mockFlag.mock.calls[0][0];
+    expect(near.description).toContain("staff-recorded sparring entry, type 'play', contact stage not recorded.");
+    expect(near.metadata).toMatchObject({ contact_stage: null, sparring_type: 'play' });
+  });
+
+  test("stage 'none' is not contact: nothing is read, raised or recorded", async () => {
+    await expect(entry('none')).resolves.toEqual({ flagged: false });
+
+    expect(mockGetGate).not.toHaveBeenCalled();
+    expect(mockStatus).not.toHaveBeenCalled();
+    expect(mockFlag).not.toHaveBeenCalled();
+    expect(mockRecordEvaluation).not.toHaveBeenCalled();
+  });
+
+  test('a cleared athlete raises nothing and the passed evaluation names the entry', async () => {
+    mockStatus.mockResolvedValueOnce({ status: 'cleared' });
+
+    await expect(entry('controlled_sparring')).resolves.toEqual({ flagged: false });
+
+    expect(mockFlag).not.toHaveBeenCalled();
+    expect(mockRecordEvaluation).toHaveBeenCalledWith(expect.objectContaining({
+      outcome: 'passed',
+      evaluatedByRole: 'coach',
+      metadata: { source: 'sparring_exposure', sparring_type: 'hard', contact_stage: 'controlled_sparring' },
+    }));
+  });
+
+  test('a later segment of the same session raises no second near miss, and is still recorded as checked', async () => {
+    mockStatus.mockResolvedValueOnce(null);
+    mockFindExisting.mockResolvedValueOnce({ near_miss_id: 'nm-earlier' });
+
+    await expect(entry('open_sparring')).resolves.toMatchObject({ flagged: true });
+
+    expect(mockFindExisting).toHaveBeenCalledWith(
+      'org-a', 'ath-1', 'contact_observation_without_medical_clearance', 'sparring_exposure:day:2026-12-10',
+    );
+    expect(mockFlag).not.toHaveBeenCalled();
+    expect(mockRecordEvaluation).toHaveBeenCalledTimes(1);
+  });
+
+  test('an inactive gate row turns it off for entries too', async () => {
+    mockGetGate.mockResolvedValueOnce({ gate_key: 'contact_medical_clearance', active_flag: false, requirement_text: 'x' });
+
+    await expect(entry('open_sparring')).resolves.toEqual({ flagged: false });
+    expect(mockFlag).not.toHaveBeenCalled();
+  });
+});
+
+describe("the adult's observation path is worded and recorded exactly as before", () => {
+  test('description, near-miss metadata and evaluation metadata', async () => {
+    mockStatus.mockResolvedValueOnce({ status: 'pending' });
+
+    await flagContactWithoutClearance({
+      organizationId: 'org-a',
+      athleteId: 'ath-1',
+      kind: 'contact_rounds',
+      value: 4,
+      actorAccountId: 'acct-adult',
+      actorRole: 'athlete',
+      contextId: 'ctx-1',
+      observedAt: '2026-12-10T18:00:00.000Z',
+    });
+
+    const near = mockFlag.mock.calls[0][0];
+    expect(near.description).toBe(
+      "Contact was logged for athlete ath-1, who has medical administrative status 'pending', not 'cleared'. "
+      + "Observation 'contact_rounds' recorded a value of 4. The observation was kept -- "
+      + 'it is evidence of what happened and must not be discarded -- but the contact '
+      + 'occurred without a current clearance on file and needs review.',
+    );
+    expect(near.metadata).toEqual({
+      trigger: 'contact_observation_without_medical_clearance',
+      observation_kind: 'contact_rounds',
+      observation_value: 4,
+      medical_status: 'pending',
+      context_id: 'ctx-1',
+      observed_at: '2026-12-10T18:00:00.000Z',
+    });
+    expect(mockRecordEvaluation.mock.calls[0][0].metadata).toEqual({
+      observation_kind: 'contact_rounds', observation_value: 4, medical_status: 'pending',
+    });
+  });
+
+  test('the passed evaluation metadata is unchanged', async () => {
+    mockStatus.mockResolvedValueOnce({ status: 'cleared' });
+
+    await call({ kind: 'punch_absorbed', value: 9 });
+
+    expect(mockRecordEvaluation.mock.calls[0][0].metadata).toEqual({ observation_kind: 'punch_absorbed', observation_value: 9 });
   });
 });

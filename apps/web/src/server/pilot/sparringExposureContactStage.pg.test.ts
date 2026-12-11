@@ -42,6 +42,21 @@ jest.mock('./db', () => ({
     const result = await activeClient.query(text, params);
     return result.rows[0] ?? null;
   }),
+  // A real BEGIN/COMMIT/ROLLBACK, as in trainingHolds.pg.test.ts: a near miss
+  // and its escalation are one transaction (OBS-1 PR b cases below).
+  withTransaction: jest.fn(async (fn: (client: unknown) => Promise<unknown>) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    const client = activeClient;
+    await client.query('BEGIN');
+    try {
+      const result = await fn({ query: (text: string, values: unknown[]) => client.query(text, values) });
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+  }),
 }));
 
 import type { ActorIdentity } from './access';
@@ -453,6 +468,141 @@ describe('stage storage, the gym-day count and the cap reading', () => {
         [ORG_ID, ATHLETE_ID, COACH_ID],
       );
       expect(await readCapForEntry(COACH, ATHLETE_ID)).toEqual({ state: 'none', cap: null });
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+// Lane OBS-1 PR b (18D-F5; Jason "A: Same flags"; Overwatch Q1-Q3 A on #2574):
+// a coach's entry raises the clearance and hold flags the adult's own contact
+// log raises, against the real tables. Flags only: every entry saves.
+describe("a coach's sparring entry raises the clearance and hold flags", () => {
+  const CLEARANCE = 'contact_observation_without_medical_clearance';
+  const HOLD = 'contact_observation_during_training_hold';
+
+  function coachEntry(overrides: Partial<Parameters<typeof recordSparringExposure>[0]> = {}) {
+    return recordSparringExposure({
+      organizationId: ORG_ID,
+      sessionDate: DAY,
+      athleteId: ATHLETE_ID,
+      sparringType: 'hard',
+      contactStage: 'open_sparring',
+      timeUnderImpactSec: 60,
+      coachObservedIntensity: 'firm',
+      coachObservedHeadContact: 'incidental',
+      supervisingCoachAccountId: COACH_ID,
+      actorRole: 'coach',
+      ...overrides,
+    });
+  }
+
+  async function seedGateAndHold(client: Client) {
+    await client.query(
+      `insert into pilot.safety_gates (organization_id, gate_id, gate_key, name, category, enforcement, requirement_text)
+       values ($1, 'gate-contact', 'contact_medical_clearance', 'Contact Requires Medical Clearance', 'medical', 'flag',
+               'Set a cleared status first.')`,
+      [ORG_ID],
+    );
+    await client.query(
+      `insert into pilot.training_holds
+         (organization_id, hold_id, athlete_id, scope, reason_category, athlete_explanation,
+          placed_by_account_id, placed_by_role)
+       values ($1, 'hold-contact', $2, 'contact_only', 'medical', 'Rest from contact.', $3, 'coach')`,
+      [ORG_ID, ATHLETE_ID, COACH_ID],
+    );
+  }
+
+  async function nearMisses(client: Client) {
+    const { rows } = await client.query(
+      `select athlete_id, severity, detected_by_account_id, metadata
+         from pilot.shadow_near_misses where organization_id = $1 order by metadata->>'trigger'`,
+      [ORG_ID],
+    );
+    return rows;
+  }
+
+  test('three segments of one gym day for an uncleared, held athlete: three entries, one near miss of each kind, each escalated', async () => {
+    const client = await migratedDatabase('stage_obs1_flags');
+    try {
+      await seedGateAndHold(client);
+
+      await coachEntry({ contactStage: 'open_sparring' });
+      await coachEntry({ contactStage: null, sparringType: 'play' });
+      await coachEntry({ contactStage: 'light_technical', sparringType: 'technical' });
+
+      const saved = await client.query(`select count(*)::int as n from pilot.sparring_exposure where organization_id = $1`, [ORG_ID]);
+      expect(saved.rows[0].n).toBe(3);
+
+      const flags = await nearMisses(client);
+      expect(flags).toHaveLength(2);
+      expect(flags.map((row) => row.metadata.trigger)).toEqual([HOLD, CLEARANCE]);
+      for (const row of flags) {
+        expect(row).toMatchObject({ athlete_id: ATHLETE_ID, severity: 'high', detected_by_account_id: COACH_ID });
+        expect(row.metadata).toMatchObject({
+          source: 'sparring_exposure',
+          sparring_type: 'hard',
+          contact_stage: 'open_sparring',
+          context_id: `sparring_exposure:day:${DAY}`,
+        });
+        expect(row.metadata).not.toHaveProperty('observation_value');
+      }
+
+      const escalated = await client.query(
+        `select source_type, triggered_by_role, metadata->>'trigger' as trigger from pilot.safety_escalations
+          where organization_id = $1 order by 3`,
+        [ORG_ID],
+      );
+      expect(escalated.rows).toEqual([
+        { source_type: 'near_miss', triggered_by_role: 'coach', trigger: HOLD },
+        { source_type: 'near_miss', triggered_by_role: 'coach', trigger: CLEARANCE },
+      ]);
+
+      // Every contact segment is recorded as checked, as each adult observation is.
+      const checked = await client.query(
+        `select outcome, evaluated_by_role, context_id from pilot.safety_gate_evaluations where organization_id = $1`,
+        [ORG_ID],
+      );
+      expect(checked.rows).toHaveLength(3);
+      expect(new Set(checked.rows.map((row) => `${row.outcome}|${row.evaluated_by_role}|${row.context_id}`)))
+        .toEqual(new Set([`flagged|coach|sparring_exposure:day:${DAY}`]));
+    } finally {
+      await client.end();
+    }
+  });
+
+  test("stage 'none', a replayed key, and a cleared athlete with no hold raise nothing", async () => {
+    const client = await migratedDatabase('stage_obs1_quiet');
+    try {
+      await seedGateAndHold(client);
+
+      await coachEntry({ contactStage: 'none', sparringType: 'technical' });
+      expect(await nearMisses(client)).toEqual([]);
+
+      const first = await coachEntry({ requestKey: 'key-obs1-replay' });
+      await client.query(`delete from pilot.safety_escalations where organization_id = $1`, [ORG_ID]);
+      await client.query(`delete from pilot.shadow_near_misses where organization_id = $1`, [ORG_ID]);
+      await client.query(`delete from pilot.safety_gate_evaluations where organization_id = $1`, [ORG_ID]);
+      const again = await coachEntry({ requestKey: 'key-obs1-replay' });
+      expect(again).toMatchObject({ exposure_id: first.exposure_id, replayed: true });
+      expect(await nearMisses(client)).toEqual([]);
+      expect((await client.query(`select 1 from pilot.safety_gate_evaluations where organization_id = $1`, [ORG_ID])).rows).toEqual([]);
+
+      await client.query(
+        `insert into pilot.shadow_medical_administrative_status (organization_id, athlete_id, status, set_by_account_id, set_by_role)
+         values ($1, $2, 'cleared', $3, 'coach')`,
+        [ORG_ID, OTHER_ATHLETE_ID, COACH_ID],
+      );
+      await coachEntry({ athleteId: OTHER_ATHLETE_ID });
+      expect(await nearMisses(client)).toEqual([]);
+      const passed = await client.query(
+        `select outcome, metadata from pilot.safety_gate_evaluations where organization_id = $1 and athlete_id = $2`,
+        [ORG_ID, OTHER_ATHLETE_ID],
+      );
+      expect(passed.rows).toEqual([{
+        outcome: 'passed',
+        metadata: { source: 'sparring_exposure', sparring_type: 'hard', contact_stage: 'open_sparring' },
+      }]);
     } finally {
       await client.end();
     }
