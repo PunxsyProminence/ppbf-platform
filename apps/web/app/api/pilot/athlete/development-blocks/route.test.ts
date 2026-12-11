@@ -650,7 +650,7 @@ describe('the event a block is preparing for (ADULTCOACH-1, 16E-F4)', () => {
     mockListObjectives.mockResolvedValue([]);
     mockResolveTarget.mockRejectedValueOnce(new Error('db down'));
     const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-
+    try {
     const response = await GET(getRequest());
     const payload = await response.json();
 
@@ -660,7 +660,9 @@ describe('the event a block is preparing for (ADULTCOACH-1, 16E-F4)', () => {
     expect(payload.blocks[0].target_unreadable).toBe(true);
     // Only the block whose lookup failed says so.
     expect('target_unreadable' in payload.blocks[1]).toBe(false);
-    spy.mockRestore();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test('a block that names no event carries target: null', async () => {
