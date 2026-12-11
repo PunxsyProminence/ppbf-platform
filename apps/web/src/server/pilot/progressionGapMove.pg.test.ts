@@ -63,7 +63,6 @@ jest.mock('./db', () => ({
 
 import {
   assignDrill,
-  assignDrill,
   cancelDrillAssignment,
   moveProgressionGap,
 } from './progression';
