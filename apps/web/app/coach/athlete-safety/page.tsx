@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import ClusterNav from '@/components/ClusterNav';
@@ -27,6 +28,7 @@ import {
 import { TRAINING_HOLD_GLYPH, TRAINING_HOLD_LABEL } from '@/components/RefusalStamp';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
+import { isMinor } from '@/src/lib/minorAge';
 import ReturnPlanBlock, { type Outcome } from '@/components/ReturnPlanBlock';
 import WorkAxis from '@/components/WorkAxis';
 import { type RecheckOutcome, recheckLine } from '@/components/saveFailureWords';
@@ -68,7 +70,7 @@ const REPORTED_BY: Record<string, string> = {
   coach_observed: 'A coach saw it', clinician: 'A clinician stated it',
 };
 
-interface RosterAthlete { athlete_id: string; full_name?: string }
+interface RosterAthlete { athlete_id: string; full_name?: string; dob?: string | null }
 
 interface Injury {
   injury_id: string;
@@ -230,29 +232,34 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // undefined: not read yet. A clearance of 'unavailable': nobody could look.
   const [clearance, setClearance] = useState<ClearanceReading | undefined>(undefined);
 
-  useEffect(() => {
-    let live = true;
+  // The hold and its clearance are read on mount and again whenever the screen comes back into
+  // view (REREAD-1), so a hold lifted or expired by someone else leaves this section. The
+  // unread-after-wait rule below only ever fills a reading that has never been answered; a read
+  // begun for another athlete, or superseded by a newer one, lands nothing.
+  const readBoth = useCallback(async (signal: AbortSignal) => {
     const overdue = setTimeout(() => {
-      if (!live) return;
+      if (signal.aborted) return;
       setHold((now) => (now === undefined ? 'unavailable' : now));
       setClearance((now) => (now === undefined ? CLEARANCE_UNREAD : now));
     }, READ_WAIT_MS);
-    let out = 2;
-    const settled = () => {
-      out -= 1;
-      if (out === 0) clearTimeout(overdue);
-    };
-    readActiveHold(athleteId).then(
-      (found) => { if (live) setHold(found); },
-      () => { if (live) setHold('unavailable'); },
-    ).finally(settled);
+    signal.addEventListener('abort', () => clearTimeout(overdue), { once: true });
+    const holdRead = readActiveHold(athleteId).then(
+      (found) => { if (!signal.aborted) setHold(found); },
+      () => { if (!signal.aborted) setHold('unavailable'); },
+    );
     // readClearance never throws: whatever goes wrong is 'unavailable'.
-    void readClearance(athleteId).then((reading) => { if (live) setClearance(reading); }).finally(settled);
-    return () => {
-      live = false;
-      clearTimeout(overdue);
-    };
+    const clearanceRead = readClearance(athleteId).then((reading) => {
+      if (signal.aborted) return;
+      // An unreadable re-read keeps the end date it was waiting on, as the end-date read does, so
+      // it goes on being asked.
+      setClearance((shown) => (reading.clearance === 'unavailable' && !reading.ends_at && shown?.ends_at
+        ? { ...reading, ends_at: shown.ends_at }
+        : reading));
+    });
+    await Promise.all([holdRead, clearanceRead]);
+    clearTimeout(overdue);
   }, [athleteId]);
+  useRereadOnReturn(readBoth);
 
   // The board's rule for which clearance is read again at its end date: one in
   // force, or one whose re-read failed and kept the date.
@@ -675,6 +682,9 @@ export default function AthleteSafetyPage() {
   // Said under each section's heading, so the athlete is named wherever the page opens.
   const chosen = (roster ?? []).find((a) => a.athlete_id === athleteId);
   const chosenName = chosen ? chosen.full_name || chosen.athlete_id : '';
+  // OD-2026-10-07-008: the guardian link goes dormant at 18, so a post to an adult's family page reaches
+  // no guardian. No roster row, or no readable dob, counts as a minor (OD-2026-10-04-010).
+  const chosenIsAdult = !!chosen && !isMinor(chosen.dob, new Date());
 
   return (
     <RoleStandaloneView roleLabel="Coach Workspace" routeLabel="/coach/athlete-safety" allowedRoles={['coach', 'admin']} room="clinic" showShellHeader={false}>
@@ -876,11 +886,13 @@ export default function AthleteSafetyPage() {
             <h2 className="t-command text-[length:var(--t-lg)]">Post to the Family&apos;s Page</h2>
             <p className="t-label mt-[var(--s1)] mb-[var(--s3)]">{chosenName}</p>
             <FamilyNotesPosted athleteId={athleteId} refreshKey={0} />
-            {/* The post itself is written on the Decision Loop (AS-5 Q7b = A). */}
-            <Link href={`${DECISION_LOOP_PAGE}#${POST_TO_FAMILY_SECTION}`} className="btn btn--ghost mt-[var(--s3)]"
-              onClick={(event) => { if (isPlainClick(event)) handOffArrivalAthlete(athleteId, DECISION_LOOP_PAGE); }}>
-              Post to the Family&apos;s Page
-            </Link>
+            {/* The post itself is written on the Decision Loop (AS-5 Q7b = A). Not offered for an adult. */}
+            {!chosenIsAdult && (
+              <Link href={`${DECISION_LOOP_PAGE}#${POST_TO_FAMILY_SECTION}`} className="btn btn--ghost mt-[var(--s3)]"
+                onClick={(event) => { if (isPlainClick(event)) handOffArrivalAthlete(athleteId, DECISION_LOOP_PAGE); }}>
+                Post to the Family&apos;s Page
+              </Link>
+            )}
           </section>
         )}
 

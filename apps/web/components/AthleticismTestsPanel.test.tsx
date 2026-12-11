@@ -117,3 +117,23 @@ test('nothing is sent without a test, a method and a time; a refusal shows the s
   await act(async () => { fireEvent.click(screen.getByText('Save time')); });
   expect(screen.getByRole('alert').textContent).toBe('Enter the time in seconds, more than 0 and under 30.');
 });
+
+// REREAD-1 (20D-F3): a saved time tells the page (so its retest panel reads again); absent, nothing changes.
+test('a saved time calls onSaved once; a refused save and a panel with no onSaved do neither', async () => {
+  const onSaved = jest.fn();
+  await act(async () => { render(<AthleticismTestsPanel athleteId="ath-1" athleteName="" onSaved={onSaved} />); });
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'ppbf-sprint-10m' } });
+  fireEvent.change(screen.getByLabelText('How it was timed'), { target: { value: 'phone_app' } });
+  fireEvent.change(screen.getByLabelText('Time, best of 3 (seconds)'), { target: { value: '45' } });
+  fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => (init?.method === 'POST'
+    ? respond(400, { error: 'Enter the time in seconds, more than 0 and under 30.' })
+    : respond(200, PAYLOAD)));
+  await act(async () => { fireEvent.click(screen.getByText('Save time')); });
+  expect(onSaved).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Time, best of 3 (seconds)'), { target: { value: '2.1' } });
+  fetchMock.mockImplementation(async (_input: RequestInfo | URL, init?: RequestInit) => (init?.method === 'POST'
+    ? respond(201, { ok: true })
+    : respond(200, PAYLOAD)));
+  await act(async () => { fireEvent.click(screen.getByText('Save time')); });
+  expect(onSaved).toHaveBeenCalledTimes(1);
+});

@@ -7,6 +7,7 @@ import { apiBase } from '@/lib/apiBase';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 import { TRAINING_HOLD_GLYPH, TRAINING_HOLD_LABEL } from '@/components/RefusalStamp';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
+import { isMinor } from '@/src/lib/minorAge';
 import WorkAxis from '@/components/WorkAxis';
 import PastTrainingHolds from '@/components/PastTrainingHolds';
 import ArmedButton from '@/components/ArmedButton';
@@ -65,11 +66,14 @@ import {
 interface RosterAthlete {
   athlete_id: string;
   full_name?: string;
+  dob?: string | null;
 }
 
 interface ClearanceRow extends ClearanceReading {
   athlete_id: string;
   full_name: string;
+  // The roster row's date of birth, read only to decide whether the family-page link is offered.
+  dob?: string | null;
   hold: ActiveHold | null;
   // Whether `hold` was actually read. 'unavailable' = the hold read itself
   // failed, so `hold: null` is NOT "no active hold" -- nobody could look.
@@ -245,6 +249,7 @@ export default function SportsMedicinePage() {
             const base: ClearanceRow = {
               athlete_id: athlete.athlete_id,
               full_name: athlete.full_name || 'Unknown',
+              dob: athlete.dob,
               clearance: 'unavailable',
               effective_at: null,
               expired_at: null,
@@ -993,15 +998,19 @@ export default function SportsMedicinePage() {
                             (app scrub CS-03). Named for the heading it lands on,
                             one name per thing (lane AS-5 Q7a = A). The athlete
                             goes in page memory, never the address. */}
-                        <Link
-                          href={`${DECISION_LOOP_PAGE}#${POST_TO_FAMILY_SECTION}`}
-                          className="btn btn--ghost"
-                          onClick={(event) => {
-                            if (isPlainClick(event)) handOffArrivalAthlete(row.athlete_id, DECISION_LOOP_PAGE);
-                          }}
-                        >
-                          Post to the Family&apos;s Page
-                        </Link>
+                        {/* Not offered for an adult: the guardian link goes dormant at 18
+                            (OD-2026-10-07-008). An unknown age counts as a minor (OD-2026-10-04-010). */}
+                        {isMinor(row.dob, new Date()) && (
+                          <Link
+                            href={`${DECISION_LOOP_PAGE}#${POST_TO_FAMILY_SECTION}`}
+                            className="btn btn--ghost"
+                            onClick={(event) => {
+                              if (isPlainClick(event)) handOffArrivalAthlete(row.athlete_id, DECISION_LOOP_PAGE);
+                            }}
+                          >
+                            Post to the Family&apos;s Page
+                          </Link>
+                        )}
                         {/* This athlete's injuries, restrictions and family notes
                             (S2-3 A), opened on them; the athlete goes in page
                             memory, never the address. */}

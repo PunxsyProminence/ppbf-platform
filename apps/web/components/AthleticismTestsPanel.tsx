@@ -69,7 +69,12 @@ function errorText(status: number, serverText: string | undefined): string {
 const SIDE_TITLE = { left: ', turning off the left foot', right: ', turning off the right foot', none: '' } as const;
 const ROLE_LABEL: Record<string, string> = { coach: 'coach', organization_admin: 'gym admin', admin: 'gym admin' };
 
-export default function AthleticismTestsPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
+export default function AthleticismTestsPanel({ athleteId, athleteName, onSaved }: {
+  athleteId: string;
+  athleteName: string;
+  /** Told when a time is saved (before its own list reloads), so a sibling panel can read again. */
+  onSaved?: () => void;
+}) {
   const [data, setData] = useState<Payload | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [testId, setTestId] = useState('');
@@ -168,6 +173,7 @@ export default function AthleticismTestsPanel({ athleteId, athleteName }: { athl
       setLeft('');
       setRight('');
       setNote('');
+      onSaved?.();
       const reloaded = await reload();
       setMessage({ tone: 'ok', text: reloaded ? 'Time saved.' : 'Time saved. The list could not be reloaded; refresh to see it.' });
     } catch {
