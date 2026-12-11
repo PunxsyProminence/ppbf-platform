@@ -712,9 +712,17 @@ export default function CoachSparringExposurePage() {
         return;
       }
       recordKey.current = null;
-      setMessage({ kind: 'ok', text: 'Saved.' });
       const saved = (await response.json().catch(() => null)) as
-        { cap_check?: unknown; medical_restriction_note?: { message?: unknown }; app_notes?: unknown } | null;
+        { entry?: { voided_at?: unknown }; cap_check?: unknown; medical_restriction_note?: { message?: unknown }; app_notes?: unknown } | null;
+      // A Save sent again with this entry's key answers with the segment the
+      // first Save recorded; if a gym admin has since marked it entered in
+      // error, say so rather than a bare "Saved." (SPAR-3).
+      setMessage({
+        kind: 'ok',
+        text: typeof saved?.entry?.voided_at === 'string' && saved.entry.voided_at
+          ? 'Saved earlier, and since marked entered in error. It does not count toward the totals or the cap.'
+          : 'Saved.',
+      });
       setSavedCheck(isSaveCheck(saved?.cap_check) ? saved.cap_check : 'unreadable');
       const noteText = saved?.medical_restriction_note?.message;
       setRestrictionNote(typeof noteText === 'string' ? noteText : null);
@@ -1211,7 +1219,7 @@ export default function CoachSparringExposurePage() {
         {/* Hard incidents (P20), on the segments read above; remounted per athlete. */}
         {athleteId && (
           <SparringIncidentsPanel key={athleteId} athleteId={athleteId}
-            segments={recentState === 'loaded' && recent ? recent.entries : null}
+            segments={recentState === 'loaded' && recent ? recent.entries.filter((entry) => !entry.voided_at) : null}
             nameOf={(id) => athletes.find((a) => a.athlete_id === id)?.full_name} onBusy={setIncidentBusy} />
         )}
 

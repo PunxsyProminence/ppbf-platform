@@ -185,13 +185,15 @@ async function freshDatabase(name: string): Promise<Client> {
 }
 
 /** A segment through the real store; `daysAgo` gym days back. */
-async function segment(opts: { daysAgo?: number; type?: 'hard' | 'technical'; athleteId?: string; requestKey?: string } = {}) {
+async function segment(opts: {
+  daysAgo?: number; type?: 'hard' | 'technical'; stage?: 'none' | 'open_sparring'; athleteId?: string; requestKey?: string;
+} = {}) {
   return recordSparringExposure({
     organizationId: ORG_ID,
     athleteId: opts.athleteId ?? ATHLETE_ID,
     sessionDate: addDays(today, -(opts.daysAgo ?? 0)),
     sparringType: opts.type ?? 'hard',
-    contactStage: 'none',
+    contactStage: opts.stage ?? 'none',
     timeUnderImpactSec: 120,
     coachObservedIntensity: 'moderate',
     coachObservedHeadContact: 'none',
@@ -353,6 +355,34 @@ describe('SPAR-3 sparring segment void: the migration and its runner', () => {
     expect((await dbRefusal(edit)).message).toMatch(/SPARRING_EXPOSURE_VOIDED/);
   });
 
+  test("a voided segment still goes with its athlete's delete (the cascade is untouched)", async () => {
+    const row = await segment({ athleteId: OTHER_ATHLETE_ID });
+    mockPrincipal.mockResolvedValue(ADMIN);
+    expect((await patch({ exposure_id: row.exposure_id, reason: 'wrong member' })).status).toBe(200);
+    await client.query('delete from pilot.athletes where organization_id = $1 and athlete_id = $2', [ORG_ID, OTHER_ATHLETE_ID]);
+    expect((await client.query('select 1 from pilot.sparring_exposure where exposure_id = $1', [row.exposure_id])).rowCount).toBe(0);
+    // Put the member back for the cases that follow (the fixture's own row).
+    await client.query(
+      `insert into pilot.athletes
+         (organization_id, athlete_id, full_name, dob, weight_class, gym_status,
+          emergency_contact, active_flag, coach_id, created_at, updated_at)
+       values ($1, $2, 'Test Member', '1990-01-01', '100', 'active', 'contact', true, $3, now(), now())`,
+      [ORG_ID, OTHER_ATHLETE_ID, COACH_ID],
+    );
+  });
+
+  test('the runner reads readiness under pg_catalog: a session search_path that names pilot changes nothing', async () => {
+    // pg_get_triggerdef drops the schema of a table on the search_path; the
+    // runner's own `set local search_path to pg_catalog` keeps the definition
+    // it compares fully qualified, whatever the session's path.
+    await client.query('set search_path to pilot, public');
+    try {
+      await applyRunner(client, migrationSql);
+    } finally {
+      await client.query('reset search_path');
+    }
+  });
+
   test('a segment not voided is still updated and deleted as before', async () => {
     const row = await segment();
     await client.query(`update pilot.sparring_exposure set mouthpiece_worn = 'yes' where exposure_id = $1`, [row.exposure_id]);
@@ -511,6 +541,14 @@ describe('SPAR-3 sparring segment void: a voided segment counts nowhere', () => 
     saved = (await (await post(entry)).json()) as typeof saved;
     expect(saved.cap_check.hard_open_days_in_7).toBe(2);
     expect(saved.cap_check.warnings.map((w) => w.kind)).toContain('hard_open_days_over_cap');
+  });
+
+  test('a voided open-sparring segment (not hard) leaves the cap count too', async () => {
+    const open = await segment({ daysAgo: 1, type: 'technical', stage: 'open_sparring' });
+    expect(await countHardOrOpenSparringDays(ORG_ID, ATHLETE_ID, today)).toBe(1);
+    mockPrincipal.mockResolvedValue(ADMIN);
+    expect((await patch({ exposure_id: open.exposure_id, reason: 'not open sparring' })).status).toBe(200);
+    expect(await countHardOrOpenSparringDays(ORG_ID, ATHLETE_ID, today)).toBe(0);
   });
 
   test('membersWithSparringOn leaves out a member whose only segment that day is voided', async () => {

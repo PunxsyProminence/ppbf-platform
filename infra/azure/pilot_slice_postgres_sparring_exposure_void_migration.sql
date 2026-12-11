@@ -32,6 +32,13 @@
 -- void raises and retracts no flag (Q2.3 A): the clearance and hold near
 -- misses are raised once, when a segment saves.
 --
+-- A LATER MIGRATION NOTE. The guard compares the whole row, so a later
+-- migration that backfills or rewrites a column (an UPDATE over existing
+-- rows) is refused on voided segments: such a backfill skips voided rows
+-- (where voided_at is null) or replaces this guard first. Today nothing
+-- updates a segment but the void itself, and no foreign key sets a column of
+-- this table to null or a default.
+--
 -- Requires pilot.sparring_exposure
 -- (pilot_slice_postgres_sparring_exposure_and_load_migration.sql); the `all`
 -- chain runs it first.

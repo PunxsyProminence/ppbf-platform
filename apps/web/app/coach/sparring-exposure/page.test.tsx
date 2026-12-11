@@ -14,13 +14,14 @@
  *   4. A refused save shows the route's own reason and is not reported as saved.
  */
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 
 import CoachSparringExposurePage, { CONTACT_STAGES } from './page';
 import { ATHLETE_SAFETY_PAGE, takeArrivalAthlete } from '@/components/decisionLoopArrival';
 import { clearRoleSession, createPersistentRoleSession } from '@/components/roleSession';
 import { gymDayIso } from '@/src/lib/gymTime';
+import { NOT_SURE } from '@/src/lib/serverRefusalWords';
 // The shared ladder (vocabularies.ts imports nothing server-side, so jsdom can load it).
 import { VOCABULARIES } from '@/src/server/pilot/contentImport/vocabularies';
 
@@ -114,6 +115,12 @@ interface Stubs {
   /** PATCH sparring-exposure (SPAR-3, a void): its status and error; default 200. */
   patchStatus?: number;
   patchError?: string;
+  /** The PATCH answers only once this settles (SPAR-3, the lock while a void is out). */
+  patchGate?: Promise<void>;
+  /** The PATCH never answers: the network failed (SPAR-3). */
+  patchThrows?: boolean;
+  /** The entry on the POST reply; default {} (SPAR-3, a replayed voided segment). */
+  postEntry?: unknown;
 }
 
 /** Voids sent (SPAR-3). */
@@ -147,6 +154,8 @@ function installFetch(stubs: Stubs = {}) {
     if (url.includes('/api/pilot/coach/sparring-exposure')) {
       if (init?.method === 'PATCH') {
         patches.push(JSON.parse(String(init.body)));
+        if (stubs.patchThrows) throw new TypeError('network');
+        if (stubs.patchGate) await stubs.patchGate;
         const status = stubs.patchStatus ?? 200;
         return { ok: status < 300, status, json: async () => (status < 300 ? { entry: {} } : { error: stubs.patchError }) } as Response;
       }
@@ -158,7 +167,7 @@ function installFetch(stubs: Stubs = {}) {
           status,
           json: async () => (stubs.postBodyFails ? JSON.parse('{') : status < 300
             ? {
-                entry: {},
+                entry: stubs.postEntry ?? {},
                 ...(stubs.postCheck === 'omit' ? {} : { cap_check: stubs.postCheck ?? NO_CAP }),
                 ...(stubs.postNote === undefined ? {} : { medical_restriction_note: stubs.postNote }),
                 ...(stubs.postNotes === 'omit' ? {} : { app_notes: stubs.postNotes === undefined ? { notes: [], unchecked: [] } : stubs.postNotes }),
@@ -1792,5 +1801,62 @@ describe('SPAR-3 a wrong segment can be marked entered in error', () => {
       .toBe('This sparring segment is already marked entered in error.');
     expect(screen.queryByText(/It no longer counts/)).toBeNull();
     expect(gets.length).toBe(readsBefore + 1);
+  });
+
+  test('a server error or a lost answer reads "not sure", never done, and the list is read again', async () => {
+    createPersistentRoleSession('admin');
+    for (const stubs of [{ patchStatus: 500, patchError: 'boom' }, { patchThrows: true }]) {
+      cleanup();
+      await renderAndPick(stubs);
+      const row = item(/segment 1 · Technical/);
+      fireEvent.change(within(row).getByLabelText('Entered in error? Say why (gym admin only)'), { target: { value: 'Wrong day' } });
+      const readsBefore = gets.length;
+      await act(async () => {
+        fireEvent.click(within(row).getByRole('button', { name: 'Mark entered in error' }));
+      });
+      expect(within(item(/segment 1 · Technical/)).getByRole('alert').textContent).toBe(NOT_SURE);
+      expect(screen.queryByText(/It no longer counts/)).toBeNull();
+      expect(gets.length).toBe(readsBefore + 1);
+    }
+  });
+
+  test('while a void is out, the athlete pick and the window wait', async () => {
+    createPersistentRoleSession('admin');
+    let release: () => void = () => {};
+    await renderAndPick({ patchGate: new Promise<void>((resolve) => { release = resolve; }) });
+    const row = item(/segment 1 · Technical/);
+    fireEvent.change(within(row).getByLabelText('Entered in error? Say why (gym admin only)'), { target: { value: 'Wrong day' } });
+    await act(async () => {
+      fireEvent.click(within(row).getByRole('button', { name: 'Mark entered in error' }));
+    });
+    expect((screen.getByLabelText('Which athlete') as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Window') as HTMLSelectElement).disabled).toBe(true);
+    await act(async () => { release(); });
+    expect((screen.getByLabelText('Which athlete') as HTMLSelectElement).disabled).toBe(false);
+    expect((screen.getByLabelText('Window') as HTMLSelectElement).disabled).toBe(false);
+  });
+
+  test('a voided segment is not offered for a new hard incident', async () => {
+    createPersistentRoleSession('coach');
+    await renderAndPick({
+      entries: [
+        entry({ exposure_id: 'e1', segment_number: 1 }),
+        entry({ exposure_id: 'e2', segment_number: 2, voided_at: '2026-10-03 09:00:00+00', void_reason: 'Wrong member' }),
+      ],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    const options = within(screen.getByLabelText('Segment')).getAllByRole('option').map((o) => (o as HTMLOptionElement).value);
+    expect(options).toEqual(['', 'e1']);
+  });
+
+  test('a Save answered with a segment since marked entered in error says so, not a bare "Saved."', async () => {
+    createPersistentRoleSession('coach');
+    await renderAndPick({ postEntry: { exposure_id: 'e9', voided_at: '2026-10-03 09:00:00+00' } });
+    fillRequired();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save segment' }));
+    });
+    expect(screen.getByText('Saved earlier, and since marked entered in error. It does not count toward the totals or the cap.')).toBeTruthy();
+    expect(screen.queryByText('Saved.')).toBeNull();
   });
 });
