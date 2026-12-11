@@ -45,6 +45,25 @@ interface WrittenDataset {
   inserted?: string[];
   updated?: string[];
   ledgerRows?: number;
+  /** Per kind of record (datasets/index.ts DatasetWriteResult.counts); absent from an older answer. */
+  counts?: Record<string, number>;
+}
+
+/** The names the page gives each kind of record an import writes. */
+const KIND_LABELS: Record<string, string> = {
+  drills_added: 'drills added',
+  drills_revised: 'drills revised',
+  label_sets: 'label sets',
+  stage_links_added: 'stage links added',
+  stage_links_ended: 'stage links ended',
+};
+
+function writtenSummary(written: WrittenDataset): string {
+  const kinds = Object.entries(written.counts ?? {}).filter(([, count]) => count > 0);
+  const parts = kinds.length > 0
+    ? kinds.map(([kind, count]) => `${count} ${KIND_LABELS[kind] ?? kind.replace(/_/g, ' ')}`)
+    : [`${written.inserted?.length ?? 0} added`, `${written.updated?.length ?? 0} revised`];
+  return [...parts, `${written.ledgerRows ?? 0} history rows`].join(', ');
 }
 
 type Result =
@@ -61,7 +80,7 @@ type Result =
 type PromptState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly text: string; readonly copied: boolean }
+  | { readonly kind: 'ready'; readonly text: string; readonly copied: boolean; readonly stale?: boolean }
   | { readonly kind: 'refused'; readonly httpStatus: number; readonly message: string }
   | { readonly kind: 'unreachable' };
 
@@ -256,6 +275,8 @@ function ContentImportScreen() {
       // and must be appliable if it still has changes.
       setApplied(commit);
       if (commit) {
+        // The prompt lists the drill catalog; an apply that wrote may have changed it.
+        if (payload.import_id) setPrompt((current) => (current.kind === 'ready' ? { ...current, stale: true, copied: false } : current));
         setResult({
           kind: 'applied',
           importId: payload.import_id ?? null,
@@ -295,32 +316,37 @@ function ContentImportScreen() {
     // may refuse a clipboard write that comes after a network round trip, so
     // the second press is the one that can succeed there -- and a failed
     // refetch can never take away text that is already on screen.
-    if (prompt.kind === 'ready') {
+    if (prompt.kind === 'ready' && !prompt.stale) {
       const text = prompt.text;
       setPrompt({ kind: 'ready', text, copied: await copyText(text) });
       return;
     }
+    // After an import applied, the shown text is out of date: fetch again,
+    // and if that fails keep the old text on screen rather than lose it.
+    const previous = prompt.kind === 'ready' ? prompt : null;
     setPrompt({ kind: 'loading' });
     try {
       const response = await fetch(`${apiBase()}/api/pilot/admin/content-import`, { method: 'GET', credentials: 'include' });
       if (!response.ok) {
-        setPrompt({ kind: 'refused', httpStatus: response.status, message: await errorText(response) });
+        if (previous) setPrompt(previous);
+        else setPrompt({ kind: 'refused', httpStatus: response.status, message: await errorText(response) });
         return;
       }
       const payload = (await response.json()) as { prompt?: unknown };
       if (typeof payload.prompt !== 'string' || payload.prompt.trim() === '') {
-        setPrompt({ kind: 'unreachable' });
+        setPrompt(previous ?? { kind: 'unreachable' });
         return;
       }
       setPrompt({ kind: 'ready', text: payload.prompt, copied: await copyText(payload.prompt) });
     } catch {
-      setPrompt({ kind: 'unreachable' });
+      setPrompt(previous ?? { kind: 'unreachable' });
     }
   }
 
   const blocking = plan?.blocking ?? [];
   const canApply = plan !== null && !applied && blocking.length === 0 && plan.changes > 0 && busy === null;
   const byOutcome = (outcome: PlanUnitView['outcome']) => (plan?.units ?? []).filter((unit) => unit.outcome === outcome && !unit.retires);
+  const heldCount = (plan?.units ?? []).filter((unit) => unit.outcome === 'held').length;
   const retiring = (plan?.units ?? []).filter((unit) => unit.retires);
 
   return (
@@ -591,7 +617,11 @@ function ContentImportScreen() {
                 {blocking.length > 0 ? (
                   <p className="t-muted">Apply is off: {blocking.length} blocking finding{blocking.length === 1 ? '' : 's'} above.</p>
                 ) : plan.changes === 0 ? (
-                  <p className="t-muted">Nothing to apply: every item is unchanged or absent.</p>
+                  <p className="t-muted">
+                    {heldCount > 0
+                      ? `Nothing to apply: ${heldCount} item${heldCount === 1 ? ' is' : 's are'} held (listed above), and every other item is unchanged or absent. The held items are why nothing applies.`
+                      : 'Nothing to apply: every item is unchanged or absent.'}
+                  </p>
                 ) : null}
               </div>
             ) : null}
@@ -606,7 +636,7 @@ function ContentImportScreen() {
                 {Object.entries(result.written).map(([name, written]) => (
                   <p key={name} className="t-body">
                     {datasetLabel(name)}: <span className="t-data">
-                      {written.inserted?.length ?? 0} added, {written.updated?.length ?? 0} revised, {written.ledgerRows ?? 0} history rows
+                      {writtenSummary(written)}
                     </span>
                   </p>
                 ))}

@@ -244,6 +244,73 @@ test('Apply is off when every item is unchanged or absent', async () => {
   expect(screen.getByText('Nothing to apply: every item is unchanged or absent.')).not.toBeNull();
 });
 
+test('a package whose only differences are held items says the held items are why nothing applies (27A-F7)', async () => {
+  reply = {
+    status: 200,
+    body: planBody({
+      changes: 0,
+      counts: { 'drill-library': { new: 0, new_version: 0, unchanged: 0, held: 2, absent: 0, reject: 0 } },
+      units: [
+        { dataset: 'drill-library', key: 'drl_0000000000000c', outcome: 'held', held_by: 'in_app_edit', reasons: ['edited in the app'] },
+        { dataset: 'drill-library', key: 'drl_0000000000000e', outcome: 'held', held_by: 'in_app_edit', reasons: ['edited in the app'] },
+      ],
+      warnings: [],
+    }),
+  };
+  render(<ContentImportPage />);
+  await chooseFiles([new File([DRILLS_CSV], 'seed_drill_library.csv', { type: 'text/csv' })]);
+  await checkFiles();
+  expect(screen.getByText(/2 items are held \(listed above\).*The held items are why nothing applies/)).not.toBeNull();
+  expect(screen.queryByText('Nothing to apply: every item is unchanged or absent.')).toBeNull();
+});
+
+test('applied counts are per kind of record, and a revised drill is counted once (27A-F9)', async () => {
+  render(<ContentImportPage />);
+  await chooseFiles([new File([DRILLS_CSV], 'seed_drill_library.csv', { type: 'text/csv' })]);
+  await checkFiles();
+  reply = {
+    status: 200,
+    body: {
+      ...planBody(), committed: true, import_id: 'imp_1', audit_id: '42', ledger_rows: 0, audit_mirror: 'written',
+      written: {
+        'drill-library': {
+          inserted: ['drl_0000000000000a', 'drl_0000000000000f', 'labels x v1'],
+          updated: ['drl_0000000000000b', 'stage link x a ended'],
+          ledgerRows: 0,
+          counts: { drills_added: 1, drills_revised: 1, label_sets: 1, stage_links_ended: 1 },
+        },
+      },
+    },
+  };
+  fireEvent.click(screen.getByRole('button', { name: 'Apply 2 changes' }));
+  await screen.findByText('✓ Applied: 2 items written.');
+  expect(screen.getByText('1 drills added, 1 drills revised, 1 label sets, 1 stage links ended, 0 history rows')).not.toBeNull();
+});
+
+test('the workout prompt is fetched again after an import applies (27A-F8)', async () => {
+  const writeText = jest.fn(async () => undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  reply = { status: 200, body: { ok: true, dataset: 'workout-templates', prompt: 'OLD CATALOG' } };
+  render(<ContentImportPage />);
+  const copy = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy the workout prompt' })); });
+  await copy();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  reply = { status: 200, body: planBody() };
+  await chooseFiles([new File([DRILLS_CSV], 'seed_drill_library.csv', { type: 'text/csv' })]);
+  await checkFiles();
+  reply = { status: 200, body: { ...planBody(), committed: true, import_id: 'imp_1', audit_id: '42', written: {}, audit_mirror: 'written' } };
+  fireEvent.click(screen.getByRole('button', { name: 'Apply 2 changes' }));
+  await screen.findByText('✓ Applied: 2 items written.');
+  reply = { status: 200, body: { ok: true, dataset: 'workout-templates', prompt: 'NEW CATALOG' } };
+  const before = fetchMock.mock.calls.length;
+  await copy();
+  expect(fetchMock.mock.calls.length).toBe(before + 1);
+  expect((screen.getByLabelText('Workout prompt') as HTMLTextAreaElement).value).toBe('NEW CATALOG');
+  // Without an import in between, the cached text is copied with no fetch.
+  await copy();
+  expect(fetchMock.mock.calls.length).toBe(before + 1);
+});
+
 test('a stale plan at Apply is refused: the plan goes, the reason shows, and it says to check again', async () => {
   render(<ContentImportPage />);
   await chooseFiles([new File([DRILLS_CSV], 'seed_drill_library.csv', { type: 'text/csv' })]);
