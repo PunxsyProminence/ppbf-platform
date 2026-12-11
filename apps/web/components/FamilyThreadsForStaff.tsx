@@ -61,7 +61,10 @@ function when(at: string): string {
 export default function FamilyThreadsForStaff({
   athleteId,
   onSeen,
-}: Readonly<{ athleteId: string; onSeen?: () => void }>) {
+  canReply = true,
+}: Readonly<{ athleteId: string; onSeen?: () => void; canReply?: boolean }>) {
+  // canReply false (an adult athlete, ADULTWORDS-2, OD-2026-10-07-008): the guardian link is dormant at 18 and
+  // the guardian no longer sees the thread, so the reply box is not offered. The thread stays readable.
   const [read, setRead] = useState<ReadState>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -270,6 +273,7 @@ export default function FamilyThreadsForStaff({
                   </li>
                 ))}
               </ul>
+              {canReply && (
               <form
                 className="mt-[var(--s3)] space-y-[var(--s2)]"
                 onSubmit={(event) => {
@@ -300,6 +304,7 @@ export default function FamilyThreadsForStaff({
                   <p role="alert" className="t-body">{replyErrors[thread.thread_id]}</p>
                 ) : null}
               </form>
+              )}
             </li>
           ))}
         </ul>

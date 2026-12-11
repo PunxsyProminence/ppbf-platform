@@ -58,6 +58,15 @@ afterEach(() => {
 });
 
 describe('FamilyThreadsForStaff', () => {
+  // ADULTWORDS-2 (21I-F2; OD-2026-10-07-008): for an adult athlete the reply box is not offered; the thread stays readable.
+  test('canReply false: posts still shown, no reply box or Send reply button', async () => {
+    install(() => jsonResponse({ ok: true, items: [THREAD] }));
+    render(<FamilyThreadsForStaff athleteId="ath-1" canReply={false} />);
+    expect(await screen.findByText('Is practice on Saturday?')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Reply to First Guardian')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Send reply/ })).toBeNull();
+  });
+
   test("shows each message with the guardian's name, the replies, and New on what this staff member has not seen", async () => {
     install(() => jsonResponse({ ok: true, items: [THREAD] }));
     render(<FamilyThreadsForStaff athleteId="ath-1" />);
