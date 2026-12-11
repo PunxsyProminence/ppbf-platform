@@ -10,6 +10,7 @@ import {
 } from './AnnouncementBanner';
 import { GYM_SAYINGS, pickSaying, sayingSource, type LibraryQuote } from './gymSayings';
 import { usePilotSession, type PilotSessionRole } from './usePilotSession';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import { apiBase } from '@/lib/apiBase';
 import { formatGymMonthDay, formatGymWeekday } from '@/src/lib/gymTime';
 
@@ -162,26 +163,27 @@ export default function Chalkboard({ placement, className = '' }: ChalkboardProp
     [placement],
   );
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        setLine(await load(controller.signal));
-        setUnreadable(false);
-      } catch (error) {
-        if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
-        // Still no plumbing on the board (no codes, no banner), but no longer
-        // "Nothing on the board." either: a staff member who believed that
-        // could rub out a line that is really there (#991 class, Lane 14
-        // batch 8 P5; Jason Q1, 2026-10-03).
-        setLine(null);
-        setUnreadable(true);
-      } finally {
-        setLoaded(true);
-      }
-    })();
-    return () => controller.abort();
-  }, [load, reloadNonce]);
+  // Reads on mount, when the screen comes back into view (a line another board posted reaches
+  // this one, REREAD-1), and after this board's own post (the nonce). A failure is the same as ever.
+  const readLine = useCallback(async (signal: AbortSignal) => {
+    try {
+      const next = await load(signal);
+      if (signal.aborted) return;
+      setLine(next);
+      setUnreadable(false);
+    } catch (error) {
+      if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
+      // Still no plumbing on the board (no codes, no banner), but no longer
+      // "Nothing on the board." either: a staff member who believed that
+      // could rub out a line that is really there (#991 class, Lane 14
+      // batch 8 P5; Jason Q1, 2026-10-03).
+      setLine(null);
+      setUnreadable(true);
+    } finally {
+      if (!signal.aborted) setLoaded(true);
+    }
+  }, [load, reloadNonce]); // eslint-disable-line react-hooks/exhaustive-deps -- the nonce is the re-read trigger
+  useRereadOnReturn(readLine);
 
   useEffect(() => {
     const controller = new AbortController();

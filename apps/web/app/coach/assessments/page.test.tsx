@@ -28,9 +28,9 @@ jest.mock('@/components/MobilityTestsPanel', () => {
   const { useEffect } = jest.requireActual<typeof import('react')>('react');
   return {
     __esModule: true,
-    default: function MockMobilityPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
+    default: function MockMobilityPanel({ athleteId, athleteName, onSaved }: { athleteId: string; athleteName: string; onSaved?: () => void }) {
       useEffect(() => { mockMobilityMounts.push(`${athleteId}|${athleteName}`); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-      return <div data-testid="mobility-panel" data-athlete={athleteId} />;
+      return <div data-testid="mobility-panel" data-athlete={athleteId}><button type="button" onClick={onSaved}>mobility saved</button></div>;
     },
   };
 });
@@ -41,9 +41,9 @@ jest.mock('@/components/AthleticismTestsPanel', () => {
   const { useEffect } = jest.requireActual<typeof import('react')>('react');
   return {
     __esModule: true,
-    default: function MockTimedPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
+    default: function MockTimedPanel({ athleteId, athleteName, onSaved }: { athleteId: string; athleteName: string; onSaved?: () => void }) {
       useEffect(() => { mockTimedMounts.push(`${athleteId}|${athleteName}`); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-      return <div data-testid="timed-panel" data-athlete={athleteId} />;
+      return <div data-testid="timed-panel" data-athlete={athleteId}><button type="button" onClick={onSaved}>timed saved</button></div>;
     },
   };
 });
@@ -54,9 +54,9 @@ jest.mock('@/components/RetestTrainingPanel', () => {
   const { useEffect } = jest.requireActual<typeof import('react')>('react');
   return {
     __esModule: true,
-    default: function MockRetestPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
+    default: function MockRetestPanel({ athleteId, athleteName, revision }: { athleteId: string; athleteName: string; revision?: number }) {
       useEffect(() => { mockRetestMounts.push(`${athleteId}|${athleteName}`); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-      return <div data-testid="retest-panel" data-athlete={athleteId} />;
+      return <div data-testid="retest-panel" data-athlete={athleteId} data-revision={revision} />;
     },
   };
 });
@@ -293,6 +293,25 @@ test('a draft typed for one athlete is cleared when the coach switches athlete',
   });
   expect((screen.getByLabelText('Best of 3 (cm)') as HTMLInputElement).value).toBe('');
   expect((screen.getByLabelText('Jab System') as HTMLSelectElement).value).toBe('');
+});
+
+// REREAD-1 (20D-F3): a test saved here, by this page or by either sibling panel, makes the
+// between-two-tests panel read again (its revision moves); a refused save does not.
+test('a rating saved on the page, and a time or a reading saved in a sibling panel, each move the retest panel to a new revision', async () => {
+  await chooseAthlete();
+  const revision = () => screen.getByTestId('retest-panel').getAttribute('data-revision');
+  expect(revision()).toBe('0');
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Jab System'), { target: { value: '2' } });
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save ratings' }));
+  });
+  expect(revision()).toBe('1');
+  fireEvent.click(screen.getByRole('button', { name: 'timed saved' }));
+  expect(revision()).toBe('2');
+  fireEvent.click(screen.getByRole('button', { name: 'mobility saved' }));
+  expect(revision()).toBe('3');
 });
 
 test('the mobility, timed-test and between-two-tests panels start afresh for each athlete the coach picks (keyed by athlete)', async () => {

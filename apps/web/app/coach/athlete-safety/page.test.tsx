@@ -1395,6 +1395,45 @@ describe('Athlete Safety (lane AS-5)', () => {
         .toEqual([['training-holds?athlete_id=ath-1&status=active', 'GET']]);
     });
 
+    // REREAD-1 (20G-F5): the section reads again when the screen comes back into view.
+    describe('re-reads on return', () => {
+      async function comeBack() {
+        jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+        await act(async () => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+      }
+      afterEach(() => jest.restoreAllMocks());
+
+      test('a hold lifted or expired by someone else leaves the open section', async () => {
+        holdsReply = { ok: true, holds: [HOLD] };
+        await openAthlete();
+        await within(section()).findByText('TRAINING HOLD');
+        holdsReply = { ok: true, holds: [] };
+        await comeBack();
+        await waitFor(() => expect(within(section()).queryByText('TRAINING HOLD')).toBeNull());
+      });
+
+      test('a hold placed meanwhile appears on the open section', async () => {
+        await openAthlete();
+        await waitFor(() => expect(section().getAttribute('aria-busy')).toBe('false'));
+        expect(within(section()).queryByText('TRAINING HOLD')).toBeNull();
+        holdsReply = { ok: true, holds: [HOLD] };
+        await comeBack();
+        expect(await within(section()).findByText('TRAINING HOLD')).toBeTruthy();
+      });
+
+      test('a re-read that fails says unread, never "no hold"', async () => {
+        holdsReply = { ok: true, holds: [HOLD] };
+        await openAthlete();
+        await within(section()).findByText('TRAINING HOLD');
+        holdsStatus = 500;
+        await comeBack();
+        expect(await within(section()).findByText(UNREAD)).toBeTruthy();
+      });
+    });
+
     // The board's surface rule (owner decision 2026-08-15): what the athlete reads, and nothing else.
     test('only what the athlete reads is shown: no staff reason, category, lift note, account or hold id reaches the page', async () => {
       holdsReply = { ok: true, holds: [{ ...HOLD, ...STAFF_ONLY, hold_id: 'STAFF-ONLY-hold-id' }] };

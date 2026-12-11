@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import ClusterNav from '@/components/ClusterNav';
@@ -231,29 +232,34 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
   // undefined: not read yet. A clearance of 'unavailable': nobody could look.
   const [clearance, setClearance] = useState<ClearanceReading | undefined>(undefined);
 
-  useEffect(() => {
-    let live = true;
+  // The hold and its clearance are read on mount and again whenever the screen comes back into
+  // view (REREAD-1), so a hold lifted or expired by someone else leaves this section. The
+  // unread-after-wait rule below only ever fills a reading that has never been answered; a read
+  // begun for another athlete, or superseded by a newer one, lands nothing.
+  const readBoth = useCallback(async (signal: AbortSignal) => {
     const overdue = setTimeout(() => {
-      if (!live) return;
+      if (signal.aborted) return;
       setHold((now) => (now === undefined ? 'unavailable' : now));
       setClearance((now) => (now === undefined ? CLEARANCE_UNREAD : now));
     }, READ_WAIT_MS);
-    let out = 2;
-    const settled = () => {
-      out -= 1;
-      if (out === 0) clearTimeout(overdue);
-    };
-    readActiveHold(athleteId).then(
-      (found) => { if (live) setHold(found); },
-      () => { if (live) setHold('unavailable'); },
-    ).finally(settled);
+    signal.addEventListener('abort', () => clearTimeout(overdue), { once: true });
+    const holdRead = readActiveHold(athleteId).then(
+      (found) => { if (!signal.aborted) setHold(found); },
+      () => { if (!signal.aborted) setHold('unavailable'); },
+    );
     // readClearance never throws: whatever goes wrong is 'unavailable'.
-    void readClearance(athleteId).then((reading) => { if (live) setClearance(reading); }).finally(settled);
-    return () => {
-      live = false;
-      clearTimeout(overdue);
-    };
+    const clearanceRead = readClearance(athleteId).then((reading) => {
+      if (signal.aborted) return;
+      // An unreadable re-read keeps the end date it was waiting on, as the end-date read does, so
+      // it goes on being asked.
+      setClearance((shown) => (reading.clearance === 'unavailable' && !reading.ends_at && shown?.ends_at
+        ? { ...reading, ends_at: shown.ends_at }
+        : reading));
+    });
+    await Promise.all([holdRead, clearanceRead]);
+    clearTimeout(overdue);
   }, [athleteId]);
+  useRereadOnReturn(readBoth);
 
   // The board's rule for which clearance is read again at its end date: one in
   // force, or one whose re-read failed and kept the date.
