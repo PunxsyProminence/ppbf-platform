@@ -15761,7 +15761,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "medium",
-    "notes": "observation-projection/route.ts:13-14 gate; shadowReadModels.ts:178-218 resolveAthleteScope: athlete self, parent guardian children, coach athleteIdsForCoach, org admin all, everyone else (volunteer/staff/platform_owner) athlete-free rows only, applied in listShadowEvents (:422+). POST used as read; no write. entity_id follows listShadowEvents: null for a non-staff reader unless the entity type is named there (#1558). Item two (#1558): built on listShadowEvents and listShadowTelemetry, so the family audit list, the hidden intake lines and metric, and the id-filter rule apply. SHADOW-1 17F-F6: an athlete (only) also gets their own coach-accepted Film Study observations (listReviewedFilmStudyMaterial, review_state accepted, own id through resolveAthleteScope), source film_study, the settled wording only, no account, model, origin or video id.",
+    "notes": "observation-projection/route.ts:13-14 gate; shadowReadModels.ts:178-218 resolveAthleteScope: athlete self, parent guardian children, coach athleteIdsForCoach, org admin all, everyone else (volunteer/staff/platform_owner) athlete-free rows only, applied in listShadowEvents (:422+). POST used as read; no write. entity_id follows listShadowEvents: null for a non-staff reader unless the entity type is named there (#1558). Item two (#1558): built on listShadowEvents and listShadowTelemetry, so the family audit list, the hidden intake lines and metric, and the id-filter rule apply. SHADOW-1 17F-F6: an athlete (only) also gets their own coach-accepted Film Study observations (listReviewedFilmStudyMaterial, review_state accepted, own id through resolveAthleteScope), source film_study, the settled wording only, no account, model, origin or video id; first page only, none for a request narrowed to an entity, event or correlation id, created_after by acceptance time.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -16939,7 +16939,7 @@
     "id": "app/api/pilot/teach-shadow/released/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/teach-shadow/released",
-    "gate": "requirePrincipal + requireAnnotator; scope to own uploads unless org admin",
+    "gate": "requirePrincipal + requireAnnotator; no scope: own uploads unless org admin; scope=gym (cut screen): the whole gym's ready footage",
     "rolesAdmitted": [
       "coach",
       "organization_admin",

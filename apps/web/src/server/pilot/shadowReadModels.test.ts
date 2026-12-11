@@ -1515,7 +1515,7 @@ describe('the athlete\'s own accepted Film Study observations in the observation
     expect(filmReads()).toHaveLength(0);
   });
 
-  test.each<PilotRole>(['parent', 'coach', 'organization_admin', 'admin', 'volunteer', 'staff', 'platform_owner'])(
+  test.each<PilotRole>(['parent', 'coach', 'organization_admin', 'admin', 'volunteer', 'staff', 'board', 'platform_owner'])(
     'a %s gets no Film Study item and no Film Study read',
     async (role) => {
       answer({ film: [acceptedRow()] });
@@ -1551,6 +1551,22 @@ describe('the athlete\'s own accepted Film Study observations in the observation
     expect(items.some((item) => item.id === 'film-study-prop-1')).toBe(true);
     const sql = [...mockQuery.mock.calls, ...mockQueryOne.mock.calls].map(([text]) => String(text)).join('\n');
     expect(sql).not.toMatch(/consent/i);
+  });
+
+  test('the feed\'s filters keep their meaning: first page only, none when narrowed to an id, created_after by acceptance time', async () => {
+    const athlete = context({ actorRole: 'athlete', athleteId: 'ath-1' });
+    const film = <T extends { source: string }>(items: T[]) => items.filter((item) => item.source === 'film_study');
+
+    answer({ film: [acceptedRow()] });
+    expect(film(await getShadowObservationProjection(athlete, { offset: 30 }))).toEqual([]);
+    for (const narrowed of [{ correlationId: 'corr-1' }, { entityType: 'athlete' }, { entityId: 'ath-1' }, { eventName: 'X' }]) {
+      expect(film(await getShadowObservationProjection(athlete, narrowed))).toEqual([]);
+    }
+    expect(filmReads()).toHaveLength(0);
+
+    answer({ film: [acceptedRow({ proposal_id: 'old', reviewed_at: '2026-11-01T00:00:00.000Z' }), acceptedRow({ proposal_id: 'new', reviewed_at: '2026-12-05T00:00:00.000Z' })] });
+    const after = film(await getShadowObservationProjection(athlete, { createdAfter: '2026-12-01T00:00:00.000Z' }));
+    expect(after.map((item) => item.id)).toEqual(['film-study-new']);
   });
 
   test('a failed Film Study read fails the feed rather than reading as nothing noticed', async () => {

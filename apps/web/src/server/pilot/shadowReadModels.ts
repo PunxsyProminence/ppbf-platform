@@ -1366,7 +1366,7 @@ export async function getShadowObservationProjection(
     new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
   const feed = [...observationEvents, ...observationTelemetry].sort(newestFirst).slice(0, limit);
 
-  const accepted = await acceptedFilmStudyForAthlete(context, limit);
+  const accepted = await acceptedFilmStudyForAthlete(context, filters, limit);
   return accepted.length > 0 ? [...feed, ...accepted].sort(newestFirst) : feed;
 }
 
@@ -1393,12 +1393,25 @@ export async function getShadowObservationProjection(
  *
  * Consent governs media, not this text (OVERWATCH Q1 A on #2561): playback of
  * the video stays refused by its own route when consent is withdrawn.
+ *
+ * The feed's filters keep their meaning: these items come on the first page
+ * only (offset 0), never for a request narrowed to an entity, event, metric or
+ * correlation id (none of which they carry), and created_after applies to the
+ * time a coach accepted them, as it does to the rows beside them.
  */
 async function acceptedFilmStudyForAthlete(
   context: ShadowReadContext,
+  filters: ShadowListFilters,
   limit: number,
 ): Promise<ShadowObservationProjectionItem[]> {
   if (context.actorRole !== 'athlete' || !context.athleteId) return [];
+  if (clampOffset(filters.offset) > 0) return [];
+  if ([filters.entityType, filters.entityId, filters.eventName, filters.metricName, filters.correlationId]
+    .some((value) => typeof value === 'string' && value.trim() !== '')) {
+    return [];
+  }
+  const after = filters.createdAfter?.trim() ? Date.parse(filters.createdAfter.trim()) : null;
+  if (after !== null && Number.isNaN(after)) return [];
   const scope = await resolveAthleteScope(context);
   const ownId = scope.restrictToAthleteIds?.find((athleteId) => athleteId === context.athleteId);
   if (!ownId) return [];
@@ -1408,13 +1421,15 @@ async function acceptedFilmStudyForAthlete(
     athleteId: ownId,
     limit,
   });
-  return rows.map((row) => ({
-    id: `film-study-${row.proposal_id}`,
-    source: 'film_study',
-    label: row.corrected_observation_text ?? row.observation_text,
-    entity_type: null,
-    entity_id: null,
-    review_state: 'approved',
-    created_at: row.reviewed_at ?? row.created_at,
-  }));
+  return rows
+    .map((row): ShadowObservationProjectionItem => ({
+      id: `film-study-${row.proposal_id}`,
+      source: 'film_study',
+      label: row.corrected_observation_text ?? row.observation_text,
+      entity_type: null,
+      entity_id: null,
+      review_state: 'approved',
+      created_at: row.reviewed_at ?? row.created_at,
+    }))
+    .filter((item) => after === null || new Date(item.created_at).getTime() >= after);
 }
