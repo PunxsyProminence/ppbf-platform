@@ -149,6 +149,14 @@ async function freshDatabase(name: string, { applyMembershipMigration = true }: 
   );
   if (applyMembershipMigration) {
     await client.query(membershipMigrationSql);
+    // createMembership names only programs in the gym's list (26D-F8).
+    for (const [id, name] of [['pr-1', 'Youth Boxing'], ['pr-2', 'Wrestling']]) {
+      await client.query(
+        `insert into pilot.programs (organization_id, program_id, program_name, created_by_account_id)
+         values ($1, $2, $3, $4)`,
+        [ORG_ID, id, name, COACH_ID],
+      );
+    }
   }
   return client;
 }

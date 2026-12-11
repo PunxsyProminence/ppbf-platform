@@ -416,6 +416,12 @@ describe('2. ADMIN-01: the admin roster and a new membership never take a delete
     const paged = (await getAthletesByOrganization(ORG, { limit: 100 })).map((row) => row.athlete_id);
     expect(paged).toEqual(expect.arrayContaining([GONE, LIVE]));
 
+    // createMembership names only programs in the gym's list (26D-F8).
+    await client.query(
+      `insert into pilot.programs (organization_id, program_id, program_name, created_by_account_id)
+       values ($1, 'pr-before', 'Before Mark', $2), ($1, 'pr-after', 'After Mark', $2)`,
+      [ORG, ADMIN],
+    );
     const created = await createMembership({
       organizationId: ORG, athleteId: GONE, programName: 'Before Mark', startedOn: '2026-06-01', createdByAccountId: ADMIN,
     });
