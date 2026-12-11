@@ -15,7 +15,7 @@ import type { ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import ShadowChatPage from './page';
-import { listOwnedShadowSessions, loadOwnedShadowSessionMessages } from '@/client/shadowSessions';
+import { listOwnedShadowSessions, loadOwnedShadowSessionMessages, ShadowSessionsRequestError } from '@/client/shadowSessions';
 
 const router = { replace: jest.fn(), push: jest.fn() };
 const searchParams = { get: () => null };
@@ -180,6 +180,48 @@ describe('a reopened pending conversation picks its answer up when it lands (21G
     const reads = mockLoadMessages.mock.calls.length;
     await wait(60_000);
     expect(mockLoadMessages.mock.calls.length).toBe(reads);
+  });
+
+  test('a failed read does not end the watch; the next read can still bring the answer', async () => {
+    jest.useFakeTimers();
+    mockLoadMessages
+      .mockResolvedValueOnce([QUESTION] as never)
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValue([QUESTION, ANSWER] as never);
+    await openSession('heavy_bag');
+
+    await wait(2_000);
+    expect(screen.getByText(QUEUED)).toBeTruthy();
+    await wait(2_000);
+    expect(screen.getByText('Work the jab, then the pivot.')).toBeTruthy();
+  });
+
+  test('a read that says the conversation is gone ends the watch', async () => {
+    jest.useFakeTimers();
+    mockLoadMessages
+      .mockResolvedValueOnce([QUESTION] as never)
+      .mockRejectedValue(new ShadowSessionsRequestError(404, 'gone'));
+    await openSession('heavy_bag');
+    await wait(60_000);
+
+    expect(mockLoadMessages).toHaveBeenCalledTimes(2);
+  });
+
+  test('sending a new question ends the watch and the old waiting line stops saying it is waiting', async () => {
+    jest.useFakeTimers();
+    mockLoadMessages.mockResolvedValue([QUESTION] as never);
+    await openSession('heavy_bag');
+    await wait(2_000);
+    const reads = mockLoadMessages.mock.calls.length;
+
+    fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Another question' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Ask SHADOW' }));
+    });
+    await wait(60_000);
+
+    expect(mockLoadMessages.mock.calls.length).toBe(reads);
+    expect(screen.queryByText(QUEUED)).toBeNull();
   });
 
   test('a new chat ends the watch', async () => {

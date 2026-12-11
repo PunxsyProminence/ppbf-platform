@@ -941,11 +941,16 @@ function ShadowChatPageContent() {
         }
       } catch (error) {
         if (pendingWatchRef.current !== watchId) return;
-        if (error instanceof ShadowSessionsRequestError && isSessionDeathStatus(error.status)) {
-          clearRoleSession();
-          router.replace('/login');
+        if (error instanceof ShadowSessionsRequestError) {
+          if (isSessionDeathStatus(error.status)) {
+            clearRoleSession();
+            router.replace('/login');
+            return;
+          }
+          // The conversation is gone or no longer readable: nothing to wait for.
+          if (error.status === 404 || error.status === 403) return;
         }
-        return;
+        // A failed read is not the answer failing: keep watching.
       }
     }
     if (pendingWatchRef.current !== watchId) return;
@@ -1533,6 +1538,13 @@ function ShadowChatPageContent() {
     e.preventDefault();
     if (!userInput.trim() || isLoading || restoringSessionId) return;
     pendingWatchRef.current += 1;
+    // A watch that just ended must not leave its waiting line standing as if
+    // it were still being watched.
+    setMessages((prev) => prev.map((msg) => (
+      msg.id.startsWith('pending-') && msg.isAsync
+        ? { ...msg, text: STILL_PROCESSING_TEXT, isAsync: false }
+        : msg
+    )));
 
     const rawQuestion = userInput.trim();
     // Refused here, before the box is cleared, so the question is still there
