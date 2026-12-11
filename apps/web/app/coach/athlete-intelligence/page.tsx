@@ -205,6 +205,8 @@ function FormulaOutputCard({ entry }: { entry: FormulaOutputEntry }) {
 export default function AthleteIntelligencePage() {
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [athleteId, setAthleteId] = useState('');
+  const [rosterFailed, setRosterFailed] = useState(false);
+  const [rosterTry, setRosterTry] = useState(0);
   const [model, setModel] = useState<AthleteIntelligenceReadModel | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -225,10 +227,12 @@ export default function AthleteIntelligencePage() {
           credentials: 'include',
           signal: controller.signal,
         });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error('roster read failed');
         const payload = (await response.json()) as { items?: AthleteOption[] };
         if (controller.signal.aborted) return;
-        const items = payload.items ?? [];
+        // An answer with no list is an unreadable read, not an empty roster.
+        if (!Array.isArray(payload.items)) throw new Error('roster read unreadable');
+        const items = payload.items;
         setAthletes(items);
         // Chosen only if this page's own roster, which the server answers,
         // lists them; anything else opens with nobody chosen, as it always did.
@@ -239,11 +243,16 @@ export default function AthleteIntelligencePage() {
           setAthleteId(arriving);
         }
       } catch {
-        // Silent: the picker degrades to empty, same as Transfer Check.
+        if (controller.signal.aborted) return;
+        // A failed roster read says so and offers Retry; it must not look like
+        // an empty gym. The arriving athlete stays held (arrivalAthleteRef is
+        // only cleared by a read that answered), so a Retry that succeeds
+        // still opens them.
+        setRosterFailed(true);
       }
     })();
     return () => controller.abort();
-  }, []);
+  }, [rosterTry]);
 
   const reload = useCallback(async (id: string, signal?: AbortSignal) => {
     const response = await fetch(
@@ -323,6 +332,19 @@ export default function AthleteIntelligencePage() {
             </div>
           )}
 
+          {rosterFailed && (
+            <div className="mat-leather mb-[var(--s4)] rounded-[var(--r-md)] p-[var(--s3)]" role="alert">
+              <p className="t-body font-semibold text-[color:var(--bone-100)]">Your roster could not be loaded.</p>
+              <button
+                type="button"
+                className="btn btn--ghost mt-[var(--s2)]"
+                onClick={() => { setRosterFailed(false); setRosterTry((n) => n + 1); }}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           <div className="field mb-[var(--s5)] md:max-w-sm">
             <label className="t-label" htmlFor="intelligence-athlete">Athlete</label>
             <select id="intelligence-athlete" className="select" value={athleteId}
@@ -336,8 +358,8 @@ export default function AthleteIntelligencePage() {
 
           {/* What to do first (lane AS-11, app scrub CS-19; the words approved
               as written, Q9 = A). Shown only when the picker has athletes to
-              choose from: the roster read degrades to an empty picker, and a
-              prompt to choose from nothing would point nowhere. */}
+              choose from: a failed roster read shows its own message with
+              Retry, and a prompt to choose from nothing would point nowhere. */}
           {!athleteId && athletes.length > 0 && (
             <p className="t-body mb-[var(--s5)] text-[color:var(--bone-300)]">
               Choose an athlete to see what has been computed for them.
