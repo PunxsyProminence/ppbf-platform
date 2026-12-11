@@ -1,7 +1,8 @@
-import { type CellInput, isContentColumn, unitContentHash } from '../canonical';
+import { type CellInput, canonicalRow, isContentColumn, sha256Hex, unitContentHash } from '../canonical';
 import { hex14, isNewId } from '../ids';
 import { heldReason, type InAppEditedHead, inAppEditedHeads } from '../inAppEdits';
 import { type DrillHead, drillLineageHeads } from '../lineage';
+import { ContentImportRefusal } from '../refusal';
 import { rootFileSpec } from '../specs';
 import type { ColumnSpec, DatasetName, DatasetSpec, FileSpec, Finding, ParsedFile, ParsedRow, RowValues } from '../types';
 import { newIdKindOf, rowKey, type MintedIds, type ValidationResult } from '../validate';
@@ -443,6 +444,18 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
         (item.children?.get(child.spec) ?? []).map((cells) => (isNew && cells[child.idColumn] ? cells[child.idColumn] : child.mintId(id, cells))),
       ]),
     );
+    // The content hash leaves child ids out (canonical.ts), so the plan hash
+    // binds them here: the version id and each child id with the row it is
+    // written for, sorted, so a reordered file is the same write and an id
+    // changed or moved to another row after approval is not (27A-F2).
+    unit.writeIdsSha256 = sha256Hex(JSON.stringify([
+      id,
+      config.children.map((child) => {
+        const ids = item.childIds?.get(child.spec) ?? [];
+        const rows = (item.children?.get(child.spec) ?? []).map((cells, index) => JSON.stringify([ids[index], canonicalRow(child.spec, cells)]));
+        return [child.spec.file, rows.sort()];
+      }),
+    ]));
   }
 
   /**
@@ -551,6 +564,7 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
       files: readonly ParsedFile[];
       validation: ValidationResult;
       held?: ReadonlyMap<DatasetName, ReadonlySet<string>>;
+      written?: ReadonlyMap<DatasetName, ReadonlySet<string>>;
     }): Promise<DatasetPlan> {
       const { minted } = input.validation;
       const columns = await columnInfo(ctx);
@@ -633,7 +647,28 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
       // keeps the coach's version, which the validator did not judge the step
       // against (it read the package's drill row), so it is judged here.
       const heldDrills = input.held?.get('drill-library') ?? new Set<string>();
-      const drillHeads: Map<string, DrillHead> = heldDrills.size > 0 ? await drillLineageHeads(ctx.client, ctx.organizationId) : new Map();
+      const hasDrillSteps = config.children.some((child) => drillColumnOf(child.spec));
+      const drillHeads: Map<string, DrillHead> = heldDrills.size > 0 || hasDrillSteps ? await drillLineageHeads(ctx.client, ctx.organizationId) : new Map();
+      // A step drill this import writes is resolved at apply (its new head);
+      // every other one is pinned to the version read now, and the pin is in
+      // the plan hash: a drill revised between check and apply is a changed
+      // plan (27A-F3).
+      const writtenDrills = input.written?.get('drill-library') ?? new Set<string>();
+      const drillPinsOf = (children: ReadonlyMap<FileSpec, Cells[]>): string[] => {
+        const pins = new Set<string>();
+        for (const child of config.children) {
+          const drill = drillColumnOf(child.spec);
+          if (!drill) continue;
+          for (const cells of children.get(child.spec) ?? []) {
+            const lineage = cells[drill.name];
+            if (!lineage || writtenDrills.has(lineage)) continue;
+            const head = drillHeads.get(lineage);
+            // No current version: apply refuses it as before (headDrill).
+            if (head) pins.add(`${lineage}=${head.drillId}`);
+          }
+        }
+        return [...pins].sort();
+      };
       const ladder: readonly string[] = VOCABULARIES.contact_level.values;
       const misfitWithHeldDrill = (children: ReadonlyMap<FileSpec, Cells[]>): string | undefined => {
         for (const child of config.children) {
@@ -724,7 +759,11 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
           }
         }
         const item: VersionedItem = { unit, root, children, head };
-        if (unit.outcome === 'new' || unit.outcome === 'new_version') assignWriteIds(item);
+        if (unit.outcome === 'new' || unit.outcome === 'new_version') {
+          assignWriteIds(item);
+          const pins = drillPinsOf(children);
+          if (pins.length > 0) unit.drillPins = pins;
+        }
         items.push(item);
       }
       await refuseTakenChildIds(ctx, items, childRowAt, rootFile?.path, findings);
@@ -753,10 +792,19 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
       // Resolved NOW, not at plan: a drill revised or added earlier in this
       // same import is already written, and its new head is what a template
       // or script version written today should run.
+      // A drill this import does not write was pinned at plan (27A-F3): it is
+      // written as the pinned version, and only if that is still the head.
       const drillHeads = await drillLineageHeads(ctx.client, ctx.organizationId);
-      const headDrill = (lineage: string, where: string) => {
+      const headDrill = (lineage: string, where: string, pins: ReadonlyMap<string, string>) => {
         const head = drillHeads.get(lineage);
         if (!head) throw new Error(`content-import: ${where} names drill ${lineage}, which has no current version in ${ctx.organizationId}`);
+        const pinned = pins.get(lineage);
+        if (pinned !== undefined && pinned !== head.drillId) {
+          throw new ContentImportRefusal(
+            'STALE_PLAN',
+            `drill ${lineage}, which ${where} links, was revised after the plan was made; nothing was written. Plan again and review the new plan.`,
+          );
+        }
         return head.drillId;
       };
 
@@ -782,6 +830,7 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
         const isNew = unit.outcome === 'new';
         const id = item.writeId;
         const childIds = item.childIds;
+        const pins = new Map((unit.drillPins ?? []).map((pin) => pin.split('=') as [string, string]));
         if (!id || !childIds) throw new Error(`content-import: ${config.dataset.name} ${unit.key} was planned without the ids it writes`);
 
         const values = new Map<string, unknown>([
@@ -816,7 +865,7 @@ export function versionedDatasetEngine(config: VersionedDatasetConfig): DatasetE
             ]);
             for (const column of child.spec.columns.filter(isContentColumn)) {
               const cell = cells[column.name] ?? '';
-              const value = column === drill && cell ? headDrill(cell, `${config.dataset.name} ${unit.key}`) : cell;
+              const value = column === drill && cell ? headDrill(cell, `${config.dataset.name} ${unit.key}`, pins) : cell;
               row.set(ident(column.name), databaseValue(column, value, info(child.table, column)));
             }
             const childNames = [...row.keys()];

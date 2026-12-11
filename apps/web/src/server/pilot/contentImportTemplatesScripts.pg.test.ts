@@ -43,6 +43,7 @@ import { versionId } from './contentImport/datasets/templateScriptVersions';
 import { hex14, MINT } from './contentImport/ids';
 import { sessionScriptLineageHeads } from './contentImport/lineage';
 import { type ImportPlan, planImport } from './contentImport/plan';
+import { packageRewritesFor } from './contentImport/prepare';
 import { ContentImportRefusal } from './contentImport/refusal';
 import { issueOrder } from './workoutTemplates';
 import { insertLegacyGoldenRows, LEGACY_GOLDEN_TABLES, legacyGoldenFiles, legacyGoldenRows } from '../../testing/legacyLoaderGolden';
@@ -1014,6 +1015,119 @@ describe('workout templates', () => {
     expect((await templateItems('gym_child_ids', copy)).map((row) => row.item_id)).toEqual([MINT.templateItem(copy, '1')]);
     const copyBlocks = await observer.query("select block_id from pilot.session_script_blocks where organization_id = 'gym_child_ids' and script_id = $1", [copyScript]);
     expect(copyBlocks.rows).toEqual([{ block_id: MINT.block(copyScript, '1') }]);
+  });
+
+  // 27A-F2: the plan hash binds every id apply writes, not only the content.
+  it('a child id changed after the plan was approved is a changed plan: refused STALE_PLAN, nothing written; the same ids in another row order are the same plan', async () => {
+    const gym = 'gym_child_id_swap';
+    const admin = await createGymWithDisciplines(gym);
+    const shownA = MINT.templateItem('fixture:shown', '1');
+    const shownB = MINT.templateItem('fixture:shown', '2');
+    const crafted = MINT.templateItem('fixture:crafted', '1');
+    const rows = (first: string) => [
+      itemRow('new:swap', 1, '', { free_text_drill: 'Skip rope', item_id: first }),
+      itemRow('new:swap', 2, '', { free_text_drill: 'Shadowbox', item_id: shownB }),
+    ];
+    const shownFiles = templatePackage([templateRow('new:swap', { name: 'Swap' })], rows(shownA));
+    const shown = await plan(gym, admin, shownFiles);
+    expect(shown.blocking).toEqual([]);
+    const template = MINT.template('Swap');
+    expect(unitOf(shown, 'workout-templates', template)?.writeIdsSha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // Same content, one child id changed: the content hash cannot see it, the plan hash does.
+    const craftedFiles = templatePackage([templateRow('new:swap', { name: 'Swap' })], rows(crafted));
+    const error = await applyCommitted(gym, admin, craftedFiles, shown.planHash).then(() => null, (caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ContentImportRefusal);
+    expect((error as ContentImportRefusal).code).toBe('STALE_PLAN');
+    expect(await templateVersions(gym, template)).toEqual([]);
+
+    // The rows in the other order carry the same ids on the same rows: the approved plan, written as shown.
+    const reordered = templatePackage([templateRow('new:swap', { name: 'Swap' })], [...rows(shownA)].reverse());
+    await applyCommitted(gym, admin, reordered, shown.planHash);
+    expect((await templateItems(gym, template)).map((row) => row.item_id)).toEqual([shownA, shownB]);
+  });
+
+  // 27A-F3: a step drill the package does not carry is pinned to the version read at check.
+  it('a drill the package does not carry, revised between check and apply, is a changed plan; checked again, the step gets the new version', async () => {
+    const gym = 'gym_drill_pin';
+    const admin = await createGymWithDisciplines(gym);
+    const lineage = fixtureDrillId('pin:hook');
+    await insertDrill(gym, lineage);
+    const files = templatePackage([templateRow('new:hook-day', { name: 'Hook day' })], [itemRow('new:hook-day', 1, lineage)]);
+    const template = MINT.template('Hook day');
+
+    const shown = await plan(gym, admin, files);
+    expect(shown.blocking).toEqual([]);
+    expect(unitOf(shown, 'workout-templates', template)?.drillPins).toEqual([`${lineage}=${lineage}`]);
+
+    const v2 = await reviseDrill(gym, lineage, 'v2');
+    const error = await applyCommitted(gym, admin, files, shown.planHash).then(() => null, (caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ContentImportRefusal);
+    expect((error as ContentImportRefusal).code).toBe('STALE_PLAN');
+    expect(await templateVersions(gym, template)).toEqual([]);
+
+    const again = await plan(gym, admin, files);
+    expect(again.planHash).not.toBe(shown.planHash);
+    expect(unitOf(again, 'workout-templates', template)?.drillPins).toEqual([`${lineage}=${v2}`]);
+    await applyCommitted(gym, admin, files, again.planHash);
+    expect((await templateItems(gym, template)).map((row) => row.drill_id)).toEqual([v2]);
+  });
+
+  // The rule that stays (templateScriptVersions.ts apply): a drill this same import revises is resolved at apply, not pinned.
+  it('a drill revised in the same package is not pinned: the step is written as the version this import writes', async () => {
+    const gym = 'gym_drill_same_package';
+    const admin = await createGymWithDisciplines(gym);
+    const DRILLS = 'drill-library/seed_drill_library.csv';
+    const table = readCsv(committedText(DRILLS));
+    const at = (name: string) => table.header.indexOf(name);
+    // A contact-none drill whose cells cite no research claim (this gym loads no research package).
+    const record = table.records.find((row) => (row.cells[at('contact_level')] || 'none') === 'none' && !row.cells.some((cell) => /\[[A-Z]\d+-\d+\]/.test(cell))) as { cells: string[] };
+    expect(record).toBeDefined();
+    const lineage = record.cells[at('drill_id')];
+    await applyCommitted(gym, admin, { [DRILLS]: writeCsv(table.header, [record.cells]) });
+
+    const revised = [...record.cells];
+    revised[at('purpose')] = `${revised[at('purpose')]} Revised in the same package.`;
+    const files = {
+      [DRILLS]: writeCsv(table.header, [revised]),
+      ...templatePackage([templateRow('new:same-package', { name: 'Same package' })], [itemRow('new:same-package', 1, lineage)]),
+    };
+    const shown = await plan(gym, admin, files);
+    expect(shown.blocking).toEqual([]);
+    expect(unitOf(shown, 'drill-library', lineage)?.outcome).toBe('new_version');
+    expect(unitOf(shown, 'workout-templates', MINT.template('Same package'))?.drillPins).toBeUndefined();
+
+    await applyCommitted(gym, admin, files, shown.planHash);
+    const { rows } = await observer.query<{ drill_id: string }>(
+      'select drill_id from pilot.drill_library where organization_id = $1 and lineage_id = $2 and superseded_at is null',
+      [gym, lineage],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].drill_id).not.toBe(lineage);
+    expect((await templateItems(gym, MINT.template('Same package'))).map((row) => row.drill_id)).toEqual([rows[0].drill_id]);
+  });
+
+  // 27A-F6: a re-check after an import, with the files handed back (the browser route's hand-back, prepare.ts packageRewritesFor).
+  it('after an import, the files rewritten with the minted ids check unchanged; the same files with new: are refused, saying why and what to do', async () => {
+    const gym = 'gym_recheck';
+    const admin = await createGymWithDisciplines(gym);
+    const files = templatePackage([templateRow('new:again-day', { name: 'Again day' })], [itemRow('new:again-day', 1, '', { free_text_drill: 'Skip rope' })]);
+    const result = await applyCommitted(gym, admin, files);
+    const template = MINT.template('Again day');
+    expect(result.written['workout-templates']?.inserted).toEqual([template]);
+
+    const handedBack = { ...files, ...Object.fromEntries(packageRewritesFor(files, result.minted).map((rewrite) => [rewrite.path, rewrite.after])) };
+    expect(Object.values(handedBack).join('\n')).not.toContain('new:again-day');
+    const recheck = await plan(gym, admin, handedBack);
+    expect(recheck.blocking).toEqual([]);
+    expect(recheck.changes).toBe(0);
+    expect(unitOf(recheck, 'workout-templates', template)?.outcome).toBe('unchanged');
+
+    const same = await plan(gym, admin, files);
+    // (Its name is taken too, duplicate_value, as before.)
+    const minted = same.blocking.find((finding) => finding.code === 'minted_id_exists');
+    expect(minted?.message).toContain('If these files were imported already, that import made it');
+    expect(minted?.message).toContain(`write ${template} in place of new:again-day`);
   });
 });
 

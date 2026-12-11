@@ -207,6 +207,56 @@ test('the plan shows new, new version, unchanged, absent and warnings, and Apply
   expect(screen.queryByRole('button', { name: /^Apply/ })).toBeNull();
 });
 
+// 27A-F6: after an import that added new items, their ids and the files rewritten with them.
+test('after Apply, the new ids are listed, the rewritten files offered, and "Use these files here" makes the next Check send them', async () => {
+  const NEW_CSV = 'drill_id,name\nnew:jab-ladder,Jab Ladder\n';
+  const REWRITTEN = 'drill_id,name\ndrl_0000000000000a,Jab Ladder\n';
+  render(<ContentImportPage />);
+  await chooseFiles([new File([NEW_CSV], 'seed_drill_library.csv', { type: 'text/csv' })]);
+  await checkFiles();
+
+  reply = {
+    status: 200,
+    body: {
+      ...planBody(),
+      committed: true,
+      import_id: 'imp_1',
+      audit_id: '42',
+      written: { 'drill-library': { inserted: ['drl_0000000000000a'], updated: [], ledgerRows: 0 } },
+      ledger_rows: 0,
+      audit_mirror: 'written',
+      minted: [{ kind: 'drill', from: 'new:jab-ladder', to: 'drl_0000000000000a' }],
+      rewritten_files: [{ name: 'seed_drill_library.csv', text: REWRITTEN }],
+    },
+  };
+  fireEvent.click(screen.getByRole('button', { name: 'Apply 2 changes' }));
+  await screen.findByText('✓ Applied: 2 items written.');
+
+  const ids = screen.getByRole('region', { name: 'New ids' });
+  expect(ids.textContent).toContain('new:jab-ladder → drl_0000000000000a');
+  const download = within(ids).getByRole('link', { name: 'Download seed_drill_library.csv' });
+  expect(download.getAttribute('download')).toBe('seed_drill_library.csv');
+  expect(decodeURIComponent(String(download.getAttribute('href')))).toBe(`data:text/csv;charset=utf-8,${REWRITTEN}`);
+
+  fireEvent.click(within(ids).getByRole('button', { name: 'Use these files here' }));
+  expect(within(ids).queryByRole('button', { name: 'Use these files here' })).toBeNull();
+  expect(ids.textContent).toContain('now carry these ids');
+
+  reply = { status: 200, body: planBody() };
+  await checkFiles();
+  expect(sent(2)).toEqual({ files: [{ name: 'seed_drill_library.csv', text: REWRITTEN }] });
+});
+
+test('after Apply with no new items, no New ids block is shown', async () => {
+  render(<ContentImportPage />);
+  await chooseFiles([new File([DRILLS_CSV], 'seed_drill_library.csv', { type: 'text/csv' })]);
+  await checkFiles();
+  reply = { status: 200, body: { ...planBody(), committed: true, import_id: 'imp_1', audit_id: '42', written: {}, ledger_rows: 0, audit_mirror: 'written' } };
+  fireEvent.click(screen.getByRole('button', { name: 'Apply 2 changes' }));
+  await screen.findByText('✓ Applied: 2 items written.');
+  expect(screen.queryByRole('region', { name: 'New ids' })).toBeNull();
+});
+
 test('blocking findings are listed and Apply is disabled', async () => {
   reply = { status: 200, body: BLOCKED };
   render(<ContentImportPage />);

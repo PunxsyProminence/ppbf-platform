@@ -591,7 +591,9 @@ function mintIds(parsed: ParsedPackage, baseline: ParsedPackage | undefined, out
             row,
             mint.column,
             'minted_id_exists',
-            `${newId} mints ${id}, which is already the committed item${name ? ` '${name}'` : ''}. To revise that item keep its id instead of new:; to add a different item give it a different name.`,
+            `${newId} mints ${id}, which is already the committed item${name ? ` '${name}'` : ''}. The gym holds it, so it cannot be added again. `
+              + `If these files were imported already, that import made it: use the files that import handed back, which carry ${id} in place of ${newId}, `
+              + `or write ${id} in place of ${newId} yourself to revise it. To add a different item give it a different name.`,
           ),
         );
       }
