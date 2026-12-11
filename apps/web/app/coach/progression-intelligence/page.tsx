@@ -283,6 +283,17 @@ function cancelFailureMessage(status: number | null): string {
   return 'The cancel could not be confirmed, so it may or may not have gone through. The work is shown as it was before you asked. Reload this athlete to see where it stands before trying again.';
 }
 
+// The two forms' starting values. Used for the first render and when the coach changes athlete
+// (21C-F1), so what was typed for one athlete is never left standing for the next.
+const EMPTY_GAP = { gap_type: 'technique', gap_description: '', severity: 'medium' };
+const EMPTY_ASSIGN = {
+  gap_id: '',
+  drill_id: '',
+  drill_difficulty: 'intermediate',
+  frequency_per_week: '',
+  due_date: '',
+};
+
 export default function CoachProgressionIntelligencePage() {
   const [gaps, setGaps] = useState<ProgressionGap[]>([]);
   const [assignments, setAssignments] = useState<DrillAssignment[]>([]);
@@ -351,21 +362,11 @@ export default function CoachProgressionIntelligencePage() {
   const [errorMessage, setErrorMessage] = useState('');
   const [showGapForm, setShowGapForm] = useState(false);
   const [showAssignForm, setShowAssignForm] = useState(false);
-  const [newGap, setNewGap] = useState({
-    gap_type: 'technique',
-    gap_description: '',
-    severity: 'medium',
-  });
+  const [newGap, setNewGap] = useState(EMPTY_GAP);
   // No drill_name or drill_description: since W-D3 (OD-2026-09-18-001) an
   // assignment takes its wording from the drill it points at, so there is
   // nothing for the coach to type. The drill IS the identity.
-  const [assignForm, setAssignForm] = useState({
-    gap_id: '',
-    drill_id: '',
-    drill_difficulty: 'intermediate',
-    frequency_per_week: '',
-    due_date: '',
-  });
+  const [assignForm, setAssignForm] = useState(EMPTY_ASSIGN);
   // Distinguishes "this gym has no drills" from "the drill list did not load",
   // so the empty state below never tells a coach their gym is empty when the
   // truth is that the request failed.
@@ -419,6 +420,12 @@ export default function CoachProgressionIntelligencePage() {
     setConfirmingCancel(null);
     setCancelFailure(null);
     setCancelNotice('');
+    // 21C-F1: text typed for one athlete is never left to be saved on the next. Both forms close
+    // and empty. A save already in flight lands on the athlete it started for (handleCreateGap).
+    setShowGapForm(false);
+    setNewGap(EMPTY_GAP);
+    setShowAssignForm(false);
+    setAssignForm(EMPTY_ASSIGN);
     selectedAthleteRef.current = athleteId;
     setSelectedAthlete(athleteId);
   };
@@ -701,8 +708,12 @@ export default function CoachProgressionIntelligencePage() {
       );
       if (!res.ok) throw new Error('Unable to read the justification.');
       const data = (await res.json()) as { items?: GapJustificationItem[] };
+      // 21C-F6: a late answer for another athlete is dropped, so it cannot replace the one the
+      // selected athlete's row is waiting for.
+      if (selectedAthleteRef.current !== athleteId) return;
       setJustification({ athleteId, items: data.items ?? [], unreadable: false });
     } catch {
+      if (selectedAthleteRef.current !== athleteId) return;
       setJustification({ athleteId, items: null, unreadable: true });
     }
   };
@@ -740,7 +751,7 @@ export default function CoachProgressionIntelligencePage() {
       // Saved, but the coach is on another athlete now: nothing here is theirs to reset or reload.
       if (selectedAthleteRef.current !== athleteId) return;
       setShowGapForm(false);
-      setNewGap({ gap_type: 'technique', gap_description: '', severity: 'medium' });
+      setNewGap(EMPTY_GAP);
       await reloadAthleteData(athleteId);
     } catch (error) {
       setErrorMessage(failureFor(athleteId, error instanceof Error ? error.message : 'Failed to create gap'));
@@ -788,6 +799,10 @@ export default function CoachProgressionIntelligencePage() {
       // An answer that cannot be read is not "no warning": the write is
       // committed and this answer is the only fresh hold read, so it says unknown.
       const assigned = (await res.json().catch(() => null)) as { hold_warning?: unknown; app_notes?: unknown } | null;
+      // 21C-F4: a reply for an athlete who is no longer on screen changes nothing on screen. The
+      // hold notice, the notes and the hold banner are single slots: writing A's here would
+      // replace B's. A's hold is read again when the coach goes back to A.
+      if (selectedAthleteRef.current !== athleteId) return;
       const warned = assigned && typeof assigned === 'object' ? holdWarningFrom(assigned.hold_warning) : 'unreadable';
       setAssignedUnderHold(warned ? { athleteId, hold: warned } : null);
       // app_notes is absent below sparring (nothing to show), and null when the
@@ -799,18 +814,9 @@ export default function CoachProgressionIntelligencePage() {
         setAssignedNotes({ athleteId, answer: readNotesAnswer(assigned.app_notes) });
       }
       if (warned && warned !== 'unreadable') setActiveHold({ athleteId, hold: warned });
-      // The notes and hold above are keyed to the athlete they are about and only ever drawn under
-      // that athlete. The form, the picked drill and the reload belong to the athlete on screen.
-      if (selectedAthleteRef.current !== athleteId) return;
       setShowAssignForm(false);
       if (instruction.openKey?.startsWith('picked:')) instruction.close({ returnFocus: false });
-      setAssignForm({
-        gap_id: '',
-        drill_id: '',
-        drill_difficulty: 'intermediate',
-        frequency_per_week: '',
-        due_date: '',
-      });
+      setAssignForm(EMPTY_ASSIGN);
       await reloadAthleteData(athleteId);
     } catch (error) {
       setErrorMessage(failureFor(athleteId, error instanceof Error ? error.message : 'Failed to assign drill'));
