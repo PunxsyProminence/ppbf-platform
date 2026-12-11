@@ -516,9 +516,19 @@ async function insertRecognition(
   ) {
     throw new ConflictError('That recognition id is already used for a different recognition.');
   }
-  // Never returns the coach account id (see Recognition).
-  const { coach_account_id: _author, ...recognition } = row;
-  return { recognition: recognition as Recognition, replayed: true };
+  // Never returns the coach account id (see Recognition): only the fields of
+  // RECOGNITION_FIELDS are copied out.
+  return {
+    recognition: {
+      recognition_id: row.recognition_id,
+      athlete_id: row.athlete_id,
+      coach_display_name: row.coach_display_name,
+      kind: row.kind,
+      note: row.note,
+      created_at: row.created_at,
+    } as Recognition,
+    replayed: true,
+  };
 }
 
 /**
