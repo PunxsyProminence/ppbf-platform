@@ -984,7 +984,7 @@ describe('a weight is corrected only through the body mass correction (Jason 202
 
   test('another kind superseding a body_weight entry is refused, and nothing is written', async () => {
     mockQueryOne.mockImplementation(async (sql: string, params: unknown[]) => (
-      sql.includes('select observation_kind, context_id from pilot.shadow_formula_observations')
+      sql.includes('select observation_kind, context_id, athlete_id from pilot.shadow_formula_observations')
         && params[0] === 'org-1' && params[1] === 'weight-1'
         ? { observation_kind: 'body_weight' }
         : null));
@@ -1027,7 +1027,7 @@ describe('check-in answers are written by the check-in only (personal baseline, 
 
   test('superseding a check-in answer is refused, and nothing is written', async () => {
     mockQueryOne.mockImplementation(async (sql: string, params: unknown[]) => (
-      sql.includes('select observation_kind, context_id from pilot.shadow_formula_observations')
+      sql.includes('select observation_kind, context_id, athlete_id from pilot.shadow_formula_observations')
         && params[1] === 'sleep-1'
         ? { observation_kind: 'numeric', context_id: 'check-in:ci-1' }
         : null));
