@@ -106,4 +106,39 @@ describe('GET /api/pilot/goals/list', () => {
     expect(res.status).toBe(400);
     expect(mockQuery).not.toHaveBeenCalled();
   });
+
+  // ATHWORK-1 (21B-F1): paging past the limit so no SMART goal drops off.
+  test('offset is passed through to the page read, with smart_only', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+    mockQueryOne.mockResolvedValueOnce({ athlete_id: 'ath-1' });
+    mockQuery.mockResolvedValueOnce([]);
+
+    const res = await GET(listRequest('athlete_id=ath-1&smart_only=1&offset=200'));
+
+    expect(res.status).toBe(200);
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(sql).toContain("goal_kind <> 'own_words'");
+    expect(params).toEqual(['org-1', 'ath-1', 200, 200]);
+  });
+
+  test('a guardian read also honours offset and stays SMART-only', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ role: 'parent', accountId: 'acct-p' }));
+    mockQueryOne.mockResolvedValue({ athlete_id: 'ath-1' });
+    mockQuery.mockResolvedValueOnce([]);
+
+    await GET(listRequest('athlete_id=ath-1&offset=200'));
+
+    const call = mockQuery.mock.calls.find(([sql]) => String(sql).includes('pilot.goals'));
+    expect(call?.[0]).toContain("goal_kind <> 'own_words'");
+    expect(call?.[1]).toEqual(['org-1', 'ath-1', 200, 200]);
+  });
+
+  test.each(['-1', 'abc', '1.5', ''])('an invalid offset %p is 400 before any read', async (bad) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({}));
+
+    const res = await GET(listRequest(`athlete_id=ath-1&offset=${bad}`));
+
+    expect(res.status).toBe(400);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
 });
