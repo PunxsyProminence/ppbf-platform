@@ -537,3 +537,49 @@ describe('before an athlete is chosen (lane AS-11)', () => {
     expect(screen.queryByText(FIRST_STEP)).toBeNull();
   });
 });
+
+describe('a failed roster read is not an empty gym (7C-F2)', () => {
+  const MSG = 'Your roster could not be loaded.';
+  const ok = () => ({ ok: true, status: 200, json: async () => ({ items: [{ athlete_id: 'ath-1', full_name: 'Jordan P.' }] }) });
+  function rosterFetch(answers: Array<() => unknown>) {
+    let n = 0;
+    global.fetch = jest.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/api/pilot/athletes/list')) return answers[Math.min(n++, answers.length - 1)]();
+      if (url.includes('/api/pilot/coach/athlete-intelligence')) return { ok: true, status: 200, json: async () => model() };
+      return { ok: true, status: 200, json: async () => ({}) };
+    }) as unknown as typeof fetch;
+  }
+  const bad = () => ({ ok: false, status: 500, json: async () => ({}) });
+
+  afterEach(() => { takeArrivalAthlete(ATHLETE_INTELLIGENCE_PAGE); });
+
+  it.each([
+    ['non-ok', bad],
+    ['no list', () => ({ ok: true, status: 200, json: async () => ({}) })],
+    ['thrown', () => { throw new Error('offline'); }],
+  ])('%s: says so and offers Retry, with no choose-an-athlete hint', async (_n, answer) => {
+    rosterFetch([answer]);
+    await act(async () => { render(<AthleteIntelligencePage />); });
+    expect(screen.getByText(MSG)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(screen.queryByText(/Choose an athlete to see/)).toBeNull();
+  });
+
+  it('Retry that succeeds still opens an athlete the page was handed', async () => {
+    handOffArrivalAthlete('ath-1', ATHLETE_INTELLIGENCE_PAGE);
+    rosterFetch([bad, ok]);
+    await act(async () => { render(<AthleteIntelligencePage />); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry' })); });
+    await act(async () => {});
+    expect(screen.queryByText(MSG)).toBeNull();
+    expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('ath-1');
+  });
+
+  it('an honest empty roster shows no error', async () => {
+    rosterFetch([() => ({ ok: true, status: 200, json: async () => ({ items: [] }) })]);
+    await act(async () => { render(<AthleteIntelligencePage />); });
+    expect((global.fetch as jest.Mock).mock.calls.some(([u]) => String(u).includes('/athletes/list'))).toBe(true);
+    expect(screen.queryByText(MSG)).toBeNull();
+  });
+});
