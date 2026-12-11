@@ -149,7 +149,8 @@ function runRoute(script: string, vars: Record<string, string | undefined>): str
   fs.writeFileSync(out, '');
   const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', GITHUB_OUTPUT: out };
   for (const [k, v] of Object.entries(vars)) if (v !== undefined) env[k] = v;
-  const r = spawnSync('bash', ['-e', '-c', script], { env, encoding: 'utf8' });
+  // Deliberately NOT process.env: only what this call sets is present.
+  const r = spawnSync('bash', ['-e', '-c', script], { env: env as unknown as NodeJS.ProcessEnv, encoding: 'utf8' });
   const written = fs.readFileSync(out, 'utf8');
   fs.rmSync(dir, { recursive: true, force: true });
   expect({ status: r.status, stderr: r.stderr }).toEqual({ status: 0, stderr: '' });
