@@ -141,9 +141,12 @@ function joinSentences(...sentences: readonly string[]): string {
  * (organization_id, gate_key) in pilot.safety_gates, and both of those tables
  * arrive by operator-applied migration on their own schedule, so an
  * organization can have holds placeable before it has anywhere to record an
- * evaluation. Neither the refusal nor the entry may depend on whether the audit
- * write can land: a gym whose migration has not run yet must still be able to
- * refuse a held child, and must still be able to enter a cleared one.
+ * evaluation. Neither the refusal nor the entry may depend on whether the gym
+ * has anywhere to record yet: a gym whose migration has not run yet must still
+ * be able to refuse a held child, and must still be able to enter a cleared
+ * one. Once the gate row exists, an entry's 'passed' row is written in the
+ * entry's own transaction (runCompetitionEntryUnderSafetyLock), so the two
+ * save together or not at all.
  *
  * Both outcomes go through this one function rather than through two copies of
  * the same six lines, for the reason this module exists at all -- two copies of
@@ -161,20 +164,35 @@ async function recordTrainingHoldEvaluation(input: {
   metadata: Record<string, unknown>;
   evaluatedAt: string;
 }): Promise<void> {
-  let gate: SafetyGateDefinition | null = null;
+  if (!(await findTrainingHoldGate(input.organizationId))) {
+    return;
+  }
+
+  await writeTrainingHoldEvaluation(input);
+}
+
+/**
+ * The organization's training_hold gate row, or null when it has none -- either
+ * never seeded, or the safety-gate tables not migrated yet (42P01). Any other
+ * database fault is thrown, not read as "nothing to record".
+ */
+async function findTrainingHoldGate(organizationId: string): Promise<SafetyGateDefinition | null> {
   try {
-    gate = await getSafetyGateDefinition(input.organizationId, TRAINING_HOLD_GATE_KEY);
+    return await getSafetyGateDefinition(organizationId, TRAINING_HOLD_GATE_KEY);
   } catch (error) {
     if ((error as { code?: unknown }).code !== '42P01') {
       throw error;
     }
+    return null;
   }
+}
 
-  if (!gate) {
-    return;
-  }
-
-  await recordSafetyGateEvaluation({
+/**
+ * The evaluation insert itself, on `client` when given (the entry's
+ * transaction) or through the pool. Callers have already found the gate row.
+ */
+async function writeTrainingHoldEvaluation(input: HoldEvaluation, client?: PoolClient): Promise<void> {
+  const evaluation = {
     organizationId: input.organizationId,
     gateKey: TRAINING_HOLD_GATE_KEY,
     athleteId: input.athleteId,
@@ -185,7 +203,9 @@ async function recordTrainingHoldEvaluation(input: {
     contextId: input.contextId,
     metadata: input.metadata,
     evaluatedAt: input.evaluatedAt,
-  });
+  };
+  // The pool path calls with one argument, exactly as before this change.
+  await (client ? recordSafetyGateEvaluation(evaluation, client) : recordSafetyGateEvaluation(evaluation));
 }
 
 function travelWaiverRefusal(status: WaiverStatus, event: string): string {
@@ -390,13 +410,27 @@ async function assertHoldAndTravelGates(
  * would each hold one and wait forever for an eleventh). So gate 1, which reads
  * through the pool and is not state this lock orders, runs before the
  * transaction opens -- still first, so an actor with no relationship to the
- * child learns nothing about holds or consent. And the training-hold gate's
- * evaluation rows are collected inside and written through the pool after the
- * transaction ends, commit or rollback: a refusal recorded only inside the
- * refused transaction would vanish with it. If writing them fails after a
- * refusal, the refusal is what the caller sees and the write failure is
- * logged. If it fails after the entry committed, the caller gets the error --
- * loud rather than an entry whose gate history silently lacks its row.
+ * child learns nothing about holds or consent. The training_hold gate row is
+ * looked up through the pool before the transaction opens too, which also
+ * keeps a not-yet-migrated table's error out of the transaction, where it
+ * would abort it.
+ *
+ * THE ENTRY AND ITS GATE-HISTORY ROW SAVE TOGETHER (GATEHIST-1, review
+ * finding 12E-F11). The hold gate's 'passed' row is written on the entry's
+ * transaction, after the entry's own write, so both commit or neither does.
+ * The earlier version wrote it through the pool after the commit; when that
+ * write failed the coach got an error for an entry that was saved, and the
+ * retry was refused as already entered. Now a failed history write rolls the
+ * entry back: the caller gets the error, nothing is saved, and the retry
+ * works -- and no entry ever lacks its row.
+ *
+ * When the transaction throws instead (a gate refusal, a refused write, or a
+ * failed history write), the collected rows are written through the pool after
+ * the rollback: a refusal recorded only inside the refused transaction would
+ * vanish with it. If that write fails too, the original error is what the
+ * caller sees and the write failure is logged. A 'passed' row written this way
+ * means what it means for a child the travel waiver stops: the hold gate was
+ * checked and cleared, not that the entry went ahead.
  */
 export async function runCompetitionEntryUnderSafetyLock<T>(
   input: CompetitionGateInput,
@@ -404,15 +438,31 @@ export async function runCompetitionEntryUnderSafetyLock<T>(
 ): Promise<T> {
   await assertCoachScope(input);
 
+  // A lookup fault is held, not thrown here, so a gate refusal still reaches
+  // the caller as itself; an entry that would commit without its row throws it
+  // instead, before COMMIT.
+  const gateLookup = await findTrainingHoldGate(input.actor.organizationId).then(
+    (gate) => ({ gate, error: null as unknown }),
+    (error: unknown) => ({ gate: null, error }),
+  );
+
   const evaluations: HoldEvaluation[] = [];
-  let result: T;
   try {
-    result = await withTransaction(async (client) => {
+    return await withTransaction(async (client) => {
       await lockCompetitionSafety(client, input.actor.organizationId, input.athleteId);
       await assertHoldAndTravelGates(input, client, async (evaluation) => {
         evaluations.push(evaluation);
       });
-      return write(client);
+      const result = await write(client);
+      if (gateLookup.error) {
+        throw gateLookup.error;
+      }
+      if (gateLookup.gate) {
+        for (const evaluation of evaluations) {
+          await writeTrainingHoldEvaluation(evaluation, client);
+        }
+      }
+      return result;
     });
   } catch (error) {
     for (const evaluation of evaluations) {
@@ -422,8 +472,4 @@ export async function runCompetitionEntryUnderSafetyLock<T>(
     }
     throw error;
   }
-  for (const evaluation of evaluations) {
-    await recordTrainingHoldEvaluation(evaluation);
-  }
-  return result;
 }
