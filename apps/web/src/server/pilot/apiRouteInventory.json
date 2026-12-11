@@ -7700,7 +7700,7 @@
     "looksWrong": "",
     "confidence": "high",
     "writes": true,
-    "notes": "Actions: create_plan (on an injury: injuryWithStanding on the injury's own athlete, refusal collapsed to 404, then links the injury to the plan), add_step (assertStanding on athlete_id, then the plan must be in that athlete's list or it is a 404). Writes plan and step rows (health) and audits each.",
+    "notes": "Actions: create_plan (on an injury: injuryWithStanding on the injury's own athlete, refusal collapsed to 404, then links the injury to the plan), add_step (assertStanding on athlete_id, then the plan must be in that athlete's list or it is a 404), complete_plan (same standing and plan checks as add_step; finishes an active plan only when every step is advanced; sets no return date, lifts no hold). Writes plan and step rows (health) and audits each.",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"

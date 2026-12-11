@@ -671,3 +671,116 @@ test('Law 5: the block is a kiosk surface, and every control asks for the 55px f
     expect(element.className).not.toMatch(/\b(working|alert-title|alert-msg|t-data|badge)\b|text-\[length:var\(--t-(xs|sm)\)\]/);
   }
 });
+
+// RETURN-1 25E-F3: the coach sees every answer they gave when starting the plan.
+test('the plan’s own answers are shown as the coach entered them', async () => {
+  serve(plans(PLAN));
+  const block = await open();
+  const answers = within(block).getByRole('group', { name: 'The plan as entered' });
+  expect([...answers.querySelectorAll('p')].map((p) => p.textContent)).toEqual([
+    'Event: Injury, 9/1/2026',
+    'Who set the rest period: physician',
+    'Rest period: 14 days',
+    'Earliest return date: 9/22/2026',
+    'Medical clearance on file: No',
+    'Started 9/1/2026',
+  ]);
+  // The id of whoever entered it is in the reply and is never shown.
+  expect(block.textContent).not.toContain('acct-coach-1');
+});
+
+test('an answer left empty reads "Not set", one day is one day, and a written note is shown', async () => {
+  serve(plans({
+    ...PLAN, triggering_event: 'confirmed_concussion', rest_period_days: 1, earliest_return_date: null,
+    medical_clearance_on_file: true, note: 'Physician letter in the office file.',
+  }));
+  const block = await open();
+  const answers = within(block).getByRole('group', { name: 'The plan as entered' });
+  expect(answers.textContent).toContain('Event: Confirmed concussion, 9/1/2026');
+  expect(answers.textContent).toContain('Rest period: 1 day');
+  expect(answers.textContent).toContain('Earliest return date: Not set');
+  expect(answers.textContent).toContain('Medical clearance on file: Yes');
+  expect(answers.textContent).toContain('Note on the plan: Physician letter in the office file.');
+});
+
+test('a rest period left empty reads "Not set", never 0', async () => {
+  serve(plans({ ...PLAN, rest_period_days: null }));
+  const block = await open();
+  const answers = within(block).getByRole('group', { name: 'The plan as entered' });
+  expect(within(answers).getByText('Rest period: Not set')).toBeTruthy();
+  expect(answers.textContent).not.toMatch(/\b0 days?\b/);
+});
+
+test.each([
+  'triggering_event', 'event_date', 'authority_source', 'rest_period_days', 'earliest_return_date',
+  'medical_clearance_on_file', 'note', 'entered_at',
+])('a reply missing the plan’s %s reads as not loaded, never as a blank answer', async (field) => {
+  const partial: Record<string, unknown> = { ...PLAN };
+  delete partial[field];
+  serve(plans(partial));
+  const block = await open();
+  expect(within(block).getByRole('alert').textContent).toContain('The return plan could not be loaded.');
+  expect(within(block).queryByRole('group', { name: 'The plan as entered' })).toBeNull();
+});
+
+// RETURN-1 25E-F2: the coach finishes a plan once every step is advanced.
+const ADVANCED = (step: typeof STEP2 | typeof STEP3, on: string) => ({ ...step, advanced_by_account_id: 'acct-coach-1', advanced_at: on, advancement_note: 'Done without symptoms.' });
+const ALL_ADVANCED = {
+  ...PLAN, steps: [STEP1, ADVANCED(STEP2, '2026-09-16T15:00:00.000Z'), ADVANCED(STEP3, '2026-09-23T15:00:00.000Z')], current_step_id: null,
+};
+
+test.each([
+  ['a step still waits', () => PLAN],
+  ['the plan has no steps', () => ({ ...PLAN, steps: [], current_step_id: null })],
+  ['the plan is already finished', () => ({ ...ALL_ADVANCED, status: 'completed' })],
+  ['the plan was cancelled', () => ({ ...ALL_ADVANCED, status: 'cancelled' })],
+])('Finish is not offered when %s', async (_name, plan) => {
+  serve(plans(plan()));
+  const block = await open();
+  expect(within(block).queryByRole('button', { name: 'Finish this plan' })).toBeNull();
+});
+
+test('Finish asks first; Keep it open sends nothing', async () => {
+  serve(plans(ALL_ADVANCED));
+  const block = await open();
+  expect(within(block).getByText('Every step of this plan has been advanced.')).toBeTruthy();
+  fireEvent.click(within(block).getByRole('button', { name: 'Finish this plan' }));
+  const confirm = within(block).getByRole('group', { name: 'Finish this plan' });
+  expect(confirm.textContent).toContain('Finish this plan? Steps can no longer be added or advanced.');
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Keep it open' }));
+  expect(writes).toEqual([]);
+  expect(within(block).queryByRole('group', { name: 'Finish this plan' })).toBeNull();
+  expect(within(block).getByRole('button', { name: 'Finish this plan' })).toBeTruthy();
+});
+
+test('Yes, finish sends complete_plan for this athlete and plan, says so, and the plan reads as finished', async () => {
+  let finished = false;
+  serve(
+    () => respond({ ok: true, plans: [finished ? { ...ALL_ADVANCED, status: 'completed' } : ALL_ADVANCED] }),
+    () => { finished = true; return respond({ ok: true, plan: { ...ALL_ADVANCED, status: 'completed' } }); },
+  );
+  const block = await open();
+  fireEvent.click(within(block).getByRole('button', { name: 'Finish this plan' }));
+  await act(async () => { fireEvent.click(within(block).getByRole('button', { name: 'Yes, finish' })); });
+  expect(writes).toEqual([{ url: WRITE_URL, method: 'POST', body: { action: 'complete_plan', athlete_id: 'ath-1', plan_id: 'plan-1' } }]);
+  expect(reads).toEqual([GET_URL, GET_URL]);
+  expect(within(block).getByRole('status').textContent).toBe('✓ Plan finished.');
+  expect(within(block).getByText('This plan is finished. Its steps are shown as recorded.')).toBeTruthy();
+  expect(within(block).queryByRole('button', { name: 'Finish this plan' })).toBeNull();
+  expect(within(block).queryByRole('button', { name: 'Add step' })).toBeNull();
+});
+
+test.each([
+  ['refused', () => respond({ error: 'This plan has a step not yet advanced; advance every step before finishing the plan.' }, 409), 'This plan has a step not yet advanced'],
+  ['unknown', () => respond({ error: 'Internal server error' }, 500), 'it is not known whether that was saved'],
+])('a Finish that is %s says so beside the button and does not claim the plan is finished', async (_kind, write, said) => {
+  serve(plans(ALL_ADVANCED), write);
+  const block = await open();
+  fireEvent.click(within(block).getByRole('button', { name: 'Finish this plan' }));
+  await act(async () => { fireEvent.click(within(block).getByRole('button', { name: 'Yes, finish' })); });
+  expect(writes).toHaveLength(1);
+  expect(within(block).getByRole('alert').textContent).toContain(said);
+  expect(within(block).queryByRole('status')).toBeNull();
+  expect(within(block).queryByText(/This plan is finished/)).toBeNull();
+  expect(within(block).getByRole('button', { name: 'Finish this plan' })).toBeTruthy();
+});
