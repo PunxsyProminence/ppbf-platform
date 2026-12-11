@@ -30,7 +30,7 @@ type BlockTarget = {
   sanctioning_body: string | null;
   status: 'planned' | 'completed' | 'cancelled';
 };
-type AthletePlanBlock = PlanBlock & { target?: BlockTarget | null };
+type AthletePlanBlock = PlanBlock & { target?: BlockTarget | null; target_unreadable?: boolean };
 
 const TARGET_KIND_LABEL: Record<BlockTarget['kind'], string> = {
   competition: 'Competition',
@@ -120,6 +120,13 @@ export default function AthleteDevelopmentBlocksPage() {
               })}
             </ul>
           </section>
+        )}
+
+        {/* 21B-F2: the plan is shown; only the event is missing. */}
+        {state === 'loaded' && blocks.some((block) => block.target_unreadable) && (
+          <p className="t-body m-0" role="status">
+            The event this plan is working toward could not be read right now. Reload to try again.
+          </p>
         )}
 
         <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
