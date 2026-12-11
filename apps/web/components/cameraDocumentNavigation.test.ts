@@ -287,17 +287,30 @@ test('signing out does not lose the logout request to the unload', () => {
    * session -- "logout" that leaves the session alive, which is the defect
    * the credentials note in both files already exists to prevent.
    */
-  for (const name of ['GlobalRoleHeader.tsx', 'CardCatalog.tsx']) {
-    const source = readFileSync(path.join(WEB, 'components', name), 'utf8');
-    // Matched on the line, not with a balanced-paren regex: the URL contains
-    // `${apiBase()}` and its closing paren would end the match early.
-    const logout = source
-      .split(/\r?\n/)
-      .filter((line) => line.includes('auth/logout') && line.includes('fetch('));
-    expect(logout).toHaveLength(1);
-    expect(logout[0]).toContain('keepalive: true');
-    expect(logout[0]).toContain("credentials: 'include'");
-  }
+  const logoutLines = (source: string) => source
+    .split(/\r?\n/)
+    .filter((line) => line.includes('auth/logout') && line.includes('fetch('));
+
+  const catalog = readFileSync(path.join(WEB, 'components', 'CardCatalog.tsx'), 'utf8');
+  // Matched on the line, not with a balanced-paren regex: the URL contains
+  // `${apiBase()}` and its closing paren would end the match early.
+  const logout = logoutLines(catalog);
+  expect(logout).toHaveLength(1);
+  expect(logout[0]).toContain('keepalive: true');
+  expect(logout[0]).toContain("credentials: 'include'");
+
+  /* The session bar's Logout now waits for the answer through endThisSession
+     (review 21G-F3, SIGNOUT-1), so its request is the helper's: the bar goes
+     through it, and the helper's request carries both. */
+  const header = readFileSync(path.join(WEB, 'components', 'GlobalRoleHeader.tsx'), 'utf8');
+  expect(header).toMatch(/import \{ endThisSession \} from ["']@\/src\/lib\/signOut["'];/);
+  expect(header).toContain('await endThisSession(');
+  expect(logoutLines(header)).toHaveLength(0);
+  const helper = readFileSync(path.join(WEB, 'src', 'lib', 'signOut.ts'), 'utf8');
+  const start = helper.indexOf('/api/pilot/auth/logout');
+  const request = helper.slice(start, helper.indexOf('});', start));
+  expect(request).toContain('keepalive: true');
+  expect(request).toContain("credentials: 'include'");
 });
 
 test('an upload in flight is not silently thrown away by the exits we just hardened', () => {
