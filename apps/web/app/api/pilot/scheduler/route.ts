@@ -477,8 +477,9 @@ function decorateClasses(
  *
  * ACCOUNT IDENTIFIERS, on every collection. classes carries
  * scheduled_by_account_id, coach_account_id and covering_coach_account_id --
- * and classes is the ONE collection deliberately not row-filtered, because a
- * family browses the whole catalogue to register against it. So every class
+ * and classes is the ONE collection deliberately not row-filtered (bar
+ * another family's private session, familyClasses), because a family browses
+ * the whole catalogue to register against it. So every class
  * in the organization arrived at a family carrying three staff identifiers.
  * registrations adds requested_by_account_id and parent_reviewer_account_id;
  * coaching_requests adds requested_by_account_id and
@@ -518,9 +519,10 @@ function decorateClasses(
  *                       unresolved; flagged rather than guessed at.
  *   the class catalogue itself  Not filtered here. A family browses it to
  *                       register against it; narrowing it is a product
- *                       decision, not a privacy one. The one narrowing made
- *                       (a cancelled class that has ended, lane LC) is in
- *                       familyView.
+ *                       decision, not a privacy one. Two narrowings are
+ *                       made: a cancelled class that has ended (lane LC, in
+ *                       familyView), and another family's private session
+ *                       (SCHED-1 22B-F1, Q3 = A, in familyClasses).
  */
 function isFamilyReader(actor: SchedulerActor): boolean {
   return actor.role === 'parent' || actor.role === 'athlete';
@@ -1274,7 +1276,13 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'This class has ended.' }, { status: 409 });
       }
       // SCHED-1 22B-F1 (Overwatch Q3 = A, (a)): read under the class row lock.
+      // A family answers the words only for its own athlete's session; for
+      // another family's, which it cannot read (b), it hears an unknown class.
       if (result.outcome === 'private_session') {
+        const familyReads = actor.role === 'athlete'
+          ? Boolean(actor.athleteId) && result.sessionAthleteId === actor.athleteId
+          : actor.role !== 'parent' || (await getParentAthleteIds(actor)).includes(result.sessionAthleteId ?? '');
+        if (!familyReads) throw new Error('Missing class record');
         return NextResponse.json({ error: 'This is a private session. It takes no other bookings.' }, { status: 409 });
       }
       // A duplicate registration is a caller-visible conflict, not a server

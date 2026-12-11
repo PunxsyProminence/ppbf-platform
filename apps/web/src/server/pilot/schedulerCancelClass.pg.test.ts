@@ -1328,7 +1328,7 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
           requested_by_role: 'coach', requested_by_account_id: COACH_ID, parent_reviewed: false,
           created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
         });
-        expect(other).toEqual({ outcome: 'private_session' });
+        expect(other).toEqual({ outcome: 'private_session', sessionAthleteId: ATHLETE_ID });
         expect(await sessionRegistrations(client)).toHaveLength(1);
 
         // A second approval of the same request books nothing more.
@@ -1372,7 +1372,8 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
 
         // (a) and (b) for another family: a guardian linked only to the other
         // athlete neither sees it nor books their child onto it, and neither
-        // does that athlete themself.
+        // does that athlete themself. Each hears exactly what an unknown class
+        // id gets, so the refusal does not confirm a session they cannot read.
         await client.query(
           `insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, 'parent-other', $2, 'Other Guardian')`,
           [ORG_ID, PARENT_ACCOUNT_ID],
@@ -1383,9 +1384,14 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
         );
         callAs(PARENT_ACCOUNT_ID, 'parent');
         expect(await readClasses()).toEqual([CLASS_ID]);
-        expect(await post({ action: 'register_class', class_id: classId, athlete_id: OTHER_ATHLETE_ID }))
-          .toEqual({ status: 409, body: { error: 'This is a private session. It takes no other bookings.' } });
+        const unknownForParent = await post({ action: 'register_class', class_id: 'class-nobody-has', athlete_id: OTHER_ATHLETE_ID });
+        expect(unknownForParent.status).toBe(400);
+        expect(await post({ action: 'register_class', class_id: classId, athlete_id: OTHER_ATHLETE_ID })).toEqual(unknownForParent);
         callAs('acct-athlete-2', 'athlete', OTHER_ATHLETE_ID);
+        const unknownForAthlete = await post({ action: 'register_class', class_id: 'class-nobody-has' });
+        expect(await post({ action: 'register_class', class_id: classId })).toEqual(unknownForAthlete);
+        // The session's own athlete hears the words.
+        callAs(ATHLETE_ACCOUNT_ID, 'athlete', ATHLETE_ID);
         expect(await post({ action: 'register_class', class_id: classId }))
           .toEqual({ status: 409, body: { error: 'This is a private session. It takes no other bookings.' } });
         // The control: the same guardian books the same child onto the ordinary class.

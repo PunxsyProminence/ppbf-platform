@@ -444,7 +444,7 @@ export type RegisterForClassOutcome =
   | { outcome: 'class_not_found' }
   | { outcome: 'class_cancelled' }
   | { outcome: 'class_ended' }
-  | { outcome: 'private_session' }
+  | { outcome: 'private_session'; sessionAthleteId: string | null }
   | { outcome: 'already_registered' }
   | { outcome: 'training_hold'; holdId: string; athleteExplanation: string; liftConditionText: string }
   | { outcome: 'registered' | 'waitlisted'; registrationId: string; membershipFlags: MembershipFlag[] };
@@ -468,11 +468,16 @@ export async function registerForClassTransactionally(
   return withTransaction(async (client) => {
     // `ended` on the database's clock, read under the lock, as cancelSchedulerClass
     // reads the start (SCHED-1, 20A-F2).
-    const classResult = await client.query<{ capacity: number; status: string; ended: boolean; coaching_request_id: string | null }>(
-      `select capacity, status, end_at <= now() as ended, coaching_request_id
-       from pilot.scheduler_classes
-       where organization_id = $1 and class_id = $2
-       for update`,
+    const classResult = await client.query<{
+      capacity: number; status: string; ended: boolean; coaching_request_id: string | null; session_athlete_id: string | null;
+    }>(
+      `select capacity, status, end_at <= now() as ended, coaching_request_id,
+              (select request.athlete_id from pilot.scheduler_coaching_requests request
+                where request.organization_id = c.organization_id
+                  and request.request_id = c.coaching_request_id) as session_athlete_id
+       from pilot.scheduler_classes c
+       where c.organization_id = $1 and c.class_id = $2
+       for update of c`,
       [organizationId, classId],
     );
     const classRow = classResult.rows[0];
@@ -487,8 +492,10 @@ export async function registerForClassTransactionally(
     // A private session booked by approving a coaching request takes no other
     // booking (SCHED-1 22B-F1, Overwatch Q3 = A): its one registration was made
     // by the approval. Nobody can be waitlisted on it, so a cancel promotes nobody.
+    // sessionAthleteId lets the route answer a family that cannot read the
+    // session as it answers an unknown class.
     if (classRow.coaching_request_id) {
-      return { outcome: 'private_session' };
+      return { outcome: 'private_session', sessionAthleteId: classRow.session_athlete_id };
     }
 
     // #82 STOP: an active 'all_training' hold refuses the registration

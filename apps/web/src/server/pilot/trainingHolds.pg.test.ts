@@ -249,6 +249,12 @@ beforeAll(async () => {
     path.join(INFRA_DIR, 'pilot_slice_postgres_shadow_decision_loop_migration.sql'),
     'utf8',
   );
+  // scheduler_classes.coaching_request_id: registration reads the private-session
+  // mark under its row lock (SCHED-1 22B-F1), so the floor has the column.
+  baseSchemaSql += await fs.readFile(
+    path.join(INFRA_DIR, 'pilot_slice_postgres_scheduler_class_coaching_request_migration.sql'),
+    'utf8',
+  );
   migrationSql = await fs.readFile(path.join(INFRA_DIR, MIGRATION_FILE), 'utf8');
 
   const runnerModule = await nativeDynamicImport(pathToFileURL(MIGRATION_RUNNER_PATH).href);

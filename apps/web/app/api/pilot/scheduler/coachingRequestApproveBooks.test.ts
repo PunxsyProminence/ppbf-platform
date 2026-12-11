@@ -380,12 +380,36 @@ describe('a private session stays with the approved athlete and coach (Q3 = A)',
 
   test('(a) register_class on a private session is refused in words', async () => {
     mockRequirePrincipal.mockResolvedValue(principal('coach', { accountId: 'acct-coach-2' }));
-    (registerForClassTransactionally as jest.Mock).mockResolvedValueOnce({ outcome: 'private_session' });
+    (registerForClassTransactionally as jest.Mock).mockResolvedValueOnce({ outcome: 'private_session', sessionAthleteId: 'ath-1' });
 
     const response = await post({ action: 'register_class', class_id: 'class-private', athlete_id: 'ath-1' });
 
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({ error: 'This is a private session. It takes no other bookings.' });
+  });
+
+  test('(a)(b) another family is refused as an unknown class would be; the session\'s own family hears the words', async () => {
+    const register = async (athleteId: string, outcome: Record<string, unknown>) => {
+      (registerForClassTransactionally as jest.Mock).mockResolvedValueOnce(outcome);
+      const response = await post({ action: 'register_class', class_id: 'class-private', athlete_id: athleteId });
+      return { status: response.status, body: await response.json() };
+    };
+    const privateOf = (athleteId: string) => ({ outcome: 'private_session', sessionAthleteId: athleteId });
+
+    mockRequirePrincipal.mockResolvedValue(principal('parent', { accountId: 'acct-parent-2' }));
+    (guardianAthleteIds as jest.Mock).mockResolvedValue(['ath-2']);
+    const unknown = await register('ath-2', { outcome: 'class_not_found' });
+    expect(unknown.status).toBe(400);
+    expect(await register('ath-2', privateOf('ath-1'))).toEqual(unknown);
+
+    mockRequirePrincipal.mockResolvedValue(principal('athlete', { accountId: 'acct-ath-2', athleteId: 'ath-2' }));
+    expect(await register('ath-2', privateOf('ath-1'))).toEqual(await register('ath-2', { outcome: 'class_not_found' }));
+
+    const words = { status: 409, body: { error: 'This is a private session. It takes no other bookings.' } };
+    expect(await register('ath-2', privateOf('ath-2'))).toEqual(words);
+    mockRequirePrincipal.mockResolvedValue(principal('parent', { accountId: 'acct-parent' }));
+    (guardianAthleteIds as jest.Mock).mockResolvedValue(['ath-1', 'ath-2']);
+    expect(await register('ath-2', privateOf('ath-1'))).toEqual(words);
   });
 
   test.each(['coach', 'organization_admin'])('(c) a %s cannot cover a private session; nothing is written', async (role) => {
