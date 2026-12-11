@@ -676,7 +676,8 @@ export function AthleteScheduleView() {
     } catch {
       setCancelAnswer({ ok: false, words: 'That did not go through. Check your sessions before trying again.' });
     } finally {
-      setCancelBusy(false);
+      // Busy until the re-read lands (the read effect clears it), so the old
+      // row's button cannot send a second cancel meanwhile.
       setReadAttempt((n) => n + 1);
     }
   };
@@ -692,8 +693,10 @@ export function AthleteScheduleView() {
         }
         // "Upcoming" is measured from the moment of the read, not re-taken on every render.
         if (live) setRead({ state: 'ready', classes: payload.classes, registrations: payload.registrations, readAt: Date.now() });
+        if (live) setCancelBusy(false);
       } catch {
         if (live) setRead({ state: 'failed' });
+        if (live) setCancelBusy(false);
       }
     })();
     return () => {
@@ -708,6 +711,10 @@ export function AthleteScheduleView() {
     // Never an empty list: an unread schedule and an empty one mean opposite things.
     return (
       <div className="space-y-[var(--s3)]">
+        {/* A cancel's answer stays said even when the read after it fails. */}
+        {cancelAnswer ? (
+          <p className="t-body" role={cancelAnswer.ok ? 'status' : 'alert'}>{cancelAnswer.words}</p>
+        ) : null}
         <p className="t-body" role="alert">Your schedule could not be loaded.</p>
         <button
           type="button"

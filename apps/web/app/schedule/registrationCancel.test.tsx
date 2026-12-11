@@ -214,3 +214,28 @@ test('Register leaves a class that ends while the page is open (20A-F2)', async 
 
   expect(register()).toBeNull();
 });
+
+test('a cancelled booking offers no parent review: there is nothing left to review (review of PR a)', async () => {
+  install([
+    registration('reg-gone', 'class-other', 'cancelled', false),
+    registration('reg-later', 'class-later', 'registered', true),
+  ]);
+  // A guardian reads it: only a parent or the office is offered the review.
+  const athleteFetch = global.fetch as jest.Mock;
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/api/pilot/auth/session')) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ authenticated: true, role: 'parent', athlete_id: null }) } as Response);
+    }
+    if (url.endsWith('/api/pilot/athletes/list')) {
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ items: [{ athlete_id: 'athlete-1', full_name: 'Sam Lee' }] }) } as Response);
+    }
+    return athleteFetch(input, init);
+  }) as unknown as typeof fetch;
+  await renderPage();
+
+  const review = (line: string) =>
+    [...recordRow(line).querySelectorAll('button')].find((b) => /Mark Parent Reviewed/.test(b.textContent ?? '')) ?? null;
+  expect(review('Registration cancelled: Sam Lee, Saturday Sparring')).toBeNull();
+  expect(review('Sam Lee is registered for Evening Fundamentals')).not.toBeNull();
+});

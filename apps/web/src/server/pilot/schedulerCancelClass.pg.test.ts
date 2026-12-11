@@ -898,6 +898,32 @@ describe('SCHED-1: a family cancels a registration; an ended class takes none', 
     }
   });
 
+  test("a booking the register already marks is not cancelled: no mark is left without its registration", async () => {
+    const client = await freshDatabase('sc_marked');
+    try {
+      await register(ATHLETE_ID, 'reg-a1');
+      const now = new Date().toISOString();
+      await upsertSchedulerAttendance(ORG_ID, {
+        attendance_id: 'att-1',
+        class_id: CLASS_ID,
+        athlete_id: ATHLETE_ID,
+        status: 'present',
+        method: 'self',
+        checked_in_by_role: 'athlete',
+        checked_in_by_account_id: ATHLETE_ACCOUNT_ID,
+        note: '',
+        checked_in_at: now,
+        updated_at: now,
+      });
+      const before = await classHistory(client);
+
+      expect(await cancel('reg-a1')).toEqual({ outcome: 'already_marked' });
+      expect(await classHistory(client)).toEqual(before);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('a full class with nobody waiting reads open again', async () => {
     const client = await freshDatabase('sc_reopen');
     try {
@@ -974,6 +1000,32 @@ describe('SCHED-1: a family cancels a registration; an ended class takes none', 
       expect(result).toMatchObject({ promoted: { registrationId: 'reg-c1', athleteId: THIRD_ATHLETE_ID } });
       expect((await row(client, 'reg-b1')).status).toBe('waitlisted');
       expect((await row(client, 'reg-c1')).status).toBe('registered');
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a deleted athlete on the waitlist is passed over for the next one waiting', async () => {
+    const client = await freshDatabase('sc_promote_deleted');
+    try {
+      await client.query(
+        `insert into pilot.athletes (organization_id, athlete_id, full_name, dob, weight_class, gym_status, emergency_contact, active_flag, coach_id, created_at, updated_at)
+         values ($1, $2, 'Third Athlete', '2010-01-02', 'fly', 'active', 'contact', true, $3, now(), now())`,
+        [ORG_ID, THIRD_ATHLETE_ID, COACH_ID],
+      );
+      await setCapacity(client, 1);
+      await register(ATHLETE_ID, 'reg-a1');
+      await register(OTHER_ATHLETE_ID, 'reg-b1');
+      await register(THIRD_ATHLETE_ID, 'reg-c1');
+      await client.query(
+        `update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`,
+        [ORG_ID, OTHER_ATHLETE_ID],
+      );
+
+      const result = await cancel('reg-a1');
+
+      expect(result).toMatchObject({ promoted: { registrationId: 'reg-c1', athleteId: THIRD_ATHLETE_ID } });
+      expect((await row(client, 'reg-b1')).status).toBe('waitlisted');
     } finally {
       await client.end();
     }
@@ -1058,13 +1110,13 @@ describe('SCHED-1: a family cancels a registration; an ended class takes none', 
       }
     });
 
-    test('a coach is refused and nothing changes', async () => {
+    test('a coach is refused with the 404 an unknown id gets, and nothing changes', async () => {
       const client = await freshDatabase('sc_route_coach');
       try {
         await register(ATHLETE_ID, 'reg-a1');
         asCaller(COACH_ID, 'coach');
 
-        expect((await post({ action: 'cancel_registration', registration_id: 'reg-a1' })).status).toBe(403);
+        expect(await post({ action: 'cancel_registration', registration_id: 'reg-a1' })).toEqual({ status: 404, body: { error: 'Not found' } });
         expect((await row(client, 'reg-a1')).status).toBe('registered');
       } finally {
         await client.end();

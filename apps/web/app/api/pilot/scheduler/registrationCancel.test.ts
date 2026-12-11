@@ -220,12 +220,13 @@ describe('cancel_registration: who may cancel (Q1 = A)', () => {
     expect(mockAudit).not.toHaveBeenCalled();
   });
 
-  test.each(['coach', 'organization_admin', 'admin'])('%s gets no cancel: refused before any row is read', async (role) => {
+  test.each(['coach', 'organization_admin', 'admin'])('%s gets no cancel: refused before any row is read, the same 404 as an unknown id', async (role) => {
     mockRequirePrincipal.mockResolvedValue(principal(role));
 
     const res = await cancelRequest();
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'Not found' });
     expect(mockGetRegistration).not.toHaveBeenCalled();
     expect(mockCancel).not.toHaveBeenCalled();
     expect(mockAudit).not.toHaveBeenCalled();
@@ -256,6 +257,7 @@ describe('cancel_registration: what the database refuses', () => {
     ['class_started', 409, 'This class has already started.'],
     ['class_cancelled', 409, 'This class was cancelled.'],
     ['already_cancelled', 409, 'This registration is already cancelled.'],
+    ['already_marked', 409, 'This class register already has a mark for this booking, so it cannot be cancelled. Ask your coach.'],
   ])('%s answers %i with its own words, and no audit row', async (outcome, status, words) => {
     mockRequirePrincipal.mockResolvedValue(athlete());
     mockCancel.mockResolvedValue({ outcome });
@@ -339,9 +341,13 @@ describe('GET tells a family reader which registrations it may cancel', () => {
         registrationRow({ registration_id: 'reg-gone', class_id: 'class-later', status: 'cancelled' }),
       ],
       coaching_requests: [],
-      attendance: [],
+      attendance: marks,
     });
   }
+  let marks: unknown[] = [];
+  beforeEach(() => {
+    marks = [];
+  });
 
   test.each([['the athlete', athlete], ['a guardian', guardian]])('%s: only a live booking on a class still to start', async (_who, who) => {
     mockRequirePrincipal.mockResolvedValue(who());
@@ -390,5 +396,20 @@ describe('GET tells a family reader which registrations it may cancel', () => {
 
     expect(payload.registrations.length).toBeGreaterThan(0);
     for (const row of payload.registrations) expect(row).not.toHaveProperty('can_cancel');
+  });
+
+  test('a booking the register already holds a mark for is not cancellable (review of PR a)', async () => {
+    mockRequirePrincipal.mockResolvedValue(athlete());
+    marks = [{
+      attendance_id: 'att-1', class_id: 'class-later', athlete_id: 'ath-mine', status: 'present', method: 'self',
+      checked_in_by_role: 'athlete', checked_in_by_account_id: 'acct-athlete', note: '', checked_in_at: 'now', updated_at: 'now',
+    }];
+    arrange();
+
+    const payload = await (await GET(new NextRequest('http://localhost/api/pilot/scheduler'))).json();
+    const later = (payload.registrations as Array<{ registration_id: string; can_cancel: boolean }>)
+      .find((row) => row.registration_id === 'reg-later');
+
+    expect(later?.can_cancel).toBe(false);
   });
 });

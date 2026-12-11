@@ -586,6 +586,7 @@ export type CancelRegistrationOutcome =
   | { outcome: 'class_cancelled' }
   | { outcome: 'class_started' }
   | { outcome: 'already_cancelled' }
+  | { outcome: 'already_marked' }
   | {
     outcome: 'cancelled';
     classId: string;
@@ -646,6 +647,18 @@ export async function cancelSchedulerRegistration(
     const row = current.rows[0];
     if (!row) return { outcome: 'not_found' };
     if (row.status !== 'registered' && row.status !== 'waitlisted') return { outcome: 'already_cancelled' };
+    // A booking the class register already holds a mark for (the family's own
+    // same-day "I'm here", or a coach's mark) is not cancelled: every mark stays
+    // backed by a registration, the rule attendance_checkin keeps for family
+    // marks (route.ts, "Attendance is only recordable for a registered
+    // athlete"). Nothing is deleted. (SCHED-1 review of PR a.)
+    const marked = await client.query(
+      `select 1 from pilot.scheduler_attendance
+        where organization_id = $1 and class_id = $2 and athlete_id = $3
+        limit 1`,
+      [organizationId, classId, row.athlete_id],
+    );
+    if (marked.rows.length > 0) return { outcome: 'already_marked' };
     const previousStatus = row.status;
 
     await client.query(

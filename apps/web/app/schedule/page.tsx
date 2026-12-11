@@ -1851,7 +1851,9 @@ export default function SchedulerPage() {
                             {confirmCancelRegistrationId === item.registration_id ? 'Press again to cancel' : 'Cancel registration'}
                           </button>
                         ) : null}
-                        {item.parent_review_applies !== false && roleCanManageParents(role) && !item.parent_reviewed ? (
+                        {/* Nothing to review on a booking that was cancelled (SCHED-1 review of PR a). */}
+                        {item.parent_review_applies !== false && roleCanManageParents(role) && !item.parent_reviewed
+                          && item.status !== 'cancelled' ? (
                           <button
                             type="button"
                             onClick={() =>

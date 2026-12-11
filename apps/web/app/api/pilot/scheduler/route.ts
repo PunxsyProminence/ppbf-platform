@@ -547,8 +547,11 @@ function canCancelRegistration(
   row: Pick<SchedulerRegistration, 'status' | 'class_id'>,
   classItem: Pick<SchedulerClass, 'status' | 'start_at'> | undefined,
   nowMs: number,
+  marked: boolean,
 ): boolean {
   if (row.status !== 'registered' && row.status !== 'waitlisted') return false;
+  // A booking with a mark on the class register stays (cancelSchedulerRegistration).
+  if (marked) return false;
   if (!classItem || classItem.status === 'cancelled') return false;
   const startsMs = parseInstantAsGymTime(classItem.start_at)?.getTime();
   return startsMs !== undefined && startsMs > nowMs;
@@ -558,9 +561,10 @@ function familyRegistration(
   row: SchedulerRegistration,
   classItem: Pick<SchedulerClass, 'status' | 'start_at'> | undefined,
   nowMs: number,
+  marked: boolean,
 ): FamilyRegistration {
   return {
-    can_cancel: canCancelRegistration(row, classItem, nowMs),
+    can_cancel: canCancelRegistration(row, classItem, nowMs, marked),
     registration_id: row.registration_id,
     class_id: row.class_id,
     athlete_id: row.athlete_id,
@@ -798,8 +802,14 @@ export async function GET(request: NextRequest) {
     ]);
     const classById = new Map(filtered.classes.map((item) => [item.class_id, item]));
     const readAtMs = Date.now();
+    const markedKeys = new Set(filtered.attendance.map((row) => `${row.class_id}\u0000${row.athlete_id}`));
     const registrations = (family
-      ? filtered.registrations.map((row) => familyRegistration(row, classById.get(row.class_id), readAtMs))
+      ? filtered.registrations.map((row) => familyRegistration(
+        row,
+        classById.get(row.class_id),
+        readAtMs,
+        markedKeys.has(`${row.class_id}\u0000${row.athlete_id}`),
+      ))
       : filtered.registrations).map((row) => ({
       ...row,
       parent_review_applies: !adults.has(row.athlete_id),
@@ -1249,9 +1259,11 @@ export async function POST(request: NextRequest) {
 
     if (action === 'cancel_registration') {
       // Who may: canCancelRegistration's comment. Staff never had a cancel and
-      // this adds none (Q1 = A); they are refused before any row is read.
+      // this adds none; they are refused before any row is read, with the same
+      // answer as an unknown id (Overwatch GO, Q1 = A: "a refusal returns the
+      // same hiddenNotFound as an unknown id").
       if (actor.role !== 'athlete' && actor.role !== 'parent') {
-        throw new Error('Forbidden: only the athlete or their guardian can cancel a class registration');
+        return hiddenNotFound();
       }
       const registrationId = requiredString(body.registration_id, 'registration_id');
 
@@ -1284,6 +1296,12 @@ export async function POST(request: NextRequest) {
       }
       if (result.outcome === 'already_cancelled') {
         return NextResponse.json({ error: 'This registration is already cancelled.' }, { status: 409 });
+      }
+      if (result.outcome === 'already_marked') {
+        return NextResponse.json(
+          { error: 'This class register already has a mark for this booking, so it cannot be cancelled. Ask your coach.' },
+          { status: 409 },
+        );
       }
 
       await auditSchedulerEvent({

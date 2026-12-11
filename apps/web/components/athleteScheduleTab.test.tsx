@@ -286,6 +286,59 @@ describe('AthleteScheduleView: cancel a booking', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('This class has already started.');
   });
 
+  test('the button leaves a class that starts while the tab is open', async () => {
+    // Every timer faked here, so the view's 15-second clock can be moved on.
+    jest.useFakeTimers({ now: NOW });
+    serve([{ registration_id: 'r1', class_id: 's', status: 'registered', can_cancel: true }], [
+      { ...klass('s', 0), title: 'Starts Soon', start_at: new Date(NOW + 60_000).toISOString(), end_at: new Date(NOW + HOUR).toISOString() },
+    ]);
+    render(<AthleteScheduleView />);
+    const mine = await waitFor(() => section('Your sessions'));
+    expect(cancelIn(mine)).not.toBeNull();
+
+    await act(async () => {
+      jest.setSystemTime(NOW + 61_000);
+      jest.advanceTimersByTime(15_000);
+    });
+
+    expect(cancelIn(mine)).toBeNull();
+    expect(within(mine).getByText('Starts Soon')).toBeInTheDocument();
+  });
+
+  test('a cancel answer stays said when the read after it fails, and no second cancel goes while it reads', async () => {
+    let reads = 0;
+    let releaseSecondRead: (() => void) | null = null;
+    fetchMock.mockImplementation((_url: unknown, init?: RequestInit) => {
+      if (init?.method === 'POST') return respond({ ok: true, status: 'cancelled' });
+      reads += 1;
+      if (reads === 1) {
+        return respond({ ok: true, classes: [klass('b', 6, { title: 'Sparring Basics' })], registrations: [{ registration_id: 'r1', class_id: 'b', status: 'registered', can_cancel: true }] });
+      }
+      return new Promise<Response>((resolve) => {
+        releaseSecondRead = () => resolve({ ok: false, status: 500, json: () => Promise.resolve({ ok: false }) } as Response);
+      });
+    });
+    render(<AthleteScheduleView />);
+    const mine = await waitFor(() => section('Your sessions'));
+    await act(async () => {
+      fireEvent.click(cancelIn(mine) as HTMLElement);
+    });
+    await act(async () => {
+      fireEvent.click(cancelIn(mine) as HTMLElement);
+    });
+    await waitFor(() => expect(reads).toBe(2));
+    // The re-read is in flight: the old row's button cannot send again.
+    expect(cancelIn(mine)).toBeDisabled();
+
+    await act(async () => {
+      releaseSecondRead?.();
+    });
+
+    expect(await screen.findByText('Your schedule could not be loaded.')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Booking cancelled.');
+    expect(posts()).toHaveLength(1);
+  });
+
   test('no Cancel where the scheduler says no, on a class the gym cancelled, or once the class has started', async () => {
     serve(
       [
