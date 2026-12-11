@@ -1,9 +1,11 @@
 'use client';
 
-import React, { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import React, { type FormEvent, useCallback, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDateTime } from '@/src/lib/gymTime';
+
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 /*
  * BASE-05 Slice 1: the athlete's own attempt log.
@@ -88,6 +90,18 @@ function formatWhen(iso: string): string {
   return formatGymDateTime(iso) ?? iso;
 }
 
+// CAPS-1: the log reads the newest page and "Show older" reads the page before
+// the oldest row held. A re-read (return to the screen, or after a save) reads
+// the newest rows again down to the oldest row already held, so a return never
+// throws away what was scrolled to and a coach's review of an older row shows.
+const REREAD_PAGE = 200;
+const REREAD_MAX_PAGES = 10;
+
+function isOlder(a: AthleteAttemptRecord, than: AthleteAttemptRecord): boolean {
+  if (a.attempted_at !== than.attempted_at) return a.attempted_at < than.attempted_at;
+  return a.attempt_id < than.attempt_id;
+}
+
 async function readError(response: Response, fallback: string): Promise<string> {
   const payload = (await response.json().catch(() => null)) as { error?: unknown } | null;
   return typeof payload?.error === 'string' && payload.error.trim() !== '' ? payload.error : fallback;
@@ -137,39 +151,87 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const load = useCallback(async () => {
-    if (!athleteId) return;
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const response = await fetch(
-        `${apiBase()}/api/pilot/training-attempts?athlete_id=${encodeURIComponent(athleteId)}`,
-        { method: 'GET', credentials: 'include' },
-      );
-      if (!response.ok) {
-        // Always the same fixed sentence, with the server's reason attached
-        // when it gave one -- never the reason alone, which could read as if
-        // the list were the problem rather than the read.
-        const reason = await readError(response, '');
-        throw new Error(reason ? `Could not load your attempts (${reason})` : 'Could not load your attempts');
-      }
-      const payload = (await response.json().catch(() => null)) as { items?: unknown } | null;
-      if (!payload || !Array.isArray(payload.items)) {
-        throw new Error('Could not load your attempts');
-      }
-      setItems(payload.items as AthleteAttemptRecord[]);
-    } catch (error) {
-      setItems([]);
-      setLoadError(error instanceof Error && error.message ? error.message : 'Could not load your attempts');
-    } finally {
-      setLoading(false);
+  const itemsRef = useRef<AthleteAttemptRecord[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
+
+  const showItems = useCallback((next: AthleteAttemptRecord[], more: boolean) => {
+    itemsRef.current = next;
+    setItems(next);
+    setHasMore(more);
+  }, []);
+
+  const fetchPage = useCallback(async (signal: AbortSignal | undefined, before?: AthleteAttemptRecord, limit?: number) => {
+    const cursor = (limit ? `&limit=${limit}` : '') + (before
+      ? `&before_at=${encodeURIComponent(before.attempted_at)}&before_id=${encodeURIComponent(before.attempt_id)}`
+      : '');
+    const response = await fetch(
+      `${apiBase()}/api/pilot/training-attempts?athlete_id=${encodeURIComponent(athleteId ?? '')}${cursor}`,
+      { method: 'GET', credentials: 'include', signal },
+    );
+    if (!response.ok) {
+      // Always the same fixed sentence, with the server's reason attached
+      // when it gave one -- never the reason alone, which could read as if
+      // the list were the problem rather than the read.
+      const reason = await readError(response, '');
+      throw new Error(reason ? `Could not load your attempts (${reason})` : 'Could not load your attempts');
     }
+    const payload = (await response.json().catch(() => null)) as { items?: unknown; has_more?: unknown } | null;
+    if (!payload || !Array.isArray(payload.items)) {
+      throw new Error('Could not load your attempts');
+    }
+    return { items: payload.items as AthleteAttemptRecord[], hasMore: payload.has_more === true };
   }, [athleteId]);
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load();
-  }, [load]);
+  // The panel's own read (REREAD-1): newest page, merged over what is held.
+  // A failed re-read keeps the list on screen; only a first read that fails
+  // shows the error.
+  const read = useCallback(async (signal: AbortSignal) => {
+    if (!athleteId) return;
+    const first = itemsRef.current.length === 0;
+    if (first) setLoading(true);
+    try {
+      const target = itemsRef.current[itemsRef.current.length - 1];
+      let rows: AthleteAttemptRecord[] = [];
+      let more = false;
+      for (let i = 0; i < REREAD_MAX_PAGES; i += 1) {
+        const page = await fetchPage(signal, rows[rows.length - 1], target ? REREAD_PAGE : undefined);
+        if (signal.aborted) return;
+        rows = [...rows, ...page.items];
+        more = page.hasMore;
+        const last = rows[rows.length - 1];
+        if (!more || !last || !target || !isOlder(target, last)) break;
+      }
+      showItems(rows, more);
+      setLoadError(null);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (first) {
+        showItems([], false);
+        setLoadError(error instanceof Error && error.message ? error.message : 'Could not load your attempts');
+      }
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
+  }, [athleteId, fetchPage, showItems]);
+
+  const reload = useRereadOnReturn(read);
+
+  const showOlder = useCallback(async () => {
+    const oldest = itemsRef.current[itemsRef.current.length - 1];
+    if (!oldest || olderLoading) return;
+    setOlderLoading(true);
+    setOlderError(null);
+    try {
+      const page = await fetchPage(undefined, oldest);
+      showItems([...itemsRef.current, ...page.items], page.hasMore);
+    } catch {
+      setOlderError('Could not load older attempts');
+    } finally {
+      setOlderLoading(false);
+    }
+  }, [fetchPage, olderLoading, showItems]);
 
   const submit = useCallback(async (event: FormEvent) => {
     event.preventDefault();
@@ -218,14 +280,14 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
       setNote('');
       setSaved(true);
       // The list is the server's. Re-read it rather than appending locally.
-      await load();
+      reload();
     } catch (error) {
       setSaveError(error instanceof Error && error.message ? error.message : 'Attempt was not saved');
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [achieved, athleteId, load, metricKind, note, saving, target]);
+  }, [achieved, athleteId, reload, metricKind, note, saving, target]);
 
   const canRecord = Boolean(athleteId) && !saving && !loading;
 
@@ -322,7 +384,7 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
         {loadError && !loading && (
           <div className="space-y-[var(--s3)]">
             <p className="alert-title" role="alert">{loadError}</p>
-            <button type="button" onClick={() => void load()} className="btn btn--ghost min-h-[var(--tap)]">
+            <button type="button" onClick={() => reload()} className="btn btn--ghost min-h-[var(--tap)]">
               Try again
             </button>
           </div>
@@ -354,6 +416,19 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
               </li>
             ))}
           </ul>
+        )}
+        {!loading && !loadError && hasMore && (
+          <div className="space-y-[var(--s3)]">
+            {olderError && <p className="alert-title" role="alert">{olderError}</p>}
+            <button
+              type="button"
+              onClick={() => void showOlder()}
+              disabled={olderLoading}
+              className="btn btn--ghost min-h-[var(--tap)] disabled:opacity-50"
+            >
+              {olderLoading ? 'Loading…' : olderError ? 'Try again' : 'Show older'}
+            </button>
+          </div>
         )}
       </div>
     </section>

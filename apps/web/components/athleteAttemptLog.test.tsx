@@ -348,3 +348,94 @@ describe('one save per press (#1529)', () => {
     expect(postCalls()).toHaveLength(1);
   });
 });
+
+// CAPS-1: every attempt can be reached, and the log shows the other person's
+// changes after a return.
+describe('AthleteAttemptLog paging and return', () => {
+  // The note renders after a dot, in its own span.
+  const note = (text: string) => new RegExp(`· ${text}$`);
+  const all = Array.from({ length: 120 }, (_, i) => attempt({
+    attempt_id: `att-${String(i).padStart(3, '0')}`,
+    note: `row ${i}`,
+    // newest first: row 0 is the newest
+    attempted_at: new Date(Date.UTC(2026, 8, 7, 18, 0, 0) - i * 60000).toISOString(),
+  }));
+  let server: Array<Record<string, unknown>> = all;
+  let failNext = 0;
+
+  function pagedFetch() {
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://x');
+      fetchCalls.push({ url: String(input), method: 'GET', body: null });
+      if (failNext > 0) { failNext -= 1; return jsonResponse({ error: 'down' }, false); }
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      const beforeAt = url.searchParams.get('before_at');
+      const beforeId = url.searchParams.get('before_id');
+      const eligible = server.filter((r) => !beforeAt
+        || String(r.attempted_at) < beforeAt
+        || (String(r.attempted_at) === beforeAt && String(r.attempt_id) < String(beforeId)));
+      return jsonResponse({ items: eligible.slice(0, limit), has_more: eligible.length > limit });
+    }) as unknown as typeof fetch;
+  }
+
+  beforeEach(() => { server = all; failNext = 0; pagedFetch(); });
+
+  test('shows the newest 50, then Show older reaches the rest with none repeated', async () => {
+    render(<AthleteAttemptLog athleteId="ath_test" />);
+    await screen.findByText(note('row 0'));
+    expect(screen.queryByText(note('row 50'))).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    await screen.findByText(note('row 50'));
+    fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    await screen.findByText(note('row 119'));
+
+    expect(screen.getAllByRole('listitem')).toHaveLength(120);
+    expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+    const cursorCall = listCalls().find((c) => c.url.includes('before_id='));
+    expect(cursorCall?.url).toContain('before_id=att-049');
+  });
+
+  test('a failed Show older says so, keeps the rows, and Try again loads them', async () => {
+    render(<AthleteAttemptLog athleteId="ath_test" />);
+    await screen.findByText(note('row 0'));
+    failNext = 1;
+    fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    await screen.findByText('Could not load older attempts');
+    expect(screen.getByText(note('row 0'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText(note('row 50'));
+  });
+
+  test('on return it shows the coach\'s new review and a new attempt, and keeps the older rows loaded', async () => {
+    render(<AthleteAttemptLog athleteId="ath_test" />);
+    await screen.findByText(note('row 0'));
+    fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    await screen.findByText(note('row 60'));
+
+    server = [
+      attempt({ attempt_id: 'att-new', note: 'brand new', attempted_at: '2026-09-07T18:05:00.000Z' }),
+      ...all.map((r) => (r.attempt_id === 'att-055' ? { ...r, review_state: 'confirmed' } : r)),
+    ];
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+
+    await screen.findByText(note('brand new'));
+    expect(screen.getByText(note('row 60'))).toBeTruthy();
+    expect(screen.getAllByText('Coach confirmed this attempt.')).toHaveLength(1);
+  });
+
+  test('a failed re-read on return leaves the list on screen with no error', async () => {
+    render(<AthleteAttemptLog athleteId="ath_test" />);
+    await screen.findByText(note('row 0'));
+    failNext = 5;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+    expect(screen.getByText(note('row 0'))).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

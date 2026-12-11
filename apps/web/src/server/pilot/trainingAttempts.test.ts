@@ -3,6 +3,7 @@ import {
   DEFAULT_DIRECTION,
   computeMade,
   listAttempts,
+  listAttemptsPage,
   recordAttempt,
   recordReview,
 } from './trainingAttempts';
@@ -88,6 +89,44 @@ describe('listAttempts', () => {
     expect(sql).toContain('order by v.attempted_at desc');
     expect(sql).toContain('limit 200');
     expect(params).toEqual(['org-1', 'ath-1', 'reps']);
+  });
+});
+
+describe('listAttemptsPage (CAPS-1)', () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ attempt_id: `att-${i}` }));
+
+  test('reads one extra row to say older attempts remain, and returns only the page', async () => {
+    mockQuery.mockResolvedValue(rows(51));
+
+    const page = await listAttemptsPage('org-1', 'ath-1');
+
+    expect(page.items).toHaveLength(50);
+    expect(page.hasMore).toBe(true);
+    const [sql] = mockQuery.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('limit 51');
+  });
+
+  test('a short page has no more', async () => {
+    mockQuery.mockResolvedValue(rows(50));
+
+    expect((await listAttemptsPage('org-1', 'ath-1')).hasMore).toBe(false);
+  });
+
+  test('the cursor is a keyset on millisecond time then id, scoped to the org and athlete, with a clamped limit', async () => {
+    mockQuery.mockResolvedValue([]);
+
+    await listAttemptsPage('org-1', 'ath-1', {
+      metricKind: 'reps',
+      limit: 9999,
+      before: { attemptedAt: '2026-09-07T18:00:00.123Z', attemptId: 'att-7' },
+    });
+
+    const [sql, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('v.organization_id = $1 and v.athlete_id = $2');
+    expect(sql).toContain("(date_trunc('milliseconds', v.attempted_at), v.attempt_id) < ($4::timestamptz, $5::text)");
+    expect(sql).toContain("order by date_trunc('milliseconds', v.attempted_at) desc, v.attempt_id desc");
+    expect(sql).toContain('limit 201');
+    expect(params).toEqual(['org-1', 'ath-1', 'reps', '2026-09-07T18:00:00.123Z', 'att-7']);
   });
 });
 
