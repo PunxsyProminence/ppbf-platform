@@ -42,6 +42,7 @@ async function mountWith(reports: unknown[]) {
   global.fetch = jest.fn(async (input: unknown) => {
     const url = String(input);
     if (url.includes('/api/pilot/athletes/list')) return jsonResponse({ items: [] });
+    if (url.includes('/api/pilot/coach/shared-session-notes')) return jsonResponse({ ok: true, sharedNotes: [], truncated: false });
     if (url.includes('/api/pilot/coach/barrier-reports')) return jsonResponse({ ok: true, truncated: false, barrierReports: reports });
     return jsonResponse(HEALTHY_EMPTY);
   }) as unknown as typeof fetch;

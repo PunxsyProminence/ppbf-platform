@@ -40,7 +40,7 @@ import { handOffArrivalAthlete } from './decisionLoopArrival';
 export interface NeedsYouCount {
   /** Stable key, also the test id. */
   readonly key: string;
-  /** "Safety escalations", "Pain reports", "Family barrier reports", "Cards to verify". */
+  /** "Safety escalations", "Pain reports", "Family barrier reports", "Shared session notes", "Cards to verify". */
   readonly label: string;
   readonly state: 'loading' | 'error' | 'loaded';
   readonly count: number;
@@ -227,7 +227,8 @@ export default function CoachNeedsYouStrip({ counts, items, feeds, painWindowDay
                   ))}
                 </dl>
               )}
-              {currentItem.body && <p>{currentItem.body}</p>}
+              {/* pre-wrap: a note or report keeps the line breaks it was written with. */}
+              {currentItem.body && <p className="whitespace-pre-wrap">{currentItem.body}</p>}
               {currentItem.note && <p className="coach-floor-focus__quiet">{currentItem.note}</p>}
               {currentItem.acknowledge?.error && (
                 <p role="alert" className="coach-floor-focus__alert">{currentItem.acknowledge.error}</p>
@@ -291,9 +292,9 @@ export default function CoachNeedsYouStrip({ counts, items, feeds, painWindowDay
         <div className="coach-floor-focus__item" data-focus-kind="clear">
           <h3 className="t-command">{outsideStillOpen ? 'No report needs you right now' : 'Nothing needs you right now'}</h3>
           <p>
-            No pain report{painWindowDays ? ` in the last ${painWindowDays} days` : ''}, open escalation or
-            family barrier report for your athletes. That means nothing has been reported, not that everyone is
-            fine.
+            No pain report{painWindowDays ? ` in the last ${painWindowDays} days` : ''}, open escalation,
+            family barrier report or session note shared today for your athletes. That means nothing has been
+            reported, not that everyone is fine.
           </p>
         </div>
       )}

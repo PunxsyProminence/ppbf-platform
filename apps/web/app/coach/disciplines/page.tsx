@@ -49,6 +49,8 @@ function CoachDisciplines() {
 
   const [athleteId, setAthleteId] = useState('');
   const [athleteChoices, setAthleteChoices] = useState<AthleteChoice[]>([]);
+  const [rosterFailed, setRosterFailed] = useState(false);
+  const [rosterTry, setRosterTry] = useState(0);
   const [exposure, setExposure] = useState<Exposure[] | null>(null);
   const [participation, setParticipation] = useState<Participation[]>([]);
   const [lookupLoading, setLookupLoading] = useState(false);
@@ -79,19 +81,27 @@ function CoachDisciplines() {
   }, [load]);
 
   useEffect(() => {
+    const controller = new AbortController();
     void (async () => {
       try {
         const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, {
-          method: 'GET', credentials: 'include',
+          method: 'GET', credentials: 'include', signal: controller.signal,
         });
-        if (!response.ok) return;
+        if (!response.ok) throw new Error('roster read failed');
         const payload = (await response.json()) as { items?: AthleteChoice[] };
-        if (Array.isArray(payload.items)) setAthleteChoices(payload.items);
+        if (controller.signal.aborted) return;
+        // An answer with no list is an unreadable read, not an empty roster.
+        if (!Array.isArray(payload.items)) throw new Error('roster read unreadable');
+        setAthleteChoices(payload.items);
       } catch {
-        // The roster is a convenience only. Coaches can still enter an id.
+        if (controller.signal.aborted) return;
+        // A failed roster read says so and offers Retry; it must not look like
+        // an empty gym. Typing an id below still works meanwhile.
+        setRosterFailed(true);
       }
     })();
-  }, []);
+    return () => controller.abort();
+  }, [rosterTry]);
 
   const lookUp = useCallback(async (id: string) => {
     const trimmed = id.trim();
@@ -214,6 +224,20 @@ function CoachDisciplines() {
                   <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
                 ))}
               </datalist>
+              {rosterFailed && (
+                <div role="alert" className="mt-[var(--s2)] flex flex-wrap items-center gap-[var(--s3)]">
+                  <p className="text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">
+                    Your roster could not be loaded.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    onClick={() => { setRosterFailed(false); setRosterTry((n) => n + 1); }}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
             </div>
             <button
               type="button"
