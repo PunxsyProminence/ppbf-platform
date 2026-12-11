@@ -55,7 +55,7 @@ test('a session with no review draws nothing', async () => {
   render(<AthleteCoachReviews sessions={[{ sessionId: 's1' }]} />);
   await waitFor(() => expect(urls).toHaveLength(1));
   await new Promise((r) => setTimeout(r, 0));
-  expect(text()).not.toContain('Coach Reviews'.toLowerCase() + ' could');
+  expect(text()).not.toContain('Coach Reviews');
   expect(screen.queryByRole('alert')).toBeNull();
   expect(text()).not.toContain('Coach Dana');
 });
