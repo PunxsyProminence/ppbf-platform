@@ -1189,6 +1189,29 @@ describe('nothing survives a sign-out or an account change', () => {
     expect(readSaveQueue()).toEqual({ waiting: [], failed: [], notSent: 0, maybeSaved: 1, checking: 0 });
   });
 
+  test('a save the server refused with 401 is "not sent", not "may have been saved"', async () => {
+    const refused = scriptedSave('Ada Reyes: here', [answer(401)]);
+    await keepSave(refused.save);
+    await settle();
+    expect(refused.save.send).toHaveBeenCalledTimes(1);
+    prepareSaveQueue();
+    await settle();
+    expect(readSaveQueue().maybeSaved).toBe(0);
+    expect(readSaveQueue().notSent).toBe(1);
+  });
+
+  test('a resend refused with 401 stays "may have been saved": an earlier send may have landed', async () => {
+    const resent = scriptedSave('Ada Reyes: here', ['throw', answer(401)]);
+    await keepSave(resent.save);
+    await settle();
+    await jest.advanceTimersByTimeAsync(RESEND_MS);
+    expect(resent.save.send).toHaveBeenCalledTimes(2);
+    prepareSaveQueue();
+    await settle();
+    expect(readSaveQueue().maybeSaved).toBe(1);
+    expect(readSaveQueue().notSent).toBe(0);
+  });
+
   test('another person confirmed after the drop sees neither count', async () => {
     const sent = scriptedSave('Ada Reyes: here', ['throw']);
     await keepSave(sent.save);

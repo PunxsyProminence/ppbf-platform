@@ -609,6 +609,9 @@ async function pump(): Promise<void> {
     // A dropped save's answer is never used (a sign-out, another account, while it was on its way).
     if (seen !== generation) return;
     if (accountGone) {
+      // The server answered and refused it (401, or made by another account): it wrote nothing. Only
+      // for the first send: an earlier send of a resend may have landed before the account went.
+      if (head.sends === 1) head.attempted = false;
       dropAll();
       return;
     }
