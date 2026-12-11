@@ -1468,7 +1468,7 @@ export default function CoachProgressionIntelligencePage() {
                       return (
                         <div key={row.key} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]" data-testid="issued-workout">
                           <p className="t-eyebrow">Workout</p>
-                          <p className="mt-[var(--s1)] font-bold text-[color:var(--bone-100)]">{row.workout.template_name}</p>
+                          <h3 className="mt-[var(--s1)] font-bold text-[color:var(--bone-100)]">{row.workout.template_name}</h3>
                           <p className="t-muted mt-[var(--s1)]">
                             {row.stepCount === 1 ? '1 step' : `${row.stepCount} steps`}, in this order
                           </p>

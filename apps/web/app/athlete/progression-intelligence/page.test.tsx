@@ -2067,6 +2067,23 @@ describe('TRAIN-2: the page reads again after a log and on return', () => {
     expect(screen.queryByText('The reasons for these gaps could not be read.')).toBeNull();
   });
 
+  test('a failed re-read after a good load keeps the screen as it was, with no "did not load" alert (20C-F4)', async () => {
+    const w = world();
+    start(w);
+    await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+    await screen.findByText('Jab rounds');
+    const real = global.fetch as jest.Mock;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('/progression/gaps')
+        ? ({ ok: false, status: 500, json: async () => ({}) } as Response)
+        : real(input, init)) as unknown as typeof fetch;
+    await saveLog();
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.getByText('Jab rounds')).toBeTruthy();
+    expect(screen.queryByText('This screen did not load')).toBeNull();
+  });
+
   test('a return to the screen reads again, and the cards stay put instead of the loading state (20C-F4)', async () => {
     const w = world();
     start(w);

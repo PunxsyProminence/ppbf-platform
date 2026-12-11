@@ -425,7 +425,8 @@ export default function AthleteProgressionIntelligencePage() {
     void reloadToken; // a log changes this read's identity, so the hook reads again
     try {
       if (!loadedOnceRef.current) setLoading(true);
-      setErrorMessage(null);
+      // Only a load error is cleared here: a log that did not save keeps its line through a re-read.
+      setErrorMessage((current) => (current === LOG_DID_NOT_SAVE ? current : null));
       setLoadFailed(false);
 
       const gapsRes = await fetch(`${apiBase()}/api/pilot/progression/gaps?athlete_id=${encodeURIComponent(athleteId)}`, {
@@ -439,7 +440,7 @@ export default function AthleteProgressionIntelligencePage() {
       if (!gapsRes.ok) throw new Error(GAPS_DID_NOT_LOAD, { cause: { status: gapsRes.status } });
       const gapsData = await gapsRes.json();
       if (signal.aborted) return;
-      setGaps(gapsData.items || []);
+      const nextGaps = gapsData.items || [];
 
       const assignRes = await fetch(`${apiBase()}/api/pilot/progression/assignments?athlete_id=${encodeURIComponent(athleteId)}`, {
         method: 'GET',
@@ -454,10 +455,11 @@ export default function AthleteProgressionIntelligencePage() {
       // Read before either is set, so the list is never drawn with its
       // assignments and without the shape that orders them.
       const issuedWorkouts = readDatedWorkouts(assignData.workouts);
-      setAssignments(assignData.items || []);
-      setWorkouts(issuedWorkouts);
+      const nextAssignments = assignData.items || [];
 
-      if ((assignData.items || []).length > 0) {
+      let nextCompletions: AssignmentCompletion[] = [];
+      let nextUnread = new Set<string>();
+      if (nextAssignments.length > 0) {
         const allCompletions: AssignmentCompletion[] = [];
         const unread = new Set<string>();
         for (const assignment of assignData.items) {
@@ -477,20 +479,27 @@ export default function AthleteProgressionIntelligencePage() {
             unread.add(assignment.assignment_id);
           }
         }
-        setCompletions(allCompletions);
-        setHistoryUnread(unread);
-      } else {
-        setCompletions([]);
-        setHistoryUnread(new Set());
+        nextCompletions = allCompletions;
+        nextUnread = unread;
       }
+      // Everything lands together after the last await, so a re-read that fails or is replaced
+      // part-way never leaves new assignments beside the previous completions.
+      setGaps(nextGaps);
+      setAssignments(nextAssignments);
+      setWorkouts(issuedWorkouts);
+      setCompletions(nextCompletions);
+      setHistoryUnread(nextUnread);
       loadedOnceRef.current = true;
     } catch (err) {
       if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
       // Logged, not displayed -- the status and the stack stay available to
       // whoever is debugging the gym's tablet.
       console.error({ event: 'athlete-progression-load-failed', error: err });
-      setErrorMessage(err instanceof Error && ATHLETE_LOAD_COPY.has(err.message) ? err.message : SCREEN_DID_NOT_LOAD);
-      setLoadFailed(true);
+      // A failed RE-read keeps the good screen as it was, with no alert over data that read fine.
+      if (!loadedOnceRef.current) {
+        setErrorMessage(err instanceof Error && ATHLETE_LOAD_COPY.has(err.message) ? err.message : SCREEN_DID_NOT_LOAD);
+        setLoadFailed(true);
+      }
     } finally {
       // An aborted read hands the screen to the read that replaced it.
       if (!signal.aborted) setLoading(false);
@@ -559,6 +568,7 @@ export default function AthleteProgressionIntelligencePage() {
       setLoggingAssignmentId(null);
       setLogReps('');
       setLogNotes('');
+      setErrorMessage(null);
       setReloadToken((t) => t + 1);
     } catch (err) {
       // Logged, not displayed.
