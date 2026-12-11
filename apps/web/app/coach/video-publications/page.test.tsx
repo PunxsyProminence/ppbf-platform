@@ -569,6 +569,18 @@ describe('re-reads on return (REREAD-1)', () => {
     expect(await screen.findByText(/Retracted from distribution/)).toBeTruthy();
   });
 
+  test("a write's failure words are not wiped when the screen comes back and the re-read succeeds", async () => {
+    global.fetch = mockFetch(
+      [publication()],
+      () => ({ ok: false, status: 400, json: async () => ({ error: 'Not cleared to publish yet.' }) }) as Response,
+    ) as unknown as typeof fetch;
+    render(<CoachVideoPublicationsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
+    expect(await screen.findByText('Not cleared to publish yet.')).toBeTruthy();
+    await comeBack();
+    expect(screen.getByText('Not cleared to publish yet.')).toBeTruthy();
+  });
+
   test('a list that cannot be read on return says so, and never says nothing is published', async () => {
     let fail = false;
     global.fetch = jest.fn(async (input: RequestInfo | URL) => {

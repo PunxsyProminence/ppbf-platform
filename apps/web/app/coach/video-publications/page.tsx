@@ -165,6 +165,7 @@ export default function CoachVideoPublicationsPage() {
   // Loads publications and videos on mount and again whenever the screen comes back into view
   // (REREAD-1), so a consent an adult withdrew stops reading "published". `listTicket` still orders
   // it against this page's own writes' reloads; a superseded or aborted read lands nothing.
+  const listsReadOnce = useRef(false);
   const loadLists = useCallback(async (signal: AbortSignal) => {
     const mine = ++listTicket.current;
     try {
@@ -196,13 +197,16 @@ export default function CoachVideoPublicationsPage() {
          in publicationsUnreadable, which this load sets on its own; making
          the clear conditional as well would only preserve a stale error
          from an earlier WRITE across an unrelated reload, and no test could
-         red it -- so it is not carried. */
-      setErrorMessage('');
+         red it -- so it is not carried. A re-read on return (REREAD-1) is not an
+         unrelated reload of that kind: it must not wipe the words of a write
+         that just failed, so only the first read touches this message. */
+      if (!listsReadOnce.current) setErrorMessage('');
+      listsReadOnce.current = true;
     } catch (error) {
       if (signal.aborted) return;
       if (mine === listTicket.current) setPublicationsUnreadable(true);
       setVideosUnreadable(true);
-      setErrorMessage(error instanceof Error ? error.message : 'Unable to load data.');
+      if (!listsReadOnce.current) setErrorMessage(error instanceof Error ? error.message : 'Unable to load data.');
     }
   }, []);
   useRereadOnReturn(loadLists);

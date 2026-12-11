@@ -247,7 +247,14 @@ function TrainingHoldSection({ athleteId, name }: { readonly athleteId: string; 
       () => { if (!signal.aborted) setHold('unavailable'); },
     );
     // readClearance never throws: whatever goes wrong is 'unavailable'.
-    const clearanceRead = readClearance(athleteId).then((reading) => { if (!signal.aborted) setClearance(reading); });
+    const clearanceRead = readClearance(athleteId).then((reading) => {
+      if (signal.aborted) return;
+      // An unreadable re-read keeps the end date it was waiting on, as the end-date read does, so
+      // it goes on being asked.
+      setClearance((shown) => (reading.clearance === 'unavailable' && !reading.ends_at && shown?.ends_at
+        ? { ...reading, ends_at: shown.ends_at }
+        : reading));
+    });
     await Promise.all([holdRead, clearanceRead]);
     clearTimeout(overdue);
   }, [athleteId]);
