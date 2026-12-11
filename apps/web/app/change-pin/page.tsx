@@ -7,6 +7,7 @@ import { apiBase } from '@/lib/apiBase';
 import { requiresDocumentLoad } from '@/components/cameraDocuments';
 import { clearRoleSession } from '@/components/roleSession';
 import { CONTROL_EXIT } from '@/components/sessionBarControls';
+import { endThisSessionWithOutcome, SIGN_OUT_WORDS, type SignOutOutcome } from '@/src/lib/signOut';
 import { DEFAULT_PIN_LENGTH, PIN_RULE_SUMMARY } from '@/src/server/pilot/pinPolicy';
 
 const PIN_PATTERN = /^\d{6}$/;
@@ -48,6 +49,9 @@ export default function ChangePinPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  /* The Logout below: pending while its request is out, then what came back
+     when it did not end the session (SIGNOUT-2). */
+  const [signOutState, setSignOutState] = useState<'idle' | 'pending' | Exclude<SignOutOutcome, 'done'>>('idle');
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,13 +95,23 @@ export default function ChangePinPage() {
     }
   }
 
-  function signOut() {
-    // The session bar's signOut, verbatim (GlobalRoleHeader.tsx): credentials
-    // so the cross-origin fetch carries the cookie there is to revoke;
-    // keepalive so a document load below cannot cancel the request and leave
-    // the session alive on the tablet; then the cache cleared and the same
-    // landing as every other sign-out.
-    void fetch(`${apiBase()}/api/pilot/auth/logout`, { method: 'POST', credentials: 'include', keepalive: true });
+  async function signOut() {
+    // The session bar's signOut (GlobalRoleHeader.tsx): it waits for the
+    // answer through endThisSessionWithOutcome (src/lib/signOut.ts), whose
+    // request carries credentials (the cross-origin cookie there is to revoke)
+    // and keepalive (it outlives a page left while it is out). Only a done
+    // sign-out (OK or 401) clears the cache and leaves; a refusal or no answer
+    // stays here and says so, and Logout can be pressed again (SIGNOUT-2).
+    // The PIN-change flow above posts no logout: the change-pin route ends
+    // every session itself, so it is unchanged.
+    if (signOutState === 'pending') return;
+    setSignOutState('pending');
+    const outcome = await endThisSessionWithOutcome();
+    if (outcome !== 'done') {
+      setSignOutState(outcome);
+      return;
+    }
+    setSignOutState('idle');
     clearRoleSession();
     if (requiresDocumentLoad(pathname, '/login')) window.location.replace('/login');
     else router.replace('/login');
@@ -235,10 +249,24 @@ export default function ChangePinPage() {
                 after it so Save My PIN stays the first control in tab order:
                 the person who should be here is the one choosing a PIN; the
                 one who should not is the next athlete at the tablet. */}
-            <div className="mt-[var(--s5)] flex justify-end">
-              <button type="button" onClick={signOut} className={CONTROL_EXIT}>
+            <div className="mt-[var(--s5)] flex flex-col items-end gap-[var(--s3)]">
+              <button
+                type="button"
+                onClick={() => void signOut()}
+                disabled={signOutState === 'pending'}
+                className={CONTROL_EXIT}
+              >
                 Logout
               </button>
+              {/* The session bar's line (GlobalRoleHeader.tsx): bone at the
+                  kiosk minimum with the ▲ mark, so colour is not the only
+                  channel; no .t-body, whose 14px rule would outrank it. */}
+              {signOutState === 'refused' || signOutState === 'unanswered' ? (
+                <p role="alert" className="text-[length:var(--t-md)] leading-[1.4] text-[color:var(--bone-100)]">
+                  <span aria-hidden="true">▲ </span>
+                  <span>{SIGN_OUT_WORDS[signOutState]}</span>
+                </p>
+              ) : null}
             </div>
           </div>
         </div>

@@ -136,7 +136,9 @@ Switched to the launch pattern, with the same switch.
 
 **PR b1:** the six jobs below. Each has `target` and `confirm_target` inputs and `environment: <target>`. Each launch is a copy of `cleanup-audit-test-records.yml`'s, whose route also needs `confirm_target` to equal `target`. A mistyped dispatch starts no runner, and the job's own first step refuses it on GitHub's runner.
 
-The next PRs add their own rows and say how each launch differs.
+**PR b2:** five more jobs of the same shape, and `check-database.yml:check`. `check-database` has a `target` input but no `confirm_target`, so its launch is a copy of `session-token-cleanup.yml`'s: the switch and `main` only.
+
+The next PR adds its own rows and says how each launch differs.
 
 | Workflow | Job | Launch copied from |
 |---|---|---|
@@ -146,7 +148,17 @@ The next PRs add their own rows and say how each launch differs.
 | `cleanup-intake-research-requirements.yml` | `cleanup` | `cleanup-audit-test-records.yml` |
 | `cleanup-membership-orphans.yml` | `cleanup` | `cleanup-audit-test-records.yml` |
 | `import-shadow-research.yml` | `import` | `cleanup-audit-test-records.yml` |
+| `load-licensed-excerpts.yml` | `load` | `cleanup-audit-test-records.yml` |
+| `move-policy-shelf.yml` | `move` | `cleanup-audit-test-records.yml` |
+| `redact-intake-upload-audit.yml` | `redact` | `cleanup-audit-test-records.yml` |
+| `repair-research-baseline.yml` | `repair` | `cleanup-audit-test-records.yml` |
+| `rescope-library-baseline.yml` | `rescope` | `cleanup-audit-test-records.yml` |
+| `check-database.yml` | `check` | `session-token-cleanup.yml` |
 
 - **Still on GitHub's runner:** `dbJobRunnerRouting.test.ts` lists them in HELD, with why. `backup.yml:dump` stays until a run log shows `sudo -n true` and the PostgreSQL apt repository working on the Azure runner. The rest move in the next PRs (`docs/current/RUNNER1_PLAN_B.md`).
-- **Approval waits and timeouts:** a runner starts before its job's environment approval, so a dispatch with `target: production` waits for reviewers on a runner that lives at most 3600 s. `backfill-chunk-embeddings` (`timeout-minutes: 60`) can outlast its runner when the approval or the launch takes long. Approve within about 50 minutes. Past that, the job waits for a runner that is gone while the run holds its concurrency group: cancel the run and dispatch again.
+- **Approval waits and timeouts:** a runner starts before its job's environment approval, so a dispatch with `target: production` waits for reviewers on a runner that lives at most 3600 s from the start of its execution. That 3600 s covers the wait for the runner to come online (up to 480 s), the approval wait and the job itself. For a job to keep its full `timeout-minutes`, approve within about 52 minutes minus that timeout:
+  - 15-minute jobs (`move-policy-shelf`, `redact-intake-upload-audit`, `repair-research-baseline`, `rescope-library-baseline`, `check-database`): about 37 minutes;
+  - `load-licensed-excerpts` (30 minutes): about 22 minutes. Its apply writes document by document, so a run cut off part way leaves a partial load: dry-run again for a new fingerprint;
+  - `backfill-chunk-embeddings` (60 minutes): a run that uses its full timeout can outlast its runner even with no approval wait.
+  - Past that, the job can lose its runner mid-run, or wait for a runner that is gone. Cancel the run (which frees its concurrency group, where it has one) and dispatch again.
 - **The test:** `dbJobRunnerRouting.test.ts` holds every allowed job's routing and every launch job's shape, secrets and route.

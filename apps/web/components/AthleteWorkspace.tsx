@@ -63,6 +63,7 @@ import AthleteImHere, { useTodaySchedulerRead, type TodaySchedulerRead } from '.
 import { ASK_SHADOW_HELP_LINE, ASK_SHADOW_SAFESPORT_LINE, ASK_SHADOW_SENT_LINE } from './askShadowWords';
 import { PAIN_REPORT_DID_NOT_SAVE_LINE, PAIN_REPORT_MAY_NOT_HAVE_SAVED_LINE, SaveRefusal, connectionDroppedLine, isConnectionDrop } from './saveFailureWords';
 import { useTabParam } from './useTabParam';
+import { AthleteCoachReviews } from './AthleteCoachReviews';
 import { SessionDetail } from './RecordDetails';
 
 type TabID = 'my-dashboard' | 'athlete-floor' | 'smart-goals' | 'attempt-log' | 'tracks' | 'assessments' | 'bio-checkin' | 'drill-library' | 'rabbit-holes' | 'message-coach' | 'schedule-session' | 'shadow';
@@ -3881,6 +3882,11 @@ export default function AthleteWorkspace() {
                         </li>
                       ))}
                     </ul>
+                    {backendAthleteId ? (
+                      <AthleteCoachReviews
+                        sessions={recentSessions.map((session) => ({ sessionId: session.sessionId, label: formatCalendarDay(session.date) }))}
+                      />
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -4290,7 +4296,7 @@ export default function AthleteWorkspace() {
               unchanged for everyone else (OD-2026-10-13-019). */}
           {activeTab === 'assessments' && assessmentsRead.state === 'readable' && (
             <div className={`${PANEL} space-y-[var(--s4)] panel-settle`}>
-              <AthleteAssessmentResults data={assessmentsRead.data} />
+              <AthleteAssessmentResults data={assessmentsRead.data} refreshFailed={assessmentsRead.refreshFailed} />
             </div>
           )}
 

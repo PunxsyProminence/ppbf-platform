@@ -64,18 +64,33 @@ function snapshot() {
   return cached;
 }
 
+/* Listeners are kept so a test can end the session while a sign-out is out
+   (the idle sign-out, another tab) and tell the subscribers, as roleSession.ts
+   does. */
+const sessionListeners = new Set<() => void>();
+function endSessionElsewhere() {
+  role = null;
+  act(() => {
+    for (const listener of [...sessionListeners]) listener();
+  });
+}
+
 jest.mock('./roleSession', () => ({
-  subscribeRoleSession: () => () => {},
+  subscribeRoleSession: (listener: () => void) => {
+    sessionListeners.add(listener);
+    return () => { sessionListeners.delete(listener); };
+  },
   getRoleSessionSnapshot: () => snapshot(),
   clearRoleSession: (...args: unknown[]) => clearRoleSession(...args),
 }));
 
-import CardCatalog from './CardCatalog';
+import CardCatalog, { resetCatalogAttemptForTests } from './CardCatalog';
 import { resetGymSoundForTests } from './useGymSound';
 import { readDesignSystemCss } from '../src/design/readDesignSystemCss';
 
 const CATALOG_SOURCE = readFileSync(path.resolve(__dirname, './CardCatalog.tsx'), 'utf8');
 const API_ROOT = path.resolve(__dirname, '../app/api');
+const SIGN_OUT_SOURCE = readFileSync(path.resolve(__dirname, '../src/lib/signOut.ts'), 'utf8');
 
 function openCatalog() {
   act(() => {
@@ -97,6 +112,7 @@ beforeEach(() => {
   pathname = '/dashboard';
   window.localStorage.clear();
   resetGymSoundForTests();
+  resetCatalogAttemptForTests();
   (globalThis as { fetch?: unknown }).fetch = jest.fn(() => Promise.resolve({ ok: true }));
 });
 
@@ -105,8 +121,19 @@ beforeEach(() => {
    ========================================================================== */
 
 describe('every endpoint an act calls is real', () => {
-  it('resolves every /api/ path in the component against the route tree', () => {
-    const paths = [...CATALOG_SOURCE.matchAll(/\/api\/[a-z0-9/_-]+/gi)].map((m) => m[0]);
+  /* Sign out, the one act that touches the server, now goes through the shared
+     sign-out helper (src/lib/signOut.ts, SIGNOUT-2), so the endpoint it calls
+     is read off the helper. The catalog itself is held to naming none: a second
+     server call added here has to come past these lines. */
+  it('the catalog names no endpoint and makes no request of its own; Sign out uses the shared helper', () => {
+    expect([...CATALOG_SOURCE.matchAll(/\/api\/[a-z0-9/_-]+/gi)].map((m) => m[0])).toEqual([]);
+    expect(CATALOG_SOURCE).not.toMatch(/\bfetch\(/);
+    expect(CATALOG_SOURCE).toMatch(/import \{[^}]*\bendThisSessionWithOutcome\b[^}]*\} from '@\/src\/lib\/signOut';/);
+    expect(CATALOG_SOURCE).toContain('await endThisSessionWithOutcome(');
+  });
+
+  it('resolves every /api/ path the sign-out helper calls against the route tree', () => {
+    const paths = [...SIGN_OUT_SOURCE.matchAll(/\/api\/[a-z0-9/_-]+/gi)].map((m) => m[0]);
 
     // If this ever finds nothing, the regex has drifted away from how the
     // component writes its calls and the test has quietly stopped testing.
@@ -121,7 +148,7 @@ describe('every endpoint an act calls is real', () => {
   it('calls exactly the one endpoint it is supposed to', () => {
     // A change that adds a second server call to the palette should have to
     // come past this line and think about the role behind it.
-    const paths = new Set([...CATALOG_SOURCE.matchAll(/\/api\/[a-z0-9/_-]+/gi)].map((m) => m[0]));
+    const paths = new Set([...SIGN_OUT_SOURCE.matchAll(/\/api\/[a-z0-9/_-]+/gi)].map((m) => m[0]));
     expect([...paths]).toEqual(['/api/pilot/auth/logout']);
   });
 });
@@ -232,9 +259,11 @@ describe('the acts', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(String(url)).toContain('/api/pilot/auth/logout');
-    expect(init).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect(init).toMatchObject({ method: 'POST', credentials: 'include', keepalive: true });
     expect(clearRoleSession).toHaveBeenCalled();
     expect(replace).toHaveBeenCalledWith('/login');
+    // Done: the drawer closes on the way out, as before.
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('offers no sign out to a session that has none', () => {
@@ -253,6 +282,223 @@ describe('the acts', () => {
     const door = screen.getByText('/dashboard');
     act(() => { fireEvent.mouseDown(door); });
     expect(push).toHaveBeenCalledWith('/dashboard');
+  });
+});
+
+/* ==========================================================================
+   SIGN OUT WAITS FOR THE ANSWER (SIGNOUT-2)
+   The act used to fire the request and leave whatever came back. It now does
+   what the session bar's Logout does (GlobalRoleHeader.tsx): OK or 401 leaves;
+   a refusal or no answer of its own keeps this device signed in and says so,
+   in the session bar's words (src/lib/signOut.ts).
+   ========================================================================== */
+
+const REFUSED = 'That did not sign you out. You are still signed in here.';
+const UNANSWERED = 'Could not confirm the sign-out. Try again.';
+
+function answerWith(status: number) {
+  (globalThis as { fetch?: unknown }).fetch = jest.fn(() =>
+    Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => ({}) }));
+}
+
+/** A request that stays out until the test releases it. */
+function holdTheAnswer() {
+  let release: (status: number) => void = () => {};
+  (globalThis as { fetch?: unknown }).fetch = jest.fn(() => new Promise((resolve) => {
+    release = (status: number) => resolve({ ok: status >= 200 && status < 300, status, json: async () => ({}) });
+  }));
+  return async (status: number) => {
+    await act(async () => { release(status); });
+  };
+}
+
+async function pickSignOut() {
+  await act(async () => {
+    fireEvent.mouseDown(screen.getByText('Sign out'));
+  });
+}
+
+function signOutRow() {
+  return screen.getByText('Sign out').closest('[role="option"]') as HTMLElement;
+}
+
+describe('sign out tells the truth about its answer', () => {
+  it('a 401 (no session left to end) counts as signed out', async () => {
+    answerWith(401);
+    render(<CardCatalog />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+
+    expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith('/login');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a refusal keeps this device signed in, keeps the drawer open and says so, with the mark', async () => {
+    answerWith(500);
+    render(<CardCatalog />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain(REFUSED);
+    expect(alert.textContent).toContain('\u25b2');
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(clearRoleSession).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(signOutRow().getAttribute('aria-disabled')).toBeNull();
+
+    // Picked again and done this time: the device leaves.
+    answerWith(200);
+    await pickSignOut();
+    expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith('/login');
+  });
+
+  it('no answer at all says only that the sign-out could not be confirmed', async () => {
+    (globalThis as { fetch?: unknown }).fetch = jest.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+    render(<CardCatalog />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain(UNANSWERED);
+    expect(alert.textContent).not.toMatch(/signed (in|out)/i);
+    expect(clearRoleSession).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it.each([502, 503, 504])('a gateway\'s %i is not taken as the server refusing', async (status) => {
+    answerWith(status);
+    render(<CardCatalog />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+
+    expect(screen.getByRole('alert').textContent).toContain(UNANSWERED);
+    expect(clearRoleSession).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('while the answer is out the row is disabled and a second pick sends no second request', async () => {
+    const release = holdTheAnswer();
+    render(<CardCatalog />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+
+    expect(signOutRow().getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    await pickSignOut();
+    // Enter on the highlighted row is the other way to pick it.
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
+    });
+    expect((globalThis.fetch as unknown as jest.Mock)).toHaveBeenCalledTimes(1);
+    expect(replace).not.toHaveBeenCalled();
+
+    await release(200);
+    expect(clearRoleSession).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith('/login');
+  });
+
+  it('closed while the answer was out, the drawer opens again to say it did not sign out (#2582 Q2 A)', async () => {
+    const release = holdTheAnswer();
+    render(<CardCatalog />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await release(500);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain(REFUSED);
+    expect(clearRoleSession).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  /* GlobalRoleHeader mounts the palette keyed on the pathname, so moving page
+     while the answer is out remounts it (review of #2582). The attempt is
+     module state, so the new palette keeps the row disabled and says the
+     answer when it lands. */
+  it('a page change while the answer is out loses neither the guard nor the answer', async () => {
+    const release = holdTheAnswer();
+    const { rerender } = render(<CardCatalog key="catalog:/dashboard" />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+
+    rerender(<CardCatalog key="catalog:/coach" />);
+    openCatalog();
+    type('sign out');
+    expect(signOutRow().getAttribute('aria-disabled')).toBe('true');
+    await pickSignOut();
+    expect((globalThis.fetch as unknown as jest.Mock)).toHaveBeenCalledTimes(1);
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+
+    await release(500);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain(REFUSED);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('a failure line still waiting is dropped when the session ends, so the next person never sees it', async () => {
+    answerWith(500);
+    render(<CardCatalog />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+    expect(screen.getByRole('alert')).toBeTruthy();
+
+    endSessionElsewhere();
+    expect(screen.queryByRole('alert')).toBeNull();
+    // Someone else signs in on the same device: the old line does not come back.
+    role = 'athlete';
+    act(() => {
+      for (const listener of [...sessionListeners]) listener();
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('an answer that lands after the session ended elsewhere is not shown to whoever is next', async () => {
+    const release = holdTheAnswer();
+    render(<CardCatalog />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    endSessionElsewhere();
+    await release(500);
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('typing a new search clears the failure line, as it clears every act\'s line', async () => {
+    answerWith(500);
+    render(<CardCatalog />);
+    openCatalog();
+    type('sign out');
+    await pickSignOut();
+    expect(screen.getByRole('alert')).toBeTruthy();
+
+    type('copy');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 

@@ -21,7 +21,13 @@ interface ShadowObservationItem {
   entity_id: string | null;
   review_state: 'pending_review' | 'approved' | 'rejected' | 'promoted' | 'unknown';
   created_at: string;
+  /* A film_study note's video, set by the server only when this athlete may
+     open it; null or absent means no link. */
+  video_session_id?: string | null;
 }
+
+/* Notes shown before "Show all". */
+const OBSERVATIONS_SHOWN_FIRST = 5;
 
 /* NOT BUILT YET, said the way the athlete workspace already says it. The
    pipe-delimited status enum this used to render -- 'PLANNED | ML REQUIRED |
@@ -87,6 +93,7 @@ export default function AthleteVideoAnalysisPage() {
   const [videoError, setVideoError] = useState('');
   const [observations, setObservations] = useState<ShadowObservationItem[]>([]);
   const [observationError, setObservationError] = useState('');
+  const [showAllObservations, setShowAllObservations] = useState(false);
   const [activeVideo, setActiveVideo] = useState<ActiveVideo | null>(null);
   const [loadingVideoId, setLoadingVideoId] = useState<string | null>(null);
   /* The player is drawn above the list, so on a phone a round opened from
@@ -256,12 +263,32 @@ export default function AthleteVideoAnalysisPage() {
                 </div>
               </div>
             ) : null}
-            {athleteObservations.slice(0, 5).map((item) => (
+            {(showAllObservations ? athleteObservations : athleteObservations.slice(0, OBSERVATIONS_SHOWN_FIRST)).map((item) => (
               <article key={item.id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s4)]">
                 <p className="text-[length:var(--t-md)] font-semibold text-[color:var(--bone-100)]">{item.label}</p>
                 <p className="t-muted mt-[var(--s2)]">{reviewStateLine(item.review_state)}</p>
+                {item.source === 'film_study' && item.video_session_id ? (
+                  <button
+                    type="button"
+                    onClick={() => { void openVideo(item.video_session_id as string); }}
+                    disabled={loadingVideoId === item.video_session_id}
+                    className="btn btn--ghost mt-[var(--s3)] min-h-[var(--tap)] disabled:opacity-50"
+                  >
+                    {loadingVideoId === item.video_session_id ? 'Loading...' : 'Watch this round'}
+                  </button>
+                ) : null}
               </article>
             ))}
+            {athleteObservations.length > OBSERVATIONS_SHOWN_FIRST ? (
+              <button
+                type="button"
+                onClick={() => setShowAllObservations((open) => !open)}
+                aria-expanded={showAllObservations}
+                className="btn btn--ghost min-h-[var(--tap)]"
+              >
+                {showAllObservations ? 'Show fewer' : `Show all ${athleteObservations.length}`}
+              </button>
+            ) : null}
             {!observationError && athleteObservations.length === 0 ? (
               <p className="t-muted">Nothing noticed yet.</p>
             ) : null}
