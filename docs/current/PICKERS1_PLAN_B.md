@@ -1,6 +1,6 @@
 # PICKERS-1 plan (PR b): the athlete pickers on the external-competition and wrestling-league pages (12E-F9)
 
-Lane PICKERS-1. PR a (coach cards and floor groups) merged as bebc9dce. Plan only; nothing is built before "OVERWATCH: GO". Line numbers at origin/main bebc9dce.
+Lane PICKERS-1. PR a (coach cards and floor groups) merged as bebc9dce. OVERWATCH: GO for option A (PR #2630 comment): this PR builds the wrestling-league page only; the external-competition hunk waits for #2610 and ships here if it has merged by READY, else as PR c. Line numbers at origin/main bebc9dce.
 
 Checked, not answered in: docs/current/OWNER_DECISIONS.md (no ruling on a failed picker read, searched in PR a), docs/current/CLOUD_LANE_RULES.md, PR #2608 comments, PR #2610 body and comments.
 
