@@ -152,6 +152,10 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
   const [saved, setSaved] = useState(false);
 
   const itemsRef = useRef<AthleteAttemptRecord[]>([]);
+  // True once a read has answered, so a return to an empty log is not a first read.
+  const readOnceRef = useRef(false);
+  // The athlete the held rows belong to: a different athlete starts from nothing.
+  const heldForRef = useRef(athleteId);
   const [hasMore, setHasMore] = useState(false);
   const [olderLoading, setOlderLoading] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
@@ -189,7 +193,12 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
   // shows the error.
   const read = useCallback(async (signal: AbortSignal) => {
     if (!athleteId) return;
-    const first = itemsRef.current.length === 0;
+    if (heldForRef.current !== athleteId) {
+      heldForRef.current = athleteId;
+      itemsRef.current = [];
+      readOnceRef.current = false;
+    }
+    const first = !readOnceRef.current;
     if (first) setLoading(true);
     try {
       const target = itemsRef.current[itemsRef.current.length - 1];
@@ -204,6 +213,7 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
         if (!more || !last || !target || !isOlder(target, last)) break;
       }
       showItems(rows, more);
+      readOnceRef.current = true;
       setLoadError(null);
     } catch (error) {
       if (signal.aborted) return;
@@ -225,7 +235,11 @@ export default function AthleteAttemptLog({ athleteId }: Props) {
     setOlderError(null);
     try {
       const page = await fetchPage(undefined, oldest);
-      showItems([...itemsRef.current, ...page.items], page.hasMore);
+      // A re-read that landed while this was in flight has replaced the rows
+      // and already holds these ones: drop the stale page, never append twice.
+      const held = itemsRef.current;
+      if (held[held.length - 1]?.attempt_id !== oldest.attempt_id) return;
+      showItems([...held, ...page.items], page.hasMore);
     } catch {
       setOlderError('Could not load older attempts');
     } finally {

@@ -438,4 +438,28 @@ describe('AthleteAttemptLog paging and return', () => {
     expect(screen.getByText(note('row 0'))).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  test('a Show older answer that lands after a re-read is dropped, never appended twice', async () => {
+    render(<AthleteAttemptLog athleteId="ath_test" />);
+    await screen.findByText(note('row 0'));
+
+    // Hold the older-page answer, let a return re-read finish first.
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const inner = global.fetch as unknown as (input: RequestInfo | URL) => Promise<Response>;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('before_id=')) await gate;
+      return inner(input);
+    }) as unknown as typeof fetch;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show older' }));
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+    });
+    await act(async () => { release(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+
+    const ids = screen.getAllByRole('listitem').length;
+    expect(ids).toBe(new Set(screen.getAllByRole('listitem').map((li) => li.textContent)).size);
+  });
 });

@@ -465,7 +465,11 @@ export default function AttemptLogPage() {
     try {
       const page = await fetchPage(id, undefined, oldest);
       if (currentAthlete.current !== id) return;
-      const next = [...attemptsRef.current, ...page.items];
+      // A re-read (or another athlete's list) that landed while this was in
+      // flight has replaced the rows: drop the stale page, never append twice.
+      const held = attemptsRef.current;
+      if (held[held.length - 1]?.attempt_id !== oldest.attempt_id) return;
+      const next = [...held, ...page.items];
       attemptsRef.current = next;
       setAttempts(next);
       setHasMore(page.more);
