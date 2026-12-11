@@ -640,6 +640,31 @@ describe('the event a block is preparing for (ADULTCOACH-1, 16E-F4)', () => {
     });
   });
 
+  test('a failed target lookup still returns the plan, without the event, and says so (21B-F2)', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockAssertAccess.mockResolvedValue(undefined);
+    mockListBlocks.mockResolvedValue([
+      block({ block_id: 'blk-1', target_competition_id: 'comp-1', target_wrestling_event_id: null }),
+      block({ block_id: 'blk-2' }),
+    ]);
+    mockListObjectives.mockResolvedValue([]);
+    mockResolveTarget.mockRejectedValueOnce(new Error('db down'));
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+    const response = await GET(getRequest());
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.blocks.map((b: { block_id: string }) => b.block_id)).toEqual(['blk-1', 'blk-2']);
+    expect(payload.blocks[0].target).toBeNull();
+    expect(payload.blocks[0].target_unreadable).toBe(true);
+    // Only the block whose lookup failed says so.
+    expect('target_unreadable' in payload.blocks[1]).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test('a block that names no event carries target: null', async () => {
     mockRequirePrincipal.mockResolvedValue(principal());
     mockAssertAccess.mockResolvedValue(undefined);

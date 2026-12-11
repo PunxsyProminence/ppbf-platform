@@ -1771,8 +1771,8 @@ export default function DecisionLoopReviewPage() {
 
                 <FamilyNotesPosted athleteId={athleteId} refreshKey={familyNotesRefresh} />
                 <FamilyObservations athleteId={athleteId} />
-                <FamilyThreadsForStaff athleteId={athleteId} onSeen={onFamilyThreadSeen} />
-                <FamilyGoalsForStaff key={athleteId} athleteId={athleteId} />
+                <FamilyThreadsForStaff athleteId={athleteId} onSeen={onFamilyThreadSeen} canReply={!chosenIsAdult} />
+                <FamilyGoalsForStaff key={athleteId} athleteId={athleteId} canAdd={!chosenIsAdult} />
               </section>
 
               {/* Message the athlete (#1542, FC-06): read on their Dashboard. */}
