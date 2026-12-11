@@ -223,13 +223,19 @@ export default function CoachCardsPage() {
   // A refused answer or a failed read marks that picker unreadable; a read
   // that succeeds clears the mark. Who is listed is exactly what the server
   // answers (programs: active ones only).
-  const loadPickers = useCallback(async (signal?: AbortSignal) => {
+  // Each read takes a ticket; an answer that is not the newest read of its
+  // list is dropped, so a slow older read never lands over a newer one.
+  const rosterTicket = useRef(0);
+  const programsTicket = useRef(0);
+  const loadPickers = useCallback(async (signal?: AbortSignal, only?: { roster: boolean; programs: boolean }) => {
     const readRoster = async () => {
+      const ticket = ++rosterTicket.current;
+      const stale = () => signal?.aborted || ticket !== rosterTicket.current;
       try {
         const res = await fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include', signal });
         if (!res.ok) throw new Error('roster refused');
         const data = (await res.json()) as { items?: RosterAthlete[] };
-        if (signal?.aborted) return;
+        if (stale()) return;
         const items = data.items || [];
         setRoster(items);
         setRosterUnreadable(false);
@@ -245,30 +251,33 @@ export default function CoachCardsPage() {
           setForm((prev) => ({ ...prev, athlete_id: arriving }));
         }
       } catch {
-        if (!signal?.aborted) setRosterUnreadable(true);
+        if (!stale()) setRosterUnreadable(true);
       }
     };
     const readPrograms = async () => {
+      const ticket = ++programsTicket.current;
+      const stale = () => signal?.aborted || ticket !== programsTicket.current;
       try {
         const res = await fetch(`${apiBase()}/api/pilot/admin/programs`, { credentials: 'include', signal });
         if (!res.ok) throw new Error('programs refused');
         const data = (await res.json()) as { items?: ProgramOption[] };
-        if (signal?.aborted) return;
+        if (stale()) return;
         // Archived programs keep their history but are not offered new
         // work from this form.
         setPrograms((data.items || []).filter((program) => program.status === 'active'));
         setProgramsUnreadable(false);
       } catch {
-        if (!signal?.aborted) setProgramsUnreadable(true);
+        if (!stale()) setProgramsUnreadable(true);
       }
     };
-    await Promise.all([readRoster(), readPrograms()]);
+    await Promise.all([only && !only.roster ? undefined : readRoster(), only && !only.programs ? undefined : readPrograms()]);
   }, []);
 
-  // "Try again" on a picker: reads both lists again, unaborted (a retry is
-  // not tied to the mount effect); a second press just reads again.
+  // "Try again" on a picker: reads again only the list(s) that could not be
+  // read, unaborted (a retry is not tied to the mount effect). A list that
+  // loaded is never re-read, so it cannot be flagged by a later failure.
   const retryPickers = () => {
-    void loadPickers();
+    void loadPickers(undefined, { roster: rosterUnreadable, programs: programsUnreadable });
   };
 
   // Four reads on mount, every one of them abortable. Same shape as

@@ -108,16 +108,20 @@ export default function FloorGroupsPage() {
   // The roster for the placement picker, read on mount and again by "Try
   // again". A refused answer or a failed read marks it unreadable; a read that
   // succeeds clears the mark. Who is listed is what the server answers.
+  const athletesTicket = useRef(0);
   const loadAthletes = useCallback(async (signal?: AbortSignal) => {
+    // An answer that is not the newest read is dropped.
+    const ticket = ++athletesTicket.current;
+    const stale = () => signal?.aborted || ticket !== athletesTicket.current;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, { credentials: 'include', signal });
       if (!response.ok) throw new Error('athletes refused');
       const payload = (await response.json()) as { items?: AthleteOption[] };
-      if (signal?.aborted) return;
+      if (stale()) return;
       setAthletes(payload.items ?? []);
       setAthletesUnreadable(false);
     } catch {
-      if (!signal?.aborted) setAthletesUnreadable(true);
+      if (!stale()) setAthletesUnreadable(true);
     }
   }, []);
 
@@ -209,9 +213,7 @@ export default function FloorGroupsPage() {
 
   const handlePlace = async (groupId: string) => {
     if (!selectedPlanId || !placeAthleteId) {
-      setErrorMessage(athletesUnreadable && selectedPlanId
-        ? 'The athlete list could not be read, so nobody can be placed. Try again.'
-        : 'Pick an athlete to place.');
+      setErrorMessage('Pick an athlete to place.');
       return;
     }
     const placedOn = selectedPlanId;

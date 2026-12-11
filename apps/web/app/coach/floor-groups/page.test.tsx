@@ -429,6 +429,13 @@ describe('PICKERS-1 rotation minutes that are not a whole number are refused wit
     expect((screen.getByLabelText(/Rotation minutes/) as HTMLInputElement).value).toBe(text);
   });
 
+  // Whole numbers outside 1 to 120 are the server's rule and the server's message.
+  test.each(['0', '121'])('"%s" is a whole number, so it is sent and the server answers with its own range message', async (text) => {
+    const capture = await startPlan(text);
+    expect(capture.posts).toHaveLength(1);
+    expect(screen.queryByText('Rotation minutes must be a whole number, or left blank.')).toBeNull();
+  });
+
   test.each([['', undefined], ['20', 20], [' 20 ', 20]])('"%s" still makes the plan', async (text, expected) => {
     const capture = await startPlan(text);
     expect(capture.posts).toHaveLength(1);
