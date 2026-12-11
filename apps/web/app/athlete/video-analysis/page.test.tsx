@@ -271,6 +271,54 @@ describe("a coach's accepted Film Study notes, on the athlete's film screen (17F
     expect(screen.queryByText('SHADOW_AUDIT_LOGIN_ACCOUNT')).toBeNull();
   });
 
+  test('every fetched note is reachable: 5 first, then Show all, then Show fewer (23C-F3)', async () => {
+    const notes = Array.from({ length: 12 }, (_, i) => filmNote({ id: `film-study-${i}`, label: `Note number ${i}.` }));
+    global.fetch = mockFetch({ observations: notes }) as unknown as typeof fetch;
+    render(<AthleteVideoAnalysisPage />);
+
+    await screen.findByText('Note number 0.');
+    expect(screen.queryByText('Note number 5.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 12' }));
+    expect(screen.getByText('Note number 11.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }));
+    expect(screen.queryByText('Note number 11.')).toBeNull();
+  });
+
+  test('no Show all control at exactly five notes; one at six', async () => {
+    const make = (n: number) => Array.from({ length: n }, (_, i) => filmNote({ id: `film-study-${i}`, label: `Note number ${i}.` }));
+    global.fetch = mockFetch({ observations: make(5) }) as unknown as typeof fetch;
+    const { unmount } = render(<AthleteVideoAnalysisPage />);
+    await screen.findByText('Note number 4.');
+    expect(screen.queryByRole('button', { name: /Show all/ })).toBeNull();
+    unmount();
+    global.fetch = mockFetch({ observations: make(6) }) as unknown as typeof fetch;
+    render(<AthleteVideoAnalysisPage />);
+    await screen.findByRole('button', { name: 'Show all 6' });
+  });
+
+  test('no Show all control when a single note', async () => {
+    global.fetch = mockFetch({ observations: [filmNote()] }) as unknown as typeof fetch;
+    render(<AthleteVideoAnalysisPage />);
+    await screen.findByText('Hands drop after the jab.');
+    expect(screen.queryByRole('button', { name: /Show all/ })).toBeNull();
+  });
+
+  test('a note with a video id links to it and Watch opens it; a note with null has no link (23C-F3)', async () => {
+    global.fetch = mockFetch({
+      observations: [
+        filmNote({ video_session_id: 'vid-1' }),
+        filmNote({ id: 'film-study-2', label: 'Footwork is square.', video_session_id: null }),
+      ],
+    }) as unknown as typeof fetch;
+    render(<AthleteVideoAnalysisPage />);
+
+    await screen.findByText('Footwork is square.');
+    const watch = screen.getAllByRole('button', { name: 'Watch this round' });
+    expect(watch).toHaveLength(1);
+    fireEvent.click(watch[0]!);
+    await waitFor(() => expect(document.querySelector('video')).not.toBeNull());
+  });
+
   test('with consent withdrawn, the accepted note still shows and the video still will not play (OVERWATCH Q1 A, #2561)', async () => {
     global.fetch = mockFetch({
       observations: [filmNote()],

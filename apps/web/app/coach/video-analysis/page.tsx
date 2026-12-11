@@ -255,7 +255,11 @@ export default function CoachVideoAnalysisPage() {
   const [loadingVideoId, setLoadingVideoId] = useState<string | null>(null);
 
   const [filmStudyJobs, setFilmStudyJobs] = useState<Record<string, FilmStudyJobState>>({});
-  const [proposals, setProposals] = useState<FilmStudyProposal[]>([]);
+  // Everything the read returns (state=all): the queue below is its pending and
+  // corrected rows, the accepted section is its accepted rows.
+  const [allProposals, setAllProposals] = useState<FilmStudyProposal[]>([]);
+  const proposals = allProposals.filter((p) => p.review_state === 'pending_review' || p.review_state === 'corrected');
+  const acceptedProposals = allProposals.filter((p) => p.review_state === 'accepted');
   const [proposalsError, setProposalsError] = useState('');
   const [resolvingProposalId, setResolvingProposalId] = useState<string | null>(null);
   const [correctionDrafts, setCorrectionDrafts] = useState<Record<string, string>>({});
@@ -308,12 +312,12 @@ export default function CoachVideoAnalysisPage() {
   const loadProposals = () => {
     void (async () => {
       try {
-        const res = await fetch(`${apiBase()}/api/pilot/shadow/film-study/proposals?state=pending`, {
+        const res = await fetch(`${apiBase()}/api/pilot/shadow/film-study/proposals?state=all`, {
           credentials: 'include',
         });
         if (!res.ok) throw new Error('Unable to load the Film Study review queue');
         const data = (await res.json()) as { proposals?: FilmStudyProposal[] };
-        setProposals(data.proposals ?? []);
+        setAllProposals(data.proposals ?? []);
         setProposalsError('');
       } catch (err) {
         setProposalsError(err instanceof Error ? err.message : 'Unable to load the Film Study review queue');
@@ -454,7 +458,11 @@ export default function CoachVideoAnalysisPage() {
         loadProposals();
       } else {
         // Accepting and rejecting are both exits, so the row leaves the queue.
-        setProposals((current) => current.filter((p) => p.proposal_id !== proposal.proposal_id));
+        // An accepted one then shows in the accepted section; a rejected one
+        // is read but not drawn.
+        setAllProposals((current) => current.map((p) => (
+          p.proposal_id === proposal.proposal_id ? { ...p, review_state: verdict } : p
+        )));
       }
 
       setCorrectionDrafts((current) => {
@@ -904,6 +912,9 @@ export default function CoachVideoAnalysisPage() {
                       {v.athlete_id ? ` · Athlete: ${athleteLabel(v.athlete_id)}` : ''}
                     </p>
                     <p className="t-data mt-[var(--s1)] text-[color:var(--bone-400)]">{formatGymStamp(v.created_at)}</p>
+                    {v.notes ? (
+                      <p className="t-body mt-[var(--s2)] whitespace-pre-wrap text-[color:var(--bone-100)]" data-testid={`upload-note-${v.video_session_id}`}>{v.notes}</p>
+                    ) : null}
                     {v.status === 'quarantined' ? (
                       <p className="t-muted mt-[var(--s2)] text-[color:var(--bone-300)]">
                         {canRelease(v)
@@ -1164,6 +1175,32 @@ export default function CoachVideoAnalysisPage() {
                 </div>
               ))}
             </div>
+          )}
+        </section>
+
+        {/* The notes a coach accepted, readable again (23C-F4). The coach's
+            wording where one was carried forward, else the original. */}
+        <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]" aria-labelledby="accepted-film-study-heading">
+          <h2 id="accepted-film-study-heading" className="t-eyebrow">Accepted Film Study notes</h2>
+          {proposalsError ? null : acceptedProposals.length === 0 ? (
+            <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">No accepted notes yet for athletes you can see.</p>
+          ) : (
+            <ul className="mt-[var(--s3)] list-none space-y-[var(--s3)] p-0">
+              {acceptedProposals.map((p) => (
+                <li key={p.proposal_id} className="mat-leather--raised rounded-[var(--r-md)] p-[var(--s3)]">
+                  <p className="t-data text-[color:var(--bone-300)]">
+                    Athlete: {athleteLabel(p.athlete_id)}
+                    {videos.find((v) => v.video_session_id === p.video_session_id)?.title
+                      ? ` · ${videos.find((v) => v.video_session_id === p.video_session_id)?.title}`
+                      : ''}
+                  </p>
+                  <p className="mt-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--bone-100)]">
+                    {p.corrected_observation_text ?? p.observation_text}
+                  </p>
+                  <p className="t-data mt-[var(--s1)] text-[color:var(--bone-400)]">{formatGymStamp(p.created_at)}</p>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
 

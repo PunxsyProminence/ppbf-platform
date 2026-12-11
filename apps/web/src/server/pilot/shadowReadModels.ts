@@ -122,6 +122,9 @@ export interface ShadowObservationProjectionItem {
   entity_id: string | null;
   review_state: ShadowReviewState;
   created_at: string;
+  /** Film Study items only: the video the note is about, set only when this
+   * athlete may open it (see openableFilmStudyVideoIds), else null. */
+  video_session_id?: string | null;
 }
 
 // Floored as well as clamped (audit CL-C24): these arrive from a JSON body and
@@ -1384,8 +1387,11 @@ export async function getShadowObservationProjection(
  * The label is the wording the coach settled on (a correction is carried
  * forward on accept, shadowFilmStudyProposals.ts resolveFilmStudyProposal),
  * else the original. Nothing else of the row crosses: no reviewer or reporter
- * account, model, origin or video id, and not the model's text a coach
- * replaced.
+ * account, model or origin, and not the model's text a coach replaced. The
+ * video id crosses only when this athlete may open that video
+ * (openableFilmStudyVideoIds: their own, ready, Film Study media, not a tagged
+ * staff-only clip, consent not withdrawn or photo-only); otherwise
+ * video_session_id is null, so no id of a video they cannot open leaves here.
  *
  * Read with its own limit and merged by time, so a run of newer sign-in rows
  * cannot push them off the list. A failed read fails the feed: the page says
@@ -1421,6 +1427,11 @@ async function acceptedFilmStudyForAthlete(
     athleteId: ownId,
     limit,
   });
+  const openable = await openableFilmStudyVideoIds(
+    context.organizationId,
+    ownId,
+    rows.map((row) => row.video_session_id),
+  );
   return rows
     .map((row): ShadowObservationProjectionItem => ({
       id: `film-study-${row.proposal_id}`,
@@ -1430,6 +1441,51 @@ async function acceptedFilmStudyForAthlete(
       entity_id: null,
       review_state: 'approved',
       created_at: row.reviewed_at ?? row.created_at,
+      video_session_id: openable.has(row.video_session_id) ? row.video_session_id : null,
     }))
     .filter((item) => after === null || new Date(item.created_at).getTime() >= after);
+}
+
+/**
+ * WHICH OF THESE VIDEOS THIS ATHLETE MAY OPEN (SHADOW-2 23C-F3). The same
+ * rule GET /api/pilot/video/list applies to an athlete, plus the playback
+ * consent GET /api/pilot/video/[videoId] applies on open: their own video,
+ * ready, Film Study media (not Teach Shadow capture), not carrying a live clip
+ * tag (tagged clips are staff only, OD-2026-10-04-003), and consent not
+ * withdrawn or photo-only. A refusal or a fault reads as "may not open":
+ * the note still shows, without an id. Opening still goes through the video
+ * route, which checks again.
+ */
+async function openableFilmStudyVideoIds(
+  organizationId: string,
+  athleteId: string,
+  videoIds: readonly string[],
+): Promise<Set<string>> {
+  const ids = Array.from(new Set(videoIds));
+  if (ids.length === 0) return new Set();
+  try {
+    // Imported here, not at the top: these modules reach back into the
+    // consent and film-study code, and a load-time import makes a cycle that
+    // changes which guardianConsent a caller's module graph binds to.
+    const [{ assertConsentCoversVideo }, { untaggedVideoSql }] = await Promise.all([
+      import('./videoPlaybackConsent'),
+      import('./videoClipTags'),
+    ]);
+    const rows = await query<{ video_session_id: string }>(
+      `select video_session_id
+       from pilot.video_sessions
+       where organization_id = $1
+         and athlete_id = $2
+         and status = 'ready'
+         and capture_take_id is null
+         ${await untaggedVideoSql('pilot.video_sessions')}
+         and video_session_id = any($3::text[])`,
+      [organizationId, athleteId, ids],
+    );
+    if (rows.length === 0) return new Set();
+    await assertConsentCoversVideo(organizationId, athleteId);
+    return new Set(rows.map((row) => row.video_session_id));
+  } catch {
+    return new Set();
+  }
 }

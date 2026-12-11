@@ -188,4 +188,71 @@ describe('in the athlete workspace', () => {
     for (const name of progressTabs) expect(screen.getByRole('button', { name })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Assessments' })).toBeNull();
   });
+  describe('REREAD-3 the tab follows the latest answer (21F-F1, 21F-F2, 22E-F1)', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    async function comeBack() {
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    }
+
+    test('REREAD-3 a failed first read hides the tab; the next return that succeeds shows it', async () => {
+      assessments = { status: 500, body: { error: 'down' } };
+      await renderWorkspace();
+      await waitFor(() => expect(assessmentCalls).toHaveLength(1));
+      openProgress();
+      expect(screen.queryByRole('button', { name: 'Assessments' })).toBeNull();
+      assessments = { status: 200, body: ADULT_BODY };
+      await comeBack();
+      expect(await screen.findByRole('button', { name: 'Assessments' })).toBeTruthy();
+      expect(assessmentCalls.length).toBeGreaterThan(1);
+    });
+
+    test('REREAD-3 a refused first read is retried on return and still shows nothing meanwhile', async () => {
+      assessments = { status: 403, body: REFUSAL };
+      await renderWorkspace();
+      await waitFor(() => expect(assessmentCalls).toHaveLength(1));
+      openProgress();
+      expect(screen.queryByRole('button', { name: 'Assessments' })).toBeNull();
+      await comeBack();
+      expect(assessmentCalls.length).toBeGreaterThan(1);
+      expect(screen.queryByRole('button', { name: 'Assessments' })).toBeNull();
+    });
+
+    test('REREAD-3 a failure after a good read keeps the tab and the results and says so', async () => {
+      await renderWorkspace();
+      openProgress();
+      fireEvent.click(await screen.findByRole('button', { name: 'Assessments' }));
+      expect(await screen.findByRole('region', { name: 'Jumps' })).toBeTruthy();
+      assessments = 'throw';
+      await comeBack();
+      expect(await screen.findByText('Your results could not be refreshed just now.')).toBeTruthy();
+      expect(screen.getByRole('region', { name: 'Jumps' })).toBeTruthy();
+    });
+
+    test('REREAD-3 a good read after that clears the line', async () => {
+      await renderWorkspace();
+      openProgress();
+      fireEvent.click(await screen.findByRole('button', { name: 'Assessments' }));
+      await screen.findByRole('region', { name: 'Jumps' });
+      assessments = 'throw';
+      await comeBack();
+      await screen.findByText('Your results could not be refreshed just now.');
+      assessments = { status: 200, body: ADULT_BODY };
+      await comeBack();
+      await waitFor(() => expect(screen.queryByText('Your results could not be refreshed just now.')).toBeNull());
+      expect(screen.getByRole('region', { name: 'Jumps' })).toBeTruthy();
+    });
+
+    test('REREAD-3 a refusal after a good read removes the tab (the server now says not an adult)', async () => {
+      await renderWorkspace();
+      openProgress();
+      await screen.findByRole('button', { name: 'Assessments' });
+      assessments = { status: 403, body: REFUSAL };
+      await comeBack();
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Assessments' })).toBeNull());
+    });
+  });
 });

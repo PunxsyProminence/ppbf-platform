@@ -42,12 +42,6 @@ const HELD: Record<string, string> = {
     'Installs its PostgreSQL client with sudo apt-get (backup.yml, "Install The Matching PostgreSQL Client"); '
     + 'sudo on the Azure runner is UNVERIFIED (infra/gh-runner/README.md). App Overwatch, Q1 on #2562: stays '
     + 'until a run log shows `sudo -n true` and an apt-get update from apt.postgresql.org succeeding there.',
-  'load-licensed-excerpts.yml:load': LATER_PR,
-  'move-policy-shelf.yml:move': LATER_PR,
-  'redact-intake-upload-audit.yml:redact': LATER_PR,
-  'repair-research-baseline.yml:repair': LATER_PR,
-  'rescope-library-baseline.yml:rescope': LATER_PR,
-  'check-database.yml:check': LATER_PR,
   'retention-cleanup.yml:sweep': LATER_PR,
   'session-autoclose.yml:sweep': LATER_PR,
   'run-checks.yml:check': LATER_PR,
@@ -77,6 +71,18 @@ const B1 = [
   'cleanup-membership-orphans.yml:cleanup',
   'import-shadow-research.yml:import',
 ];
+
+/** PR b2: the other five shape-A jobs. */
+const B2_A = [
+  'load-licensed-excerpts.yml:load',
+  'move-policy-shelf.yml:move',
+  'redact-intake-upload-audit.yml:redact',
+  'repair-research-baseline.yml:repair',
+  'rescope-library-baseline.yml:rescope',
+];
+
+/** PR b2, shape B: dispatched with a target but no confirm_target, so session-token-cleanup.yml's route. */
+const B2_B = ['check-database.yml:check'];
 
 /** The jobs of a workflow, in file order, each with its full text (header line included). */
 function jobBlocks(text: string): Map<string, string> {
@@ -155,6 +161,14 @@ function route(block: string): { env: Record<string, string>; script: string } {
   return { env, script };
 }
 
+/** A step's `run: |` script, dedented, without trailing blank lines. */
+function stepScript(step: string): string {
+  const body = step.split('        run: |\n')[1] ?? '';
+  return body.split('\n')
+    .filter((l, i, all) => !(l.trim() === '' && all.slice(i).every((x) => x.trim() === '')))
+    .map((l) => l.slice(10)).join('\n');
+}
+
 /** Run a route script with GitHub's default `run` shell (bash --noprofile --norc -eo pipefail), and return the `azure` output it wrote. */
 function runRoute(script: string, vars: Record<string, string | undefined>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'route-'));
@@ -180,7 +194,7 @@ describe('every allowed database job takes its runner from a launch job, unless 
       expect({ entry, allowed: ALLOWED.includes(entry) }).toEqual({ entry, allowed: true });
       expect(why.length).toBeGreaterThan(20);
     }
-    expect(routed.length).toBeGreaterThanOrEqual(16);
+    expect(routed.length).toBeGreaterThanOrEqual(22);
   });
 
   it.each(routed)('%s', (entry) => {
@@ -211,8 +225,8 @@ describe('every allowed database job takes its runner from a launch job, unless 
 });
 
 describe('every launch job has the pilot\'s shape', () => {
-  it('finds the launch jobs (the pilots\' five, PR a\'s four, b1\'s six)', () => {
-    expect(LAUNCHES.length).toBeGreaterThanOrEqual(15);
+  it('finds the launch jobs (the pilots\' five, PR a\'s four, b1\'s six, b2\'s six)', () => {
+    expect(LAUNCHES.length).toBeGreaterThanOrEqual(21);
   });
 
   it.each(LAUNCHES.map(([label, f]) => [label, f]))('%s: after every work job in its file', (_label, file) => {
@@ -246,8 +260,10 @@ describe('every launch job has the pilot\'s shape', () => {
   });
 
   it.each(LAUNCHES)('%s: reads only the three Azure login secrets', (_label, _file, block) => {
-    const secrets = [...block.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]).sort();
+    // Any case, and no other way in: `secrets['X']` or `toJSON(secrets)` has no `secrets.X` to count.
+    const secrets = [...block.matchAll(/secrets\.([A-Za-z0-9_]+)/gi)].map((m) => m[1]).sort();
     expect(secrets).toEqual(['AZURE_CLIENT_ID', 'AZURE_SUBSCRIPTION_ID', 'AZURE_TENANT_ID']);
+    expect(block.match(/\bsecrets\b/gi)).toHaveLength(secrets.length);
   });
 
   it.each(LAUNCHES)('%s: the route chooses Azure only for \'true\' on main (and a matching confirm_target, where it reads one)', (_label, _file, block) => {
@@ -287,5 +303,67 @@ describe('PR b1: the six shape-A jobs', () => {
   it.each(B1)('%s: on the runner allow-list; the launch job is not', (entry) => {
     expect(ALLOWED).toContain(entry);
     expect(ALLOWED).not.toContain(`${entry.split(':')[0]}:launch`);
+  });
+});
+
+describe('PR b2: the other five shape-A jobs, and check-database (shape B)', () => {
+  /** The work job's own header: needs, environment and runs-on, in that order, after any `name:` and comments. */
+  const HEAD = '    needs: launch\n    environment: ${{ inputs.target }}\n'
+    + '    runs-on: ${{ fromJSON(needs.launch.outputs.runs-on) }}\n';
+
+  it.each([...B2_A, ...B2_B])('%s: only the work job and its launch, with one environment; the launch has no needs, if or permissions; allow-listed, its launch not', (entry) => {
+    const [file, job] = entry.split(':');
+    const text = read(file);
+    const jobs = jobBlocks(text);
+    expect([...jobs.keys()]).toEqual([job, 'launch']);
+    expect(jobs.get(job)).toContain(HEAD);
+    expect(text.match(/^ {4}environment:/gm)).toHaveLength(1);
+    expect(jobs.get('launch')).not.toMatch(/^ {4}(needs|if|permissions):/m);
+    expect(ALLOWED).toContain(entry);
+    expect(ALLOWED).not.toContain(`${file}:launch`);
+  });
+
+  it.each(B2_A)('%s: the route checks confirm_target, and the work job\'s first step refuses a mismatch on GitHub\'s runner', (entry) => {
+    const [file, job] = entry.split(':');
+    const jobs = jobBlocks(read(file));
+    expect(route(jobs.get('launch') ?? '').script).toContain(
+      '[ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$TARGET" = "$CONFIRM_TARGET" ]; then',
+    );
+    const work = jobs.get(job) ?? '';
+    const first = /^ {6}- name: (.+)$/m.exec(work)?.[1] ?? '';
+    expect(first).toBe('Confirm Explicit Target And Apply Intent');
+    const step = stepText(work, first);
+    expect(step).toContain('          TARGET: ${{ inputs.target }}\n          CONFIRM_TARGET: ${{ inputs.confirm_target }}\n');
+    // Nothing may let the step pass when its check fails.
+    expect(step).not.toMatch(/^ {8}(if|continue-on-error|shell):/m);
+    // Its first command is the target check: run it, from the top of the script to the end of that check, under bash.
+    const lines = stepScript(step).split('\n');
+    expect(lines[0]).toBe('set -euo pipefail');
+    let end: number;
+    if (lines[1] === 'test "$TARGET" = "$CONFIRM_TARGET"') {
+      end = 1;
+    } else {
+      expect(lines[1]).toBe('if [ "$TARGET" != "$CONFIRM_TARGET" ]; then');
+      end = lines.indexOf('fi', 2);
+      expect(end).toBeGreaterThan(1);
+    }
+    const check = lines.slice(0, end + 1).join('\n');
+    const run = (TARGET: string, CONFIRM_TARGET: string) => spawnSync(
+      'bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', check],
+      { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', TARGET, CONFIRM_TARGET } as unknown as NodeJS.ProcessEnv, encoding: 'utf8' },
+    ).status;
+    expect(run('production', 'staging')).not.toBe(0);
+    expect(run('staging', 'production')).not.toBe(0);
+    expect(run('production', 'production')).toBe(0);
+  });
+
+  it.each(B2_B)('%s: no confirm_target in the file, so the route is the switch and main only', (entry) => {
+    const [file] = entry.split(':');
+    const text = read(file);
+    expect(text).not.toMatch(/^ {6}confirm_target:/m);
+    expect(text).not.toContain('inputs.confirm_target');
+    const { env, script } = route(jobBlocks(text).get('launch') ?? '');
+    expect(Object.keys(env)).toEqual(['SWITCH']);
+    expect(script).toContain('if [ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then');
   });
 });
