@@ -265,3 +265,58 @@ describe('the floor minimums (a coach reads this on the floor)', () => {
     expect(screen.getByRole('button', { name: 'Try again' }).className.split(' ')).toContain('btn--kiosk');
   });
 });
+
+// ---- REREAD-4 PR b: the screen comes back into view ----
+let rereadTick = 0;
+/** The person comes back to the tab: past the hook's one-second gap, visible, event fired. */
+async function comeBack() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  rereadTick += 1;
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000 * rereadTick);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+afterAll(() => jest.restoreAllMocks());
+
+describe('REREAD-4 PR b: the coach\'s Locker on return', () => {
+  test('the athlete on screen is read again on return and shows the new record', async () => {
+    stub();
+    await renderPage();
+    await pick('ath-a');
+    expect(earnedReads()).toEqual(['ath-a']);
+    stub({ earnedBody: { ...earnedFor('ath-a'), session_seals: [{ sessions: 10, earned_on: '2026-12-01' }] } });
+    await comeBack();
+    expect(screen.getByText('10 sessions logged')).toBeTruthy();
+    expect(earnedReads()).toEqual(['ath-a']);
+  });
+
+  test('nothing is read on return until an athlete is picked', async () => {
+    stub();
+    await renderPage();
+    await comeBack();
+    expect(earnedReads()).toEqual([]);
+  });
+
+  test('a failed return read keeps the card on screen', async () => {
+    stub({ earnedBody: { ...earnedFor('ath-a'), session_seals: [{ sessions: 10, earned_on: '2026-12-01' }] } });
+    await renderPage();
+    await pick('ath-a');
+    expect(screen.getByText('10 sessions logged')).toBeTruthy();
+    stub({ earnedStatus: 500 });
+    await comeBack();
+    expect(screen.getByText('10 sessions logged')).toBeTruthy();
+    expect(screen.queryByText(/could not be read right now/)).toBeNull();
+  });
+
+  test('a refused return read (access removed meanwhile) drops the card instead of keeping it', async () => {
+    stub({ earnedBody: { ...earnedFor('ath-a'), session_seals: [{ sessions: 10, earned_on: '2026-12-01' }] } });
+    await renderPage();
+    await pick('ath-a');
+    expect(screen.getByText('10 sessions logged')).toBeTruthy();
+    stub({ earnedStatus: 403 });
+    await comeBack();
+    expect(screen.queryByText('10 sessions logged')).toBeNull();
+    expect(screen.getByText(/could not be read right now/)).toBeTruthy();
+  });
+});

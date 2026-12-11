@@ -3374,11 +3374,22 @@ describe('TRAIN-2: reps on the completion row, and Verify on a disputed one', ()
     expect(within(card).queryByRole('button', { name: 'Verify' })).toBeNull();
   });
 
-  test('a pending row keeps Verify and Dispute, and a verified row has neither', async () => {
+  test('a pending row keeps Verify and Dispute; a verified row offers Dispute only; a disputed row Verify only', async () => {
     start([row('c-p', 'pending', 1), row('c-v', 'verified', 1)]);
     await open();
     expect(screen.getAllByRole('button', { name: 'Verify' })).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: 'Dispute' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Dispute' })).toHaveLength(2);
+  });
+
+  test('a wrong Verify is taken back: Dispute on a verified row posts verified:false and the row reads Disputed (22C-F2)', async () => {
+    const { posts } = start([row('c-v', 'verified', 4)]);
+    await open();
+    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather') as HTMLElement;
+    expect(within(card).queryByRole('button', { name: 'Verify' })).toBeNull();
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Dispute' })); });
+    await waitFor(() => expect(posts).toEqual([{ completion_id: 'c-v', athlete_id: 'athlete-001', verify: true, verified: false }]));
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'Verify' })).toBeTruthy());
+    expect(within(card).queryByRole('button', { name: 'Dispute' })).toBeNull();
   });
 });
 
@@ -3604,5 +3615,86 @@ describe('21C-F1 / 21C-F4 / 21C-F6: the athlete on screen owns the screen', () =
     await press('Why?');
     const why = await screen.findByTestId('gap-why-gap-1');
     await within(why).findByText('Average readiness: 1.1');
+  });
+});
+
+// TRAIN-2 PR b (20C-F7, G19, 22C-F6): an issued workout is one workout on the coach page.
+describe('TRAIN-2: an issued workout is drawn as one workout', () => {
+  const asg = (id: string, name: string) => ({
+    assignment_id: id, gap_id: null, athlete_id: 'athlete-001', drill_id: null,
+    drill_name: name, drill_description: 'Rounds.', drill_display_name: name, drill_display_description: 'Rounds.',
+    drill_difficulty: 'beginner', rep_count: null, duration_minutes: null, frequency_per_week: null,
+    due_date: null, status: 'assigned', completion_percentage: 0, assigned_by_account_id: 'acct-1',
+    assigned_at: '2026-09-18T12:00:00.000Z', created_at: '2026-09-18T12:00:00.000Z',
+    is_recovery: false, is_life_skill: false,
+  });
+  const step = (id: string, ordinal: number, block: string) => ({
+    ordinal, block, scale_level: null, contact_level: 'no_contact', coach_note: ordinal === 2 ? 'Keep the chin down' : null, assignment_id: id,
+  });
+  const ITEMS = [asg('a-loose', 'Skipping'), asg('a-s2', 'Pivot work'), asg('a-s1', 'Jab ladder'), asg('a-s3', 'Cool-down walk')];
+  const WORKOUT = {
+    issue_id: 'issue-1', template_name: 'Tuesday boxing', issued_at: '2026-09-18T12:00:00.000Z', issued_by_name: 'Coach',
+    steps: [step('a-s1', 1, 'warm_up'), step('a-s2', 2, 'main_work'), step('a-s3', 3, 'main_work')],
+  };
+
+  function start(workouts: unknown, completionsFor: Record<string, unknown[]> = {}) {
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+      if (url.includes('/progression/completions')) {
+        const id = new URL(url, 'http://x').searchParams.get('assignment_id') ?? '';
+        return json({ items: completionsFor[id] ?? [] });
+      }
+      if (url.includes('/progression/gaps')) return json({ items: [GAP] });
+      if (url.includes('/progression/assignments')) return json({ items: ITEMS, ...(workouts === undefined ? {} : { workouts }) });
+      if (url.includes('/api/pilot/training-holds')) return json({ ok: true, holds: [] });
+      return json({ items: [] });
+    }) as unknown as typeof fetch;
+  }
+  async function open() {
+    await act(async () => { render(<CoachProgressionIntelligencePage />); });
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: 'athlete-001' } });
+    });
+  }
+
+  test('three steps of two blocks are one workout heading, the block names, and the steps in order; a plain drill stays where it stands', async () => {
+    start([WORKOUT], { 'a-s1': [{
+      completion_id: 'c1', assignment_id: 'a-s1', completed_at: '2026-09-20T12:00:00.000Z',
+      reps_completed: 3, notes: '', verification_status: 'pending', verified_at: null,
+    }] });
+    await open();
+    const heading = await screen.findByTestId('issued-workout');
+    expect(within(heading).getByText('Tuesday boxing')).toBeTruthy();
+    expect(within(heading).getByText('3 steps, in this order')).toBeTruthy();
+    // Loose drill first (it came first), then the workout whole, in the coach's order.
+    const text = document.body.textContent ?? '';
+    const at = (t: string) => text.indexOf(t);
+    expect(at('Skipping')).toBeGreaterThan(-1);
+    expect(at('Skipping')).toBeLessThan(at('Tuesday boxing'));
+    expect(at('Tuesday boxing')).toBeLessThan(at('Jab ladder'));
+    expect(at('Jab ladder')).toBeLessThan(at('Pivot work'));
+    expect(at('Pivot work')).toBeLessThan(at('Cool-down walk'));
+    expect(screen.getByText('warm up')).toBeTruthy();
+    expect(screen.getAllByText('main work')).toHaveLength(1);
+    expect(screen.getByText('Step 1')).toBeTruthy();
+    expect(screen.getByText('Step 3')).toBeTruthy();
+    // Each step keeps its own card body: its completions and controls.
+    expect(screen.getByRole('button', { name: 'Verify' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: /Cancel assignment/ }).length).toBe(4);
+  });
+
+  test('a workouts answer the page cannot read says the drills could not be read, not a flat list', async () => {
+    start([{ issue_id: 'issue-1', template_name: 'Tuesday boxing', steps: 'nope' }]);
+    await open();
+    expect(await screen.findByTestId('assignments-unreadable')).toBeTruthy();
+    expect(screen.queryByText('Jab ladder')).toBeNull();
+  });
+
+  test('an answer with no workouts key draws the list as it always did', async () => {
+    start(undefined);
+    await open();
+    expect(await screen.findByText('Jab ladder')).toBeTruthy();
+    expect(screen.queryByTestId('issued-workout')).toBeNull();
   });
 });

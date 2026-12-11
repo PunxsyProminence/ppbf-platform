@@ -15,6 +15,8 @@ import { formatGymDay, formatGymStamp } from '@/src/lib/gymTime';
 import WorkAxis from '@/components/WorkAxis';
 import type { CoachRosterAthlete } from '@/src/server/pilot/contracts';
 import BackHome from '@/components/BackHome';
+import StepNotes from '@/components/IssuedWorkoutStepNotes';
+import { orderAssignedWork, readIssuedWorkouts, type IssuedWorkoutView } from '@/src/lib/issuedWorkouts';
 
 // A rabbit hole renders as a paper note pinned to the leather panel, so it
 // takes the design system's paper material (which carries its own dark ink)
@@ -297,6 +299,8 @@ const EMPTY_ASSIGN = {
 export default function CoachProgressionIntelligencePage() {
   const [gaps, setGaps] = useState<ProgressionGap[]>([]);
   const [assignments, setAssignments] = useState<DrillAssignment[]>([]);
+  // The issued workouts the assignments answer names, read and set WITH the assignments (20C-F7).
+  const [workouts, setWorkouts] = useState<IssuedWorkoutView[]>([]);
   /* Whether the selected athlete's gaps and assignments could not be read.
      errorMessage alone is one line in the header; the lists below must not
      say "(0)" or "none yet" for an athlete nobody could look at. */
@@ -578,6 +582,7 @@ export default function CoachProgressionIntelligencePage() {
     if (!athleteId) {
       setGaps([]);
       setAssignments([]);
+      setWorkouts([]);
       setCompletionsByAssignment({});
       setCompletionsUnread({});
       setLoadedFor('');
@@ -594,9 +599,12 @@ export default function CoachProgressionIntelligencePage() {
         throw new Error('Unable to load progression data.');
       }
       const gapsData = (await gapsRes.json()) as { items?: ProgressionGap[] };
-      const assignData = (await assignRes.json()) as { items?: DrillAssignment[] };
+      const assignData = (await assignRes.json()) as { items?: DrillAssignment[]; workouts?: unknown };
       if (signal.aborted) return;
       const items = assignData.items ?? [];
+      // A workouts answer this page cannot read is a failed read, never "no workouts": the steps
+      // would be drawn as loose drills (the thing this fixes). Thrown to the catch below.
+      const issuedWorkouts = readIssuedWorkouts(assignData.workouts);
 
       const nextCompletions: Record<string, AssignmentCompletion[]> = {};
       const nextUnread: Record<string, true> = {};
@@ -618,6 +626,7 @@ export default function CoachProgressionIntelligencePage() {
       // Everything for this athlete lands together, tagged with the athlete it was read for.
       setGaps(gapsData.items ?? []);
       setAssignments(items);
+      setWorkouts(issuedWorkouts);
       setCompletionsByAssignment(nextCompletions);
       setCompletionsUnread(nextUnread);
       setLoadedFor(athleteId);
@@ -635,6 +644,7 @@ export default function CoachProgressionIntelligencePage() {
       // Clear, not keep: what is on screen may be the PREVIOUS athlete's.
       setGaps([]);
       setAssignments([]);
+      setWorkouts([]);
       setCompletionsByAssignment({});
       setCompletionsUnread({});
       setLoadedFor(athleteId);
@@ -1452,7 +1462,27 @@ export default function CoachProgressionIntelligencePage() {
                 ) : assignments.length === 0 ? (
                   <p className="t-body text-[color:var(--bone-300)]">No drills assigned yet.</p>
                 ) : (
-                  assignments.map((assignment) => {
+                  orderAssignedWork(assignments, workouts).map((row) => {
+                    // An issued workout is one workout: its heading, its blocks, then its steps in the coach's order (20C-F7).
+                    if (row.kind === 'workout') {
+                      return (
+                        <div key={row.key} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]" data-testid="issued-workout">
+                          <p className="t-eyebrow">Workout</p>
+                          <h3 className="mt-[var(--s1)] font-bold text-[color:var(--bone-100)]">{row.workout.template_name}</h3>
+                          <p className="t-muted mt-[var(--s1)]">
+                            {row.stepCount === 1 ? '1 step' : `${row.stepCount} steps`}, in this order
+                          </p>
+                        </div>
+                      );
+                    }
+                    if (row.kind === 'block') {
+                      return (
+                        <h4 key={row.key} className="t-label ml-[var(--s4)]">
+                          {row.block.replace(/_/g, ' ')}
+                        </h4>
+                      );
+                    }
+                    const { assignment, step } = row;
                     const comps = completionsByAssignment[assignment.assignment_id] ?? [];
                     const assignmentOpen = instruction.openKey === `assignment:${assignment.assignment_id}`;
                     const assignmentName = assignment.drill_display_name || assignment.drill_name;
@@ -1463,7 +1493,10 @@ export default function CoachProgressionIntelligencePage() {
                     const failedCancel =
                       cancelFailure?.assignmentId === assignment.assignment_id ? cancelFailure.message : null;
                     return (
-                      <div key={assignment.assignment_id} className="mat-leather rounded-[var(--r-lg)] p-[var(--s4)]">
+                      <div
+                        key={assignment.assignment_id}
+                        className={step ? 'mat-leather ml-[var(--s4)] rounded-[var(--r-lg)] p-[var(--s4)]' : 'mat-leather rounded-[var(--r-lg)] p-[var(--s4)]'}
+                      >
                         <div className="flex items-start justify-between gap-[var(--s3)]">
                           <div className="flex-1">
                             {assignment.is_recovery === true && (
@@ -1476,12 +1509,14 @@ export default function CoachProgressionIntelligencePage() {
                                 Life-skill homework
                               </p>
                             )}
+                            {step && <p className="t-label">Step {step.ordinal}</p>}
                             <p className="font-semibold text-[color:var(--bone-100)]">
                               {assignment.drill_display_name || assignment.drill_name}
                             </p>
                             <p className="t-muted text-[color:var(--bone-300)]">
                               {assignment.drill_display_description || assignment.drill_description}
                             </p>
+                            {step && <StepNotes step={step} />}
                             <div className="mt-[var(--s3)] h-2 rounded-[var(--r-sm)] bg-[rgba(0,0,0,.4)]">
                               <div
                                 className="h-full rounded-[var(--r-sm)] bg-[var(--brass-500)]"
@@ -1626,6 +1661,19 @@ export default function CoachProgressionIntelligencePage() {
                                       onClick={() => void handleVerify(completion, true)}
                                     >
                                       Verify
+                                    </button>
+                                  </div>
+                                )}
+                                {completion.verification_status === 'verified' && (
+                                  <div className="flex gap-[var(--s2)]">
+                                    {/* A wrong Verify can be taken back: the same route with verified:false; the log stops counting (22C-F2). */}
+                                    <button
+                                      type="button"
+                                      className="btn btn--ghost"
+                                      disabled={busy}
+                                      onClick={() => void handleVerify(completion, false)}
+                                    >
+                                      Dispute
                                     </button>
                                   </div>
                                 )}

@@ -596,4 +596,29 @@ describe('loadHumanReviewExchange: one ticket, one exchange, one audit row', () 
       .rejects.toThrow('organization-scoped');
     expect(mockedWithTransaction).not.toHaveBeenCalled();
   });
+
+  it('returns each message\'s own session_type, so a restored answer keeps its own tier (21G-F2)', async () => {
+    const row = (id: string, sessionType: string | null) => ({
+      message_id: id,
+      role: 'assistant',
+      content: id,
+      response_state: 'ok',
+      session_type: sessionType,
+      created_at: new Date('2026-12-10T12:00:00.000Z'),
+      citations: [],
+    });
+    mockedQuery
+      .mockResolvedValueOnce([{ conversation_id: 'conversation-a', athlete_id: null, session_type: 'heavy_bag' }] as never)
+      // Read newest first, as the query orders them; the function reverses.
+      .mockResolvedValueOnce([row('heavy', 'heavy_bag'), row('quick', 'quick_round'), row('old', null)] as never);
+
+    const messages = await loadConversationMessages({ actor, conversationId: 'conversation-a' });
+
+    const sql = String(mockedQuery.mock.calls[1][0]).replace(/\s+/g, ' ');
+    expect(sql).toContain('m.session_type,');
+    expect(sql).toContain('m.handoff, m.session_type, m.created_at');
+    expect(messages.map((m) => [m.messageId, m.sessionType])).toEqual([
+      ['old', null], ['quick', 'quick_round'], ['heavy', 'heavy_bag'],
+    ]);
+  });
 });

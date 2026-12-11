@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import EarnedItemsCard, { EARNED_PAGE_NAME, EARNED_PAGE_SLUG, type EarnedItemsPayload } from '@/components/EarnedItemsCard';
-import { readEarnedFor } from '@/components/earnedRead';
+import { EarnedReadError, readEarnedFor, wasRefused } from '@/components/earnedRead';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 
 /*
  * The athlete's own earned page (lane FLOORCARD, FC-1b; plan
@@ -36,7 +37,8 @@ async function readOwnEarned(signal?: AbortSignal): Promise<EarnedItemsPayload> 
     signal,
   });
   const session = (await sessionResponse.json()) as { authenticated?: boolean; athlete_id?: string };
-  if (!sessionResponse.ok || !session.authenticated || !session.athlete_id) throw new Error('session');
+  if (!sessionResponse.ok) throw new EarnedReadError(sessionResponse.status);
+  if (!session.authenticated || !session.athlete_id) throw new EarnedReadError(401);
 
   // The one read and shape check the guardian's and coach's pages use too.
   return readEarnedFor(session.athlete_id, signal);
@@ -56,20 +58,22 @@ export default function AthleteEarnedPage() {
     }
   }
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const read = await readOwnEarned(controller.signal);
-        setEarned(read);
-        setState('loaded');
-      } catch {
-        if (controller.signal.aborted) return;
-        setState('failed');
-      }
-    })();
-    return () => controller.abort();
+  // Read on mount and again whenever the screen comes back into view (REREAD-4), so something a
+  // coach marked meanwhile shows without a reload. A failed re-read keeps the card; the "could
+  // not be read" line is only for a card never read.
+  const read = useCallback(async (signal: AbortSignal) => {
+    try {
+      const next = await readOwnEarned(signal);
+      if (signal.aborted) return;
+      setEarned(next);
+      setState('loaded');
+    } catch (error) {
+      if (signal.aborted) return;
+      // The card stays through a network error or a server fault; a refusal (signed out) drops it.
+      setState((current) => (current === 'loaded' && !wasRefused(error) ? current : 'failed'));
+    }
   }, []);
+  useRereadOnReturn(read);
 
   return (
     <RoleStandaloneView

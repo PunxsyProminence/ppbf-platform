@@ -1133,6 +1133,8 @@ export default function CoachWorkspace() {
   const [reviewNotes, setReviewNotes] = useState('');
   // The review form as it stands now, read when a save returns (WRONGREC-1).
   const reviewFormRef = useRef({ decision: 'approved', notes: '' });
+  // LOSTREPLY-1 (23B-F7): the id of the review send in progress, reused on a retry.
+  const reviewSendKeyRef = useRef<{ id: string; session: string; decision: string; notes: string } | null>(null);
   useEffect(() => {
     reviewFormRef.current = { decision: reviewDecision, notes: reviewNotes };
   }, [reviewDecision, reviewNotes]);
@@ -2637,9 +2639,10 @@ export default function CoachWorkspace() {
   }
 
   async function submitCoachReview() {
-    // The endpoint writes a new row per review_id and review_id is minted here
-    // per call, so a second submit while the first is in flight persists a
-    // duplicate review rather than being deduplicated server-side.
+    // The endpoint treats a known review_id as the same review (LOSTREPLY-1,
+    // 23B-F7), so the id is kept per intended send: made when a send starts,
+    // reused on a retry of the same session, decision and notes after a lost
+    // reply, and dropped after a confirmed save.
     if (reviewSubmitting) {
       return;
     }
@@ -2657,10 +2660,17 @@ export default function CoachWorkspace() {
     }
 
     const now = new Date().toISOString();
-    const reviewId = `review_${Date.now()}`;
     const submittedSession = reviewSessionId.trim();
     const sentDecision = reviewDecision;
     const sentNotes = reviewNotes;
+    const held = reviewSendKeyRef.current;
+    const reviewId = held
+      && held.session === submittedSession
+      && held.decision === sentDecision
+      && held.notes === sentNotes
+      ? held.id
+      : `review_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    reviewSendKeyRef.current = { id: reviewId, session: submittedSession, decision: sentDecision, notes: sentNotes };
     // WRONGREC-1: an answer that lands after the coach moved to another
     // session or athlete is not shown as theirs. A failure says so in the
     // ruled words (OD-2026-10-01-003 item 3, A); a success shows nothing.
@@ -2700,6 +2710,7 @@ export default function CoachWorkspace() {
         return;
       }
 
+      reviewSendKeyRef.current = null;
       // The review's id is the database's business, not the coach's (F-072).
       showResult('Coach review saved.', false);
       // Close the loop: the review just written comes back from the server's

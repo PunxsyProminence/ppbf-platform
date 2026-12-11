@@ -954,3 +954,105 @@ describe('the "reached out" mark', () => {
     }
   });
 });
+
+// ---- REREAD-4 PR b: the screen comes back into view ----
+let rereadTick = 0;
+/** The person comes back to the tab: past the hook's one-second gap, visible, event fired. */
+async function comeBack() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  rereadTick += 1;
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000 * rereadTick);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+afterAll(() => jest.restoreAllMocks());
+
+describe('REREAD-4 PR b: stopped coming on return', () => {
+  /** A fetch whose answer a test can swap between the first read and the return. */
+  function swappable(first: Reply) {
+    let current: Reply = first;
+    const calls: string[] = [];
+    const impl = jest.fn(async (url: string) => {
+      calls.push(url);
+      const reply = current;
+      if (reply === 'network') throw new TypeError('Failed to fetch');
+      const status = reply.status ?? 200;
+      return { ok: status >= 200 && status < 300, status, json: async () => reply.body };
+    }) as unknown as typeof fetch;
+    return { impl, calls, set: (next: Reply) => { current = next; } };
+  }
+
+  test('an adult who came back (gone from the list) shows on return, without a reload', async () => {
+    const served = swappable({ body: LIST });
+    await renderPage(served.impl);
+    expect(screen.getByText('Rosa D.')).toBeTruthy();
+    served.set({ body: { ...LIST, athletes: LIST.athletes.slice(1) } });
+    await comeBack();
+    expect(screen.queryByText('Rosa D.')).toBeNull();
+    expect(screen.getByText('Jordan P.')).toBeTruthy();
+    expect(served.calls).toHaveLength(2);
+  });
+
+  test('a failed return read keeps the list on screen and does not say it could not be read', async () => {
+    const served = swappable({ body: LIST });
+    await renderPage(served.impl);
+    served.set({ status: 500, body: {} });
+    await comeBack();
+    expect(screen.getByText('Rosa D.')).toBeTruthy();
+    expect(pageText()).not.toContain(READ_FAILED);
+  });
+
+  test('a good return read clears an earlier failure', async () => {
+    const served = swappable({ status: 500, body: {} });
+    await renderPage(served.impl);
+    expect(pageText()).toContain(READ_FAILED);
+    served.set({ body: LIST });
+    await comeBack();
+    expect(screen.getByText('Rosa D.')).toBeTruthy();
+    expect(pageText()).not.toContain(READ_FAILED);
+  });
+
+  test('a refusal on return still shows the stamp', async () => {
+    const served = swappable({ body: LIST });
+    await renderPage(served.impl);
+    served.set({ status: 401, body: {} });
+    await comeBack();
+    expect(screen.queryByText('Rosa D.')).toBeNull();
+    expect(document.querySelector('[data-refusal-stamp]')?.getAttribute('data-refusal-stamp')).toBe('signed_out');
+  });
+
+  test('a return read does not run while a press is in flight', async () => {
+    let release: (r: Reply) => void = () => {};
+    const held = new Promise<Reply>((resolve) => { release = resolve; });
+    const fetchImpl = scriptedFetch({ body: LIST }, held, { body: firstMarked(MARK) }, { body: firstMarked(MARK) });
+    await renderPage(fetchImpl);
+    const before = requests(fetchImpl).length;
+    await press(markButton(screen.getByText('Rosa D.').closest('li') as HTMLElement));
+    await comeBack();
+    // Only the press's own PUT is on its way: the return asked for nothing.
+    expect(requests(fetchImpl).length).toBe(before + 1);
+    await act(async () => { release({ status: 200, body: { outcome: 'marked' } }); });
+  });
+
+  test('an older return read that answers 401 after a newer good read does not stamp the page', async () => {
+    const held: Array<(r: { status: number; body: unknown }) => void> = [];
+    let calls = 0;
+    global.fetch = jest.fn(async () => {
+      calls += 1;
+      const reply = calls === 1
+        ? { status: 200, body: LIST }
+        : await new Promise<{ status: number; body: unknown }>((resolve) => { held.push(resolve); });
+      return { ok: reply.status < 300, status: reply.status, json: async () => reply.body };
+    }) as unknown as typeof fetch;
+    await act(async () => { render(<CoachStoppedComingPage />); });
+    expect(screen.getByText('Rosa D.')).toBeTruthy();
+    await comeBack();
+    await comeBack();
+    expect(held).toHaveLength(2);
+    await act(async () => { held[1]({ status: 200, body: LIST }); });
+    await act(async () => { held[0]({ status: 401, body: {} }); });
+    expect(screen.getByText('Rosa D.')).toBeTruthy();
+    expect(document.querySelector('[data-refusal-stamp]')).toBeNull();
+  });
+});

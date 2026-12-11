@@ -4,6 +4,7 @@ import { useCallback, useRef, useState } from 'react';
 
 import EarnedItemsCard, { type EarnedAudience, type EarnedItemsPayload } from './EarnedItemsCard';
 import { apiBase } from '@/lib/apiBase';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 /*
  * READING ONE ATHLETE'S EARNED ITEMS, FOR THE PAGES THAT SHOW THEM (lane
@@ -15,12 +16,27 @@ import { apiBase } from '@/lib/apiBase';
  * retry.
  */
 
+/** A read the server refused (signed out, no longer allowed to read this athlete) says so: a return read drops the card for it and keeps it only for a network error or a server fault. */
+export class EarnedReadError extends Error {
+  constructor(readonly status: number) {
+    super('earned');
+  }
+
+  get refused(): boolean {
+    return this.status === 401 || this.status === 403 || this.status === 404;
+  }
+}
+
+export function wasRefused(error: unknown): boolean {
+  return error instanceof EarnedReadError && error.refused;
+}
+
 export async function readEarnedFor(athleteId: string, signal?: AbortSignal): Promise<EarnedItemsPayload> {
   const response = await fetch(
     `${apiBase()}/api/pilot/earned/athlete?athlete_id=${encodeURIComponent(athleteId)}`,
     { method: 'GET', credentials: 'include', signal },
   );
-  if (!response.ok) throw new Error('earned');
+  if (!response.ok) throw new EarnedReadError(response.status);
   const payload = (await response.json()) as Partial<EarnedItemsPayload> | null;
   if (
     !payload
@@ -51,9 +67,12 @@ export type EarnedReading =
 export function useEarnedReading(): { reading: EarnedReading; read: (athleteId: string) => void } {
   const [reading, setReading] = useState<EarnedReading>({ state: 'idle' });
   const newest = useRef(0);
+  // The athlete last picked: the one a return re-reads (REREAD-4).
+  const picked = useRef('');
 
   const read = useCallback((athleteId: string) => {
     const mine = ++newest.current;
+    picked.current = athleteId;
     if (!athleteId) {
       setReading({ state: 'idle' });
       return;
@@ -68,6 +87,28 @@ export function useEarnedReading(): { reading: EarnedReading; read: (athleteId: 
       },
     );
   }, []);
+
+  // When the screen comes back into view the athlete on screen is read again, quietly: no
+  // "Reading..." flash, a failed re-read keeps the card, and it shares the picker's numbering so
+  // an older answer never replaces a newer one or another athlete's.
+  const rereadPicked = useCallback(async (signal: AbortSignal) => {
+    const athleteId = picked.current;
+    if (!athleteId) return;
+    const mine = ++newest.current;
+    try {
+      const earned = await readEarnedFor(athleteId, signal);
+      if (signal.aborted || newest.current !== mine) return;
+      setReading({ state: 'loaded', athleteId, earned });
+    } catch (error) {
+      if (signal.aborted || newest.current !== mine) return;
+      // The card already read stays through a network error or a server fault, never through a
+      // refusal: a guardian whose link was removed meanwhile must not keep the child's card.
+      setReading((current) => (current.state === 'loaded' && current.athleteId === athleteId && !wasRefused(error)
+        ? current
+        : { state: 'failed', athleteId }));
+    }
+  }, []);
+  useRereadOnReturn(rereadPicked);
 
   return { reading, read };
 }

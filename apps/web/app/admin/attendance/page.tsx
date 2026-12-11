@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import { formatGymDateShort, formatGymDateTimeShort, formatGymDayShort, gymDayIso } from '@/src/lib/gymTime';
 import BackHome from '@/components/BackHome';
 import RoleLink from '@/components/RoleLink';
@@ -417,50 +418,52 @@ export default function AttendanceDashboardPage() {
   // load must not take the athlete-level table down with it.
   const [trend, setTrend] = useState<WeeklyAttendanceTrendRow[] | null>(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/scheduler/attendance-summary?trend=1&weeks=${TREND_WEEKS}`, {
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        if (!response.ok) return;
-        const payload = (await response.json().catch(() => ({}))) as { trend?: WeeklyAttendanceTrendRow[] };
-        setTrend(payload.trend ?? []);
-      } catch {
-        if (controller.signal.aborted) return;
-        // No trend strip is a smaller loss than a broken dashboard.
-      }
-    })();
-    return () => controller.abort();
+  // Both reads run on mount and again whenever the screen comes back into view (REREAD-4), so a
+  // class marked or an adult who came back shows without a reload. A failed re-read keeps the
+  // table and the strip on screen; only a table never read says it could not be read.
+  const haveSummary = useRef(false);
+  const readTrend = useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/scheduler/attendance-summary?trend=1&weeks=${TREND_WEEKS}`, {
+        credentials: 'include',
+        signal,
+      });
+      if (!response.ok) return;
+      const payload = (await response.json().catch(() => ({}))) as { trend?: WeeklyAttendanceTrendRow[] };
+      if (signal.aborted) return;
+      setTrend(payload.trend ?? []);
+    } catch {
+      // No trend strip is a smaller loss than a broken dashboard.
+    }
   }, []);
+  useRereadOnReturn(readTrend);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/scheduler/attendance-summary`, {
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        const payload = (await response.json().catch(() => ({}))) as {
-          athletes?: AttendanceAthleteSummary[];
-          error?: string;
-        };
-        if (!response.ok) {
-          throw new Error(payload.error || 'Unable to load attendance summary.');
-        }
-        setItems(payload.athletes ?? []);
-        setErrorMessage('');
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setItems([]);
-        setErrorMessage(error instanceof Error ? error.message : 'Unable to load attendance summary.');
+  const readSummary = useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/scheduler/attendance-summary`, {
+        credentials: 'include',
+        signal,
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        athletes?: AttendanceAthleteSummary[];
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(payload.error || 'Unable to load attendance summary.');
       }
-    })();
-    return () => controller.abort();
+      if (signal.aborted) return;
+      haveSummary.current = true;
+      setItems(payload.athletes ?? []);
+      setErrorMessage('');
+    } catch (error) {
+      if (signal.aborted) return;
+      // A table already read stays; only a first read that failed says so.
+      if (haveSummary.current) return;
+      setItems([]);
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to load attendance summary.');
+    }
   }, []);
+  useRereadOnReturn(readSummary);
 
   const sorted = useMemo(() => sortSummary(items ?? []), [items]);
 

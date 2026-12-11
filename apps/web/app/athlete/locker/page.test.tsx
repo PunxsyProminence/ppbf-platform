@@ -142,3 +142,68 @@ describe('one name, held in one constant', () => {
     expect(EARNED_PAGE_SLUG).toBe('locker');
   });
 });
+
+// ---- REREAD-4 PR b: the screen comes back into view ----
+let rereadTick = 0;
+/** The person comes back to the tab: past the hook's one-second gap, visible, event fired. */
+async function comeBack() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  rereadTick += 1;
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000 * rereadTick);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+afterAll(() => jest.restoreAllMocks());
+
+describe('REREAD-4 PR b: the athlete\'s Locker on return', () => {
+  test('something earned meanwhile shows on return', async () => {
+    stub();
+    await renderPage();
+    expect(screen.getByText('5 sessions logged')).toBeTruthy();
+    stub({ earned: { ...EARNED, session_seals: [{ sessions: 5, earned_on: '2026-10-02' }, { sessions: 10, earned_on: '2026-11-02' }] } });
+    await comeBack();
+    expect(screen.getByText('10 sessions logged')).toBeTruthy();
+  });
+
+  test('a failed return read keeps the card and does not say it could not be read', async () => {
+    stub();
+    await renderPage();
+    stub({ earnedStatus: 500 });
+    await comeBack();
+    expect(screen.getByText('5 sessions logged')).toBeTruthy();
+    expect(screen.queryByText(/could not be read right now/)).toBeNull();
+  });
+
+  test('an older answer never replaces a newer one', async () => {
+    stub();
+    await renderPage();
+    const releases: Array<() => void> = [];
+    const bodies: unknown[] = [];
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/api/pilot/auth/session')) return json(200, { authenticated: true, athlete_id: 'ath-own' });
+      await new Promise<void>((resolve) => { releases.push(resolve); });
+      return json(200, bodies[releases.length - 1] ?? EARNED);
+    });
+    await comeBack();
+    await comeBack();
+    expect(releases).toHaveLength(2);
+    const older = { ...EARNED, session_seals: [{ sessions: 10, earned_on: '2026-11-02' }] };
+    const newer = { ...EARNED, session_seals: [{ sessions: 25, earned_on: '2026-12-02' }] };
+    bodies[0] = older; bodies[1] = newer;
+    await act(async () => { releases[1](); });
+    await act(async () => { releases[0](); });
+    expect(screen.getByText('25 sessions logged')).toBeTruthy();
+    expect(screen.queryByText('10 sessions logged')).toBeNull();
+  });
+
+  test('a return read after sign-out (the session answers 401) drops the card', async () => {
+    stub();
+    await renderPage();
+    expect(screen.getByText('5 sessions logged')).toBeTruthy();
+    fetchMock.mockImplementation(async (url: string) => (url.endsWith('/api/pilot/auth/session') ? json(401, {}) : json(200, EARNED)));
+    await comeBack();
+    expect(screen.queryByText('5 sessions logged')).toBeNull();
+    expect(screen.getByText(/could not be read right now/)).toBeTruthy();
+  });
+});

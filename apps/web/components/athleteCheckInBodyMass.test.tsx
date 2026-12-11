@@ -83,7 +83,7 @@ function savedRecord() {
 test.each([
   [true, false, 'Body mass saved: 152.4 lb.'],
   [false, false, 'Your body mass was not saved -- one is already stored for today. Tell a coach if it is wrong.'],
-  [false, true, 'How you feel today is saved, but your body mass could not be saved. Tell a coach your weight.'],
+  [false, true, 'Your check-in is saved. Your body mass did not save. You can add it below.'],
 ])('after saving (stored: %s, failed: %s) the athlete is told what happened to the weight', async (saved, failed, sentence) => {
   installFetch(saved, failed);
   const { rerender } = render(
@@ -248,5 +248,92 @@ describe('REREAD-3 a re-read that fails after a weight was shown (21D-F3)', () =
     const block = screen.getByTestId('own-body-mass');
     expect(block.textContent).toContain('Your latest body mass could not be checked just now.');
     expect(block.textContent).not.toContain('152.4');
+  });
+});
+
+describe('a check-in whose weight failed gets its weight added once (CHECKIN-1, 22D-F2)', () => {
+  const checkInUrl = '/api/pilot/athlete/check-in';
+  async function failedThenOpen(addAnswer: Record<string, unknown> | 'network', after: { read?: unknown } = {}) {
+    const calls: Array<{ url: string; body: Record<string, unknown> | null }> = [];
+    global.fetch = jest.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      calls.push({ url, body });
+      if (url.endsWith(checkInUrl) && body && 'check_in_id' in body) {
+        if (addAnswer === 'network') throw new Error('offline');
+        return jsonResponse(addAnswer);
+      }
+      if (url.endsWith(checkInUrl)) {
+        return jsonResponse({ item: { check_in_id: 'ci-1' }, already_checked_in: false, body_mass_saved: false, body_mass_failed: true });
+      }
+      return jsonResponse(after.read ?? { body_mass: null });
+    }) as unknown as typeof fetch;
+    const { rerender } = render(
+      <AthleteCheckInPanel today={null} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />,
+    );
+    fireEvent.change(screen.getByLabelText('Body mass (optional)'), { target: { value: '152.4' } });
+    await submit();
+    await act(async () => {
+      rerender(<AthleteCheckInPanel today={savedRecord() as never} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />);
+    });
+    return calls;
+  }
+  const addClick = async () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add body mass' })); });
+
+  test('says the check-in saved and the weight did not, and offers the control pre-filled', async () => {
+    await failedThenOpen({});
+    expect(screen.getByRole('status').textContent).toBe('Your check-in is saved. Your body mass did not save. You can add it below.');
+    expect((screen.getByLabelText('Body mass') as HTMLInputElement).value).toBe('152.4');
+  });
+
+  test('posts the saved check-in id and the weight; saved closes the control and says so', async () => {
+    const calls = await failedThenOpen({ item: { check_in_id: 'ci-1' }, already_checked_in: true, body_mass_saved: true, body_mass_failed: false });
+    await addClick();
+    const add = calls.find((call) => call.body && 'check_in_id' in call.body);
+    expect(add?.body).toEqual({ check_in_id: 'ci-1', body_mass: 152.4, body_mass_unit: 'lb' });
+    expect(screen.getByRole('status').textContent).toBe('Body mass saved: 152.4 lb.');
+    expect(screen.queryByRole('button', { name: 'Add body mass' })).toBeNull();
+  });
+
+  test('a second failure keeps the control; a stored weight removes it', async () => {
+    await failedThenOpen({ body_mass_saved: false, body_mass_failed: true });
+    await addClick();
+    expect(screen.getByRole('button', { name: 'Add body mass' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('Your body mass did not save');
+  });
+
+  test('already stored: said, control gone', async () => {
+    await failedThenOpen({ body_mass_saved: false, body_mass_failed: false });
+    await addClick();
+    expect(screen.getByRole('status').textContent).toContain('one is already stored for today');
+    expect(screen.queryByRole('button', { name: 'Add body mass' })).toBeNull();
+  });
+
+  test('a network failure keeps the control', async () => {
+    await failedThenOpen('network');
+    await addClick();
+    expect(screen.getByRole('button', { name: 'Add body mass' })).toBeTruthy();
+  });
+
+  test('no control when the weight saved, or none was entered', async () => {
+    installFetch(true, false);
+    render(<AthleteCheckInPanel today={null} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />);
+    fireEvent.change(screen.getByLabelText('Body mass (optional)'), { target: { value: '152.4' } });
+    await submit();
+    expect(screen.queryByRole('button', { name: 'Add body mass' })).toBeNull();
+  });
+
+  test('editing the add-weight field after the check-in saved does not put the draft back', async () => {
+    installFetch(false, true);
+    const onDraftChange = jest.fn();
+    const props = { recent: [], loading: false, loadError: null, onSaved: () => undefined, onDraftChange };
+    const { rerender } = render(<AthleteCheckInPanel today={null} {...props} />);
+    fireEvent.change(screen.getByLabelText('Body mass (optional)'), { target: { value: '152.4' } });
+    await submit();
+    await act(async () => { rerender(<AthleteCheckInPanel today={savedRecord() as never} {...props} />); });
+    onDraftChange.mockClear();
+    fireEvent.change(screen.getByLabelText('Body mass'), { target: { value: '153' } });
+    fireEvent.change(screen.getByLabelText('Body mass unit'), { target: { value: 'kg' } });
+    expect(onDraftChange).not.toHaveBeenCalled();
   });
 });

@@ -71,10 +71,13 @@ describe('getAthletePassbook', () => {
         { organization_id: 'org-1', session_id: 'session-1', date: '2026-08-01', rpe: 7, notes: '', completed_flag: true, medical_private: 'excluded' },
         { organization_id: 'org-2', session_id: 'session-cross-org', date: '2026-08-01', rpe: 1, notes: 'cross-org', completed_flag: true },
       ]);
+      if (sql.includes('from pilot.attendance_reconciled')) return Promise.resolve([
+        { organization_id: 'org-1', attendance_date: '2026-08-01', status: 'present', source: 'scheduler_attendance' },
+        { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'excused', source: 'attendance' },
+        { organization_id: 'org-2', attendance_date: '2026-08-02', status: 'present', source: 'attendance' },
+      ]);
       if (sql.includes('from pilot.attendance')) return Promise.resolve([
-        { organization_id: 'org-1', attendance_id: 'attendance-1', attendance_date: '2026-08-01', status: ' Present ', notes: '', audit_id: 42 },
-        { organization_id: 'org-1', attendance_id: 'attendance-2', attendance_date: '2026-07-30', status: 'excused', notes: 'school event' },
-        { organization_id: 'org-2', attendance_id: 'attendance-cross-org', attendance_date: '2026-08-02', status: 'present', notes: 'cross-org' },
+        { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'excused', notes: 'school event' },
       ]);
       if (sql.includes('from pilot.readiness')) return Promise.resolve([{ organization_id: 'org-1', readiness_id: 'ready-1', score: 8, category: 'ready', measured_at: '2026-08-01T12:00:00.000Z', medical_detail: 'excluded' }]);
       if (sql.includes('from pilot.goals')) return Promise.resolve([{ organization_id: 'org-1', goal_id: 'goal-1', title: 'Footwork', target_date: '2026-09-01', metric: 'rounds', status: 'open', private_metadata: 'excluded' }]);
@@ -227,7 +230,8 @@ describe('getAthletePassbook', () => {
     });
     expect(result?.athlete.gym_status_domain).toBe('canonical');
     expect(result?.athlete.canonical_gym_status).toBe('active');
-    expect(mockQuery).toHaveBeenCalledTimes(7);
+    // Seven reads, plus the separate legacy read for the one legacy-won day (ATTEND-1).
+    expect(mockQuery).toHaveBeenCalledTimes(8);
     for (const call of mockQuery.mock.calls) {
       expect(call[0]).toContain('organization_id');
       // Every child read is organization- and athlete-scoped. The
@@ -236,7 +240,9 @@ describe('getAthletePassbook', () => {
       expect(call[1]).toEqual(
         (call[0] as string).includes('from pilot.coach_observations')
           ? ['org-1', 'ath-1', [...PASSBOOK_ATHLETE_NOTE_TYPES]]
-          : ['org-1', 'ath-1'],
+          : /from pilot\.attendance\s/.test(call[0] as string)
+            ? ['org-1', 'ath-1', ['2026-07-30']]
+            : ['org-1', 'ath-1'],
       );
     }
     const childSql = mockQuery.mock.calls.map((call) => call[0] as string);
@@ -575,10 +581,12 @@ describe('the passbook withholds staff-only fields from a family reader', () => 
     // half of each guard observable: every row below carries the staff field
     // whether or not the real query would have selected it.
     mockQuery.mockImplementation((sql: string) => {
+      if (sql.includes('from pilot.attendance_reconciled')) return Promise.resolve([
+        { organization_id: 'org-1', attendance_date: '2026-08-01', status: 'present', source: 'attendance' },
+      ]);
       if (sql.includes('from pilot.attendance')) return Promise.resolve([
         {
           organization_id: 'org-1',
-          attendance_id: 'attendance-1',
           attendance_date: '2026-08-01',
           status: 'present',
           notes: 'Arrived upset; welfare lead spoke to them.',
@@ -708,7 +716,7 @@ describe('the passbook withholds staff-only fields from a family reader', () => 
     await getAthletePassbook('org-1', 'ath-1', role);
 
     const attendanceSql = String(
-      mockQuery.mock.calls.find(([sql]) => String(sql).includes('from pilot.attendance'))?.[0] ?? '',
+      mockQuery.mock.calls.find(([sql]) => /from pilot\.attendance\s/.test(String(sql)))?.[0] ?? '',
     );
     const observationSql = String(
       mockQuery.mock.calls.find(([sql]) => String(sql).includes('from pilot.coach_observations'))?.[0] ?? '',
@@ -716,6 +724,7 @@ describe('the passbook withholds staff-only fields from a family reader', () => 
 
     expect(attendanceSql).toContain('from pilot.attendance');
     expect(attendanceSql).not.toContain('notes');
+    expect(mockQuery.mock.calls.some(([sql]) => String(sql).includes('from pilot.attendance_reconciled'))).toBe(true);
     expect(observationSql).toContain('from pilot.coach_observations');
     expect(observationSql).not.toContain('coach_account_id');
   });
@@ -726,7 +735,7 @@ describe('the passbook withholds staff-only fields from a family reader', () => 
     await getAthletePassbook('org-1', 'ath-1', role);
 
     const attendanceSql = String(
-      mockQuery.mock.calls.find(([sql]) => String(sql).includes('from pilot.attendance'))?.[0] ?? '',
+      mockQuery.mock.calls.find(([sql]) => /from pilot\.attendance\s/.test(String(sql)))?.[0] ?? '',
     );
     const observationSql = String(
       mockQuery.mock.calls.find(([sql]) => String(sql).includes('from pilot.coach_observations'))?.[0] ?? '',
@@ -1130,4 +1139,92 @@ describe('passbook guardians by reader', () => {
       expect(selectList()).not.toContain('parent_id');
     },
   );
+});
+
+describe('ATTEND-1: the Passbook attendance page follows ATTENDANCE_PRECEDENCE.md', () => {
+  const read = async (role: 'coach' | 'athlete', reconciled: unknown[], legacy: unknown[]) => {
+    mockQuery.mockReset();
+    mockQuery.mockResolvedValue([]);
+    mockQueryOne.mockResolvedValue({
+      organization_id: 'org-1', athlete_id: 'ath-1', full_name: 'Avery Boxer', dob: '2010-05-01',
+      weight_class: '125', gym_status: 'active', active_flag: true, coach_id: 'coach-1', created_at: '2026-01-01T00:00:00.000Z',
+    });
+    mockQuery.mockImplementation((sql: string) => {
+      if (sql.includes('from pilot.attendance_reconciled')) return Promise.resolve(reconciled);
+      if (/from pilot\.attendance\s/.test(sql)) return Promise.resolve(legacy);
+      return Promise.resolve([]);
+    });
+    return getAthletePassbook('org-1', 'ath-1', role);
+  };
+
+  test('ATTEND-1 a class check-in shows once and the legacy table is not read for it', async () => {
+    const result = await read('coach', [
+      { organization_id: 'org-1', attendance_date: '2026-08-01', status: 'present', source: 'scheduler_attendance' },
+    ], []);
+    expect(result?.pages.attendance).toHaveLength(1);
+    expect(result?.pages.attendance[0]).toMatchObject({ attendance_date: '2026-08-01', stamp_code: 'PRESENT', notes: '' });
+    expect(mockQuery.mock.calls.some(([sql]) => /from pilot\.attendance\s/.test(String(sql)))).toBe(false);
+  });
+
+  test('ATTEND-1 a legacy-won day keeps its LATE stamp and staff note, once', async () => {
+    const result = await read('coach', [
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'present', source: 'attendance' },
+    ], [
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: ' Late ', notes: 'bus' },
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'late', notes: 'bus' },
+    ]);
+    expect(result?.pages.attendance).toHaveLength(1);
+    expect(result?.pages.attendance[0]).toMatchObject({ stamp_code: 'LATE', notes: 'bus' });
+  });
+
+  test('ATTEND-1 a register-won day shows no legacy late or note, and the legacy table is not asked', async () => {
+    const result = await read('coach', [
+      { organization_id: 'org-1', attendance_date: '2026-08-02', status: 'present', source: 'scheduler_attendance' },
+    ], [{ organization_id: 'org-1', attendance_date: '2026-08-02', status: 'late', notes: 'must not show' }]);
+    expect(result?.pages.attendance[0]).toMatchObject({ stamp_code: 'PRESENT', notes: '' });
+  });
+
+  test('ATTEND-1 a family reader never gets a notes key, and the legacy select has no notes column', async () => {
+    const result = await read('athlete', [
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'present', source: 'attendance' },
+    ], [{ organization_id: 'org-1', attendance_date: '2026-07-30', status: 'late', notes: 'staff only' }]);
+    expect(Object.keys(result?.pages.attendance[0] ?? {})).not.toContain('notes');
+    expect(JSON.stringify(result?.pages.attendance)).not.toContain('staff only');
+    const legacySql = String(mockQuery.mock.calls.find(([sql]) => /from pilot\.attendance\s/.test(String(sql)))?.[0]);
+    expect(legacySql).not.toContain('notes');
+  });
+
+  test('ATTEND-1 a legacy day with a plain present row stays PRESENT, and a legacy excused day is not turned into LATE', async () => {
+    const mixed = await read('coach', [
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'present', source: 'attendance' },
+      { organization_id: 'org-1', attendance_date: '2026-07-29', status: 'excused', source: 'attendance' },
+    ], [
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'late', notes: '' },
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'present', notes: '' },
+      { organization_id: 'org-1', attendance_date: '2026-07-29', status: 'late', notes: '' },
+    ]);
+    expect(mixed?.pages.attendance[0]).toMatchObject({ attendance_date: '2026-07-30', stamp_code: 'PRESENT' });
+    expect(mixed?.pages.attendance[1]).toMatchObject({ status: 'excused', canonical_status: null, domain_status: 'unsupported' });
+  });
+
+  test('ATTEND-1 a cross-organization legacy row is dropped, and an activity_log day gets no legacy detail', async () => {
+    const result = await read('coach', [
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'present', source: 'attendance' },
+      { organization_id: 'org-1', attendance_date: '2026-07-28', status: 'present', source: 'activity_log' },
+    ], [
+      { organization_id: 'org-2', attendance_date: '2026-07-30', status: 'late', notes: 'cross-org' },
+      { organization_id: 'org-1', attendance_date: '2026-07-28', status: 'late', notes: 'lower source' },
+    ]);
+    expect(result?.pages.attendance).toHaveLength(2);
+    expect(result?.pages.attendance[0]).toMatchObject({ stamp_code: 'PRESENT', notes: '' });
+    expect(result?.pages.attendance[1]).toMatchObject({ attendance_id: 'activity_log:2026-07-28', stamp_code: 'PRESENT', notes: '' });
+    expect(JSON.stringify(result?.pages.attendance)).not.toContain('cross-org');
+  });
+
+  test('ATTEND-1 a legacy day whose only status is out-of-vocabulary text stays an unsupported value, not an absence', async () => {
+    const result = await read('coach', [
+      { organization_id: 'org-1', attendance_date: '2026-07-30', status: 'absent', source: 'attendance' },
+    ], [{ organization_id: 'org-1', attendance_date: '2026-07-30', status: ' no-show ', notes: '' }]);
+    expect(result?.pages.attendance[0]).toMatchObject({ status: 'no-show', canonical_status: null, domain_status: 'unsupported' });
+  });
 });
