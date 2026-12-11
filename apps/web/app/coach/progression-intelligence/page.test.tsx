@@ -3307,3 +3307,228 @@ describe('TRAIN-1: the athlete on screen, late answers, and unread completions',
     expect(screen.queryByText('Shadowbox the cross')).toBeNull();
   });
 });
+
+// WRONGREC-2 PR a: nothing a coach typed or read for one athlete lands on another.
+describe('21C-F1 / 21C-F4 / 21C-F6: the athlete on screen owns the screen', () => {
+  const A = 'athlete-001';
+  const B = 'athlete-002';
+  const GAP_B = { ...GAP, gap_id: 'gap-2', athlete_id: B, gap_description: 'Guard drops after the third round.' };
+  const HOLD_B = {
+    scope: 'contact_only',
+    reason_category: 'medical',
+    athlete_explanation: 'Waiting on a doctor note before contact resumes.',
+  };
+  const DRILL_X = { drill_id: 'drill-pivot', name: 'Rear-foot pivot', focus: 'Heel up.', difficulty: 'beginner', active: true };
+
+  interface Gate { promise: Promise<void>; open: () => void }
+  function gate(): Gate {
+    let open: () => void = () => {};
+    const promise = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { promise, open };
+  }
+  const idIn = (url: string) => (url.includes(`athlete_id=${B}`) ? B : A);
+
+  interface World {
+    gapPosts: Array<Record<string, unknown>>;
+    assignPosts: Array<Record<string, unknown>>;
+    gapPostGate?: Gate;
+    assignGate?: Gate;
+    whyGate?: Gate;
+  }
+
+  function worldFetch(world: World) {
+    return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const post = (init?.method ?? 'GET').toUpperCase() === 'POST';
+      const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+      if (url.endsWith('/progression/gaps') && post) {
+        world.gapPosts.push(JSON.parse(String(init?.body)));
+        if (world.gapPostGate) await world.gapPostGate.promise;
+        return ok({ ok: true });
+      }
+      if (url.endsWith('/progression/assignments') && post) {
+        world.assignPosts.push(JSON.parse(String(init?.body)));
+        if (world.assignGate) await world.assignGate.promise;
+        return ok({ assignment_id: 'asg-1', hold_warning: { ...HOLD_B, hold_id: 'h1', lift_condition_text: '', expires_at: null } });
+      }
+      if (url.includes('/progression/gap-justification')) {
+        if (idIn(url) === A && world.whyGate) await world.whyGate.promise;
+        return ok({ items: [{ gap_id: idIn(url) === A ? 'gap-1' : 'gap-2', rule: 'readiness_falling', fields: { avg_readiness: idIn(url) === A ? 1.1 : 2.2 } }] });
+      }
+      if (url.includes('/progression/gaps')) return ok({ items: [idIn(url) === B ? GAP_B : GAP] });
+      if (url.includes('/api/pilot/training-holds')) return ok({ ok: true, holds: idIn(url) === B ? [HOLD_B] : [] });
+      if (url.endsWith('/api/pilot/drills')) return ok({ items: [DRILL_X] });
+      return ok({ items: [] });
+    });
+  }
+
+  async function start(world: World) {
+    global.fetch = worldFetch(world) as unknown as typeof fetch;
+    await act(async () => {
+      render(<CoachProgressionIntelligencePage />);
+    });
+    await pick(A);
+  }
+  async function pick(id: string) {
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: id } });
+    });
+  }
+  async function press(name: string) {
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name }));
+    });
+  }
+  const typeGap = async (text: string) => {
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Description (the athlete reads this)'), { target: { value: text } });
+    });
+  };
+  const fresh = (): World => ({ gapPosts: [], assignPosts: [] });
+
+  test('21C-F1: a gap typed for one athlete is not saved on the next', async () => {
+    const world = fresh();
+    await start(world);
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await press('+ Add Gap');
+    await typeGap('Typed for the first athlete.');
+
+    await pick(B);
+    await screen.findByText('Guard drops after the third round.');
+    expect(screen.queryByLabelText('Description (the athlete reads this)')).toBeNull();
+
+    await press('+ Add Gap');
+    expect((screen.getByLabelText('Description (the athlete reads this)') as HTMLTextAreaElement).value).toBe('');
+    expect((screen.getByLabelText('Gap Type') as HTMLSelectElement).value).toBe('technique');
+    await press('Create Gap');
+    expect(world.gapPosts).toHaveLength(0);
+
+    await typeGap('Typed for the second athlete.');
+    await press('Create Gap');
+    expect(world.gapPosts).toHaveLength(1);
+    expect(world.gapPosts[0]).toMatchObject({ athlete_id: B, gap_description: 'Typed for the second athlete.' });
+  });
+
+  test('21C-F1: going to another athlete and back leaves the first one with no half-typed form', async () => {
+    await start(fresh());
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await press('+ Add Gap');
+    await typeGap('Half typed.');
+    await pick(B);
+    await pick(A);
+    await screen.findByText('Rear foot stays flat through the cross.');
+    expect(screen.queryByLabelText('Description (the athlete reads this)')).toBeNull();
+    expect(screen.getByRole('button', { name: '+ Add Gap' })).toBeTruthy();
+  });
+
+  test('21C-F1: the assign form closes and empties on a switch', async () => {
+    await start(fresh());
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await press('Assign drill');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Frequency / week'), { target: { value: '4' } });
+      fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2026-12-31' } });
+    });
+    await pick(B);
+    await screen.findByText('Guard drops after the third round.');
+    expect(screen.queryByLabelText('Frequency / week')).toBeNull();
+
+    await press('Assign drill');
+    expect((screen.getByLabelText('Frequency / week') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Due date') as HTMLInputElement).value).toBe('');
+    // The picker holds the second athlete's own gap, never the first's.
+    expect((screen.getByLabelText('Gap') as HTMLSelectElement).value).not.toBe('gap-1');
+  });
+
+  test('21C-F1: a save in flight lands on its own athlete, disables Create, and leaves the next athlete\'s form alone', async () => {
+    const world = fresh();
+    world.gapPostGate = gate();
+    await start(world);
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await press('+ Add Gap');
+    await typeGap('For the first athlete.');
+    await press('Create Gap');
+    expect(world.gapPosts[0]).toMatchObject({ athlete_id: A, gap_description: 'For the first athlete.' });
+    expect((screen.getByRole('button', { name: 'Create Gap' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+
+    await pick(B);
+    await screen.findByText('Guard drops after the third round.');
+    await act(async () => {
+      world.gapPostGate?.open();
+    });
+    await waitFor(() => expect((screen.getByRole('button', { name: '+ Add Gap' }) as HTMLButtonElement).disabled).toBe(false));
+    await press('+ Add Gap');
+    await typeGap('Being typed for the second athlete.');
+    expect((screen.getByLabelText('Description (the athlete reads this)') as HTMLTextAreaElement).value).toBe(
+      'Being typed for the second athlete.',
+    );
+    expect(world.gapPosts).toHaveLength(1);
+  });
+
+  test("21C-F4: a late assign reply for the first athlete does not replace the second athlete's hold notice", async () => {
+    const world = fresh();
+    world.assignGate = gate();
+    await start(world);
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await press('Assign drill');
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Gap'), { target: { value: 'gap-1' } });
+      fireEvent.change(screen.getByLabelText('Drill'), { target: { value: DRILL_X.drill_id } });
+    });
+    await press('Assign drill');
+    expect(world.assignPosts[0]).toMatchObject({ athlete_id: A });
+
+    await pick(B);
+    await screen.findByText('Active Training Hold');
+    await act(async () => {
+      world.assignGate?.open();
+    });
+
+    expect(screen.getByText('Active Training Hold')).toBeTruthy();
+    expect(screen.getByText('Waiting on a doctor note before contact resumes.')).toBeTruthy();
+    expect(screen.queryByText(/Drill assigned\./)).toBeNull();
+  });
+
+  test('21C-F6: a late "Why?" reply for the first athlete leaves the second athlete\'s row with its own answer', async () => {
+    const world = fresh();
+    world.whyGate = gate();
+    await start(world);
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await press('Why?');
+    await pick(B);
+    await screen.findByText('Guard drops after the third round.');
+    await press('Why?');
+    const why = await screen.findByTestId('gap-why-gap-2');
+    await within(why).findByText('Average readiness: 2.2');
+
+    await act(async () => {
+      world.whyGate?.open();
+    });
+
+    expect(within(screen.getByTestId('gap-why-gap-2')).getByText('Average readiness: 2.2')).toBeTruthy();
+    expect(within(screen.getByTestId('gap-why-gap-2')).queryByText('Reading…')).toBeNull();
+  });
+
+  test('21C-F6: coming back to the first athlete after a dropped "Why?" reply shows the row closed, and asking again reads it', async () => {
+    const world = fresh();
+    world.whyGate = gate();
+    await start(world);
+    await screen.findByText('Rear foot stays flat through the cross.');
+    await press('Why?');
+    await pick(B);
+    await screen.findByText('Guard drops after the third round.');
+    await act(async () => {
+      world.whyGate?.open();
+    });
+    await pick(A);
+    await screen.findByText('Rear foot stays flat through the cross.');
+    expect(screen.queryByTestId('gap-why-gap-1')).toBeNull();
+
+    await press('Why?');
+    const why = await screen.findByTestId('gap-why-gap-1');
+    await within(why).findByText('Average readiness: 1.1');
+  });
+});
