@@ -144,5 +144,5 @@ These take their runner from a `launch` job, a copy of `cleanup-audit-test-recor
 | `import-shadow-research.yml` | `import` |
 
 - **Still on GitHub's runner:** `dbJobRunnerRouting.test.ts` lists them in HELD, with why. `backup.yml:dump` stays until a run log shows `sudo -n true` and the PostgreSQL apt repository working on the Azure runner. The rest move in the next PRs (`docs/current/RUNNER1_PLAN_B.md`).
-- **Approval waits and timeouts:** a runner starts before its job's environment approval, so a dispatch with `target: production` waits for reviewers on a runner that lives at most 3600 s. `backfill-chunk-embeddings` (`timeout-minutes: 60`) can outlast its runner when the approval or the launch takes long.
+- **Approval waits and timeouts:** a runner starts before its job's environment approval, so a dispatch with `target: production` waits for reviewers on a runner that lives at most 3600 s. `backfill-chunk-embeddings` (`timeout-minutes: 60`) can outlast its runner when the approval or the launch takes long. Approve within about 50 minutes. Past that, the job waits for a runner that is gone while the run holds its concurrency group: cancel the run and dispatch again.
 - **The test:** `dbJobRunnerRouting.test.ts` holds every allowed job's routing and every launch job's shape, secrets and route.
