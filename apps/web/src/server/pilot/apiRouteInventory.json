@@ -8852,7 +8852,7 @@
     ],
     "athleteData": true,
     "writes": true,
-    "coachReachRule": "applied",
+    "coachReachRule": "n/a",
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
