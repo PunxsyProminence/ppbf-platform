@@ -16,6 +16,7 @@ import {
 } from '@/src/server/pilot/formulas/identity';
 import {
   PAIN_REPORT_KIND,
+  PainReportAlertIncompleteError,
   alertCoachToPainReport,
   isPainReport,
 } from '@/src/server/pilot/formulas/painReportAlert';
@@ -98,6 +99,70 @@ function normalizeDimensions(
 
 function invalidObservation(message: string) {
   return NextResponse.json({ ok: false, error: message }, { status: 400 });
+}
+
+/** The answer to a POST that failed: the same mapping for every throw. */
+function observationErrorResponse(error: unknown) {
+  if (error instanceof FormulaRepositoryError) {
+    if (error.code === 'OBSERVATION_NOT_FOUND') return hiddenNotFound();
+    if (
+      error.code === 'IDEMPOTENCY_CONFLICT'
+      || error.code === 'SUPERSEDED_OBSERVATION'
+    ) {
+      return NextResponse.json(
+        { ok: false, error: 'Formula observation conflicts with an immutable record.' },
+        { status: 409 },
+      );
+    }
+  }
+  return jsonError(error);
+}
+
+/**
+ * OBS-1, 19A-F2: the answer to a request that failed AFTER the coach's pain
+ * alert was stored -- a later write of the alert, or the observation's save.
+ * The failure's own status and error, and what WAS stored: the coach has the
+ * report, the observation is not saved. A retry of the same report raises no
+ * second alert (19A-F1) and completes the rest.
+ */
+async function coachAlertedButNotSavedResponse(error: unknown, severity: string | undefined) {
+  const failed = observationErrorResponse(error);
+  const answer = (await failed.json().catch(() => ({}))) as Record<string, unknown>;
+  return NextResponse.json({
+    ...answer,
+    ok: false,
+    painReport: { coachNotified: true, severity, observationSaved: false },
+  }, { status: failed.status });
+}
+
+/**
+ * OBS-1, 19A-F10 (Overwatch's technical ruling, 2026-12-10): a calculation
+ * that fails AFTER the observation committed is never a request error and
+ * never silent. The answer is the stored observation with this sentence, the
+ * failed step's count is null (unknown, not zero), and the failure is logged
+ * here. No names, notes or values in the log: the step, the stored
+ * observation's id and the error's first line.
+ */
+type CalculationStep = 'recalculation' | 'auto_calculation';
+
+// One sentence per step that failed, so the answer never says more failed
+// than did (first reviewer, finding 4): a correction whose recalculation
+// failed may still have calculated what it completes.
+const CALCULATION_FAILED_SENTENCES: Record<CalculationStep, string> = {
+  recalculation: 'Results it corrects were not recalculated.',
+  auto_calculation: 'Its calculations did not run.',
+};
+
+function calculationFailedMessage(steps: readonly CalculationStep[]): string {
+  return ['The entry saved.', ...steps.map((step) => CALCULATION_FAILED_SENTENCES[step])].join(' ');
+}
+
+function logCalculationFailure(step: CalculationStep, observationId: string, error: unknown) {
+  console.error('[formula-observations] calculation after save failed', {
+    step,
+    observationId,
+    error: error instanceof Error ? error.message.split('\n')[0] : String(error),
+  });
 }
 
 /**
@@ -321,61 +386,86 @@ export async function POST(request: NextRequest) {
     // Same ordering and the same reason as the clearance gate above: a stored
     // pain report nobody was told about is worse than a request that fails
     // loudly, so the coach-visible record is written first.
-    const painAlert = await alertCoachToPainReport({
-      organizationId: principal.organizationId,
-      athleteId: body.athleteId,
-      kind: body.kind,
-      value: body.value as number | null,
-      dimensions,
-      actorAccountId: principal.accountId,
-      actorRole: principal.role,
-      contextId: body.contextId.trim(),
-      observedAt: new Date(body.observedAt).toISOString(),
-      note,
-    });
+    let painAlert: Awaited<ReturnType<typeof alertCoachToPainReport>>;
+    try {
+      painAlert = await alertCoachToPainReport({
+        organizationId: principal.organizationId,
+        athleteId: body.athleteId,
+        kind: body.kind,
+        value: body.value as number | null,
+        dimensions,
+        actorAccountId: principal.accountId,
+        actorRole: principal.role,
+        contextId: body.contextId.trim(),
+        observedAt: new Date(body.observedAt).toISOString(),
+        note,
+        requestKey: body.idempotencyKey.trim(),
+      });
+    } catch (error) {
+      if (!(error instanceof PainReportAlertIncompleteError)) throw error;
+      return coachAlertedButNotSavedResponse(error.cause, error.severity);
+    }
 
     const sourceType = principal.role === 'athlete'
       ? 'manual'
       : principal.role === 'coach'
         ? 'coach_tag'
         : 'imported';
-    const observation = await saveFormulaObservation({
-      organizationId: principal.organizationId,
-      athleteId: body.athleteId,
-      contextId: body.contextId.trim(),
-      kind: body.kind as ObservationKind,
-      value: body.value as number | null,
-      unit: body.unit as FormulaUnit,
-      dimensions,
-      observedAt: new Date(body.observedAt).toISOString(),
-      source: {
-        type: sourceType,
-        quality: 'moderate',
-        referenceId: deterministicKey('formula-api-source', {
-          organizationId: principal.organizationId,
-          accountId: principal.accountId,
-          idempotencyKey: body.idempotencyKey,
-        }),
-        qualityNotes: 'Authenticated fallback input; not sensor-verified.',
-      },
-      idempotencyKey: body.idempotencyKey.trim(),
-      supersedesObservationId: body.supersedesObservationId?.trim() ?? null,
-      createdByAccountId: principal.accountId,
-    });
+    // OBS-1, 19A-F2: past this point the coach may already have this pain
+    // report, so a failed save answers what WAS stored -- the alert -- with
+    // its error and status, instead of a bare error the athlete reads as
+    // "nothing reached anyone". A retry raises no second alert (19A-F1).
+    let observation: Awaited<ReturnType<typeof saveFormulaObservation>>;
+    try {
+      observation = await saveFormulaObservation({
+        organizationId: principal.organizationId,
+        athleteId: body.athleteId,
+        contextId: body.contextId.trim(),
+        kind: body.kind as ObservationKind,
+        value: body.value as number | null,
+        unit: body.unit as FormulaUnit,
+        dimensions,
+        observedAt: new Date(body.observedAt).toISOString(),
+        source: {
+          type: sourceType,
+          quality: 'moderate',
+          referenceId: deterministicKey('formula-api-source', {
+            organizationId: principal.organizationId,
+            accountId: principal.accountId,
+            idempotencyKey: body.idempotencyKey,
+          }),
+          qualityNotes: 'Authenticated fallback input; not sensor-verified.',
+        },
+        idempotencyKey: body.idempotencyKey.trim(),
+        supersedesObservationId: body.supersedesObservationId?.trim() ?? null,
+        createdByAccountId: principal.accountId,
+      });
+    } catch (error) {
+      if (!painAlert.raised) throw error;
+      return coachAlertedButNotSavedResponse(error, painAlert.severity);
+    }
+    const failedSteps: CalculationStep[] = [];
 
     // A correction re-runs the calculations the replaced observation was
     // actually used in, which knows more than re-detecting the context can:
     // it carries the parameters and policyVersion each original ran under.
     // Auto-detection below runs as well (see there); a set both reach is the
     // same calculationKey, so the same row.
-    const recalculated = observation.supersedesObservationId
-      ? await recalculateForSupersededObservation({
+    let recalculatedResultCount: number | null = 0;
+    if (observation.supersedesObservationId) {
+      try {
+        recalculatedResultCount = (await recalculateForSupersededObservation({
           organizationId: principal.organizationId,
           athleteId: body.athleteId,
           supersededObservationId: observation.supersedesObservationId,
           replacementObservationId: observation.observationId,
-        })
-      : [];
+        })).length;
+      } catch (error) {
+        recalculatedResultCount = null;
+        failedSteps.push('recalculation');
+        logCalculationFailure('recalculation', observation.observationId, error);
+      }
+    }
 
     // Runs AFTER the store, and must: the detector reads this context back out
     // of the database, so the observation this request just wrote has to be
@@ -411,19 +501,29 @@ export async function POST(request: NextRequest) {
     // recalculation found work left those uncomputed. Detection is
     // idempotent by calculationKey, so a set recalculation already re-ran
     // comes back as the same row.
-    const autoCalculated = !canTriggerStoredCalculation(principal.role)
-      ? []
-      : await autoCalculateForObservationContext({
+    let autoCalculatedResultCount: number | null = 0;
+    if (canTriggerStoredCalculation(principal.role)) {
+      try {
+        autoCalculatedResultCount = (await autoCalculateForObservationContext({
           organizationId: principal.organizationId,
           athleteId: body.athleteId,
           contextId: body.contextId.trim(),
-        });
+        })).length;
+      } catch (error) {
+        autoCalculatedResultCount = null;
+        failedSteps.push('auto_calculation');
+        logCalculationFailure('auto_calculation', observation.observationId, error);
+      }
+    }
 
     return NextResponse.json({
       ok: true,
       observation,
-      recalculatedResultCount: recalculated.length,
-      autoCalculatedResultCount: autoCalculated.length,
+      recalculatedResultCount,
+      autoCalculatedResultCount,
+      ...(failedSteps.length > 0
+        ? { calculation: { failed: true, steps: failedSteps, message: calculationFailedMessage(failedSteps) } }
+        : {}),
       // Surfaced rather than silent: whoever logged this should know a review
       // was raised, and the sparring page displays this back to them.
       ...(clearance.flagged
@@ -454,18 +554,6 @@ export async function POST(request: NextRequest) {
         : {}),
     });
   } catch (error) {
-    if (error instanceof FormulaRepositoryError) {
-      if (error.code === 'OBSERVATION_NOT_FOUND') return hiddenNotFound();
-      if (
-        error.code === 'IDEMPOTENCY_CONFLICT'
-        || error.code === 'SUPERSEDED_OBSERVATION'
-      ) {
-        return NextResponse.json(
-          { ok: false, error: 'Formula observation conflicts with an immutable record.' },
-          { status: 409 },
-        );
-      }
-    }
-    return jsonError(error);
+    return observationErrorResponse(error);
   }
 }

@@ -1,6 +1,8 @@
-import { query } from '../db';
+import { query, withTransaction } from '../db';
+import { filePainNoteEscalation, painNoteVerdict } from '../painReportNotes';
 import { emitShadowEvent } from '../shadowEvents';
 import { flagNearMiss } from '../shadowNearMisses';
+import { deterministicKey } from './identity';
 import {
   PAIN_REPORT_ALERT_WINDOW_DAYS,
   alertCoachToPainReport,
@@ -8,15 +10,28 @@ import {
   isPainReport,
   listAthletesWithRecentPainReports,
   listPainReportsForAthletes,
+  PainReportAlertIncompleteError,
 } from './painReportAlert';
 
 jest.mock('../shadowNearMisses', () => ({ flagNearMiss: jest.fn() }));
 jest.mock('../shadowEvents', () => ({ emitShadowEvent: jest.fn() }));
-jest.mock('../db', () => ({ query: jest.fn() }));
+jest.mock('../db', () => ({ query: jest.fn(), withTransaction: jest.fn() }));
+// The note's scan is the real one; its reads, its store and its escalation are not.
+jest.mock('../painReportNotes', () => {
+  const actual = jest.requireActual('../painReportNotes');
+  return {
+    ...actual,
+    painNoteVerdictFor: jest.fn(async (note: string) => actual.painNoteVerdict(note)),
+    storePainNote: jest.fn(),
+    filePainNoteEscalation: jest.fn(),
+  };
+});
 
 const mockFlagNearMiss = jest.mocked(flagNearMiss);
 const mockEmitShadowEvent = jest.mocked(emitShadowEvent);
 const mockQuery = jest.mocked(query);
+const mockWithTransaction = jest.mocked(withTransaction);
+const mockFileNoteEscalation = jest.mocked(filePainNoteEscalation);
 
 function alertInput(overrides: Record<string, unknown> = {}) {
   return {
@@ -35,17 +50,23 @@ function alertInput(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockFlagNearMiss.mockResolvedValue({
-    near_miss_id: 'near-miss-1',
-    organization_id: 'org-1',
-    athlete_id: 'athlete-1',
-    decision_id: null,
-    description: 'recorded',
-    severity: 'high',
-    detected_by: 'system',
-    detected_by_account_id: 'account-1',
-    metadata: {},
-    created_at: '2026-07-31T10:00:00.000Z',
+  // Like the real writer's created path: withinTransaction (the note and the
+  // shadow event, OBS-1) runs inside it with the stored row.
+  mockFlagNearMiss.mockImplementation(async (input) => {
+    const row = {
+      near_miss_id: 'near-miss-1',
+      organization_id: 'org-1',
+      athlete_id: 'athlete-1',
+      decision_id: null,
+      description: 'recorded',
+      severity: 'high',
+      detected_by: 'system',
+      detected_by_account_id: 'account-1',
+      metadata: {},
+      created_at: '2026-07-31T10:00:00.000Z',
+    };
+    await input.withinTransaction?.({ query: jest.fn().mockResolvedValue({ rows: [] }) } as never, row as never);
+    return row as never;
   });
   mockEmitShadowEvent.mockResolvedValue(undefined);
 });
@@ -386,5 +407,305 @@ describe('reporter provenance', () => {
     expect(outcome.raised).toBe(true);
     expect(mockFlagNearMiss).toHaveBeenCalledTimes(1);
     expect(mockEmitShadowEvent).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * OBS-1 PR a (REVIEW-3P 19A-F1, 19A-F2, and Overwatch's condition on the
+ * note escalation). The lock itself is proved against PostgreSQL in
+ * painReportRoundTrip.pg.test.ts; these pin what this module asks of it.
+ */
+describe('OBS-1: one alert per pain report', () => {
+  // A disclosure that names no one at the gym (painReportNotes.pg.test.ts).
+  const DISCLOSING_NOTE = 'My dad hits me';
+  const storedRow = {
+    near_miss_id: 'near-miss-1',
+    organization_id: 'org-1',
+    athlete_id: 'athlete-1',
+    decision_id: null,
+    description: 'recorded',
+    severity: 'high' as const,
+    detected_by: 'system' as const,
+    detected_by_account_id: 'account-1',
+    metadata: {},
+    created_at: '2026-07-31T10:00:00.000Z',
+  };
+  let errorLog: jest.SpyInstance;
+
+  /** The check-and-file transaction: lock taken or not, escalation found or not. */
+  function escalationCheck(locked: boolean, alreadyFiled: boolean) {
+    const clientQuery = jest.fn<Promise<{ rows: unknown[] }>, [string, unknown[]?]>(async (text) => (/pg_try_advisory_xact_lock/.test(text)
+      ? { rows: [{ locked }] }
+      : { rows: alreadyFiled ? [{ '?column?': 1 }] : [] }));
+    mockWithTransaction.mockImplementation(async (callback) => callback({ query: clientQuery } as never));
+    return clientQuery;
+  }
+
+  /** A client answering the report's lock, savepoint and event look; `eventWritten` says whether the event is there. */
+  function completionClient(eventWritten: boolean) {
+    return {
+      query: jest.fn<Promise<{ rows: unknown[] }>, [string, unknown[]?]>(async (text) => (
+        /from pilot\.shadow_events/.test(text) && eventWritten ? { rows: [{ '?column?': 1 }] } : { rows: [] })),
+    };
+  }
+
+  /**
+   * A retry: inside the insert's transaction the look finds the stored near
+   * miss (near-miss-1), so the hook throws and the insert of near-miss-2 is
+   * rolled back, as withTransaction does. The earlier report's event is then
+   * completed on its own transaction; `eventWritten` says whether it is
+   * already there.
+   */
+  function storedNearMiss(
+    stored: { athlete_note: string | null; athlete_note_admin_only: boolean },
+    eventWritten = true,
+  ) {
+    const insertClient = {
+      query: jest.fn<Promise<{ rows: unknown[] }>, [string, unknown[]?]>(async (text) => (
+        /metadata->>'dedupe_key'/.test(text) ? { rows: [{ near_miss_id: 'near-miss-1', ...stored }] } : { rows: [] })),
+    };
+    mockFlagNearMiss.mockImplementation(async (input) => {
+      await input.withinTransaction?.(insertClient as never, { ...storedRow, near_miss_id: 'near-miss-2' } as never);
+      return { ...storedRow, near_miss_id: 'near-miss-2' } as never;
+    });
+    const completion = completionClient(eventWritten);
+    mockWithTransaction.mockImplementation(async (callback) => callback(completion as never));
+    return { insertClient, completion };
+  }
+
+  beforeEach(() => {
+    mockWithTransaction.mockReset();
+    mockFileNoteEscalation.mockReset();
+    errorLog = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    errorLog.mockRestore();
+  });
+
+  test('the shadow event is written inside the near miss transaction, on its client, behind a savepoint', async () => {
+    const transactionClient = { query: jest.fn().mockResolvedValue({ rows: [] }) };
+    mockFlagNearMiss.mockImplementation(async (input) => {
+      await input.withinTransaction?.(transactionClient as never, storedRow as never);
+      return storedRow as never;
+    });
+
+    await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1' });
+
+    expect(mockEmitShadowEvent).toHaveBeenCalledTimes(1);
+    expect(mockEmitShadowEvent.mock.calls[0]![1]).toBe(transactionClient);
+    // One key per near miss, so a different-note resend (its own near miss) gets its own event.
+    expect(mockEmitShadowEvent.mock.calls[0]![0].payload).toMatchObject({
+      alert_key: deterministicKey('pain-report-event', {
+        dedupeKey: mockFlagNearMiss.mock.calls[0]![0].metadata!.dedupe_key,
+        nearMissId: storedRow.near_miss_id,
+      }),
+    });
+    // The report's lock, the look for an earlier send, then the event behind its savepoint.
+    const texts = transactionClient.query.mock.calls.map(([text]) => text);
+    expect(texts[0]).toMatch(/pg_advisory_xact_lock/);
+    expect(texts[1]).toMatch(/from pilot\.shadow_near_misses/);
+    expect(texts[2]).toBe('savepoint pain_report_event');
+    expect(texts[texts.length - 1]).toBe('release savepoint pain_report_event');
+  });
+
+  test('19A-F2: a failed event insert is rolled back alone and answered as an alert the coach already has', async () => {
+    const transactionClient = { query: jest.fn().mockResolvedValue({ rows: [] }) };
+    mockFlagNearMiss.mockImplementation(async (input) => {
+      await input.withinTransaction?.(transactionClient as never, storedRow as never);
+      return storedRow as never;
+    });
+    mockEmitShadowEvent.mockRejectedValueOnce(new Error('event insert failed'));
+
+    const failure = await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1' }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(PainReportAlertIncompleteError);
+    expect((failure as PainReportAlertIncompleteError).severity).toBe('high');
+    expect(((failure as PainReportAlertIncompleteError).cause as Error).message).toBe('event insert failed');
+    expect(transactionClient.query.mock.calls.map(([text]) => text)).toContain('rollback to savepoint pain_report_event');
+  });
+
+  test('a retry writes the event its first send left out, and only then', async () => {
+    storedNearMiss({ athlete_note: null, athlete_note_admin_only: false }, false);
+    await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1' });
+    expect(mockEmitShadowEvent).toHaveBeenCalledTimes(1);
+
+    mockEmitShadowEvent.mockClear();
+    storedNearMiss({ athlete_note: null, athlete_note_admin_only: false }, true);
+    await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1' });
+    expect(mockEmitShadowEvent).not.toHaveBeenCalled();
+  });
+
+  test('the dedupe key is the same for the same report, differs for another, and is not moved by the note', async () => {
+    const keyFor = async (overrides: Record<string, unknown>) => {
+      mockFlagNearMiss.mockClear();
+      await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', ...overrides });
+      return mockFlagNearMiss.mock.calls[0]![0].metadata!.dedupe_key;
+    };
+    const base = await keyFor({});
+
+    expect(base).toMatch(/^pain-report-alert_[0-9a-f]{64}$/);
+    expect(await keyFor({})).toBe(base);
+    expect(await keyFor({ note: 'clicks when I squat' })).toBe(base);
+    for (const different of [
+      { requestKey: 'key-2' },
+      { value: 6 },
+      { actorAccountId: 'account-2' },
+      { athleteId: 'athlete-2' },
+      { organizationId: 'org-2' },
+      { contextId: 'pain_2' },
+      { observedAt: '2026-07-31T10:00:01.000Z' },
+      { dimensions: { location: 'Knee', painType: 'Sharp' } },
+    ]) {
+      expect([different, await keyFor(different)]).not.toEqual([different, base]);
+    }
+  });
+
+  test('a retry that finds the alert already raised rolls its insert back, answers raised, and writes no event', async () => {
+    const { insertClient, completion } = storedNearMiss({ athlete_note: null, athlete_note_admin_only: false });
+
+    const outcome = await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1' });
+
+    expect(outcome).toEqual({ raised: true, severity: 'high' });
+    // Inside the insert: the report's lock, then the look, excluding the row just inserted.
+    const inserted = insertClient.query.mock.calls.map(([text]) => text);
+    expect(inserted[0]).toMatch(/pg_advisory_xact_lock\(hashtextextended\('pilot\.pain_report_alert\|'/);
+    expect(insertClient.query.mock.calls[1]![1]).toEqual([
+      'org-1', 'athlete-1', mockFlagNearMiss.mock.calls[0]![0].metadata!.dedupe_key, 'near-miss-2',
+    ]);
+    // Nothing more inside the rolled-back insert: no note, no event.
+    expect(inserted).toHaveLength(2);
+    // The completion transaction takes the same lock and finds the event already there.
+    expect(completion.query.mock.calls[0]![0]).toMatch(/pg_advisory_xact_lock\(hashtextextended\('pilot\.pain_report_alert\|'/);
+    expect(mockEmitShadowEvent).not.toHaveBeenCalled();
+    expect(mockFileNoteEscalation).not.toHaveBeenCalled();
+  });
+
+  test('if completing the earlier send fails, the answer is still that the coach has the report', async () => {
+    storedNearMiss({ athlete_note: null, athlete_note_admin_only: false });
+    mockWithTransaction.mockRejectedValue(new Error('pool unavailable'));
+
+    const failure = await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1' }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(PainReportAlertIncompleteError);
+    expect(((failure as PainReportAlertIncompleteError).cause as Error).message).toBe('pool unavailable');
+  });
+
+  test('a stored near miss with another note is not this report: the new one is kept, with its note and event', async () => {
+    const insertClient = {
+      query: jest.fn<Promise<{ rows: unknown[] }>, [string, unknown[]?]>(async (text) => (/metadata->>'dedupe_key'/.test(text)
+        ? { rows: [{ near_miss_id: 'near-miss-0', athlete_note: 'clicks when I squat', athlete_note_admin_only: false }] }
+        : { rows: [] })),
+    };
+    mockFlagNearMiss.mockImplementation(async (input) => {
+      await input.withinTransaction?.(insertClient as never, storedRow as never);
+      return storedRow as never;
+    });
+
+    const outcome = await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: 'swells after running' });
+
+    expect(outcome).toEqual({ raised: true, severity: 'high' });
+    expect(mockEmitShadowEvent).toHaveBeenCalledTimes(1);
+    expect(mockEmitShadowEvent.mock.calls[0]![1]).toBe(insertClient);
+  });
+
+  test('a first send with a disclosing note files its escalation once it has looked and found none', async () => {
+    const clientQuery = escalationCheck(true, false);
+
+    await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: DISCLOSING_NOTE });
+
+    expect(clientQuery.mock.calls[0]![1]).toEqual(['org-1', 'near-miss-1']);
+    expect(clientQuery.mock.calls[1]![0]).toMatch(/metadata->>'channel' = 'pain_report_note'/);
+    expect(mockFileNoteEscalation).toHaveBeenCalledTimes(1);
+    expect(mockFileNoteEscalation).toHaveBeenCalledWith(
+      { organizationId: 'org-1', athleteId: 'athlete-1', nearMissId: 'near-miss-1' },
+      painNoteVerdict(DISCLOSING_NOTE),
+    );
+  });
+
+  test('no second note escalation: one already filed, or another send holding the lock, files nothing', async () => {
+    escalationCheck(true, true);
+    await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: DISCLOSING_NOTE });
+    escalationCheck(false, false);
+    await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: DISCLOSING_NOTE });
+
+    expect(mockFileNoteEscalation).not.toHaveBeenCalled();
+  });
+
+  test("Overwatch's condition: a retry whose near miss has a note but no escalation files it, routed as the stored note was", async () => {
+    storedNearMiss({ athlete_note: DISCLOSING_NOTE, athlete_note_admin_only: true });
+    escalationCheck(true, false);
+
+    const outcome = await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: DISCLOSING_NOTE });
+
+    expect(outcome).toEqual({ raised: true, severity: 'high' });
+    expect(mockFileNoteEscalation).toHaveBeenCalledTimes(1);
+    expect(mockFileNoteEscalation.mock.calls[0]![1]).toEqual({
+      adminOnly: true,
+      disclosure: painNoteVerdict(DISCLOSING_NOTE).disclosure,
+    });
+  });
+
+  test('if the look fails, a new near miss files anyway and a retry does not (never a second one)', async () => {
+    mockWithTransaction.mockRejectedValue(new Error('pool unavailable'));
+    await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: DISCLOSING_NOTE });
+    expect(mockFileNoteEscalation).toHaveBeenCalledTimes(1);
+
+    mockFileNoteEscalation.mockClear();
+    storedNearMiss({ athlete_note: DISCLOSING_NOTE, athlete_note_admin_only: false });
+    // The completion transaction works; the escalation check after it fails.
+    mockWithTransaction
+      .mockReset()
+      .mockImplementationOnce(async (callback) => callback(completionClient(true) as never))
+      .mockRejectedValueOnce(new Error('pool unavailable'));
+    await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: DISCLOSING_NOTE });
+    expect(mockFileNoteEscalation).not.toHaveBeenCalled();
+    expect(errorLog).toHaveBeenCalledWith('[pain-report-note] escalation check failed', expect.objectContaining({
+      nearMissId: 'near-miss-1',
+      filedAnyway: false,
+    }));
+  });
+
+  test('a failure after the filing was tried (the commit) files no second one (second reviewer, finding 3)', async () => {
+    const clientQuery = escalationCheck(true, false);
+    mockWithTransaction.mockImplementation(async (callback) => {
+      await callback({ query: clientQuery } as never);
+      throw new Error('commit failed');
+    });
+
+    await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: DISCLOSING_NOTE });
+
+    expect(mockFileNoteEscalation).toHaveBeenCalledTimes(1);
+    expect(errorLog).toHaveBeenCalledWith('[pain-report-note] escalation check failed', expect.objectContaining({
+      filedAnyway: false,
+    }));
+  });
+
+  test('note escalation filings run one at a time, so they never hold the pool waiting on each other (second reviewer, finding 3)', async () => {
+    const clientQuery = escalationCheck(true, false);
+    let inside = 0;
+    let most = 0;
+    mockWithTransaction.mockImplementation(async (callback) => {
+      inside += 1;
+      most = Math.max(most, inside);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return await callback({ query: clientQuery } as never);
+      } finally {
+        inside -= 1;
+      }
+    });
+
+    await Promise.all([1, 2, 3, 4].map(() => alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: DISCLOSING_NOTE })));
+
+    expect(mockWithTransaction).toHaveBeenCalledTimes(4);
+    expect(most).toBe(1);
+  });
+
+  test('a note that discloses nothing opens no escalation check at all', async () => {
+    await alertCoachToPainReport({ ...alertInput(), requestKey: 'key-1', note: 'clicks when I squat' });
+
+    expect(mockWithTransaction).not.toHaveBeenCalled();
+    expect(mockFileNoteEscalation).not.toHaveBeenCalled();
   });
 });
