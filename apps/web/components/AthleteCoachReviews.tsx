@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
@@ -53,7 +53,41 @@ async function readSession(sessionId: string, signal: AbortSignal): Promise<Read
   }
 }
 
-export function AthleteCoachReviews({ sessions }: { sessions: ReadonlyArray<{ sessionId: string; label?: string }> }) {
+/*
+ * The "New" mark (COACHREVIEWS-1 PR b, option 1, Overwatch GO on #2589): the
+ * newest review created_at this browser has already drawn for this athlete,
+ * kept in browser storage (a timestamp, no review text). PER DEVICE: a review
+ * first seen on one browser shows New again on another, and cleared storage
+ * resets it. First time on a browser nothing is marked; the point is set (0
+ * when there was nothing to draw, so the first review to arrive is New).
+ * Storage that throws means no mark, never an error. A later edit keeps its
+ * created_at and is not marked again.
+ */
+const seenKey = (athleteId: string) => `ppbf:coach-reviews-seen:${athleteId}`;
+
+function readSeenPoint(athleteId: string): number | null {
+  try {
+    const raw = window.localStorage.getItem(seenKey(athleteId));
+    const point = raw === null ? NaN : Number(raw);
+    return Number.isFinite(point) ? point : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSeenPoint(athleteId: string, point: number): void {
+  try {
+    window.localStorage.setItem(seenKey(athleteId), String(point));
+  } catch {
+    // No storage: no mark.
+  }
+}
+
+const createdMs = (review: Review) => Date.parse(review.createdAt);
+
+export function AthleteCoachReviews({ athleteId, sessions }: { athleteId: string; sessions: ReadonlyArray<{ sessionId: string; label?: string }> }) {
+  // Read once per athlete, before anything is written, so this view keeps its New marks.
+  const seenPoint = useMemo(() => (typeof window === 'undefined' ? null : readSeenPoint(athleteId)), [athleteId]);
   const ids = sessions.map((session) => session.sessionId).join('\u0000');
   const [held, setHeld] = useState<{ ids: string; reads: Record<string, Read> }>({ ids: '', reads: {} });
   useEffect(() => {
@@ -68,6 +102,20 @@ export function AthleteCoachReviews({ sessions }: { sessions: ReadonlyArray<{ se
   }, [ids]);
 
   const reads = held.ids === ids ? held.reads : {};
+  const settled = ids !== '' && ids.split('\u0000').every((id) => reads[id] !== undefined && reads[id].state !== 'loading');
+  const drawnMax = (() => {
+    let max = 0;
+    for (const session of sessions) {
+      const read = reads[session.sessionId];
+      if (read?.state !== 'loaded') continue;
+      for (const review of read.reviews) if (createdMs(review) > max) max = createdMs(review);
+    }
+    return max;
+  })();
+  useEffect(() => {
+    if (!settled) return;
+    if (seenPoint === null || drawnMax > seenPoint) writeSeenPoint(athleteId, drawnMax);
+  }, [settled, seenPoint, drawnMax, athleteId]);
   const rows: ReactNode[] = [];
   for (const session of sessions) {
     const read = reads[session.sessionId];
@@ -85,6 +133,7 @@ export function AthleteCoachReviews({ sessions }: { sessions: ReadonlyArray<{ se
       rows.push(
         <li key={`${session.sessionId}:${review.reviewId}`} className="space-y-[var(--s1)]">
           <p className="t-body">
+            {seenPoint !== null && createdMs(review) > seenPoint ? <strong className="t-label">New · </strong> : null}
             {review.coachName} · {formatGymDay(review.createdAt) ?? review.createdAt}
             {label ? ` · session of ${label}` : ''}
           </p>

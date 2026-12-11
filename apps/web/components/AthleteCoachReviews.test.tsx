@@ -14,7 +14,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 
 import { AthleteCoachReviews } from './AthleteCoachReviews';
 
@@ -23,6 +23,7 @@ let answers: Record<string, Answer>;
 let urls: string[];
 
 beforeEach(() => {
+  window.localStorage.clear();
   urls = [];
   answers = {};
   global.fetch = jest.fn(async (input: RequestInfo | URL) => {
@@ -41,7 +42,7 @@ const text = () => document.body.textContent ?? '';
 
 test('draws coach name, notes and date, never a coach id, and asks only the list route', async () => {
   answers.s1 = { status: 200, body: { items: [row()] } };
-  render(<AthleteCoachReviews sessions={[{ sessionId: 's1', label: 'Dec 1' }]} />);
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={[{ sessionId: 's1', label: 'Dec 1' }]} />);
   await waitFor(() => expect(text()).toContain('Coach Dana'));
   expect(text()).toContain('Good footwork today.');
   expect(text()).not.toContain('coach_id');
@@ -52,7 +53,7 @@ test('draws coach name, notes and date, never a coach id, and asks only the list
 
 test('a session with no review draws nothing', async () => {
   answers.s1 = { status: 200, body: { items: [] } };
-  render(<AthleteCoachReviews sessions={[{ sessionId: 's1' }]} />);
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={[{ sessionId: 's1' }]} />);
   await waitFor(() => expect(urls).toHaveLength(1));
   await new Promise((r) => setTimeout(r, 0));
   expect(text()).not.toContain('Coach Reviews');
@@ -68,7 +69,7 @@ test.each([
   ['a body with no items', { status: 200, body: {} }],
 ])('%s reads as a failed load, never as no reviews', async (_n, answer) => {
   answers.s1 = answer;
-  render(<AthleteCoachReviews sessions={[{ sessionId: 's1', label: 'Dec 1' }]} />);
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={[{ sessionId: 's1', label: 'Dec 1' }]} />);
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('could not be loaded'));
   expect(text()).not.toMatch(/no (coach )?reviews/i);
 });
@@ -76,7 +77,7 @@ test.each([
 test('one session failing does not hide another\'s review', async () => {
   answers.s1 = { status: 500, body: {} };
   answers.s2 = { status: 200, body: { items: [row({ review_id: 'r2', session_id: 's2' })] } };
-  render(<AthleteCoachReviews sessions={[{ sessionId: 's1' }, { sessionId: 's2' }]} />);
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={[{ sessionId: 's1' }, { sessionId: 's2' }]} />);
   await waitFor(() => expect(text()).toContain('Good footwork today.'));
   expect(screen.getByRole('alert')).toBeTruthy();
 });
@@ -85,4 +86,72 @@ test('the athlete workspace mounts the reviews under Your Last Sessions', () => 
   const source = readFileSync(join(__dirname, 'AthleteWorkspace.tsx'), 'utf8');
   expect(source).toContain("from './AthleteCoachReviews'");
   expect(source).toMatch(/<AthleteCoachReviews[\s\S]{0,200}recentSessions\.map/);
+  expect(source).toMatch(/<AthleteCoachReviews\s+athleteId=\{backendAthleteId\}/);
+});
+
+// The New mark (PR b): per browser, per athlete, from created_at.
+const SEEN = (id: string) => `ppbf:coach-reviews-seen:${id}`;
+const one = [{ sessionId: 's1' }];
+
+test('first time on a browser marks nothing and sets the point to the newest drawn', async () => {
+  answers.s1 = { status: 200, body: { items: [row()] } };
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={one} />);
+  await waitFor(() => expect(text()).toContain('Coach Dana'));
+  expect(text()).not.toContain('New ·');
+  await waitFor(() => expect(window.localStorage.getItem(SEEN('ath-1'))).toBe(String(Date.parse('2026-12-01T15:00:00Z'))));
+});
+
+test('a review newer than the point is marked New this time and not the next', async () => {
+  window.localStorage.setItem(SEEN('ath-1'), String(Date.parse('2026-11-01T00:00:00Z')));
+  answers.s1 = { status: 200, body: { items: [row({ review_id: 'old', created_at: '2026-10-01T00:00:00Z' }), row()] } };
+  const first = render(<AthleteCoachReviews athleteId="ath-1" sessions={one} />);
+  await waitFor(() => expect(text()).toContain('New ·'));
+  expect(document.querySelectorAll('strong').length).toBe(1);
+  await waitFor(() => expect(window.localStorage.getItem(SEEN('ath-1'))).toBe(String(Date.parse('2026-12-01T15:00:00Z'))));
+  first.unmount();
+  cleanup();
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={one} />);
+  await waitFor(() => expect(text()).toContain('Coach Dana'));
+  expect(text()).not.toContain('New ·');
+});
+
+test('with nothing to draw the first time, the first review to arrive later is New', async () => {
+  answers.s1 = { status: 200, body: { items: [] } };
+  const first = render(<AthleteCoachReviews athleteId="ath-1" sessions={one} />);
+  await waitFor(() => expect(window.localStorage.getItem(SEEN('ath-1'))).toBe('0'));
+  first.unmount();
+  cleanup();
+  answers.s1 = { status: 200, body: { items: [row()] } };
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={one} />);
+  await waitFor(() => expect(text()).toContain('New ·'));
+});
+
+test('two athletes on one browser do not share a point', async () => {
+  window.localStorage.setItem(SEEN('ath-1'), String(Date.parse('2026-12-02T00:00:00Z')));
+  answers.s1 = { status: 200, body: { items: [row()] } };
+  render(<AthleteCoachReviews athleteId="ath-2" sessions={one} />);
+  await waitFor(() => expect(text()).toContain('Coach Dana'));
+  expect(text()).not.toContain('New ·');
+  await waitFor(() => expect(window.localStorage.getItem(SEEN('ath-2'))).not.toBeNull());
+  expect(window.localStorage.getItem(SEEN('ath-1'))).toBe(String(Date.parse('2026-12-02T00:00:00Z')));
+});
+
+test('storage that throws marks nothing and still draws the review', async () => {
+  const get = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied'); });
+  const set = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
+  answers.s1 = { status: 200, body: { items: [row()] } };
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={one} />);
+  await waitFor(() => expect(text()).toContain('Coach Dana'));
+  expect(text()).not.toContain('New ·');
+  get.mockRestore();
+  set.mockRestore();
+});
+
+test('a failed read marks nothing and does not move the point', async () => {
+  window.localStorage.setItem(SEEN('ath-1'), '5');
+  answers.s1 = { status: 500, body: {} };
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={one} />);
+  await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+  expect(text()).not.toContain('New ·');
+  expect(window.localStorage.getItem(SEEN('ath-1'))).toBe('5');
 });
