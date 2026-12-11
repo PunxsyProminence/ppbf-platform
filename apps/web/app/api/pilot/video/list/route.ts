@@ -27,8 +27,8 @@ export const runtime = 'nodejs';
 //
 //   1. No media crosses this boundary. The rows below are metadata -- title,
 //      notes, file name, scan state. A guardian limiting consent to photos
-//      limited the use of the FOOTAGE; it is not a request to hide from an
-//      assigned coach that a session was filmed at all, and a coach who cannot
+//      limited the use of the FOOTAGE; it is not a request to hide from the
+//      gym's coaches that a session was filmed at all, and a coach who cannot
 //      see the row cannot tell a missing upload from a withheld one.
 //   2. The unfiltered coach branch below lists every unassigned clip plus every
 //      live athlete of the coach's gym, so a consent gate here would mean a
@@ -225,9 +225,9 @@ export async function GET(request: NextRequest) {
         //                        Hiding it would leave them with an upload that
         //                        silently never appeared.
         //
-        // Assignment is still enforced for a NAMED athlete -- the athleteId
-        // branch above calls assertActorCanAccessAthlete first. What is broad
-        // is only the unfiltered listing.
+        // A NAMED athlete still passes the access gate first -- the athleteId
+        // branch above calls assertActorCanAccessAthlete (any live athlete of
+        // the coach's own gym since issue #1480).
         //
         // Written here rather than in a doc because this is where the next
         // audit will look, and it has already been raised once.
