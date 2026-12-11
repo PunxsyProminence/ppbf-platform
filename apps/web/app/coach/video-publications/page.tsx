@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 import Link from 'next/link';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { usePilotSession } from '@/components/usePilotSession';
@@ -161,47 +162,50 @@ export default function CoachVideoPublicationsPage() {
     setPublicationsUnreadable(false);
   };
 
-  // Load publications and videos
-  useEffect(() => {
-    void (async () => {
-      const mine = ++listTicket.current;
-      try {
-        const [pubRes, vidRes] = await Promise.all([
-          fetch(`${apiBase()}/api/pilot/publications/create`, { credentials: 'include' }),
-          fetch(`${apiBase()}/api/pilot/video/list`, { credentials: 'include' }),
-        ]);
+  // Loads publications and videos on mount and again whenever the screen comes back into view
+  // (REREAD-1), so a consent an adult withdrew stops reading "published". `listTicket` still orders
+  // it against this page's own writes' reloads; a superseded or aborted read lands nothing.
+  const loadLists = useCallback(async (signal: AbortSignal) => {
+    const mine = ++listTicket.current;
+    try {
+      const [pubRes, vidRes] = await Promise.all([
+        fetch(`${apiBase()}/api/pilot/publications/create`, { credentials: 'include', signal }),
+        fetch(`${apiBase()}/api/pilot/video/list`, { credentials: 'include', signal }),
+      ]);
 
-        if (pubRes.ok) {
-          const pubData = (await pubRes.json()) as { items?: VideoPublication[] };
-          if (mine === listTicket.current) {
-            setPublications(pubData.items ?? []);
-            setPublicationsUnreadable(false);
-          }
-        } else if (mine === listTicket.current) {
-          setPublicationsUnreadable(true);
+      if (pubRes.ok) {
+        const pubData = (await pubRes.json()) as { items?: VideoPublication[] };
+        if (!signal.aborted && mine === listTicket.current) {
+          setPublications(pubData.items ?? []);
+          setPublicationsUnreadable(false);
         }
-
-        if (vidRes.ok) {
-          const vidData = (await vidRes.json()) as { items?: VideoSession[] };
-          setVideos(vidData.items ?? []);
-          setVideosUnreadable(false);
-        } else {
-          setVideosUnreadable(true);
-        }
-
-        /* Left unconditional deliberately. The read-failure signal now lives
-           in publicationsUnreadable, which this load sets on its own; making
-           the clear conditional as well would only preserve a stale error
-           from an earlier WRITE across an unrelated reload, and no test could
-           red it -- so it is not carried. */
-        setErrorMessage('');
-      } catch (error) {
-        if (mine === listTicket.current) setPublicationsUnreadable(true);
-        setVideosUnreadable(true);
-        setErrorMessage(error instanceof Error ? error.message : 'Unable to load data.');
+      } else if (!signal.aborted && mine === listTicket.current) {
+        setPublicationsUnreadable(true);
       }
-    })();
+
+      if (vidRes.ok) {
+        const vidData = (await vidRes.json()) as { items?: VideoSession[] };
+        if (signal.aborted) return;
+        setVideos(vidData.items ?? []);
+        setVideosUnreadable(false);
+      } else if (!signal.aborted) {
+        setVideosUnreadable(true);
+      }
+
+      /* Left unconditional deliberately. The read-failure signal now lives
+         in publicationsUnreadable, which this load sets on its own; making
+         the clear conditional as well would only preserve a stale error
+         from an earlier WRITE across an unrelated reload, and no test could
+         red it -- so it is not carried. */
+      setErrorMessage('');
+    } catch (error) {
+      if (signal.aborted) return;
+      if (mine === listTicket.current) setPublicationsUnreadable(true);
+      setVideosUnreadable(true);
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to load data.');
+    }
   }, []);
+  useRereadOnReturn(loadLists);
 
   // A publication carries one named athlete's footage, so a session with no
   // athlete on it cannot be published. Nor can one that has not been released

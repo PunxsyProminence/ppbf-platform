@@ -14,7 +14,9 @@ import PainReportsPanel, {
   painReportTime,
   painSeverityTone,
 } from './PainReportsPanel';
+import { COACH_TILES_REFRESH_MS } from './CoachLiveTiles';
 import { PAIN_READ_FAILED, usePainReports } from './usePainReports';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import AthleteGoalsReadOnly from './AthleteGoalsReadOnly';
 import GoalOverlapPanel from './GoalOverlapPanel';
 import CapacityNotesPanel from './CapacityNotesPanel';
@@ -1135,7 +1137,8 @@ export default function CoachWorkspace() {
   const [intakeActionBusyId, setIntakeActionBusyId] = useState<string | null>(null);
   const [intakeActionErrors, setIntakeActionErrors] = useState<Record<string, string>>({});
   // Athlete pain reports: the one read the list and the floor board share (lane U2-6b-2).
-  const painRead = usePainReports();
+  // Reads every two minutes while the tab is in view, and again on return (REREAD-1).
+  const painRead = usePainReports({ refreshMs: COACH_TILES_REFRESH_MS });
   const painReports = painRead.reports;
   // The escalation inbox. Loading, failed, and empty are distinct: a failed
   // read rendered as "no escalations" would tell a coach their athletes are
@@ -2043,31 +2046,42 @@ export default function CoachWorkspace() {
   // coach role and scopes rows server-side (assigned + actively covered
   // athletes, athlete_voice excluded) -- this is UI wiring over an existing
   // capability, exactly like the intake review-action before it.
-  const loadEscalations = useCallback(async () => {
-    setEscalationsLoading(true);
+  // `signal` is given by the re-read below (mount, back in view, every two minutes while in view):
+  // that read is quiet (no "loading" over a list already shown), and a superseded one lands nothing.
+  // The Refresh and Retry buttons call it with none, as before. A failure shows the same either way.
+  const loadEscalations = useCallback(async (signal?: AbortSignal) => {
+    if (!signal) setEscalationsLoading(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/escalations?status=open`, {
         method: 'GET',
         credentials: 'include',
+        signal,
       });
       if (!response.ok) {
         throw new Error('Safety escalations could not be loaded.');
       }
       const payload = (await response.json()) as { escalations?: CoachEscalation[] };
-      setEscalations(payload.escalations ?? []);
+      if (signal?.aborted) return;
+      const incoming = payload.escalations ?? [];
+      // A background read never takes back an acknowledgement this screen has already shown: one
+      // begun before the coach's tap must not put the old row back. Refresh and the first read
+      // take the list as the server sent it.
+      setEscalations((prev) => (signal
+        ? incoming.map((row) => {
+          const shown = prev.find((item) => item.escalation_id === row.escalation_id);
+          return shown && shown.status !== 'open' && row.status === 'open' ? shown : row;
+        })
+        : incoming));
       setEscalationsError('');
     } catch (error) {
+      if (signal?.aborted) return;
       setEscalations([]);
       setEscalationsError(error instanceof Error ? error.message : 'Safety escalations could not be loaded.');
     } finally {
-      setEscalationsLoading(false);
+      if (!signal?.aborted) setEscalationsLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadEscalations();
-  }, [loadEscalations]);
+  useRereadOnReturn(loadEscalations, { everyMs: COACH_TILES_REFRESH_MS });
 
   // Acknowledging is the coach action the server already grants ("I have seen
   // this"); resolving stays admin-only server-side and is not offered here.
@@ -2937,7 +2951,7 @@ export default function CoachWorkspace() {
             they have to know to open. The panel (PainReportsPanel, lane U2-6b-2)
             is drawn --restricted, not --locked: "A pain report is not a medical
             stop at any severity" (OD-2026-10-03-017). */}
-        <PainReportsPanel read={painRead} boardShown={boardShown} />
+        <PainReportsPanel read={painRead} boardShown={boardShown} readsEveryTwoMinutes />
 
         {/* SAFETY ESCALATIONS -- also outside the tab switch, directly under
             the pain reports: an escalation is what a near miss, pain report,

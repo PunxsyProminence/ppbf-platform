@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { formatGymDay } from '@/src/lib/gymTime';
+import { useRereadOnReturn } from './useRereadOnReturn';
 
 /*
  * Between two tests, for ONE athlete (lane ADAPT-1, CAP-D-009; docs/current/ADAPT1_PLAN.md):
@@ -38,11 +39,11 @@ interface Group {
 }
 interface Payload { athlete_id: string; groups: Group[]; truncated: boolean }
 
-async function fetchRetest(athleteId: string): Promise<Payload | null> {
+async function fetchRetest(athleteId: string, signal?: AbortSignal): Promise<Payload | null> {
   try {
     const response = await fetch(
       `${apiBase()}/api/pilot/coach/retest-training?athlete_id=${encodeURIComponent(athleteId)}`,
-      { method: 'GET', credentials: 'include' },
+      { method: 'GET', credentials: 'include', signal },
     );
     if (!response.ok) return null;
     const payload = (await response.json()) as Partial<Payload>;
@@ -132,20 +133,24 @@ function betweenLines(b: Between): string[] {
   return lines;
 }
 
-export default function RetestTrainingPanel({ athleteId, athleteName }: { athleteId: string; athleteName: string }) {
+export default function RetestTrainingPanel({ athleteId, athleteName, revision = 0 }: {
+  athleteId: string;
+  athleteName: string;
+  /** The page counts the tests it knows were just saved; a new count reads again. */
+  revision?: number;
+}) {
   // Each answer remembers whose it is; one athlete's record is never drawn while another is chosen
   // (the page also keys the panel).
   const [answer, setAnswer] = useState<{ athleteId: string; payload: Payload | null } | null>(null);
 
-  useEffect(() => {
-    let live = true;
-    void fetchRetest(athleteId).then((payload) => {
-      if (live) setAnswer({ athleteId, payload });
-    });
-    return () => {
-      live = false;
-    };
-  }, [athleteId]);
+  // Reads on mount, when the screen comes back into view, and when `revision` changes (a test
+  // was just saved on this page). An answer for another athlete, or an older read, is dropped.
+  const read = useCallback(async (signal: AbortSignal) => {
+    const payload = await fetchRetest(athleteId, signal);
+    if (signal.aborted) return;
+    setAnswer({ athleteId, payload });
+  }, [athleteId, revision]); // eslint-disable-line react-hooks/exhaustive-deps -- revision is the re-read trigger
+  useRereadOnReturn(read);
 
   const current = answer && answer.athleteId === athleteId ? answer : null;
   const loadState: 'loading' | 'loaded' | 'unavailable' = !current ? 'loading' : current.payload ? 'loaded' : 'unavailable';

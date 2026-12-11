@@ -189,12 +189,37 @@ test('with every read healthy and empty, the floor says nothing has been reporte
   expect(needs().getByText(/not that everyone is fine/)).toBeTruthy();
 });
 
-test('the coach home\'s pain list, read on load and Refresh, says to press Refresh for new reports (QJ = B, #2023)', async () => {
+test('the coach home\'s pain list now reads every two minutes, so it says a report appears within two minutes (REREAD-1; was QJ = B, #2023)', async () => {
   await renderWorkspace();
   expect(
-    await screen.findByText('No athlete on your roster has reported pain in the last 14 days. Press Refresh to check for new reports.'),
+    await screen.findByText('No athlete on your roster has reported pain in the last 14 days. A report appears here within two minutes of an athlete sending it.'),
   ).toBeTruthy();
-  expect(screen.queryByText(/within two minutes/)).toBeNull();
+  expect(screen.queryByText(/Press Refresh to check for new reports/)).toBeNull();
+});
+
+// REREAD-1 (20B-F4, floor timer): the coach home reads the pain feed every two minutes while the
+// tab is in view, and again on return, so a new report reaches it without a Refresh press.
+describe('the coach home reads the pain feed on a timer (REREAD-1)', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  });
+  const painReads = (mock: jest.Mock) => mock.mock.calls.filter(([url]) => String(url).includes('/api/pilot/coach/pain-reports')).length;
+
+  test('a second read goes out after two minutes in view, and none while the tab is hidden', async () => {
+    const fetchMock = await renderWorkspace();
+    expect(painReads(fetchMock)).toBe(1);
+    await act(async () => {
+      jest.advanceTimersByTime(120_000);
+    });
+    expect(painReads(fetchMock)).toBe(2);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    await act(async () => {
+      jest.advanceTimersByTime(600_000);
+    });
+    expect(painReads(fetchMock)).toBe(2);
+  });
 });
 
 test('an unvalidated GREEN reading shows as "Not validated" on the floor, never as a band', async () => {
