@@ -117,6 +117,12 @@ export interface FamilyDevelopmentBlock {
     status: ResolvedDevelopmentBlockTarget['status'];
   } | null;
   /**
+   * True only when the block names an event and the lookup for it failed
+   * (21B-F2). The plan is still sent, without the event; the screen says the
+   * event could not be read. Absent otherwise.
+   */
+  target_unreadable?: boolean;
+  /**
    * WHO WROTE IT, as something to call them -- owner decision, 2026-08-28.
    *
    * The family screens said "if something reads wrong, that is a conversation
@@ -252,7 +258,16 @@ export async function GET(request: NextRequest) {
          is a fixture of the gym, not a record about any child, so it is the
          same cut for athlete and guardian. Named field by field, and null when
          the block names none. Resolved in the caller's organization. */
-      const target = await resolveDevelopmentBlockTarget(principal.organizationId, block);
+      /* 21B-F2: a database error reading the event must not hide the whole
+         plan. The block goes out without its event and says so. */
+      let target: ResolvedDevelopmentBlockTarget | null = null;
+      let targetUnreadable = false;
+      try {
+        target = await resolveDevelopmentBlockTarget(principal.organizationId, block);
+      } catch (error) {
+        targetUnreadable = true;
+        console.error('development block target could not be read', error);
+      }
       withObjectives.push({
         block_id: block.block_id,
         title: block.title,
@@ -260,6 +275,7 @@ export async function GET(request: NextRequest) {
         starts_on: block.starts_on,
         ends_on: block.ends_on,
         status: block.status,
+        ...(targetUnreadable ? { target_unreadable: true } : {}),
         target: target && {
           kind: target.kind,
           name: target.name,

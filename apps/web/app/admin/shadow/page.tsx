@@ -442,6 +442,9 @@ function routeForDestination(destination: IntakeDestination): string {
   return '/admin/shadow';
 }
 
+// The server said no to a Promote (a non-OK reply carrying its own words).
+class PromoteRefusal extends Error {}
+
 function parsePromotionPayloadFromNotes(notes: string): Record<string, unknown> | null {
   const trimmed = notes.trim();
   if (!trimmed.startsWith('{')) {
@@ -1180,6 +1183,9 @@ export default function AdminShadowConsolePage() {
       destination: 'SHADOW Local State',
     },
   ]);
+  // The server's refusal of a Promote, by queue item id, shown on that item's
+  // row (TSCAP-1, 21A-F1). Cleared when that item's Promote is tried again.
+  const [promoteRefusals, setPromoteRefusals] = useState<Record<string, string>>({});
   const [commandInput, setCommandInput] = useState('');
   const [pendingQueue, setPendingQueue] = useState<IntakeItem[]>([]);
   const [intakeQueueRead, setIntakeQueueRead] = useState<ReadState>('loading');
@@ -1551,7 +1557,7 @@ export default function AdminShadowConsolePage() {
 
     const promotePayload = (await promoteResponse.json()) as { error?: string; athlete_id?: string };
     if (!promoteResponse.ok) {
-      throw new Error(promotePayload.error || 'Promotion failed');
+      throw new PromoteRefusal(promotePayload.error || 'Promotion failed');
     }
 
     await refreshBackendQueue();
@@ -1598,7 +1604,31 @@ export default function AdminShadowConsolePage() {
       return;
     }
 
-    const promotePayload = await processPromotion(item);
+    setPromoteRefusals((current) => {
+      const next = { ...current };
+      delete next[item.id];
+      return next;
+    });
+    let promotePayload: Awaited<ReturnType<typeof processPromotion>>;
+    try {
+      promotePayload = await processPromotion(item);
+    } catch (error) {
+      // Only the server's own refusal goes on the row. A lost connection or a
+      // failed re-read after the server accepted is not a refusal: it gets a
+      // generic console line and no browser error text.
+      const refused = error instanceof PromoteRefusal;
+      if (refused) setPromoteRefusals((current) => ({ ...current, [item.id]: error.message }));
+      appendConsoleLog({
+        source: 'SHADOW',
+        dataType: item.dataType,
+        status: 'Promotion Blocked',
+        message: refused
+          ? error.message
+          : 'Promotion could not be confirmed. Reload the queue to see whether it went through.',
+        destination: item.suggestedDestination,
+      });
+      return;
+    }
     if (!promotePayload) {
       return;
     }
@@ -1641,7 +1671,8 @@ export default function AdminShadowConsolePage() {
     // The queue's last read failed, so the queue list is no longer on screen. Refuse
     // here, where the keys and the typed commands arrive, and say so: the
     // guards inside processReviewAction / processPromotion stay as the second
-    // line, but they throw, and nothing on those paths shows a throw.
+    // line. processPromotion's throw is caught in handleImportAction and shown on
+    // the row; Approve and Reject still show nothing on a throw.
     if (!backendQueueReadyRef.current) {
       appendConsoleLog({
         source: 'SHADOW',
@@ -2156,6 +2187,11 @@ export default function AdminShadowConsolePage() {
                     </div>
                     {intakeWriteRefusal ? (
                       <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">{intakeWriteRefusal}</p>
+                    ) : null}
+                    {promoteRefusals[item.id] ? (
+                      <p role="alert" data-testid="promote-refusal" className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+                        Promotion refused: {promoteRefusals[item.id]}
+                      </p>
                     ) : null}
                     {item.reviewNeeded && !intakeWriteRefusal ? <CaseDocumentsPanel intakeCaseId={item.intakeCaseId} /> : null}
                   </article>

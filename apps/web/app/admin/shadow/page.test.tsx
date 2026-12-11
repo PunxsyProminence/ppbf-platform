@@ -744,3 +744,57 @@ describe('the feature unlock panel says what Library proposals do to the concern
     expect(await screen.findByText('With proposals on, a pending promote can keep a topic off the concern list until a curator acts.')).toBeTruthy();
   });
 });
+
+// TSCAP-1 (21A-F1): a refused Promote is shown on the row it was for.
+it("shows the server's reason for a refused Promote on that row", async () => {
+  const reason = 'This case was already promoted to another athlete.';
+  const fetchMock = consoleFetchMock({
+    reads: {
+      '/shadow/review-projection': async () =>
+        jsonResponse({ ok: true, queue: [{ ...queueEntry, status: 'approved' }] }),
+      '/intake/review-action': async () => jsonResponse({ error: reason }, false, 409),
+    },
+  });
+  mockUsePilotSession.mockReturnValue(session('organization_admin'));
+  global.fetch = fetchMock as unknown as typeof fetch;
+  render(<AdminShadowConsolePage />);
+  await screen.findByText(/Board packet intake/);
+
+  fireEvent.click(screen.getByRole('button', { name: 'VIEW' }));
+  fireEvent.change(await screen.findByLabelText('Notes'), {
+    target: { value: '{"athlete_id":"a-1"}' },
+  });
+  expect(screen.queryByTestId('promote-refusal')).toBeNull();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'IMPORT' }));
+  });
+
+  const refusal = await screen.findByTestId('promote-refusal');
+  expect(refusal.textContent).toContain(reason);
+  expect(refusal.getAttribute('role')).toBe('alert');
+  expect(callsTo(fetchMock, '/intake/review-action')).toHaveLength(1);
+});
+
+it('does not call a lost connection on Promote a refusal', async () => {
+  const fetchMock = consoleFetchMock({
+    reads: {
+      '/shadow/review-projection': async () =>
+        jsonResponse({ ok: true, queue: [{ ...queueEntry, status: 'approved' }] }),
+      '/intake/review-action': async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    },
+  });
+  mockUsePilotSession.mockReturnValue(session('organization_admin'));
+  global.fetch = fetchMock as unknown as typeof fetch;
+  render(<AdminShadowConsolePage />);
+  await screen.findByText(/Board packet intake/);
+  fireEvent.click(screen.getByRole('button', { name: 'VIEW' }));
+  fireEvent.change(await screen.findByLabelText('Notes'), { target: { value: '{"athlete_id":"a-1"}' } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'IMPORT' }));
+  });
+  await waitFor(() => expect(document.body.textContent).toContain('Promotion could not be confirmed'));
+  expect(screen.queryByTestId('promote-refusal')).toBeNull();
+  expect(document.body.textContent).not.toContain('Failed to fetch');
+});

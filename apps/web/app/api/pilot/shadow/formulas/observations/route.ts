@@ -372,7 +372,8 @@ export async function POST(request: NextRequest) {
     // hold covering contact is active raises a near miss (auto-escalated)
     // rather than refusing the record. Runs before the store so a failure
     // aborts loudly instead of persisting contact nobody was alerted to.
-    await flagContactDuringHold({
+    // SPAR-2 20H-F6: its answer is kept, so whoever logged this is told.
+    const hold = await flagContactDuringHold({
       organizationId: principal.organizationId,
       athleteId: body.athleteId,
       kind: body.kind,
@@ -538,6 +539,13 @@ export async function POST(request: NextRequest) {
               lesson: clearance.lesson,
             },
           }
+        : {}),
+      // SPAR-2 20H-F6: contact during a hold that covers contact went for
+      // review (the near miss above). The logger is told, as for clearance.
+      // Only the scope the athlete's own hold banner already shows goes back:
+      // never the hold id, its reason or anything medical.
+      ...(hold.flagged
+        ? { holdReview: { raised: true, reason: 'contact_during_training_hold', scope: hold.scope } }
         : {}),
       // P22b (Q8): a contact entry that saved for a restricted member (0, or a
       // correction that did not raise) says why sparring is held back.
