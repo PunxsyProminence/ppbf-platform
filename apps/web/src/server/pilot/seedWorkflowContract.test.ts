@@ -122,7 +122,9 @@ describe('seed-reference-data workflow contract', () => {
     for (const forbidden of ['environment:', 'secrets.', 'id-token', 'azure/login', 'az containerapp', 'AZURE_POSTGRES_CONNECTION_STRING', 'content:apply']) {
       expect({ forbidden, found: validateCode.includes(forbidden) }).toEqual({ forbidden, found: false });
     }
-    expect(seedJob).toMatch(/\n {4}needs: seed-validate\n/);
+    // Lane RUNNER-1, PR b3: seed also waits for `launch`, which itself waits
+    // for seed-validate (dbJobRunnerRouting.test.ts).
+    expect(seedJob).toMatch(/\n {4}needs: \[seed-validate, launch\]\n/);
     expect(at('- name: Validate Package')).toBeLessThan(at('azure/login'));
     expect(at('- name: Validate Package')).toBeLessThan(at('- name: Resolve Declared Database Target'));
     expect(at('- name: Validate Package')).toBeLessThan(at('- name: Load Reference Data'));

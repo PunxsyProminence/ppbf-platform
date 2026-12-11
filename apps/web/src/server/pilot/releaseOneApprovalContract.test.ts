@@ -370,7 +370,9 @@ const REPLACED: Record<string, { file: string; job: string; steps: Record<string
 const FROZEN: Record<string, string> = {
   'workflow preamble (name, on, permissions, concurrency)': 'f56fa7c13e140f2af49cf8ebfb63926b89db6d14cd558451d34ac384c56319a4',
   'staging job header': 'd5cf0f313b7ddb1a336c1769d41752f48ff9e654120b2b60f51c7cc07bd8902f',
-  'production job header': '7ac9185ab7a8e5384496f355a6779c37cdb705a91aca738879fd2b71a15d97a7',
+  // Lane RUNNER-1, PR b3 (RUNNER1_PLAN_B.md, Q2 A): was 7ac9185a...; the only
+  // change is `needs: [staging, launch]` and `runs-on` from the launch output.
+  'production job header': '9c52154692d0804ce9bd3e828ef9e64ad5f9651c605cee1b0e746a9ab54d566a',
   'staging: Refuse A Re-Run, A Wrong Ref Or A Wrong Commit': '36c3659904b636fb1b42fd435e89d136880e804cf34a589aa2de07d108dbc4cb',
   'staging: Verify The Checkout Is The Frozen Commit': '7d97d51267ee66fb7109f05a7c20457250d0ca82647ca3b315e617b564b5d7a8',
   'staging: Apply Staging Migrations': '3659ad062ce43c6ef9721dc50723dc2cddf5021dcee1275c14a1517975f0b9ed',
@@ -396,10 +398,12 @@ describe('release-one-approval: nothing sits outside a named, accounted-for step
       .toEqual(['name: release-one-approval', 'on:', 'permissions:', 'concurrency:', 'jobs:']);
   });
 
-  test('the production job runs to the end of the file', () => {
-    // Otherwise something follows it that no test here reads.
+  // Lane RUNNER-1, PR b3: `launch` follows production. It reaches no database,
+  // declares no environment and is held by dbJobRunnerRouting.test.ts.
+  test('the production job runs to the launch job, and the launch job to the end of the file', () => {
+    // Otherwise something follows them that no test reads.
     const jobs = release.slice(release.indexOf('\njobs:\n') + 1);
-    expect(jobs).toBe(`jobs:\n${jobText(release, 'staging')}\n${jobText(release, 'production')}`);
+    expect(jobs).toBe(`jobs:\n${jobText(release, 'staging')}\n${jobText(release, 'production')}\n${jobText(release, 'launch')}`);
   });
 
   test.each(['staging', 'production'])('every step of the %s job has a name, and the first line is one', (job) => {
@@ -492,9 +496,9 @@ describe('release-one-approval: one run, two jobs, one production approval', () 
     expect(on.filter((line) => /^ {2}\S/.test(line))).toEqual(['  workflow_dispatch:']);
   });
 
-  test('there are exactly two jobs, staging then production', () => {
+  test('there are exactly three jobs, staging, production and the launch that names production\'s runner', () => {
     const jobs = release.slice(release.indexOf('\njobs:\n'));
-    expect(codeLines(jobs).filter((line) => /^ {2}\S/.test(line))).toEqual(['  staging:', '  production:']);
+    expect(codeLines(jobs).filter((line) => /^ {2}\S/.test(line))).toEqual(['  staging:', '  production:', '  launch:']);
   });
 
   test('exactly one job names the production environment, and it is a literal', () => {
@@ -509,7 +513,9 @@ describe('release-one-approval: one run, two jobs, one production approval', () 
 
   test('production waits on staging and cannot be made to run without it', () => {
     const header = jobHeader('production');
-    expect(header).toContain('    needs: staging');
+    // Lane RUNNER-1, PR b3: and on `launch`, which itself waits on staging.
+    expect(header).toContain('    needs: [staging, launch]');
+    expect(jobHeader('launch')).toContain('    needs: staging');
     // `if: always()` on the job would run it after a FAILED staging job.
     expect(header.filter((line) => /^\s*if\s*:/.test(line))).toEqual([]);
     expect(header.filter((line) => /continue-on-error/.test(line))).toEqual([]);
