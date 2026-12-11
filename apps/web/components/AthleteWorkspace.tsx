@@ -3958,6 +3958,7 @@ export default function AthleteWorkspace() {
                     </ul>
                     {backendAthleteId ? (
                       <AthleteCoachReviews
+                        athleteId={backendAthleteId}
                         sessions={recentSessions.map((session) => ({ sessionId: session.sessionId, label: formatCalendarDay(session.date) }))}
                       />
                     ) : null}
