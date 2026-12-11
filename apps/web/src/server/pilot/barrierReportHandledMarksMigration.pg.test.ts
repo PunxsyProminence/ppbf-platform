@@ -626,6 +626,19 @@ describe('barrier report handled marks migration', () => {
         [COACH_ID],
       )).rejects.toMatchObject({ code: '23514', constraint: 'pilot_barrier_report_handled_marks_cleared_kind_check' });
       await expect(client.query(`update ${T} set cleared_kind = 'taken_back' ${where}`)).rejects.toMatchObject(refused);
+      // A take-back changes nothing else in the same statement: not the report, the athlete, who marked it, the role or the time
+      // (review of #2629: the take-back branch's "nothing else moves" check had no test).
+      const endAnd = (also: string, params: unknown[] = []) => client.query(
+        `update ${T} set cleared_at = now(), cleared_by_account_id = $1, cleared_kind = 'taken_back', ${also} ${where}`,
+        [COACH_ID, ...params],
+      );
+      await expect(endAnd('note_id = $2', [REPORTS.adaRide.noteId])).rejects.toMatchObject(refused);
+      await expect(endAnd(`athlete_id = 'ben'`)).rejects.toMatchObject(refused);
+      await expect(endAnd('marked_by_account_id = $2', [LEAVER_ID])).rejects.toMatchObject(refused);
+      await expect(endAnd(`marked_by_role = 'admin'`)).rejects.toMatchObject(refused);
+      await expect(endAnd(`marked_at = '2000-01-01T00:00:00Z'`)).rejects.toMatchObject(refused);
+      await expect(endAnd('mark_id = gen_random_uuid()')).rejects.toMatchObject(refused);
+      expect(await currentCount(client, 'adaHome')).toBe(1);
       await client.query(
         `update ${T} set cleared_at = '2000-01-01T00:00:00Z', cleared_by_account_id = $1, cleared_kind = 'taken_back' ${where}`,
         [COACH_ID],
@@ -685,7 +698,8 @@ describe('barrier report handled marks migration', () => {
          values ($1, gen_random_uuid(), $2, 'ada', $3, 'coach')`,
         [OTHER_ORG_ID, REPORTS.otherAda.noteId, COACH_ID],
       );
-      // The report's delete (the parent-authored purge deletes these rows) takes both its marks.
+      // The report's delete takes both its marks. (The parent-authored purge does not delete a report: it
+      // clears the guardian's account id from it, and the marks' own account keys do the same.)
       await client.query(`delete from pilot.coach_observations where organization_id = $1 and note_id = $2`, [ORG_ID, REPORTS.adaHome.noteId]);
       // The athlete's delete cascades to the report and on to its mark.
       await client.query(`delete from pilot.athletes where organization_id = $1 and athlete_id = 'ben'`, [ORG_ID]);
