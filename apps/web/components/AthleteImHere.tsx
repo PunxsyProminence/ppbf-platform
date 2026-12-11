@@ -328,7 +328,8 @@ export default function AthleteImHere({
   const answerFor = (classId: string, buttonShown: boolean) => {
     const answer = answers[classId];
     if (!answer) return null;
-    if (buttonShown && schedule.state === 'read' && schedule.readAt > answer.readAt) return null;
+    // A training-hold refusal is kept: this read carries nothing about the hold, so it cannot say it is lifted.
+    if (buttonShown && !answer.hold && schedule.state === 'read' && schedule.readAt > answer.readAt) return null;
     return (
       <div role="alert" className="space-y-[var(--s2)]">
         <p className="t-body">{answer.message}</p>

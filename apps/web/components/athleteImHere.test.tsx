@@ -500,6 +500,19 @@ describe('REREAD-3 a refusal does not outlive the read it was given against (21D
     expect(await screen.findByText('Check-in is open on the day of the class only.')).toBeTruthy();
   });
 
+  test('REREAD-3 a training-hold refusal stays after a re-read: that read says nothing about the hold', async () => {
+    serve({ ...REGISTERED, registrations: [] }, {
+      status: 403,
+      body: { error: 'Training hold: registration is paused', athlete_explanation: 'Rest the shoulder.', lift_condition: 'When your coach says.' },
+    });
+    await mount();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Register: / }));
+    });
+    await comeBack();
+    expect(screen.getByRole('alert').textContent).toContain('Rest the shoulder.');
+  });
+
   test('REREAD-3 a refusal with no new read stands (it is not dismissible by waiting)', async () => {
     serve(REGISTERED, { status: 400, body: { error: 'Check-in is open on the day of the class only.' } });
     await mount();
