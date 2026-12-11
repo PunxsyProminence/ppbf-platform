@@ -8,7 +8,7 @@
 // and already-placed athletes are marked so a coach does not lose track of
 // who is standing where.
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import FloorGroupsPage from './page';
 
@@ -348,5 +348,98 @@ describe('WRONGREC-1 PR b one day\'s groups never stand under another', () => {
       releaseFirst({ groups: PLAN_2_GROUPS });
     });
     expect(screen.getByText('Thursday Pads')).toBeTruthy();
+  });
+});
+
+// PICKERS-1 (18C-F8): a placement picker that could not be read is not empty.
+describe('PICKERS-1 a failed roster read says so and offers a retry', () => {
+  function failAthletes(mode: 'refuse' | 'reject') {
+    const state = { failing: true, posts: [] as unknown[] };
+    const base = mockFetch({ groups: CIRCUIT_GROUPS, capture: state });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/athletes/list') && state.failing) {
+        if (mode === 'reject') throw new TypeError('network down');
+        return { ok: false, status: 500, json: async () => ({}) } as Response;
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    return state;
+  }
+  const openPlan = async () => {
+    await act(async () => {
+      render(<FloorGroupsPage />);
+    });
+    await act(async () => {
+      fireEvent.change(await screen.findByLabelText('Floor plan'), { target: { value: 'p-1' } });
+    });
+  };
+
+  test.each(['refuse', 'reject'] as const)('a roster read that %ss says it could not be read, nothing is placed, and the plans still load', async (how) => {
+    const state = failAthletes(how);
+    await openPlan();
+
+    expect(await screen.findByText(/The athlete list could not be read\./)).toBeTruthy();
+    expect(screen.getByLabelText('Floor plan')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(state.posts).toHaveLength(0);
+  });
+
+  test('Try again reads the roster again and fills the picker', async () => {
+    const state = failAthletes('refuse');
+    await openPlan();
+    await screen.findByText(/The athlete list could not be read\./);
+    state.failing = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+
+    await waitFor(() => expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull());
+    expect(screen.getByRole('option', { name: 'Casey S.' })).toBeTruthy();
+  });
+
+  test('a readable roster claims no failure', async () => {
+    global.fetch = mockFetch({ groups: CIRCUIT_GROUPS });
+    await openPlan();
+    await screen.findByLabelText('Athlete to place');
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+  });
+});
+
+// PICKERS-1 (R2 B-F14): rotation minutes typed as text are refused, not dropped.
+describe('PICKERS-1 rotation minutes that are not a whole number are refused with a message', () => {
+  const startPlan = async (rotation: string) => {
+    const capture = { posts: [] as unknown[] };
+    global.fetch = mockFetch({ groups: SMALL_GROUPS, capture });
+    await act(async () => {
+      render(<FloorGroupsPage />);
+    });
+    await screen.findByLabelText('Floor plan');
+    fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: 'Night' } });
+    fireEvent.change(screen.getByLabelText(/Rotation minutes/), { target: { value: rotation } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start plan' }));
+    });
+    return capture;
+  };
+
+  test.each(['abc', '1.5', '1e2', '-5', '12 min'])('"%s" is refused: a message, no plan, the text kept', async (text) => {
+    const capture = await startPlan(text);
+    expect(screen.getByText('Rotation minutes must be a whole number, or left blank.')).toBeTruthy();
+    expect(capture.posts).toHaveLength(0);
+    expect((screen.getByLabelText(/Rotation minutes/) as HTMLInputElement).value).toBe(text);
+  });
+
+  // Whole numbers outside 1 to 120 are the server's rule and the server's message.
+  test.each(['0', '121'])('"%s" is a whole number, so it is sent and the server answers with its own range message', async (text) => {
+    const capture = await startPlan(text);
+    expect(capture.posts).toHaveLength(1);
+    expect(screen.queryByText('Rotation minutes must be a whole number, or left blank.')).toBeNull();
+  });
+
+  test.each([['', undefined], ['20', 20], [' 20 ', 20]])('"%s" still makes the plan', async (text, expected) => {
+    const capture = await startPlan(text);
+    expect(capture.posts).toHaveLength(1);
+    expect(capture.posts[0]).toMatchObject({ action: 'create_plan' });
+    expect((capture.posts[0] as { rotation_minutes?: number }).rotation_minutes).toBe(expected);
   });
 });

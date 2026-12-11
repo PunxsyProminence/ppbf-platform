@@ -52,6 +52,7 @@ test('following a pain report\'s "Record what you did" hands that report\'s athl
     if (url.includes('/api/pilot/athletes/list')) {
       return jsonResponse({ items: [{ athlete_id: 'ath_1', full_name: 'Jordan P.' }, { athlete_id: 'ath_7', full_name: 'Casey R.' }] });
     }
+    if (url.includes('/api/pilot/coach/shared-session-notes')) return jsonResponse({ ok: true, sharedNotes: [], truncated: false });
     if (url.includes('/api/pilot/coach/pain-reports')) {
       return jsonResponse({
         ok: true, windowDays: 14, truncated: false,
@@ -84,6 +85,7 @@ test("following a family barrier report's Decision Loop link hands that report's
     if (url.includes('/api/pilot/athletes/list')) {
       return jsonResponse({ items: [{ athlete_id: 'ath_1', full_name: 'Jordan P.' }, { athlete_id: 'ath_9', full_name: 'Riley M.' }] });
     }
+    if (url.includes('/api/pilot/coach/shared-session-notes')) return jsonResponse({ ok: true, sharedNotes: [], truncated: false });
     if (url.includes('/api/pilot/coach/barrier-reports')) {
       return jsonResponse({
         ok: true, truncated: false,

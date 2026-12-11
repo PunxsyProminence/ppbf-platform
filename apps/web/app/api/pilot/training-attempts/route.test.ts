@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 import { GET, POST } from './route';
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { listAttempts, recordAttempt } from '@/src/server/pilot/trainingAttempts';
+import { listAttemptsPage, recordAttempt } from '@/src/server/pilot/trainingAttempts';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
 // USA Boxing medical restriction gate (lane P22b): stubbed to "nothing on
@@ -34,12 +34,12 @@ jest.mock('@/src/server/pilot/access', () => {
 
 jest.mock('@/src/server/pilot/trainingAttempts', () => {
   const actual = jest.requireActual('@/src/server/pilot/trainingAttempts');
-  return { ...actual, listAttempts: jest.fn(), recordAttempt: jest.fn() };
+  return { ...actual, listAttemptsPage: jest.fn(), recordAttempt: jest.fn() };
 });
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockAccess = assertActorCanAccessAthlete as jest.Mock;
-const mockList = listAttempts as jest.Mock;
+const mockList = listAttemptsPage as jest.Mock;
 const mockRecord = recordAttempt as jest.Mock;
 
 afterEach(() => {
@@ -94,12 +94,12 @@ test('the athlete-access check runs before any read or write', async () => {
 test('an athlete reads and records their own attempts', async () => {
   mockRequirePrincipal.mockResolvedValue(principal({ role: 'athlete', athleteId: 'ath-1' }));
   mockAccess.mockResolvedValue(undefined);
-  mockList.mockResolvedValue([]);
+  mockList.mockResolvedValue({ items: [], hasMore: false });
   mockRecord.mockResolvedValue({ attempt_id: 'att-1' });
 
   expect((await GET(getRequest('athlete_id=ath-1'))).status).toBe(200);
   expect(mockAccess).toHaveBeenCalledWith(expect.objectContaining({ role: 'athlete', athleteId: 'ath-1' }), 'ath-1');
-  expect(mockList).toHaveBeenCalledWith('org-1', 'ath-1', {});
+  expect(mockList).toHaveBeenCalledWith('org-1', 'ath-1', { metricKind: undefined, limit: 50, before: undefined });
 
   const response = await POST(postRequest({ athlete_id: 'ath-1', metric_kind: 'reps', achieved_value: 8, target_value: 10 }));
 
@@ -153,9 +153,49 @@ test('validation refuses unknown metrics, negative achieved, and non-positive ta
 test('the list read is scoped and filterable', async () => {
   mockRequirePrincipal.mockResolvedValue(principal({}));
   mockAccess.mockResolvedValue(undefined);
-  mockList.mockResolvedValue([]);
+  mockList.mockResolvedValue({ items: [], hasMore: false });
 
   expect((await GET(getRequest('athlete_id=ath-1&metric_kind=reps'))).status).toBe(200);
-  expect(mockList).toHaveBeenCalledWith('org-1', 'ath-1', { metricKind: 'reps' });
+  expect(mockList).toHaveBeenCalledWith('org-1', 'ath-1', { metricKind: 'reps', limit: 50, before: undefined });
   expect((await GET(getRequest('athlete_id=ath-1&metric_kind=vibes'))).status).toBe(400);
+});
+
+// CAPS-1: "Show older". The cursor and limit are read only after the access check.
+test('a cursor and limit reach the reader, and has_more comes back beside items', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach' }));
+  mockAccess.mockResolvedValue(undefined);
+  mockList.mockResolvedValue({ items: [{ attempt_id: 'att-9' }], hasMore: true });
+
+  const response = await GET(getRequest('athlete_id=ath-1&limit=25&before_at=2026-09-07T18:00:00.123Z&before_id=att-10'));
+
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ items: [{ attempt_id: 'att-9' }], has_more: true });
+  expect(mockList).toHaveBeenCalledWith('org-1', 'ath-1', {
+    metricKind: undefined,
+    limit: 25,
+    before: { attemptedAt: '2026-09-07T18:00:00.123Z', attemptId: 'att-10' },
+  });
+});
+
+test.each([
+  'before_at=2026-09-07T18:00:00.000Z',
+  'before_id=att-1',
+  'before_at=not-a-date&before_id=att-1',
+  'before_at=2026-09-07T18:00:00.000Z&before_id=',
+  'limit=0',
+  'limit=abc',
+])('a bad cursor or limit (%s) is a 400 and nothing is read', async (extra) => {
+  mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach' }));
+  mockAccess.mockResolvedValue(undefined);
+
+  expect((await GET(getRequest(`athlete_id=ath-1&${extra}`))).status).toBe(400);
+  expect(mockList).not.toHaveBeenCalled();
+});
+
+test('a refused athlete never reaches the cursor read', async () => {
+  mockRequirePrincipal.mockResolvedValue(principal({ role: 'athlete', athleteId: 'ath-1' }));
+  mockAccess.mockRejectedValue(new Error('Forbidden'));
+
+  expect((await GET(getRequest('athlete_id=ath-2&before_at=2026-09-07T18:00:00.000Z&before_id=att-1'))).status).toBeGreaterThanOrEqual(400);
+  expect(mockList).not.toHaveBeenCalled();
 });
