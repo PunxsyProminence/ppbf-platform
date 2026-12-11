@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { apiBase } from '@/lib/apiBase';
 import { isGymTabletMarked, subscribeGymTabletMark } from '@/src/lib/gymTabletMark';
 import type { EmailAlertSwitchStyles } from './EmailAlertSwitch';
@@ -14,8 +14,12 @@ import type { EmailAlertSwitchStyles } from './EmailAlertSwitch';
  *
  * WHO SEES IT. Only someone GET /api/pilot/push/subscription offers push to
  * (`offered: true`: the people the email switch is offered to, once the push
- * keys are set). Anyone else, or a first read that fails, gets nothing at all
- * here, as with the email switch (L1 rule).
+ * keys are set). Anyone else gets nothing at all here, as with the email
+ * switch (L1 rule). A first read that fails is not "not offered" (ALERTSW-1;
+ * App Overwatch's ruling, 2026-12-11): one neutral line, "Couldn't load this
+ * setting.", with a Retry button that runs the same read. The L1 rule is the
+ * rule against adding safety, medical or legal warnings; a load-failure line
+ * is not one.
  *
  * NO CONTROL THAT DOES NOTHING (QE A). Instead of On and Off, one plain line:
  *   - on a device marked as a gym tablet (OW27-17 B); push is also turned off
@@ -182,21 +186,39 @@ export default function PushAlertSwitch({ styles }: { styles: EmailAlertSwitchSt
   const [signedOut, setSignedOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const { body } = await call('GET');
-      if (cancelled || body?.offered !== true || typeof body.public_key !== 'string') return;
-      if (isGymTabletMarked()) void turnOffPushInThisBrowser();
-      const here = lineFor(isGymTabletMarked()) ? { on: false, status: 200 } : await readHere();
-      if (cancelled || here.status === 403) return;
-      setPublicKey(body.public_key);
-      setOn(here.on);
-    })();
+  /** The first read failed (not "not offered"): one line and Retry. */
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const alive = useRef(true);
+
+  const load = useCallback(async (): Promise<() => void> => {
+    const { status, body } = await call('GET');
+    // A fault, not an answer: a throw, a server error, or a 200 that cannot be read.
+    // 401, 403 and an answer that says not offered stay silent, as before.
+    const failed = status === 0 || (status === 200 && body === null) || (status >= 400 && ![401, 403].includes(status));
+    if (failed) return () => { setRetrying(false); setLoadFailed(true); };
+    if (body?.offered !== true || typeof body.public_key !== 'string') return () => { setRetrying(false); setLoadFailed(false); };
+    if (isGymTabletMarked()) void turnOffPushInThisBrowser();
+    const here = lineFor(isGymTabletMarked()) ? { on: false, status: 200 } : await readHere();
+    const key = body.public_key;
     return () => {
-      cancelled = true;
+      setRetrying(false);
+      setLoadFailed(false);
+      if (here.status === 403) return;
+      setPublicKey(key);
+      setOn(here.on);
     };
   }, []);
+
+  useEffect(() => {
+    alive.current = true;
+    void load().then((apply) => {
+      if (alive.current) apply();
+    });
+    return () => {
+      alive.current = false;
+    };
+  }, [load]);
 
   const change = useCallback(async (aim: boolean, key: string) => {
     setBusy(true);
@@ -222,7 +244,29 @@ export default function PushAlertSwitch({ styles }: { styles: EmailAlertSwitchSt
     setBusy(false);
   }, []);
 
-  if (!publicKey || on === undefined) return null;
+  if (!publicKey || on === undefined) {
+    if (!loadFailed) return null;
+    return (
+      <section className={styles.panel} aria-labelledby="push-alerts-heading">
+        <h2 id="push-alerts-heading" className={styles.heading}>Pop-ups on this device</h2>
+        <p role="status" className={styles.help}>Couldn&rsquo;t load this setting.</p>
+        <button
+          type="button"
+          aria-disabled={retrying}
+          className={`${styles.choiceBase} ${styles.choiceOff}`}
+          onClick={() => {
+            if (retrying) return;
+            setRetrying(true);
+            void load().then((apply) => {
+              if (alive.current) apply();
+            });
+          }}
+        >
+          Retry
+        </button>
+      </section>
+    );
+  }
   const line = lineFor(marked);
   const inForce = on === null ? 'This setting could not be read.' : on ? 'Pop-ups are on.' : 'Pop-ups are off.';
 

@@ -12,8 +12,15 @@ import EmailAlertAddress, { type AddressState } from './EmailAlertAddress';
  * WHO SEES IT. Only someone GET /api/pilot/email-alerts/me offers a switch to
  * (`offered: true`): staff, parents, and athletes 18 or over. Anyone else --
  * an athlete under 18 or with no date of birth (OW27-02 C; OD-2026-10-04-010),
- * a 'staff' or 'volunteer' login (403), a first read that fails -- gets
- * nothing at all on this page: no panel, no message, no warning (L1 rule).
+ * a 'staff' or 'volunteer' login (403) -- gets nothing at all on this page:
+ * no panel, no message, no warning (L1 rule).
+ *
+ * A FIRST READ THAT FAILS is not "not offered" (ALERTSW-1; App Overwatch's
+ * ruling, 2026-12-11, replacing the earlier choice to show nothing). The panel
+ * says one neutral line, "Couldn't load this setting.", with a Retry button
+ * that runs the same read. A good read then shows the switch as usual; a read
+ * that comes back not offered shows nothing. The L1 rule is the rule against
+ * adding safety, medical or legal warnings; a load-failure line is not one.
  *
  * THE ADULT ATHLETE (EM-2b-3; OW27-38 B): their address is used only once
  * they enter the code emailed to it (EmailAlertAddress). GO condition 3: no
@@ -172,11 +179,25 @@ export default function EmailAlertSwitch({ styles }: { styles: EmailAlertSwitchS
     (section.current?.querySelector<HTMLElement>('input[inputmode="numeric"]') ?? section.current?.querySelector('input'))?.focus();
   }, [switchSettled]);
 
-  useEffect(() => {
-    void readSwitch().then((read) => {
-      if (read !== 'hidden' && read !== 'signed_out' && read !== 'failed') setCurrent(read);
-    });
+  /** The first read failed (not "not offered"): one line and Retry. */
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const mounted = useRef(true);
+
+  const apply = useCallback((read: Read) => {
+    if (!mounted.current) return;
+    setRetrying(false);
+    setLoadFailed(read === 'failed');
+    if (read !== 'hidden' && read !== 'signed_out' && read !== 'failed') setCurrent(read);
   }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    void readSwitch().then(apply);
+    return () => {
+      mounted.current = false;
+    };
+  }, [apply]);
 
   /** Sends one press; true only when it is known to have landed. */
   const send = useCallback(async (before: ShownSwitch, step: Step): Promise<boolean> => {
@@ -250,7 +271,28 @@ export default function EmailAlertSwitch({ styles }: { styles: EmailAlertSwitchS
     return landed;
   }, []);
 
-  if (!current) return null;
+  if (!current) {
+    if (!loadFailed) return null;
+    return (
+      <section className={styles.panel} aria-labelledby="email-alerts-heading">
+        <h2 id="email-alerts-heading" className={styles.heading}>Email alerts</h2>
+        <p role="status" className={styles.help}>Couldn&rsquo;t load this setting.</p>
+        <button
+          type="button"
+          // aria-disabled, not disabled, so focus stays on the button.
+          aria-disabled={retrying}
+          className={`${styles.choiceBase} ${styles.choiceOff}`}
+          onClick={() => {
+            if (retrying) return;
+            setRetrying(true);
+            void readSwitch().then(apply);
+          }}
+        >
+          Retry
+        </button>
+      </section>
+    );
+  }
 
   const saving = busy !== null;
   const address = current.address;
