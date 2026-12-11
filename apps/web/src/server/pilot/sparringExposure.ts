@@ -4,7 +4,9 @@ import type { ContactStage } from './athleteContactCaps';
 import { query, queryOne } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import { ConflictError } from './errors';
+import { type ContactFlagInput, flagContactWithoutClearance } from './contactClearanceGate';
 import { assertSparringExposureClearOfMedicalRestriction, sparringExposureIsGated } from './medicalRestrictions';
+import { flagContactDuringHold } from './trainingHolds';
 
 // pilot.sparring_exposure and pilot.session_load are owned by
 // infra/azure/pilot_slice_postgres_sparring_exposure_and_load_migration.sql,
@@ -129,6 +131,14 @@ export interface RecordSparringExposureInput {
   athletePresentation?: AthletePresentation | null;
   coachNote?: string;
   supervisingCoachAccountId: string;
+  /**
+   * The recording staff member's role (lane OBS-1 PR b, 18D-F5). When given,
+   * an entry that records contact raises the contact clearance and training
+   * hold flags, as the adult's own contact log does. The coach Sparring
+   * Exposure route always gives it; a caller that leaves it out records the
+   * segment without the flags, as before.
+   */
+  actorRole?: string;
   stoppedEarly?: boolean;
   stopRuleId?: string | null;
   stopReason?: string | null;
@@ -233,6 +243,7 @@ export async function recordSparringExposure(input: RecordSparringExposureInput)
       entryDay: await sparringExposureDay(input),
     });
   }
+  await flagSparringContact(input);
   const auto = input.segmentNumber === undefined;
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -252,6 +263,45 @@ export async function recordSparringExposure(input: RecordSparringExposureInput)
       if (!retry) throw error;
     }
   }
+}
+
+/**
+ * The same clearance and hold flags as the adult's own contact log (lane
+ * OBS-1 PR b, 18D-F5; Jason "A: Same flags"; Overwatch Q1-Q3 A on #2574).
+ * Flags only: nothing here refuses, and the route's answer does not change.
+ * Runs after the replay check (a replayed entry raises nothing) and after the
+ * restriction refusal (a refused entry saves nothing), and before the insert,
+ * as on the adult's path: a failure while flagging fails the save rather than
+ * storing contact nobody was told about. Contact is any stage but 'none', a
+ * blank stage included (Q2 A). One session is the linked activity, else the
+ * athlete's gym day (Q3 A), under a context of its own so the coach's entries
+ * and the adult's own log never share one; the segments of one session raise
+ * one near miss of each kind. An entry with neither is refused by the insert,
+ * so it raises nothing.
+ */
+async function flagSparringContact(input: RecordSparringExposureInput): Promise<void> {
+  if (input.actorRole === undefined) return;
+  const contextId = input.activityId
+    ? `sparring_exposure:activity:${input.activityId}`
+    : input.sessionDate
+      ? `sparring_exposure:day:${input.sessionDate}`
+      : null;
+  if (contextId === null) return;
+  const contact: ContactFlagInput = {
+    organizationId: input.organizationId,
+    athleteId: input.athleteId,
+    sparringEntry: {
+      sparringType: input.sparringType,
+      contactStage: input.contactStage ?? null,
+      sessionDay: await sparringExposureDay(input),
+    },
+    actorAccountId: input.supervisingCoachAccountId,
+    actorRole: input.actorRole,
+    contextId,
+    observedAt: new Date().toISOString(),
+  };
+  await flagContactWithoutClearance(contact);
+  await flagContactDuringHold(contact);
 }
 
 /**
