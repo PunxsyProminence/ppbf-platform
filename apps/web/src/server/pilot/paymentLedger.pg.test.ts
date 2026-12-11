@@ -25,6 +25,22 @@ import { pathToFileURL } from 'node:url';
 
 import { Client } from 'pg';
 
+// The disconnect path's own queries (HALFSAVE-1, 14F-F8) run on the embedded
+// database the test names, not the app pool.
+let activeClient: Client | null = null;
+jest.mock('./db', () => ({
+  query: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows;
+  }),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return (await activeClient.query(text, params)).rows[0] ?? null;
+  }),
+}));
+
+import { isStripeAccountDisconnectedOnFile, markAccountDisconnected } from './paymentConnect';
+
 jest.setTimeout(180_000);
 
 const PG_USER = 'postgres';
@@ -293,6 +309,43 @@ describe('payments migration', () => {
 // is what that costs: an assertion that could not pass on ANY database,
 // found only by a staging dispatch it then blocked.
 //
+// HALFSAVE-1, 14F-F8: a redelivered deauthorization. The webhook route
+// answers 200 only when markAccountDisconnected changed nothing AND this read
+// finds the account on file, disconnected; an unknown account stays a 400.
+describe('payments disconnect redelivery', () => {
+  test('an account already disconnected is on file; an unknown or connected one is not', async () => {
+    const client = await freshDatabase('payments_redelivery');
+    activeClient = client;
+    try {
+      await client.query(migrationSql);
+      await insertAccount(client, 'giving', { stripe_account_id: 'acct_redelivered' });
+      await insertAccount(client, 'program', { stripe_account_id: 'acct_redelivered' });
+
+      expect(await isStripeAccountDisconnectedOnFile('acct_redelivered')).toBe(false);
+
+      const first = await markAccountDisconnected('acct_redelivered');
+      expect(first.map((row) => row.lane).sort()).toEqual(['giving', 'program']);
+
+      // The redelivery: nothing left to change, and the account is on file.
+      const before = await client.query(
+        'select lane, status, revoked_at, updated_at from pilot.payment_accounts order by lane',
+      );
+      expect(await markAccountDisconnected('acct_redelivered')).toEqual([]);
+      expect(await isStripeAccountDisconnectedOnFile('acct_redelivered')).toBe(true);
+      const after = await client.query(
+        'select lane, status, revoked_at, updated_at from pilot.payment_accounts order by lane',
+      );
+      expect(after.rows).toEqual(before.rows);
+
+      expect(await markAccountDisconnected('acct_unknown')).toEqual([]);
+      expect(await isStripeAccountDisconnectedOnFile('acct_unknown')).toBe(false);
+    } finally {
+      activeClient = null;
+      await client.end();
+    }
+  });
+});
+
 // The query is never restated here. `applyMigrationTransaction` is imported
 // out of the shipped runner and executes the shipped READINESS_QUERY, so
 // this cannot stay green while the runner rots.

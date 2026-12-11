@@ -160,6 +160,23 @@ const canFollowUp = (row: StaffIncident) => !row.voided_at && !(ownerDeleted(row
 /** Marking it entered in error goes through the segment's athlete: a deleted one's round does not offer it (the route answers 404). */
 const canVoid = (row: StaffIncident) => !row.voided_at && row.athlete_id !== null;
 
+/** The record save's body, as the route reads it. */
+type RecordBody = Record<string, string>;
+
+/**
+ * A record save whose answer never said whether it saved (HALFSAVE-1, 5B-F4): what it sent,
+ * and the incidents the list showed before it (null when the list was not read).
+ */
+interface UnsureRecord { readonly body: RecordBody; readonly before: ReadonlySet<string> | null }
+
+/** A listed incident that is this record: same segment, what happened, who, body area and note. */
+const isThisRecord = (row: StaffIncident, body: RecordBody) =>
+  row.exposure_id === body.exposure_id
+  && row.incident_type === body.incident_type
+  && row.involved === body.involved
+  && row.body_area === (body.body_area ?? null)
+  && row.coach_note === (body.coach_note ?? '');
+
 export default function SparringIncidentsPanel({ athleteId, segments, nameOf, onBusy }: {
   athleteId: string;
   /** The segments the page has read for this athlete; null while they are not read. */
@@ -198,6 +215,10 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
   const writing = useRef(false);
   // Only the newest read lands: a slow first read cannot paint over the read after a write.
   const readSeq = useRef(0);
+  /** The list as last read, for the checks made right after a read (5B-F4). */
+  const rowsRead = useRef<StaffIncident[] | null>(null);
+  /** A record save not known to have saved; its form stays open with what was typed. */
+  const unsureRecord = useRef<UnsureRecord | null>(null);
 
   const read = useCallback(async () => {
     const seq = ++readSeq.current;
@@ -216,6 +237,7 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
       const shown = payload.incidents.filter(isIncident);
       setReadError(null);
       setHidden(payload.incidents.length - shown.length);
+      rowsRead.current = shown;
       setRows(shown);
     } catch {
       if (current()) setReadError('The sparring incidents could not be read. Nothing is shown as none because of it.');
@@ -290,20 +312,67 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
       refuse('Choose the segment, what happened and who was involved; Save needs all three.');
       return;
     }
-    const outcome = await post({
+    const body: RecordBody = {
       action: 'record',
       exposure_id: record.exposureId,
       incident_type: record.type,
       involved: record.involved,
       ...(record.bodyArea ? { body_area: record.bodyArea } : {}),
       ...(record.note.trim() ? { coach_note: record.note.trim() } : {}),
-    }, 'Incident saved.', keepShowings);
-    // Unknown closes the form too: the list, read again, shows whether it saved,
-    // and a second tap cannot record it twice.
-    if (outcome !== 'refused' && live.current) {
-      setRecordOpen(false);
-      setRecord(EMPTY_RECORD);
+    };
+    // A save not known to have saved keeps the form and what was typed (HALFSAVE-1, 5B-F4).
+    // Saving the same incident again first reads the list: if the earlier save is there,
+    // nothing is sent, so a second tap cannot record it twice. The route takes no client id.
+    const earlier = unsureRecord.current;
+    const again = earlier !== null && JSON.stringify(earlier.body) === JSON.stringify(body);
+    if (again) {
+      if (writing.current) return;
+      writing.current = true;
+      setBusy(true);
+      try {
+        await read();
+      } finally {
+        writing.current = false;
+        if (live.current) setBusy(false);
+      }
+      if (!live.current) return;
+      if (recordSaved(earlier)) return;
     }
+    const attempt: UnsureRecord = again ? earlier : {
+      body,
+      before: rowsRead.current ? new Set(rowsRead.current.map((row) => row.incident_id)) : null,
+    };
+    const outcome = await post(body, 'Incident saved.', keepShowings);
+    if (!live.current) return;
+    if (outcome === 'saved') {
+      closeRecord();
+    } else if (outcome === 'unknown' && !recordSaved(attempt)) {
+      // The list, read again, does not show it: the form stays with what was typed.
+      unsureRecord.current = attempt;
+    }
+  };
+
+  const closeRecord = () => {
+    unsureRecord.current = null;
+    setRecordOpen(false);
+    setRecord(EMPTY_RECORD);
+  };
+
+  /**
+   * Whether the list as last read shows this save: a new incident that is this record. With
+   * no list read before it, any incident that is this record counts, so it is never sent twice.
+   * When it does, the form closes as a saved one does.
+   */
+  const recordSaved = (attempt: UnsureRecord): boolean => {
+    const found = (rowsRead.current ?? []).some((row) =>
+      !attempt.before?.has(row.incident_id) && isThisRecord(row, attempt.body));
+    if (found) {
+      closeRecord();
+      setUnsure(false);
+      setRefusal(null);
+      setSaved('Incident saved.');
+    }
+    return found;
   };
 
   // Only notes with a showing: a save whose showings were not recorded answers the notes as a list read does.
@@ -513,7 +582,7 @@ export default function SparringIncidentsPanel({ athleteId, segments, nameOf, on
           <div className="flex flex-wrap gap-[var(--s3)]">
             <button type="button" className="btn" onClick={() => void submitRecord()}>{busy ? 'Saving…' : 'Save incident'}</button>
             <button type="button" className="btn btn--ghost"
-              onClick={() => { setRecordOpen(false); setRecord(EMPTY_RECORD); setRefusal(null); }}>
+              onClick={() => { closeRecord(); setRefusal(null); }}>
               Cancel
             </button>
           </div>

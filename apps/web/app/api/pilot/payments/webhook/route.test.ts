@@ -5,6 +5,7 @@ import { NextRequest } from 'next/server';
 import { POST } from './route';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import {
+  isStripeAccountDisconnectedOnFile,
   markAccountDisconnected,
   readPaymentPlatformConfig,
 } from '@/src/server/pilot/paymentConnect';
@@ -17,12 +18,14 @@ jest.mock('@/src/server/pilot/paymentConnect', () => {
     ...actual,
     readPaymentPlatformConfig: jest.fn(),
     markAccountDisconnected: jest.fn(),
+    isStripeAccountDisconnectedOnFile: jest.fn(),
   };
 });
 
 const mockConfig = readPaymentPlatformConfig as jest.Mock;
 const mockDisconnect = markAccountDisconnected as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
+const mockDisconnectedOnFile = isStripeAccountDisconnectedOnFile as jest.Mock;
 
 const SECRET = 'whsec_test';
 
@@ -105,11 +108,56 @@ test('an audit-write failure does not turn a committed disconnection into a webh
 test('an account not on file is rejected, not guessed at', async () => {
   configured();
   mockDisconnect.mockResolvedValue([]);
+  mockDisconnectedOnFile.mockResolvedValue(false);
 
   const response = await POST(signedRequest('{"type":"account.application.deauthorized","account":"acct_unknown"}'));
 
   expect(response.status).toBe(400);
   expect(mockAudit).not.toHaveBeenCalled();
+});
+
+// HALFSAVE-1, 14F-F8: Stripe redelivers events. A second deauthorization for
+// an account the first one already disconnected is handled: 200, nothing
+// changed, no audit row (nothing happened). An unknown account keeps its 400.
+test('a redelivered disconnect for an account already disconnected answers 200 and writes nothing', async () => {
+  configured();
+  mockDisconnect.mockResolvedValue([]);
+  mockDisconnectedOnFile.mockResolvedValue(true);
+
+  const response = await POST(signedRequest('{"type":"account.application.deauthorized","account":"acct_1"}'));
+  const payload = await response.json();
+
+  expect(response.status).toBe(200);
+  expect(payload).toEqual({ received: true, handled: true, lanes_disconnected: 0 });
+  expect(mockDisconnectedOnFile).toHaveBeenCalledWith('acct_1');
+  expect(mockAudit).not.toHaveBeenCalled();
+});
+
+test('an unknown account still answers 400 after the already-disconnected read', async () => {
+  configured();
+  mockDisconnect.mockResolvedValue([]);
+  mockDisconnectedOnFile.mockResolvedValue(false);
+
+  const response = await POST(signedRequest('{"type":"account.application.deauthorized","account":"acct_unknown"}'));
+  const payload = await response.json();
+
+  expect(response.status).toBe(400);
+  expect(payload).toEqual({ ok: false, error: 'Account not on file.' });
+  expect(mockDisconnectedOnFile).toHaveBeenCalledWith('acct_unknown');
+  expect(mockAudit).not.toHaveBeenCalled();
+});
+
+test('a first disconnect never asks the already-disconnected read', async () => {
+  configured();
+  mockDisconnect.mockResolvedValue([
+    { organization_id: 'org-1', lane: 'giving', stripe_account_id: 'acct_1' },
+  ]);
+
+  const response = await POST(signedRequest('{"type":"account.application.deauthorized","account":"acct_1"}'));
+
+  expect(response.status).toBe(200);
+  expect((await response.json()).lanes_disconnected).toBe(1);
+  expect(mockDisconnectedOnFile).not.toHaveBeenCalled();
 });
 
 test('other event types are acknowledged and deliberately unhandled', async () => {

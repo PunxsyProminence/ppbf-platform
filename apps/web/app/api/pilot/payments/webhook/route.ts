@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { sanitizedSqlState } from '@/src/server/pilot/db';
 import {
+  isStripeAccountDisconnectedOnFile,
   markAccountDisconnected,
   readPaymentPlatformConfig,
   verifyStripeWebhookSignature,
@@ -85,7 +86,12 @@ export async function POST(request: NextRequest) {
 
   const affected = await markAccountDisconnected(stripeAccountId);
   if (affected.length === 0) {
-    // Not on file (or already disconnected): rejected, not guessed at.
+    // Already disconnected (Stripe redelivers events): handled, nothing
+    // changes and nothing is audited, since nothing happened (14F-F8).
+    if (await isStripeAccountDisconnectedOnFile(stripeAccountId)) {
+      return NextResponse.json({ received: true, handled: true, lanes_disconnected: 0 });
+    }
+    // Not on file: rejected, not guessed at.
     return NextResponse.json({ ok: false, error: 'Account not on file.' }, { status: 400 });
   }
 

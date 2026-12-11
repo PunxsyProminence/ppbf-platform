@@ -455,15 +455,97 @@ describe('review A: state and integrity', () => {
     expect(screen.getByRole('alert').textContent).toContain('Save needs all three.');
   });
 
-  test('no answer: not called unsaved, the form closes, and the list is read again', async () => {
+  // HALFSAVE-1, 5B-F4: an unknown save keeps what was typed until the list shows it saved.
+  test('no answer: not called unsaved, the list is read again, and the form stays when the list does not show it', async () => {
     serveSeq([[], [incident()]], 'reject');
     await act(async () => {
       render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
     });
     await recordOn();
     expect(screen.getByRole('alert').textContent).toContain('Check what the screen shows before trying again.');
-    expect(screen.queryByRole('button', { name: 'Save incident' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save incident' })).toBeTruthy();
     expect(screen.getAllByTestId('spar-incident')).toHaveLength(1);
+  });
+
+  const SAVED_ID = '22222222-2222-4222-8222-222222222222';
+  const thisRecord = (overrides: Record<string, unknown> = {}) =>
+    incident({ incident_id: SAVED_ID, incident_type: 'H6_gear_failure', involved: 'athlete', exposure_id: 'e1', ...overrides });
+
+  test('an unknown save keeps the typed text', async () => {
+    serveSeq([[]], 504);
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'e2' } });
+    fireEvent.change(screen.getByLabelText('What happened'), { target: { value: 'H2_knockdown_or_count' } });
+    fireEvent.change(screen.getByLabelText('Who was involved'), { target: { value: 'partner' } });
+    fireEvent.change(screen.getByLabelText('Body area (optional)'), { target: { value: 'head' } });
+    fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: 'Dropped in round 2.' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect(screen.getByRole('alert').textContent).toContain('Not known if saved');
+    expect((screen.getByLabelText('Segment') as HTMLSelectElement).value).toBe('e2');
+    expect((screen.getByLabelText('What happened') as HTMLSelectElement).value).toBe('H2_knockdown_or_count');
+    expect((screen.getByLabelText('Who was involved') as HTMLSelectElement).value).toBe('partner');
+    expect((screen.getByLabelText('Body area (optional)') as HTMLSelectElement).value).toBe('head');
+    expect((screen.getByLabelText('Note (optional)') as HTMLTextAreaElement).value).toBe('Dropped in round 2.');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  test('an unknown save the re-read shows closes the form as saved', async () => {
+    serveSeq([[], [thisRecord()]], 'reject');
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    expect(screen.queryByRole('button', { name: 'Save incident' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Incident saved.');
+    expect(posts()).toHaveLength(1);
+  });
+
+  test('a second Save after an unknown save the re-read shows sends nothing', async () => {
+    // Read on load, read after the lost save (not there yet), read before the second Save (there).
+    serveSeq([[], [], [thisRecord()]], 'reject');
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    expect(screen.getByRole('button', { name: 'Save incident' })).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect(posts()).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: 'Save incident' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Incident saved.');
+  });
+
+  test('a second Save when the list still does not show it is sent again, once', async () => {
+    serveSeq([[]], 'reject');
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1]).toEqual(posts()[0]);
+    expect(screen.getByRole('button', { name: 'Save incident' })).toBeTruthy();
+  });
+
+  test('the same incident already on the list before the save is not taken for it', async () => {
+    serveSeq([[thisRecord()]], 'reject');
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    expect(screen.getByRole('button', { name: 'Save incident' })).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Check what the screen shows before trying again.');
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   test.each([
@@ -547,7 +629,7 @@ describe('review A: state and integrity', () => {
 });
 
 describe('review B: words, outcomes and who is offered what', () => {
-  test('a 5xx or no answer is "not known if saved", never "not saved", and the record form closes', async () => {
+  test('a 5xx or no answer is "not known if saved", never "not saved", and the record form keeps what was typed', async () => {
     await show([], { status: 504 });
     fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
     fireEvent.change(screen.getByLabelText('Segment'), { target: { value: 'e1' } });
@@ -559,9 +641,9 @@ describe('review B: words, outcomes and who is offered what', () => {
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('Not known if saved');
     expect(alert.textContent).not.toContain('Not saved');
-    expect(screen.queryByRole('button', { name: 'Save incident' })).toBeNull();
+    expect((screen.getByLabelText('What happened') as HTMLSelectElement).value).toBe('H2_knockdown_or_count');
     // A known refusal after it is "Not saved" again.
-    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    fireEvent.change(screen.getByLabelText('What happened'), { target: { value: '' } });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
     });
