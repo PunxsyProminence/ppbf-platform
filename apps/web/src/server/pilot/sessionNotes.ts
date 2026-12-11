@@ -1,7 +1,7 @@
 import { GYM_TIME_ZONE, gymDayIso, type GymTimeInput } from '../../lib/gymTime';
 import { isSystemCheckInNote } from '../../shared/sessionNoteSemantics';
 
-import { queryOne } from './db';
+import { query, queryOne } from './db';
 
 // A-FIN-08: the one thing a coach needs off today's session row -- the note
 // typed into "Anything your coach should know before you start?" -- in the
@@ -196,4 +196,94 @@ export async function isSessionRunningForAthleteToday(
     [organizationId, athleteId, gymDay],
   );
   return row?.running === true;
+}
+
+/**
+ * THE COACH HOME'S "SHARED SESSION NOTES" (COACHNEED-1, 23B-F4).
+ *
+ * An athlete's "Share with coach" reached a coach only when that coach opened
+ * that athlete: nothing put it in the coach's needs-you list. These two reads
+ * are the list, with the readers of the one-athlete read unchanged: the route
+ * (/api/pilot/coach/shared-session-notes) asks assertActorCanAccessAthlete for
+ * every candidate between the two calls, as the barrier-report inbox does, so
+ * no note text is read for an athlete the caller may not read.
+ *
+ * Same day rule and same row as getTodaySessionNote: the NEWEST session row
+ * created on the gym's day, and the same three "no human note" forms dropped
+ * (empty, the no-note placeholder a withdrawal stores, the historical
+ * readiness line). So a note leaves this list when the athlete withdraws it,
+ * and at the end of the gym day (OVERWATCH: GO on #2602).
+ */
+
+/** Athletes with a session row started on today's gym day. Ids only: no note is read. */
+export async function listAthletesWithSessionToday(
+  organizationId: string,
+  now?: GymTimeInput,
+): Promise<string[]> {
+  const gymDay = gymDayIso(now ?? new Date());
+  if (!gymDay) throw new Error('SESSION_NOTE_GYM_DAY_UNRESOLVED');
+
+  const rows = await query<{ athlete_id: string }>(
+    `select distinct athlete_id
+     from pilot.sessions
+     where organization_id = $1
+       and (created_at at time zone '${GYM_TIME_ZONE}')::date = $2::date`,
+    [organizationId, gymDay],
+  );
+  return rows.map((row) => row.athlete_id);
+}
+
+export interface SharedSessionNote {
+  athlete_id: string;
+  athlete_name: string;
+  /** Exactly as stored, as getTodaySessionNote returns it. */
+  note: string;
+  /** When the session was started (the row records no time for the note itself). */
+  session_started_at: string;
+}
+
+/**
+ * Today's shared notes for the given athletes, newest session first. Only
+ * athletes the caller has already been allowed are passed in. Carries the
+ * note, the athlete's name and the session's start, nothing else off the row:
+ * no RPE, no completion, no author (the row has none).
+ */
+export async function listTodaySharedSessionNotes(
+  organizationId: string,
+  athleteIds: readonly string[],
+  limit: number,
+  now?: GymTimeInput,
+): Promise<{ notes: SharedSessionNote[]; truncated: boolean }> {
+  if (athleteIds.length === 0) return { notes: [], truncated: false };
+  const gymDay = gymDayIso(now ?? new Date());
+  if (!gymDay) throw new Error('SESSION_NOTE_GYM_DAY_UNRESOLVED');
+
+  const rows = await query<{ athlete_id: string; athlete_name: string; notes: string; session_started_at: string }>(
+    `select s.athlete_id, ath.full_name as athlete_name, s.notes, s.created_at::text as session_started_at
+     from (
+       select distinct on (athlete_id) athlete_id, notes, created_at
+       from pilot.sessions
+       where organization_id = $1
+         and athlete_id = any($2::text[])
+         and (created_at at time zone '${GYM_TIME_ZONE}')::date = $3::date
+       order by athlete_id, created_at desc
+     ) s
+     join pilot.athletes ath
+       on ath.organization_id = $1 and ath.athlete_id = s.athlete_id
+     order by s.created_at desc`,
+    [organizationId, [...athleteIds], gymDay],
+  );
+
+  // The newest row decides, as on the one-athlete read: an athlete whose
+  // latest session carries no human note has no shared note today, even if
+  // an earlier session that day did.
+  const shared = rows
+    .filter((row) => typeof row.notes === 'string' && row.notes.trim() !== '' && !isSystemCheckInNote(row.notes))
+    .map((row) => ({
+      athlete_id: row.athlete_id,
+      athlete_name: row.athlete_name,
+      note: row.notes,
+      session_started_at: row.session_started_at,
+    }));
+  return { notes: shared.slice(0, limit), truncated: shared.length > limit };
 }

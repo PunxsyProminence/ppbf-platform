@@ -544,6 +544,32 @@ interface CoachBarrierReport {
   athlete_is_adult?: boolean;
 }
 
+/** One shared session note for the needs-you list (COACHNEED-1, 23B-F4):
+ *  GET /api/pilot/coach/shared-session-notes, the readers of the one-athlete
+ *  note read, asked per athlete. */
+interface CoachSharedSessionNote {
+  athlete_id: string;
+  athlete_name: string;
+  note: string;
+  session_started_at: string;
+}
+
+/** A shared-notes body this screen can draw, or null (read as a failed read, never as "none"). */
+function parseSharedSessionNotes(payload: unknown): { notes: CoachSharedSessionNote[]; truncated: boolean } | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const { sharedNotes, truncated } = payload as { sharedNotes?: unknown; truncated?: unknown };
+  if (!Array.isArray(sharedNotes)) return null;
+  const notes: CoachSharedSessionNote[] = [];
+  for (const row of sharedNotes) {
+    if (!row || typeof row !== 'object') return null;
+    const { athlete_id, athlete_name, note, session_started_at } = row as Record<string, unknown>;
+    if (typeof athlete_id !== 'string' || typeof athlete_name !== 'string' || typeof note !== 'string'
+      || typeof session_started_at !== 'string') return null;
+    notes.push({ athlete_id, athlete_name, note, session_started_at });
+  }
+  return { notes, truncated: truncated === true };
+}
+
 const BARRIER_TYPE_LABEL: Record<string, string> = {
   home_barrier: 'Something at home',
   transportation_barrier: 'Getting to the gym',
@@ -1178,6 +1204,15 @@ export default function CoachWorkspace() {
   });
   const [barrierReportsLoading, setBarrierReportsLoading] = useState(true);
   const [barrierReportsError, setBarrierReportsError] = useState('');
+  /* SHARED SESSION NOTES (COACHNEED-1, 23B-F4): today's notes athletes shared
+     with their coach, for the needs-you strip. Loading, failed and empty are
+     distinct, as for every feed there. */
+  const [sharedNotesRead, setSharedNotesRead] = useState<{
+    state: 'loading' | 'error' | 'loaded';
+    notes: CoachSharedSessionNote[];
+    truncated: boolean;
+    error: string;
+  }>({ state: 'loading', notes: [], truncated: false, error: '' });
 
   /* The coach's session in progress, from /api/pilot/session-scripts/runs.
      Four states, not two: 'loading' and 'unavailable' must never collapse into
@@ -1527,6 +1562,23 @@ export default function CoachWorkspace() {
     }
   }, []);
 
+  const loadSharedSessionNotes = useCallback(async () => {
+    setSharedNotesRead((current) => ({ ...current, state: 'loading' }));
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/coach/shared-session-notes`, {
+        method: 'GET',
+        credentials: 'include',
+      });
+      if (!response.ok) throw new Error('Unable to load shared session notes');
+      const parsed = parseSharedSessionNotes(await response.json());
+      if (!parsed) throw new Error('Unable to load shared session notes');
+      setSharedNotesRead({ state: 'loaded', notes: parsed.notes, truncated: parsed.truncated, error: '' });
+    } catch {
+      // Never "none shared": the strip shows "?" and the failed feed instead.
+      setSharedNotesRead({ state: 'error', notes: [], truncated: false, error: 'Unable to load shared session notes' });
+    }
+  }, []);
+
   /* Whether this coach has a session on the floor right now. Same contract as
      /coach/session-scripts' own check -- { run: null } is a successful answer,
      not a missing resource -- so a null run here means "checked, nothing
@@ -1777,12 +1829,13 @@ export default function CoachWorkspace() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadBarrierReports();
+    void loadSharedSessionNotes();
     void loadCardsToVerify();
     void loadLiveRun();
     void loadTodayClasses();
     void loadCredentials();
     void loadDevelopment();
-  }, [loadBarrierReports, loadCardsToVerify, loadLiveRun, loadTodayClasses, loadCredentials, loadDevelopment]);
+  }, [loadBarrierReports, loadSharedSessionNotes, loadCardsToVerify, loadLiveRun, loadTodayClasses, loadCredentials, loadDevelopment]);
 
   useEffect(() => {
     void (async () => {
@@ -2805,6 +2858,22 @@ export default function CoachWorkspace() {
           : { href: '/coach/decision-loop', label: "Open Decision Loop to Post to the Family's Page", athleteId: report.athlete_id },
       });
     }
+    /* Shared session notes last (COACHNEED-1, 23B-F4): not safety, and the
+       newest session first, as the server orders them. The words are the ones
+       the A-FIN-08 panel shows the same reader, with the same caption: the row
+       records no writer, so nobody is named. */
+    for (const shared of sharedNotesRead.notes) {
+      queue.push({
+        id: `session-note:${shared.athlete_id}`,
+        kind: 'Shared session note',
+        urgent: false,
+        title: shared.athlete_name,
+        meta: `Session started ${formatGymTimeOfDay(shared.session_started_at) ?? shared.session_started_at}`,
+        details: [],
+        body: shared.note,
+        note: `${SESSION_NOTE_ATTRIBUTION} It leaves this list if it is withdrawn, or when the gym day ends.`,
+      });
+    }
     return queue;
   })();
 
@@ -2834,6 +2903,14 @@ export default function CoachWorkspace() {
       failureMeaning: 'Reports may exist that are not shown here. Do not read this as "no family asked for help".',
       onRetry: () => void loadBarrierReports(),
       truncatedNote: barrierReportsTruncated ? 'More family barrier reports exist than are listed; the newest are shown first.' : undefined,
+    },
+    {
+      name: 'Shared session notes',
+      state: sharedNotesRead.state,
+      error: sharedNotesRead.error,
+      failureMeaning: 'Notes may exist that are not shown here. Do not read this as "nobody shared a note".',
+      onRetry: () => void loadSharedSessionNotes(),
+      truncatedNote: sharedNotesRead.truncated ? 'More shared session notes exist than are listed; the newest sessions are shown first.' : undefined,
     },
   ];
 
@@ -2869,6 +2946,17 @@ export default function CoachWorkspace() {
       count: barrierReports.length,
       floor: barrierReportsTruncated,
       href: '#coach-barrier-reports',
+      safety: false,
+      inPager: true,
+    },
+    {
+      key: 'session-notes',
+      label: 'Shared session notes',
+      state: sharedNotesRead.state,
+      count: sharedNotesRead.notes.length,
+      floor: sharedNotesRead.truncated,
+      // No list of them elsewhere on this page: the pager in the strip is it.
+      href: '#coach-needs-you-heading',
       safety: false,
       inPager: true,
     },

@@ -1,8 +1,14 @@
 import { GYM_TIME_ZONE } from '../../lib/gymTime';
 import { NO_ATHLETE_NOTE_PLACEHOLDER } from '../../shared/sessionNoteSemantics';
 
-import { queryOne } from './db';
-import { getTodaySessionNote, isSessionNoteWriter, isSessionRunningForAthleteToday } from './sessionNotes';
+import { query, queryOne } from './db';
+import {
+  getTodaySessionNote,
+  isSessionNoteWriter,
+  isSessionRunningForAthleteToday,
+  listAthletesWithSessionToday,
+  listTodaySharedSessionNotes,
+} from './sessionNotes';
 
 jest.mock('./db', () => ({
   query: jest.fn(),
@@ -233,5 +239,75 @@ describe('isSessionRunningForAthleteToday', () => {
   it('a failed read fails; it is not "no session"', async () => {
     mockQueryOne.mockRejectedValue(new Error('connection reset'));
     await expect(isSessionRunningForAthleteToday(ORG, ATHLETE, '2026-09-25T18:00:00Z')).rejects.toThrow('connection reset');
+  });
+});
+
+// COACHNEED-1 PR a (23B-F4): the coach home's list of shared notes. The same
+// day rule, the same newest row and the same three "no human note" forms as
+// getTodaySessionNote, so the list and the one-athlete panel never disagree.
+describe('COACHNEED-1 PR a: listAthletesWithSessionToday and listTodaySharedSessionNotes', () => {
+  const mockQuery = query as jest.Mock;
+  const row = (athleteId: string, notes: string) => ({
+    athlete_id: athleteId,
+    athlete_name: `Name ${athleteId}`,
+    notes,
+    session_started_at: '2026-09-25 22:00:00+00',
+  });
+
+  it('candidates are athlete ids on the gym-evening day, and no note is selected', async () => {
+    mockQuery.mockResolvedValue([{ athlete_id: 'a1' }, { athlete_id: 'a2' }]);
+    await expect(listAthletesWithSessionToday(ORG, '2026-09-26T00:30:00Z')).resolves.toEqual(['a1', 'a2']);
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(params).toEqual([ORG, '2026-09-25']);
+    expect(String(sql)).toContain(`(created_at at time zone '${GYM_TIME_ZONE}')::date = $2::date`);
+    expect(String(sql)).not.toMatch(/\bnotes\b/);
+  });
+
+  it('reads nothing when no athlete is allowed', async () => {
+    await expect(listTodaySharedSessionNotes(ORG, [], 25)).resolves.toEqual({ notes: [], truncated: false });
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it('asks for the newest row of the gym day, only for the allowed athletes, in this organization', async () => {
+    mockQuery.mockResolvedValue([]);
+    await listTodaySharedSessionNotes(ORG, ['a1'], 25, '2026-09-26T00:30:00Z');
+    const [sql, params] = mockQuery.mock.calls[0];
+    expect(params).toEqual([ORG, ['a1'], '2026-09-25']);
+    expect(String(sql)).toContain('distinct on (athlete_id)');
+    expect(String(sql)).toContain('order by athlete_id, created_at desc');
+    expect(String(sql)).toContain('athlete_id = any($2::text[])');
+    expect(String(sql)).toContain(`(created_at at time zone '${GYM_TIME_ZONE}')::date = $3::date`);
+    expect(String(sql)).not.toMatch(/\brpe\b/);
+  });
+
+  it('a withdrawn note, a system line and an empty note are not shared notes', async () => {
+    mockQuery.mockResolvedValue([
+      row('a1', NO_ATHLETE_NOTE_PLACEHOLDER),
+      row('a2', 'Auto check-in readiness GREEN'),
+      row('a3', '   \n '),
+      row('a4', 'Knee hurts going down stairs.\nStill want to spar.'),
+    ]);
+    const result = await listTodaySharedSessionNotes(ORG, ['a1', 'a2', 'a3', 'a4'], 25);
+    expect(result).toEqual({
+      notes: [{
+        athlete_id: 'a4',
+        athlete_name: 'Name a4',
+        note: 'Knee hurts going down stairs.\nStill want to spar.',
+        session_started_at: '2026-09-25 22:00:00+00',
+      }],
+      truncated: false,
+    });
+  });
+
+  it('more than the limit is cut and says so', async () => {
+    mockQuery.mockResolvedValue([row('a1', 'one'), row('a2', 'two'), row('a3', 'three')]);
+    const result = await listTodaySharedSessionNotes(ORG, ['a1', 'a2', 'a3'], 2);
+    expect(result.notes.map((note) => note.athlete_id)).toEqual(['a1', 'a2']);
+    expect(result.truncated).toBe(true);
+  });
+
+  it('a failed read fails; it is not "no notes"', async () => {
+    mockQuery.mockRejectedValue(new Error('connection reset'));
+    await expect(listTodaySharedSessionNotes(ORG, ['a1'], 25)).rejects.toThrow('connection reset');
   });
 });
