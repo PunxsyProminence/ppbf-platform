@@ -1601,10 +1601,26 @@ export default function CoachProgressionIntelligencePage() {
                                   <span className="t-data ml-[var(--s2)] text-[color:var(--bone-400)]">
                                     {statusWords(completion.verification_status)}
                                   </span>
+                                  <p className="t-muted mt-[var(--s1)] text-[length:var(--t-xs)]" data-testid="completion-reps">
+                                    {completion.reps_completed != null ? `Reps: ${completion.reps_completed}` : 'Reps not given'}
+                                  </p>
                                   {completion.notes ? (
                                     <p className="t-muted mt-[var(--s1)] text-[length:var(--t-xs)]">{completion.notes}</p>
                                   ) : null}
                                 </div>
+                                {completion.verification_status === 'disputed' && (
+                                  <div className="flex gap-[var(--s2)]">
+                                    {/* A disputed log can be verified later; the server allows it and it counts again (20C-F1). */}
+                                    <button
+                                      type="button"
+                                      className="btn btn--ghost"
+                                      disabled={busy}
+                                      onClick={() => void handleVerify(completion, true)}
+                                    >
+                                      Verify
+                                    </button>
+                                  </div>
+                                )}
                                 {completion.verification_status === 'pending' && (
                                   <div className="flex gap-[var(--s2)]">
                                     <button

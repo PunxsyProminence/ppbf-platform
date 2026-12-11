@@ -36,6 +36,8 @@ const DRILLS_DID_NOT_LOAD =
   'Your drills did not load. Nothing is lost — the work your coach assigned is still there. Try again in a minute.';
 const SCREEN_DID_NOT_LOAD =
   'This screen did not load. Nothing is lost — your gaps and your drills are still there. Try again in a minute.';
+const HISTORY_DID_NOT_LOAD =
+  'Your history for this drill did not load. Nothing is lost — it is still there. Try again in a minute.';
 const LOG_DID_NOT_SAVE =
   'That log did not save. What you typed is still in the box — try Save log again in a minute.';
 
@@ -352,6 +354,8 @@ export default function AthleteProgressionIntelligencePage() {
   const [assignments, setAssignments] = useState<DrillAssignment[]>([]);
   const [workouts, setWorkouts] = useState<DatedIssuedWorkout[]>([]);
   const [completions, setCompletions] = useState<AssignmentCompletion[]>([]);
+  // Assignments whose history read failed: not the same as "no completions" (20C-F9).
+  const [historyUnread, setHistoryUnread] = useState<ReadonlySet<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   // A failed read is not an empty record. This says which one the page is
@@ -434,6 +438,7 @@ export default function AthleteProgressionIntelligencePage() {
 
         if ((assignData.items || []).length > 0) {
           const allCompletions: AssignmentCompletion[] = [];
+          const unread = new Set<string>();
           for (const assignment of assignData.items) {
             const compRes = await fetch(`${apiBase()}/api/pilot/progression/completions?assignment_id=${assignment.assignment_id}`, {
               method: 'GET',
@@ -443,11 +448,16 @@ export default function AthleteProgressionIntelligencePage() {
             if (compRes.ok) {
               const compData = await compRes.json();
               allCompletions.push(...(compData.items || []));
+            } else {
+              console.error({ event: 'athlete-progression-history-failed', status: compRes.status });
+              unread.add(assignment.assignment_id);
             }
           }
           setCompletions(allCompletions);
+          setHistoryUnread(unread);
         } else {
           setCompletions([]);
+          setHistoryUnread(new Set());
         }
       } catch (err) {
         // Logged, not displayed -- the status and the stack stay available to
@@ -1016,6 +1026,12 @@ export default function AthleteProgressionIntelligencePage() {
                           </div>
                         )}
 
+                        {historyUnread.has(assignment.assignment_id) && (
+                          <p className="t-body text-[color:var(--bone-300)]" data-testid="history-unreadable">
+                            {HISTORY_DID_NOT_LOAD}
+                          </p>
+                        )}
+
                         {assignmentCompletions.length > 0 && (
                           <div className="border-t border-[color:rgb(var(--brass-400-rgb)_/_.22)] pt-[var(--s4)]">
                             <p className="t-label mb-[var(--s4)]">Completion History</p>
@@ -1031,9 +1047,9 @@ export default function AthleteProgressionIntelligencePage() {
                                         </span>
                                         <StatusBadge status={completion.verification_status} type="completion" />
                                       </div>
-                                      {completion.reps_completed != null && (
-                                        <p className="t-muted mt-[var(--s2)]">Completed {completion.reps_completed} reps</p>
-                                      )}
+                                      <p className="t-muted mt-[var(--s2)]">
+                                        {completion.reps_completed != null ? `Completed ${completion.reps_completed} reps` : 'Reps not given'}
+                                      </p>
                                       {completion.notes && (
                                         <p className="mt-[var(--s3)] text-[length:var(--t-md)] italic text-[color:var(--bone-300)]">&ldquo;{completion.notes}&rdquo;</p>
                                       )}

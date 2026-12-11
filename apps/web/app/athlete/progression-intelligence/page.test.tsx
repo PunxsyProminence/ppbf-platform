@@ -1897,3 +1897,81 @@ describe('"Why this gap" on the athlete\'s own gap cards', () => {
     expect(screen.queryByTestId('gap-why-unreadable')).toBeNull();
   });
 });
+
+// TRAIN-2 PR a (20C-F9, 20C-F6): a failed history read says so and is never drawn as no history;
+// reps read as logged, a 0 included, and a blank reads "not given".
+describe('TRAIN-2: the athlete\'s completion history', () => {
+  const step = (id: string, name: string) => ({
+    assignment_id: id, gap_id: null, drill_name: name, drill_description: 'Three rounds.',
+    drill_difficulty: 'foundational', rep_count: 30, completion_percentage: 0, status: 'in_progress',
+    created_at: '2026-08-20T10:00:00.000Z',
+  });
+  const done = (assignmentId: string, reps: number | null) => ({
+    completion_id: `c-${assignmentId}-${reps}`, assignment_id: assignmentId, notes: '',
+    verification_status: 'pending', completed_at: '2026-09-20T12:00:00.000Z', reps_completed: reps ?? undefined,
+  });
+
+  function start(completionFor: (assignmentId: string) => Response) {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+      if (url.endsWith(SESSION_PATH)) return ok({ authenticated: true, athlete_id: 'athlete-001' });
+      if (url.includes('/progression/gaps')) return ok({ items: [] });
+      if (url.includes('/progression/assignments')) return ok({ items: [step('asg-a', 'Jab rounds'), step('asg-b', 'Slip rounds')], workouts: [] });
+      if (url.includes('/progression/completions')) return completionFor(new URL(url, 'http://x').searchParams.get('assignment_id') ?? '');
+      return ok({ items: [] });
+    }) as unknown as typeof fetch;
+  }
+  const answer = (items: unknown[]) => ({ ok: true, status: 200, json: async () => ({ items }) }) as Response;
+
+  afterEach(() => jest.restoreAllMocks());
+
+  test('a failed history read for one drill says it did not load; it is not an empty list, and the other drill still shows its history', async () => {
+    start((id) => (id === 'asg-a'
+      ? ({ ok: false, status: 500, json: async () => ({}) } as Response)
+      : answer([done('asg-b', 8)])));
+    await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+    await screen.findByText('Jab rounds');
+    const failedCard = screen.getByText('Jab rounds').closest('.mat-leather') as HTMLElement;
+    const okCard = screen.getByText('Slip rounds').closest('.mat-leather') as HTMLElement;
+    expect(within(failedCard).getByTestId('history-unreadable').textContent).toContain('did not load');
+    expect(within(failedCard).queryByText('Completion History')).toBeNull();
+    expect(within(okCard).queryByTestId('history-unreadable')).toBeNull();
+    expect(within(okCard).getByText('Completed 8 reps')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/\b500\b/);
+  });
+
+  test('a history that answered says nothing about not loading', async () => {
+    start(() => answer([]));
+    await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+    await screen.findByText('Jab rounds');
+    expect(screen.queryByTestId('history-unreadable')).toBeNull();
+  });
+
+  test('reps read as logged: 0 is 0, blank is not given', async () => {
+    start((id) => answer(id === 'asg-a' ? [done('asg-a', 0)] : [done('asg-b', null)]));
+    await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+    await screen.findByText('Jab rounds');
+    expect(screen.getByText('Completed 0 reps')).toBeTruthy();
+    expect(screen.getByText('Reps not given')).toBeTruthy();
+  });
+
+  test('a typed 0 is sent as 0, and an empty box sends no reps', async () => {
+    start(() => answer([]));
+    await act(async () => { render(<AthleteProgressionIntelligencePage />); });
+    await screen.findByText('Jab rounds');
+    const sent = async (value: string) => {
+      // The saved log re-reads the list, so the card is looked up afresh each time.
+      const card = (await screen.findByText('Jab rounds')).closest('.mat-leather') as HTMLElement;
+      fireEvent.click(within(card).getAllByRole('button', { name: 'Log completion' })[0]);
+      fireEvent.change(await within(card).findByLabelText('Reps completed (optional)'), { target: { value } });
+      (global.fetch as jest.Mock).mockClear();
+      await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Save log' })); });
+      const post = (global.fetch as jest.Mock).mock.calls.find(([, i]) => (i as RequestInit | undefined)?.method === 'POST');
+      return JSON.parse(String((post![1] as RequestInit).body));
+    };
+    expect(await sent('0')).toMatchObject({ reps_completed: 0 });
+    expect(await sent('')).not.toHaveProperty('reps_completed');
+  });
+});

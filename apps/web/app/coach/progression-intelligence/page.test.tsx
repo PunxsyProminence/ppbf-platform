@@ -3307,3 +3307,77 @@ describe('TRAIN-1: the athlete on screen, late answers, and unread completions',
     expect(screen.queryByText('Shadowbox the cross')).toBeNull();
   });
 });
+
+// TRAIN-2 PR a (20C-F1, 20C-F3): the coach sees the reps the adult logged (0 included), and a
+// disputed completion can still be verified, through the same call a pending one uses.
+describe('TRAIN-2: reps on the completion row, and Verify on a disputed one', () => {
+  const ASSIGNMENT = {
+    assignment_id: 'assign-t2', gap_id: 'gap-1', athlete_id: 'athlete-001', drill_id: null,
+    drill_name: 'Shadowbox the cross', drill_description: 'Three rounds.',
+    drill_display_name: 'Shadowbox the cross', drill_display_description: 'Three rounds.',
+    drill_difficulty: 'beginner', rep_count: null, duration_minutes: null, frequency_per_week: null,
+    due_date: null, status: 'assigned', completion_percentage: 0, assigned_by_account_id: 'acct-1',
+    assigned_at: '2026-09-18T12:00:00.000Z', created_at: '2026-09-18T12:00:00.000Z',
+    is_recovery: false, is_life_skill: false,
+  };
+  const row = (id: string, status: string, reps: number | null) => ({
+    completion_id: id, assignment_id: 'assign-t2', completed_at: '2026-09-20T12:00:00.000Z',
+    reps_completed: reps, notes: '', verification_status: status, verified_at: null,
+  });
+
+  function start(initial: Array<ReturnType<typeof row>>) {
+    const state = { rows: initial };
+    const posts: Array<Record<string, unknown>> = [];
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+      if (url.includes('/progression/completions') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { completion_id: string; verified: boolean };
+        posts.push(body);
+        state.rows = state.rows.map((r) =>
+          r.completion_id === body.completion_id ? { ...r, verification_status: body.verified ? 'verified' : 'disputed' } : r);
+        return json({ ok: true });
+      }
+      if (url.includes('/progression/completions')) return json({ items: state.rows });
+      if (url.includes('/progression/gaps')) return json({ items: [GAP] });
+      if (url.includes('/progression/assignments')) return json({ items: [ASSIGNMENT] });
+      if (url.includes('/api/pilot/training-holds')) return json({ ok: true, holds: [] });
+      return json({ items: [] });
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    return { posts };
+  }
+
+  async function open() {
+    await act(async () => { render(<CoachProgressionIntelligencePage />); });
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: 'athlete-001' } });
+    });
+    await screen.findByText('Shadowbox the cross');
+  }
+
+  test('the row says the reps as logged: a 0 reads Reps: 0, a blank reads Reps not given', async () => {
+    start([row('c-zero', 'pending', 0), row('c-blank', 'pending', null), row('c-ten', 'verified', 10)]);
+    await open();
+    const lines = (await screen.findAllByTestId('completion-reps')).map((n) => n.textContent);
+    expect(lines).toEqual(['Reps: 0', 'Reps not given', 'Reps: 10']);
+  });
+
+  test('a disputed completion offers Verify only; the press goes through the same call and the row then reads Verified', async () => {
+    const { posts } = start([row('c-disp', 'disputed', 5)]);
+    await open();
+    const card = screen.getByText('Shadowbox the cross').closest('.mat-leather') as HTMLElement;
+    expect(within(card).queryByRole('button', { name: 'Dispute' })).toBeNull();
+    await act(async () => { fireEvent.click(within(card).getByRole('button', { name: 'Verify' })); });
+    await waitFor(() => expect(posts).toEqual([{ completion_id: 'c-disp', athlete_id: 'athlete-001', verify: true, verified: true }]));
+    await waitFor(() => expect(within(card).getByText(/Verified/)).toBeTruthy());
+    expect(within(card).queryByRole('button', { name: 'Verify' })).toBeNull();
+  });
+
+  test('a pending row keeps Verify and Dispute, and a verified row has neither', async () => {
+    start([row('c-p', 'pending', 1), row('c-v', 'verified', 1)]);
+    await open();
+    expect(screen.getAllByRole('button', { name: 'Verify' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Dispute' })).toHaveLength(1);
+  });
+});
