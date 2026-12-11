@@ -63,6 +63,53 @@ export async function POST(request: NextRequest) {
     const athleteId = await requireOwnAthleteId(principal);
 
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+
+    // ADD THE WEIGHT TO A CHECK-IN THAT ALREADY SAVED (CHECKIN-1, 22D-F2). The
+    // screen sends check_in_id when the check-in saved and its weight did not.
+    // It names today's own check-in, and nothing else is written: a plain
+    // repeat POST after gym midnight would make a new, blank check-in for the
+    // new day. Same weight rules and same once-only key as the weight above, so
+    // a stored weight is never replaced (a conflict answers saved:false).
+    if (body.check_in_id !== undefined) {
+      if (typeof body.check_in_id !== 'string' || typeof body.body_mass !== 'number') {
+        throw new ValidationError('A body mass to add needs the check-in and a number.');
+      }
+      const massProblem = bodyMassInputError(body.body_mass, body.body_mass_unit);
+      if (massProblem) throw new ValidationError(massProblem);
+      const stored = await getTodayCheckIn(principal.organizationId, athleteId);
+      if (!stored || stored.check_in_id !== body.check_in_id) {
+        throw new ValidationError('That check-in is not today\'s. Check in again to add a body mass.');
+      }
+      let added = false;
+      let failed = false;
+      try {
+        await recordCheckInBodyMass({
+          organizationId: principal.organizationId,
+          athleteId,
+          checkInId: stored.check_in_id,
+          kilograms: toKilograms(body.body_mass, body.body_mass_unit as BodyMassUnit),
+          observedAt: new Date(stored.created_at).toISOString(),
+          accountId: principal.accountId,
+        });
+        added = true;
+      } catch (error) {
+        if (!(error instanceof FormulaRepositoryError && error.code === 'IDEMPOTENCY_CONFLICT')) {
+          failed = true;
+          console.error({
+            event: 'check-in-body-mass-write-failed',
+            check_in_id: stored.check_in_id,
+            errorClass: error instanceof Error ? error.name : typeof error,
+          });
+        }
+      }
+      return NextResponse.json({
+        item: stored,
+        already_checked_in: true,
+        body_mass_saved: added,
+        body_mass_failed: failed,
+      });
+    }
+
     // Swept from WELLNESS_COLUMNS rather than a literal list. The three
     // original fields were named here by hand, and the next measure migration
     // adds a column whose validation would simply have been forgotten -- an
