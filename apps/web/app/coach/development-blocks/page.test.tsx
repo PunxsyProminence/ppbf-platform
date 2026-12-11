@@ -1748,6 +1748,47 @@ describe('the session picker tells runs apart and reaches older ones', () => {
     expect(late).not.toBe(early);
   });
 
+  test('the day comes from the start instant in gym time, not the recorded date, when they differ', async () => {
+    // 00:30Z on the 9th is 8:30 PM on the 8th at the gym; delivered_on carries the database's 9th.
+    await renderPage({
+      blocks: [blockRow()],
+      runOptions: [runOptionRow({ run_id: 'run-evening', delivered_on: '2026-09-09', started_at: '2026-09-09T00:30:00.000Z' })],
+    });
+    await pickAthlete('ath-1');
+    await openSessions();
+    expect(optionTexts()[1]).toBe('Tuesday Technical — September 8, 2026, 8:30 PM');
+  });
+
+  test('while the first page for a new day is read, the picker says it is loading and the day field stays', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await renderPage({
+      blocks: [blockRow()],
+      runOptionsByUrl: (url) => (url.includes('on_or_before=') ? { runs: [runOptionRow({ run_id: 'run-old' })], has_more: false } : { runs: [runOptionRow()], has_more: false }),
+    });
+    await pickAthlete('ath-1');
+    await openSessions();
+    const realFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('on_or_before=')) await held;
+      return realFetch(input, init);
+    }) as unknown as typeof fetch;
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Delivered on or before'), { target: { value: '2026-01-31' } });
+    });
+    expect(screen.getByText('Loading delivered sessions…')).toBeTruthy();
+    expect(screen.queryByLabelText('Link a session')).toBeNull();
+    expect(screen.getByLabelText('Delivered on or before')).toBeTruthy();
+
+    await act(async () => {
+      release();
+      await held;
+    });
+    expect(await screen.findByLabelText('Link a session')).toBeTruthy();
+    expect(screen.queryByText('Loading delivered sessions…')).toBeNull();
+  });
+
   test('"Show older sessions" reads the page after the last run shown and appends it', async () => {
     const urls: string[] = [];
     await renderPage({

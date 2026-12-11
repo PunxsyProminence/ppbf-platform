@@ -209,8 +209,11 @@ function runOptionsUrl(onOrBefore: string, before?: string): string {
 
 /** One picker option's words: plan, gym day and start time, class, who ran it (26C-F5). */
 function selectableRunLabel(run: SelectableRun): string {
-  const day = formatGymDay(run.delivered_on) ?? run.delivered_on;
+  // Day and time both from the start instant, in gym time, when there is one: delivered_on on a
+  // live start is the database's date, which can be the next day for an evening class (review of
+  // RUNS-1). A legacy row with no start shows delivered_on and no time.
   const time = formatGymTimeOfDay(run.started_at ?? null);
+  const day = (time ? formatGymDay(run.started_at ?? null) : null) ?? formatGymDay(run.delivered_on) ?? run.delivered_on;
   const parts = [`${run.script_name} — ${time ? `${day}, ${time}` : day}`];
   if (run.class_title) parts.push(run.class_title);
   if (run.delivered_by_me) parts.push('You');
@@ -2090,6 +2093,10 @@ export default function CoachDevelopmentBlocksPage() {
                         </div>
                       )}
 
+                      {runOptionsState === 'loading' && (
+                        <p className="t-muted m-0" role="status">Loading delivered sessions…</p>
+                      )}
+
                       {runOptionsState === 'loaded' && runOptions.length === 0 && (
                         <p className="t-muted m-0">
                           {runOptionsOnOrBefore
@@ -2148,8 +2155,13 @@ export default function CoachDevelopmentBlocksPage() {
                         <label htmlFor={`link-session-before-${block.block_id}`} className="t-label">
                           Delivered on or before
                         </label>
+                        <p id={`link-session-before-note-${block.block_id}`} className="t-muted m-0">
+                          One day for the whole page: it filters the sessions offered on every block.
+                          The day is the date the session was recorded under.
+                        </p>
                         <input
                           id={`link-session-before-${block.block_id}`}
+                          aria-describedby={`link-session-before-note-${block.block_id}`}
                           type="date"
                           className="input"
                           value={runOptionsOnOrBefore}

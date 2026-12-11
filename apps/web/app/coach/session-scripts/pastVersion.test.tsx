@@ -27,8 +27,8 @@ jest.mock('next/navigation', () => ({ ...jest.requireActual('next/navigation'), 
 // The finished-sessions list stands in as one button that calls the prop the page passes it.
 jest.mock('@/components/FinishedSessions', () => ({
   __esModule: true,
-  default: ({ onOpenVersion }: { onOpenVersion?: (scriptId: string, version: number) => void }) => (
-    <button type="button" onClick={() => onOpenVersion?.('scr-friday-v1', 1)}>finished list: open version 1</button>
+  default: ({ onOpenVersion, openVersionDisabled }: { onOpenVersion?: (scriptId: string, version: number) => void; openVersionDisabled?: boolean }) => (
+    <button type="button" disabled={openVersionDisabled} onClick={() => onOpenVersion?.('scr-friday-v1', 1)}>finished list: open version 1</button>
   ),
 }));
 
@@ -77,14 +77,24 @@ const DELIVERY = {
   what_did_not: null,
 };
 
-const detailOf = (script: typeof HEAD) => ({ ...script, reset_protocol: '', coach_priorities: '', blocks: [BLOCK], renderings: [] });
+// Version 1's block reads differently, so the panel says which version it holds.
+const detailOf = (script: typeof HEAD) => ({
+  ...script,
+  reset_protocol: '',
+  coach_priorities: '',
+  blocks: [script.version === 1 ? { ...BLOCK, block_label: 'Old arrival' } : BLOCK],
+  renderings: [],
+});
 const json = (body: unknown) => ({ ok: true, json: async () => body }) as Response;
 
 let reads: string[];
+// A read of version 1 can be held open, to land after a later open (the review's late-answer case).
+let holdV1: Promise<void> | null;
 
 beforeEach(() => {
   jest.clearAllMocks();
   reads = [];
+  holdV1 = null;
   Element.prototype.scrollIntoView = function scrollIntoView() {} as typeof Element.prototype.scrollIntoView;
   window.history.replaceState({}, '', '/coach/session-scripts');
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -96,7 +106,10 @@ beforeEach(() => {
       if (url.includes('script_id=')) return json({ runs: [DELIVERY] });
       return json({ run: null });
     }
-    if (url.includes('script_id=scr-friday-v1')) return json({ script: detailOf(V1) });
+    if (url.includes('script_id=scr-friday-v1')) {
+      if (holdV1) await holdV1;
+      return json({ script: detailOf(V1) });
+    }
     if (url.includes('script_id=scr-friday-v2')) return json({ script: detailOf(HEAD) });
     if (url.includes('/api/pilot/session-scripts')) return json({ scripts: [HEAD] });
     throw new Error(`Unexpected fetch: ${url}`);
@@ -126,7 +139,7 @@ describe('a past run opens the plan version it ran, read only (26C-F4)', () => {
     expect(reads).toContain('/api/pilot/session-scripts?script_id=scr-friday-v1');
     const panel = planPanel();
     expect(within(panel).getByText('Version 1, as it was delivered. Read only: start, schedule or edit a plan from the list above.')).toBeInTheDocument();
-    expect(within(panel).getByText('Arrival and wraps', { exact: false })).toBeInTheDocument();
+    expect(within(panel).getByText('Old arrival', { exact: false })).toBeInTheDocument();
     for (const action of ACTIONS) expect(within(panel).queryByRole('button', { name: action })).toBeNull();
   });
 
@@ -155,6 +168,45 @@ describe('a past run opens the plan version it ran, read only (26C-F4)', () => {
       fireEvent.click(within(card).getByRole('button', { name: /Open plan/ }));
     });
     expect(await within(planPanel()).findByRole('button', { name: /Start live delivery/ })).toBeInTheDocument();
+    expect(within(planPanel()).queryByText(/Read only/)).toBeNull();
+  });
+});
+
+describe('opening a past version never costs an edit or shows the wrong plan (RUNS-1 review)', () => {
+  async function openHead() {
+    const card = screen.getByRole('heading', { level: 3, name: 'Friday sparring' }).closest('article') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(card).getByRole('button', { name: /Open plan|Showing plan/ }));
+    });
+    await within(planPanel()).findByRole('button', { name: /Start live delivery/ });
+  }
+
+  test('while a plan is being edited, both version buttons are disabled', async () => {
+    await renderPage();
+    await openHead();
+    await act(async () => {
+      fireEvent.click(within(planPanel()).getByRole('button', { name: /Edit minutes and titles/ }));
+    });
+    expect(within(planPanel()).getByRole('button', { name: /^Open plan version 1/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'finished list: open version 1' })).toBeDisabled();
+  });
+
+  test('a slow past-version read that lands after the current plan was opened is dropped', async () => {
+    await renderPage();
+    let release: () => void = () => {};
+    holdV1 = new Promise<void>((resolve) => { release = resolve; });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'finished list: open version 1' }));
+    });
+    await openHead();
+    await act(async () => {
+      release();
+      await holdV1;
+    });
+    // Still the current plan, with its actions, and not marked as a past version.
+    expect(within(planPanel()).getByText('Arrival and wraps', { exact: false })).toBeInTheDocument();
+    expect(within(planPanel()).queryByText('Old arrival', { exact: false })).toBeNull();
+    expect(within(planPanel()).getByRole('button', { name: /Start live delivery/ })).toBeInTheDocument();
     expect(within(planPanel()).queryByText(/Read only/)).toBeNull();
   });
 });

@@ -229,3 +229,15 @@ test('without onOpenVersion the version stays words, as before', async () => {
   expect(screen.queryByRole('button', { name: /Open version/ })).toBeNull();
   expect(screen.getByText(/Tuesday juniors \(version 2\)/)).toBeTruthy();
 });
+
+test('openVersionDisabled disables the version button (the page passes it while a plan is edited or saved)', async () => {
+  serve(() => respond({ runs: [SCRIPTED] }));
+  const onOpenVersion = jest.fn();
+  await act(async () => {
+    render(<FinishedSessions onOpenVersion={onOpenVersion} openVersionDisabled />);
+  });
+  const open = screen.getByRole('button', { name: /^Open version 2 of Tuesday juniors/ }) as HTMLButtonElement;
+  expect(open.disabled).toBe(true);
+  fireEvent.click(open);
+  expect(onOpenVersion).not.toHaveBeenCalled();
+});

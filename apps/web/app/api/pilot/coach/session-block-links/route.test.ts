@@ -321,7 +321,7 @@ describe('the picker', () => {
     expect(mockSelectableRuns).toHaveBeenCalledWith('org-1', { before: 'run-9', onOrBefore: '2026-08-17' });
 
     mockSelectableRuns.mockClear();
-    for (const bad of ['2026-8-17', '2026-02-30', 'yesterday']) {
+    for (const bad of ['2026-8-17', '2026-02-30', 'yesterday', '0000-01-01']) {
       const refused = await GET(getRequest(`?runs=options&on_or_before=${bad}`));
       expect(refused.status).toBe(400);
     }

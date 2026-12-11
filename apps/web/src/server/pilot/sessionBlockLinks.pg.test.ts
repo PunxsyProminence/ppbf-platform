@@ -910,6 +910,38 @@ describe('the session picker pages, filters by day and says when and who', () =>
       expect(foreign).toEqual({ runs: [], has_more: false });
       const unknown = await listSelectableRuns(ORG_ID, { before: 'no-such-run' });
       expect(unknown).toEqual({ runs: [], has_more: false });
+
+      // Paging and the day filter together: the next page after run-2, on or before 2026-08-17.
+      const pagedAndFiltered = await listSelectableRuns(ORG_ID, { limit: 5, onOrBefore: '2026-08-17', before: 'run-2' });
+      expect(pagedAndFiltered).toEqual({ runs: [expect.objectContaining({ run_id: 'run-1' })], has_more: false });
+    } finally {
+      await client.end();
+    }
+  });
+});
+
+// The last tie-break (run_id ascending) when two runs share delivered_on AND created_at.
+describe('the session picker pages across an exact tie', () => {
+  test('runs tied on day and created_at come in run_id order, one per page, none skipped or repeated', async () => {
+    const client = await seededDatabase('sbl_picker_tie');
+    try {
+      await client.query(
+        `insert into pilot.session_script_runs
+           (organization_id, run_id, script_id, script_version, delivered_by_account_id, delivered_on,
+            run_state, started_at, ended_at, paused_seconds, created_at)
+         values ($1, 'tie-b', 'scr-1', 1, $2, '2026-08-30', 'completed', '2026-08-30T18:00:00Z', '2026-08-30T19:00:00Z', 0, '2026-08-30T19:00:00Z'),
+                ($1, 'tie-a', 'scr-1', 1, $2, '2026-08-30', 'completed', '2026-08-30T18:00:00Z', '2026-08-30T19:00:00Z', 0, '2026-08-30T19:00:00Z'),
+                ($1, 'tie-c', 'scr-1', 1, $2, '2026-08-30', 'completed', '2026-08-30T18:00:00Z', '2026-08-30T19:00:00Z', 0, '2026-08-30T19:00:00Z')`,
+        [ORG_ID, COACH_ID],
+      );
+      const seen: string[] = [];
+      let before: string | undefined;
+      for (let page = 0; page < 3; page += 1) {
+        const answer = await listSelectableRuns(ORG_ID, { limit: 1, before });
+        seen.push(...answer.runs.map((row) => row.run_id));
+        before = answer.runs[0]?.run_id;
+      }
+      expect(seen).toEqual(['tie-a', 'tie-b', 'tie-c']);
     } finally {
       await client.end();
     }

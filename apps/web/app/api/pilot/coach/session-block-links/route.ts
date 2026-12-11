@@ -61,7 +61,8 @@ const LINK_ROLES = ['coach', 'organization_admin', 'admin'] as const;
 
 // A real calendar day, not only the shape: 2026-02-30 is refused rather than handed to the database.
 function isCalendarDay(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  // Year 1 or later: Postgres has no year 0, which JavaScript would round-trip.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
   const day = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value;
 }

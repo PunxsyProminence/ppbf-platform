@@ -92,7 +92,8 @@ function EndNote({ label, text }: { label: string; text: string | null }) {
 // this list. Without it (any other caller) the version stays words, as before.
 export default function FinishedSessions({
   onOpenVersion,
-}: { onOpenVersion?: (scriptId: string, version: number) => void } = {}) {
+  openVersionDisabled = false,
+}: { onOpenVersion?: (scriptId: string, version: number) => void; openVersionDisabled?: boolean } = {}) {
   const [reading, setReading] = useState<Reading>({ state: 'loading' });
 
   const read = useCallback(async () => {
@@ -167,7 +168,8 @@ export default function FinishedSessions({
                 {onOpenVersion && run.script_id !== null && run.script_version !== null && (
                   <button
                     type="button"
-                    className="btn btn--ghost mt-[var(--s2)]"
+                    className="btn btn--ghost mt-[var(--s2)] disabled:cursor-not-allowed disabled:opacity-60"
+                    disabled={openVersionDisabled}
                     aria-label={`Open version ${run.script_version} of ${run.script_name ?? 'the plan'}, as delivered ${when(run)}`}
                     onClick={() => onOpenVersion(run.script_id as string, run.script_version as number)}
                   >
