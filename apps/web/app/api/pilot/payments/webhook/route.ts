@@ -32,8 +32,9 @@ export const runtime = 'nodejs';
 // commits, the unguarded audit write below throws, Next.js returns an
 // unhandled 500 (this route has no top-level try/catch of its own), Stripe
 // retries the same event, and the retry's WHERE status='connected' clause
-// now matches zero rows -- so every subsequent retry reports 400 "Account
-// not on file" for an event that actually succeeded on the first delivery.
+// now matches zero rows. (A retry for an account already disconnected now
+// answers 200 with nothing changed, HALFSAVE-1 14F-F8; the audit row the
+// first delivery lost is still lost, so this guard keeps it from happening.)
 async function auditDisconnectionEvent(event: Parameters<typeof writePilotAuditEvent>[0]): Promise<void> {
   try {
     await writePilotAuditEvent(event);

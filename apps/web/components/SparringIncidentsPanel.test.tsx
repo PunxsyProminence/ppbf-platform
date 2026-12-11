@@ -537,6 +537,79 @@ describe('review A: state and integrity', () => {
     expect(screen.getByRole('button', { name: 'Save incident' })).toBeTruthy();
   });
 
+  test('a second Save whose list read fails sends nothing and stays not known', async () => {
+    // Read on load, then every later read fails: the lost save may have saved, so it is not sent again.
+    calls = [];
+    let gets = 0;
+    global.fetch = jest.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(url), method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+      if (method === 'POST') throw new TypeError('Failed to fetch');
+      if (gets++ === 0) return { ok: true, status: 200, json: async () => ({ ok: true, today: '2026-10-09', incidents: [] }) } as Response;
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect(posts()).toHaveLength(1);
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Save incident' })).toBeTruthy();
+    expect(screen.getAllByRole('alert').map((a) => a.textContent).join(' ')).toContain('Not known if saved');
+  });
+
+  test('a form changed after an unknown save whose earlier save is on the list sends nothing', async () => {
+    serveSeq([[], [], [thisRecord()]], 'reject');
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: 'Strap snapped.' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect(posts()).toHaveLength(1);
+    expect((screen.getByLabelText('Note (optional)') as HTMLTextAreaElement).value).toBe('Strap snapped.');
+    expect(screen.getByRole('status').textContent).toBe('The earlier save is on the list. Save again only to record a second incident.');
+    expect(screen.queryByRole('alert')).toBeNull();
+    // A deliberate Save after it records the changed one.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1]).toMatchObject({ coach_note: 'Strap snapped.' });
+  });
+
+  test('a form changed after an unknown save that the list does not show is sent as changed', async () => {
+    serveSeq([[]], 'reject');
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: 'Strap snapped.' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save incident' }));
+    });
+    expect(posts()).toHaveLength(2);
+    expect(posts()[1]).toMatchObject({ coach_note: 'Strap snapped.' });
+    expect(calls.filter((c) => c.method === 'GET')).toHaveLength(4);
+  });
+
+  test('Cancel after an unknown save clears the form and what was pending', async () => {
+    serveSeq([[]], 'reject');
+    await act(async () => {
+      render(<SparringIncidentsPanel athleteId="ath-1" segments={SEGMENTS} nameOf={(id) => NAMES[id]} />);
+    });
+    await recordOn();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: 'Save incident' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Record a hard incident' }));
+    expect((screen.getByLabelText('What happened') as HTMLSelectElement).value).toBe('');
+  });
+
   test('the same incident already on the list before the save is not taken for it', async () => {
     serveSeq([[thisRecord()]], 'reject');
     await act(async () => {

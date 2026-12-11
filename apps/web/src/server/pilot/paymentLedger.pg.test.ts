@@ -299,16 +299,6 @@ describe('payments migration', () => {
   });
 });
 
-// The runner's OWN readiness assertion, not just the SQL it applies.
-//
-// Every case above applies `migrationSql` with a plain `client.query`, which
-// proves the schema and proves nothing about
-// scripts/pilot-apply-payments-migration.mjs's READINESS_QUERY -- the
-// assertion that gates the dispatch, and the code whose first real execution
-// is against a live environment at the most expensive possible moment. #488
-// is what that costs: an assertion that could not pass on ANY database,
-// found only by a staging dispatch it then blocked.
-//
 // HALFSAVE-1, 14F-F8: a redelivered deauthorization. The webhook route
 // answers 200 only when markAccountDisconnected changed nothing AND this read
 // finds the account on file, disconnected; an unknown account stays a 400.
@@ -346,6 +336,16 @@ describe('payments disconnect redelivery', () => {
   });
 });
 
+// The runner's OWN readiness assertion, not just the SQL it applies.
+//
+// Every case above applies `migrationSql` with a plain `client.query`, which
+// proves the schema and proves nothing about
+// scripts/pilot-apply-payments-migration.mjs's READINESS_QUERY -- the
+// assertion that gates the dispatch, and the code whose first real execution
+// is against a live environment at the most expensive possible moment. #488
+// is what that costs: an assertion that could not pass on ANY database,
+// found only by a staging dispatch it then blocked.
+//
 // The query is never restated here. `applyMigrationTransaction` is imported
 // out of the shipped runner and executes the shipped READINESS_QUERY, so
 // this cannot stay green while the runner rots.

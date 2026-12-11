@@ -64,6 +64,7 @@ test('a bad signature is a 400 and touches nothing', async () => {
 
   expect(response.status).toBe(400);
   expect(mockDisconnect).not.toHaveBeenCalled();
+  expect(mockDisconnectedOnFile).not.toHaveBeenCalled();
 });
 
 test('deauthorization marks every lane the account backed and audits each', async () => {
@@ -169,4 +170,5 @@ test('other event types are acknowledged and deliberately unhandled', async () =
   expect(response.status).toBe(200);
   expect(payload.handled).toBe(false);
   expect(mockDisconnect).not.toHaveBeenCalled();
+  expect(mockDisconnectedOnFile).not.toHaveBeenCalled();
 });
