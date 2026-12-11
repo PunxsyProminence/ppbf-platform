@@ -314,3 +314,12 @@ it('with nothing loaded and nothing older, it says "No reset entries recorded ye
   await show(listAnswer([]));
   expect(document.body.textContent).toContain('No reset entries recorded yet');
 });
+
+it('a lost remove answer whose re-read also fails keeps the entry shown and still says it is not known', async () => {
+  await show(listAnswer([entry({ own: true })]));
+  fireEvent.click(screen.getByRole('button', { name: /Remove your reset entry/ }));
+  answers.push({ status: 0, body: null }, { status: 500, body: {} });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this reset entry' })); });
+  expect(screen.getByRole('alert').textContent).toContain('It is not known whether that was removed');
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+});
