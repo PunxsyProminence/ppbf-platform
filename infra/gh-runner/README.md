@@ -132,16 +132,20 @@ Switched to the launch pattern, with the same `PPBF_AZURE_DB_RUNNER` switch:
 
 ## The other database jobs (lane RUNNER-1, PR b)
 
-These take their runner from a `launch` job, a copy of `cleanup-audit-test-records.yml`'s, with the same switch. The route also needs `confirm_target` to equal `target`, so a mistyped dispatch starts no runner, and the job's own first step refuses it on GitHub's runner.
+Switched to the launch pattern, with the same switch.
 
-| Workflow | Job |
-|---|---|
-| `apply-library-rights.yml` | `apply` |
-| `approve-library-baseline.yml` | `approve` |
-| `backfill-chunk-embeddings.yml` | `backfill` |
-| `cleanup-intake-research-requirements.yml` | `cleanup` |
-| `cleanup-membership-orphans.yml` | `cleanup` |
-| `import-shadow-research.yml` | `import` |
+**PR b1:** the six jobs below. Each has `target` and `confirm_target` inputs and `environment: <target>`. Each launch is a copy of `cleanup-audit-test-records.yml`'s, whose route also needs `confirm_target` to equal `target`. A mistyped dispatch starts no runner, and the job's own first step refuses it on GitHub's runner.
+
+The next PRs add their own rows and say how each launch differs.
+
+| Workflow | Job | Launch copied from |
+|---|---|---|
+| `apply-library-rights.yml` | `apply` | `cleanup-audit-test-records.yml` |
+| `approve-library-baseline.yml` | `approve` | `cleanup-audit-test-records.yml` |
+| `backfill-chunk-embeddings.yml` | `backfill` | `cleanup-audit-test-records.yml` |
+| `cleanup-intake-research-requirements.yml` | `cleanup` | `cleanup-audit-test-records.yml` |
+| `cleanup-membership-orphans.yml` | `cleanup` | `cleanup-audit-test-records.yml` |
+| `import-shadow-research.yml` | `import` | `cleanup-audit-test-records.yml` |
 
 - **Still on GitHub's runner:** `dbJobRunnerRouting.test.ts` lists them in HELD, with why. `backup.yml:dump` stays until a run log shows `sudo -n true` and the PostgreSQL apt repository working on the Azure runner. The rest move in the next PRs (`docs/current/RUNNER1_PLAN_B.md`).
 - **Approval waits and timeouts:** a runner starts before its job's environment approval, so a dispatch with `target: production` waits for reviewers on a runner that lives at most 3600 s. `backfill-chunk-embeddings` (`timeout-minutes: 60`) can outlast its runner when the approval or the launch takes long. Approve within about 50 minutes. Past that, the job waits for a runner that is gone while the run holds its concurrency group: cancel the run and dispatch again.

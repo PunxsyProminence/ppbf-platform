@@ -158,6 +158,14 @@ Checked, not answered in: `infra/gh-runner/README.md`, `Dockerfile`, `azure-runn
 
 Checked, not answered in: `RUNNER1_PLAN_A.md` (the reviewer's note deferred release-one-approval's jobs to PR b), `releaseOneApprovalContract.test.ts` header, OWNER_DECISIONS, `docs/current/ACTIVE_WORK.md`.
 
+## Answers (App Overwatch, GO on b1, #2562 issuecomment-7605561273, 2026-12-11)
+
+- **Q1: A.** "`backup.yml:dump` stays on `ubuntu-latest` and goes in HELD with the reason. It moves only after a run log shows `sudo -n true` and an `apt-get update` from apt.postgresql.org succeeding on the Azure runner. Overwatch will queue that probe."
+- **Q2: A.** "Switch `release-one-approval.yml:production` in b3, with the same approval-wait note as deploy-production. Record its `staging` job as a follow-up: it needs the three-job split before it can move."
+- **Timing:** "IMAGE bump PR #2563 merges first, then `resources.sh create --apply` and runner-guard-check. b1 may merge after that."
+- **Not answered there:** whether this GO covers b2 and b3. The GO names b1, so b2 and b3 each wait for their own GO.
+- **Q3** (asked in the build, issuecomment-7606368519): does the b1 GO supersede Q-R8-1 B for `apply-library-rights.yml`? See "Tests that change".
+
 ## Risks and notes
 
 - **One switch for all.** `PPBF_AZURE_DB_RUNNER` is one repository variable. With it `true` after merge, each switched job goes to Azure at its next run, including the scheduled sweeps (`session-autoclose` 06:30 UTC, `retention-cleanup` 07:40 UTC). Unset it to put every job back.

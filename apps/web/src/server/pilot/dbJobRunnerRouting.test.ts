@@ -55,6 +55,19 @@ const HELD: Record<string, string> = {
   'release-one-approval.yml:production': LATER_PR,
 };
 
+/**
+ * The job-level `if:` of each routed work job, as it was before the switch.
+ * Any other value, `always()` above all, would let a work job run when its
+ * launch failed. A job not named here has none.
+ */
+const WORK_IF: Record<string, string> = {
+  'cleanup-test-logins.yml:report': "inputs.mode == 'report'",
+  'cleanup-test-logins.yml:apply': "inputs.mode == 'apply'",
+};
+
+/** The only keys a launch job may set (anything else, `if:`, `continue-on-error:` or `environment:` above all, changes when it runs or how it fails). */
+const LAUNCH_KEYS = new Set(['needs', 'runs-on', 'timeout-minutes', 'outputs', 'steps']);
+
 /** PR b1: the six shape-A jobs (target + confirm_target, environment named by target). */
 const B1 = [
   'apply-library-rights.yml:apply',
@@ -142,7 +155,7 @@ function route(block: string): { env: Record<string, string>; script: string } {
   return { env, script };
 }
 
-/** Run a route script as GitHub would (bash -e), and return the `azure` output it wrote. */
+/** Run a route script with GitHub's default `run` shell (bash --noprofile --norc -eo pipefail), and return the `azure` output it wrote. */
 function runRoute(script: string, vars: Record<string, string | undefined>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'route-'));
   const out = path.join(dir, 'out');
@@ -150,7 +163,7 @@ function runRoute(script: string, vars: Record<string, string | undefined>): str
   const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', GITHUB_OUTPUT: out };
   for (const [k, v] of Object.entries(vars)) if (v !== undefined) env[k] = v;
   // Deliberately NOT process.env: only what this call sets is present.
-  const r = spawnSync('bash', ['-e', '-c', script], { env: env as unknown as NodeJS.ProcessEnv, encoding: 'utf8' });
+  const r = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], { env: env as unknown as NodeJS.ProcessEnv, encoding: 'utf8' });
   const written = fs.readFileSync(out, 'utf8');
   fs.rmSync(dir, { recursive: true, force: true });
   expect({ status: r.status, stderr: r.stderr }).toEqual({ status: 0, stderr: '' });
@@ -179,6 +192,13 @@ describe('every allowed database job takes its runner from a launch job, unless 
     expect(launch).toHaveLength(1);
     expect(key(block, 'runs-on')).toBe(`\${{ fromJSON(needs.${launch[0]}.outputs.runs-on) }}`);
     expect(jobs.has(launch[0])).toBe(true);
+    // A launch that fails skips this job; nothing may make it run anyway.
+    expect(key(block, 'if')).toBe(WORK_IF[entry]);
+    expect(block).not.toMatch(/^ {4}continue-on-error:/m);
+  });
+
+  it('WORK_IF names only routed jobs', () => {
+    for (const entry of Object.keys(WORK_IF)) expect(routed).toContain(entry);
   });
 
   it.each(Object.keys(HELD))('%s is still on GitHub\'s runner', (entry) => {
@@ -201,11 +221,15 @@ describe('every launch job has the pilot\'s shape', () => {
     expect(names.slice(firstLaunch).every(isLaunch)).toBe(true);
   });
 
-  it.each(LAUNCHES)('%s: GitHub\'s runner, 12 minutes, no environment, the fallback, five steps', (_label, _file, block) => {
+  it.each(LAUNCHES)('%s: GitHub\'s runner, 12 minutes, no environment, no other job keys, no continue-on-error, the fallback, exactly five steps', (_label, _file, block) => {
     expect(key(block, 'runs-on')).toBe('ubuntu-latest');
     expect(key(block, 'timeout-minutes')).toBe('12');
     expect(block).not.toMatch(/^ {4}environment:/m);
     expect(block).toContain(`      runs-on: \${{ steps.azure.outputs.runs-on || '"ubuntu-latest"' }}\n`);
+    expect([...block.matchAll(/^ {4}([a-z-]+):/gm)].map((m) => m[1]).filter((k) => !LAUNCH_KEYS.has(k))).toEqual([]);
+    expect(block).not.toContain('continue-on-error');
+    // Exactly five step items, every one named: an unnamed `- run:` added at the end is a sixth.
+    expect(block.match(/^ {6}- /gm)).toHaveLength(STEP_NAMES.length);
     expect([...block.matchAll(/^ {6}- name: (.+)$/gm)].map((m) => m[1])).toEqual(STEP_NAMES);
     for (const name of STEP_NAMES.slice(1)) {
       expect(stepText(block, name)).toContain("        if: steps.route.outputs.azure == 'true'\n");
