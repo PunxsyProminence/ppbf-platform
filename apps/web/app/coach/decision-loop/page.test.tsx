@@ -3853,3 +3853,59 @@ describe('Post to the Family and an adult athlete (ADULTWORDS-1)', () => {
     expect(await screen.findByRole('button', { name: 'Post to Family' })).toBeTruthy();
   });
 });
+
+// ADULTWORDS-2 (21I-F1, 21I-F2; OD-2026-10-07-008): for an adult athlete the add-goal form and the thread reply
+// box are not offered; goals and thread posts stay readable. A minor or an unknown age keeps both.
+describe('Family goals and threads and an adult athlete (ADULTWORDS-2)', () => {
+  const todayIso = gymDayIso(new Date()) as string;
+  const [yearNow, monthDay] = [Number(todayIso.slice(0, 4)), todayIso.slice(5)];
+  const tomorrow = new Date(`${todayIso}T12:00:00Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const tomorrowMonthDay = tomorrow.toISOString().slice(5, 10);
+  // 18 on the day after today: the year comes from tomorrow's date, so 31 December still reads a minor.
+  const tomorrowYear = Number(tomorrow.toISOString().slice(0, 4));
+  const thread = {
+    thread_id: 't1', athlete_id: 'ath-1', created_at: '2026-11-25T03:00:00.000Z', guardian_name: 'First Guardian',
+    posts: [{ post_id: 'p1', from: 'guardian', staff_name: null, text: 'Is practice on Saturday?', created_at: '2026-11-25T03:00:00.000Z', new_to_me: false }],
+  };
+  const goal = { goal_id: 'g1', title: 'Lights out by nine', support_action: 'Phone at 8:30.', target_date: null, state: 'active', completed_at: null, set_by: 'A guardian', mine_to_change: false };
+
+  function installWithDob(row: Record<string, unknown>) {
+    installFetch({
+      familyGoals: () => jsonResponse({ items: [goal] }),
+      familyThreads: () => jsonResponse({ ok: true, items: [thread] }),
+    });
+    const inner = global.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/api/pilot/athletes/list')) {
+        return jsonResponse({ items: TEST_ROSTER.map((a) => (a.athlete_id === 'ath-1' ? { ...a, ...row } : a)) });
+      }
+      return inner(url, init);
+    }) as unknown as typeof fetch;
+  }
+
+  test.each([
+    ['adult (30 years old)', { dob: `${yearNow - 30}-06-15` }],
+    ['turns 18 today', { dob: `${yearNow - 18}-${monthDay}` }],
+  ])('an adult athlete (%s) gets no add-goal form and no reply box; goals and posts stay', async (_n, row) => {
+    installWithDob(row);
+    await selectAthlete();
+    expect(await screen.findByText('Lights out by nine')).toBeTruthy();
+    expect(await screen.findByText('Is practice on Saturday?')).toBeTruthy();
+    expect(screen.queryByRole('form', { name: 'Add a goal for the family' })).toBeNull();
+    expect(screen.queryByLabelText('Reply to First Guardian')).toBeNull();
+  });
+
+  test.each([
+    ['a minor (12 years old)', { dob: `${yearNow - 12}-06-15` }],
+    ['turns 18 tomorrow', { dob: `${tomorrowYear - 18}-${tomorrowMonthDay}` }],
+    ['an unknown age (no dob)', {}],
+    ['an unknown age (null dob)', { dob: null }],
+    ['an unknown age (unreadable dob)', { dob: 'not a date' }],
+  ])('%s keeps the add-goal form and the reply box', async (_n, row) => {
+    installWithDob(row);
+    await selectAthlete();
+    expect(await screen.findByRole('form', { name: 'Add a goal for the family' })).toBeTruthy();
+    expect(await screen.findByLabelText('Reply to First Guardian')).toBeTruthy();
+  });
+});

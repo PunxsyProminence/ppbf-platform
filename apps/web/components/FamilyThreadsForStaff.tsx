@@ -61,7 +61,10 @@ function when(at: string): string {
 export default function FamilyThreadsForStaff({
   athleteId,
   onSeen,
-}: Readonly<{ athleteId: string; onSeen?: () => void }>) {
+  canReply = true,
+}: Readonly<{ athleteId: string; onSeen?: () => void; canReply?: boolean }>) {
+  // canReply false (an adult athlete, ADULTWORDS-2, OD-2026-10-07-008): the guardian link is dormant at 18 and
+  // the guardian no longer sees the thread, so the reply box is not offered. The thread stays readable.
   const [read, setRead] = useState<ReadState>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -270,36 +273,38 @@ export default function FamilyThreadsForStaff({
                   </li>
                 ))}
               </ul>
-              <form
-                className="mt-[var(--s3)] space-y-[var(--s2)]"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void sendReply(thread.thread_id);
-                }}
-              >
-                <label className="field block">
-                  <span className="t-label">Reply to {thread.guardian_name}</span>
-                  <textarea
-                    value={drafts[thread.thread_id] ?? ''}
-                    onChange={(event) => setDrafts((held) => ({ ...held, [thread.thread_id]: event.target.value }))}
-                    maxLength={2000}
-                    // Words typed while sending would be cleared when it succeeds.
-                    readOnly={Boolean(sending[thread.thread_id])}
-                    className="textarea"
-                  />
-                </label>
-                <button
-                  type="submit"
-                  className="btn btn--ghost"
-                  disabled={sending[thread.thread_id]}
-                  aria-label={`${sending[thread.thread_id] ? 'Sending reply to' : 'Send reply to'} ${thread.guardian_name}`}
+              {canReply && (
+                <form
+                  className="mt-[var(--s3)] space-y-[var(--s2)]"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void sendReply(thread.thread_id);
+                  }}
                 >
-                  {sending[thread.thread_id] ? 'Sending…' : 'Send reply'}
-                </button>
-                {replyErrors[thread.thread_id] ? (
-                  <p role="alert" className="t-body">{replyErrors[thread.thread_id]}</p>
-                ) : null}
-              </form>
+                  <label className="field block">
+                    <span className="t-label">Reply to {thread.guardian_name}</span>
+                    <textarea
+                      value={drafts[thread.thread_id] ?? ''}
+                      onChange={(event) => setDrafts((held) => ({ ...held, [thread.thread_id]: event.target.value }))}
+                      maxLength={2000}
+                      // Words typed while sending would be cleared when it succeeds.
+                      readOnly={Boolean(sending[thread.thread_id])}
+                      className="textarea"
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className="btn btn--ghost"
+                    disabled={sending[thread.thread_id]}
+                    aria-label={`${sending[thread.thread_id] ? 'Sending reply to' : 'Send reply to'} ${thread.guardian_name}`}
+                  >
+                    {sending[thread.thread_id] ? 'Sending…' : 'Send reply'}
+                  </button>
+                  {replyErrors[thread.thread_id] ? (
+                    <p role="alert" className="t-body">{replyErrors[thread.thread_id]}</p>
+                  ) : null}
+                </form>
+              )}
             </li>
           ))}
         </ul>
