@@ -1,8 +1,8 @@
 # 8-Week Non-Contact Boxing Pilot: rewritten workouts, Weeks 1 to 8 review sheet
 
-Status: DRAFT for owner review. Nothing here loads until Jason approves it (OD-2026-11-12-005 ruling 3). The seed rows are in the pull request; Overwatch runs the seed load only on Jason's word after he approves.
+Status: AI-APPROVED DRAFT. On 2026-12-11 Jason said he would let AI approve everything and review it all at the end of the build (relayed by App Overwatch, REPORTED; record `AI-APPROVALS-2026-12-11.md` is not in the repository). Jason's own review is still to come. The seed load into production waits for his word. The seed rows are in the pull request; Overwatch runs the seed load only on Jason's word after he approves.
 
-How to answer: for each workout, reply with its number and one of **Approve**, **Change: ...** or **Hold**. "Approve all" is fine for a whole week. Overwatch relays the words to the lane, which applies them.
+How to answer at the end of the build: for each workout, reply with its number and one of **Approve**, **Change: ...** or **Hold**; the AI approval stands until then. "Approve all" is fine for a whole week. Overwatch relays the words to the lane, which applies them.
 
 How to read it:
 - Every workout is an AI draft (the coach notes start "AI draft — coach to edit."): written with ChatGPT, then checked by script by the review lane (REPORTED; the review lane's report is not in the repository). Not yet read by Jason.
@@ -35,7 +35,7 @@ How to read it:
 
 Total 45 minutes. Lineage `wtp_cf6970627be24f`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 2. Week 1 Tuesday
@@ -56,7 +56,7 @@ Total 45 minutes. Lineage `wtp_cf6970627be24f`.
 
 Total 45 minutes. Lineage `wtp_ea4de084d2b7b1`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 3. Week 1 Wednesday
@@ -77,7 +77,7 @@ Total 45 minutes. Lineage `wtp_ea4de084d2b7b1`.
 
 Total 45 minutes. Lineage `wtp_bdd47675cf7287`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 4. Week 1 Thursday
@@ -98,7 +98,7 @@ Total 45 minutes. Lineage `wtp_bdd47675cf7287`.
 
 Total 45 minutes. Lineage `wtp_fa0957f2d3df40`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ## Week 2
@@ -121,7 +121,7 @@ Total 45 minutes. Lineage `wtp_fa0957f2d3df40`.
 
 Total 45 minutes. Lineage `wtp_3d74a55428befe`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 6. Week 2 Tuesday
@@ -142,7 +142,7 @@ Total 45 minutes. Lineage `wtp_3d74a55428befe`.
 
 Total 45 minutes. Lineage `wtp_d8f361c63410ba`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 7. Week 2 Wednesday
@@ -163,7 +163,7 @@ Total 45 minutes. Lineage `wtp_d8f361c63410ba`.
 
 Total 45 minutes. Lineage `wtp_7fae0e467ff5aa`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 8. Week 2 Thursday
@@ -184,7 +184,7 @@ Total 45 minutes. Lineage `wtp_7fae0e467ff5aa`.
 
 Total 45 minutes. Lineage `wtp_3d6e094c504fb9`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ## Week 3
@@ -207,7 +207,7 @@ Total 45 minutes. Lineage `wtp_3d6e094c504fb9`.
 
 Total 45 minutes. Lineage `wtp_384fff166cd68c`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 10. Week 3 Tuesday
@@ -228,7 +228,7 @@ Total 45 minutes. Lineage `wtp_384fff166cd68c`.
 
 Total 45 minutes. Lineage `wtp_f3044ebd171ebc`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 11. Week 3 Wednesday
@@ -249,7 +249,7 @@ Total 45 minutes. Lineage `wtp_f3044ebd171ebc`.
 
 Total 45 minutes. Lineage `wtp_33f6ca0b7eef2f`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 12. Week 3 Thursday
@@ -270,7 +270,7 @@ Total 45 minutes. Lineage `wtp_33f6ca0b7eef2f`.
 
 Total 45 minutes. Lineage `wtp_7b6f797329d91b`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ## Week 4
@@ -292,7 +292,7 @@ Total 45 minutes. Lineage `wtp_7b6f797329d91b`.
 
 Total 45 minutes. Lineage `wtp_9e5cb1bf803a77`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 14. Week 4 Tuesday
@@ -312,7 +312,7 @@ Total 45 minutes. Lineage `wtp_9e5cb1bf803a77`.
 
 Total 45 minutes. Lineage `wtp_3f6573472c50c7`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 15. Week 4 Wednesday
@@ -332,7 +332,7 @@ Total 45 minutes. Lineage `wtp_3f6573472c50c7`.
 
 Total 45 minutes. Lineage `wtp_65439423f35fe1`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 16. Week 4 Thursday
@@ -352,7 +352,7 @@ Total 45 minutes. Lineage `wtp_65439423f35fe1`.
 
 Total 45 minutes. Lineage `wtp_17da22ddb29563`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ## Week 5
@@ -374,7 +374,7 @@ Total 45 minutes. Lineage `wtp_17da22ddb29563`.
 
 Total 45 minutes. Lineage `wtp_9b58dd36ed3de0`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 18. Week 5 Tuesday
@@ -394,7 +394,7 @@ Total 45 minutes. Lineage `wtp_9b58dd36ed3de0`.
 
 Total 45 minutes. Lineage `wtp_ca3a759965b70e`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 19. Week 5 Wednesday
@@ -414,7 +414,7 @@ Total 45 minutes. Lineage `wtp_ca3a759965b70e`.
 
 Total 45 minutes. Lineage `wtp_527f1449cd956f`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 20. Week 5 Thursday
@@ -434,7 +434,7 @@ Total 45 minutes. Lineage `wtp_527f1449cd956f`.
 
 Total 45 minutes. Lineage `wtp_5a7345ebcdcd9f`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ## Week 6
@@ -456,7 +456,7 @@ Total 45 minutes. Lineage `wtp_5a7345ebcdcd9f`.
 
 Total 45 minutes. Lineage `wtp_347517fe8ee3ff`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 22. Week 6 Tuesday
@@ -476,7 +476,7 @@ Total 45 minutes. Lineage `wtp_347517fe8ee3ff`.
 
 Total 45 minutes. Lineage `wtp_7f86a79e132aaf`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 23. Week 6 Wednesday
@@ -496,7 +496,7 @@ Total 45 minutes. Lineage `wtp_7f86a79e132aaf`.
 
 Total 45 minutes. Lineage `wtp_653790590ad56c`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 24. Week 6 Thursday
@@ -517,7 +517,7 @@ Total 45 minutes. Lineage `wtp_653790590ad56c`.
 
 Total 45 minutes. Lineage `wtp_a64f28f2e6be20`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ## Week 7
@@ -539,7 +539,7 @@ Total 45 minutes. Lineage `wtp_a64f28f2e6be20`.
 
 Total 45 minutes. Lineage `wtp_11b682b96a73c4`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 26. Week 7 Tuesday
@@ -559,7 +559,7 @@ Total 45 minutes. Lineage `wtp_11b682b96a73c4`.
 
 Total 45 minutes. Lineage `wtp_cc785d0df234eb`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 27. Week 7 Wednesday
@@ -579,7 +579,7 @@ Total 45 minutes. Lineage `wtp_cc785d0df234eb`.
 
 Total 45 minutes. Lineage `wtp_0e197b7b863cbc`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 28. Week 7 Thursday
@@ -599,7 +599,7 @@ Total 45 minutes. Lineage `wtp_0e197b7b863cbc`.
 
 Total 45 minutes. Lineage `wtp_7f959c8afe1f72`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ## Week 8
@@ -621,7 +621,7 @@ Total 45 minutes. Lineage `wtp_7f959c8afe1f72`.
 
 Total 45 minutes. Lineage `wtp_043d0076448e51`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 30. Week 8 Tuesday
@@ -641,7 +641,7 @@ Total 45 minutes. Lineage `wtp_043d0076448e51`.
 
 Total 45 minutes. Lineage `wtp_2baa98806e5a72`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 31. Week 8 Wednesday
@@ -661,7 +661,7 @@ Total 45 minutes. Lineage `wtp_2baa98806e5a72`.
 
 Total 45 minutes. Lineage `wtp_8b0f1757660821`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ### 32. Week 8 Thursday
@@ -682,7 +682,7 @@ Total 45 minutes. Lineage `wtp_8b0f1757660821`.
 
 Total 45 minutes. Lineage `wtp_65be8484440820`.
 
-**Jason: Approve / Change / Hold**
+**Jason: Approve (AI, under Jason's 2026-12-11 words; Jason reviews at the end of the build)**
 
 
 ## Friday Protocol (all 8 weeks)
@@ -705,5 +705,5 @@ Total 45 minutes. Lineage `wtp_65be8484440820`.
 
 Total 45 minutes. Lineage `wtp_f3d74ccca9cc85`.
 
-**Jason: Approve / Change / Hold**
+**Jason: AI-approved draft (App Overwatch, 2026-12-11), HELD, not loaded: CONFLICT with OD-2026-11-15-001 until Overwatch or Jason says it replaces that ruling. Approve / Change / Hold**
 
