@@ -1,4 +1,4 @@
-STATUS: BUILDING (Q2 A built; origin/main merged again at 780b6e9; waiting for CI before READY-FOR-MERGE-CHECK)
+STATUS: READY-FOR-MERGE-CHECK (CI green on 6c9619b6bf47fede74e56eea33c225926bc575b7; origin/main merged at 780b6e9; see "Merge state" at the end)
 
 # SHADOW-1, PR c plan: a decision outcome a coach records feeds SHADOW's learning record and the SHADOW metrics
 
@@ -308,3 +308,10 @@ Result: 8 suites, 148 passed. `npm run typecheck` and eslint on the changed file
 - BLIND SPOTS: Readiness itself (`assertShadowRuntimeReadiness`) is mocked, so a real missing-table refusal is not run here. Not run against a deployed environment.
 - VERDICT: APPLICABLE
 
+
+## Merge state
+
+- CI on `6c9619b6bf47fede74e56eea33c225926bc575b7`: every check green (classify, static, unit, e2e, pg 1-8, validate, declaration, verify). An earlier run on `6d9534d` failed only on runner timeouts (classify hung after its steps finished; unit hit its 30-minute limit after 1500 suites passed, none failed). Both passed on this run with no code change.
+- origin/main was merged in at `780b6e9ae8eb94aa2f3711238fad6fc6758cb583` (and before that at `45b660e`), as the shared-file rule asks.
+- Since then main moved 4 commits, to `43977dc55b385aa6eb124f2b5d191e00fe664e82`. None of them touches this PR's files or a shared add-a-line file (package.json, apply-migrations.yml, apiRouteInventory.json, migrationDispatchCoverage.test.ts, privacyTiers.ts, privacyTiers.test.ts), and `git merge-tree` against it is clean. Not merged again, to avoid restarting CI for unrelated changes. Say if you want it merged before your check.
+- Review findings: all fixed or answered (see "Review"). Q1 A and Q2 A built. No migration, no new route, no role or gate change.
