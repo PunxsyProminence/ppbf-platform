@@ -1428,11 +1428,12 @@ export default function CoachWorkspace() {
      band, so the tile fell to "No signal": it called a working feed a dead one
      AND took the provenance caveat down with it, since the caveat renders
      inside this branch. "No signal" has to keep meaning no signal. */
-  const readinessTrackingAvailable = athletes.some((athlete) => athlete.readiness !== 'UNKNOWN')
+  const readinessTrackingAvailable = readinessFeedState !== 'error' && (
+    athletes.some((athlete) => athlete.readiness !== 'UNKNOWN')
     || contextualReadiness.length > 0
     // F-040: an athlete's own check-in today is a working feed too; without it
     // the tile said "No fresh readiness check-ins" beside a floor counting them.
-    || checkedInToday.size > 0;
+    || checkedInToday.size > 0);
   /* How many readings the feed returned, and how many of those may not be
      presented as measurements.
      Counted from the two sources SEPARATELY, because an unvalidated reading no
@@ -1934,7 +1935,10 @@ export default function CoachWorkspace() {
     } else {
       // A failed re-read must not leave an earlier read's check-ins standing;
       // UNKNOWN across the board -- the tile says so instead of claiming zero flags.
+      // The staff judgements of that earlier read go too (24E-F7, 19C-F3): left standing they
+      // kept the tile on a "0 alerts" count and the floor roster on a "Not validated" mark.
       setCheckedInToday(new Set());
+      setContextualReadiness([]);
       setReadinessFeedState('error');
     }
   }, []);
@@ -2073,6 +2077,7 @@ export default function CoachWorkspace() {
       // readiness failure too; left at 'loading' the tile said "No fresh
       // readiness check-ins" about a feed nobody read.
       setCheckedInToday(new Set());
+      setContextualReadiness([]);
       setReadinessFeedState('error');
       // Fallback: set empty list but don't block UI
       setAthletes([]);
