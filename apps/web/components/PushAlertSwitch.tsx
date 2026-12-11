@@ -262,7 +262,7 @@ export default function PushAlertSwitch({ styles }: { styles: EmailAlertSwitchSt
             });
           }}
         >
-          Retry
+          {retrying ? 'Retrying…' : 'Retry'}
         </button>
       </section>
     );

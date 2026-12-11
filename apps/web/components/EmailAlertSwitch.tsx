@@ -288,7 +288,7 @@ export default function EmailAlertSwitch({ styles }: { styles: EmailAlertSwitchS
             void readSwitch().then(apply);
           }}
         >
-          Retry
+          {retrying ? 'Retrying…' : 'Retry'}
         </button>
       </section>
     );
