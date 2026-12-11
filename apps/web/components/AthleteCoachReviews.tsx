@@ -68,7 +68,7 @@ const seenKey = (athleteId: string) => `ppbf:coach-reviews-seen:${athleteId}`;
 function readSeenPoint(athleteId: string): number | null {
   try {
     const raw = window.localStorage.getItem(seenKey(athleteId));
-    const point = raw === null ? NaN : Number(raw);
+    const point = raw === null || raw === '' ? NaN : Number(raw);
     return Number.isFinite(point) ? point : null;
   } catch {
     return null;
@@ -88,11 +88,11 @@ const createdMs = (review: Review) => Date.parse(review.createdAt);
 export function AthleteCoachReviews({ athleteId, sessions }: { athleteId: string; sessions: ReadonlyArray<{ sessionId: string; label?: string }> }) {
   // Read once per athlete, before anything is written, so this view keeps its New marks.
   const seenPoint = useMemo(() => (typeof window === 'undefined' ? null : readSeenPoint(athleteId)), [athleteId]);
-  const ids = sessions.map((session) => session.sessionId).join('\u0000');
+  const ids = [athleteId, ...sessions.map((session) => session.sessionId)].join('\u0000');
   const [held, setHeld] = useState<{ ids: string; reads: Record<string, Read> }>({ ids: '', reads: {} });
   useEffect(() => {
     const controller = new AbortController();
-    for (const id of ids === '' ? [] : ids.split('\u0000')) {
+    for (const id of ids.split('\u0000').slice(1)) {
       void readSession(id, controller.signal).then((read) => {
         if (controller.signal.aborted) return;
         setHeld((prev) => ({ ids, reads: { ...(prev.ids === ids ? prev.reads : {}), [id]: read } }));
@@ -102,7 +102,9 @@ export function AthleteCoachReviews({ athleteId, sessions }: { athleteId: string
   }, [ids]);
 
   const reads = held.ids === ids ? held.reads : {};
-  const settled = ids !== '' && ids.split('\u0000').every((id) => reads[id] !== undefined && reads[id].state !== 'loading');
+  // The point moves only when every read loaded: a failed session's review must still be New when it loads later.
+  const sessionIds = ids.split('\u0000').slice(1);
+  const settled = sessionIds.length > 0 && sessionIds.every((id) => reads[id]?.state === 'loaded');
   const drawnMax = (() => {
     let max = 0;
     for (const session of sessions) {

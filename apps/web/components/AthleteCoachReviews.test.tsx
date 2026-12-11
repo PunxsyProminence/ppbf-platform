@@ -155,3 +155,19 @@ test('a failed read marks nothing and does not move the point', async () => {
   expect(text()).not.toContain('New ·');
   expect(window.localStorage.getItem(SEEN('ath-1'))).toBe('5');
 });
+
+test('a failed session holds the point back, so its older review is New when it loads later', async () => {
+  window.localStorage.setItem(SEEN('ath-1'), String(Date.parse('2026-11-01T00:00:00Z')));
+  answers.s1 = { status: 200, body: { items: [row({ review_id: 'late', created_at: '2026-12-05T00:00:00Z' })] } };
+  answers.s2 = { status: 500, body: {} };
+  const two = [{ sessionId: 's1' }, { sessionId: 's2' }];
+  const first = render(<AthleteCoachReviews athleteId="ath-1" sessions={two} />);
+  await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+  expect(window.localStorage.getItem(SEEN('ath-1'))).toBe(String(Date.parse('2026-11-01T00:00:00Z')));
+  first.unmount();
+  cleanup();
+  answers.s2 = { status: 200, body: { items: [row({ review_id: 'older', session_id: 's2', coach_name: 'Coach Lee', created_at: '2026-12-02T00:00:00Z' })] } };
+  render(<AthleteCoachReviews athleteId="ath-1" sessions={two} />);
+  await waitFor(() => expect(text()).toContain('Coach Lee'));
+  expect(document.querySelectorAll('strong').length).toBe(2);
+});
