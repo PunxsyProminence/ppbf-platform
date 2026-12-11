@@ -29,7 +29,12 @@ export interface GrowthMetrics {
   // Renamed from recommendationsMade: the count is COUNT(*) of human-reviewed
   // effectiveness rows -- reviewed outcomes -- and was rendered as
   // "Recommendations", implying SHADOW's output volume when it is the review
-  // throughput.
+  // throughput. Since SHADOW-1 17F-F5 it also counts each decision a coach
+  // evaluated (recommendation_type 'coach_decision', one row per decision,
+  // shadowDecisionOutcomes.ts); avgEffectiveness averages their scores too.
+  // Only rows with a score count (SHADOW-1 Q2 A): a 'confounded' evaluation
+  // is kept as an unscored row but reaches no figure. Every chat row has a
+  // score, so chat counts are unchanged.
   reviewedOutcomes: number;
   researchRequirementsCreated: number;
   researchRequirementsClosed: number;
@@ -42,7 +47,9 @@ export interface GrowthMetrics {
   // whose outcome is 'improved', and 'improved' is what a reviewed thumbs-up
   // is stored as (shadowLearningLoop.ts outcomeToCategory; followed_advice
   // maps there too, but nothing sends it). It is the share of reviewed
-  // answers people rated helpful, not a measured improvement in anyone.
+  // answers people rated helpful, not a measured improvement in anyone. A
+  // coach decision whose outcome matched what was expected is stored as
+  // 'improved' too (17F-F5), so it counts here with the answers.
   reviewedHelpfulRate: number | null;
   unavailableReasons: Record<string, string>;
 }
@@ -167,6 +174,10 @@ export async function getGrowthMetrics(
         FROM pilot.shadow_recommendation_effectiveness
         WHERE organization_id = $1
           AND verification_state = 'human_reviewed'
+          -- Scored rows only (SHADOW-1 Q2 A): a coach's confounded decision
+          -- is kept as an unscored row but supports no conclusion, so it
+          -- reaches no figure. Every chat row has a score.
+          AND effectiveness_score IS NOT NULL
           AND created_at > NOW() - ($2 * INTERVAL '1 day')) AS reviewed_outcomes,
        (SELECT COUNT(*)
         FROM pilot.shadow_research_requirements

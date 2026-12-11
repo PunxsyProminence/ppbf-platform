@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 
 import { lockCompetitionSafety } from './competitionSafetyLock';
-import { isContactObservation } from './contactClearanceGate';
+import { type ContactFlagInput, contactEvidenceMetadata, recordsContact, sparringEntryLabel } from './contactClearanceGate';
 import { query, queryOne, withTransaction } from './db';
 import { athleteNotDeletedSql } from './deletedAthletes';
 import { fileEscalation } from './escalationLadder';
@@ -728,17 +728,8 @@ export interface HoldContactOutcome {
  * 42P01 (pre-migration window) reads as "no hold": post-action flagging
  * degrades to pre-#82 behavior, never a 500 on the observation path.
  */
-export async function flagContactDuringHold(input: {
-  organizationId: string;
-  athleteId: string;
-  kind: string;
-  value: number | null;
-  actorAccountId: string;
-  actorRole: string;
-  contextId: string;
-  observedAt: string;
-}): Promise<HoldContactOutcome> {
-  if (!isContactObservation(input.kind, input.value)) {
+export async function flagContactDuringHold(input: ContactFlagInput): Promise<HoldContactOutcome> {
+  if (!recordsContact(input)) {
     return { flagged: false };
   }
 
@@ -777,7 +768,8 @@ export async function flagContactDuringHold(input: {
       organizationId: input.organizationId,
       athleteId: input.athleteId,
       description:
-        `Contact (${input.kind}) was logged for athlete ${input.athleteId} while a training hold covering `
+        `Contact (${input.sparringEntry ? sparringEntryLabel(input.sparringEntry) : input.kind}) was logged for athlete `
+        + `${input.athleteId} while a training hold covering `
         + `contact is active (scope: ${hold.scope}). The record is kept -- refusing it would only hide the `
         + 'contact -- but a person must look at why a held athlete took contact.',
       severity: 'high',
@@ -786,8 +778,7 @@ export async function flagContactDuringHold(input: {
       detectedByRole: input.actorRole,
       metadata: {
         trigger: HOLD_CONTACT_TRIGGER,
-        observation_kind: input.kind,
-        observation_value: input.value,
+        ...contactEvidenceMetadata(input),
         hold_id: hold.hold_id,
         hold_scope: hold.scope,
         context_id: input.contextId,
