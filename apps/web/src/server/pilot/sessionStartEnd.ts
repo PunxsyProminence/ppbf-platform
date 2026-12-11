@@ -223,7 +223,9 @@ export async function getSessionStartEnd(
        v.effective_achieved_value::text as effective_achieved_value,
        v.effective_made,
        exists (select 1 from pilot.training_attempt_partials p
-                where p.organization_id = v.organization_id and p.attempt_id = v.attempt_id) as partly_done
+                where p.organization_id = v.organization_id and p.attempt_id = v.attempt_id)
+              -- A coach's correction replaces the partly-done mark (ATTREAD-1).
+              and v.review_state is distinct from 'corrected' as partly_done
      from pilot.v_training_attempts_effective v
      where v.organization_id = $1 and v.athlete_id = $2
        and v.context_type = 'session'
@@ -232,13 +234,15 @@ export async function getSessionStartEnd(
                              at time zone '${GYM_TIME_ZONE}'
      order by v.attempted_at desc, v.attempt_id desc
      limit $4`,
-    [organizationId, athleteId, days, START_END_READ_LIMIT],
+    // One row past the limit says whether the limit was hit; that row is not used.
+    [organizationId, athleteId, days, START_END_READ_LIMIT + 1],
   );
   // A full read may have cut the oldest session read partway through, so its
   // "first 3" would not be its start: that session is left out entirely.
-  const readFull = rows.length >= START_END_READ_LIMIT;
-  const cut = readFull && rows.length > 0 ? sessionOf(rows[rows.length - 1]).key : null;
-  const kept = cut === null ? rows : rows.filter((row) => sessionOf(row).key !== cut);
+  const readFull = rows.length > START_END_READ_LIMIT;
+  const used = readFull ? rows.slice(0, START_END_READ_LIMIT) : rows;
+  const cut = readFull ? sessionOf(used[used.length - 1]).key : null;
+  const kept = cut === null ? used : used.filter((row) => sessionOf(row).key !== cut);
   const { comparisons, too_small_groups } = compareStartEnd(kept);
   return { days, comparisons, too_small_groups, read_full: readFull };
 }

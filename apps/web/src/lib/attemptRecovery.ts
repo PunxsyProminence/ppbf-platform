@@ -64,7 +64,8 @@ export function classifyAttempt(row: RecoveryAttemptRow): ClassifiedAttempt {
   const target = toNumber(row.effective_target_value);
   const achieved = toNumber(row.effective_achieved_value);
   const base = { row, target, achieved };
-  if (row.partial_held != null || row.partial_did_not_hold != null) return { ...base, outcome: 'partly_done' };
+  // A coach's correction replaces the partly-done mark (ATTREAD-1).
+  if (row.review_state !== 'corrected' && (row.partial_held != null || row.partial_did_not_hold != null)) return { ...base, outcome: 'partly_done' };
   if (row.review_state === 'disputed') return { ...base, outcome: 'disputed' };
   if (row.effective_made === true) return { ...base, outcome: 'made' };
   if (row.effective_made === false) return { ...base, outcome: 'missed' };

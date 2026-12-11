@@ -106,14 +106,14 @@ export default function CoachBeyondBest({ athleteId, attempts }: { athleteId: st
       <h2 id="beyond-best-heading" className="t-label">After a miss: beyond the best recorded before it</h2>
       <p className="t-body mt-[var(--s2)] text-[color:var(--bone-300)]">
         Each missed attempt below, this athlete&apos;s best at the same metric and place recorded before it, and the
-        first later attempt that went beyond that best. From this athlete&apos;s newest 50 attempts: a best recorded
+        first later attempt that went beyond that best. From the {attempts.length} {attempts.length === 1 ? 'attempt' : 'attempts'} read for this athlete: a best recorded
         before them is not counted. Disputed and partly done attempts set no best and do not count as going beyond
         it. What happened, not why.
       </p>
       {unreadable ? (
         <p className="t-body mt-[var(--s3)]">Not shown: these attempts came without their reviewed result.</p>
       ) : entries.length === 0 ? (
-        <p className="t-body mt-[var(--s3)]">No missed attempts in this athlete&apos;s newest 50.</p>
+        <p className="t-body mt-[var(--s3)]">No missed attempts in the {attempts.length} {attempts.length === 1 ? 'attempt' : 'attempts'} read for this athlete.</p>
       ) : (
         <ul className="mt-[var(--s3)] space-y-[var(--s2)]">
           {entries.map((entry) => {
