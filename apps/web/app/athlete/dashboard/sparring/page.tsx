@@ -56,6 +56,8 @@ const WORDS = {
     landed: 'you landed',
     record: 'your record',
     idle: 'Nothing logged yet. Fill this in after you spar.',
+    roundsFinished: 'the rounds you finished',
+    holdReview: 'A training hold that covers contact is on for you, so a coach has been asked to look at why there was contact.',
   },
   staff: {
     rounds: 'Rounds they finished',
@@ -70,6 +72,8 @@ const WORDS = {
     landed: 'they landed',
     record: 'their record',
     idle: 'Nothing logged yet. Fill this in after they spar.',
+    roundsFinished: 'the rounds they finished',
+    holdReview: 'A training hold that covers contact is on for this athlete, so a coach has been asked to look at why there was contact.',
   },
 } as const;
 type Words = (typeof WORDS)[keyof typeof WORDS];
@@ -93,6 +97,11 @@ interface DeepTrackResult {
   // moment" doctrine: a stop names what's missing and where to fix it, not just
   // that it happened. Undefined when no review was raised.
   safetyReviewLesson: string | undefined;
+  // SPAR-2 20H-F6: contact during a training hold that covers contact raised
+  // a review (a near miss a coach receives). Told, like the clearance review.
+  holdReviewRaised: boolean;
+  // OBS-1: a number saved but the calculations after it did not run.
+  calculationFailed: boolean;
   // USA Boxing medical restriction (lane P22b, Q2/Q8). `restrictionRefused`:
   // the server refused the contact numbers because a restriction is on file;
   // the rest still saved. `restrictionMessage`: the server's own words (on
@@ -104,7 +113,16 @@ interface DeepTrackResult {
   sentCount: number;
   // Every idempotency key now on record for this entry.
   stored: ReadonlySet<string>;
+  /* 21H-F3: some POST got no answer, so the entry was read back before
+     anything was said. 'failed': that read failed too, so what the lost
+     ones stored is not known. 'none': every POST was answered. */
+  recheck: 'none' | 'read' | 'failed';
 }
+
+/* Calculation lines (OBS-1): the server's `calculation.failed` answer, in the
+   page's words. The page does not say when the results will run. */
+const CALCULATION_NOT_RUN = ' The numbers are on record, but the results from them were not worked out this time.';
+const RECALCULATION_NOT_RUN = ' Results the old number fed were not worked out again.';
 
 /* 20H-F2: what a retry after a partial save carries. A press is a retry only
    when it sends exactly what the unfinished try sent (`submission`), for the
@@ -258,6 +276,8 @@ async function submitDeepTrackObservations(input: {
 
     const payload = (await response.json().catch(() => ({}))) as {
       safetyReview?: { raised?: boolean; lesson?: string };
+      holdReview?: { raised?: boolean };
+      calculation?: { failed?: boolean };
       code?: string;
       error?: string;
       medical_restriction_note?: { message?: string };
@@ -269,6 +289,8 @@ async function submitDeepTrackObservations(input: {
       ok: response.ok,
       safetyReviewRaised: payload.safetyReview?.raised === true,
       safetyReviewLesson: payload.safetyReview?.lesson,
+      holdReviewRaised: response.ok && payload.holdReview?.raised === true,
+      calculationFailed: response.ok && payload.calculation?.failed === true,
       restrictionRefused,
       restrictionMessage: typeof noteMessage === 'string'
         ? noteMessage
@@ -279,21 +301,46 @@ async function submitDeepTrackObservations(input: {
   }));
 
   const fulfilled = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
-  const savedCount = fulfilled.filter((value) => value.ok).length;
   const stored = new Set(input.stored);
   for (const value of fulfilled) {
     if (value.ok) stored.add(value.key);
   }
 
+  /* 21H-F3: a POST with no answer may have stored before the answer was
+     lost. Read the entry back before saying anything: each number the read
+     lists for this entry is on record. The read lists only the counts Fix a
+     number can change, so a lost contact level, focus, weight or note stays
+     unknown and goes again with the retry, which a stored key answers with
+     the stored row (repository.ts, saveFormulaObservation). */
+  const lost = toSend.filter((_, index) => results[index].status === 'rejected');
+  let confirmed = 0;
+  let recheck: DeepTrackResult['recheck'] = 'none';
+  if (lost.length > 0) {
+    const entries = await readSparringEntries(input.athleteId);
+    recheck = entries ? 'read' : 'failed';
+    const onRecord = entries?.find((entry) => entry.contextId === input.contextId)?.observations ?? [];
+    for (const observation of lost) {
+      const sessionTotal = isSessionTotal({ dimensions: observation.dimensions ?? {} });
+      if (onRecord.some((item) => item.kind === observation.kind && isSessionTotal(item) === sessionTotal)) {
+        stored.add(observation.key);
+        confirmed += 1;
+      }
+    }
+  }
+  const savedCount = fulfilled.filter((value) => value.ok).length + confirmed;
+
   return {
     sentCount: results.length,
     stored,
+    recheck,
     ok: savedCount === results.length,
     savedCount,
     // Any one of the contact observations tripping the gate is enough; they all
     // concern the same session.
     safetyReviewRaised: fulfilled.some((value) => value.safetyReviewRaised),
     safetyReviewLesson: fulfilled.find((value) => value.safetyReviewLesson)?.safetyReviewLesson,
+    holdReviewRaised: fulfilled.some((value) => value.holdReviewRaised),
+    calculationFailed: fulfilled.some((value) => value.calculationFailed),
     restrictionRefused: fulfilled.some((value) => value.restrictionRefused),
     // Everything that did not save was refused for the restriction (nothing
     // lost to the network or a server fault), so the rest really is on record.
@@ -312,8 +359,8 @@ async function submitDeepTrackObservations(input: {
    Corrections go one at a time, in order. Each one re-runs the calculations
    its old number fed, and a later one must see the earlier one stored.
    Copy in this block is PROPOSED (lane L50). */
-type CorrectableKind = 'punch_attempted' | 'punch_landed' | 'punch_absorbed' | 'punch_count' | 'round_count' | 'active_time';
-type CorrectableField = 'thrown' | 'landed' | 'taken' | 'allThrown' | 'rounds' | 'allLanded' | 'minutesWorked';
+type CorrectableKind = 'punch_attempted' | 'punch_landed' | 'punch_absorbed' | 'punch_count' | 'round_count' | 'contact_rounds' | 'active_time';
+type CorrectableField = 'thrown' | 'landed' | 'taken' | 'allThrown' | 'rounds' | 'contactRounds' | 'allLanded' | 'minutesWorked';
 
 /* `sessionTotal` separates the whole-session counts from the per-type ones:
    one entry can hold two punch_landed numbers. */
@@ -323,6 +370,9 @@ const CORRECTABLE_FIELDS: ReadonlyArray<{ field: CorrectableField; kind: Correct
   { field: 'taken', kind: 'punch_absorbed', sessionTotal: false, label: 'Punches taken' },
   { field: 'allThrown', kind: 'punch_count', sessionTotal: true, label: 'All punches thrown' },
   { field: 'rounds', kind: 'round_count', sessionTotal: true, label: 'Rounds you finished' },
+  // 21H-F1: shown only for an entry logged with contact (it has a
+  // contact_rounds record), so cleared contact rounds can be put back.
+  { field: 'contactRounds', kind: 'contact_rounds', sessionTotal: false, label: 'Rounds with contact' },
   { field: 'allLanded', kind: 'punch_landed', sessionTotal: true, label: 'All punches landed' },
   { field: 'minutesWorked', kind: 'active_time', sessionTotal: true, label: 'Minutes of actual work' },
 ];
@@ -342,7 +392,7 @@ interface SparringEntry {
   observations: SparringEntryObservation[];
 }
 
-function isSessionTotal(observation: SparringEntryObservation): boolean {
+function isSessionTotal(observation: Pick<SparringEntryObservation, 'dimensions'>): boolean {
   return Object.entries(SESSION_TOTAL_DIMENSIONS)
     .every(([key, value]) => observation.dimensions[key] === value);
 }
@@ -456,10 +506,39 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
       setMessage(`Minutes of actual work has to be between 1 and ${MINUTES_WORKED_MAX}.`);
       return;
     }
+    // The log's own rounds box takes 1-12; so does contact rounds, its copy.
+    if (changes.some(({ field, value }) => field === 'contactRounds' && value != null && (value < 1 || value > 12))) {
+      setMessage('Rounds with contact has to be between 1 and 12.');
+      return;
+    }
     const finalValue = (field: CorrectableField) => {
       const change = changes.find((item) => item.field === field);
       return change ? change.value : entryObservation(entry, field)?.value ?? null;
     };
+    /* 20H-F1: with contact, the log files the rounds twice -- round_count and
+       contact_rounds, the same number (buildDeepTrackObservations). A fixed
+       rounds number replaces both, contact rounds first, so a lost connection
+       stops before the rounds change and the two never disagree. A contact
+       rounds that a medical restriction refuses (a raised contact count) is
+       named and the rest of the fix still goes: the restriction holds back
+       contact, never the rounds themselves. A blank contact rounds is not
+       followed: it cannot be told apart from "contact not answered".
+       21H-F1: so it has its own box, and a number put in it by hand wins over
+       the follow. */
+    const roundsChange = changes.find((change) => change.field === 'rounds');
+    const contactChange = changes.find((change) => change.field === 'contactRounds');
+    const contactRounds = entry.observations.find((observation) => observation.kind === 'contact_rounds');
+    const follows = Boolean(roundsChange
+      && !contactChange
+      && contactRounds
+      && contactRounds.value != null
+      && contactRounds.value !== roundsChange.value);
+    const finalRounds = finalValue('rounds');
+    const finalContact = follows ? finalRounds : finalValue('contactRounds');
+    if (finalContact != null && finalRounds != null && finalContact > finalRounds) {
+      setMessage(`Rounds with contact can't be more than ${words.roundsFinished}. Check those two numbers.`);
+      return;
+    }
     const thrown = finalValue('thrown');
     const landed = finalValue('landed');
     if (thrown != null && landed != null && landed > thrown) {
@@ -491,30 +570,22 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
       setMessage('Nothing changed.');
       return;
     }
-    /* 20H-F1: with contact, the log files the rounds twice -- round_count and
-       contact_rounds, the same number (buildDeepTrackObservations). A fixed
-       rounds number replaces both, contact rounds first, so a lost connection
-       stops before the rounds change and the two never disagree. A contact
-       rounds that a medical restriction refuses (a raised contact count) is
-       named and the rest of the fix still goes: the restriction holds back
-       contact, never the rounds themselves. A blank contact rounds stays
-       blank: it cannot be told apart from "contact not answered". */
-    const roundsChange = changes.find((change) => change.field === 'rounds');
-    const contactRounds = entry.observations.find((observation) => observation.kind === 'contact_rounds');
-    const queue: Array<{ observation: SparringEntryObservation; value: number | null }> = changes.flatMap((change) => (
-      change === roundsChange
-        && contactRounds
-        && contactRounds.value != null
-        && contactRounds.value !== change.value
-        ? [{ observation: contactRounds, value: change.value }, change]
-        : [change]
-    ));
+    // Contact rounds, followed or typed, always goes just before the rounds.
+    const queue: Array<{ observation: SparringEntryObservation; value: number | null }> = changes.flatMap((change) => {
+      if (change === contactChange && roundsChange) return [];
+      if (change !== roundsChange) return [change];
+      if (contactChange) return [contactChange, change];
+      return follows && contactRounds ? [{ observation: contactRounds, value: change.value }, change] : [change];
+    });
 
     const subject = athleteId;
     setSaving(true);
     let saved = 0;
     let safetyLesson: string | null | undefined;
     let restrictionRefused = false;
+    let holdReviewRaised = false;
+    let calculationNotRun = '';
+    let noAnswer = false;
     try {
       for (const { observation, value } of queue) {
         const response = await fetch(`${apiBase()}/api/pilot/shadow/formulas/observations`, {
@@ -535,8 +606,12 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
             supersedesObservationId: observation.observationId,
           }),
         }).catch(() => null);
-        if (!response?.ok) {
-          if (response?.status === 403 && observation.kind === 'contact_rounds') {
+        if (!response) {
+          noAnswer = true;
+          break;
+        }
+        if (!response.ok) {
+          if (response.status === 403 && observation.kind === 'contact_rounds') {
             const refusal = (await response.json().catch(() => ({}))) as { code?: string };
             if (refusal.code === 'MEDICAL_RESTRICTION') {
               restrictionRefused = true;
@@ -550,8 +625,20 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
         // entry; when it raises a review, say so the way the log above does.
         const payload = (await response.json().catch(() => ({}))) as {
           safetyReview?: { raised?: boolean; lesson?: string };
+          holdReview?: { raised?: boolean };
+          calculation?: { failed?: boolean; steps?: unknown };
         };
         if (payload.safetyReview?.raised) safetyLesson = payload.safetyReview.lesson ?? null;
+        if (payload.holdReview?.raised) holdReviewRaised = true;
+        if (payload.calculation?.failed) {
+          const steps = Array.isArray(payload.calculation.steps) ? payload.calculation.steps : [];
+          if (steps.includes('recalculation') && !calculationNotRun.includes(RECALCULATION_NOT_RUN)) {
+            calculationNotRun += RECALCULATION_NOT_RUN;
+          }
+          if ((steps.includes('auto_calculation') || steps.length === 0) && !calculationNotRun.includes(CALCULATION_NOT_RUN)) {
+            calculationNotRun += CALCULATION_NOT_RUN;
+          }
+        }
       }
     } finally {
       setSaving(false);
@@ -562,13 +649,22 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
       ? ' Contact rounds stay as they were: a USA Boxing medical restriction is on file, so a contact number cannot go up.'
       : '';
     const outcome = saved + (restrictionRefused ? 1 : 0) === queue.length
-      ? `Fixed. The old number stays on record as replaced.${restrictionLine}`
-      : saved === 0
+      // A fix of contact rounds alone that the restriction refused changed nothing.
+      ? saved === 0
+        ? `Nothing changed.${restrictionLine}`
+        : `Fixed. The old number stays on record as replaced.${restrictionLine}`
+      // 21H-F3: a fix whose answer was lost may have stored; the list read
+      // below is what is on record.
+      : noAnswer
+        ? `No answer came back for that fix. The numbers below are what is on record now; check them before fixing again.${restrictionLine}`
+        : saved === 0
           ? 'That fix did not save. Check your connection and try again.'
           : `Only part of that fix saved. The numbers below are what is on record now.${restrictionLine}`;
-    setMessage(safetyLesson !== undefined
+    setMessage((safetyLesson !== undefined
       ? `${outcome} There is no current medical clearance on file for this athlete, so your coach has been asked to look at it.${safetyLesson ? ` ${safetyLesson}` : ''}`
-      : outcome);
+      : outcome)
+      + (holdReviewRaised ? ` ${words.holdReview}` : '')
+      + calculationNotRun);
     await loadEntries(subject);
   }
 
@@ -891,8 +987,8 @@ export default function SparringTelemetryPage() {
 
     try {
       const {
-        ok, savedCount, safetyReviewRaised, safetyReviewLesson, restrictionRefused, onlyRestrictionRefused,
-        restrictionMessage, sentCount, stored,
+        ok, savedCount, safetyReviewRaised, safetyReviewLesson, holdReviewRaised, calculationFailed,
+        restrictionRefused, onlyRestrictionRefused, restrictionMessage, sentCount, stored, recheck,
       } = await submitDeepTrackObservations({
         athleteId: subject,
         contextId,
@@ -918,8 +1014,12 @@ export default function SparringTelemetryPage() {
       if (savedCount === 0 && sentCount > 0 && !(priorStored && finished)) {
         setStatusMessage(priorStored
           ? `Some of it saved, some did not -- check your connection. What went through is on ${words.record}.${retryLine}`
-          : 'Nothing saved. None of this got through -- check your connection '
-            + 'and put it in again.');
+          // 21H-F3: no answer and no read-back, so nothing is known either way.
+          : recheck === 'failed'
+            ? 'No answer came back, and the record could not be checked. Press Log This Session again without '
+              + 'changing anything: a number that did save is not saved twice.'
+            : 'Nothing saved. None of this got through -- check your connection '
+              + 'and put it in again.');
         return;
       }
       if (finished && actor === 'staff') clearForm();
@@ -931,13 +1031,25 @@ export default function SparringTelemetryPage() {
       // results calculated from it. The safety exceptions are different --
       // missing medical clearance, or contact during a hold, file a flagged
       // near miss a coach really receives -- so that branch keeps saying so.
-      const savedMessage = safetyReviewRaised
-        ? 'Saved. There is no current medical clearance on file for this athlete, so '
-          + 'your coach has been asked to look at it. What you wrote is kept -- do not put it in again.'
+      // SPAR-2 20H-F6: a hold review is said the same way, after the
+      // clearance one when both were raised.
+      const clearanceLine = ' There is no current medical clearance on file for this athlete, so '
+        + 'your coach has been asked to look at it.';
+      const savedMessage = (safetyReviewRaised || holdReviewRaised
+        ? 'Saved.'
+          + (safetyReviewRaised ? clearanceLine : '')
+          + (holdReviewRaised ? ` ${words.holdReview}` : '')
+          + ' What you wrote is kept -- do not put it in again.'
           + (safetyReviewLesson ? ` ${safetyReviewLesson}` : '')
         : actor === 'staff'
           ? `Saved to ${savedForName ?? 'this athlete'}'s training record.`
-          : 'Saved to your training record.';
+          : 'Saved to your training record.')
+        + (calculationFailed ? CALCULATION_NOT_RUN : '');
+      // What a save that did not finish still raised or missed: reviews and
+      // calculations of the numbers that did go through.
+      const partialTail = (safetyReviewRaised ? clearanceLine : '')
+        + (holdReviewRaised ? ` ${words.holdReview}` : '')
+        + (calculationFailed ? CALCULATION_NOT_RUN : '');
 
       // P22b: a USA Boxing medical restriction refused the contact numbers
       // (contact level, contact rounds, punches taken) and the rest saved. Say
@@ -947,13 +1059,15 @@ export default function SparringTelemetryPage() {
           + (onlyRestrictionRefused
             ? `Everything else is on ${words.record} -- do not put it in again.`
             : `Some of the rest did not save either -- check your connection. What went through is on ${words.record}.${retryLine}`)
-          + (restrictionMessage ? ` ${restrictionMessage}` : ''));
+          + (restrictionMessage ? ` ${restrictionMessage}` : '')
+          + partialTail);
         return;
       }
 
       setStatusMessage(ok
         ? savedMessage + (restrictionMessage ? ` ${restrictionMessage}` : '')
-        : `Some of it saved, some did not -- check your connection. What went through is on ${words.record}.${retryLine}`);
+        : `Some of it saved, some did not -- check your connection. What went through is on ${words.record}.${retryLine}`
+          + partialTail);
     } finally {
       setIsSubmitting(false);
     }

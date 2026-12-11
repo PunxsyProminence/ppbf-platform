@@ -1414,8 +1414,9 @@ describe('SPAR-2', () => {
       fireEvent.click(show());
       const section = screen.getByRole('region', { name: 'Fix a number' });
       fireEvent.click(await within(section).findByRole('button', { name: 'Fix' }));
-      // Contact rounds is not a box of its own.
-      expect(within(section).getAllByRole('spinbutton')).toHaveLength(2);
+      // SPAR-2b 21H-F1: contact rounds has a box of its own, beside the rounds.
+      expect(within(section).getAllByRole('spinbutton')).toHaveLength(3);
+      expect(within(section).getByLabelText('Rounds with contact')).toBeTruthy();
       fireEvent.change(within(section).getByLabelText('Rounds you finished'), { target: { value } });
       fireEvent.click(within(section).getByRole('button', { name: 'Save fix' }));
       return section;
@@ -1487,6 +1488,291 @@ describe('SPAR-2', () => {
       for (const label of ['Rounds you finished', 'Punch you threw most', 'Punches you took', 'Your weight (kg, if you want)', 'I did the thing we were working on']) {
         expect(screen.getByLabelText(label)).toBeTruthy();
       }
+    });
+  });
+});
+
+describe('SPAR-2b', () => {
+  const ROSTER = [{ athlete_id: 'ath-rosa', full_name: 'Rosa Delgado' }];
+  const at = '2026-10-17T15:00:00.000Z';
+  const HOLD_ATHLETE = 'A training hold that covers contact is on for you, so a coach has been asked to look at why there was contact.';
+  const HOLD_STAFF = 'A training hold that covers contact is on for this athlete, so a coach has been asked to look at why there was contact.';
+  const NOT_RUN = 'The numbers are on record, but the results from them were not worked out this time.';
+  const RECALC_NOT_RUN = 'Results the old number fed were not worked out again.';
+  let posts: Array<Record<string, unknown>>;
+  let gets: string[];
+
+  /** One POST's answer. `lost`: the server got it, the answer never came back. */
+  type Answer = { ok?: boolean; status?: number; payload?: Record<string, unknown>; lost?: boolean };
+
+  function install(options: {
+    role?: 'athlete' | 'coach';
+    answer?: (body: Record<string, unknown>) => Answer;
+    /* What the GET lists, given the POSTs that stored so far; null fails it. */
+    entries?: (stored: Array<Record<string, unknown>>) => unknown[] | null;
+  } = {}) {
+    posts = [];
+    gets = [];
+    const stored: Array<Record<string, unknown>> = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(SESSION_PATH)) {
+        return {
+          ok: true,
+          json: async () => (options.role === 'coach'
+            ? { authenticated: true, role: 'coach', athlete_id: null }
+            : { authenticated: true, role: 'athlete', athlete_id: 'athlete-001' }),
+        } as Response;
+      }
+      if (url.includes('/api/pilot/coach/athletes')) {
+        return { ok: true, json: async () => ({ ok: true, items: ROSTER }) } as Response;
+      }
+      if (init?.method === 'GET') {
+        gets.push(url);
+        const listed = options.entries ? options.entries(stored) : [];
+        if (listed === null) return { ok: false, status: 503, json: async () => ({ ok: false }) } as Response;
+        return { ok: true, json: async () => ({ ok: true, entries: listed }) } as Response;
+      }
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      posts.push(body);
+      const answer = options.answer?.(body) ?? {};
+      if (answer.ok !== false) stored.push(body);
+      if (answer.lost) throw new TypeError('Failed to fetch');
+      return {
+        ok: answer.ok ?? true,
+        status: answer.status ?? (answer.ok === false ? 500 : 200),
+        json: async () => answer.payload ?? { ok: true },
+      } as Response;
+    }) as unknown as typeof fetch;
+    return render(<SparringTelemetryPage />);
+  }
+
+  /* The GET's view of what stored: the correctable kinds of each entry. */
+  function listFrom(stored: Array<Record<string, unknown>>) {
+    const listable = ['punch_attempted', 'punch_landed', 'punch_absorbed', 'punch_count', 'round_count', 'contact_rounds', 'active_time'];
+    const byContext = new Map<string, unknown[]>();
+    stored.filter((body) => listable.includes(String(body.kind))).forEach((body, index) => {
+      const context = String(body.contextId);
+      byContext.set(context, [...(byContext.get(context) ?? []), {
+        observationId: `obs-${index}`, kind: body.kind, value: body.value, unit: body.unit, dimensions: body.dimensions, observedAt: body.observedAt,
+      }]);
+    });
+    return [...byContext.entries()].map(([contextId, observations]) => ({ contextId, observedAt: at, observations }));
+  }
+
+  const logButton = () => screen.getByRole('button', { name: /Log This Session|Saving/ }) as HTMLButtonElement;
+  const status = () => screen.getByText((_, node) => node?.getAttribute('role') === 'status' && node.tagName === 'P'
+    && node.closest('aside') !== null);
+  const section = () => screen.getByRole('region', { name: 'Fix a number' });
+
+  async function ready() {
+    await waitFor(() => expect(logButton().disabled).toBe(false));
+  }
+
+  async function submit(container: HTMLElement) {
+    await ready();
+    fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+    await waitFor(() => expect(logButton().disabled).toBe(false));
+  }
+
+  async function openList() {
+    const show = () => within(section()).getByRole('button', { name: /Show recent entries|Loading/ }) as HTMLButtonElement;
+    await waitFor(() => expect(show().disabled).toBe(false));
+    fireEvent.click(show());
+    await waitFor(() => expect(show().disabled).toBe(false));
+  }
+
+  const entry = (rounds: number | null, contactRounds: number | null) => ({
+    contextId: 'sparring_1000',
+    observedAt: at,
+    observations: [
+      { observationId: 'obs-contact-rounds', kind: 'contact_rounds', value: contactRounds, unit: 'count', dimensions: { opponentStance: 'Orthodox' }, observedAt: at },
+      { observationId: 'obs-rounds', kind: 'round_count', value: rounds, unit: 'count', dimensions: { scope: 'session_total' }, observedAt: at },
+    ],
+  });
+
+  async function fix(values: Record<string, string>, options: Parameters<typeof install>[0]) {
+    install(options);
+    await openList();
+    fireEvent.click(await within(section()).findByRole('button', { name: 'Fix' }));
+    for (const [label, value] of Object.entries(values)) {
+      fireEvent.change(within(section()).getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(within(section()).getByRole('button', { name: 'Save fix' }));
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  describe('20H-F6: the person logging is told about a hold review', () => {
+    test('SPAR-2b: the athlete reads that a coach was asked to look, and that the entry is kept', async () => {
+      const { container } = install({
+        answer: (body) => (body.kind === 'contact_rounds'
+          ? { payload: { ok: true, holdReview: { raised: true, reason: 'contact_during_training_hold', scope: 'contact_only' } } }
+          : {}),
+      });
+      await submit(container);
+      expect(status().textContent).toBe(`Saved. ${HOLD_ATHLETE} What you wrote is kept -- do not put it in again.`);
+    });
+
+    test('SPAR-2b: a coach logging reads it about the athlete, after the clearance line when both were raised', async () => {
+      const { container } = install({
+        role: 'coach',
+        answer: () => ({ payload: { ok: true, holdReview: { raised: true }, safetyReview: { raised: true, lesson: 'Upload a physical.' } } }),
+      });
+      await screen.findByLabelText('Which athlete is this for');
+      fireEvent.change(screen.getByLabelText('Which athlete is this for'), { target: { value: 'ath-rosa' } });
+      await submit(container);
+      expect(status().textContent).toBe('Saved. There is no current medical clearance on file for this athlete, so your coach has been '
+        + `asked to look at it. ${HOLD_STAFF} What you wrote is kept -- do not put it in again. Upload a physical.`);
+    });
+
+    test('SPAR-2b: a save that did not finish still says it', async () => {
+      const { container } = install({
+        answer: (body) => (body.kind === 'focus_achieved'
+          ? { ok: false, status: 500 }
+          : { payload: { ok: true, holdReview: { raised: true } } }),
+      });
+      await submit(container);
+      expect(status().textContent).toMatch(/^Some of it saved, some did not/);
+      expect(status().textContent).toContain(HOLD_ATHLETE);
+    });
+
+    test('SPAR-2b: Fix a number says it after a correction that raised it', async () => {
+      await fix({ 'Rounds with contact': '5' }, {
+        entries: () => [entry(6, null)],
+        answer: () => ({ payload: { ok: true, holdReview: { raised: true } } }),
+      });
+      await within(section()).findByText(`Fixed. The old number stays on record as replaced. ${HOLD_ATHLETE}`);
+    });
+
+    test('SPAR-2b: no holdReview, no hold line', async () => {
+      const { container } = install();
+      await submit(container);
+      expect(status().textContent).toBe('Saved to your training record.');
+    });
+  });
+
+  describe('OBS-1 calculation.failed is shown', () => {
+    test('SPAR-2b: a log whose results did not run says so', async () => {
+      const { container } = install({
+        answer: (body) => (body.kind === 'round_count'
+          ? { payload: { ok: true, calculation: { failed: true, steps: ['auto_calculation'], message: 'The entry saved. Its calculations did not run.' } } }
+          : {}),
+      });
+      await submit(container);
+      expect(status().textContent).toBe(`Saved to your training record. ${NOT_RUN}`);
+    });
+
+    test('SPAR-2b: a fix names the step that failed', async () => {
+      await fix({ 'Rounds you finished': '4' }, {
+        entries: () => [entry(6, null)],
+        answer: () => ({ payload: { ok: true, calculation: { failed: true, steps: ['recalculation'] } } }),
+      });
+      await within(section()).findByText(`Fixed. The old number stays on record as replaced. ${RECALC_NOT_RUN}`);
+    });
+
+    test('SPAR-2b: a fix whose new calculations did not run says that', async () => {
+      await fix({ 'Rounds you finished': '4' }, {
+        entries: () => [entry(6, null)],
+        answer: () => ({ payload: { ok: true, calculation: { failed: true, steps: ['recalculation', 'auto_calculation'] } } }),
+      });
+      await within(section()).findByText(`Fixed. The old number stays on record as replaced. ${RECALC_NOT_RUN} ${NOT_RUN}`);
+    });
+  });
+
+  describe('21H-F1: contact rounds can be put back', () => {
+    test('SPAR-2b: after rounds were cleared and restored, contact rounds is filled in its own box', async () => {
+      await fix({ 'Rounds with contact': '6' }, { entries: () => [entry(6, null)] });
+      await within(section()).findByText(/^Fixed\./);
+      expect(posts).toEqual([
+        expect.objectContaining({ kind: 'contact_rounds', value: 6, supersedesObservationId: 'obs-contact-rounds', dimensions: { opponentStance: 'Orthodox' } }),
+      ]);
+    });
+
+    test('SPAR-2b: typed with the rounds, contact rounds goes first and the typed number wins', async () => {
+      await fix({ 'Rounds you finished': '4', 'Rounds with contact': '3' }, { entries: () => [entry(6, 6)] });
+      await within(section()).findByText(/^Fixed\./);
+      expect(posts.map((post) => [post.kind, post.value])).toEqual([['contact_rounds', 3], ['round_count', 4]]);
+    });
+
+    test('SPAR-2b: contact rounds above the rounds, or outside 1-12, is refused before anything is sent', async () => {
+      await fix({ 'Rounds with contact': '7' }, { entries: () => [entry(6, null)] });
+      await within(section()).findByText("Rounds with contact can't be more than the rounds you finished. Check those two numbers.");
+      fireEvent.change(within(section()).getByLabelText('Rounds with contact'), { target: { value: '13' } });
+      fireEvent.click(within(section()).getByRole('button', { name: 'Save fix' }));
+      await within(section()).findByText('Rounds with contact has to be between 1 and 12.');
+      expect(posts).toEqual([]);
+    });
+
+    test('SPAR-2b: a restricted athlete\'s raise is named and nothing else is lost', async () => {
+      await fix({ 'Rounds with contact': '6' }, {
+        entries: () => [entry(6, null)],
+        answer: () => ({ ok: false, status: 403, payload: { ok: false, code: 'MEDICAL_RESTRICTION' } }),
+      });
+      await within(section()).findByText(/^Nothing changed\. Contact rounds stay as they were: a USA Boxing medical restriction is on file/);
+    });
+
+    test('SPAR-2b: an entry with no contact rounds record shows no contact box', async () => {
+      install({ entries: () => [{ ...entry(6, null), observations: [entry(6, null).observations[1]] }] });
+      await openList();
+      fireEvent.click(await within(section()).findByRole('button', { name: 'Fix' }));
+      expect(within(section()).queryByLabelText('Rounds with contact')).toBeNull();
+    });
+  });
+
+  describe('21H-F3: a lost answer is read back before anything is said', () => {
+    test('SPAR-2b: a lost answer the read-back finds on record counts as saved', async () => {
+      const { container } = install({
+        answer: (body) => (body.kind === 'punch_attempted' ? { lost: true } : {}),
+        entries: listFrom,
+      });
+      await submit(container);
+      expect(status().textContent).toBe('Saved to your training record.');
+      expect(gets).toHaveLength(1);
+    });
+
+    test('SPAR-2b: all answers lost, some found: what is on record is said, and an open list is read again', async () => {
+      const { container } = install({ answer: () => ({ lost: true }), entries: listFrom });
+      await openList();
+      const before = gets.length;
+      await submit(container);
+      expect(status().textContent).toMatch(/^Some of it saved, some did not -- check your connection\. What went through is on your record\. Press Log This Session again/);
+      // The read-back, then the open list.
+      await waitFor(() => expect(gets.length).toBe(before + 2));
+      await within(section()).findByRole('button', { name: 'Fix' });
+      // The retry sends only what was not found: the kinds the read cannot list.
+      const firstTry = posts.length;
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(posts.length).toBeGreaterThan(firstTry));
+      await waitFor(() => expect(logButton().disabled).toBe(false));
+      const listable = ['punch_attempted', 'punch_landed', 'punch_absorbed', 'punch_count', 'round_count', 'contact_rounds', 'active_time'];
+      expect(posts.slice(firstTry).filter((post) => listable.includes(String(post.kind)))).toEqual([]);
+      expect(new Set(posts.slice(firstTry).map((post) => post.contextId))).toEqual(new Set([posts[0].contextId]));
+    });
+
+    test('SPAR-2b: nothing found is "Nothing saved"', async () => {
+      const { container } = install({ answer: () => ({ lost: true, ok: false }), entries: () => [] });
+      await submit(container);
+      expect(status().textContent).toBe('Nothing saved. None of this got through -- check your connection and put it in again.');
+    });
+
+    test('SPAR-2b: a read-back that fails says it could not be checked, and the retry is the same entry', async () => {
+      const { container } = install({ answer: () => ({ lost: true }), entries: () => null });
+      await submit(container);
+      expect(status().textContent).toBe('No answer came back, and the record could not be checked. Press Log This Session again '
+        + 'without changing anything: a number that did save is not saved twice.');
+      const firstTry = posts.length;
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(posts.length).toBe(firstTry * 2));
+      expect(posts.slice(firstTry).map((post) => post.idempotencyKey)).toEqual(posts.slice(0, firstTry).map((post) => post.idempotencyKey));
+    });
+
+    test('SPAR-2b: a fix whose answer was lost says to check the list, which is read again', async () => {
+      await fix({ 'Rounds you finished': '4' }, { entries: () => [entry(6, null)], answer: () => ({ lost: true }) });
+      await within(section()).findByText('No answer came back for that fix. The numbers below are what is on record now; check them before fixing again.');
+      expect(gets).toHaveLength(2);
     });
   });
 });
