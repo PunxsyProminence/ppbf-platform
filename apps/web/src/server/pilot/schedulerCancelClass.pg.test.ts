@@ -1370,6 +1370,33 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
         callAs('acct-coach-2', 'coach');
         expect(await readClasses()).toEqual([classId, CLASS_ID].sort());
 
+        // (a) and (b) for another family: a guardian linked only to the other
+        // athlete neither sees it nor books their child onto it, and neither
+        // does that athlete themself.
+        await client.query(
+          `insert into pilot.parents (organization_id, parent_id, account_id, full_name) values ($1, 'parent-other', $2, 'Other Guardian')`,
+          [ORG_ID, PARENT_ACCOUNT_ID],
+        );
+        await client.query(
+          `insert into pilot.guardian_links (organization_id, parent_id, athlete_id, relationship_to_athlete) values ($1, 'parent-other', $2, 'parent')`,
+          [ORG_ID, OTHER_ATHLETE_ID],
+        );
+        callAs(PARENT_ACCOUNT_ID, 'parent');
+        expect(await readClasses()).toEqual([CLASS_ID]);
+        expect(await post({ action: 'register_class', class_id: classId, athlete_id: OTHER_ATHLETE_ID }))
+          .toEqual({ status: 409, body: { error: 'This is a private session. It takes no other bookings.' } });
+        callAs('acct-athlete-2', 'athlete', OTHER_ATHLETE_ID);
+        expect(await post({ action: 'register_class', class_id: classId }))
+          .toEqual({ status: 409, body: { error: 'This is a private session. It takes no other bookings.' } });
+        // The control: the same guardian books the same child onto the ordinary class.
+        callAs(PARENT_ACCOUNT_ID, 'parent');
+        expect((await post({ action: 'register_class', class_id: CLASS_ID, athlete_id: OTHER_ATHLETE_ID })).status).toBe(200);
+        await client.query(
+          `delete from pilot.scheduler_registrations where organization_id = $1 and class_id = $2 and athlete_id = $3`,
+          [ORG_ID, CLASS_ID, OTHER_ATHLETE_ID],
+        );
+        callAs('acct-coach-2', 'coach');
+
         // (a) A coach cannot book another athlete onto it.
         expect(await post({ action: 'register_class', class_id: classId, athlete_id: OTHER_ATHLETE_ID }))
           .toEqual({ status: 409, body: { error: 'This is a private session. It takes no other bookings.' } });

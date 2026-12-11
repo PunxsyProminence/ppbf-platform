@@ -354,6 +354,17 @@ describe('a private session stays with the approved athlete and coach (Q3 = A)',
     ]);
   });
 
+  test('(b) a guardian of two children sees each child\'s private session', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal('parent', { accountId: 'acct-parent' }));
+    (guardianAthleteIds as jest.Mock).mockResolvedValue(['ath-1', 'ath-2']);
+
+    expect((await classIds()).map((row) => [row.class_id, row.coaching_request_id])).toEqual([
+      ['class-private', 'req-1'],
+      ['class-open', null],
+      ['class-private-2', 'req-2'],
+    ]);
+  });
+
   test('(b) an athlete sees only their own private session; one with no athlete id sees none', async () => {
     mockRequirePrincipal.mockResolvedValue(principal('athlete', { accountId: 'acct-ath-2', athleteId: 'ath-2' }));
     expect((await classIds()).map((row) => row.class_id)).toEqual(['class-open', 'class-private-2']);
