@@ -219,4 +219,24 @@ describe('REREAD-4: the symptom check on return', () => {
     expect(screen.getByText('Today\u2019s check could not be read.')).toBeInTheDocument();
     expect(screen.queryByText(AFTER_Q)).toBeNull();
   });
+
+  test('a return read that started before a save never undoes the save', async () => {
+    const view = today({ next_day_due: true });
+    let release: (r: Response) => void = () => {};
+    let hold = false;
+    global.fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return respond({ item: { symptoms: ['headache'] }, protocol_text: '', recipient_role: 'coach' });
+      if (hold) return new Promise<Response>((resolve) => { release = resolve; });
+      return respond(view);
+    }) as unknown as typeof fetch;
+    await renderCheck('next_day');
+    hold = true;
+    await comeBack();
+    fireEvent.click(screen.getByRole('button', { name: `${NEXT_Q} Headache` }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
+    expect(await screen.findByText('You said: Headache.')).toBeInTheDocument();
+    // The older answer (still "due, nothing said") lands after the save.
+    await act(async () => { release(respond(view)); });
+    expect(screen.getByText('You said: Headache.')).toBeInTheDocument();
+  });
 });

@@ -81,11 +81,15 @@ export default function SparringSymptomCheck({
   // read keeps what was read.
   const [readFailed, setReadFailed] = useState(false);
   const haveGoodRead = useRef(false);
+  // Reads are numbered, and a save takes a number too: an older read never lands over a newer
+  // answer or over a save that finished after it began.
+  const newest = useRef(0);
   const read = useCallback(async (signal: AbortSignal) => {
+    const mine = ++newest.current;
     const response = await fetch(`${apiBase()}/api/pilot/athlete/sparring-symptoms`, { credentials: 'include', signal }).catch(() => null);
-    if (signal.aborted) return;
+    if (signal.aborted || newest.current !== mine) return;
     const view = response?.ok ? ((await response.json().catch(() => null)) as TodayView | null) : null;
-    if (signal.aborted) return;
+    if (signal.aborted || newest.current !== mine) return;
     if (view) {
       haveGoodRead.current = true;
       setReadFailed(false);
@@ -130,6 +134,9 @@ export default function SparringSymptomCheck({
         return;
       }
       const payload = (await response.json()) as { item: ReportView; protocol_text: string; recipient_role: string };
+      newest.current += 1;
+      haveGoodRead.current = true;
+      setReadFailed(false);
       setToday((current) => {
         if (!current) return current;
         const settings = { protocol_text: payload.protocol_text, recipient_role: payload.recipient_role };

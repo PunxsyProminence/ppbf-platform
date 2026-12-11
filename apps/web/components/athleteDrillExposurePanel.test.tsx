@@ -189,4 +189,14 @@ describe('REREAD-4: the drill exposure panel on return', () => {
     expect(screen.getByText('Total: 7 rounds')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('could not be read');
   });
+
+  test('a failed read for a window the coach just chose does not leave the old window\'s totals up', async () => {
+    const fetchMock = installFetch(payload());
+    await renderPanel();
+    expect(await screen.findByText('Total: 7 rounds')).toBeTruthy();
+    fetchMock.mockImplementation(async () => ({ ok: false, status: 500, json: async () => ({}) }));
+    await act(async () => { fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-09-01' } }); });
+    expect(screen.queryByText('Total: 7 rounds')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain('could not be read');
+  });
 });

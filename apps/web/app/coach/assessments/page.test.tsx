@@ -807,4 +807,23 @@ describe('REREAD-4: the page\'s history and open requests on return', () => {
     await comeBack();
     expect(await screen.findByText('Retest sprint')).toBeTruthy();
   });
+
+  test('a return re-read waits while the first load is in flight, so a failing one cannot hide it', async () => {
+    let release: () => void = () => {};
+    holdAna = new Promise<void>((resolve) => { release = resolve; });
+    render(<CoachAssessmentsPage />);
+    await act(async () => {});
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('Which athlete'), { target: { value: 'ath-1' } });
+    });
+    holdAna = null; // the first load keeps waiting on the promise it already holds
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('/coach/assessments?athlete_id=ath-1')
+        ? ({ ok: false, status: 500, json: async () => ({}) }) as Response
+        : answer(input, init));
+    await comeBack();
+    await act(async () => { release(); });
+    expect(await screen.findAllByText(/41\.5/)).not.toHaveLength(0);
+  });
 });

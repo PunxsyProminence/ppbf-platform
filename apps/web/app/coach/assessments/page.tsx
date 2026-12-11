@@ -206,6 +206,9 @@ export default function CoachAssessmentsPage() {
   // Each history read is numbered too: only the newest for the chosen athlete may set state, so a
   // slow read begun before a save or a return never lands over the newer one (REREAD-4).
   const latestHistory = useRef(0);
+  // Non-quiet loads in flight. A return re-read waits its turn (skips) while one is, so it can
+  // never supersede a first load and then fail, leaving the screen saying "unavailable".
+  const loudLoads = useRef(0);
 
   /** `quiet` is a re-read on return: no loading state, and a failure keeps the history on screen. */
   const loadAthlete = useCallback(async (id: string, quiet = false): Promise<boolean> => {
@@ -214,8 +217,12 @@ export default function CoachAssessmentsPage() {
       setDataState('idle');
       return true;
     }
+    if (quiet && loudLoads.current > 0) return true;
     const request = ++latestHistory.current;
-    if (!quiet) setDataState('loading');
+    if (!quiet) {
+      loudLoads.current += 1;
+      setDataState('loading');
+    }
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/coach/assessments?athlete_id=${encodeURIComponent(id)}`,
@@ -239,6 +246,8 @@ export default function CoachAssessmentsPage() {
       setData(null);
       setDataState('unavailable');
       return false;
+    } finally {
+      if (!quiet) loudLoads.current -= 1;
     }
   }, []);
 
