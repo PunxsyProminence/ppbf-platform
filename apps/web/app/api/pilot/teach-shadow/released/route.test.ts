@@ -88,9 +88,11 @@ test.each(['athlete', 'parent', 'volunteer', 'staff', 'board', 'platform_owner']
   },
 );
 
-test('a coach sees only what they uploaded', async () => {
+test('the home list (no scope): a coach sees only what they uploaded, because it is the archive list', async () => {
   // Scoped to who may ACT: archive enforces the same rule server-side, so a
-  // wider list would be a queue of buttons that return 404.
+  // wider list would be a queue of buttons that return 404. The cutter's list
+  // is the whole gym (17G-F10, Jason 2026-12-10: "A: All coaches' footage
+  // (Recommended)"), asked for with scope=gym; see the cases below.
   mockRequirePrincipal.mockResolvedValueOnce(principal({ accountId: 'coach-7' }));
   mockQuery.mockResolvedValueOnce([]);
 
@@ -110,6 +112,81 @@ test('an organization admin sees the whole gym, because they can archive any of 
   const [sql, params] = mockQuery.mock.calls[0]!;
   expect(String(sql)).not.toContain('uploaded_by_account_id');
   expect(params[0]).toBe('org-1');
+});
+
+/*
+ * SHADOW-1 17G-F10 (Jason, 2026-12-10: "A: All coaches' footage
+ * (Recommended)"): the cutter lists all released teaching footage in the gym,
+ * not only the coach's own uploads. OVERWATCH GO on #2561: ready rows only, an
+ * unknown scope is a 400, and the home list and archive authority are unchanged.
+ */
+describe('the cut list, scope=gym (17G-F10)', () => {
+  const GYM = 'http://localhost/api/pilot/teach-shadow/released?scope=gym';
+
+  test.each(['coach', 'organization_admin'] as const)(
+    'a %s gets the whole gym\'s ready teaching footage, organization from the session',
+    async (role) => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role, accountId: 'coach-7', organizationId: 'org-1' }));
+      mockQuery.mockResolvedValueOnce([releasedRow({ video_session_id: 'vs-other-coach' })]);
+
+      const response = await GET(request(GYM));
+
+      expect(response.status).toBe(200);
+      const [sql, params] = mockQuery.mock.calls[0]!;
+      const text = String(sql);
+      expect(text).not.toContain('uploaded_by_account_id');
+      expect(params).not.toContain('coach-7');
+      expect(params[0]).toBe('org-1');
+      expect(text).toContain('v.organization_id = $1');
+      expect(text).toContain('capture_take_id is not null');
+      expect(text).toContain("v.status = 'ready'");
+      expect(text).not.toContain("'archived'");
+      const body = await response.json();
+      expect(body.items.map((item: { video_session_id: string }) => item.video_session_id)).toEqual(['vs-other-coach']);
+    },
+  );
+
+  test('the organization cannot be widened by the caller', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ organizationId: 'org-1' }));
+    mockQuery.mockResolvedValueOnce([]);
+
+    await GET(request(`${GYM}&organization_id=org-2&organizationId=org-2`));
+
+    const [, params] = mockQuery.mock.calls[0]!;
+    expect(params[0]).toBe('org-1');
+    expect(params).not.toContain('org-2');
+  });
+
+  test.each(['athlete', 'parent', 'volunteer', 'staff', 'board', 'platform_owner'])(
+    'a %s is still refused, and nothing is read',
+    async (role) => {
+      mockRequirePrincipal.mockResolvedValueOnce(principal({ role: role as PilotPrincipal['role'] }));
+
+      expect((await GET(request(GYM))).status).toBe(403);
+      expect(mockQuery).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each(['all', 'mine', 'GYM', ''])('scope=%s is a 400 and nothing is read', async (scope) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal());
+
+    const response = await GET(request(`http://localhost/api/pilot/teach-shadow/released?scope=${scope}`));
+
+    expect(response.status).toBe(400);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  test('without scope the home list is unchanged: ready and archived rows, a coach held to their own uploads', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal({ accountId: 'coach-7' }));
+    mockQuery.mockResolvedValueOnce([]);
+
+    await GET(request());
+
+    const [sql, params] = mockQuery.mock.calls[0]!;
+    expect(String(sql)).toContain("('ready', 'archived')");
+    expect(String(sql)).toContain('uploaded_by_account_id');
+    expect(params).toContain('coach-7');
+  });
 });
 
 test('only teaching footage is listed, and only once it is in circulation', async () => {

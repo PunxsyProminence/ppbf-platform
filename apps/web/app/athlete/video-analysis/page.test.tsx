@@ -233,6 +233,68 @@ describe("what SHADOW noticed, on the athlete's film screen (F-005)", () => {
 });
 
 /*
+ * SHADOW-1 17F-F6 (Jason, 2026-12-10: "A: Yes, accepted only (Recommended)"):
+ * the Film Study observations a coach accepted reach the athlete here. The
+ * server sends only accepted ones, to this athlete only (shadowReadModels).
+ */
+describe("a coach's accepted Film Study notes, on the athlete's film screen (17F-F6)", () => {
+  const filmNote = (overrides: Record<string, unknown> = {}) => ({
+    id: 'film-study-prop-1',
+    source: 'film_study',
+    label: 'Hands drop after the jab.',
+    entity_type: null,
+    entity_id: null,
+    review_state: 'approved',
+    created_at: '2026-12-01T10:00:00Z',
+    ...overrides,
+  });
+
+  test('an accepted note shows under What SHADOW noticed, with the agreed line', async () => {
+    global.fetch = mockFetch({ observations: [filmNote()] }) as unknown as typeof fetch;
+    render(<AthleteVideoAnalysisPage />);
+
+    await screen.findByText('Hands drop after the jab.');
+    expect(screen.getByText('A coach looked at it and agreed.')).toBeTruthy();
+    expect(screen.queryByText('Nothing noticed yet.')).toBeNull();
+  });
+
+  test('a one-word accepted note is kept; a system event name beside it is still left off', async () => {
+    global.fetch = mockFetch({
+      observations: [
+        filmNote({ label: 'Balanced.' }),
+        { id: 'obs-1', source: 'event', label: 'SHADOW_AUDIT_LOGIN_ACCOUNT', entity_type: null, entity_id: null, review_state: 'unknown', created_at: '2026-12-02T12:00:00Z' },
+      ],
+    }) as unknown as typeof fetch;
+    render(<AthleteVideoAnalysisPage />);
+
+    await screen.findByText('Balanced.');
+    expect(screen.queryByText('SHADOW_AUDIT_LOGIN_ACCOUNT')).toBeNull();
+  });
+
+  test('with consent withdrawn, the accepted note still shows and the video still will not play (OVERWATCH Q1 A, #2561)', async () => {
+    global.fetch = mockFetch({
+      observations: [filmNote()],
+      openVideo: () => ({
+        ok: false,
+        status: 409,
+        json: async () => ({
+          error: "Blocked: 1 of this athlete's guardians has withdrawn media consent.",
+          code: 'GUARDIAN_CONSENT_WITHDRAWN',
+        }),
+      }) as Response,
+    }) as unknown as typeof fetch;
+    render(<AthleteVideoAnalysisPage />);
+
+    await screen.findByText('Hands drop after the jab.');
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+
+    await screen.findByText("Blocked: 1 of this athlete's guardians has withdrawn media consent.");
+    expect(screen.getByText('Hands drop after the jab.')).toBeTruthy();
+    expect(document.querySelector('video')).toBeNull();
+  });
+});
+
+/*
  * LANE AS-8, ATH-25 (Overwatch Q8 A on #2020). The way back is at the top, as
  * My Progression and the Sparring Log have it, and the foot link stays.
  * Opening a round brings the player into view -- it is drawn above the list,

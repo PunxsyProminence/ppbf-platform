@@ -29,7 +29,11 @@ jest.mock('next/link', () => ({
   ),
 }));
 
-const RELEASED_URL = '/api/pilot/teach-shadow/released';
+/* The cutter's list is the whole gym's released footage (SHADOW-1 17G-F10;
+   Jason, 2026-12-10: "A: All coaches' footage (Recommended)"), asked for with
+   scope=gym, at the route's ceiling of 100 rows. Matched exactly, so a read
+   without either is an unexpected request. */
+const RELEASED_URL = '/api/pilot/teach-shadow/released?scope=gym&limit=100';
 const PROJECTS_URL = '/api/pilot/calibration/projects';
 const CLIPS_URL = '/api/pilot/calibration/clips';
 const STREAM_URL = (id: string) => `/api/pilot/teach-shadow/footage/${id}/stream`;
@@ -166,6 +170,18 @@ test('the footage plays through teaching\'s own door, never the Film Study route
 
   await waitFor(() => { expect(requestedUrls(fetchMock)).toContain(STREAM_URL('vs-live')); });
   expect(requestedUrls(fetchMock).some((url) => url.startsWith('/api/pilot/video/'))).toBe(false);
+});
+
+test('the footage list is asked for with scope=gym and limit=100, the whole gym\'s footage, and never without them (17G-F10)', async () => {
+  const fetchMock = mockFetch({
+    released: () => jsonResponse({ ok: true, items: [{ ...FOOTAGE_LIVE, file_name: 'another-coach-take.webm' }] }),
+  });
+  render(<CutStudyClipPage />);
+
+  await screen.findByText('another-coach-take.webm');
+  const released = requestedUrls(fetchMock).filter((url) => url.startsWith('/api/pilot/teach-shadow/released'));
+  expect(released.length).toBeGreaterThan(0);
+  expect(released.every((url) => url === RELEASED_URL)).toBe(true);
 });
 
 test('archived footage is not offered, because it can only be refused', async () => {
