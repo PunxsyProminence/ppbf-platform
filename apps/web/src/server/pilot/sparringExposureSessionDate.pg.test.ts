@@ -88,6 +88,7 @@ let sparringSql: string;
 let sessionDateSql: string;
 let contactStageSql: string;
 let sparringIncidentsSql: string;
+let sparringVoidSql: string;
 let stopRuleSchemaSql: string;
 let applyActivityLog: ApplyFn;
 let applySparring: ApplyFn;
@@ -172,6 +173,7 @@ async function freshDatabase(name: string, options: { sessionDate?: boolean } = 
     // and sparringIncidentsMigration.pg.test.ts.
     await client.query(contactStageSql);
     await client.query(sparringIncidentsSql);
+    await client.query(sparringVoidSql);
   }
   activeClient = client;
   return client;
@@ -233,6 +235,8 @@ beforeAll(async () => {
   sessionDateSql = await read('pilot_slice_postgres_sparring_exposure_session_date_migration.sql');
   contactStageSql = await read('pilot_slice_postgres_sparring_exposure_contact_stage_migration.sql');
   sparringIncidentsSql = await read('pilot_slice_postgres_sparring_incidents_migration.sql');
+  // SPAR-3: the module reads the void columns on every row.
+  sparringVoidSql = await read('pilot_slice_postgres_sparring_exposure_void_migration.sql');
   // pilot.universal_stop_rules, built the way drillLibraryV3.pg.test.ts builds
   // it: the content-import migration and what it refuses to run without, in
   // the workflow's `all` order.

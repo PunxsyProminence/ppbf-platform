@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 
-import { GET, POST } from './route';
+import { GET, PATCH, POST } from './route';
 import { sparringExposureNotes } from '@/src/server/pilot/appNotes';
 import { readCapForEntry } from '@/src/server/pilot/athleteContactCaps';
 import { queryOne } from '@/src/server/pilot/db';
@@ -13,6 +13,8 @@ import {
   listActiveUniversalStopRules,
   listSparringExposure,
   recordSparringExposure,
+  sparringExposureAthlete,
+  voidSparringExposure,
 } from '@/src/server/pilot/sparringExposure';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 
@@ -64,6 +66,9 @@ jest.mock('@/src/server/pilot/sparringExposure', () => ({
   listSparringExposure: jest.fn(),
   getSparringExposureCounts: jest.fn(),
   listActiveUniversalStopRules: jest.fn(),
+  // SPAR-3 (22F-F5): the void's lookup and write; their SQL is proven in sparringExposureVoid.pg.test.ts.
+  sparringExposureAthlete: jest.fn(),
+  voidSparringExposure: jest.fn(),
   // The day the medical restriction note and the P14 notes are read for
   // (lane P22b, BB2-12); a plain function so a mock reset never turns it
   // into undefined. mockEntryDay stands in for an activity-linked entry.
@@ -878,5 +883,63 @@ describe('an entry sent with a request key (P3, lane SAVEFAIL-P3)', () => {
   test('200 characters is kept', async () => {
     expect((await POST(postRequest({ ...VALID_BODY, request_key: 'k'.repeat(200) }))).status).toBe(201);
     expect(mockRecord).toHaveBeenCalledWith(expect.objectContaining({ requestKey: 'k'.repeat(200) }));
+  });
+});
+
+// SPAR-3 PR a (22F-F5): marking a segment entered in error. Every role but a
+// gym admin is refused by the session's role before anything is read; the
+// lookup is the caller's own gym; no standing on the segment's athlete is the
+// same 404 as no segment.
+describe('PATCH /api/pilot/coach/sparring-exposure (void)', () => {
+  const mockAthleteOf = sparringExposureAthlete as jest.Mock;
+  const mockVoid = voidSparringExposure as jest.Mock;
+  const patchRequest = (body: unknown) => new NextRequest('http://localhost/api/pilot/coach/sparring-exposure', {
+    method: 'PATCH', body: JSON.stringify(body), headers: { 'content-type': 'application/json' },
+  });
+
+  beforeEach(() => {
+    mockAthleteOf.mockImplementation(async (org: string, id: string) => (org === ORG && id === 'e1' ? 'ath-kid'
+      : org === ORG && id === 'e-gone' ? 'ath-gone' : null));
+    mockVoid.mockImplementation(async (input: Record<string, unknown>) => ({ exposure_id: input.exposureId, voided_at: 'now' }));
+  });
+
+  test.each(['coach', 'athlete', 'parent', 'platform_owner', 'board', 'volunteer'] as const)(
+    'role %s is refused before anything is read', async (role) => {
+      mockRequirePrincipal.mockResolvedValue(principal(role, `acct-${role}`));
+      expect((await PATCH(patchRequest({ exposure_id: 'e1', reason: 'wrong' }))).status).toBe(403);
+      expect(mockAthleteOf).not.toHaveBeenCalled();
+      expect(mockVoid).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([['organization_admin', ORG_ADMIN], ['admin', LEGACY_ADMIN]] as const)(
+    'a gym admin (%s) voids in their own gym, as themselves, with the reason trimmed', async (role, who) => {
+      mockRequirePrincipal.mockResolvedValue(who);
+      const response = await PATCH(patchRequest({ exposure_id: 'e1', reason: '  Wrong member  ' }));
+      expect(response.status).toBe(200);
+      expect(mockAthleteOf).toHaveBeenCalledWith(ORG, 'e1');
+      expect(mockVoid).toHaveBeenCalledWith({
+        organizationId: ORG, exposureId: 'e1', reason: 'Wrong member', actorAccountId: who.accountId, actorRole: role,
+      });
+    },
+  );
+
+  test("another gym's admin, no segment, and a deleted athlete's segment are one 404 and write nothing", async () => {
+    mockRequirePrincipal.mockResolvedValue(OTHER_GYM_ADMIN);
+    expect((await PATCH(patchRequest({ exposure_id: 'e1', reason: 'wrong' }))).status).toBe(404);
+    expect(mockAthleteOf).toHaveBeenCalledWith(OTHER_ORG, 'e1');
+    mockRequirePrincipal.mockResolvedValue(ORG_ADMIN);
+    expect((await PATCH(patchRequest({ exposure_id: 'nope', reason: 'wrong' }))).status).toBe(404);
+    expect((await PATCH(patchRequest({ exposure_id: 'e-gone', reason: 'wrong' }))).status).toBe(404);
+    expect(mockVoid).not.toHaveBeenCalled();
+  });
+
+  test('a missing or blank reason, a missing id and any other field are 400 and write nothing', async () => {
+    mockRequirePrincipal.mockResolvedValue(ORG_ADMIN);
+    for (const body of [{ exposure_id: 'e1' }, { exposure_id: 'e1', reason: '   ' }, { reason: 'wrong' },
+      { exposure_id: 'e1', reason: 'wrong', organization_id: OTHER_ORG }]) {
+      expect((await PATCH(patchRequest(body))).status).toBe(400);
+    }
+    expect(mockVoid).not.toHaveBeenCalled();
   });
 });

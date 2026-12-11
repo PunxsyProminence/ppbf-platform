@@ -519,10 +519,15 @@ export async function getSparringIncidentForPartnerWrite(
   );
 }
 
-/** The athlete a segment belongs to, in this gym; null when there is no such segment. */
+/**
+ * The athlete a segment belongs to, in this gym; null when there is no such
+ * segment. A segment marked entered in error (SPAR-3) reads as no segment, so
+ * no new incident is recorded on it; incidents recorded before the void keep
+ * their own record and their own void.
+ */
 export async function sparringSegmentAthlete(organizationId: string, exposureId: string): Promise<string | null> {
   const row = await queryOne<{ athlete_id: string }>(
-    'select athlete_id from pilot.sparring_exposure where organization_id = $1 and exposure_id = $2',
+    'select athlete_id from pilot.sparring_exposure where organization_id = $1 and exposure_id = $2 and voided_at is null',
     [organizationId, exposureId],
   );
   return row?.athlete_id ?? null;
