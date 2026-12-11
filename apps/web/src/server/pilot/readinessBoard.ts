@@ -1,4 +1,5 @@
 import { query } from './db';
+import { isReadinessValueInContract } from './readinessProvenance';
 
 // The per-athlete readiness feed for the coach floor (register module 169).
 // Wires the scores stored in pilot.readiness to the CoachWorkspace roster,
@@ -30,7 +31,8 @@ import { query } from './db';
 // * Only a FRESH reading counts. A GREEN from three days ago shown as
 //   today's state is false reassurance -- the exact bug the UNKNOWN default
 //   exists to prevent. Anything older than the window is simply absent.
-// * Athletes with no fresh reading are OMITTED from the result; the client
+// * Athletes with no fresh reading -- or whose latest fresh reading is outside
+//   the 1-10 range, which is not a reading -- are OMITTED from the result; the client
 //   keeps them UNKNOWN. This module never emits UNKNOWN itself, so a missing
 //   row can never be confused with a measured one.
 
@@ -78,14 +80,24 @@ export interface ReadinessBoardEntry {
 // module's database import into the browser bundle.
 export { isReadinessMethodValidated } from './readinessProvenance';
 
-export function readinessStatusForScore(score: number): ReadinessBoardStatus {
+/** The triage colour for a score, or null when the score is outside the 1-10
+ * input contract (isReadinessValueInContract: finite, 1..10). A stored 0 used
+ * to read RED and 1e9 GREEN (REVIEW-3P 19A-F9); a number the platform cannot
+ * interpret gets no colour at all. */
+export function readinessStatusForScore(score: number): ReadinessBoardStatus | null {
+  if (!isReadinessValueInContract(score)) return null;
   if (score >= READINESS_GREEN_MIN) return 'GREEN';
   if (score >= READINESS_YELLOW_MIN) return 'YELLOW';
   return 'RED';
 }
 
 /** Latest fresh reading per athlete, mapped to a triage color. Athletes with
- * no fresh reading do not appear. */
+ * no fresh reading do not appear, and neither does an athlete whose LATEST
+ * fresh reading is outside the 1-10 range: the client keeps them UNKNOWN. The
+ * range is applied after the latest row is chosen, not in the SQL, so an
+ * older in-range reading never stands in for a newer uninterpretable one.
+ * The stored row is untouched (readinessProvenance.ts: legacy rows are
+ * preserved, not rewritten). */
 export async function getReadinessBoard(
   organizationId: string,
   athleteIds: string[],
@@ -112,17 +124,19 @@ export async function getReadinessBoard(
     [organizationId, athleteIds, READINESS_FRESHNESS_HOURS],
   );
 
-  return rows.map((row) => {
+  return rows.flatMap((row) => {
     const score = Number(row.score);
-    return {
+    const status = readinessStatusForScore(score);
+    if (status === null) return [];
+    return [{
       athlete_id: row.athlete_id,
-      status: readinessStatusForScore(score),
+      status,
       score,
       measured_at: row.measured_at,
       method: row.method,
       reliability_status: row.reliability_status,
       validity_status: row.validity_status,
       evidence_class: row.evidence_class,
-    };
+    }];
   });
 }

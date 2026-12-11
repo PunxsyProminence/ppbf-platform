@@ -8317,7 +8317,7 @@
     "id": "app/api/pilot/coach/readiness-board/route.ts#GET",
     "method": "GET",
     "path": "/api/pilot/coach/readiness-board",
-    "gate": "requirePrincipal + requireRole([coach,organization_admin,admin]); athlete set = athleteIdsForCoach (coach) or organizationActionableRoster (admin)",
+    "gate": "requirePrincipal + requireRole([coach,organization_admin,admin]); athlete set = organizationActionableRoster (coach and admin, the principal's own organization)",
     "rolesAdmitted": [
       "coach",
       "organization_admin",
@@ -8329,14 +8329,13 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Readiness check-in feed scoped to athleteIdsForCoach for coaches (readiness-board/route.ts:72-80), whole live roster for admin.",
+    "notes": "Readiness feed over every live athlete of the principal's own organization, for coach and admin alike (OD-2026-10-11-007; READYBOARD-1 18H-F3). A latest score outside 1-10 is omitted, never banded (19A-F9).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
       ],
       "authorizationGates": [
-        "requireRole",
-        "athleteIdsForCoach"
+        "requireRole"
       ],
       "roleLiterals": [
         "admin,coach,organization_admin"

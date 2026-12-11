@@ -2683,6 +2683,99 @@ describe('background session types via the job worker', () => {
       && Array.isArray(params) && params.includes('<state:queued>'))).toBe(true);
   });
 
+  /* SHADOW-1 17E-F2 (Overwatch GO, Q1 A): the turns a background job carries
+     are the ones the inline path would send for the same question -- read at
+     ask time, from the asker's own requested conversation, and from no other. */
+  describe('background Heavy Bag: the turns the job carries', () => {
+    const OWN_CONVERSATION = '00000000-0000-4000-8000-000000000001';
+
+    function storedTurn(messageId: string, role: 'user' | 'assistant', content: string) {
+      return {
+        messageId,
+        role,
+        content,
+        responseState: role === 'assistant' ? 'ok' as const : null,
+        evidenceTier: role === 'assistant' ? 'EMERGING' as const : null,
+        handoff: null,
+        createdAt: new Date().toISOString(),
+      };
+    }
+
+    beforeEach(() => {
+      mockIsShadowWorkerEnabled.mockReturnValue(true);
+      mockAppendUserMessage.mockResolvedValue('user-msg-1');
+      mockExecuteHeavyBagAsync.mockResolvedValue({
+        mode: 'async',
+        jobId: 'job-hb-turns',
+        routing: {} as never,
+        sessionType: 'heavy_bag',
+      });
+    });
+
+    test('a follow-up queues the turns of the asker\'s own conversation, read for that asker and that conversation only', async () => {
+      mockResolveConversation.mockResolvedValue(OWN_CONVERSATION);
+      mockLoadConversationMessages.mockResolvedValueOnce([
+        storedTurn('00000000-0000-4000-8000-000000000010', 'user', 'Explain the first drill.'),
+        storedTurn('00000000-0000-4000-8000-000000000011', 'assistant', 'The first answer was safely stored.'),
+      ]);
+
+      const response = await POST(postRequest({
+        message: 'Build the next six weeks from that.',
+        sessionType: 'heavy_bag',
+        preferAsync: true,
+        conversationId: OWN_CONVERSATION,
+      }));
+
+      expect(response.status).toBe(200);
+      expect(mockLoadConversationMessages).toHaveBeenCalledTimes(1);
+      expect(mockLoadConversationMessages).toHaveBeenCalledWith(expect.objectContaining({
+        actor: expect.objectContaining({ accountId: 'account-1', organizationId: 'org-session' }),
+        conversationId: OWN_CONVERSATION,
+        limit: 10,
+      }));
+      expect(mockExecuteHeavyBagAsync).toHaveBeenCalledTimes(1);
+      const queued = mockExecuteHeavyBagAsync.mock.calls[0][0];
+      // The job is bound to the conversation the turns were read from.
+      expect(queued.conversationId).toBe(OWN_CONVERSATION);
+      expect(queued.userId).toBe('account-1');
+      expect(queued.organizationId).toBe('org-session');
+      // Role and text only: no stored ids, states or tiers ride along.
+      expect(queued.conversationHistory).toEqual([
+        { role: 'user', content: 'Explain the first drill.' },
+        { role: 'assistant', content: 'The first answer was safely stored.' },
+      ]);
+    });
+
+    test('a new conversation queues no turns and reads none', async () => {
+      await POST(postRequest({
+        message: 'Build a six-week plan from what you know.',
+        sessionType: 'heavy_bag',
+        preferAsync: true,
+      }));
+
+      expect(mockLoadConversationMessages).not.toHaveBeenCalled();
+      expect(mockExecuteHeavyBagAsync).toHaveBeenCalledWith(expect.objectContaining({
+        conversationId: 'conversation-1',
+        conversationHistory: [],
+      }));
+    });
+
+    test('a conversation that is not the asker\'s is refused before anything is queued', async () => {
+      mockLoadConversationMessages.mockRejectedValue(new Error('SHADOW_CONVERSATION_NOT_FOUND'));
+
+      const response = await POST(postRequest({
+        message: 'Build the next six weeks from that.',
+        sessionType: 'heavy_bag',
+        preferAsync: true,
+        conversationId: '00000000-0000-4000-8000-000000000099',
+      }));
+
+      expect(response.status).toBe(404);
+      expect(mockExecuteHeavyBagAsync).not.toHaveBeenCalled();
+      expect(mockAppendUserMessage).not.toHaveBeenCalled();
+    });
+  });
+
   test('background Heavy Bag: an educationally-framed high-risk question never queues', async () => {
     mockIsShadowWorkerEnabled.mockReturnValue(true);
 

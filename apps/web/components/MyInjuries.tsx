@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import { formatGymDateNumeric } from '@/src/lib/gymTime';
 
 /**
@@ -45,24 +46,23 @@ export default function MyInjuries({ athleteId }: { readonly athleteId?: string 
   const [injuries, setInjuries] = useState<FamilyInjury[] | null>(null);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    // Each mount reads one athlete; a parent page mounts one per child.
-    let live = true;
+  // Each read is for one athlete; a parent page mounts one per child. A new
+  // athleteId makes a new read, and the hook drops the old person's late answer.
+  // Read again when the screen comes back into view (REREAD-1).
+  const read = useCallback(async (signal: AbortSignal) => {
     const query = athleteId ? `?athlete_id=${encodeURIComponent(athleteId)}` : '';
-    void (async () => {
-      try {
-        const res = await fetch(`${apiBase()}/api/pilot/athlete/injuries${query}`, { credentials: 'include' });
-        const payload = res.ok ? ((await res.json()) as { injuries?: unknown } | null) : null;
-        if (!payload || !Array.isArray(payload.injuries)) throw new Error('unreadable');
-        if (live) setInjuries(payload.injuries as FamilyInjury[]);
-      } catch {
-        if (live) setFailed(true);
-      }
-    })();
-    return () => {
-      live = false;
-    };
+    try {
+      const res = await fetch(`${apiBase()}/api/pilot/athlete/injuries${query}`, { credentials: 'include', signal });
+      const payload = res.ok ? ((await res.json()) as { injuries?: unknown } | null) : null;
+      if (signal.aborted) return;
+      if (!payload || !Array.isArray(payload.injuries)) throw new Error('unreadable');
+      setInjuries(payload.injuries as FamilyInjury[]);
+      setFailed(false);
+    } catch {
+      if (!signal.aborted) setFailed(true);
+    }
   }, [athleteId]);
+  useRereadOnReturn(read);
 
   return (
     <section aria-label="Injury record" className="mt-[var(--s4)]">

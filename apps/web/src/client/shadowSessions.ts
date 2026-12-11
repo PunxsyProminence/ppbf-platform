@@ -74,6 +74,11 @@ export interface RestoredShadowMessage {
 export interface ShadowChatRequestInput {
   message: string;
   heavyBagMode: boolean;
+  // True when the user was shown the Quick / Full choice (roles allowed Heavy
+  // Bag). Quick is then sent as an explicit quick_round, which the classifier
+  // honours, so a complex question asked for Quick is not moved up to Heavy
+  // Bag. With no choice shown no tier is sent, as before.
+  tierChoiceShown?: boolean;
   conversationId?: string;
   athleteId?: string;
   // Explicit opt-in to background processing for Heavy Bag. Omitted from the
@@ -104,14 +109,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function buildShadowChatRequest(input: ShadowChatRequestInput): {
   message: string;
-  tier: 'heavy_bag' | undefined;
+  tier: 'heavy_bag' | 'quick_round' | undefined;
   conversationId: string | undefined;
   athleteId: string | undefined;
   preferAsync: true | undefined;
 } {
   return {
     message: input.message,
-    tier: input.heavyBagMode ? 'heavy_bag' : undefined,
+    tier: input.heavyBagMode ? 'heavy_bag' : input.tierChoiceShown === true ? 'quick_round' : undefined,
     conversationId: input.conversationId,
     athleteId: input.athleteId,
     preferAsync: input.preferAsync === true ? true : undefined,

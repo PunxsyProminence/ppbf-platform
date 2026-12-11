@@ -33,6 +33,17 @@ describe('SHADOW session client', () => {
     });
   });
 
+  // SHADOW-1 17E-F6: Quick with the choice on screen is an explicit quick_round
+  // (the classifier honours it); without the choice no tier is sent.
+  test.each([
+    { heavyBagMode: false, tierChoiceShown: true, tier: 'quick_round' },
+    { heavyBagMode: true, tierChoiceShown: true, tier: 'heavy_bag' },
+    { heavyBagMode: false, tierChoiceShown: false, tier: undefined },
+    { heavyBagMode: false, tierChoiceShown: undefined, tier: undefined },
+  ])('heavyBagMode $heavyBagMode with tierChoiceShown $tierChoiceShown sends tier $tier', ({ heavyBagMode, tierChoiceShown, tier }) => {
+    expect(buildShadowChatRequest({ message: 'q', heavyBagMode, tierChoiceShown }).tier).toBe(tier);
+  });
+
   test('preferAsync rides the wire only as an explicit true', () => {
     const base = { message: 'q', heavyBagMode: true };
     expect(buildShadowChatRequest({ ...base, preferAsync: true }).preferAsync).toBe(true);
