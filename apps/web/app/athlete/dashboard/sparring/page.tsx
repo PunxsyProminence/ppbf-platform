@@ -121,6 +121,10 @@ interface DeepTrackResult {
 
 /* Calculation lines (OBS-1): the server's `calculation.failed` answer, in the
    page's words. The page does not say when the results will run. */
+/* The kinds the route's contact gates read (contactClearanceGate.ts,
+   CONTACT_OBSERVATION_KINDS). */
+const CONTACT_KINDS: ReadonlySet<string> = new Set(['contact_level', 'contact_rounds', 'punch_absorbed']);
+
 const CALCULATION_NOT_RUN = ' The numbers are on record, but the results from them were not worked out this time.';
 const RECALCULATION_NOT_RUN = ' Results the old number fed were not worked out again.';
 
@@ -320,6 +324,10 @@ async function submitDeepTrackObservations(input: {
     recheck = entries ? 'read' : 'failed';
     const onRecord = entries?.find((entry) => entry.contextId === input.contextId)?.observations ?? [];
     for (const observation of lost) {
+      // A contact number is sent again even when on record: its answer is
+      // what says a clearance or hold review was raised, and a resend of the
+      // stored key brings that answer back without a second near miss.
+      if (CONTACT_KINDS.has(observation.kind)) continue;
       const sessionTotal = isSessionTotal({ dimensions: observation.dimensions ?? {} });
       if (onRecord.some((item) => item.kind === observation.kind && isSessionTotal(item) === sessionTotal)) {
         stored.add(observation.key);
@@ -528,10 +536,13 @@ function FixSparringEntry({ athleteId, words, savedTick }: { athleteId: string |
     const roundsChange = changes.find((change) => change.field === 'rounds');
     const contactChange = changes.find((change) => change.field === 'contactRounds');
     const contactRounds = entry.observations.find((observation) => observation.kind === 'contact_rounds');
+    // Followed only while it still equals the old rounds, as the log filed
+    // it: a contact rounds fixed by hand to differ is the person's number.
     const follows = Boolean(roundsChange
       && !contactChange
       && contactRounds
       && contactRounds.value != null
+      && contactRounds.value === roundsChange.observation.value
       && contactRounds.value !== roundsChange.value);
     const finalRounds = finalValue('rounds');
     const finalContact = follows ? finalRounds : finalValue('contactRounds');
@@ -1012,14 +1023,26 @@ export default function SparringTelemetryPage() {
       const retryLine = ' Press Log This Session again without changing anything to send the rest.';
 
       if (savedCount === 0 && sentCount > 0 && !(priorStored && finished)) {
-        setStatusMessage(priorStored
+        // A refusal for a medical restriction is named here too, not left
+        // for the next press to discover.
+        const restrictionTail = restrictionRefused
+          ? ' The contact numbers were not saved: a USA Boxing medical restriction is on file.'
+            + (restrictionMessage ? ` ${restrictionMessage}` : '')
+          : '';
+        setStatusMessage((priorStored
           ? `Some of it saved, some did not -- check your connection. What went through is on ${words.record}.${retryLine}`
-          // 21H-F3: no answer and no read-back, so nothing is known either way.
+          // 21H-F3: some answers never came back. A read-back lists only the
+          // counts, and a request still on its way can land after it, so it
+          // never proves nothing stored: press again, the same entry.
           : recheck === 'failed'
             ? 'No answer came back, and the record could not be checked. Press Log This Session again without '
               + 'changing anything: a number that did save is not saved twice.'
-            : 'Nothing saved. None of this got through -- check your connection '
-              + 'and put it in again.');
+            : recheck === 'read'
+              ? 'No answer came back, and the record does not confirm any of it yet. Press Log This Session again without '
+                + 'changing anything: a number that did save is not saved twice.'
+              : 'Nothing saved. None of this got through -- check your connection '
+                + 'and put it in again.')
+          + restrictionTail);
         return;
       }
       if (finished && actor === 'staff') clearForm();

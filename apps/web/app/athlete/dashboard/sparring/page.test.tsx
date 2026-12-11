@@ -1639,6 +1639,16 @@ describe('SPAR-2b', () => {
       expect(status().textContent).toContain(HOLD_ATHLETE);
     });
 
+    test('SPAR-2b: a coach fixing a number reads it about the athlete', async () => {
+      install({ role: 'coach', entries: () => [entry(6, null)], answer: () => ({ payload: { ok: true, holdReview: { raised: true } } }) });
+      fireEvent.change(await screen.findByLabelText('Which athlete is this for'), { target: { value: 'ath-rosa' } });
+      await openList();
+      fireEvent.click(await within(section()).findByRole('button', { name: 'Fix' }));
+      fireEvent.change(within(section()).getByLabelText('Rounds with contact'), { target: { value: '5' } });
+      fireEvent.click(within(section()).getByRole('button', { name: 'Save fix' }));
+      await within(section()).findByText(`Fixed. The old number stays on record as replaced. ${HOLD_STAFF}`);
+    });
+
     test('SPAR-2b: Fix a number says it after a correction that raised it', async () => {
       await fix({ 'Rounds with contact': '5' }, {
         entries: () => [entry(6, null)],
@@ -1697,6 +1707,18 @@ describe('SPAR-2b', () => {
       expect(posts.map((post) => [post.kind, post.value])).toEqual([['contact_rounds', 3], ['round_count', 4]]);
     });
 
+    test('SPAR-2b: lowering the rounds with contact untouched follows it down and is not refused', async () => {
+      await fix({ 'Rounds you finished': '4' }, { entries: () => [entry(6, 6)] });
+      await within(section()).findByText(/^Fixed\./);
+      expect(posts.map((post) => [post.kind, post.value])).toEqual([['contact_rounds', 4], ['round_count', 4]]);
+    });
+
+    test('SPAR-2b: a contact rounds fixed by hand to differ is not overwritten by a later rounds fix', async () => {
+      await fix({ 'Rounds you finished': '8' }, { entries: () => [entry(6, 3)] });
+      await within(section()).findByText(/^Fixed\./);
+      expect(posts.map((post) => [post.kind, post.value])).toEqual([['round_count', 8]]);
+    });
+
     test('SPAR-2b: contact rounds above the rounds, or outside 1-12, is refused before anything is sent', async () => {
       await fix({ 'Rounds with contact': '7' }, { entries: () => [entry(6, null)] });
       await within(section()).findByText("Rounds with contact can't be more than the rounds you finished. Check those two numbers.");
@@ -1742,12 +1764,13 @@ describe('SPAR-2b', () => {
       // The read-back, then the open list.
       await waitFor(() => expect(gets.length).toBe(before + 2));
       await within(section()).findByRole('button', { name: 'Fix' });
-      // The retry sends only what was not found: the kinds the read cannot list.
+      // The retry sends only what was not confirmed: the kinds the read cannot
+      // list, and the contact numbers, whose answer carries any review.
       const firstTry = posts.length;
       fireEvent.submit(container.querySelector('form') as HTMLFormElement);
       await waitFor(() => expect(posts.length).toBeGreaterThan(firstTry));
       await waitFor(() => expect(logButton().disabled).toBe(false));
-      const listable = ['punch_attempted', 'punch_landed', 'punch_absorbed', 'punch_count', 'round_count', 'contact_rounds', 'active_time'];
+      const listable = ['punch_attempted', 'punch_landed', 'punch_count', 'round_count', 'active_time'];
       expect(posts.slice(firstTry).filter((post) => listable.includes(String(post.kind)))).toEqual([]);
       expect(new Set(posts.slice(firstTry).map((post) => post.contextId))).toEqual(new Set([posts[0].contextId]));
     });
@@ -1769,10 +1792,54 @@ describe('SPAR-2b', () => {
       expect(posts[firstTry]).toEqual(expect.objectContaining({ kind: 'punch_landed', idempotencyKey: `${posts[0].contextId}-punch_landed` }));
     });
 
-    test('SPAR-2b: nothing found is "Nothing saved"', async () => {
+    test('SPAR-2b: nothing found never claims nothing saved, and the retry is the same entry', async () => {
       const { container } = install({ answer: () => ({ lost: true, ok: false }), entries: () => [] });
       await submit(container);
+      expect(status().textContent).toBe('No answer came back, and the record does not confirm any of it yet. Press Log This Session '
+        + 'again without changing anything: a number that did save is not saved twice.');
+      const firstTry = posts.length;
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(posts.length).toBe(firstTry * 2));
+      expect(posts.slice(firstTry).map((post) => post.idempotencyKey)).toEqual(posts.slice(0, firstTry).map((post) => post.idempotencyKey));
+    });
+
+    test('SPAR-2b: answered failures with nothing lost are still "Nothing saved"', async () => {
+      const { container } = install({ answer: () => ({ ok: false, status: 500 }) });
+      await submit(container);
       expect(status().textContent).toBe('Nothing saved. None of this got through -- check your connection and put it in again.');
+      expect(gets).toHaveLength(0);
+    });
+
+    test('SPAR-2b: a contact number on record whose answer was lost is sent again, and its review is told', async () => {
+      let resent = false;
+      const { container } = install({
+        answer: (body) => {
+          if (body.kind !== 'punch_absorbed') return {};
+          if (!resent) { resent = true; return { lost: true }; }
+          return { payload: { ok: true, holdReview: { raised: true } } };
+        },
+        entries: listFrom,
+      });
+      fireEvent.change(await screen.findByLabelText('Punches you took'), { target: { value: '5' } });
+      await submit(container);
+      expect(status().textContent).toMatch(/^Some of it saved, some did not/);
+      const firstTry = posts.length;
+      fireEvent.submit(container.querySelector('form') as HTMLFormElement);
+      await waitFor(() => expect(posts.length).toBe(firstTry + 1));
+      expect(posts[firstTry]).toEqual(expect.objectContaining({ kind: 'punch_absorbed', idempotencyKey: posts.find((post) => post.kind === 'punch_absorbed')?.idempotencyKey }));
+      await waitFor(() => expect(status().textContent).toBe(`Saved. ${HOLD_ATHLETE} What you wrote is kept -- do not put it in again.`));
+    });
+
+    test('SPAR-2b: a restriction refusal is named even when every other answer was lost', async () => {
+      const { container } = install({
+        answer: (body) => (['contact_level', 'contact_rounds'].includes(String(body.kind))
+          ? { ok: false, status: 403, payload: { ok: false, code: 'MEDICAL_RESTRICTION', error: 'Not saved: restricted until 2026-11-01.' } }
+          : { lost: true, ok: false }),
+        entries: () => null,
+      });
+      fireEvent.click(await screen.findByLabelText('Moderate'));
+      await submit(container);
+      expect(status().textContent).toMatch(/^No answer came back, and the record could not be checked\..* The contact numbers were not saved: a USA Boxing medical restriction is on file\. restricted until 2026-11-01\.$/);
     });
 
     test('SPAR-2b: a read-back that fails says it could not be checked, and the retry is the same entry', async () => {
