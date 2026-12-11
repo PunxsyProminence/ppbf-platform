@@ -431,7 +431,7 @@ export default function PlanProgress({ trackId }: { readonly trackId: string }) 
             {plans.length > 1 && <h4 className="t-label">{`Start ${index + 1}`}</h4>}
             <p className="t-body text-[color:var(--bone-100)]">
               {plan.next
-                ? `Next session: week ${plan.next.week}, ${plan.next.day}${plan.next.template ? `, ${plan.next.template.name}` : ''}`
+                ? `Next session: week ${plan.next.week}, ${plan.next.day}${plan.next.template ? `, ${plan.next.template.name}${plan.next.template.withdrawn ? " (withdrawn)" : ""}` : ''}`
                 : 'No session without a mark is left in this plan.'}
             </p>
             <p className="t-body text-[color:var(--bone-300)]">
