@@ -189,3 +189,69 @@ test('unmounting aborts the read in flight and removes the listeners and the tim
   await comeBack('focus');
   expect(pending).toHaveLength(1);
 });
+
+describe('REREAD-3 catch-up read for a quick return', () => {
+  test('REREAD-3 a return 400 ms after a mount read reads once more when the gap ends', async () => {
+    await act(async () => {
+      render(<Probe subject="a" />);
+    });
+    await answerLatest('first');
+    await tick(400);
+    await comeBack('visibilitychange');
+    expect(pending).toHaveLength(1);
+    await tick(599);
+    expect(pending).toHaveLength(1);
+    await tick(2);
+    expect(pending).toHaveLength(2);
+    // A second early return while one is waiting adds nothing.
+    await answerLatest('second');
+    expect(screen.getByTestId('shown').textContent).toBe('a: second');
+  });
+
+  test('REREAD-3 visibility plus focus after a real return are still one read, no catch-up', async () => {
+    await act(async () => {
+      render(<Probe subject="a" />);
+    });
+    await answerLatest('first');
+    await tick(5000);
+    await comeBack('visibilitychange');
+    await comeBack('focus');
+    await tick(5000);
+    expect(pending).toHaveLength(2);
+  });
+
+  test('REREAD-3 two early returns wait for one catch-up read', async () => {
+    await act(async () => {
+      render(<Probe subject="a" />);
+    });
+    await tick(300);
+    await comeBack('visibilitychange');
+    await tick(200);
+    await comeBack('focus');
+    await tick(2000);
+    expect(pending).toHaveLength(2);
+  });
+
+  test('REREAD-3 a document hidden when the catch-up fires reads nothing', async () => {
+    await act(async () => {
+      render(<Probe subject="a" />);
+    });
+    await tick(400);
+    await comeBack('visibilitychange');
+    setVisibility('hidden');
+    await tick(2000);
+    expect(pending).toHaveLength(1);
+  });
+
+  test('REREAD-3 unmounting clears a waiting catch-up', async () => {
+    let view: ReturnType<typeof render> | undefined;
+    await act(async () => {
+      view = render(<Probe subject="a" />);
+    });
+    await tick(400);
+    await comeBack('visibilitychange');
+    view!.unmount();
+    await tick(2000);
+    expect(pending).toHaveLength(1);
+  });
+});

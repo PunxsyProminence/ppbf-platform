@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 
-/** Return events (visibilitychange and focus usually arrive together) closer than this to the last read are one read. */
+/** Return events (visibilitychange and focus usually arrive together) closer than this to the last read are one read; a return inside it gets one catch-up read when the gap ends (REREAD-3). */
 const RETURN_GAP_MS = 1000;
 
 export interface RereadOptions {
@@ -33,9 +33,19 @@ export function useRereadOnReturn(
   const { everyMs } = options;
   const controllerRef = useRef<AbortController | null>(null);
   const startedAtRef = useRef(0);
+  const catchUpRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Whether the last read was itself begun by a return event: the other half of a
+  // visibilitychange + focus pair then asks for nothing new.
+  const byReturnRef = useRef(false);
   const readRef = useRef(read);
 
-  const run = useCallback(() => {
+  const run = useCallback((byReturn = false) => {
+    byReturnRef.current = byReturn;
+    // A read starting now covers any catch-up still waiting.
+    if (catchUpRef.current) {
+      clearTimeout(catchUpRef.current);
+      catchUpRef.current = null;
+    }
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -52,8 +62,19 @@ export function useRereadOnReturn(
     run();
     const onReturn = () => {
       if (document.visibilityState === 'hidden') return;
-      if (Date.now() - startedAtRef.current < RETURN_GAP_MS) return;
-      run();
+      const elapsed = Date.now() - startedAtRef.current;
+      if (elapsed < RETURN_GAP_MS) {
+        // Too close to the last read to be a second one, but the return is real:
+        // one catch-up read for the rest of the gap, never more than one waiting.
+        if (!catchUpRef.current && !byReturnRef.current) {
+          catchUpRef.current = setTimeout(() => {
+            catchUpRef.current = null;
+            if (document.visibilityState !== 'hidden') run(true);
+          }, RETURN_GAP_MS - elapsed);
+        }
+        return;
+      }
+      run(true);
     };
     document.addEventListener('visibilitychange', onReturn);
     window.addEventListener('focus', onReturn);
@@ -66,9 +87,13 @@ export function useRereadOnReturn(
       document.removeEventListener('visibilitychange', onReturn);
       window.removeEventListener('focus', onReturn);
       if (timer) clearInterval(timer);
+      if (catchUpRef.current) {
+        clearTimeout(catchUpRef.current);
+        catchUpRef.current = null;
+      }
       controllerRef.current?.abort();
     };
   }, [read, everyMs, run]);
 
-  return run;
+  return useCallback(() => run(), [run]);
 }
