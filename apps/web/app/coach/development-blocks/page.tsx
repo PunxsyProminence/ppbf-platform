@@ -307,6 +307,14 @@ export default function CoachDevelopmentBlocksPage() {
 
   const [form, setForm] = useState(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
+  /* 21B-F3: a new-block save whose reply was lost and whose list could not be
+     re-read. While it stands, the next press of Save checks the list first and
+     does not send, so a second tap cannot write a second block. */
+  const unconfirmedSaveRef = useRef<{
+    athleteId: string;
+    sent: typeof EMPTY_FORM;
+    before: Set<string> | null;
+  } | null>(null);
   const [message, setMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -603,12 +611,14 @@ export default function CoachDevelopmentBlocksPage() {
       const payload = (await response.json()) as { sessions?: LinkedSession[] };
       setSessionsByBlock((prior) => ({ ...prior, [blockId]: payload.sessions ?? [] }));
       setSessionsStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
+      return payload.sessions ?? [];
     } catch {
       // An empty list here would read as "no session has worked this plan",
       // which is a claim about the coach's own delivery that this failed read
       // did not establish.
       setSessionsByBlock((prior) => ({ ...prior, [blockId]: [] }));
       setSessionsStateByBlock((prior) => ({ ...prior, [blockId]: 'unavailable' }));
+      return null;
     }
   }, []);
 
@@ -630,6 +640,7 @@ export default function CoachDevelopmentBlocksPage() {
       setObjectivesByBlock((prior) => ({ ...prior, [blockId]: payload.objectives ?? [] }));
       setObjectiveLinksByBlock((prior) => ({ ...prior, [blockId]: payload.links ?? [] }));
       setObjectivesStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
+      return { objectives: payload.objectives ?? [], links: payload.links ?? [] };
     } catch {
       /* ONLY THE STATE MOVES. This used to clear objectivesByBlock and
          objectiveLinksByBlock too, on the reasoning that a failed read must
@@ -649,6 +660,7 @@ export default function CoachDevelopmentBlocksPage() {
          that nobody could look. Nothing has to be deleted to achieve that,
          and deleting it is what caused the lie. */
       setObjectivesStateByBlock((prior) => ({ ...prior, [blockId]: 'unavailable' }));
+      return null;
     }
   }, []);
 
@@ -693,10 +705,12 @@ export default function CoachDevelopmentBlocksPage() {
       setReviewsByBlock((prior) => ({ ...prior, [blockId]: payload.reviews ?? [] }));
       setEvidenceByBlock((prior) => ({ ...prior, [blockId]: payload.evidence ?? [] }));
       setReviewStateByBlock((prior) => ({ ...prior, [blockId]: 'loaded' }));
+      return payload.reviews ?? [];
     } catch {
       setReviewsByBlock((prior) => ({ ...prior, [blockId]: [] }));
       setEvidenceByBlock((prior) => ({ ...prior, [blockId]: [] }));
       setReviewStateByBlock((prior) => ({ ...prior, [blockId]: 'unavailable' }));
+      return null;
     }
   }, []);
 
@@ -745,11 +759,11 @@ export default function CoachDevelopmentBlocksPage() {
       setBlocks([]);
       setBlocksState('idle');
       setProposalsState('idle');
-      return;
+      return null;
     }
     // A read for an athlete no longer chosen is not started, so it can never
     // leave "Plans on record" on loading under the next one (WRONGREC-1).
-    if (blocksAthleteRef.current !== forAthleteId) return;
+    if (blocksAthleteRef.current !== forAthleteId) return null;
     setBlocksState('loading');
     try {
       const response = await fetch(
@@ -761,7 +775,7 @@ export default function CoachDevelopmentBlocksPage() {
       // The selection may have moved on while this was in flight. Dropping a
       // stale answer is right even though it means the panel keeps waiting:
       // the request for the CURRENT athlete is still coming.
-      if (blocksAthleteRef.current !== forAthleteId) return;
+      if (blocksAthleteRef.current !== forAthleteId) return null;
       const loaded = payload.blocks ?? [];
       setBlocks(loaded);
       setBlocksState('loaded');
@@ -783,17 +797,38 @@ export default function CoachDevelopmentBlocksPage() {
          rather than hiding: a coach who wants the sessions for one block
          asks for them. The alternative was reading everything for everyone
          on the chance they might look. */
+      return loaded;
     } catch {
       // A failure for an athlete nobody is looking at any more must not blank
       // the panel belonging to the one they are.
-      if (blocksAthleteRef.current !== forAthleteId) return;
+      if (blocksAthleteRef.current !== forAthleteId) return null;
       setBlocks([]);
       setBlocksState('unavailable');
       setProposalsState('idle');
+      return null;
     }
   // No per-block panel loader in the deps any more: those are invoked from the
   // panel toggles. loadProposalInputs is stable (no deps).
   }, [loadProposalInputs]);
+
+  /* 21B-F3: WHEN A SAVE'S REPLY IS LOST. The request may or may not have
+     reached the server, so the screen never says "nothing was stored". It
+     re-reads the list the save belongs to and says what the re-read shows:
+     'done' (the change is there), 'missing' (it is not), or 'unread' (the
+     re-read failed, so nothing is claimed either way). */
+  function reportLostReply(
+    verdict: 'done' | 'missing' | 'unread',
+    done: string,
+    missing: string,
+  ) {
+    if (verdict === 'done') {
+      setMessage(`The reply was lost, but ${done}. The list below shows it.`);
+    } else if (verdict === 'missing') {
+      setErrorMessage(`The reply was lost and ${missing}. You can try again.`);
+    } else {
+      setErrorMessage('The reply was lost and the list could not be re-read. Check the list before trying again.');
+    }
+  }
 
   /* Recording that a session supported this block, and taking it back.
 
@@ -827,7 +862,12 @@ export default function CoachDevelopmentBlocksPage() {
       setMessage(payload.created === false ? 'Already linked.' : 'Session linked.');
       await loadSessionsForBlock(blockId);
     } catch {
-      setErrorMessage('That session could not be linked. Nothing was stored.');
+      const list = await loadSessionsForBlock(blockId);
+      reportLostReply(
+        list === null ? 'unread' : list.some((row) => row.run_id === runId) ? 'done' : 'missing',
+        'the session was linked',
+        'the session is not linked',
+      );
     } finally {
       setLinkBusyBlockId(null);
     }
@@ -853,7 +893,12 @@ export default function CoachDevelopmentBlocksPage() {
       setMessage('Link removed.');
       await loadSessionsForBlock(blockId);
     } catch {
-      setErrorMessage('That link could not be removed. Nothing changed.');
+      const list = await loadSessionsForBlock(blockId);
+      reportLostReply(
+        list === null ? 'unread' : list.some((row) => row.run_id === runId) ? 'missing' : 'done',
+        'the link was removed',
+        'the link is still there',
+      );
     } finally {
       setLinkBusyBlockId(null);
     }
@@ -870,12 +915,14 @@ export default function CoachDevelopmentBlocksPage() {
       const payload = (await response.json()) as { objectives?: BlockObjective[] };
       setObjectivesByBlock((prev) => ({ ...prev, [blockId]: payload.objectives ?? [] }));
       setObjectivesState((prev) => ({ ...prev, [blockId]: 'loaded' }));
+      return payload.objectives ?? [];
     } catch {
       /* Not an empty list. "This block has no objectives yet" and "the read
          failed" are different facts, and a coach shown the first when the
          second happened would write a second copy of a plan that is already
          there. */
       setObjectivesState((prev) => ({ ...prev, [blockId]: 'unavailable' }));
+      return null;
     }
   }, []);
 
@@ -931,6 +978,10 @@ export default function CoachDevelopmentBlocksPage() {
     event.preventDefault();
     if (objectiveBusy) return;
 
+    const sentObjective = { ...objectiveForm };
+    const objectivesBefore = objectivesState[blockId] === 'loaded'
+      ? new Set((objectivesByBlock[blockId] ?? []).map((row) => row.objective_id))
+      : null;
     setObjectiveBusy(true);
     setMessage('');
     setErrorMessage('');
@@ -959,7 +1010,23 @@ export default function CoachDevelopmentBlocksPage() {
       void loadProposalInputs(athleteId, blocks);
       await loadObjectives(blockId);
     } catch {
-      setErrorMessage('That objective could not be saved. Nothing was stored.');
+      const list = await loadObjectives(blockId);
+      const found = list !== null && objectivesBefore !== null && list.some((row) => (
+        !objectivesBefore.has(row.objective_id)
+        && row.domain === sentObjective.domain
+        && row.objective === sentObjective.objective
+      ));
+      reportLostReply(
+        list === null || objectivesBefore === null ? 'unread' : found ? 'done' : 'missing',
+        'the objective was saved',
+        'the objective is not in the list',
+      );
+      if (found) {
+        setObjectiveForm((current) => (
+          current.domain === sentObjective.domain && current.objective === sentObjective.objective
+            && current.status === sentObjective.status ? EMPTY_OBJECTIVE_FORM : current
+        ));
+      }
     } finally {
       setObjectiveBusy(false);
     }
@@ -986,7 +1053,13 @@ export default function CoachDevelopmentBlocksPage() {
       setMessage('Objective updated.');
       await loadObjectives(blockId);
     } catch {
-      setErrorMessage('That objective could not be moved. Nothing was stored.');
+      const list = await loadObjectives(blockId);
+      reportLostReply(
+        list === null ? 'unread'
+          : list.some((row) => row.objective_id === objectiveId && row.status === status) ? 'done' : 'missing',
+        'the objective was moved',
+        'the objective was not moved',
+      );
     } finally {
       setObjectiveMovingId(null);
     }
@@ -1044,7 +1117,14 @@ export default function CoachDevelopmentBlocksPage() {
       // Outcomes are read only while their link stands, so a mark changes them too.
       await loadOutcomesForBlock(blockId);
     } catch {
-      setErrorMessage('That objective could not be changed. Nothing was stored.');
+      const read = await loadObjectivesForBlock(blockId);
+      const linkedNow = read?.links.some((row) => row.run_id === runId && row.objective_id === objectiveId);
+      reportLostReply(
+        read === null ? 'unread' : linkedNow === !currentlyLinked ? 'done' : 'missing',
+        currentlyLinked ? 'the mark was removed' : 'the objective was marked',
+        currentlyLinked ? 'the mark is still there' : 'the objective is not marked',
+      );
+      await loadOutcomesForBlock(blockId);
     } finally {
       setObjectiveBusyKey(null);
     }
@@ -1064,6 +1144,9 @@ export default function CoachDevelopmentBlocksPage() {
     if (reviewBusyBlockId) return;
     const form = reviewForms[blockId] ?? EMPTY_REVIEW_FORM;
 
+    const reviewsBefore = reviewStateByBlock[blockId] === 'loaded'
+      ? new Set((reviewsByBlock[blockId] ?? []).map((row) => row.review_id))
+      : null;
     setReviewBusyBlockId(blockId);
     setMessage('');
     setErrorMessage('');
@@ -1087,7 +1170,15 @@ export default function CoachDevelopmentBlocksPage() {
       // should be what was stored.
       await loadReviewForBlock(blockId);
     } catch {
-      setErrorMessage('That review could not be recorded. Nothing was stored.');
+      const list = await loadReviewForBlock(blockId);
+      const found = list !== null && reviewsBefore !== null
+        && list.some((row) => !reviewsBefore.has(row.review_id));
+      reportLostReply(
+        list === null || reviewsBefore === null ? 'unread' : found ? 'done' : 'missing',
+        'the review was recorded',
+        'the review is not in the list',
+      );
+      if (found) setReviewForms((prior) => ({ ...prior, [blockId]: { ...EMPTY_REVIEW_FORM } }));
     } finally {
       setReviewBusyBlockId(null);
     }
@@ -1124,6 +1215,7 @@ export default function CoachDevelopmentBlocksPage() {
     setEditingId(null);
     setMessage('');
     setErrorMessage('');
+    unconfirmedSaveRef.current = null;
     /* The template opt-in is for one athlete, once: switching away drops it,
        so coming back does not quietly restore it. Template text already in
        the form goes too -- it was offered for the previous athlete, and a
@@ -1154,9 +1246,61 @@ export default function CoachDevelopmentBlocksPage() {
     const savedFor = athleteId;
     const sent = { ...form };
     const stillOn = () => blocksAthleteRef.current === savedFor;
+    const unchangedForm = (current: typeof EMPTY_FORM, against: typeof EMPTY_FORM) =>
+      current.title === against.title
+      && current.training_emphasis === against.training_emphasis
+      && current.starts_on === against.starts_on
+      && current.ends_on === against.ends_on
+      && current.status === against.status;
+    /* What the re-read shows about a save whose reply was lost. A block counts
+       as found only if it is new since the send (not in `before`) and carries
+       the words and dates that were sent. */
+    const checkLostSave = async (
+      sentThen: typeof EMPTY_FORM,
+      before: Set<string> | null,
+    ) => {
+      const list = await loadBlocks(savedFor);
+      if (!stillOn()) {
+        unconfirmedSaveRef.current = null;
+        setErrorMessage(PREVIOUS_ATHLETE_SEND_FAILED);
+        return;
+      }
+      if (list === null || before === null) {
+        unconfirmedSaveRef.current = { athleteId: savedFor, sent: sentThen, before };
+        setErrorMessage('The reply was lost and the list could not be re-read. Check the list before saving again.');
+        return;
+      }
+      unconfirmedSaveRef.current = null;
+      const day = (value: string) => String(value).slice(0, 10);
+      const found = list.some((row) => (
+        !before.has(row.block_id)
+        && row.title === sentThen.title
+        && day(row.starts_on) === day(sentThen.starts_on)
+        && day(row.ends_on) === day(sentThen.ends_on)
+      ));
+      if (found) {
+        setForm((current) => (unchangedForm(current, sentThen) ? EMPTY_FORM : current));
+        setTemplateId('');
+        setFormHasTemplateText(false);
+        setMessage('The reply was lost, but the block was saved. It is in the list below.');
+      } else {
+        setErrorMessage('The reply was lost and the block is not in the list. You can save it again.');
+      }
+    };
     setSubmitting(true);
     setMessage('');
     setErrorMessage('');
+    const pending = unconfirmedSaveRef.current;
+    if (pending && pending.athleteId === savedFor) {
+      // An earlier save is unconfirmed: look, do not send.
+      try {
+        await checkLostSave(pending.sent, pending.before);
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+    const before = blocksState === 'loaded' ? new Set(blocks.map((row) => row.block_id)) : null;
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/development-blocks`, {
         method: 'POST',
@@ -1183,13 +1327,7 @@ export default function CoachDevelopmentBlocksPage() {
         return;
       }
       if (!stillOn()) return;
-      const unchanged = (current: typeof EMPTY_FORM) =>
-        current.title === sent.title
-        && current.training_emphasis === sent.training_emphasis
-        && current.starts_on === sent.starts_on
-        && current.ends_on === sent.ends_on
-        && current.status === sent.status;
-      setForm((current) => (unchanged(current) ? EMPTY_FORM : current));
+      setForm((current) => (unchangedForm(current, sent) ? EMPTY_FORM : current));
       setTemplateId('');
       setFormHasTemplateText(false);
       setMessage('Block saved.');
@@ -1197,7 +1335,7 @@ export default function CoachDevelopmentBlocksPage() {
       // the list: what is on screen should be what was stored.
       await loadBlocks(savedFor);
     } catch {
-      setErrorMessage(stillOn() ? 'That block could not be saved. Nothing was stored.' : PREVIOUS_ATHLETE_SEND_FAILED);
+      await checkLostSave(sent, before);
     } finally {
       setSubmitting(false);
     }
