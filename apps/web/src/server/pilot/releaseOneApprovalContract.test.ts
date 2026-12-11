@@ -101,7 +101,7 @@ function stepsOf(job: string): Step[] {
 
   return starts.map((start, i) => {
     let end = i + 1 < starts.length ? starts[i + 1] : lines.length;
-    while (end > start + 1 && (lines[end - 1].trim() === '' || /^ {6}#/.test(lines[end - 1]))) end -= 1;
+    while (end > start + 1 && (lines[end - 1].trim() === '' || /^\s*#/.test(lines[end - 1]))) end -= 1;
     return {
       name: lines[start].replace(/^ {6}- name: /, ''),
       text: lines.slice(start, end).join('\n'),
@@ -111,8 +111,20 @@ function stepsOf(job: string): Step[] {
 
 const staging = stepsOf(jobText(release, 'staging'));
 const production = stepsOf(jobText(release, 'production'));
+/**
+ * deploy-staging.yml runs as three jobs since lane RUNNER-1 (schema-check on
+ * the Azure runner, build on GitHub's, deploy-and-gate on the Azure runner).
+ * Their steps, in job order, are the source. The split repeats three steps (a
+ * checkout, the SHA gate and an Azure login open each job); each repeat must be byte-equal
+ * to its first copy, which is the one compared, and the test below holds that.
+ */
+const STAGING_SOURCE_JOBS = ['schema-check', 'build', 'deploy-and-gate'];
+const STAGING_REPEATED = ['Checkout Source Code', 'Authenticate via Azure OIDC', 'Verify Exact Tested SHA And Schema Gate'];
+const stagingSourceAll = STAGING_SOURCE_JOBS.flatMap((job) => stepsOf(jobText(SOURCES['deploy-staging.yml'], job)));
 const sourceSteps: Record<SourceFile, Step[]> = {
-  'deploy-staging.yml': stepsOf(jobText(SOURCES['deploy-staging.yml'], 'build-and-deploy')),
+  'deploy-staging.yml': stagingSourceAll.filter(
+    (candidate, index) => stagingSourceAll.findIndex((other) => other.name === candidate.name) === index,
+  ),
   'deploy-production.yml': stepsOf(jobText(SOURCES['deploy-production.yml'], 'build-and-deploy')),
 };
 
@@ -130,6 +142,9 @@ const withoutIds = (text: string): string =>
 
 const DIGEST_INPUT = '${{ inputs.release_digest }}';
 const DIGEST_OUTPUT = '${{ needs.staging.outputs.digest }}';
+/** deploy-staging hands the digest from its build job to its deploy job; this workflow's staging job is one job. */
+const STAGING_DIGEST_FROM_BUILD = '${{ needs.build.outputs.digest }}';
+const STAGING_DIGEST_IN_JOB = '${{ steps.build-image.outputs.digest }}';
 const SHA_INPUT = '${{ inputs.confirm_sha }}';
 const FROZEN_SHA = '${{ github.sha }}';
 
@@ -179,7 +194,7 @@ const COPIES: Copy[] = [
   fromStaging('Capture Staging Image Digest'),
   fromStaging('Upload Staging Digest Artifact'),
   fromStaging('Validate Staging AI Configuration'),
-  fromStaging('Deploy to Azure Container App'),
+  fromStaging('Deploy to Azure Container App', [[STAGING_DIGEST_FROM_BUILD, STAGING_DIGEST_IN_JOB]]),
   fromStaging('Verify Staging AI Secret Reference'),
   fromStaging('Wait For New Revision To Take Traffic'),
   fromStaging('Resolve Staging API Base URL'),
@@ -191,7 +206,7 @@ const COPIES: Copy[] = [
   fromStaging('Guardian Contact Runtime Probe'),
   fromStaging('Runtime Verification Ledger'),
   fromStaging('Deactivate Gate Athlete Fixture'),
-  fromStaging('Report Release Digest Last'),
+  fromStaging('Report Release Digest Last', [[STAGING_DIGEST_FROM_BUILD, STAGING_DIGEST_IN_JOB]]),
 
   fromProduction('Checkout Source Code'),
   fromProduction('Resolve Production Resource Group'),
@@ -271,6 +286,16 @@ const OMITTED: Record<SourceFile, Record<string, string>> = {
     'Install Web Dependencies For Gate':
       'A second `npm ci` in the same job. "Install Locked Dependencies" has already run and nothing '
       + 'between the two removes the install.',
+    'Check The Built Digest Reached This Job':
+      'deploy-staging hands the digest from its build job to its deploy job and checks it on arrival. Here '
+      + 'build and deploy are one job; the production job checks the handed-on digest in "Verify The Staged Digest Was Handed On".',
+    'Set up Node For The Gate':
+      'deploy-staging needs it because its gate runs in a job of its own (lane RUNNER-1). Here the gate '
+      + 'runs in the staging job, after "Set up Node For The Schema Check", so node is already set up.',
+    'Check The Database Is Reachable From This Runner':
+      'deploy-staging needs it because its gate runs in a job of its own (lane RUNNER-1), and each job probes '
+      + 'after its first fetch of the connection string. Here the gate runs in the staging job, whose first fetch '
+      + '(the schema check) is already probed on the same runner.',
     'Report Gate Athlete Fixture Still Live':
       'Replaced by "Refuse Promotion While The Gate Athlete Fixture May Be Live", which fails the job '
       + 'instead of reporting, so production is never offered while a gate credential may be live.',
@@ -445,6 +470,16 @@ describe('release-one-approval: nothing sits outside a named, accounted-for step
 });
 
 describe('release-one-approval: one run, two jobs, one production approval', () => {
+  test('deploy-staging: the steps its split repeats are byte-equal to their first copy, and none other repeats', () => {
+    const repeated = [...new Set(stagingSourceAll.map((candidate) => candidate.name)
+      .filter((name, index, names) => names.indexOf(name) !== index))].sort();
+    expect(repeated).toEqual([...STAGING_REPEATED].sort());
+    for (const name of STAGING_REPEATED) {
+      const copies = stagingSourceAll.filter((candidate) => candidate.name === name).map((candidate) => candidate.text);
+      expect({ name, distinct: new Set(copies).size }).toEqual({ name, distinct: 1 });
+    }
+  });
+
   test('the workflow was read and its steps were found (guard against a vacuous suite)', () => {
     expect(staging.length).toBeGreaterThan(20);
     expect(production.length).toBeGreaterThan(15);
