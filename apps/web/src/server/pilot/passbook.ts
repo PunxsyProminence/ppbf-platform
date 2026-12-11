@@ -224,6 +224,20 @@ interface AttendanceRow {
   notes: string;
 }
 
+interface ReconciledAttendanceRow {
+  organization_id: string;
+  attendance_date: string;
+  status: string;
+  source: string;
+}
+
+interface LegacyAttendanceRow {
+  organization_id: string;
+  attendance_date: string;
+  status: string;
+  notes?: string;
+}
+
 interface ReadinessRow {
   organization_id: string;
   readiness_id: string;
@@ -514,11 +528,15 @@ export async function getAthletePassbook(
        order by date desc, created_at desc`,
       [organizationId, athleteId],
     ),
-    query<AttendanceRow>(
-      `select organization_id, attendance_id::text, attendance_date, status${staffReader ? ', notes' : ''}
-       from pilot.attendance
+    // CT-13 / docs/current/ATTENDANCE_PRECEDENCE.md (ATTEND-1): one row per
+    // athlete-day, the highest source winning outright, so a class check-in
+    // shows once. This read used the legacy table, which a class check-in
+    // never reaches. The view is read alone in this statement.
+    query<ReconciledAttendanceRow>(
+      `select organization_id, attendance_date::text as attendance_date, status, source
+       from pilot.attendance_reconciled
        where organization_id = $1 and athlete_id = $2
-       order by attendance_date desc, created_at desc`,
+       order by attendance_date desc`,
       [organizationId, athleteId],
     ),
     query<ReadinessRow>(
@@ -571,9 +589,48 @@ export async function getAthletePassbook(
   const sessions = sessionRows
     .filter((row) => belongsToOrganization(row, organizationId))
     .map((row) => mapSession(row, sessionNotesReader));
-  const attendance = attendanceRows
-    .filter((row) => belongsToOrganization(row, organizationId))
-    .map((row) => mapAttendance(row, staffReader));
+  const reconciledRows = attendanceRows.filter((row) => belongsToOrganization(row, organizationId));
+  // A day the legacy row itself won keeps what only that table holds: LATE (the
+  // view folds it into present) and the staff note. A day another source won
+  // shows that source's status alone; lower sources are never added to it.
+  // This is a separate statement, never joined to the view.
+  const legacyDates = reconciledRows.filter((row) => row.source === 'attendance').map((row) => row.attendance_date);
+  const legacyByDate = new Map<string, LegacyAttendanceRow[]>();
+  if (legacyDates.length > 0) {
+    const legacyRows = await query<LegacyAttendanceRow>(
+      `select organization_id, attendance_date::text as attendance_date, status${staffReader ? ', notes' : ''}
+       from pilot.attendance
+       where organization_id = $1 and athlete_id = $2 and attendance_date = any($3::date[])
+       order by attendance_date desc, created_at desc`,
+      [organizationId, athleteId, legacyDates],
+    );
+    for (const row of legacyRows.filter((r) => belongsToOrganization(r, organizationId))) {
+      legacyByDate.set(row.attendance_date, [...(legacyByDate.get(row.attendance_date) ?? []), row]);
+    }
+  }
+  const attendance = reconciledRows.map((row) => {
+    const legacy = row.source === 'attendance' ? legacyByDate.get(row.attendance_date) ?? [] : [];
+    const normalized = legacy.map((l) => normalizeAttendanceStatus(l.status));
+    const late = row.status === 'present' && normalized.includes('late') && !normalized.includes('present');
+    // The view turns text outside its vocabulary into 'absent'. Where the only
+    // legacy evidence for the day is such text, keep it as it was read, so it
+    // still reads as an unsupported value and is never shown as a recorded absence.
+    const unknownIdx = normalized.findIndex((n) => n === null);
+    const unsupportedText = row.status === 'absent' && unknownIdx >= 0 && !normalized.includes('absent')
+      ? legacy[unknownIdx].status.trim()
+      : null;
+    const notes = Array.from(new Set(
+      legacy.map((l) => (typeof l.notes === 'string' ? l.notes.trim() : '')).filter((n) => n !== ''),
+    )).join('\n');
+    return mapAttendance({
+      organization_id: row.organization_id,
+      // The view has no row id; the day is unique in one athlete's book.
+      attendance_id: `${row.source}:${row.attendance_date}`,
+      attendance_date: row.attendance_date,
+      status: unsupportedText ?? (late ? 'late' : row.status),
+      notes,
+    }, staffReader);
+  });
   const readiness = readinessRows
     .filter((row) => belongsToOrganization(row, organizationId))
     .map((row) => ({
