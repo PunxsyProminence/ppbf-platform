@@ -888,6 +888,20 @@ describe('6. through the route (CONF-1b), on the full production schema', () => 
     expect(await rowCount()).toBe(before);
   });
 
+  it('pages from a removed entry\'s own time and id: the cursor entry may have been removed since it was listed (28D-F1)', async () => {
+    as(R.coach, 'coach');
+    const days = ['2001-03-03', '2001-03-02', '2001-03-01'];
+    const ids: string[] = [];
+    for (const observedOn of days) ids.push(((await record({ observedOn, whatShowedIt: `day ${observedOn}` })).body.entry as { entry_id: string }).entry_id);
+    expect((await remove(ids[1])).status).toBe(200);
+    const page = await list(R.athlete, ids[1]);
+    expect(page.status).toBe(200);
+    // The removed entry is not listed, and neither are the ones newer than it; the older one is.
+    expect((page.body.entries as Array<{ entry_id: string }>).map((e) => e.entry_id)).toEqual([ids[2]]);
+    // An id that names no entry of this athlete is still an unknown cursor: an empty page, never the whole list.
+    expect((await list(R.athlete, '00000000-0000-4000-8000-00000000dead')).body.entries as unknown[]).toHaveLength(0);
+  });
+
   it('the module itself refuses a caller whose session claims a staff role their seat here does not hold', async () => {
     as(R.coach, 'coach');
     const existing = ((await record({})).body.entry as { entry_id: string }).entry_id;

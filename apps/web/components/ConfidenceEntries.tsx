@@ -22,7 +22,7 @@ import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
  * while a save is in flight, so a double tap writes one entry. A failed read says so and is never
  * "no entries". A save whose answer is lost may have been written, so it never says "nothing was
  * saved": it reads the list again. Older pages follow the server's own cursor, never a row this panel
- * added, and never a hidden one: after Remove the last entry still shown takes its place.
+ * added; the route pages from that row's own time and id even after it was removed.
  * ResetEntries.tsx's pattern (RESET-1c), copied, but for that.
  */
 
@@ -157,23 +157,11 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
       if (next.state === 'loaded') setHeld((now) => (now && now.athleteId === athleteId ? { athleteId, read: next } : now));
       return;
     }
-    // A hidden entry is not a cursor the route will page from (it answers as an unknown id), so
-    // the last entry still shown takes its place. With none left and older entries unread, the
-    // first page is read again: the server now lists only entries that are still there.
-    if (read.state === 'loaded' && read.more && read.entries.every((e) => e.entry_id === entryId)) {
-      const next = await page().catch((): Read => ({ state: 'unavailable' }));
-      if (next.state === 'loaded') {
-        setHeld((now) => (now && now.athleteId === athleteId ? { athleteId, read: next } : now));
-        return;
-      }
-      setRefusal('Removed. Older entries could not be read just now; open this athlete’s book again to see them.');
-    }
-    setHeld((now) => {
-      if (!now || now.athleteId !== athleteId || now.read.state !== 'loaded') return now;
-      const entries = now.read.entries.filter((e) => e.entry_id !== entryId);
-      const cursor = now.read.cursor?.entry_id === entryId ? entries[entries.length - 1] ?? null : now.read.cursor;
-      return { athleteId, read: { ...now.read, entries, cursor } };
-    });
+    // The route pages from an entry's own time and id whether or not it was removed since, so the
+    // cursor stays as the server sent it. With none left and older entries unread, "Show older" is next.
+    setHeld((now) => (now && now.athleteId === athleteId && now.read.state === 'loaded'
+      ? { athleteId, read: { ...now.read, entries: now.read.entries.filter((e) => e.entry_id !== entryId) } }
+      : now));
   });
 
   const older = (cursor: string) => hold('older', async () => {

@@ -186,7 +186,7 @@ export async function recordConfidenceEntry(input: {
   return (await asListed(input.actor, [row]))[0];
 }
 
-/** One athlete's live entries, newest day first, a page at a time after `before` (an entry_id). */
+/** One athlete's live entries, newest day first, a page at a time after `before` (an entry_id). `before` may name an entry another coach has since removed: its own time and id still bound the page. */
 export async function listConfidenceEntries(
   actor: ActorIdentity,
   athleteId: string,
@@ -198,7 +198,7 @@ export async function listConfidenceEntries(
       where f.organization_id = $1 and f.athlete_id = $2 and f.removed_at is null
         and ($3::uuid is null or (f.observed_on, f.created_at, f.entry_id) < (
           select b.observed_on, b.created_at, b.entry_id from pilot.confidence_entries b
-           where b.organization_id = $1 and b.athlete_id = $2 and b.entry_id = $3::uuid and b.removed_at is null))
+           where b.organization_id = $1 and b.athlete_id = $2 and b.entry_id = $3::uuid))
       order by f.observed_on desc, f.created_at desc, f.entry_id desc
       limit ${PAGE_SIZE + 1}`,
     [actor.organizationId, athleteId, before ?? null],

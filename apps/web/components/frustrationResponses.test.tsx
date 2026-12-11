@@ -65,6 +65,8 @@ beforeEach(() => {
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: String(input), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const next = answers.shift() ?? { status: 500, body: {} };
+    // Status 0 stands for an answer lost on the way back.
+    if (next.status === 0) throw new TypeError('Failed to fetch');
     if (init?.method === 'POST' && release === null) await new Promise<void>((resolve) => { release = resolve; });
     return { ok: next.status < 400, status: next.status, json: async () => next.body } as Response;
   }) as unknown as typeof fetch;
@@ -216,4 +218,43 @@ it('after the coach removes every entry shown, older entries can still be reache
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Show older entries' })); });
   expect(calls[2].url).toContain('before=00000000-0000-4000-8000-000000000001');
   expect(screen.getAllByRole('listitem')[0].textContent).toContain('Set off by: An older one');
+});
+
+it.each([
+  ['lost', { status: 0, body: null }],
+  ['a 500', { status: 500, body: {} }],
+])('a remove whose answer is %s may have gone through: it says so and reads the list again', async (_label, answer) => {
+  await show(listAnswer([entry({ own: true })]));
+  fireEvent.click(screen.getByRole('button', { name: /Remove your entry/ }));
+  answers.push(answer as Answer, listAnswer([]));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this entry' })); });
+  expect(calls.map((call) => call.method)).toEqual(['GET', 'DELETE', 'GET']);
+  expect(calls[2].url).not.toContain('before=');
+  expect(screen.getByRole('alert').textContent).toContain('It is not known whether that was removed');
+  expect(document.body.textContent).not.toContain('Nothing was changed');
+  expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+});
+
+it('a remove answered 400 shows the route\'s words, never a "not known" line', async () => {
+  await show(listAnswer([entry({ own: true })]));
+  fireEvent.click(screen.getByRole('button', { name: /Remove your entry/ }));
+  answers.push({ status: 403, body: { error: 'x' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this entry' })); });
+  expect(screen.getByRole('alert').textContent).toContain('Nothing was changed');
+  expect(calls.map((call) => call.method)).toEqual(['GET', 'DELETE']);
+  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+});
+
+it('with every loaded entry removed and older ones unread, it never says "No frustration responses recorded yet"', async () => {
+  await show(listAnswer([entry({ own: true })], true));
+  fireEvent.click(screen.getByRole('button', { name: /Remove your entry/ }));
+  answers.push({ status: 200, body: { ok: true } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Yes, remove this entry' })); });
+  expect(document.body.textContent).not.toContain('No frustration responses recorded yet');
+  expect(screen.getByRole('button', { name: 'Show older entries' })).toBeTruthy();
+});
+
+it('with nothing loaded and nothing older, it says "No frustration responses recorded yet"', async () => {
+  await show(listAnswer([]));
+  expect(document.body.textContent).toContain('No frustration responses recorded yet');
 });
