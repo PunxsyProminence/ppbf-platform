@@ -287,15 +287,12 @@ describe('updateDrill: the restore guard', () => {
     expect(drill?.active).toBe(true);
   });
 
-  // Retiring is always allowed, and an edit that does not touch `active` is not
-  // a restore -- guarding either would refuse edits the lifecycle permits.
-  test.each([
-    ['a retire (active: false)', { active: false }],
-    ['an edit that does not send active', { focus: 'Snap the fist back to the chin.' }],
-  ] as const)('%s carries no guard', async (_label, fields) => {
+  // An edit that does not touch `active` is not a restore or a retire -- guarding it would refuse
+  // edits the lifecycle permits.
+  test('an edit that does not send active carries no guard', async () => {
     mockQuery.mockResolvedValueOnce([drillRow()]);
 
-    await updateDrill({ organizationId: 'org-1', drillId: 'drill-1', ...fields });
+    await updateDrill({ organizationId: 'org-1', drillId: 'drill-1', focus: 'Snap the fist back to the chin.' });
 
     const sql = flat(mockQuery.mock.calls[0][0]);
     expect(sql).toContain('where d.organization_id = $1 and d.drill_id = $2 returning ');
@@ -304,13 +301,44 @@ describe('updateDrill: the restore guard', () => {
     expect(sql).not.toContain('drill_library');
   });
 
-  test('a retire that matches no row is a miss, and never asks why', async () => {
+  // TRAIN-1, 17A-F1: a retire acts on the lineage's newest version only. After an adopt the old
+  // id is an earlier, already-inactive version, and "retiring" it changed nothing live.
+  test('a retire carries the not-superseded guard and no restore guard', async () => {
+    mockQuery.mockResolvedValueOnce([drillRow()]);
+
+    await updateDrill({ organizationId: 'org-1', drillId: 'drill-1', active: false });
+
+    const sql = flat(mockQuery.mock.calls[0][0]);
+    expect(sql).toContain(
+      'and ( d.active or not exists ( select 1 from pilot.drills l '
+      + 'where l.organization_id = d.organization_id and l.lineage_id = d.lineage_id and l.active ) )',
+    );
+    expect(sql.indexOf('not exists')).toBeLessThan(sql.indexOf('returning '));
+    expect(sql).not.toContain('drill_library');
+    expect(sql).not.toContain('max(');
+    expect(mockQueryOne).not.toHaveBeenCalled();
+  });
+
+  test('a retire that matches no row asks why once: an unknown drill is a miss', async () => {
     mockQuery.mockResolvedValueOnce([]);
+    mockQueryOne.mockResolvedValueOnce(null);
 
     const drill = await updateDrill({ organizationId: 'org-1', drillId: 'drill-missing', active: false });
 
     expect(drill).toBeNull();
-    expect(mockQueryOne).not.toHaveBeenCalled();
+    expect(mockQueryOne).toHaveBeenCalledTimes(1);
+    expect(mockQueryOne.mock.calls[0][1]).toEqual(['org-1', 'drill-missing']);
+  });
+
+  test('a retire of a drill another version has superseded is refused, saying which one is in use', async () => {
+    mockQuery.mockResolvedValueOnce([]);
+    mockQueryOne.mockResolvedValueOnce({ latest: false, lineage_active: true, reference_withdrawn: false });
+
+    const refused = updateDrill({ organizationId: 'org-1', drillId: 'drill-1', active: false });
+
+    await expect(refused).rejects.toBeInstanceOf(DrillRestoreRefusedError);
+    await expect(refused).rejects.toMatchObject({ reason: 'superseded_version' });
+    await expect(refused).rejects.toThrow('Another version of this drill is the one in use now');
   });
 
   describe('a restore the guard refuses', () => {

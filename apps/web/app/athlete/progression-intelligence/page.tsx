@@ -358,6 +358,14 @@ export default function AthleteProgressionIntelligencePage() {
   // looking at, so the empty state -- a claim about the athlete's COACH -- is
   // never made on the strength of a network failure.
   const [loadFailed, setLoadFailed] = useState(false);
+  // The plain sentence the server gives this athlete for the gaps a rule found (TRAIN-1, 16C-F4),
+  // held with the athlete it was read for so an answer for anyone else is never drawn. `sentences`
+  // is null when the read failed: that is not the same as a gap with nothing to say.
+  const [why, setWhy] = useState<{ athleteId: string; sentences: Record<string, string> | null }>({
+    athleteId: '',
+    sentences: {},
+  });
+  const [openWhy, setOpenWhy] = useState<ReadonlySet<string>>(new Set());
   const [reloadToken, setReloadToken] = useState(0);
   const [loggingAssignmentId, setLoggingAssignmentId] = useState<string | null>(null);
   const [logReps, setLogReps] = useState('');
@@ -454,6 +462,37 @@ export default function AthleteProgressionIntelligencePage() {
 
     void fetchData();
   }, [athleteId, reloadToken]);
+
+  // The athlete's own gap justification, through the route as it is (the athlete's session is the
+  // only athlete it will answer for). A gap with no sentence has no "Why" control; nothing is made up.
+  useEffect(() => {
+    if (!athleteId) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch(
+          `${apiBase()}/api/pilot/progression/gap-justification?athlete_id=${encodeURIComponent(athleteId)}`,
+          { credentials: 'include', signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        if (!response.ok) throw new Error('gap justification refused');
+        const payload = (await response.json()) as { items?: Array<{ gap_id?: string; explanation?: string }> };
+        if (controller.signal.aborted) return;
+        const sentences: Record<string, string> = {};
+        for (const item of payload.items ?? []) {
+          if (typeof item.gap_id === 'string' && typeof item.explanation === 'string' && item.explanation) {
+            sentences[item.gap_id] = item.explanation;
+          }
+        }
+        setWhy({ athleteId, sentences });
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+        console.error({ event: 'athlete-gap-justification-failed', error: err });
+        setWhy({ athleteId, sentences: null });
+      }
+    })();
+    return () => controller.abort();
+  }, [athleteId]);
 
   const handleLogCompletion = async (assignmentId: string) => {
     if (!athleteId || logBusyRef.current) return;
@@ -741,6 +780,11 @@ export default function AthleteProgressionIntelligencePage() {
             {gaps.length > 0 && (
             <section>
               <h2 className="t-command mb-[var(--s4)]" style={{ fontSize: 'var(--t-lg)' }}>Identified Gaps</h2>
+              {why.athleteId === athleteId && why.sentences === null && (
+                <p className="t-body mb-[var(--s4)] text-[color:var(--bone-300)]" data-testid="gap-why-unreadable">
+                  The reasons for these gaps could not be read.
+                </p>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-[var(--s4)]">
                 {gaps.map((gap) => (
                   <div key={gap.gap_id} className="mat-leather--raised rounded-[var(--r-lg)] p-[var(--s4)]">
@@ -755,6 +799,27 @@ export default function AthleteProgressionIntelligencePage() {
                       <StatusBadge status={gap.status} type="gap" />
                       <span className="t-data" style={{ fontSize: 'var(--t-md)' }}>Identified {formatGymDateShort(gap.created_at)}</span>
                     </div>
+                    {why.athleteId === athleteId && why.sentences?.[gap.gap_id] && (
+                      <div className="mt-[var(--s4)]">
+                        <button
+                          type="button"
+                          className="btn btn--ghost"
+                          aria-expanded={openWhy.has(gap.gap_id)}
+                          onClick={() => setOpenWhy((current) => {
+                            const next = new Set(current);
+                            if (next.has(gap.gap_id)) next.delete(gap.gap_id); else next.add(gap.gap_id);
+                            return next;
+                          })}
+                        >
+                          Why this gap
+                        </button>
+                        {openWhy.has(gap.gap_id) && (
+                          <p className="mt-[var(--s3)] text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">
+                            {why.sentences[gap.gap_id]}
+                          </p>
+                        )}
+                      </div>
+                    )}
                     <RabbitHole anchor={{ anchorType: 'gap_type', anchorKey: gap.gap_type }} className={GAP_RABBIT_HOLE_CLASS} />
                     <RabbitHole anchor={{ anchorType: 'severity', anchorKey: gap.severity }} className={GAP_RABBIT_HOLE_CLASS} />
                   </div>

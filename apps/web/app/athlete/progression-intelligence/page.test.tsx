@@ -1094,6 +1094,10 @@ describe('W-D4B: opening the drill an assignment was issued against', () => {
         routed.push('instruction');
         return instruction();
       }
+      if (url.includes('/progression/gap-justification')) {
+        routed.push('gap-justification');
+        return json({ items: [] });
+      }
       if (url.includes('/rabbit-holes/get')) {
         routed.push('rabbit-hole');
         return json({ ok: true, rabbit_holes: [] });
@@ -1827,5 +1831,69 @@ describe('a disputed completion is shown as disputed', () => {
     render(<AthleteProgressionIntelligencePage />);
     expect(await screen.findByText(/Verified on/)).toBeTruthy();
     expect(screen.queryByText(/Disputed on/)).toBeNull();
+  });
+});
+
+// TRAIN-1 (16C-F4): the athlete reads their own gap justification through the route as it is.
+describe('"Why this gap" on the athlete\'s own gap cards', () => {
+  const GAP_RULE = { gap_id: 'gap-rule', athlete_id: 'athlete-001', gap_type: 'recovery', gap_description: 'Sleep has been short.', severity: 'medium', status: 'identified', created_at: '2026-07-30T12:00:00.000Z' };
+  const GAP_MANUAL = { gap_id: 'gap-manual', athlete_id: 'athlete-001', gap_type: 'technique', gap_description: 'Rear foot stays flat.', severity: 'high', status: 'identified', created_at: '2026-07-30T12:00:00.000Z' };
+  let reads: string[] = [];
+
+  function world(justification: () => Response | Promise<Response>) {
+    reads = [];
+    return jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const json = (body: unknown, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => body }) as Response;
+      if (url.endsWith(SESSION_PATH)) return json({ authenticated: true, athlete_id: 'athlete-001' });
+      if (url.includes('/progression/gaps')) return json({ items: [GAP_RULE, GAP_MANUAL] });
+      if (url.includes('/progression/gap-justification')) {
+        reads.push(url);
+        return justification();
+      }
+      return json({ items: [] });
+    });
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('a gap a rule found has a Why control that opens its one plain sentence; a gap with no sentence has none', async () => {
+    global.fetch = world(() => ({
+      ok: true, status: 200,
+      json: async () => ({ items: [{ gap_id: 'gap-rule', explanation: 'Your check-ins show less sleep than usual lately.' }] }),
+    }) as Response) as unknown as typeof fetch;
+    render(<AthleteProgressionIntelligencePage />);
+    await screen.findByText('Sleep has been short.');
+
+    const why = await screen.findByRole('button', { name: 'Why this gap' });
+    expect(screen.getAllByRole('button', { name: 'Why this gap' })).toHaveLength(1);
+    expect(screen.queryByText('Your check-ins show less sleep than usual lately.')).toBeNull();
+    fireEvent.click(why);
+    expect(screen.getByText('Your check-ins show less sleep than usual lately.')).toBeTruthy();
+    expect(why.getAttribute('aria-expanded')).toBe('true');
+
+    // Read once, for the signed-in athlete's own id, through the existing route.
+    expect(reads).toHaveLength(1);
+    expect(new URL(reads[0], 'http://localhost').searchParams.get('athlete_id')).toBe('athlete-001');
+  });
+
+  test('a failed read says the reasons could not be read, and invents no sentence or control', async () => {
+    global.fetch = world(() => ({ ok: false, status: 500, json: async () => ({ error: 'no' }) }) as Response) as unknown as typeof fetch;
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    render(<AthleteProgressionIntelligencePage />);
+    expect(await screen.findByTestId('gap-why-unreadable')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Why this gap' })).toBeNull();
+    expect(screen.getByText('Sleep has been short.')).toBeTruthy();
+  });
+
+  test('an empty answer leaves the cards as they were: no control and no unreadable line', async () => {
+    global.fetch = world(() => ({ ok: true, status: 200, json: async () => ({ items: [] }) }) as Response) as unknown as typeof fetch;
+    render(<AthleteProgressionIntelligencePage />);
+    await screen.findByText('Sleep has been short.');
+    await waitFor(() => expect(reads).toHaveLength(1));
+    expect(screen.queryByRole('button', { name: 'Why this gap' })).toBeNull();
+    expect(screen.queryByTestId('gap-why-unreadable')).toBeNull();
   });
 });
