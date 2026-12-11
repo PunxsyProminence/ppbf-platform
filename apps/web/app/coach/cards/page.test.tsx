@@ -2201,3 +2201,174 @@ describe('TRAIN-2: reps, Verify on a disputed row, Dispute on a verified row', (
     });
   });
 });
+
+// PICKERS-1 (6D-F3): a picker that could not be read is not an empty picker.
+describe('PICKERS-1 a failed roster or program read says so, offers a retry, and Issue says why', () => {
+  // Wraps the page's own fetch stand-in so the roster and program reads can
+  // fail first and answer on the next try. 'refuse' is a non-ok answer,
+  // 'reject' a read that never got an answer.
+  function failPickers(fail: { roster?: 'refuse' | 'reject'; programs?: 'refuse' | 'reject' }) {
+    const state = { failing: true, posts: 0 };
+    const base = global.fetch as jest.Mock;
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST') state.posts += 1;
+      const mode = url.includes('/athletes/list') ? fail.roster : url.includes('/admin/programs') ? fail.programs : undefined;
+      if (mode && state.failing) {
+        if (mode === 'reject') throw new TypeError('network down');
+        return { ok: false, status: 500, json: async () => ({}) } as Response;
+      }
+      return base(input, init);
+    }) as unknown as typeof fetch;
+    return state;
+  }
+
+  test.each(['refuse', 'reject'] as const)('a roster read that %ss says it could not be read, and Issue says why', async (how) => {
+    installFetch({ cardsList: [] });
+    const state = failPickers({ roster: how });
+
+    await act(async () => {
+      render(<CoachCardsPage />);
+    });
+
+    expect(await screen.findByText(/The athlete list could not be read\./)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Issue card' }));
+    });
+    expect(screen.getByText(/athlete list could not be read, so a card cannot be issued to one athlete/)).toBeTruthy();
+    expect(screen.queryByText('Pick an athlete.')).toBeNull();
+    expect(state.posts).toBe(0);
+    // The card list itself was read fine and is not blamed.
+    expect(screen.queryByText(/Your cards could not be read/i)).toBeNull();
+  });
+
+  test('Try again reads the roster again, fills the picker and drops the message', async () => {
+    installFetch({ cardsList: [] });
+    const state = failPickers({ roster: 'refuse' });
+
+    await act(async () => {
+      render(<CoachCardsPage />);
+    });
+    await screen.findByText(/The athlete list could not be read\./);
+    state.failing = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+
+    await waitFor(() => expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull());
+    expect(screen.getByRole('option', { name: 'Anna Cards' })).toBeTruthy();
+  });
+
+  test('a program list that cannot be read says so, and Issue to a program says why', async () => {
+    installFetch({ cardsList: [] });
+    failPickers({ programs: 'refuse' });
+
+    await act(async () => {
+      render(<CoachCardsPage />);
+    });
+    await screen.findByText('No cards issued yet');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Whole program' }));
+    });
+
+    expect(screen.getByText(/The program list could not be read\./)).toBeTruthy();
+    // The roster read fine: its picker claims no failure.
+    expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Issue to program' }));
+    });
+    expect(screen.getByText(/program list could not be read, so a card cannot be issued to a program/)).toBeTruthy();
+  });
+
+  test('readable lists claim no failure and keep the old words', async () => {
+    installFetch({ cardsList: [] });
+
+    await act(async () => {
+      render(<CoachCardsPage />);
+    });
+    await screen.findByText('No cards issued yet');
+    expect(screen.queryByText(/could not be read/)).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Issue card' }));
+    });
+    expect(screen.getByText('Pick an athlete.')).toBeTruthy();
+  });
+
+  test('Try again re-reads only the list that failed, so a loaded list cannot be flagged by a later failure', async () => {
+    installFetch({ cardsList: [] });
+    const state = failPickers({ roster: 'refuse' });
+    const base = global.fetch as jest.Mock;
+
+    await act(async () => {
+      render(<CoachCardsPage />);
+    });
+    await screen.findByText(/The athlete list could not be read\./);
+    const programReads = () => base.mock.calls.filter(([u]) => String(u).includes('/admin/programs')).length;
+    const before = programReads();
+    state.failing = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull());
+    expect(programReads()).toBe(before);
+  });
+
+  test('an older read that answers after a newer one never lands over it', async () => {
+    installFetch({ cardsList: [] });
+    const inner = global.fetch as jest.Mock;
+    let rosterCalls = 0;
+    let releaseSlow: () => void = () => {};
+    const slowFail = new Promise<void>((resolve) => { releaseSlow = resolve; });
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/athletes/list')) {
+        rosterCalls += 1;
+        if (rosterCalls === 1) {
+          // The mount read: refused at once, so the notice and Try again show.
+          return { ok: false, status: 500, json: async () => ({}) } as Response;
+        }
+        if (rosterCalls === 2) {
+          // First retry: slow, and it will fail.
+          await slowFail;
+          return { ok: false, status: 500, json: async () => ({}) } as Response;
+        }
+      }
+      return inner(input, init);
+    }) as unknown as typeof fetch;
+
+    await act(async () => {
+      render(<CoachCardsPage />);
+    });
+    await screen.findByText(/The athlete list could not be read\./);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    // Second press: answers at once with the roster.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull());
+    // The slow, older failure now lands: it must be dropped.
+    await act(async () => {
+      releaseSlow();
+    });
+    expect(screen.queryByText(/The athlete list could not be read\./)).toBeNull();
+    expect(screen.getByRole('option', { name: 'Anna Cards' })).toBeTruthy();
+  });
+
+  test('a hand-off waits for a roster that failed: a successful Try again then chooses that athlete', async () => {
+    handOffArrivalAthlete('ath-2', COACH_CARDS_PAGE);
+    installFetch({ cardsList: [] });
+    const state = failPickers({ roster: 'refuse' });
+
+    await act(async () => {
+      render(<CoachCardsPage />);
+    });
+    await screen.findByText(/The athlete list could not be read\./);
+    state.failing = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    await waitFor(() => expect((screen.getByLabelText('Athlete') as HTMLSelectElement).value).toBe('ath-2'));
+    takeArrivalAthlete(COACH_CARDS_PAGE);
+  });
+});

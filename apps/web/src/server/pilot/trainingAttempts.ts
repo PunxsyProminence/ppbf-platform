@@ -289,6 +289,51 @@ export async function listAttempts(
   );
 }
 
+export interface AttemptCursor {
+  /** `attempted_at` of the last row the reader already has (ISO, millisecond precision). */
+  attemptedAt: string;
+  attemptId: string;
+}
+
+/** The newest-first page size the logs ask for, and the most one read may return. */
+export const ATTEMPT_PAGE_DEFAULT = 50;
+export const ATTEMPT_PAGE_MAX = 200;
+
+/**
+ * One page of an athlete's attempts, newest first, for the logs' "Show older"
+ * (CAPS-1). A keyset cursor, not an offset, so an attempt saved while the
+ * reader pages never shifts a row onto the wrong page. The order and the cursor
+ * compare `attempted_at` cut to milliseconds, the precision a JSON date can
+ * carry back, with `attempt_id` breaking ties; an exact-microsecond compare
+ * would skip or repeat rows that share a millisecond. Reads one extra row to
+ * say whether older attempts remain. `listAttempts` is unchanged for its other
+ * callers.
+ */
+export async function listAttemptsPage(
+  organizationId: string,
+  athleteId: string,
+  filter: { metricKind?: AttemptMetricKind; limit?: number; before?: AttemptCursor } = {},
+): Promise<{ items: TrainingAttemptRow[]; hasMore: boolean }> {
+  const limit = Math.min(Math.max(filter.limit ?? ATTEMPT_PAGE_DEFAULT, 1), ATTEMPT_PAGE_MAX);
+  const rows = await query<TrainingAttemptRow>(
+    `select ${FIELDS} ${FROM}
+     where v.organization_id = $1 and v.athlete_id = $2
+       and ($3::text is null or v.metric_kind = $3)
+       and ($4::timestamptz is null
+            or (date_trunc('milliseconds', v.attempted_at), v.attempt_id) < ($4::timestamptz, $5::text))
+     order by date_trunc('milliseconds', v.attempted_at) desc, v.attempt_id desc
+     limit ${limit + 1}`,
+    [
+      organizationId,
+      athleteId,
+      filter.metricKind ?? null,
+      filter.before?.attemptedAt ?? null,
+      filter.before?.attemptId ?? null,
+    ],
+  );
+  return { items: rows.slice(0, limit), hasMore: rows.length > limit };
+}
+
 /** The source attempt's own facts a review needs: which athlete it belongs to
  * (for the caller's access check) and its stored direction (for the corrected
  * verdict). Org-scoped, so an attempt in another organization reads as null --
