@@ -4,7 +4,7 @@ import { GET, POST } from './route';
 import { assertAthleteBelongsToOrganization } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { requirePrincipal } from '@/src/server/pilot/http';
-import { WELLNESS_COLUMNS, checkIn } from '@/src/server/pilot/athleteCheckIns';
+import { WELLNESS_COLUMNS, checkIn, getTodayCheckIn } from '@/src/server/pilot/athleteCheckIns';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
 import { recordCheckInBodyMass } from '@/src/server/pilot/athleteBodyMass';
 import { FormulaRepositoryError } from '@/src/server/pilot/formulas/repository';
@@ -42,6 +42,7 @@ jest.mock('@/src/server/pilot/athleteCheckIns', () => {
 
 const mockRequirePrincipal = requirePrincipal as jest.Mock;
 const mockCheckIn = checkIn as jest.Mock;
+const mockToday = getTodayCheckIn as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 const mockRecordBodyMass = recordCheckInBodyMass as jest.Mock;
 const mockLiveRow = assertAthleteBelongsToOrganization as jest.Mock;
@@ -288,6 +289,66 @@ describe('optional body mass (elite-boxing item 5)', () => {
     const payload = await (await POST(postRequest({ body_mass: 70, body_mass_unit: 'kg' }))).json();
     expect(payload).toMatchObject({ already_checked_in: true, body_mass_saved: true });
     expect(mockRecordBodyMass).toHaveBeenCalledWith(expect.objectContaining({ checkInId: 'ci-1', kilograms: 70 }));
+  });
+});
+
+describe('adding the weight to a check-in that already saved (CHECKIN-1, 22D-F2)', () => {
+  const row = { check_in_id: 'ci-1', checked_in_on: '2026-12-11', created_at: '2026-12-11T17:00:00.000Z' };
+  const add = (extra: Record<string, unknown> = {}) =>
+    postRequest({ check_in_id: 'ci-1', body_mass: 70, body_mass_unit: 'kg', ...extra });
+
+  test('stores the weight on today\'s own check-in, with no new check-in and no audit row', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockToday.mockResolvedValueOnce(row);
+    const payload = await (await POST(add())).json();
+    expect(payload).toMatchObject({ already_checked_in: true, body_mass_saved: true, body_mass_failed: false });
+    expect(mockRecordBodyMass).toHaveBeenCalledWith(expect.objectContaining({
+      athleteId: 'ath-1', checkInId: 'ci-1', kilograms: 70, accountId: 'acct-1',
+    }));
+    expect(mockCheckIn).not.toHaveBeenCalled();
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  test('a check-in that is not today\'s own is refused and nothing is written', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    for (const stored of [null, { ...row, check_in_id: 'ci-other' }]) {
+      mockToday.mockResolvedValueOnce(stored);
+      expect((await POST(add())).status).toBe(400);
+    }
+    expect(mockRecordBodyMass).not.toHaveBeenCalled();
+    expect(mockCheckIn).not.toHaveBeenCalled();
+  });
+
+  test('the weight rules are the same: a bad value or a missing number is refused with its reason', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    expect((await POST(add({ body_mass: 'heavy' }))).status).toBe(400);
+    expect((await POST(add({ body_mass: -5 }))).status).toBe(400);
+    expect((await POST(add({ body_mass_unit: 'stone' }))).status).toBe(400);
+    expect(mockRecordBodyMass).not.toHaveBeenCalled();
+  });
+
+  test('a stored weight is never replaced, and a storage failure is stated, not a 500', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockToday.mockResolvedValue(row);
+    mockRecordBodyMass.mockRejectedValueOnce(new FormulaRepositoryError('IDEMPOTENCY_CONFLICT', 'different payload'));
+    expect(await (await POST(add())).json()).toMatchObject({ body_mass_saved: false, body_mass_failed: false });
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockRecordBodyMass.mockRejectedValueOnce(new Error('database down'));
+    const failed = await POST(add());
+    expect(failed.status).toBe(200);
+    expect(await failed.json()).toMatchObject({ body_mass_saved: false, body_mass_failed: true });
+    consoleError.mockRestore();
+  });
+
+  test('self only: no other role reaches it, and a deleted athlete session is refused', async () => {
+    for (const role of ['coach', 'parent', 'admin'] as const) {
+      mockRequirePrincipal.mockResolvedValue(principal({ role }));
+      expect((await POST(add())).status).toBe(403);
+    }
+    mockRequirePrincipal.mockResolvedValue(principal({}));
+    mockLiveRow.mockRejectedValueOnce(new Error('Forbidden: athlete does not belong to organization'));
+    expect((await POST(add())).status).toBe(403);
+    expect(mockRecordBodyMass).not.toHaveBeenCalled();
   });
 });
 

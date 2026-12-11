@@ -197,6 +197,12 @@ export default function AthleteCheckInPanel({
   // what was just entered was not stored, and the athlete is told so rather
   // than seeing their answers swapped for the earlier ones without a word.
   const [earlierCheckInNotice, setEarlierCheckInNotice] = useState('');
+  // The check-in saved and its weight did not: the add-weight control shows
+  // under the notice (CHECKIN-1, 22D-F2). Only this view knows the failure, so
+  // a reload drops it; nobody is prompted for a weight they did not enter.
+  const [addMassOpen, setAddMassOpen] = useState(false);
+  const [addMassBusy, setAddMassBusy] = useState(false);
+  const [addMassReads, setAddMassReads] = useState(0);
   const [note, setNote] = useState(draft?.note ?? '');
   const [showExtended, setShowExtended] = useState(draft?.showExtended ?? false);
   useEffect(() => {
@@ -262,11 +268,12 @@ export default function AthleteCheckInPanel({
       }
 
       const payload = await response.json();
+      setAddMassOpen('body_mass' in body && payload.body_mass_failed === true);
       if ('body_mass' in body) {
         setBodyMassNotice(payload.body_mass_saved === true
           ? `Body mass saved: ${body.body_mass} ${body.body_mass_unit}.`
           : payload.body_mass_failed === true
-            ? 'How you feel today is saved, but your body mass could not be saved. Tell a coach your weight.'
+            ? 'Your check-in is saved. Your body mass did not save. You can add it below.'
             : 'Your body mass was not saved -- one is already stored for today. Tell a coach if it is wrong.');
       }
       setEarlierCheckInNotice(payload.already_checked_in === true
@@ -278,6 +285,41 @@ export default function AthleteCheckInPanel({
     } finally {
       savingRef.current = false;
       setSaving(false);
+    }
+  };
+
+  const addMass = async () => {
+    if (!today || addMassBusy) return;
+    const parsed = Number(bodyMass.trim());
+    if (bodyMass.trim() === '' || !Number.isFinite(parsed)) {
+      setBodyMassNotice('Body mass must be a number.');
+      return;
+    }
+    setAddMassBusy(true);
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athlete/check-in`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ check_in_id: today.check_in_id, body_mass: parsed, body_mass_unit: bodyMassUnit }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setBodyMassNotice(typeof payload?.error === 'string' ? payload.error : 'Your body mass did not save. Try again.');
+      } else if (payload.body_mass_saved === true) {
+        setBodyMassNotice(`Body mass saved: ${parsed} ${bodyMassUnit}.`);
+        setAddMassOpen(false);
+        setAddMassReads((count) => count + 1);
+      } else if (payload.body_mass_failed === true) {
+        setBodyMassNotice('Your check-in is saved. Your body mass did not save. You can add it below.');
+      } else {
+        setBodyMassNotice('Your body mass was not saved -- one is already stored for today. Tell a coach if it is wrong.');
+        setAddMassOpen(false);
+      }
+    } catch {
+      setBodyMassNotice('Your body mass did not save. Try again.');
+    } finally {
+      setAddMassBusy(false);
     }
   };
 
@@ -345,7 +387,36 @@ export default function AthleteCheckInPanel({
           {bodyMassNotice !== '' && (
             <p className="t-data" style={{ fontSize: 'var(--t-md)' }} role="status">{bodyMassNotice}</p>
           )}
-          <OwnBodyMass onCorrected={() => setBodyMassNotice('')} />
+          {addMassOpen && (
+            <div className="space-y-[var(--s2)]">
+              <label className="t-label block" htmlFor="check-in-add-body-mass">Body mass</label>
+              <div className="flex gap-[var(--s2)]">
+                <input
+                  id="check-in-add-body-mass"
+                  type="number"
+                  inputMode="decimal"
+                  step="0.1"
+                  value={bodyMass}
+                  onChange={(event) => setBodyMass(event.target.value)}
+                  className="input input--kiosk"
+                />
+                <select
+                  aria-label="Body mass unit"
+                  value={bodyMassUnit}
+                  onChange={(event) => setBodyMassUnit(event.target.value === 'kg' ? 'kg' : 'lb')}
+                  className="input input--kiosk"
+                  style={{ width: 'auto' }}
+                >
+                  <option value="lb">lb</option>
+                  <option value="kg">kg</option>
+                </select>
+              </div>
+              <button type="button" onClick={addMass} disabled={addMassBusy} className="btn btn--kiosk disabled:opacity-50 disabled:grayscale">
+                {addMassBusy ? 'Saving…' : 'Add body mass'}
+              </button>
+            </div>
+          )}
+          <OwnBodyMass key={addMassReads} onCorrected={() => setBodyMassNotice('')} />
         </div>
 
         {recent.length > 1 && (
