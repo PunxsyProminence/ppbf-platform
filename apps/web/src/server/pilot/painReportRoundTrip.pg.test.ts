@@ -597,6 +597,36 @@ describe('OBS-1: one pain report, one alert, however often it is sent', () => {
     expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 1, auditEntries: 1 });
   });
 
+  // Another server instance has its own in-process queue, so only the
+  // database try-lock keeps two instances from both filing (rework reviewer A,
+  // finding 2). Here a separate connection plays the other instance.
+  test('another instance holding the note escalation lock: this retry files none; once it lets go, the next retry files exactly one', async () => {
+    await send({ note: DISCLOSING_NOTE });
+    await db.query(`delete from pilot.safety_escalations where organization_id = $1 and metadata->>'channel' = 'pain_report_note'`, [ORG_A]);
+    const [nearMiss] = await db.query<{ near_miss_id: string }>(`select near_miss_id from pilot.shadow_near_misses where organization_id = $1`, [ORG_A]);
+
+    const otherInstance = new Client({ connectionString: connectionStringFor(TEST_DB_NAME) });
+    await otherInstance.connect();
+    try {
+      await otherInstance.query('begin');
+      await otherInstance.query(
+        `select pg_advisory_xact_lock(hashtextextended('pilot.pain_report_note_escalation|' || $1 || '|' || $2, 0))`,
+        [ORG_A, nearMiss!.near_miss_id],
+      );
+
+      await send({ note: DISCLOSING_NOTE });
+      expect((await written()).noteEscalations).toBe(0);
+
+      await otherInstance.query('rollback');
+    } finally {
+      await otherInstance.end();
+    }
+
+    await send({ note: DISCLOSING_NOTE });
+    await send({ note: DISCLOSING_NOTE });
+    expect(await written()).toEqual({ nearMisses: 1, events: 1, escalations: 1, noteEscalations: 1, auditEntries: 1 });
+  });
+
   test('three sends at once with a disclosing note file one note escalation', async () => {
     await Promise.all([send({ note: DISCLOSING_NOTE }), send({ note: DISCLOSING_NOTE }), send({ note: DISCLOSING_NOTE })]);
 
