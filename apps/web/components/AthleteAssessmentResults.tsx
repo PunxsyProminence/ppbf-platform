@@ -25,9 +25,20 @@ import type { OwnAssessmentResult, OwnAssessmentsResponse } from '@/app/api/pilo
 export type OwnAssessmentsRead =
   | { state: 'loading' }
   | { state: 'refused' }
-  | { state: 'failed' }
-  /* `refreshFailed`: a read after a good one failed; the last good data stays (REREAD-3, 21F-F2). */
+  /* `refreshFailed`: a read after a good one failed; the last good data stays (REREAD-3, 21F-F2).
+     A first read that FAILED is `readable` with NEVER_READ as its data: the tab is drawn and says
+     the results could not be read (REREAD-5, 22E-F1). */
   | { state: 'readable'; data: OwnAssessmentsResponse; refreshFailed?: boolean };
+
+/** The data of a first read that failed: no results, and the panel says so instead of "Nothing recorded yet." */
+export const NEVER_READ: OwnAssessmentsResponse = {
+  ok: true,
+  results: [],
+  results_truncated: false,
+  mobility: [],
+  mobility_truncated: false,
+  mobility_unavailable: false,
+};
 
 const KINDS: readonly string[] = ['jump', 'timed', 'shuttle', 'skill_rating', 'mobility'];
 
@@ -43,16 +54,22 @@ function isDrawable(value: unknown): value is OwnAssessmentResult {
 
 /**
  * The route is read on mount and again each time the screen comes back into view (REREAD-3,
- * 21F-F1). While no read has succeeded the tab stays hidden and the next return tries again: a
- * refusal and a failure both look like nothing, so minors and unknown ages see today's rail. Once
- * a read has succeeded, a failed re-read keeps the tab and the last results and says they could
- * not be refreshed; a refusal after a good read (the server now says not an adult) drops the tab.
+ * 21F-F1). A refusal (401, 403 or 404: the reader may not see results) hides the tab, so minors
+ * and unknown ages see today's rail. A first read that FAILS (network, 5xx, unreadable answer)
+ * draws the tab with a "could not be read" line and the next return tries again (REREAD-5,
+ * 22E-F1); a failure never undoes an earlier refusal. Once a read has succeeded, a failed re-read
+ * keeps the tab and the last results and says they could not be refreshed; a refusal after a good
+ * read (the server now says not an adult) drops the tab.
  */
 export function useOwnAssessmentResults(): OwnAssessmentsRead {
   const [read, setRead] = useState<OwnAssessmentsRead>({ state: 'loading' });
 
   const readOnce = useCallback(async (signal: AbortSignal) => {
-    const failed = () => setRead((shown) => (shown.state === 'readable' ? { ...shown, refreshFailed: true } : { state: 'failed' }));
+    const failed = () => setRead((shown) => {
+      if (shown.state === 'refused') return shown;
+      if (shown.state === 'readable') return shown.data === NEVER_READ ? shown : { ...shown, refreshFailed: true };
+      return { state: 'readable', data: NEVER_READ };
+    });
     try {
       const response = await fetch(`${apiBase()}/api/pilot/athlete/assessments`, {
         method: 'GET',
@@ -60,7 +77,7 @@ export function useOwnAssessmentResults(): OwnAssessmentsRead {
         signal,
       });
       if (signal.aborted) return;
-      if (response.status === 403) {
+      if (response.status === 401 || response.status === 403 || response.status === 404) {
         setRead({ state: 'refused' });
         return;
       }
@@ -98,8 +115,8 @@ export const ASSESSMENTS_TAB = { id: 'assessments', label: 'Assessments' } as co
 /**
  * The tab groups this reader is drawn. `base` comes back unchanged (the same
  * object) unless the route answered `readable`. Only then is Assessments added
- * to the Progress group (id 'development'). Minors, unknown ages, a failed read
- * and a read still loading all keep today's rail.
+ * to the Progress group (id 'development'). Minors, unknown ages, a refused read
+ * and a read still loading keep today's rail.
  */
 export function athleteTabGroups<T extends string, G extends TabGroupShape<T>>(
   base: readonly G[],
@@ -159,12 +176,14 @@ const BODY = 'text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-3
 
 /** The adult athlete's own results, newest first within each kind, read only. */
 export default function AthleteAssessmentResults({ data, refreshFailed = false }: { data: OwnAssessmentsResponse; refreshFailed?: boolean }) {
+  const neverRead = data === NEVER_READ;
   const all = [...data.results, ...data.mobility];
   return (
     <>
       <h3 className="t-label">Your assessments</h3>
       <p className={BODY}>What your coaches recorded when you took a test, as they recorded it.</p>
-      {all.length === 0 && !data.mobility_unavailable && <p className={BODY}>Nothing recorded yet.</p>}
+      {neverRead && <p className={BODY} role="status">Your results could not be read just now.</p>}
+      {!neverRead && all.length === 0 && !data.mobility_unavailable && <p className={BODY}>Nothing recorded yet.</p>}
       {SECTIONS.map(({ kind, title }) => {
         const rows = all.filter((result) => result.kind === kind);
         if (rows.length === 0) return null;
@@ -189,7 +208,7 @@ export default function AthleteAssessmentResults({ data, refreshFailed = false }
         <p className={BODY}>Older results are not shown here.</p>
       )}
       {data.mobility_unavailable && <p className={BODY}>Mobility results could not be loaded.</p>}
-      {refreshFailed && <p className={BODY} role="status">Your results could not be refreshed just now.</p>}
+      {refreshFailed && !neverRead && <p className={BODY} role="status">Your results could not be refreshed just now.</p>}
     </>
   );
 }

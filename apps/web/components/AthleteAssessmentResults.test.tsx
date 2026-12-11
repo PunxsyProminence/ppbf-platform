@@ -54,7 +54,7 @@ const BASE: Group[] = [
 ];
 
 describe('athleteTabGroups', () => {
-  test.each<OwnAssessmentsRead>([{ state: 'loading' }, { state: 'refused' }, { state: 'failed' }])(
+  test.each<OwnAssessmentsRead>([{ state: 'loading' }, { state: 'refused' }])(
     'a %p read returns the same groups, untouched',
     (read) => {
       expect(athleteTabGroups(BASE, read)).toBe(BASE);
@@ -169,8 +169,8 @@ describe('in the athlete workspace', () => {
 
   test.each<[string, typeof assessments]>([
     ['refused (a minor, an unknown age, no record: one answer)', { status: 403, body: REFUSAL }],
-    ['a server failure', { status: 500, body: { error: 'Unable to load assessment results.' } }],
-    ['a dropped connection', 'throw'],
+    ['not signed in (401)', { status: 401, body: { error: 'Unauthorized' } }],
+    ['no such route (404)', { status: 404, body: {} }],
     ['a read still in flight', 'pending'],
   ])('%s: Progress shows today\'s tabs only, and the address cannot open Assessments', async (_label, answer) => {
     assessments = answer;
@@ -198,16 +198,50 @@ describe('in the athlete workspace', () => {
       });
     }
 
-    test('REREAD-3 a failed first read hides the tab; the next return that succeeds shows it', async () => {
+    test.each<[string, typeof assessments]>([
+      ['a server failure', { status: 500, body: { error: 'down' } }],
+      ['a dropped connection', 'throw'],
+      ['a malformed 200', { status: 200, body: { ok: true } }],
+    ])('REREAD-5 a first read that fails (%s) shows the tab with a could-not-be-read line; a good return fills it', async (_label, answer) => {
+      assessments = answer;
+      await renderWorkspace();
+      await waitFor(() => expect(assessmentCalls).toHaveLength(1));
+      openProgress();
+      fireEvent.click(await screen.findByRole('button', { name: 'Assessments' }));
+      expect(await screen.findByText('Your results could not be read just now.')).toBeTruthy();
+      expect(screen.queryByText(/NOT BUILT YET/)).toBeNull();
+      expect(screen.queryByText('Nothing recorded yet.')).toBeNull();
+      expect(screen.queryByText('Your results could not be refreshed just now.')).toBeNull();
+      assessments = { status: 200, body: ADULT_BODY };
+      await comeBack();
+      expect(await screen.findByRole('region', { name: 'Jumps' })).toBeTruthy();
+      expect(screen.queryByText('Your results could not be read just now.')).toBeNull();
+      expect(assessmentCalls.length).toBeGreaterThan(1);
+    });
+
+    test('REREAD-5 a second failure keeps one line; a refusal after a first failure drops the tab', async () => {
       assessments = { status: 500, body: { error: 'down' } };
       await renderWorkspace();
       await waitFor(() => expect(assessmentCalls).toHaveLength(1));
       openProgress();
-      expect(screen.queryByRole('button', { name: 'Assessments' })).toBeNull();
-      assessments = { status: 200, body: ADULT_BODY };
+      fireEvent.click(await screen.findByRole('button', { name: 'Assessments' }));
+      await screen.findByText('Your results could not be read just now.');
       await comeBack();
-      expect(await screen.findByRole('button', { name: 'Assessments' })).toBeTruthy();
+      expect(screen.queryByText('Your results could not be refreshed just now.')).toBeNull();
+      assessments = { status: 403, body: REFUSAL };
+      await comeBack();
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Assessments' })).toBeNull());
+    });
+
+    test('REREAD-5 a failed read after a refusal does not show the tab', async () => {
+      assessments = { status: 403, body: REFUSAL };
+      await renderWorkspace();
+      await waitFor(() => expect(assessmentCalls).toHaveLength(1));
+      assessments = 'throw';
+      await comeBack();
       expect(assessmentCalls.length).toBeGreaterThan(1);
+      openProgress();
+      expect(screen.queryByRole('button', { name: 'Assessments' })).toBeNull();
     });
 
     test('REREAD-3 a refused first read is retried on return and still shows nothing meanwhile', async () => {
