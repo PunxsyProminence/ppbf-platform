@@ -52,6 +52,14 @@ export type CapacityNoteRole = (typeof CAPACITY_NOTE_ROLES)[number];
 export const CAPACITY_NOTE_MAX = 2000;
 const LIST_LIMIT = 100;
 
+/** A version-4 UUID: the only shape accepted for a client-made note id or a paging cursor. */
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export function isNoteIdShape(value: string): boolean {
+  return UUID_V4.test(value);
+}
+/** One refusal for a malformed client id AND for an id already taken by someone else: no detail. */
+const NOTE_ID_REFUSAL = 'The note could not be saved.';
+
 export interface AthleteCapacityNoteRow {
   note_id: string;
   athlete_id: string;
@@ -168,22 +176,39 @@ async function withAuthorNames<Row extends { author_account_id: string; author_r
 }
 
 /**
- * This athlete's live notes, newest first (the last 100), and whether older
- * live notes exist past them -- so a reader is never left to take the newest
- * 100 for the whole history. One access check; one extra row read to tell.
+ * This athlete's live notes, newest first, one page of 100, and whether older
+ * live notes exist past it -- so a reader is never left to take one page for
+ * the whole history. Pass `beforeNoteId` (the last note of the page already
+ * shown) for the next, older page. One access check; one extra row read to tell.
  */
 export async function readCapacityNotes(
   actor: ActorIdentity,
   athleteId: string,
+  beforeNoteId?: string,
 ): Promise<{ notes: AthleteCapacityNoteRow[]; olderNotes: boolean }> {
   const role = await assertNoteAccess(actor, athleteId);
+  const params: unknown[] = [actor.organizationId, athleteId];
+  let after = '';
+  if (beforeNoteId !== undefined) {
+    if (!isNoteIdShape(beforeNoteId)) throw new ValidationError('before_note_id must be a note id', 'CAPACITY_NOTE_INVALID');
+    // The cursor may itself have been withdrawn since the page was shown; its
+    // place in the history still orders the next page.
+    const cursor = await queryOne<{ note_seq: string }>(
+      `select note_seq from pilot.athlete_capacity_notes
+        where organization_id = $1 and athlete_id = $2 and note_id = $3`,
+      [actor.organizationId, athleteId, beforeNoteId],
+    );
+    if (!cursor) throw new ValidationError('before_note_id must be a note id', 'CAPACITY_NOTE_INVALID');
+    params.push(cursor.note_seq);
+    after = 'and n.note_seq < $3::bigint';
+  }
   const rows = await query<StoredRow & { author_departed: boolean }>(
     `select ${FIELDS}, ${AUTHOR_DEPARTED_SQL} as author_departed
        from pilot.athlete_capacity_notes n
-      where n.organization_id = $1 and n.athlete_id = $2 and n.deleted_at is null
+      where n.organization_id = $1 and n.athlete_id = $2 and n.deleted_at is null ${after}
       order by n.note_seq desc
       limit ${LIST_LIMIT + 1}`,
-    [actor.organizationId, athleteId],
+    params,
   );
   const shown = rows.slice(0, LIST_LIMIT).map(({ author_departed, ...row }) => ({
     ...row,
@@ -205,24 +230,56 @@ export async function addCapacityNote(input: {
   actor: ActorIdentity;
   athleteId: string;
   note: string;
+  /**
+   * The id the screen made for this note, used AS note_id so the primary key
+   * refuses a second copy. A repeat by the same author, athlete and
+   * organization returns the stored note and writes nothing more.
+   */
+  clientNoteId?: string;
 }): Promise<AthleteCapacityNoteRow> {
   const note = input.note.trim();
   const shapeError = capacityNoteShapeError(note);
   if (shapeError) throw new ValidationError(shapeError, 'CAPACITY_NOTE_INVALID');
 
   const role = await assertNoteAccess(input.actor, input.athleteId);
-  const noteId = randomUUID();
+  if (input.clientNoteId !== undefined && !isNoteIdShape(input.clientNoteId)) {
+    throw new ValidationError(NOTE_ID_REFUSAL, 'CAPACITY_NOTE_INVALID');
+  }
+  const noteId = input.clientNoteId?.toLowerCase() ?? randomUUID();
 
   const row = await withTransaction(async (client) => {
+    if (input.clientNoteId !== undefined) {
+      // The key is per organization but the id is not: an id already used in
+      // ANOTHER organization is refused, with no detail. This is the one
+      // statement that is not scoped to this organization, and it reads no
+      // row data -- only whether the id exists elsewhere.
+      const elsewhere = await client.query(
+        `select 1 from pilot.athlete_capacity_notes where note_id = $1 and organization_id <> $2 limit 1`,
+        [noteId, input.actor.organizationId],
+      );
+      if (elsewhere.rows.length > 0) throw new ValidationError(NOTE_ID_REFUSAL, 'CAPACITY_NOTE_INVALID');
+    }
     const inserted = await client.query<StoredRow>(
       `insert into pilot.athlete_capacity_notes
          (organization_id, note_id, athlete_id, note, author_account_id, author_role)
        values ($1, $2, $3, $4, $5, $6)
+       on conflict (organization_id, note_id) do nothing
        returning ${FIELDS}`,
       [input.actor.organizationId, noteId, input.athleteId, note, input.actor.accountId, role],
     );
     const stored = inserted.rows[0];
-    if (!stored) throw new Error('Capacity note insert returned no row');
+    if (!stored) {
+      // This id is already stored in this organization: a repeat of the same
+      // save only if it is this author's note for this athlete; otherwise it
+      // is refused with no detail.
+      const winner = await client.query<StoredRow>(
+        `select ${FIELDS} from pilot.athlete_capacity_notes
+          where organization_id = $1 and athlete_id = $2 and note_id = $3 and author_account_id = $4`,
+        [input.actor.organizationId, input.athleteId, noteId, input.actor.accountId],
+      );
+      if (!winner.rows[0]) throw new ValidationError(NOTE_ID_REFUSAL, 'CAPACITY_NOTE_INVALID');
+      return { stored: winner.rows[0], repeat: true };
+    }
 
     await writePilotAuditEvent({
       event_type: 'create',
@@ -234,10 +291,16 @@ export async function addCapacityNote(input: {
       details: { athlete_id: input.athleteId },
       shadow_mirror: false,
     }, client);
-    return stored;
+    return { stored, repeat: false };
   });
-  // The author's own note, just written: theirs to withdraw.
-  return (await withAuthorNames(input.actor.organizationId, [{ ...row, can_withdraw: true }]))[0];
+  // The author's own note, just written: theirs to withdraw. The note is
+  // already committed, so a failed name lookup must not turn it into an error.
+  const mineRow = { ...row.stored, can_withdraw: true };
+  try {
+    return (await withAuthorNames(input.actor.organizationId, [mineRow]))[0];
+  } catch {
+    return { ...mineRow, author_name: STAFF_AUTHOR_NAME_FLOOR };
+  }
 }
 
 /**

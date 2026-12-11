@@ -70,6 +70,11 @@ export default function CapacityNotesPanel({
   const [armedNoteId, setArmedNoteId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
+  // The id made for the note being saved. It stays the same across retries of
+  // the same draft, so the server can refuse a second copy; it is renewed once
+  // the note is saved or the text changes.
+  const pendingNoteId = useRef<string | null>(null);
   // The heading names the action that failed: a refused withdrawal is not
   // "not saved".
   const [refusal, setRefusal] = useState<{ heading: string; text: string } | null>(null);
@@ -79,6 +84,32 @@ export default function CapacityNotesPanel({
   const latestRead = useRef(0);
   const isOpen = useRef(false);
 
+  // One page of the list. Throws when the answer is not a readable list.
+  const fetchPage = useCallback(async (before?: string) => {
+    const response = await fetch(
+      `${apiBase()}/api/pilot/coach/athlete-capacity-notes?athlete_id=${encodeURIComponent(athleteId)}${
+        before ? `&before_note_id=${encodeURIComponent(before)}` : ''
+      }`,
+      { method: 'GET', credentials: 'include' },
+    );
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (
+      !response.ok
+      || !payload
+      || payload.ok !== true
+      || !Array.isArray(payload.notes)
+      || !payload.notes.every(isNoteRow)
+      || typeof payload.note_max !== 'number'
+    ) {
+      throw new Error('unreadable');
+    }
+    return {
+      notes: payload.notes as NoteRow[],
+      noteMax: payload.note_max,
+      olderNotes: payload.older_notes === true,
+    };
+  }, [athleteId]);
+
   const read = useCallback(async () => {
     const ticket = latestRead.current + 1;
     latestRead.current = ticket;
@@ -86,36 +117,45 @@ export default function CapacityNotesPanel({
     setReading({ state: 'loading' });
     const landed = () => isOpen.current && latestRead.current === ticket;
     try {
-      const response = await fetch(
-        `${apiBase()}/api/pilot/coach/athlete-capacity-notes?athlete_id=${encodeURIComponent(athleteId)}`,
-        { method: 'GET', credentials: 'include' },
-      );
-      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
-      if (
-        !response.ok
-        || !payload
-        || payload.ok !== true
-        || !Array.isArray(payload.notes)
-        || !payload.notes.every(isNoteRow)
-        || typeof payload.note_max !== 'number'
-      ) {
-        throw new Error('unreadable');
-      }
+      const page = await fetchPage();
       if (!landed()) return;
-      setReading({
-        state: 'loaded',
-        notes: payload.notes as NoteRow[],
-        noteMax: payload.note_max,
-        olderNotes: payload.older_notes === true,
-      });
+      setReading({ state: 'loaded', ...page });
     } catch {
       // Unknown is never shown as "no notes".
       if (landed()) setReading({ state: 'unavailable' });
     }
-  }, [athleteId]);
+  }, [fetchPage]);
+
+  // "Show older": the next page below the last note shown, appended. A page
+  // that fails leaves the notes already shown and says so.
+  const showOlder = useCallback(async () => {
+    if (reading.state !== 'loaded' || reading.notes.length === 0) return;
+    const ticket = latestRead.current;
+    const last = reading.notes[reading.notes.length - 1].note_id;
+    setOlderFailed(false);
+    setBusy(true);
+    try {
+      const page = await fetchPage(last);
+      if (!isOpen.current || latestRead.current !== ticket) return;
+      setReading((current) => {
+        if (current.state !== 'loaded') return current;
+        const seen = new Set(current.notes.map((row) => row.note_id));
+        return {
+          ...current,
+          notes: [...current.notes, ...page.notes.filter((row) => !seen.has(row.note_id))],
+          olderNotes: page.olderNotes,
+        };
+      });
+    } catch {
+      if (isOpen.current && latestRead.current === ticket) setOlderFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }, [fetchPage, reading]);
 
   const toggle = useCallback(() => {
     setRefusal(null);
+    setOlderFailed(false);
     // Closing or opening starts clean: a question asked on a previous opening
     // is not waiting one tap from "Yes".
     setArmedNoteId(null);
@@ -136,30 +176,62 @@ export default function CapacityNotesPanel({
       setRefusal({ heading: 'NOT SAVED', text: 'Write the note first.' });
       return;
     }
+    if (pendingNoteId.current === null && typeof globalThis.crypto?.randomUUID === 'function') {
+      pendingNoteId.current = globalThis.crypto.randomUUID();
+    }
+    const clientNoteId = pendingNoteId.current;
     setBusy(true);
+
+    const saved = async () => {
+      setDraft('');
+      pendingNoteId.current = null;
+      // The read that follows shows the list with the new note first -- only
+      // if the coach has not closed the panel meanwhile: read() opens the
+      // panel, and a save must never reopen what the coach closed.
+      if (isOpen.current) await read();
+    };
+    // The answer was lost or unreadable, so the save may or may not have
+    // happened: read the list before saying anything. The same id is kept, so
+    // pressing Add note again cannot make a second copy.
+    const settle = async () => {
+      if (!clientNoteId) {
+        setRefusal({ heading: 'NOT CONFIRMED', text: 'The answer did not arrive, so it is not known whether the note was saved. Check the list before adding it again.' });
+        return;
+      }
+      try {
+        const page = await fetchPage();
+        if (page.notes.some((row) => row.note_id === clientNoteId)) {
+          await saved();
+        } else {
+          setRefusal({ heading: 'NOT SAVED', text: 'The note was not saved — the connection failed. Nothing changed.' });
+        }
+      } catch {
+        setRefusal({ heading: 'NOT CONFIRMED', text: 'The answer did not arrive, so it is not known whether the note was saved. Press Add note again to make sure; it will not make a second copy.' });
+      }
+    };
+
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/athlete-capacity-notes`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ athlete_id: athleteId, note: draft }),
+        body: JSON.stringify({ athlete_id: athleteId, note: draft, ...(clientNoteId ? { client_note_id: clientNoteId } : {}) }),
       });
       const payload = (await response.json().catch(() => null)) as { ok?: unknown; error?: unknown } | null;
-      if (!response.ok || !payload || payload.ok !== true) {
+      if (response.ok && payload?.ok === true) {
+        await saved();
+      } else if (response.status >= 500 || (response.ok && !payload)) {
+        await settle();
+      } else {
+        // The server answered and refused: nothing was written.
         setRefusal({ heading: 'NOT SAVED', text: describeFailure(payload, response.status, 'saved') });
-        return;
       }
-      setDraft('');
-      // The read that follows shows the list with the new note first -- only
-      // if the coach has not closed the panel meanwhile: read() opens the
-      // panel, and a save must never reopen what the coach closed.
-      if (isOpen.current) await read();
     } catch {
-      setRefusal({ heading: 'NOT SAVED', text: 'The note was not saved — the connection failed. Nothing changed.' });
+      await settle();
     } finally {
       setBusy(false);
     }
-  }, [athleteId, draft, read]);
+  }, [athleteId, draft, read, fetchPage]);
 
   const withdraw = useCallback(
     async (noteId: string) => {
@@ -234,7 +306,10 @@ export default function CapacityNotesPanel({
                   maxLength={reading.noteMax}
                   aria-describedby={`${panelId}-draft-hint`}
                   value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
+                  onChange={(event) => {
+                    setDraft(event.target.value);
+                    pendingNoteId.current = null;
+                  }}
                 />
                 <p id={`${panelId}-draft-hint`} className="t-body mt-[var(--s1)]" style={{ fontSize: 'var(--t-xs)' }}>
                   Staff only; dated and kept with the athlete’s history. {draft.length} of {reading.noteMax} characters.
@@ -320,9 +395,16 @@ export default function CapacityNotesPanel({
                   </ul>
                 )}
                 {reading.olderNotes ? (
-                  <p className="t-body mt-[var(--s2)]" style={{ fontSize: 'var(--t-xs)' }}>
-                    Older notes are kept but not listed here; this shows the newest {reading.notes.length}.
-                  </p>
+                  <div className="mt-[var(--s2)]">
+                    <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => void showOlder()}>
+                      Show older
+                    </button>
+                    {olderFailed ? (
+                      <p className="t-body mt-[var(--s1)]" role="alert" style={{ fontSize: 'var(--t-xs)' }}>
+                        Older notes could not be read just now. The notes shown are unchanged — try again.
+                      </p>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
             </>
