@@ -470,7 +470,7 @@ describe('REREAD-4 PR b: the achievements panel on return', () => {
 
 describe('MENTOR-1 PR a: a failed mentorship read is said, not hidden', () => {
   const link = {
-    mentorship_id: 'm1', mentor_athlete_id: 'ath_4', mentor_name: 'Marcus Bell',
+    mentorship_id: 'm1', mentor_athlete_id: 'ath_4', mentor_name: 'Mentor Four',
     mentee_athlete_id: 'ath_1', mentee_name: 'Ada', started_on: '2026-01-05', ended_on: null,
   };
 
@@ -483,28 +483,28 @@ describe('MENTOR-1 PR a: a failed mentorship read is said, not hidden', () => {
   it('a failed return read keeps the last good list and says so; a good one clears the line', async () => {
     mentorships = [link];
     const { container } = await renderPanel();
-    expect(container.textContent).toContain('Marcus Bell mentors you');
+    expect(container.textContent).toContain('Mentor Four mentors you');
     expect(screen.queryByTestId('mentorship-unreadable')).toBeNull();
     mentorshipStatus = 500;
     await comeBack();
     await waitFor(() => expect(screen.getByTestId('mentorship-unreadable')).toBeTruthy());
-    expect(container.textContent).toContain('Marcus Bell mentors you');
+    expect(container.textContent).toContain('Mentor Four mentors you');
     mentorshipStatus = 200;
     await comeBack();
     await waitFor(() => expect(screen.queryByTestId('mentorship-unreadable')).toBeNull());
-    expect(container.textContent).toContain('Marcus Bell mentors you');
+    expect(container.textContent).toContain('Mentor Four mentors you');
   });
 
   it('a failed read for another athlete never shows the previous athlete\'s pairings', async () => {
     mentorships = [link];
     const { container, rerender } = await renderPanel();
-    expect(container.textContent).toContain('Marcus Bell mentors you');
+    expect(container.textContent).toContain('Mentor Four mentors you');
     mentorshipStatus = 500;
     await act(async () => {
       rerender(<AthleteAchievements athleteId="ath_2" />);
     });
     await waitFor(() => expect(screen.getByTestId('mentorship-unreadable')).toBeTruthy());
-    expect(container.textContent).not.toContain('Marcus Bell');
+    expect(container.textContent).not.toContain('Mentor Four');
   });
 
   it('a refused return read (403) drops the list', async () => {
@@ -513,6 +513,6 @@ describe('MENTOR-1 PR a: a failed mentorship read is said, not hidden', () => {
     mentorshipStatus = 403;
     await comeBack();
     await waitFor(() => expect(screen.getByTestId('mentorship-unreadable')).toBeTruthy());
-    expect(container.textContent).not.toContain('Marcus Bell');
+    expect(container.textContent).not.toContain('Mentor Four');
   });
 });

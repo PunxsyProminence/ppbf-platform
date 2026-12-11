@@ -70,7 +70,11 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
   // or one for another athlete, never replaces what the newest read set.
   const newest = useRef(0);
   const pickedRef = useRef('');
+  const closingRef = useRef<Set<string>>(new Set());
   const loadFor = useCallback(async (athleteId: string) => {
+    // A late re-read from pair() or close() for an athlete no longer picked must not take a
+    // number, or it would cancel the read for the athlete now on screen.
+    if (athleteId !== pickedRef.current) return;
     const mine = ++newest.current;
     if (!athleteId) {
       setPairings([]);
@@ -141,6 +145,9 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
   }, [mentorId, menteeId, saving, loadFor]);
 
   const close = useCallback(async (mentorshipId: string) => {
+    // One close per press: a double press must not let a second, refused DELETE overwrite "Closed."
+    if (closingRef.current.has(mentorshipId)) return;
+    closingRef.current.add(mentorshipId);
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/achievements/mentorships?mentorship_id=${encodeURIComponent(mentorshipId)}`,
@@ -153,9 +160,11 @@ export default function CoachMentorshipPairing({ roster }: CoachMentorshipPairin
       }
       // MENTOR-1 (23F-F7): the server's refusal, then the plain "did not save".
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
-      setMessage(payload.error || 'That did not save.');
+      setMessage(typeof payload.error === 'string' && payload.error ? payload.error : 'That did not save.');
     } catch {
       setMessage('That did not save.');
+    } finally {
+      closingRef.current.delete(mentorshipId);
     }
   }, [mentorId, loadFor]);
 

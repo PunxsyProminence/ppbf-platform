@@ -118,4 +118,22 @@ describe('MENTOR-1 PR a', () => {
     await act(async () => { fireEvent.click(await screen.findByText('Close it out')); });
     expect(await screen.findByText(/^Closed\./)).toBeTruthy();
   });
+
+  test('a close answered after switching athlete does not cancel the new athlete\'s list', async () => {
+    const del = deferred();
+    const second = deferred();
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') return del.promise;
+      if (String(input).includes('athlete_id=a2')) return second.promise;
+      return Promise.resolve({ ok: true, json: async () => ({ items: [ROW('m1', 'a1')] }) } as Response);
+    }) as unknown as typeof fetch;
+    await pickMentor();
+    await act(async () => { fireEvent.click(await screen.findByText('Close it out')); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Mentor'), { target: { value: 'a2' } }); });
+    // The close answers while a2's read is still out, then a2's answer arrives.
+    await act(async () => { del.resolve({ ok: true, json: async () => ({}) } as Response); });
+    await act(async () => { second.resolve({ ok: true, json: async () => ({ items: [ROW('m2', 'a2')] }) } as Response); });
+    expect(await screen.findByText(/Mentor a2 looks after/)).toBeTruthy();
+    expect(screen.queryByText('Nothing yet for this athlete.')).toBeNull();
+  });
 });
