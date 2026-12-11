@@ -264,6 +264,15 @@ export interface AutoCloseSweepSummary {
   /** Sessions the run would close (dry run) or closed (applied). */
   readonly sessions: number;
   readonly per_organization: ReadonlyArray<{ readonly organization_id: string; readonly sessions: number }>;
+  /** Organizations whose sweep threw: id and a machine token only, never message text. */
+  readonly failed: ReadonlyArray<{ readonly organization_id: string; readonly reason: string }>;
+}
+
+/** A token for the log, never the error's message (it can carry row text). */
+function failureToken(error: unknown): string {
+  if (!(error instanceof Error)) return 'UNKNOWN';
+  const inner = (error as { errors?: unknown[] }).errors?.[0] as { code?: string } | undefined;
+  return (error as { code?: string }).code ?? inner?.code ?? error.name ?? 'UNKNOWN';
 }
 
 /**
@@ -279,11 +288,17 @@ export async function runAutoCloseSweep(options: { readonly apply: boolean; read
     'select organization_id from pilot.organizations order by organization_id',
   );
   const perOrganization: Array<{ organization_id: string; sessions: number }> = [];
+  const failed: Array<{ organization_id: string; reason: string }> = [];
   for (const { organization_id } of organizations) {
-    const rows = options.apply
-      ? await closeInactiveSessions(organization_id, { now, trigger: 'scheduled' })
-      : await findInactiveSessions(organization_id, { now });
-    perOrganization.push({ organization_id, sessions: rows.length });
+    try {
+      const rows = options.apply
+        ? await closeInactiveSessions(organization_id, { now, trigger: 'scheduled' })
+        : await findInactiveSessions(organization_id, { now });
+      perOrganization.push({ organization_id, sessions: rows.length });
+    } catch (error) {
+      // Its own transaction rolled back; every organization after it still runs.
+      failed.push({ organization_id, reason: failureToken(error) });
+    }
   }
   return {
     mode: options.apply ? 'applied' : 'dry_run',
@@ -291,6 +306,7 @@ export async function runAutoCloseSweep(options: { readonly apply: boolean; read
     organizations: organizations.length,
     sessions: perOrganization.reduce((sum, entry) => sum + entry.sessions, 0),
     per_organization: perOrganization,
+    failed,
   };
 }
 

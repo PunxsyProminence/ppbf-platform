@@ -2499,18 +2499,44 @@ describe('the workspace nav groups its surfaces instead of listing them flat', (
   });
 
   test('after check-out Today says checked out, with the time', async () => {
-    // A session from today that check-out completed; its updated_at is the
-    // check-out stamp, 61 minutes after the check-in so a label read off
+    // A session from today that check-out completed; its checked_out_at is
+    // the check-out stamp, 61 minutes after the check-in so a label read off
     // created_at would show the wrong time. The gym day is taken from
     // created_at, so the row stays today's whatever the clock says.
     const checkedOut = new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 61 * 60 * 1000);
-    storedSessions = [openSessionRow({ completed_flag: true, updated_at: checkedOut.toISOString() })];
+    storedSessions = [openSessionRow({ completed_flag: true, checked_out_at: checkedOut.toISOString(), updated_at: checkedOut.toISOString() })];
     await renderWorkspace();
 
     fireEvent.click(screen.getByRole('button', { name: 'Today' }));
 
     expect(await screen.findByText(`Training ended ${formatGymStamp(checkedOut.toISOString())}`)).toBeTruthy();
     expect(screen.queryByText('Training not started yet')).toBeNull();
+  });
+
+  test('an auto-closed session shows its check-out time, not the later sweep time (28B-F1)', async () => {
+    const checkedOut = new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 40 * 60 * 1000);
+    const sweep = new Date(checkedOut.getTime() + 5 * 60 * 60 * 1000);
+    storedSessions = [openSessionRow({
+      completed_flag: true,
+      close_method: 'auto_inactivity',
+      checked_out_at: checkedOut.toISOString(),
+      updated_at: sweep.toISOString(),
+    })];
+    await renderWorkspace();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+
+    expect(await screen.findByText(`Training ended ${formatGymStamp(checkedOut.toISOString())}`)).toBeTruthy();
+    expect(screen.queryByText(`Training ended ${formatGymStamp(sweep.toISOString())}`)).toBeNull();
+  });
+
+  test('a completed session with only updated_at shows no guessed time (28B-F1)', async () => {
+    storedSessions = [openSessionRow({ completed_flag: true, updated_at: new Date(Date.parse(OPEN_SESSION_CREATED_AT) + 3600_000).toISOString() })];
+    await renderWorkspace();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+
+    expect(await screen.findByText('Training ended today')).toBeTruthy();
   });
 
   test('a check-out from a previous gym day is not counted as today', async () => {

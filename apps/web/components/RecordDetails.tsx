@@ -170,6 +170,26 @@ function checkedOut(session: Loose): string {
   return session.completed_flag === true ? 'Time not recorded' : 'Not checked out yet';
 }
 
+/**
+ * "Minutes trained". The adult's own typed minutes win. Otherwise, for a
+ * session the app closed (O7 = B1), the ruled length: check-in to last
+ * activity, computed here at read, never stored, never negative. Anything
+ * else with no minutes is still "Not recorded".
+ */
+function minutesTrained(session: Loose): string {
+  const typed = session.duration_minutes;
+  if (typeof typed === 'number') return `${typed} minutes`;
+  if (session.close_method === 'auto_inactivity') {
+    const start = Date.parse(String(session.created_at ?? ''));
+    const end = Date.parse(String(session.last_activity_at ?? ''));
+    if (Number.isFinite(start) && Number.isFinite(end)) {
+      const minutes = Math.max(0, Math.round((end - start) / 60000));
+      return `${minutes} minutes, check-in to last activity (the app closed the session)`;
+    }
+  }
+  return 'Not recorded';
+}
+
 export function SessionDetail({ sessionId, athleteId, reader }: { sessionId: string; athleteId: string; reader: RecordReader }) {
   const read = useRecordRead('/api/pilot/sessions/get', { method: 'POST', body: { session_id: sessionId } }, athleteId,
     pickRecord('session', 'session_id', sessionId, athleteId));
@@ -177,11 +197,10 @@ export function SessionDetail({ sessionId, athleteId, reader }: { sessionId: str
     <div className="space-y-[var(--s3)]">
       <ReadState read={read} noun="session">
         {(session) => {
-          const minutes = session.duration_minutes;
           return (
             <Fields rows={[
               ['Effort', effort(session, reader)],
-              ['Minutes trained', typeof minutes === 'number' ? `${minutes} minutes` : 'Not recorded'],
+              ['Minutes trained', minutesTrained(session)],
               ['Checked out', checkedOut(session)],
               ['How it closed', howItClosed(session, reader)],
             ]} />
