@@ -504,6 +504,8 @@ const PANEL_RAISED_CLASS = 'mat-leather--raised rounded-[var(--r-lg)] p-[var(--s
 interface OwnBodyMassRead {
   latest: { pounds: number; observed_at: string } | null;
   correctable_entries: BodyMassEntryView[];
+  /** A re-read failed after a weight was shown: say so instead of keeping the old one (REREAD-3, 21D-F3). */
+  checkFailed?: boolean;
 }
 
 /* The athlete's own latest weigh-in and the entries they can still correct
@@ -527,21 +529,33 @@ function OwnBodyMass({ onCorrected }: { onCorrected: () => void }) {
   // Only the newest answer lands: a read begun before a correction must not
   // put the pre-correction weight back.
   const newest = useRef(0);
+  // A read that fails after a weight was shown must not leave that weight under "latest": the
+  // line says it could not be checked. A first read that fails still shows nothing.
+  const unchecked = useCallback(() => {
+    setRead((shown) => (shown ? { latest: null, correctable_entries: [], checkFailed: true } : null));
+  }, []);
   const readAgain = useCallback(async (signal: AbortSignal) => {
     const mine = ++newest.current;
     try {
       const response = await fetch(`${apiBase()}${path}`, { method: 'GET', credentials: 'include', signal });
-      const payload = response?.ok ? ((await response.json()) as { body_mass?: unknown }) : null;
+      if (signal.aborted || mine !== newest.current) return;
+      if (!response?.ok) return unchecked();
+      const payload = (await response.json()) as { body_mass?: unknown };
       if (!signal.aborted && mine === newest.current) accept(payload?.body_mass ?? null);
     } catch {
-      // No weight shown.
+      if (!signal.aborted && mine === newest.current) unchecked();
     }
-  }, [accept]);
+  }, [accept, unchecked]);
   useRereadOnReturn(readAgain);
 
   if (!read) return null;
   return (
     <div className="space-y-[var(--s2)]" data-testid="own-body-mass">
+      {read.checkFailed && (
+        <p className="t-data" style={{ fontSize: 'var(--t-md)' }} role="status">
+          Your latest body mass could not be checked just now.
+        </p>
+      )}
       {read.latest && (
         <p className="t-data" style={{ fontSize: 'var(--t-md)' }}>
           Your latest body mass: {read.latest.pounds} lb, logged {formatGymDateNumeric(read.latest.observed_at) ?? read.latest.observed_at}.

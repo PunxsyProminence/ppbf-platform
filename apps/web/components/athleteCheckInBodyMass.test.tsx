@@ -218,3 +218,35 @@ test('a failed save line carries the alert role like its siblings', async () => 
   const alert = await screen.findByRole('alert');
   expect(alert).toHaveTextContent('That was not saved. Try again, or tell a coach how you feel.');
 });
+
+describe('REREAD-3 a re-read that fails after a weight was shown (21D-F3)', () => {
+  const stored = { body_mass: { latest: { observation_id: 'o1', kilograms: 0, pounds: 152.4, observed_at: '2026-10-04T17:00:00.000Z' }, correctable_entries: [] } };
+
+  async function mountThenFailOnReturn(failure: 'throw' | 'status') {
+    let reads = 0;
+    global.fetch = jest.fn(async (input: unknown) => {
+      if (String(input).endsWith('/api/pilot/athlete/check-in/body-mass')) {
+        reads += 1;
+        if (reads === 1) return jsonResponse(stored);
+        if (failure === 'throw') throw new Error('offline');
+        return jsonResponse({ error: 'down' }, false);
+      }
+      return jsonResponse({});
+    }) as unknown as typeof fetch;
+    await act(async () => {
+      render(<AthleteCheckInPanel today={savedRecord() as never} recent={[]} loading={false} loadError={null} onSaved={() => undefined} />);
+    });
+    expect((await screen.findByTestId('own-body-mass')).textContent).toContain('Your latest body mass: 152.4 lb');
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  }
+
+  test.each(['throw', 'status'] as const)('REREAD-3 says it could not be checked, not the old weight (%s)', async (failure) => {
+    await mountThenFailOnReturn(failure);
+    const block = screen.getByTestId('own-body-mass');
+    expect(block.textContent).toContain('Your latest body mass could not be checked just now.');
+    expect(block.textContent).not.toContain('152.4');
+  });
+});

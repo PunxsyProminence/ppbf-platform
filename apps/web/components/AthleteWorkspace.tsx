@@ -4290,7 +4290,7 @@ export default function AthleteWorkspace() {
               unchanged for everyone else (OD-2026-10-13-019). */}
           {activeTab === 'assessments' && assessmentsRead.state === 'readable' && (
             <div className={`${PANEL} space-y-[var(--s4)] panel-settle`}>
-              <AthleteAssessmentResults data={assessmentsRead.data} />
+              <AthleteAssessmentResults data={assessmentsRead.data} refreshFailed={assessmentsRead.refreshFailed} />
             </div>
           )}
 

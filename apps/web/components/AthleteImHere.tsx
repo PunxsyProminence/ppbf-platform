@@ -195,6 +195,8 @@ const HOLD_LIFT_NOT_WRITTEN = 'not written down — ask whoever placed the hold.
 /** What the server said to a press, and for a training-hold refusal the
  *  explanation written for the athlete and what lifts the hold. */
 interface Answer {
+  /** The read of today's classes this answer was given against; a later read can retire it (REREAD-3, 21D-F2). The "register taken" line is about the reload that follows it, so it is never retired. */
+  readAt: number;
   message: string;
   hold?: { explanation: string; liftCondition: string } | null;
 }
@@ -222,6 +224,7 @@ export default function AthleteImHere({
   // A waitlisted class is full, so it leaves the list: its answer is said under the list.
   const [waitlistNotice, setWaitlistNotice] = useState('');
   const sendingRef = useRef(false);
+  const readAtNow = schedule.state === 'read' ? schedule.readAt : 0;
 
   const read = useMemo(() => {
     if (schedule.state !== 'read') return schedule;
@@ -251,15 +254,15 @@ export default function AthleteImHere({
       });
       const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; recorded?: boolean };
       if (!response.ok || !result.ok) {
-        setAnswers((current) => ({ ...current, [classId]: { message: result.error || COULD_NOT_SAVE } }));
+        setAnswers((current) => ({ ...current, [classId]: { readAt: readAtNow, message: result.error || COULD_NOT_SAVE } }));
         return;
       }
       if (result.recorded === false) {
-        setAnswers((current) => ({ ...current, [classId]: { message: REGISTER_TAKEN } }));
+        setAnswers((current) => ({ ...current, [classId]: { readAt: Number.POSITIVE_INFINITY, message: REGISTER_TAKEN } }));
       }
       await onReload();
     } catch {
-      setAnswers((current) => ({ ...current, [classId]: { message: COULD_NOT_SAVE } }));
+      setAnswers((current) => ({ ...current, [classId]: { readAt: readAtNow, message: COULD_NOT_SAVE } }));
     } finally {
       sendingRef.current = false;
       setSendingClassId(null);
@@ -299,23 +302,27 @@ export default function AthleteImHere({
       };
       if (!response.ok || !result.ok) {
         const message = typeof result.error === 'string' && result.error ? result.error : REGISTER_NOT_DONE;
-        setAnswers((current) => ({ ...current, [classId]: { message, hold: holdRefusalFrom(result) } }));
+        setAnswers((current) => ({ ...current, [classId]: { readAt: readAtNow, message, hold: holdRefusalFrom(result) } }));
         return;
       }
       // A class that filled since the read waitlists, as it does on /schedule.
       if (result.status === 'waitlisted') setWaitlistNotice(REGISTER_WAITLISTED);
       await onReload();
     } catch {
-      setAnswers((current) => ({ ...current, [classId]: { message: REGISTER_NOT_DONE } }));
+      setAnswers((current) => ({ ...current, [classId]: { readAt: readAtNow, message: REGISTER_NOT_DONE } }));
     } finally {
       sendingRef.current = false;
       setSendingClassId(null);
     }
   };
 
-  const answerFor = (classId: string) => {
+  /* A refusal belongs to the read it was given against. After a later read that shows the button
+     usable again, it is not shown under it (REREAD-3, 21D-F2); a refusal stays with a class that no
+     longer has a button, and a failed read never retires one. */
+  const answerFor = (classId: string, buttonShown: boolean) => {
     const answer = answers[classId];
     if (!answer) return null;
+    if (buttonShown && schedule.state === 'read' && schedule.readAt > answer.readAt) return null;
     return (
       <div role="alert" className="space-y-[var(--s2)]">
         <p className="t-body">{answer.message}</p>
@@ -374,7 +381,7 @@ export default function AthleteImHere({
                     {sendingClassId === klass.class_id ? 'Sending…' : "I'm here"}
                   </button>
                 )}
-                {answerFor(klass.class_id)}
+                {answerFor(klass.class_id, klass.status !== 'cancelled' && mark !== 'present' && mark !== 'absent' && mark !== 'excused')}
               </li>
             );
           })}
@@ -400,7 +407,7 @@ export default function AthleteImHere({
                 >
                   {sendingClassId === klass.class_id ? 'Sending…' : 'Register'}
                 </button>
-                {answerFor(klass.class_id)}
+                {answerFor(klass.class_id, true)}
               </li>
             );
           })}
