@@ -315,6 +315,10 @@ beforeEach(() => {
       if (mediaConsentIsAdult === null) return jsonResponse({ error: 'nope' }, false);
       return jsonResponse({ is_adult: mediaConsentIsAdult, consent: null, counts_for_new_publication: false });
     }
+    // The adult's own assessment results: the route's one refusal (not an adult), so no tab, unless a test says otherwise.
+    if (url.includes('/api/pilot/athlete/assessments')) {
+      return { ok: false, status: 403, json: async () => ({ error: 'Forbidden' }) } as unknown as Response;
+    }
     if (url.includes('/api/pilot/athlete/tracks')) {
       if (tracksReadStatus === 'offline') throw new Error('tracks offline');
       if (tracksReadStatus === 'refused') return jsonResponse({ error: 'Forbidden: role not allowed' }, false);
