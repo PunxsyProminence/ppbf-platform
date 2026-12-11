@@ -27,13 +27,24 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid limit parameter' }, { status: 400 });
     }
 
+    // Optional paging offset (ATHWORK-1): with smart_only a reader pages past
+    // the limit so no SMART goal drops off. Absent, the answer is as before.
+    const offsetRaw = request.nextUrl.searchParams.get('offset');
+    let offset: number | null = null;
+    if (offsetRaw !== null) {
+      if (!/^\d{1,9}$/.test(offsetRaw)) {
+        return NextResponse.json({ error: 'Invalid offset parameter' }, { status: 400 });
+      }
+      offset = Number(offsetRaw);
+    }
+
     await assertActorCanAccessAthlete(principal, athleteId);
     // select * carries own_words and why_it_matters. Anyone not named as a
     // full reader (a guardian or the gym admin today) is sent the family
     // projection instead: SMART goals only (filtered in SQL, so the limit
     // counts them), from named fields.
     if (!readsFullGoals(principal.role)) {
-      const goals = await getGoalsByAthlete(principal.organizationId, athleteId, { limit, smartOnly: true });
+      const goals = await getGoalsByAthlete(principal.organizationId, athleteId, { limit, ...(offset !== null ? { offset } : {}), smartOnly: true });
       return NextResponse.json({ items: toFamilySmartGoals(goals) });
     }
     // A caller that only lists SMART goals (the coach's read-only goals panel)
@@ -41,7 +52,7 @@ export async function GET(request: NextRequest) {
     // older SMART goal is not pushed out by own-words ones. Same rows, minus
     // own-words; without the parameter the answer is exactly as before.
     const smartOnly = request.nextUrl.searchParams.get('smart_only') === '1';
-    const goals = await getGoalsByAthlete(principal.organizationId, athleteId, { limit, ...(smartOnly ? { smartOnly: true } : {}) });
+    const goals = await getGoalsByAthlete(principal.organizationId, athleteId, { limit, ...(offset !== null ? { offset } : {}), ...(smartOnly ? { smartOnly: true } : {}) });
     return NextResponse.json({ items: goals });
   } catch (error) {
     return jsonError(error);
