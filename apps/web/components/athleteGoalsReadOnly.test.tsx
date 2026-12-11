@@ -61,7 +61,7 @@ function failed(): Response {
 
 function answers({ withWhy = false } = {}): Handler {
   return async (url) => {
-    const athleteId = decodeURIComponent(url.split('athlete_id=')[1] ?? '');
+    const athleteId = decodeURIComponent((url.split('athlete_id=')[1] ?? '').split('&')[0]);
     if (url.includes('/goals/personal')) return ok({ ok: true, items: ownRows(athleteId, withWhy) });
     if (url.includes('/goals/list')) return ok({ items: smartRows(athleteId) });
     throw new Error(`unexpected ${url}`);
@@ -96,7 +96,8 @@ test('the family sees the goals, "I did it", the target dates and the reported p
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(calls).toHaveLength(2);
   expect(calls[0]).toContain('/api/pilot/goals/personal?athlete_id=ath_1');
-  expect(calls[1]).toContain('/api/pilot/goals/list?athlete_id=ath_1');
+  // 16D-F4: asks for SMART goals only, so the server's limit counts them.
+  expect(calls[1]).toContain('/api/pilot/goals/list?athlete_id=ath_1&smart_only=1');
 });
 
 test('the family audience never draws the reason line, even if a payload carried one', async () => {

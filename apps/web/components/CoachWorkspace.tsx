@@ -1,6 +1,8 @@
 'use client';
 
 import Link from 'next/link';
+import { PASSBOOK_PAGE } from './athleteRecordPages';
+import { handOffArrivalAthlete, isPlainClick } from './decisionLoopArrival';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AnnouncementBanner from './AnnouncementBanner';
 import ArmedButton from './ArmedButton';
@@ -3664,8 +3666,14 @@ export default function CoachWorkspace() {
                           per-athlete panels stay on this page (Q4). */}
                       {athleteChosenByCoach && selectedAthleteId === athlete.id && (
                         <Link
-                          href={`/coach/passbook?athlete_id=${encodeURIComponent(athlete.id)}`}
+                          href={PASSBOOK_PAGE}
                           className="btn btn--ghost mt-[var(--s2)]"
+                          // The same hand-off every other Passbook door uses
+                          // (AthleteRecordLinks): page memory, a plain click,
+                          // never the address (the page does not read it).
+                          onClick={(event) => {
+                            if (isPlainClick(event)) handOffArrivalAthlete(athlete.id, PASSBOOK_PAGE);
+                          }}
                         >
                           Open Passbook
                           <span className="sr-only">: {athlete.name}</span>

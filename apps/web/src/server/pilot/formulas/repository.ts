@@ -687,6 +687,11 @@ export const SPARRING_CORRECTABLE_KINDS: readonly ObservationKind[] = Object.fre
   'punch_count',
   'round_count',
   'active_time',
+  // Not a box of its own: the log files the rounds again as contact_rounds when
+  // there was contact, so fixing the rounds replaces both (SPAR-2, 20H-F1;
+  // Overwatch answer A on #2552). A count for the same athlete; contact level,
+  // body weight and notes are still not listed.
+  'contact_rounds',
 ]);
 
 /** The sparring page names every entry's context `sparring_<epoch ms>`
@@ -704,10 +709,12 @@ export interface SparringEntry {
  * One athlete's most recent sparring-page entries, newest first, holding only
  * the active (not superseded) correctable punch numbers.
  *
- * Narrow on purpose. A sparring context also holds body weight, contact and
- * free-text notes; body weight has its own correction path and its own youth
- * narrowing (athleteBodyMass.ts), and nothing on the fix screen needs the
- * rest, so none of it leaves the database here.
+ * Narrow on purpose. A sparring context also holds body weight, the contact
+ * level, focus and free-text notes; body weight has its own correction path
+ * and its own youth narrowing (athleteBodyMass.ts), and nothing on the fix
+ * screen needs the rest, so none of it leaves the database here. The one
+ * contact count listed, contact_rounds, is the rounds number filed a second
+ * time, so a rounds fix can replace both (SPAR-2, 20H-F1).
  */
 export async function listRecentSparringEntries(input: {
   organizationId: string;

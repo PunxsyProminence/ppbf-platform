@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete } from '@/src/server/pilot/access';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
-import { listRecentSparringEntries } from '@/src/server/pilot/formulas/repository';
+import { listRecentSparringEntries, SPARRING_CORRECTABLE_KINDS } from '@/src/server/pilot/formulas/repository';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { assertShadowRuntimeReadiness } from '@/src/server/pilot/shadowReadiness';
 import * as route from './route';
@@ -135,5 +135,16 @@ describe('GET /api/pilot/shadow/formulas/observations (recent sparring entries)'
 
     expect(response.status).toBe(400);
     expect(mockList).not.toHaveBeenCalled();
+  });
+
+  // SPAR-2 (20H-F1, Overwatch answer A on #2552): the list gains contact
+  // rounds, the rounds number filed a second time, and nothing else from the
+  // entry. The SQL that applies this list is proved in
+  // formulaSparringCorrection.pg.test.ts.
+  test('SPAR-2: the listed kinds include contact rounds and never contact level, focus, weight or notes', () => {
+    expect(SPARRING_CORRECTABLE_KINDS).toContain('contact_rounds');
+    for (const kind of ['contact_level', 'focus_achieved', 'body_weight', 'recovery_notes']) {
+      expect(SPARRING_CORRECTABLE_KINDS).not.toContain(kind);
+    }
   });
 });

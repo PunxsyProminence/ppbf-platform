@@ -232,6 +232,7 @@ async function fetchShadowAI(
   conversationId?: string,
   athleteId?: string,
   preferAsync = false,
+  tierChoiceShown = false,
 ): Promise<ShadowAIResult> {
   const res = await fetch(`${apiBaseUrl}/api/pilot/shadow/chat`, {
     method: 'POST',
@@ -243,6 +244,7 @@ async function fetchShadowAI(
       conversationId,
       athleteId,
       preferAsync,
+      tierChoiceShown,
     })),
   });
   const payload = await res.json().catch(() => null) as ShadowAIResult | null;
@@ -1204,6 +1206,8 @@ function ShadowChatPageContent() {
       conversationId,
       conversationAthleteId,
       heavyBagMode && backgroundHeavyBag,
+      // The same test that shows the Quick / Full buttons below.
+      allowedSessionTypes.includes('heavy_bag'),
     );
     if (data.conversationId) {
       setConversationId(data.conversationId);

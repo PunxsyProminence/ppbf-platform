@@ -25,6 +25,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import CoachWorkspace from './CoachWorkspace';
 import { BUILDING } from './buildingMap';
+import { takeArrivalAthlete } from './decisionLoopArrival';
 import { jobBarFor } from './jobBars';
 import { ui } from './uiStyles';
 
@@ -295,8 +296,12 @@ describe('Passbook on the athlete the coach chose (AS-11 ask, #2017 Q7 = A)', ()
     });
 
     const link = screen.getByRole('link', { name: /^Open Passbook/ });
-    expect(link.getAttribute('href')).toBe('/coach/passbook?athlete_id=ath_1');
+    // 16D-F1: the page does not read the address; the athlete goes by page
+    // memory, as every other Passbook door does.
+    expect(link.getAttribute('href')).toBe('/coach/passbook');
     expect(link.textContent).toContain('Jordan P.');
+    fireEvent.click(link, { button: 0 });
+    expect(takeArrivalAthlete('/coach/passbook')).toBe('ath_1');
   });
 });
 

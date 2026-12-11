@@ -6,6 +6,7 @@ import Link from 'next/link';
 import DevelopmentBlockPlanView, { type PlanBlock } from '@/components/DevelopmentBlockPlanView';
 import RoleStandaloneView from '@/components/RoleStandaloneView';
 import { apiBase } from '@/lib/apiBase';
+import { formatGymDay } from '@/src/lib/gymTime';
 
 /*
  * An athlete reading the plan their coach wrote for them.
@@ -20,8 +21,24 @@ import { apiBase } from '@/lib/apiBase';
  * this page marks anything complete: an athlete deciding their own block was
  * completed is the coaching judgment this whole table refuses to compute.
  */
+/** What a block is preparing for, as the route sends it (16E-F4). */
+type BlockTarget = {
+  kind: 'competition' | 'wrestling_event';
+  name: string;
+  date: string;
+  location: string;
+  sanctioning_body: string | null;
+  status: 'planned' | 'completed' | 'cancelled';
+};
+type AthletePlanBlock = PlanBlock & { target?: BlockTarget | null };
+
+const TARGET_KIND_LABEL: Record<BlockTarget['kind'], string> = {
+  competition: 'Competition',
+  wrestling_event: 'Wrestling event',
+};
+
 export default function AthleteDevelopmentBlocksPage() {
-  const [blocks, setBlocks] = useState<PlanBlock[]>([]);
+  const [blocks, setBlocks] = useState<AthletePlanBlock[]>([]);
   /* Four states, not two. A failed read rendered as an empty list would tell
      an athlete their coach has not planned anything for them, which this read
      did not establish. */
@@ -39,7 +56,7 @@ export default function AthleteDevelopmentBlocksPage() {
           signal: controller.signal,
         });
         if (!response.ok) throw new Error('blocks');
-        const payload = (await response.json()) as { blocks?: PlanBlock[] };
+        const payload = (await response.json()) as { blocks?: AthletePlanBlock[] };
         setBlocks(payload.blocks ?? []);
         setState('loaded');
       } catch (error) {
@@ -72,6 +89,38 @@ export default function AthleteDevelopmentBlocksPage() {
             Back to your workspace
           </Link>
         </header>
+
+        {/* WHAT A BLOCK IS PREPARING FOR: a name, a date, where, who
+            sanctions it if recorded, and whether it is cancelled. Nothing
+            derived: no countdown, no weeks-out figure. Shown only for a block
+            that names one; a block with none says nothing here. */}
+        {state === 'loaded' && blocks.some((block) => block.target) && (
+          <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s3)]" aria-labelledby="preparing-for-heading">
+            <h2 id="preparing-for-heading" className="t-eyebrow">Preparing for</h2>
+            <ul className="space-y-[var(--s3)]">
+              {blocks.filter((block) => block.target).map((block) => {
+                const target = block.target as BlockTarget;
+                return (
+                  <li key={block.block_id} className="space-y-[var(--s1)]">
+                    <p className="t-body m-0 font-semibold">{target.name}</p>
+                    <p className="t-muted m-0">
+                      {TARGET_KIND_LABEL[target.kind]}
+                      {' · '}
+                      {formatGymDay(target.date) ?? target.date}
+                      {target.location ? ` · ${target.location}` : ''}
+                      {target.sanctioning_body ? ` · ${target.sanctioning_body}` : ''}
+                      {' · for '}
+                      {block.title}
+                    </p>
+                    {target.status === 'cancelled' && (
+                      <p className="t-body m-0 font-semibold">This event was cancelled.</p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         <section className="mat-leather rounded-[var(--r-lg)] p-[var(--s5)] space-y-[var(--s4)]">
           <h2 className="t-eyebrow">Blocks</h2>

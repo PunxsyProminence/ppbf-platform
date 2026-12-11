@@ -352,8 +352,13 @@ concurrency:
 
 jobs:
   apply:
+    needs: launch
     environment: ${{ inputs.target }}
-    runs-on: ubuntu-latest
+    # Where this job runs: the launch job at the end of this file (lane
+    # RUNNER-1, OD-2026-11-17-008). A single-use runner inside Azure when the
+    # repository variable PPBF_AZURE_DB_RUNNER is 'true' and the run is from
+    # main, GitHub's runner otherwise. The database firewall admits only Azure.
+    runs-on: ${{ fromJSON(needs.launch.outputs.runs-on) }}
     timeout-minutes: 30
     env:
       # RESOURCE_GROUP is deliberately NOT set here. The staging literal used
@@ -540,3 +545,71 @@ jobs:
               echo "**Do not** attest \`migrations_complete\` -- this run did not succeed."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Where `apply` runs (lane RUNNER-1, as session-token-cleanup.yml's launch).
+  # `apply` waits for this job through `needs`; it sits at the end of the file
+  # so that the resource-group guard still comes before the file's first Azure
+  # login (workflowResourceGroupContract.test.ts), and so that migration lines
+  # added above never touch it. With the repository variable
+  # PPBF_AZURE_DB_RUNNER set to 'true' and a run from main: a single-use runner
+  # inside Azure, which the database firewall always admits. Otherwise GitHub's
+  # runner, exactly as before. One addition, as cleanup-test-logins.yml makes: a
+  # dispatch whose retyped target does not match starts no runner (`apply`
+  # refuses it first thing, on GitHub's runner).
+  #
+  # THIS JOB DECLARES NO ENVIRONMENT AND ADDS NO APPROVAL: the target's
+  # environment stays on `apply` alone. Its runner waits through a production
+  # approval and lives at most 3600 s (infra/gh-runner/azure-runner.conf): an
+  # approval left waiting longer than about 50 minutes leaves `apply` waiting
+  # for a runner that is gone, while this run holds the target's deploy group.
+  # Cancel the run and dispatch again. RE-RUN WITH "Re-run all jobs".
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    outputs:
+      runs-on: ${{ steps.azure.outputs.runs-on || '"ubuntu-latest"' }}
+    steps:
+      - name: Choose The Runner
+        id: route
+        env:
+          SWITCH: ${{ vars.PPBF_AZURE_DB_RUNNER }}
+          TARGET: ${{ inputs.target }}
+          CONFIRM_TARGET: ${{ inputs.confirm_target }}
+        run: |
+          if [ "${SWITCH,,}" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$TARGET" = "$CONFIRM_TARGET" ]; then
+            echo "azure=true" >> "$GITHUB_OUTPUT"
+            echo "apply runs on a single-use runner in Azure."
+          else
+            echo "azure=false" >> "$GITHUB_OUTPUT"
+            echo "apply runs on GitHub's runner (PPBF_AZURE_DB_RUNNER is not 'true', this run is not from main, or confirm_target does not match)."
+          fi
+
+      - name: Checkout Source Code
+        if: steps.route.outputs.azure == 'true'
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Authenticate via Azure OIDC
+        if: steps.route.outputs.azure == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Launch A Runner In Azure
+        id: azure
+        if: steps.route.outputs.azure == 'true'
+        uses: ./.github/actions/azure-runner-launch
+        with:
+          app-id: ${{ vars.PPBF_RUNNER_APP_ID }}
+          installation-id: ${{ vars.PPBF_RUNNER_INSTALLATION_ID }}
+
+      # Fail closed: a launch that reported success but named no runner must
+      # not quietly send apply to GitHub's runner.
+      - name: Check A Runner Was Named
+        if: steps.route.outputs.azure == 'true'
+        env:
+          RUNS_ON: ${{ steps.azure.outputs.runs-on }}
+        run: test -n "$RUNS_ON"

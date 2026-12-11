@@ -129,7 +129,7 @@ export default function AthleteGoalsReadOnly({
       }
     };
     void read(`${apiBase()}/api/pilot/goals/personal?athlete_id=${id}`, parseOwn).then((own) => publish({ own }));
-    void read(`${apiBase()}/api/pilot/goals/list?athlete_id=${id}`, parseSmart).then((smart) => publish({ smart }));
+    void read(`${apiBase()}/api/pilot/goals/list?athlete_id=${id}&smart_only=1`, parseSmart).then((smart) => publish({ smart }));
     return () => controller.abort();
   }, [athleteId]);
 

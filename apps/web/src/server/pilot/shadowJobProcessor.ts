@@ -60,6 +60,7 @@ import {
 import { indicatesInsufficientContext } from './shadowNoAnswer';
 import { resolveHandoff } from './shadowHandoff';
 import { buildAzureAiChatCompletionsUrl, getAzureAiRuntimeConfig } from './azureAiRuntime';
+import { budgetConversationHistory, type ShadowConversationHistoryMessage } from './shadowConversationHistory';
 
 export interface JobProcessorResult {
   processed: boolean;
@@ -509,7 +510,12 @@ async function executeJob(
 const HEAVY_BAG_MAX_COMPLETION_TOKENS = 16_384;
 const STRUCTURED_MAX_COMPLETION_TOKENS = 8_192;
 
-async function callAI(systemPrompt: string, userMessage: string, maxTokens: number): Promise<string> {
+async function callAI(
+  systemPrompt: string,
+  userMessage: string,
+  maxTokens: number,
+  conversationHistory: readonly ShadowConversationHistoryMessage[] = [],
+): Promise<string> {
   const runtime = getAzureAiRuntimeConfig();
   if (!runtime.ok || !runtime.config) {
     throw new Error('SHADOW_AI_UNAVAILABLE');
@@ -527,6 +533,9 @@ async function callAI(systemPrompt: string, userMessage: string, maxTokens: numb
       body: JSON.stringify({
         messages: [
           { role: 'system', content: systemPrompt },
+          // The earlier turns, in order, as the inline path sends them
+          // (SHADOW-1 17E-F2). Empty for every job but a bound Heavy Bag.
+          ...conversationHistory.map((turn) => ({ role: turn.role, content: turn.content })),
           { role: 'user', content: userMessage },
         ],
         // No temperature: the configured deployments are gpt-5-family
@@ -848,6 +857,39 @@ function extractJsonObjectText(raw: string): string | null {
   return raw.slice(start, end + 1);
 }
 
+/**
+ * The conversation turns a background Heavy Bag job carries (SHADOW-1 17E-F2):
+ * the turns the inline path would have sent for the same question, budgeted
+ * and stored at ask time (shadowHeavyBag.ts). Absent means a job queued without
+ * them: it is answered from the question alone, as before.
+ *
+ * Present but malformed, or over the inline path's budget, is refused with the
+ * same SHADOW_JOB_CONTEXT_INVALID as a malformed binding, before the provider
+ * is called. The budget is checked by running the same budgetConversationHistory
+ * the inline path uses: a history inside the budget comes back whole, so a
+ * shorter result means the row holds more than the inline path would send.
+ */
+function parseConversationHistory(payload: Record<string, unknown>): ShadowConversationHistoryMessage[] {
+  const raw = payload.conversationHistory;
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new Error('SHADOW_JOB_CONTEXT_INVALID');
+  const turns: ShadowConversationHistoryMessage[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      throw new Error('SHADOW_JOB_CONTEXT_INVALID');
+    }
+    const { role, content } = entry as Record<string, unknown>;
+    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string') {
+      throw new Error('SHADOW_JOB_CONTEXT_INVALID');
+    }
+    turns.push({ role, content });
+  }
+  if (budgetConversationHistory(turns).length !== turns.length) {
+    throw new Error('SHADOW_JOB_CONTEXT_INVALID');
+  }
+  return turns;
+}
+
 async function executeHeavyBagJob(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
   const message = payloadToText(payload.message, '');
   if (!message.trim()) throw new Error('SHADOW_JOB_INPUT_INVALID');
@@ -855,6 +897,7 @@ async function executeHeavyBagJob(payload: Record<string, unknown>): Promise<Rec
   const topic = payloadToText(payload.topic, 'general');
   const profileTier = payloadToText(payload.profileTier, 'bronze');
   const trust = requireAsyncTrustContext(payload);
+  const conversationHistory = parseConversationHistory(payload);
 
   // Recomposed from the job's re-validated role rather than carried in the
   // payload: a background answer to an athlete must hold the same audience
@@ -881,7 +924,7 @@ You are in a **Heavy Bag Session** — full reasoning mode.
 ## SERVER-AUTHORIZED CONTEXT
 ${trust.authorizedContext}`;
 
-  const response = await callAI(systemPrompt, message, HEAVY_BAG_MAX_COMPLETION_TOKENS);
+  const response = await callAI(systemPrompt, message, HEAVY_BAG_MAX_COMPLETION_TOKENS, conversationHistory);
 
   return {
     response,
