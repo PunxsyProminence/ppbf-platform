@@ -459,3 +459,15 @@ test('an unsure edit offers Check again; the open form keeps the typed text and 
 test('no "Reload" wording is left in the panel', () => {
   expect(readFileSync(path.resolve(__dirname, './FamilyGoalsForStaff.tsx'), 'utf8')).not.toMatch(/reload/i);
 });
+
+// ADULTWORDS-2 (21I-F1; OD-2026-10-07-008): for an adult athlete the Add form is not offered; staff still read
+// the goals and keep Edit and Retire on their own.
+test('canAdd false: no Add form, goals still listed, staff goal keeps Edit and Retire', async () => {
+  installFetch([GUARDIAN, STAFF]);
+  render(<FamilyGoalsForStaff athleteId="ath-1" canAdd={false} />);
+  expect(await screen.findByText('Lights out by nine')).toBeInTheDocument();
+  expect(screen.queryByRole('form', { name: 'Add a goal for the family' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add goal' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Edit: Water bottle every session' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Retire: Water bottle every session' })).toBeInTheDocument();
+});
