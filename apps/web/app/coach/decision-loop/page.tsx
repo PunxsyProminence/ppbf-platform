@@ -1069,19 +1069,18 @@ export default function DecisionLoopReviewPage() {
   // RECOG-2 (25B-F11): one note_id per intended note (athlete and words), kept
   // until the save is confirmed, so a retry after a lost reply is the same
   // note. The route already treats a repeat note_id as the same coach_note.
-  const behaviorNoteKeyRef = useRef<{ athleteId: string; words: string; id: string } | null>(null);
+  const behaviorNoteKeysRef = useRef<Map<string, string>>(new Map());
 
   async function handleLogBehaviorNote(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!athleteId || !behaviorNoteText.trim() || behaviorNoteSubmitting) return;
     setBehaviorNoteMessage('');
-    const heldKey = behaviorNoteKeyRef.current;
-    if (!(heldKey && heldKey.athleteId === athleteId && heldKey.words === behaviorNoteText)) {
-      behaviorNoteKeyRef.current = typeof globalThis.crypto?.randomUUID === 'function'
-        ? { athleteId, words: behaviorNoteText, id: globalThis.crypto.randomUUID() }
-        : null;
+    const noteKey = JSON.stringify([athleteId, behaviorNoteText]);
+    let behaviorNoteId = behaviorNoteKeysRef.current.get(noteKey);
+    if (!behaviorNoteId && typeof globalThis.crypto?.randomUUID === 'function') {
+      behaviorNoteId = globalThis.crypto.randomUUID();
+      behaviorNoteKeysRef.current.set(noteKey, behaviorNoteId);
     }
-    const behaviorNoteId = behaviorNoteKeyRef.current?.id;
     markSubmitting('behaviorNote', athleteId, true);
     const writeConfirmed = beginWrite('behaviorNote');
     try {
@@ -1104,7 +1103,7 @@ export default function DecisionLoopReviewPage() {
       await confirmWriteOrThrow(response, 'Failed to log the note.', (envelope) =>
         envelope.entity_type === 'coach_note' && isFilled(envelope.entity_id) && envelope.athlete_id === athleteId.trim(),
       );
-      if (behaviorNoteKeyRef.current?.id === behaviorNoteId) behaviorNoteKeyRef.current = null;
+      behaviorNoteKeysRef.current.delete(noteKey);
       clearSentDrafts(athleteId, { behaviorNoteText });
       if (athleteId !== selectedAthleteRef.current) return;
       writeConfirmed();
