@@ -1180,6 +1180,9 @@ export default function AdminShadowConsolePage() {
       destination: 'SHADOW Local State',
     },
   ]);
+  // The server's refusal of a Promote, by queue item id, shown on that item's
+  // row (TSCAP-1, 21A-F1). Cleared when that item's Promote is tried again.
+  const [promoteRefusals, setPromoteRefusals] = useState<Record<string, string>>({});
   const [commandInput, setCommandInput] = useState('');
   const [pendingQueue, setPendingQueue] = useState<IntakeItem[]>([]);
   const [intakeQueueRead, setIntakeQueueRead] = useState<ReadState>('loading');
@@ -1598,7 +1601,26 @@ export default function AdminShadowConsolePage() {
       return;
     }
 
-    const promotePayload = await processPromotion(item);
+    setPromoteRefusals((current) => {
+      const next = { ...current };
+      delete next[item.id];
+      return next;
+    });
+    let promotePayload: Awaited<ReturnType<typeof processPromotion>>;
+    try {
+      promotePayload = await processPromotion(item);
+    } catch (error) {
+      const reason = error instanceof Error && error.message ? error.message : 'Promotion failed';
+      setPromoteRefusals((current) => ({ ...current, [item.id]: reason }));
+      appendConsoleLog({
+        source: 'SHADOW',
+        dataType: item.dataType,
+        status: 'Promotion Blocked',
+        message: reason,
+        destination: item.suggestedDestination,
+      });
+      return;
+    }
     if (!promotePayload) {
       return;
     }
@@ -1641,7 +1663,8 @@ export default function AdminShadowConsolePage() {
     // The queue's last read failed, so the queue list is no longer on screen. Refuse
     // here, where the keys and the typed commands arrive, and say so: the
     // guards inside processReviewAction / processPromotion stay as the second
-    // line, but they throw, and nothing on those paths shows a throw.
+    // line. processPromotion's throw is caught in handleImportAction and shown on
+    // the row; Approve and Reject still show nothing on a throw.
     if (!backendQueueReadyRef.current) {
       appendConsoleLog({
         source: 'SHADOW',
@@ -2156,6 +2179,11 @@ export default function AdminShadowConsolePage() {
                     </div>
                     {intakeWriteRefusal ? (
                       <p className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">{intakeWriteRefusal}</p>
+                    ) : null}
+                    {promoteRefusals[item.id] ? (
+                      <p role="alert" data-testid="promote-refusal" className="mt-[var(--s3)] text-[length:var(--t-xs)] text-[color:var(--brass-300)]">
+                        Promotion refused: {promoteRefusals[item.id]}
+                      </p>
                     ) : null}
                     {item.reviewNeeded && !intakeWriteRefusal ? <CaseDocumentsPanel intakeCaseId={item.intakeCaseId} /> : null}
                   </article>

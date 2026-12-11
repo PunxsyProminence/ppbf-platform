@@ -432,6 +432,13 @@ export default function TeachShadowCapturePage() {
      so "Same as last take" can offer them on the next one. */
   const sessionId = session?.recording_session_id ?? null;
   const takeId = session?.current_take?.capture_take_id ?? null;
+  /* The take on screen right now, for a late answer from a marks save: the
+     closure it was sent from may belong to a take Finish has since taken off
+     (TSCAP-1, 21A-F3). */
+  const shownTakeIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    shownTakeIdRef.current = takeId;
+  }, [takeId]);
   const takeMarks = session?.current_take?.marks ?? null;
   useEffect(() => {
     if (takeId === null || sessionId === null) return;
@@ -723,6 +730,9 @@ export default function TeachShadowCapturePage() {
                   }}
                   openTakeOnly
                   onStale={(closedWords) => {
+                    // A take Finish or Next take has taken off the screen: its
+                    // closed words belong to nothing now shown.
+                    if (shownTakeIdRef.current !== take.capture_take_id) return;
                     if (closedWords) setErrorMessage(closedWords);
                     void refresh(session.recording_session_id);
                   }}
