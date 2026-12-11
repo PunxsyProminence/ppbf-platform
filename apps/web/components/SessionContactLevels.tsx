@@ -79,17 +79,22 @@ export const PRESENT_NOT_SHOWN = 'SESSION_RUN_PRESENT_NOT_SHOWN';
 
 /**
  * The words for that refusal, naming the members from the list as now read (the screen reads the marks
- * again at the refusal). One the list does not name yet is counted, never left out.
+ * again at the refusal). One the list does not name yet is counted, never left out. It says only what
+ * is known: they are marked here and this list had not shown them (not how or where they were marked).
  */
 export function notShownWords(athleteIds: readonly string[], marked: MarkedHere): string {
-  const names = typeof marked === 'string'
-    ? []
-    : athleteIds.flatMap((id) => marked.filter((athlete) => athlete.athlete_id === id).map((athlete) => athlete.full_name));
+  if (typeof marked === 'string') {
+    return 'The session has not ended. Someone is marked here whom this list had not shown. '
+      + (marked === 'reading'
+        ? 'The list is being read again; set their contact level once it shows them (or leave it Not set), then end the session again.'
+        : 'Who is marked here could not be read again, so they cannot be shown yet. Try ending the session again; it will not end without them.');
+  }
+  const names = athleteIds.flatMap((id) => marked.filter((athlete) => athlete.athlete_id === id).map((athlete) => athlete.full_name));
   const unnamed = athleteIds.length - names.length;
   const who = names.length === 0
-    ? 'Someone was'
-    : `${names.join(', ')}${unnamed > 0 ? ` and ${unnamed} more` : ''} ${names.length + unnamed === 1 ? 'was' : 'were'}`;
-  return `The session has not ended. ${who} marked here on another device after this list was read. `
+    ? 'Someone is'
+    : `${names.join(', ')}${unnamed > 0 ? ` and ${unnamed} more` : ''} ${names.length + unnamed === 1 ? 'is' : 'are'}`;
+  return `The session has not ended. ${who} marked here and this list had not shown them. `
     + 'Set their contact level below (or leave it Not set), then end the session again.';
 }
 

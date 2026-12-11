@@ -146,10 +146,12 @@ function isMemberContactLevels(value: unknown): value is MemberContactLevel[] {
   });
 }
 
-// Who the levels list showed: each member once, at most NO_SHOWS_MAX of them. Empty is a real answer
-// (the list showed nobody).
+// Who the levels list showed: each member once. Empty is a real answer (the list showed nobody). It
+// carries every member marked here, Not set included, and a run's marks are not capped, so its bound is
+// the gym, not a class: SHOWN_MAX, well above any gym, so it never stops a finish a real list sent.
+const SHOWN_MAX = 5000;
 function isShownIds(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length <= NO_SHOWS_MAX && value.every(isIdText) && new Set(value).size === value.length;
+  return Array.isArray(value) && value.length <= SHOWN_MAX && value.every(isIdText) && new Set(value).size === value.length;
 }
 
 function optionalNonNegativeInt(value: unknown): number | null | 'INVALID' {
@@ -346,7 +348,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
           return badRequest(`athlete_contact_levels:expected at most ${NO_SHOWS_MAX} rows of { athlete_id, contact_level }, each athlete once`);
         }
         if (record.levels_shown !== undefined && !isShownIds(record.levels_shown)) {
-          return badRequest(`levels_shown:expected at most ${NO_SHOWS_MAX} athlete ids, each once`);
+          return badRequest(`levels_shown:expected at most ${SHOWN_MAX} athlete ids, each once`);
         }
         const shown = (record.levels_shown as string[] | undefined) ?? null;
         // A finish with neither is exactly the finish it was before SP-14, and answers { run }.

@@ -830,13 +830,19 @@ describe('the contact levels at the finish', () => {
       ['a blank id', ['']],
       ['an id twice', ['a-1', 'a-1']],
       ['a non-text id', [7]],
-      ['too many', Array.from({ length: 501 }, (_, i) => `a-${i}`)],
+      ['more than any gym', Array.from({ length: 5001 }, (_, i) => `a-${i}`)],
     ])('refuses %s, writing nothing', async (_label, value) => {
       const response = await patch({ action: 'finish', levels_shown: value });
       expect(response.status).toBe(400);
-      await expect(response.json()).resolves.toEqual({ error: 'levels_shown:expected at most 500 athlete ids, each once' });
+      await expect(response.json()).resolves.toEqual({ error: 'levels_shown:expected at most 5000 athlete ids, each once' });
       expect(mockFinishWith).not.toHaveBeenCalled();
       expect(mockKeyed).not.toHaveBeenCalled();
+    });
+
+    it('a list longer than a class (more than 500 marked) still finishes: the bound is the gym', async () => {
+      mockFinishWith.mockResolvedValueOnce({ run: settled, extra: {} } as never);
+      const response = await patch({ action: 'finish', levels_shown: Array.from({ length: 501 }, (_, i) => `a-${i}`) });
+      expect(response.status).toBe(200);
     });
 
     it('a member marked but not shown: 409 with the code and their ids only, plain and keyed', async () => {

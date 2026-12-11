@@ -2410,7 +2410,7 @@ describe('kept saves (W4 item 7, OQ-3): run actions and the intervention log on 
     await tap('Record as completed');
     await wait(0);
     expect(onSettled).not.toHaveBeenCalled();
-    expect(screen.getByTestId('levels-not-shown')).toHaveTextContent('Ada Reyes was marked here on another device after this list was read.');
+    expect(screen.getByTestId('levels-not-shown')).toHaveTextContent('Ada Reyes is marked here and this list had not shown them.');
     expect(screen.getByLabelText('Contact level: Ada Reyes')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/not known|SESSION_RUN_PRESENT_NOT_SHOWN/);
     await wait(RESEND_MS * 2);
@@ -3859,7 +3859,7 @@ describe('the contact levels at End session (lane SP14)', () => {
     expect(finishes(fetchMock)[0].levels_shown).toEqual(['ath-1', 'ath-2']);
     expect(reads).toBe(2);
     expect(screen.getByTestId('levels-not-shown')).toHaveTextContent(
-      'The session has not ended. Cy Marsh was marked here on another device after this list was read. Set their contact level below (or leave it Not set), then end the session again.',
+      'The session has not ended. Cy Marsh is marked here and this list had not shown them. Set their contact level below (or leave it Not set), then end the session again.',
     );
     // No code or status is shown, and nothing says the finish's outcome is unknown.
     expect(document.body.textContent).not.toMatch(/SESSION_RUN_PRESENT_NOT_SHOWN|409|not known/);
@@ -3870,6 +3870,45 @@ describe('the contact levels at End session (lane SP14)', () => {
       levels_shown: ['ath-1', 'ath-2', 'ath-3'],
     }));
     expect(onSettled).toHaveBeenCalledTimes(1);
+  });
+
+  // Reviewer A on FLOOR-1: a list that cannot be read after the refusal never lets the finish end unchecked.
+  it('after the refusal, a list that cannot be read again still sends who it last showed, so the finish is refused again, not ended unchecked', async () => {
+    let reads = 0;
+    let sends = 0;
+    const { fetchMock, onSettled } = await renderLive(liveRun(), {
+      presence: () => {
+        reads += 1;
+        return reads === 1 ? jsonResponse(MARKED) : jsonResponse({ error: 'boom' }, false, 500);
+      },
+      patch: () => {
+        sends += 1;
+        return jsonResponse({ error: 'SESSION_RUN_PRESENT_NOT_SHOWN', athlete_ids: ['ath-3'] }, false, 409);
+      },
+    });
+    await openPanel();
+    await finish();
+    expect(screen.getByTestId('levels-not-shown')).toHaveTextContent('Who is marked here could not be read again');
+    await finish();
+    expect(sends).toBe(2);
+    expect(finishes(fetchMock)[1].levels_shown).toEqual(['ath-1', 'ath-2']);
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(screen.getByTestId('levels-not-shown')).toBeInTheDocument();
+  });
+
+  it('an abandoned finish is checked the same way; closing the panel takes the refusal line with it', async () => {
+    const { fetchMock, onSettled } = await renderLive(liveRun(), {
+      presence: () => jsonResponse(MARKED),
+      patch: () => jsonResponse({ error: 'SESSION_RUN_PRESENT_NOT_SHOWN', athlete_ids: ['ath-3'] }, false, 409),
+    });
+    await openPanel();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Record as abandoned' })); });
+    expect(finishes(fetchMock)[0]).toEqual(expect.objectContaining({ run_state: 'abandoned', levels_shown: ['ath-1', 'ath-2'] }));
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(screen.getByTestId('levels-not-shown')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Keep delivering' })); });
+    await openPanel();
+    expect(screen.queryByTestId('levels-not-shown')).toBeNull();
   });
 
   it('a member unmarked after the panel opened has no row and no level, with no read needed', async () => {

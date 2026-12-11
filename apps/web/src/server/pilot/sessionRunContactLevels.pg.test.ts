@@ -1099,6 +1099,35 @@ describe('locks', () => {
     }
   });
 
+  // FLOOR-1 (27D-F3): a mark on another device holds the run's row, as setRunAthletePresent does; the
+  // finish waits on it, then sees the mark and is refused, never settling without it.
+  test('a mark committed while the finish waits on the run refuses that finish, naming them', async () => {
+    const gym = await newGym('lock-shown');
+    const runId = await liveRunWith(gym, [gym.ada]);
+    const holder = new Client({ connectionString: connectionStringFor(DATABASE_NAME) });
+    await holder.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(`select 1 from pilot.session_script_runs where organization_id = $1 and run_id = $2 for update`, [gym.organizationId, runId]);
+      await holder.query(
+        `insert into pilot.session_run_athletes (organization_id, run_id, athlete_id, marked_by_account_id, marked_by_role, marked_at)
+         values ($1, $2, $3, $4, 'coach', now())`,
+        [gym.organizationId, runId, gym.cy, gym.coach.accountId],
+      );
+      const finishing = finishSessionScriptRunWith(gym.organizationId, gym.coach.accountId, runId, FINISH, presentShownOnFinish(gym.coach, [gym.ada]))
+        .then(() => null, (caught: unknown) => caught);
+      expect(await untilOneWaits()).toBe(true);
+      await holder.query('COMMIT');
+      const error = await finishing;
+      expect(error).toBeInstanceOf(PresentNotShownError);
+      expect((error as PresentNotShownError).athleteIds).toEqual([gym.cy]);
+      expect((await stored(gym, runId)).run.run_state).toBe('in_progress');
+    } finally {
+      await holder.query('ROLLBACK').catch(() => {});
+      await holder.end();
+    }
+  });
+
   test.each(['plain', 'keyed'])('a %s finish reads that mark as it now stands where the database\'s default isolation is repeatable read', async (path) => {
     // The finish sets READ COMMITTED itself. Under a repeatable-read default it would refuse the whole
     // finish (could not serialize) rather than read the mark taken back while it waited.

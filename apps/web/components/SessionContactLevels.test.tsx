@@ -222,19 +222,26 @@ describe('the fields at End session', () => {
 
 describe('End session refused for someone the list did not show (FLOOR-1, 27D-F3)', () => {
   const TAIL = 'Set their contact level below (or leave it Not set), then end the session again.';
-  it('names them from the list as now read', () => {
+  it('names them from the list as now read, and says only what is known', () => {
     expect(notShownWords(['ath-2'], [ADA, BEN])).toBe(
-      `The session has not ended. Ben Ortiz was marked here on another device after this list was read. ${TAIL}`,
+      `The session has not ended. Ben Ortiz is marked here and this list had not shown them. ${TAIL}`,
     );
-    expect(notShownWords(['ath-1', 'ath-2'], [ADA, BEN])).toContain('Ada Reyes, Ben Ortiz were marked here');
+    expect(notShownWords(['ath-1', 'ath-2'], [ADA, BEN])).toContain('Ada Reyes, Ben Ortiz are marked here');
+    expect(notShownWords(['ath-2'], [ADA, BEN])).not.toMatch(/device|tab/);
   });
   it('counts one the list does not name yet, never leaving them out', () => {
-    expect(notShownWords(['ath-2', 'ath-9'], [ADA, BEN])).toContain('Ben Ortiz and 1 more were marked here');
-    for (const marked of ['reading', 'unreadable', []] as const) {
-      expect(notShownWords(['ath-9'], marked)).toBe(
-        `The session has not ended. Someone was marked here on another device after this list was read. ${TAIL}`,
-      );
-    }
+    expect(notShownWords(['ath-2', 'ath-9'], [ADA, BEN])).toContain('Ben Ortiz and 1 more are marked here');
+    expect(notShownWords(['ath-9'], [])).toBe(`The session has not ended. Someone is marked here and this list had not shown them. ${TAIL}`);
+  });
+  it('while the list is read again, or when it could not be, it does not offer a row that is not there', () => {
+    expect(notShownWords(['ath-9'], 'reading')).toBe(
+      'The session has not ended. Someone is marked here whom this list had not shown. '
+      + 'The list is being read again; set their contact level once it shows them (or leave it Not set), then end the session again.',
+    );
+    expect(notShownWords(['ath-9'], 'unreadable')).toBe(
+      'The session has not ended. Someone is marked here whom this list had not shown. '
+      + 'Who is marked here could not be read again, so they cannot be shown yet. Try ending the session again; it will not end without them.',
+    );
   });
 });
 

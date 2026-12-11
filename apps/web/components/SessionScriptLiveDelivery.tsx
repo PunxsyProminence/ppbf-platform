@@ -466,12 +466,21 @@ export default function SessionScriptLiveDelivery({
   const [actionError, setActionError] = useState('');
   // FLOOR-1 (27D-F3): End session was refused for these members, marked here (another device) after the
   // levels list was read. The list is read again (presenceReread) and the line names them above it.
-  const [notShown, setNotShown] = useState<readonly string[] | null>(null);
+  // Kept with its run: another run taken over in place starts with none of the last run's refusal.
+  const [notShownFor, setNotShownFor] = useState<{ readonly runId: string; readonly ids: readonly string[] } | null>(null);
+  const notShown = notShownFor && notShownFor.runId === run.run_id ? notShownFor.ids : null;
+  const setNotShown = useCallback(
+    (ids: readonly string[] | null) => setNotShownFor(ids === null ? null : { runId: run.run_id, ids }),
+    [run.run_id],
+  );
   const [presenceReread, setPresenceReread] = useState(0);
+  // Who the last finish said its list showed: sent again when the list cannot be read after a refusal,
+  // so that finish is checked (and refused again) rather than ending unchecked (reviewer A on FLOOR-1).
+  const lastShown = useRef<{ readonly runId: string; readonly ids: readonly string[] } | null>(null);
   const refusedNotShown = useCallback((ids: unknown) => {
     setNotShown(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []);
     setPresenceReread((count) => count + 1);
-  }, []);
+  }, [setNotShown]);
   // Set when this console hands the page a settled run; a finish once kept locks the run actions.
   const settledHere = useRef(false);
   // No run action while one is in hand, or once a finish is kept: it cannot be taken back, and an
@@ -1063,7 +1072,7 @@ export default function SessionScriptLiveDelivery({
             refusedNotShown(refusal.athlete_ids);
             return onPage.current
               ? undefined
-              : 'This tap did not end the session: someone marked here was not on its contact level list. Open the class screen to set their level.';
+              : 'This tap did not end the session: someone marked here was not on its contact level list. What was entered with it was not recorded. Open the class screen to set their level and end the session again.';
           }
           // A refused resend that could not be checked: whether an earlier send landed is not known.
           const reason = describeRunError(refusal.error, response.status);
@@ -1154,7 +1163,7 @@ export default function SessionScriptLiveDelivery({
         setActionBusy(null);
       }
     },
-    [actionBusy, applyServerRun, keptRunAction, recoverRunAction, refusedNotShown, resyncAfterNotLive, run.run_id, settledByThisConsole, settledFromAnswer],
+    [actionBusy, applyServerRun, keptRunAction, recoverRunAction, refusedNotShown, resyncAfterNotLive, run.run_id, setNotShown, settledByThisConsole, settledFromAnswer],
   );
 
   // ---- Finish / abandon -------------------------------------------------
@@ -1237,6 +1246,11 @@ export default function SessionScriptLiveDelivery({
     if (whatDidNot.trim() !== '') body.what_did_not = whatDidNot.trim();
     // Each level field only when something is set: with everything at "Not set" this is today's body.
     Object.assign(body, contactLevelsBody(levelChoices, markedHere));
+    // After a refusal for someone the list had not shown, a list that cannot be read now does not let
+    // the finish go unchecked: it says again who the list last showed, so the server checks it.
+    const last = lastShown.current?.runId === run.run_id ? lastShown.current.ids : null;
+    if (body.levels_shown === undefined && notShown !== null && last !== null) body.levels_shown = last;
+    if (Array.isArray(body.levels_shown)) lastShown.current = { runId: run.run_id, ids: body.levels_shown as string[] };
     return body;
   }
 
@@ -1774,7 +1788,7 @@ export default function SessionScriptLiveDelivery({
               </button>
               <button
                 type="button"
-                onClick={() => { setSettleOpen(false); setSettleFieldError(''); }}
+                onClick={() => { setSettleOpen(false); setSettleFieldError(''); setNotShown(null); }}
                 disabled={controlsLocked}
                 className="btn btn--ghost disabled:cursor-not-allowed disabled:opacity-60"
               >
