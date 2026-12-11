@@ -75,8 +75,11 @@ jest.mock('./http', () => {
 });
 
 import { GET, PATCH, POST } from '../../../app/api/pilot/coach/sparring-exposure/route';
+import { POST as POST_INCIDENT } from '../../../app/api/pilot/coach/sparring-incidents/route';
 import { requirePrincipal } from './http';
 import { countHardOrOpenSparringDays, membersWithSparringOn, recordSparringExposure } from './sparringExposure';
+import { sparringSegmentAthlete } from './sparringIncidents';
+import { getSparringSymptomToday } from './sparringSymptoms';
 
 jest.setTimeout(240_000);
 
@@ -567,5 +570,42 @@ describe('SPAR-3 sparring segment void: a voided segment counts nowhere', () => 
     const replay = await segment({ requestKey: key });
     expect(replay).toMatchObject({ exposure_id: first.exposure_id, replayed: true, void_reason: 'wrong' });
     expect((await client.query('select count(*)::int as n from pilot.sparring_exposure')).rows[0].n).toBe(1);
+  });
+});
+
+// OVERWATCH answer A (2026-12-11 11:16 UTC, PR #2587): the two readers outside
+// the counts leave a voided segment out too; it reads as no segment.
+describe('SPAR-3 sparring segment void: the next-day check and new incidents leave it out', () => {
+  test("a voided segment no longer makes yesterday a sparring day for the next-day check; a correct one still does", async () => {
+    const wrong = await segment({ daysAgo: 1, type: 'technical' });
+    expect((await getSparringSymptomToday(ORG_ID, ATHLETE_ID)).nextDayDue).toBe(true);
+    mockPrincipal.mockResolvedValue(ADMIN);
+    expect((await patch({ exposure_id: wrong.exposure_id, reason: 'wrong member' })).status).toBe(200);
+    expect((await getSparringSymptomToday(ORG_ID, ATHLETE_ID)).nextDayDue).toBe(false);
+    // The segment entered again correctly, for the same day, still asks.
+    await segment({ daysAgo: 1, type: 'technical' });
+    expect((await getSparringSymptomToday(ORG_ID, ATHLETE_ID)).nextDayDue).toBe(true);
+  });
+
+  test('a new hard incident on a voided segment is 404, as no segment; on a segment not voided it records as before', async () => {
+    const wrong = await segment();
+    const kept = await segment();
+    mockPrincipal.mockResolvedValue(ADMIN);
+    expect((await patch({ exposure_id: wrong.exposure_id, reason: 'wrong day' })).status).toBe(200);
+    expect(await sparringSegmentAthlete(ORG_ID, wrong.exposure_id)).toBeNull();
+    expect(await sparringSegmentAthlete(ORG_ID, kept.exposure_id)).toBe(ATHLETE_ID);
+
+    const record = (exposureId: string) => POST_INCIDENT(new NextRequest('http://localhost/api/pilot/coach/sparring-incidents', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'record', exposure_id: exposureId, incident_type: 'H1_harder_than_agreed', involved: 'athlete' }),
+    }));
+    mockPrincipal.mockResolvedValue(COACH);
+    const refused = await record(wrong.exposure_id);
+    expect(refused.status).toBe(404);
+    expect(((await refused.json()) as { error: string }).error).toBe('Not found: no such sparring segment');
+    expect((await record(kept.exposure_id)).status).toBe(201);
+    const incidents = (await client.query('select exposure_id from pilot.sparring_incidents')).rows;
+    expect(incidents).toEqual([{ exposure_id: kept.exposure_id }]);
   });
 });
