@@ -363,9 +363,9 @@ describe('coach disciplines page -- a failed roster read is not an empty gym (7B
   });
 
   it('an honest empty roster shows no error', async () => {
-    rosterThen(() => jsonResponse({ items: [] }), () => jsonResponse({ items: [] }));
+    const fetchMock = rosterThen(() => jsonResponse({ items: [] }), () => jsonResponse({ items: [] }));
     render(<CoachDisciplinesPage />);
-    await screen.findByLabelText(/athlete id/i);
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/athletes/list'))).toBe(true));
     await act(async () => {});
     expect(screen.queryByText(MSG)).toBeNull();
   });

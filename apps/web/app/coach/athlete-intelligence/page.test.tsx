@@ -579,6 +579,7 @@ describe('a failed roster read is not an empty gym (7C-F2)', () => {
   it('an honest empty roster shows no error', async () => {
     rosterFetch([() => ({ ok: true, status: 200, json: async () => ({ items: [] }) })]);
     await act(async () => { render(<AthleteIntelligencePage />); });
+    expect((global.fetch as jest.Mock).mock.calls.some(([u]) => String(u).includes('/athletes/list'))).toBe(true);
     expect(screen.queryByText(MSG)).toBeNull();
   });
 });
