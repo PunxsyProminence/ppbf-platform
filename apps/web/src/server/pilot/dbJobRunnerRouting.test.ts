@@ -456,7 +456,9 @@ describe('PR b3: the scheduled sweeps, run-checks, seed-reference-data and relea
     const launch = jobs.get('launch') ?? '';
     expect(production).toContain(`  production:\n    needs: [staging, launch]\n${RUNS_ON}`);
     expect(key(production, 'environment')).toBe('production');
+    // staging stays on GitHub's runner and waits for nothing (Q2 A: it needs the three-job split first).
     expect(key(jobs.get('staging') ?? '', 'runs-on')).toBe('ubuntu-latest');
+    expect(needsOf(jobs.get('staging') ?? '')).toEqual([]);
     expect(needsOf(launch)).toEqual(['staging']);
     expect(launch).not.toMatch(/^ {4}(if|permissions):/m);
     expect(Object.keys(route(launch).env)).toEqual(['SWITCH']);
