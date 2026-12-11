@@ -3085,3 +3085,225 @@ describe('recovery homework on the coach page', () => {
     expect(JSON.parse(String(post![1]!.body))).toMatchObject({ gap_type: 'life_skill', gap_description: 'Use the reset breath before starting homework.' });
   });
 });
+
+// TRAIN-1 PR b (16E-F1, 16E-F2, 20C-F10, 16E-F5): nothing read or saved for one athlete is shown
+// under, or reloads, the athlete chosen next; a failed completions read is not "no completions".
+describe('TRAIN-1: the athlete on screen, late answers, and unread completions', () => {
+  const GAP_B = { ...GAP, gap_id: 'gap-b', athlete_id: 'athlete-002', gap_description: 'Guard drops after the third round.' };
+  const ASSIGNMENT = {
+    assignment_id: 'assign-a1', gap_id: 'gap-1', athlete_id: 'athlete-001', drill_id: null,
+    drill_name: 'Shadowbox the cross', drill_description: 'Three rounds.',
+    drill_display_name: 'Shadowbox the cross', drill_display_description: 'Three rounds.',
+    drill_difficulty: 'beginner', rep_count: null, duration_minutes: null, frequency_per_week: null,
+    due_date: null, status: 'assigned', completion_percentage: 0, assigned_by_account_id: 'acct-1',
+    assigned_at: '2026-09-18T12:00:00.000Z', created_at: '2026-09-18T12:00:00.000Z',
+    is_recovery: false, is_life_skill: false,
+  };
+
+  interface World {
+    /** Holds athlete-002's gaps read until released. */
+    holdB?: Promise<void>;
+    /** Holds the gap POST until released; then answers `postOk`. */
+    holdPost?: Promise<void>;
+    postOk?: boolean;
+    completionsOk?: boolean;
+    assignmentsForA?: unknown[];
+    /** A pending completion on A's assignment, and the verify POST held until released. */
+    pendingForA?: boolean;
+    holdVerify?: Promise<void>;
+    verifyOk?: boolean;
+  }
+
+  function world(w: World) {
+    return jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const json = (body: unknown, ok = true) => ({ ok, status: ok ? 200 : 500, json: async () => body }) as Response;
+      if (url.includes('/progression/gaps') && init?.method === 'POST') {
+        await w.holdPost;
+        return json(w.postOk === false ? { error: 'server said no' } : { ok: true }, w.postOk !== false);
+      }
+      if (url.includes('/progression/gaps')) {
+        if (url.includes('athlete_id=athlete-002')) {
+          await w.holdB;
+          return json({ items: [GAP_B] });
+        }
+        return json({ items: [GAP] });
+      }
+      if (url.includes('/progression/assignments')) {
+        return json({ items: url.includes('athlete_id=athlete-001') ? (w.assignmentsForA ?? []) : [] });
+      }
+      if (url.includes('/progression/completions') && init?.method === 'POST') {
+        await w.holdVerify;
+        return json(w.verifyOk === false ? { error: 'verify refused' } : { ok: true }, w.verifyOk !== false);
+      }
+      if (url.includes('/progression/completions')) {
+        if (w.completionsOk === false) return json({ error: 'no' }, false);
+        return json({
+          items: w.pendingForA
+            ? [{ completion_id: 'c-1', assignment_id: 'assign-a1', completed_at: '2026-09-20T12:00:00.000Z', verification_status: 'pending' }]
+            : [],
+        });
+      }
+      if (url.includes('/api/pilot/training-holds')) return json({ ok: true, holds: [] });
+      return json({ items: [] });
+    });
+  }
+
+  async function select(id: string) {
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText(/Type the athlete/), { target: { value: id } });
+    });
+  }
+
+  async function startOn(fetchMock: jest.Mock) {
+    global.fetch = fetchMock as unknown as typeof fetch;
+    await act(async () => {
+      render(<CoachProgressionIntelligencePage />);
+    });
+    await select('athlete-001');
+    await screen.findByText('Rear foot stays flat through the cross.');
+  }
+
+  const gapReads = (fetchMock: jest.Mock, athlete: string) => fetchMock.mock.calls.filter(
+    ([u, init]) => String(u).includes(`/progression/gaps?athlete_id=${athlete}`) && (init as RequestInit | undefined)?.method !== 'POST',
+  ).length;
+
+  test("switching shows a loading line at once: the previous athlete's rows and a false 'none yet' are both gone", async () => {
+    let releaseB: () => void = () => {};
+    const fetchMock = world({ holdB: new Promise<void>((resolve) => { releaseB = resolve; }) });
+    await startOn(fetchMock);
+
+    await select('athlete-002');
+
+    expect(screen.queryByText('Rear foot stays flat through the cross.')).toBeNull();
+    expect(screen.queryByText('No gaps identified yet.')).toBeNull();
+    expect(screen.queryByText('No drills assigned yet.')).toBeNull();
+    expect(screen.getByTestId('gaps-loading')).toBeTruthy();
+    expect(screen.getByTestId('assignments-loading')).toBeTruthy();
+
+    await act(async () => { releaseB(); });
+    expect(await screen.findByText('Guard drops after the third round.')).toBeTruthy();
+    expect(screen.queryByTestId('gaps-loading')).toBeNull();
+  });
+
+  async function startCreateGap(fetchMock: jest.Mock) {
+    await startOn(fetchMock);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '+ Add Gap' })); });
+    await act(async () => {
+      fireEvent.change(screen.getByPlaceholderText(/Say it the way you would say it/), { target: { value: 'New gap for A' } });
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create Gap' })); });
+  }
+
+  test("a gap saved for the previous athlete after the switch does not reload them or cancel the new athlete's load", async () => {
+    let releasePost: () => void = () => {};
+    const fetchMock = world({ holdPost: new Promise<void>((resolve) => { releasePost = resolve; }) });
+    await startCreateGap(fetchMock);
+    await select('athlete-002');
+    await screen.findByText('Guard drops after the third round.');
+    const readsOfA = gapReads(fetchMock, 'athlete-001');
+
+    await act(async () => { releasePost(); });
+
+    expect(gapReads(fetchMock, 'athlete-001')).toBe(readsOfA);
+    expect(screen.getByText('Guard drops after the third round.')).toBeTruthy();
+    expect(screen.queryByText('Rear foot stays flat through the cross.')).toBeNull();
+    expect(screen.queryByText(/this was for/)).toBeNull();
+    expect(screen.queryByText('Failed to create gap')).toBeNull();
+  });
+
+  test('a gap that FAILS to save after the switch is still said, with its athlete named, and never drawn in the new list', async () => {
+    let releasePost: () => void = () => {};
+    const fetchMock = world({ holdPost: new Promise<void>((resolve) => { releasePost = resolve; }), postOk: false });
+    await startCreateGap(fetchMock);
+    await select('athlete-002');
+    await screen.findByText('Guard drops after the third round.');
+
+    await act(async () => { releasePost(); });
+
+    expect(await screen.findByText('Failed to create gap (this was for athlete-001)')).toBeTruthy();
+    expect(screen.getByText('Guard drops after the third round.')).toBeTruthy();
+    expect(screen.queryByText('Rear foot stays flat through the cross.')).toBeNull();
+  });
+
+  test("the new athlete's load landing after the named failure does not wipe it", async () => {
+    let releasePost: () => void = () => {};
+    let releaseB: () => void = () => {};
+    const fetchMock = world({
+      holdPost: new Promise<void>((resolve) => { releasePost = resolve; }),
+      holdB: new Promise<void>((resolve) => { releaseB = resolve; }),
+      postOk: false,
+    });
+    await startCreateGap(fetchMock);
+    await select('athlete-002');
+
+    await act(async () => { releasePost(); });
+    expect(await screen.findByText('Failed to create gap (this was for athlete-001)')).toBeTruthy();
+
+    await act(async () => { releaseB(); });
+    expect(await screen.findByText('Guard drops after the third round.')).toBeTruthy();
+    expect(screen.getByText('Failed to create gap (this was for athlete-001)')).toBeTruthy();
+  });
+
+  test('a gap that fails for the athlete still on screen keeps the plain message, with no athlete named', async () => {
+    let releasePost: () => void = () => {};
+    const fetchMock = world({ holdPost: new Promise<void>((resolve) => { releasePost = resolve; }), postOk: false });
+    await startCreateGap(fetchMock);
+
+    await act(async () => { releasePost(); });
+
+    expect(await screen.findByText('Failed to create gap')).toBeTruthy();
+    expect(screen.queryByText(/this was for/)).toBeNull();
+  });
+
+  test("a failed completions read says it could not be read; it is not drawn as no completions", async () => {
+    await startOn(world({ assignmentsForA: [ASSIGNMENT], completionsOk: false }));
+    const note = await screen.findByTestId('completions-unreadable');
+    expect(note.textContent).toContain('cannot say whether any are waiting for verification');
+  });
+
+  test('a completions read that answered with none says nothing about being unread', async () => {
+    await startOn(world({ assignmentsForA: [ASSIGNMENT] }));
+    await screen.findByText('Shadowbox the cross');
+    expect(screen.queryByTestId('completions-unreadable')).toBeNull();
+  });
+
+  async function startVerify(fetchMock: jest.Mock) {
+    await startOn(fetchMock);
+    await screen.findByText('Shadowbox the cross');
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Verify' })); });
+  }
+
+  test("a verification finishing after the switch neither reloads the previous athlete nor is drawn under the new one", async () => {
+    let release: () => void = () => {};
+    const fetchMock = world({
+      assignmentsForA: [ASSIGNMENT], pendingForA: true, holdVerify: new Promise<void>((resolve) => { release = resolve; }),
+    });
+    await startVerify(fetchMock);
+    await select('athlete-002');
+    await screen.findByText('Guard drops after the third round.');
+    const readsOfA = gapReads(fetchMock, 'athlete-001');
+
+    await act(async () => { release(); });
+
+    expect(gapReads(fetchMock, 'athlete-001')).toBe(readsOfA);
+    expect(screen.getByText('Guard drops after the third round.')).toBeTruthy();
+    expect(screen.queryByText(/this was for/)).toBeNull();
+  });
+
+  test('a verification that fails after the switch is said, naming its athlete', async () => {
+    let release: () => void = () => {};
+    const fetchMock = world({
+      assignmentsForA: [ASSIGNMENT], pendingForA: true, verifyOk: false,
+      holdVerify: new Promise<void>((resolve) => { release = resolve; }),
+    });
+    await startVerify(fetchMock);
+    await select('athlete-002');
+    await screen.findByText('Guard drops after the third round.');
+
+    await act(async () => { release(); });
+
+    expect(await screen.findByText('verify refused (this was for athlete-001)')).toBeTruthy();
+    expect(screen.queryByText('Shadowbox the cross')).toBeNull();
+  });
+});

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
 import { keepSave, readSaveQueue, subscribeSaveQueue, type KeptSave } from '@/src/lib/saveQueue';
+import { COACH_TILES_REFRESH_MS } from './CoachLiveTiles';
+import { useRereadOnReturn } from './useRereadOnReturn';
 import { type RunClassView, fetchRunClass, goneWords, unknownOffPage, unknownOutcomeWords } from './SessionRunClass';
 
 // The End Session offer on a session tied to a class (OD-2026-10-21-004 ruling 3, Jason: "A: Offer
@@ -51,17 +53,16 @@ export default function SessionNoShows({
   const [message, setMessage] = useState('');
   const [attempt, setAttempt] = useState(0);
 
-  useEffect(() => {
-    let live = true;
-    void (async () => {
-      const view = await fetchRunClass().then((value) => ({ ok: true as const, value }), () => ({ ok: false as const }));
-      if (!live) return;
-      setRead(view.ok ? { state: 'loaded', view: view.value } : { state: 'failed' });
-    })();
-    return () => {
-      live = false;
-    };
-  }, [runId, classId, presentCount, attempt]);
+  // Reads when the run, class, marks or a mark's result change (as before), when the screen comes
+  // back into view, and every two minutes while it is in view (REREAD-1), so an adult who checked
+  // themselves in leaves the offer. The timed read is quiet: the list stays until the answer
+  // comes, and a failure shows as it always has. A superseded read lands nothing.
+  const readClass = useCallback(async (signal: AbortSignal) => {
+    const view = await fetchRunClass().then((value) => ({ ok: true as const, value }), () => ({ ok: false as const }));
+    if (signal.aborted) return;
+    setRead(view.ok ? { state: 'loaded', view: view.value } : { state: 'failed' });
+  }, [runId, classId, presentCount, attempt]); // eslint-disable-line react-hooks/exhaustive-deps -- these are the re-read triggers
+  useRereadOnReturn(readClass, { everyMs: COACH_TILES_REFRESH_MS });
 
   // done: how many this tap marked, as the server answered (a resend of a key that landed, the first answer).
   const showMarked = useCallback((done: number) => {

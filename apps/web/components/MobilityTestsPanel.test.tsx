@@ -232,3 +232,14 @@ test('left and right marks a test taken off the list, says when older dates may 
   expect(section.querySelector('li')!.textContent).toBe('December 2, 2026: left 35 degrees, right 35 degrees; both sides read the same.');
   expect(section.textContent).toContain('Older dates may be missing here: only the newest readings were read.');
 });
+
+// REREAD-1 (20D-F3): a saved reading tells the page (so its retest panel reads again); absent, nothing changes.
+test('a saved reading calls onSaved once; a refused save does not', async () => {
+  const onSaved = jest.fn();
+  await act(async () => { render(<MobilityTestsPanel athleteId="ath-1" athleteName="" onSaved={onSaved} />); });
+  fireEvent.change(screen.getByLabelText('Test'), { target: { value: 'ppbf-mobility-knee-to-wall' } });
+  fireEvent.change(screen.getByLabelText('How it was measured'), { target: { value: 'tape_measure' } });
+  fireEvent.change(screen.getByLabelText('Left (cm)'), { target: { value: '9.5' } });
+  await act(async () => { fireEvent.click(screen.getByText('Save mobility reading')); });
+  expect(onSaved).toHaveBeenCalledTimes(1);
+});

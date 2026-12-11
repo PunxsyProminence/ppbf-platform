@@ -348,6 +348,22 @@ describe('athlete_injuries.staff_note stays with staff', () => {
   });
 });
 
+describe('assessments.conditions_note stays with staff', () => {
+  const entry = FIELD_TIERS['assessments.conditions_note'];
+
+  it('is a staff tier, not one the athlete or guardian is in', () => {
+    expect(entry.tier).toBe('organization');
+  });
+
+  it('names the athlete-record projection and the adult athlete\'s own results route', () => {
+    expect(entry.enforcedBy).toEqual([
+      'intake.ts#assessmentColumnsForReader',
+      '../../../app/api/pilot/athlete/assessments/route.ts#fromHistory',
+      '../../../app/api/pilot/athlete/assessments/route.ts#fromMobility',
+    ]);
+  });
+});
+
 describe('check-in body mass is recorded at the tier the code enforces', () => {
   const entry = FIELD_TIERS['shadow_formula_observations.body_weight'];
 

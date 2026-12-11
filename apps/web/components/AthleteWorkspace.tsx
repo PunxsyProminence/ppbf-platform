@@ -7,6 +7,7 @@ import AnnouncementBanner from './AnnouncementBanner';
 import AthleteAchievements from './AthleteAchievements';
 import IndependentSkills from './IndependentSkills';
 import AthleteAttemptLog from './AthleteAttemptLog';
+import AthleteAssessmentResults, { athleteTabGroups, useOwnAssessmentResults } from './AthleteAssessmentResults';
 import AthleteCheckInPanel, { type AthleteCheckInDraft, type AthleteCheckInRecord } from './AthleteCheckInPanel';
 import AthleteCyclePanel from './AthleteCyclePanel';
 import AthleteMediaConsentPanel from './AthleteMediaConsentPanel';
@@ -122,7 +123,8 @@ type GroupID = 'today' | 'development' | 'learn' | 'schedule' | 'shadow';
  * /api/pilot/athlete/tracks. It sits in Progress (the group read "Development"
  * until lane AS-8, OD-2026-11-19-017).
  *
- * Assessments stays unlisted. Nothing has changed for it.
+ * Assessments stays unlisted for minors and unknown ages. An adult's rail adds
+ * it under Progress once the server says so (20D-F1 A; athleteTabGroups).
  */
 const TAB_GROUPS: { id: GroupID; label: string; tabs: { id: TabID; label: string }[] }[] = [
   {
@@ -168,14 +170,19 @@ const TAB_GROUPS: { id: GroupID; label: string; tabs: { id: TabID; label: string
   },
 ];
 
+type TabGroup = (typeof TAB_GROUPS)[number];
+
 /* The tabs the address may open (`?tab=`; lane AS4-4D4E, AS-4 part 4e): the
-   ones the group rail draws, and only those. Assessments is a TabID but is
-   not drawn (see above), so the address cannot open it either. */
-const ADDRESSABLE_TABS: readonly TabID[] = TAB_GROUPS.flatMap((group) => group.tabs.map((tab) => tab.id));
+   ones the group rail draws for this reader, and only those. Assessments is
+   drawn only for an adult, after /api/pilot/athlete/assessments says so
+   (20D-F1 A, athleteTabGroups); for everyone else the address cannot open it. */
+function addressableTabs(groups: readonly TabGroup[]): readonly TabID[] {
+  return groups.flatMap((group) => group.tabs.map((tab) => tab.id));
+}
 
 /** Which group owns a surface. Derived, never stored -- the tab stays the truth. */
-function groupForTab(tab: TabID): GroupID {
-  return TAB_GROUPS.find((group) => group.tabs.some((entry) => entry.id === tab))?.id ?? 'today';
+function groupForTab(tab: TabID, groups: readonly TabGroup[]): GroupID {
+  return groups.find((group) => group.tabs.some((entry) => entry.id === tab))?.id ?? 'today';
 }
 /* My Corner (Report pain first, then Start training and End training) is drawn
    on How I feel today, where the workspace opens, and on the Dashboard (lane
@@ -1140,7 +1147,10 @@ export default function AthleteWorkspace() {
      AS4-4D4E). No value, or one the rail does not draw, opens How I feel
      today as before. A Floor in the address before today's check-in still
      draws the Floor's lock below; the address does not get past it. */
-  const [activeTab, setActiveTabRaw] = useTabParam<TabID>(ADDRESSABLE_TABS, 'bio-checkin');
+  const assessmentsRead = useOwnAssessmentResults();
+  const tabGroups = React.useMemo(() => athleteTabGroups<TabID, TabGroup>(TAB_GROUPS, assessmentsRead), [assessmentsRead]);
+  const addressable = React.useMemo(() => addressableTabs(tabGroups), [tabGroups]);
+  const [activeTab, setActiveTabRaw] = useTabParam<TabID>(addressable, 'bio-checkin');
   const [backendAthleteId, setBackendAthleteId] = useState<string | null>(null);
   const [athleteIdentityState, setAthleteIdentityState] = useState<AthleteIdentityState>('loading');
   /* The last word from the backend about what just saved. A goal's message
@@ -1453,15 +1463,15 @@ export default function AthleteWorkspace() {
   /* Which group is open is DERIVED from the open tab, never stored alongside
      it. Two sources of truth for one selection is how a nav starts lying: the
      tab is the truth, the group is a read of it. */
-  const activeGroup = groupForTab(activeTab);
-  const activeGroupTabs = TAB_GROUPS.find((group) => group.id === activeGroup)?.tabs ?? [];
+  const activeGroup = groupForTab(activeTab, tabGroups);
+  const activeGroupTabs = tabGroups.find((group) => group.id === activeGroup)?.tabs ?? [];
   /* The masthead names where you actually are, the way the approved board
      does: the open group as the title, the open surface underneath it. It
      used to read "My Training Dashboard" no matter which of the eleven
      surfaces was showing, so the one line on the page that claimed to say
      where you were was wrong nine times out of eleven. Both fall out of
      activeTab, so neither can drift from the nav. */
-  const activeGroupLabel = TAB_GROUPS.find((group) => group.id === activeGroup)?.label ?? 'Today';
+  const activeGroupLabel = tabGroups.find((group) => group.id === activeGroup)?.label ?? 'Today';
   const activeTabLabel = activeGroupTabs.find((tab) => tab.id === activeTab)?.label ?? activeGroupLabel;
 
   /* Where a group opens when its button is pressed: its first surface. For
@@ -1477,7 +1487,7 @@ export default function AthleteWorkspace() {
        lived in TAB_GROUPS, and only one of them decided anything. So this is
        deliberately a DESCRIPTION of what the list does, not a second opinion
        about what it should do -- change the list, not this. */
-    return TAB_GROUPS.find((entry) => entry.id === group)?.tabs[0]?.id ?? 'my-dashboard';
+    return tabGroups.find((entry) => entry.id === group)?.tabs[0]?.id ?? 'my-dashboard';
   };
   const notesDraft = checkInNotes.trim();
   /* WHAT A COACH CAN ACTUALLY SEE RIGHT NOW. The stored note, unless it is the
@@ -3339,7 +3349,7 @@ export default function AthleteWorkspace() {
             is nothing to choose between, so nothing is drawn. */}
         <div className="mat-leather rounded-[var(--r-md)]">
           <div className="flex flex-wrap gap-[var(--s2)] p-[var(--s3)]">
-            {TAB_GROUPS.map(group => (
+            {tabGroups.map(group => (
               <button
                 key={group.id}
                 onClick={() => setActiveTab(openingTabFor(group.id))}
@@ -4274,8 +4284,18 @@ export default function AthleteWorkspace() {
             </div>
           )}
 
+          {/* ASSESSMENTS - an adult's own results, read only (20D-F1 A). The tab
+              is drawn only when the route answered for an adult, so this
+              branch is the one an adult reaches; the placeholder below is
+              unchanged for everyone else (OD-2026-10-13-019). */}
+          {activeTab === 'assessments' && assessmentsRead.state === 'readable' && (
+            <div className={`${PANEL} space-y-[var(--s4)] panel-settle`}>
+              <AthleteAssessmentResults data={assessmentsRead.data} />
+            </div>
+          )}
+
           {/* ASSESSMENTS - Placeholder */}
-          {activeTab === 'assessments' && (
+          {activeTab === 'assessments' && assessmentsRead.state !== 'readable' && (
             <div className={`${PANEL} space-y-[var(--s4)] panel-settle`}>
               <h3 className="t-label">Assessments</h3>
               <p className="text-[length:var(--t-md)] leading-relaxed text-[color:var(--bone-300)]">Complete personality tests, surveys, and skill assessments.</p>

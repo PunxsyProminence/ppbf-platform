@@ -139,6 +139,8 @@ export default function CoachAssessmentsPage() {
   const [athletes, setAthletes] = useState<AuthorizedAthlete[]>([]);
   const [rosterState, setRosterState] = useState<'loading' | 'loaded' | 'unavailable'>('loading');
   const [athleteId, setAthleteId] = useState('');
+  // Counts tests saved on this page, so the retest panel reads again (REREAD-1).
+  const [retestRevision, setRetestRevision] = useState(0);
   const [data, setData] = useState<AssessmentPayload | null>(null);
   const [dataState, setDataState] = useState<LoadState>('idle');
   const [queue, setQueue] = useState<RetestRequest[]>([]);
@@ -256,6 +258,8 @@ export default function CoachAssessmentsPage() {
     }
   }, []);
 
+  const bumpRetest = useCallback(() => setRetestRevision((count) => count + 1), []);
+
   function selectAthlete(id: string) {
     currentAthlete.current = id;
     setAthleteId(id);
@@ -295,6 +299,7 @@ export default function CoachAssessmentsPage() {
         return null;
       }
       if (!stillCurrent()) return null;
+      setRetestRevision((count) => count + 1);
       const reloaded = await loadAthlete(forAthlete);
       return stillCurrent() ? { reloaded } : null;
     } catch {
@@ -741,9 +746,9 @@ export default function CoachAssessmentsPage() {
           </>
         )}
 
-        {athleteId && <AthleticismTestsPanel key={`timed-${athleteId}`} athleteId={athleteId} athleteName={athleteName} />}
-        {athleteId && <MobilityTestsPanel key={`mobility-${athleteId}`} athleteId={athleteId} athleteName={athleteName} />}
-        {athleteId && <RetestTrainingPanel key={`retest-${athleteId}`} athleteId={athleteId} athleteName={athleteName} />}
+        {athleteId && <AthleticismTestsPanel key={`timed-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />}
+        {athleteId && <MobilityTestsPanel key={`mobility-${athleteId}`} athleteId={athleteId} athleteName={athleteName} onSaved={bumpRetest} />}
+        {athleteId && <RetestTrainingPanel key={`retest-${athleteId}`} athleteId={athleteId} athleteName={athleteName} revision={retestRevision} />}
       </div>
     </RoleStandaloneView>
   );

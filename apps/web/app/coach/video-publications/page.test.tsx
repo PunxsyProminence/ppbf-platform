@@ -537,3 +537,69 @@ describe('a video list read that failed says so', () => {
     expect(screen.queryByText(/Failed to create publication/)).toBeNull();
   });
 });
+
+// REREAD-1 (20I-F3): the open page reads again when the screen comes back into view, so a consent
+// an adult withdrew after it loaded stops reading "published".
+describe('re-reads on return (REREAD-1)', () => {
+  async function comeBack() {
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  }
+
+  test('a publication retracted after the adult withdrew consent no longer says it is published', async () => {
+    let items = [publication({ status: 'published', compliance_check_status: 'passed' })];
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(SESSION_PATH)) {
+        return { ok: true, json: async () => ({ authenticated: true, role: 'coach', account_id: 'coach-1', organization_id: 'org-1' }) } as Response;
+      }
+      if (url.includes('/publications/create')) return { ok: true, json: async () => ({ items }) } as Response;
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoPublicationsPage />);
+    await waitFor(() => expect(screen.queryByText(/Retracted from distribution/)).toBeNull());
+    expect(screen.queryAllByText(/published/i).length).toBeGreaterThan(0);
+
+    items = [publication({ status: 'retracted', compliance_check_status: 'passed' })];
+    await comeBack();
+    expect(await screen.findByText(/Retracted from distribution/)).toBeTruthy();
+  });
+
+  test("a write's failure words are not wiped when the screen comes back and the re-read succeeds", async () => {
+    global.fetch = mockFetch(
+      [publication()],
+      () => ({ ok: false, status: 400, json: async () => ({ error: 'Not cleared to publish yet.' }) }) as Response,
+    ) as unknown as typeof fetch;
+    render(<CoachVideoPublicationsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish' }));
+    expect(await screen.findByText('Not cleared to publish yet.')).toBeTruthy();
+    await comeBack();
+    expect(screen.getByText('Not cleared to publish yet.')).toBeTruthy();
+  });
+
+  test('a list that cannot be read on return says so, and never says nothing is published', async () => {
+    let fail = false;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(SESSION_PATH)) {
+        return { ok: true, json: async () => ({ authenticated: true, role: 'coach', account_id: 'coach-1', organization_id: 'org-1' }) } as Response;
+      }
+      if (url.includes('/publications/create')) {
+        return fail ? ({ ok: false, status: 500, json: async () => ({}) } as Response) : ({ ok: true, json: async () => ({ items: [publication()] }) } as Response);
+      }
+      return { ok: true, json: async () => ({ items: [] }) } as Response;
+    }) as unknown as typeof fetch;
+
+    render(<CoachVideoPublicationsPage />);
+    await screen.findByText('Jab mechanics');
+    fail = true;
+    await comeBack();
+    expect(await screen.findByText(/Your publications could not be read/)).toBeTruthy();
+    expect(screen.getByText('Publications (unavailable)')).toBeTruthy();
+    expect(screen.queryByText(/No publications yet/)).toBeNull();
+  });
+});
