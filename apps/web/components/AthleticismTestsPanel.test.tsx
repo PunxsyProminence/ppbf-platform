@@ -68,6 +68,15 @@ test('reads one athlete and lists times by test and turning foot, each beside th
   expect(document.body.textContent).not.toMatch(/faster|slower|improv|better|worse|best time|average|rank|score|personal best/i);
 });
 
+test('two times with no method are shown, never compared, and say the way is not recorded', async () => {
+  const older = timed('o1', 'ppbf-sprint-10m', '2026-10-01', 2.5, '');
+  const newer = timed('o2', 'ppbf-sprint-10m', '2026-11-01', 2.1, '');
+  fetchMock.mockImplementation(async () => respond(200, { ...PAYLOAD, history: [newer, older] }));
+  await act(async () => { render(<AthleticismTestsPanel athleteId="ath-1" athleteName="Sam" />); });
+  expect(screen.getByText('Not compared with October 1, 2026: the way a time was taken is not recorded.')).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/less than|more than|\(\)|undefined/);
+});
+
 test('a failed read says unavailable, never an empty record', async () => {
   fetchMock.mockImplementation(async () => respond(500, {}));
   await act(async () => { render(<AthleticismTestsPanel athleteId="ath-1" athleteName="" />); });

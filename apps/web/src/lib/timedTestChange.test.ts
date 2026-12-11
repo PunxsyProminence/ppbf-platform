@@ -63,4 +63,22 @@ describe('timedTestChanges', () => {
   test('a protocol outside the given list is left out', () => {
     expect(timedTestChanges([reading('ppbf-jump-cmj-height', '2026-11-01', 40)], ORDER)).toEqual([]);
   });
+
+  const noMethod = (id: string, on: string, value: number, method: unknown) => {
+    const r = reading('ppbf-sprint-10m', on, value);
+    return { ...r, assessment_id: id, timing: { ...r.timing, method } as unknown as TimedReading['timing'] };
+  };
+
+  test.each([['empty', ''], ['blank', '  '], ['missing', undefined], ['null', null]])(
+    'two results with a %s method are shown, never compared', (_n, m) => {
+      const [group] = timedTestChanges([noMethod('x1', '2026-10-01', 2.5, m), noMethod('x2', '2026-11-01', 2.1, m)], ORDER);
+      expect(group.lines[0].change).toEqual({ kind: 'no_method', previous_on: '2026-10-01' });
+    });
+
+  test('one result with no method, either way round, is not compared', () => {
+    const [a] = timedTestChanges([noMethod('x1', '2026-10-01', 2.5, ''), reading('ppbf-sprint-10m', '2026-11-01', 2.1)], ORDER);
+    expect(a.lines[0].change.kind).toBe('no_method');
+    const [b] = timedTestChanges([reading('ppbf-sprint-10m', '2026-10-01', 2.5), noMethod('x2', '2026-11-01', 2.1, undefined)], ORDER);
+    expect(b.lines[0].change.kind).toBe('no_method');
+  });
 });
