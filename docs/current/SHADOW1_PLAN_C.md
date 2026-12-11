@@ -1,4 +1,4 @@
-STATUS: BUILDING (Q2 A, comment 7608930346: scored rows only; REQUIRED_TABLES and the inventory line folded in)
+STATUS: BUILDING (Q2 A built; REQUIRED_TABLES and the inventory notes folded in; origin/main merged; waiting for CI before READY-FOR-MERGE-CHECK)
 
 # SHADOW-1, PR c plan: a decision outcome a coach records feeds SHADOW's learning record and the SHADOW metrics
 
@@ -100,15 +100,18 @@ Other rulings checked in `docs/current/OWNER_DECISIONS.md` on `426840d` (searche
 Source:
 - `src/server/pilot/shadowDecisionOutcomes.ts`
 - `src/server/pilot/shadowLearningLoop.ts`
-- `src/server/pilot/shadowMetrics.ts` (comments only)
+- `src/server/pilot/shadowMetrics.ts` (comments only at GO; the `reviewed_outcomes` filter added by Q2 A, comment 7608930346)
+- `app/api/pilot/shadow/decision-outcomes/route.ts` (added by Overwatch, comment 7608930346: the POST's readiness list)
+- `src/server/pilot/apiRouteInventory.json` (added by Overwatch, comment 7608930346: the route's two notes; a shared add-a-line file, so origin/main is merged in before READY)
 
 Tests:
 - `src/server/pilot/shadowDecisionOutcomes.test.ts`
 - `src/server/pilot/shadowDecisionOutcomes.pg.test.ts` (CI only)
 - `src/server/pilot/shadowLearningLoop.test.ts`
-- `src/server/pilot/shadowMetrics.test.ts` (run; changed only if a case needs it)
+- `src/server/pilot/shadowMetrics.test.ts` (run; not changed)
+- `app/api/pilot/shadow/decision-outcomes/route.test.ts` (new; the route's own test file)
 
-Read, not changed: `app/api/pilot/shadow/decision-outcomes/route.ts`, `app/api/pilot/shadow/metrics/route.ts`, `app/admin/shadow/page.tsx`, `src/server/pilot/shadowUnlocks.ts`.
+Read, not changed: `app/api/pilot/shadow/metrics/route.ts`, `app/admin/shadow/page.tsx`, `src/server/pilot/shadowUnlocks.ts`.
 
 Plus this plan file, `docs/current/SHADOW1_PLAN_C.md`.
 
@@ -161,20 +164,22 @@ A GO without an answer to Q1 is read as A.
 
 ## As built (after OVERWATCH: GO, issuecomment-7608406823, Q1 A)
 
-Commit `8385e7cc0c83c3ac80a8ded8396d2ab0a6deeed6`, plus the review follow-up commit on this branch. Built as planned:
+Commit `8385e7cc0c83c3ac80a8ded8396d2ab0a6deeed6`, the review follow-up `25dad59acf398194d117457c811ddca5a1783e5a`, and the Q2 A commit, merged with origin/main as `45b660e1427972c0abfb031119248c861ae33e41`. Built as planned, plus what Overwatch added:
 - `src/server/pilot/shadowLearningLoop.ts`: `COACH_DECISION_RECOMMENDATION_TYPE` and `decisionOutcomeEffectiveness`. These are the mapping above and a pure function: no query, no learning event, no unlock read.
 - `src/server/pilot/shadowDecisionOutcomes.ts`, `evaluateDecisionOutcome`, inside its transaction:
   - the decision read ends in `for update`;
   - after the outcome insert, it deletes the decision's earlier `coach_decision` row (keyed by organization, type and decision id) and writes one row through `recordRecommendationEffectiveness(..., client)`;
   - then the audit entry is written, unchanged.
-- `src/server/pilot/shadowMetrics.ts`: comments only.
-- No migration, no route, no role, no gate. No other file.
+- `src/server/pilot/shadowMetrics.ts`: the comments, and (Q2 A) `reviewed_outcomes` counts only human-reviewed rows with a score (`AND effectiveness_score IS NOT NULL`). A `confounded` decision keeps its unscored row but reaches no figure. Every chat row has a score (`shadowLearningLoop.ts:1030-1041`), so chat figures do not move.
+- `app/api/pilot/shadow/decision-outcomes/route.ts` (Overwatch): the POST's readiness check now names `shadow_recommendation_effectiveness`, through `WRITE_REQUIRED_TABLES` (`:91`). The GET reads outcomes only and keeps `REQUIRED_TABLES`, so the read gains no readiness refusal. Roles and the per-athlete check are unchanged.
+- `src/server/pilot/apiRouteInventory.json` (Overwatch): the POST note says it also writes the decision's one effectiveness row and names the readiness table. Both entries' line cites are updated for the four new lines. No gate, role or `writes` flag changed.
+- No migration, no new route, no role, no gate. No other file.
 
-Size: 88 changed lines outside tests (shadowDecisionOutcomes.ts 31, shadowLearningLoop.ts 49, shadowMetrics.ts 8).
+Size: 105 changed lines outside tests (shadowDecisionOutcomes.ts 31, shadowLearningLoop.ts 49, shadowMetrics.ts 15, decision-outcomes route.ts 6, apiRouteInventory.json 4).
 
 Runs (2026-12-11, this container):
-- Named test: 4 suites, 73 passed (baseline 59).
-- `shadowDecisionOutcomes.pg.test.ts`: 18 passed (16 at GO plus two added in review).
+- At `45b660e` (after the merge of origin/main), one run: the named test, plus the pg suite, the new route test and the inventory's own tests (`apiRouteInventory.convention.test.ts`, `routeGateWalk.test.ts`): 8 suites, 148 passed.
+  - In it, the named test's unit suites: 73 passed (baseline 59). The decision-outcomes route test: 10 (new). `shadowDecisionOutcomes.pg.test.ts`: 19 (16 at GO, two added in review, one for Q2 A).
 - `npm run typecheck` clean; eslint on the changed files clean.
 
 Negative controls:
@@ -184,6 +189,8 @@ Negative controls:
   - `shadowDecisionOutcomes.pg.test.ts` failed 3: the positive control (it now checks for one effectiveness row), "one human-reviewed row per decision", and "another organization's evaluation".
   - Every refusal case still passed, as it should: at base nothing is written on refusal either.
 - **The lock case with `for update` removed from the decision read** (the review follow-up's concurrency case): it failed 3 of 3 runs, "Expected length: 1, Received length: 2". With the lock it passed every run (3 of 3).
+- **The Q2 A pg case against `shadowMetrics.ts` without the filter** (the file as committed in `8385e7c`): it failed on the `reviewedOutcomes`, `avgEffectiveness`, `reviewedHelpfulRate` match.
+- **The route test against `route.ts` without `WRITE_REQUIRED_TABLES`** (as committed in `8385e7c`): 1 of 10 failed, the POST readiness case. The GET, refusal and role cases pass both ways, as guards.
 
 ## Review (two fresh-context reviewers, on `8385e7c`)
 
@@ -210,7 +217,7 @@ Negative controls:
     - Negative control above.
   - **N3, rollback proven only with a mocked transaction: fixed.**
     - New pg case: a test-only NOT VALID check constraint makes the effectiveness insert fail. The outcome, the audit entry and the row are all absent. The constraint is dropped in `finally`, and a later evaluation succeeds.
-  - **N4, the route's `REQUIRED_TABLES` omits the effectiveness table: confirmed, not changed.**
+  - **N4, the route's `REQUIRED_TABLES` omits the effectiveness table: confirmed; fixed after Overwatch added the route to the allowlist** (comment 7608930346; the POST only, see As built). Original answer:
     - `app/api/pilot/shadow/decision-outcomes/route.ts:16` is outside the allowlist.
     - The table is in the base schema (`infra/azure/pilot_slice_postgres.sql:1069`), so in practice the missing table would only turn a readiness refusal into a 500. A follow-up for Overwatch if wanted.
   - **N5, wording: confirmed.**
@@ -234,12 +241,14 @@ Negative controls:
   - **Finding 2, what the figures mean shifted: confirmed.** The audience is unchanged. It is the effect Q1 A chose: the admin page and Scout figures include coach decisions. Q2 below covers the one part Q1 did not settle, `confounded`.
   - **Finding 3, `REQUIRED_TABLES`: as N4 above.**
   - **Finding 4, `for no key update`: as N6 above.**
-  - **Finding 5, `src/server/pilot/apiRouteInventory.json:14425` still says "Writes an outcome row": confirmed, not changed.**
+  - **Finding 5, `src/server/pilot/apiRouteInventory.json:14425` still says "Writes an outcome row": confirmed; fixed after Overwatch added the file to the allowlist** (comment 7608930346). Original answer:
     - It is a shared add-a-line file outside this PR's allowlist.
     - No gate, role or writes flag changes, only the note text and the line cite (`~:51-65`, now `:56-87`). A follow-up for Overwatch if wanted.
   - **`privacyTiers.ts`:** neither table is registered, and the new row has no athlete column and no minor-facing reader, so nothing is needed.
 
 ## Question raised in review
+
+**Answered: A** (OVERWATCH, comment 7608930346, 2026-12-11 03:38Z): keep the confounded row; `reviewed_outcomes` counts only scored rows, with a pg case; the query change in `shadowMetrics.ts` is allowed. Built as above.
 
 QUESTION FOR App Overwatch: Q2. What should a coach's `confounded` evaluation count as in the SHADOW metrics?
 - Built today, as planned:
@@ -260,4 +269,42 @@ QUESTION FOR App Overwatch: Q2. What should a coach's `confounded` evaluation co
 - Plain English: when a coach says "something else changed too, so we can't tell", should that count as a checked result on the admin and Scout pages? A and B: no, it is left out of the numbers (A still keeps the note). C: yes, and it pulls the helpful rate down.
 
 Checked, not answered in: `docs/current/OWNER_DECISIONS.md` (searched "confounded", "reviewed outcomes", "helpful rate", "reviewedHelpful", "Rated Helpful": no match), the 17F-F5 ruling as cited in the brief, the GO comment issuecomment-7608406823 (it sets one row per decision but says nothing about `confounded`), and this PR's comments.
+
+## Evidence
+
+At `45b660e1427972c0abfb031119248c861ae33e41` (2026-12-11, this container):
+
+```bash
+cd apps/web && npx jest src/server/pilot/shadowDecisionOutcomes.test.ts src/server/pilot/shadowLearningLoop.test.ts src/server/pilot/shadowMetrics.test.ts app/api/pilot/shadow/metrics app/api/pilot/shadow/decision-outcomes src/server/pilot/apiRouteInventory.convention.test.ts src/server/pilot/routeGateWalk.test.ts src/server/pilot/shadowDecisionOutcomes.pg.test.ts
+```
+
+Result: 8 suites, 148 passed. `npm run typecheck` and eslint on the changed files: clean. Negative controls: see "As built".
+
+## Evidence applicability
+
+### EVIDENCE APPLICABILITY - 17F-F5, a recorded decision outcome feeds the learning record and the SHADOW metrics
+
+- CLAIM: Each decision outcome a coach records also writes, in the same transaction and with the decision row locked, the decision's one human-reviewed `coach_decision` row in `pilot.shadow_recommendation_effectiveness` (match improved/1, partial neutral/0.5, miss degraded/0, confounded unknown/no score), replacing its earlier row. `getGrowthMetrics` then counts the latest evaluation once, in its own organization only. A refused outcome writes no row. A failed row write refuses the outcome, and the outcome row and audit entry roll back. Two evaluations of one decision at the same time leave one row. A confounded row reaches no figure, and scored rows count as before.
+- PROPERTY: the effectiveness rows per decision after one, two, concurrent and failing evaluations; `getGrowthMetrics`' reviewedOutcomes, avgEffectiveness and reviewedHelpfulRate per organization; the outcome and audit counts after a refusal or failure; the mapping's output; the statements run and the client they run on.
+- INSTRUMENT: jest: `shadowDecisionOutcomes.pg.test.ts` (19 cases, 5 new for 17F-F5 plus the stored-count check on every refusal case); `shadowDecisionOutcomes.test.ts` (9 new); `shadowLearningLoop.test.ts` (5 new).
+- SUBJECT: 45b660e1427972c0abfb031119248c861ae33e41, embedded PostgreSQL in the build container for the pg suite
+- EXECUTION PATH: the shipped `evaluateDecisionOutcome`, `recordRecommendationEffectiveness` and `getGrowthMetrics` against embedded PostgreSQL with the base schema and SHADOW runtime migrations applied. The concurrency case is held open by a second client's SHARE lock on the effectiveness table. The failure case uses a test-only NOT VALID check constraint, dropped in `finally`. The unit suites use the real functions with `db` mocked.
+- POSITIVE CONTROL: the existing observation-id cases (accepted ids from both tables, empty array, the cap) still pass, and now also show one row per accepted outcome.
+- NEGATIVE CONTROL: against `426840d`'s source, 16 of 60 cases fail; with `for update` removed, the concurrency case fails 3 of 3 (two rows); without the Q2 A filter, the confounded case fails. All source files restored and diffed against HEAD.
+- EVIDENCE LEVEL: REAL_DATABASE
+- BLIND SPOTS: Embedded PostgreSQL, not the deployed database; nothing run against staging or production. The admin and Scout pages that render these figures were not opened (no browser run; their labels are unchanged). The athlete-purge edge (a deleted decision's row keeps counting in the window) is recorded, not tested. Which of two near-simultaneous evaluations is listed latest by `evaluated_at` can differ from the one counted (recorded, N1).
+- VERDICT: APPLICABLE
+
+### EVIDENCE APPLICABILITY - the decision-outcomes POST's readiness check names the table it now writes
+
+- CLAIM: POST /api/pilot/shadow/decision-outcomes checks readiness for `shadow_decision_outcomes`, `shadow_decisions`, `shadow_audit_entries` and `shadow_recommendation_effectiveness` before any decision read or write. The GET still checks only the first three. Coach, organization admin and admin may still record an outcome. Athlete, parent, board and platform owner are still refused with 403 before readiness or any write.
+- PROPERTY: the `requiredTables` argument per method, the response status per role, and whether the decision read and the outcome write ran.
+- INSTRUMENT: jest: `app/api/pilot/shadow/decision-outcomes/route.test.ts` (new, 10 cases); `apiRouteInventory.convention.test.ts` and `routeGateWalk.test.ts` for the inventory entries.
+- SUBJECT: 45b660e1427972c0abfb031119248c861ae33e41
+- EXECUTION PATH: the real route handlers with the real `requireRole` and `DECISION_LOOP_ROLES`; `requirePrincipal`, readiness, the decision lookup, `assertActorCanAccessAthlete` and the outcome functions mocked.
+- POSITIVE CONTROL: the role cases admit the three decision-loop roles; the inventory tests pass on the updated notes.
+- NEGATIVE CONTROL: against `route.ts` as committed in `8385e7c`, the POST readiness case fails (1 of 10).
+- EVIDENCE LEVEL: UNIT
+- BLIND SPOTS: Readiness itself (`assertShadowRuntimeReadiness`) is mocked, so a real missing-table refusal is not run here. Not run against a deployed environment.
+- VERDICT: APPLICABLE
 
