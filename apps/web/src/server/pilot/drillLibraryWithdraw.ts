@@ -42,21 +42,31 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 // the admin retires the gym's drill first. A retired adoption does not refuse.
 //
 // LOCKS, AND WHY IN THIS ORDER. Each lock is its own statement, and the check
-// reads after both, so under READ COMMITTED it sees whatever a writer holding
+// reads after them, so under READ COMMITTED it sees whatever a writer holding
 // those rows committed while this one waited (the same pattern as Restore,
 // drills.ts#updateDrill).
-//   1. The catalog rows of the lineage, FOR UPDATE: catalog first, the order
-//      content import and a template issue (workoutTemplates.ts
-//      assertIssueStillCurrent, FOR SHARE) take them. A Promote's insert holds a
-//      key-share lock on the row it pins (pilot_drills_reference_drill_fk) until
-//      it commits, so this waits for it and the check then sees the new drill.
-//   2. The gym's pilot.drills rows that pin any version, FOR UPDATE: Restore,
-//      Reinstate, Update to newer version and Adopt a change proposal each lock
-//      their lineage's rows FOR UPDATE before they read, so whichever goes first
-//      the other waits and then sees its result.
-//   3. The update is its own statement too, so a version written while step 1
-//      waited (an edit or an import revision of the head) is withdrawn with the
-//      rest.
+//   1. The gym's pilot.drills rows that pin any version, FOR UPDATE, FIRST.
+//      Restore, Reinstate, Update to newer version and Adopt a change proposal
+//      each lock their lineage's pilot.drills rows before anything else, and the
+//      last three then insert a row whose foreign key key-share-locks the catalog
+//      row it pins. Taking the gym rows first is their order (gym drills, then
+//      catalog), so neither waits for the other in a circle: whichever goes
+//      first, the other waits and then sees its result. (Catalog first
+//      deadlocked against those three; reviewer finding on #2696.)
+//   2. The catalog rows of the lineage, FOR UPDATE. A Promote's insert holds a
+//      share lock on the row it pins until it commits (drills.ts
+//      promoteReferenceDrill, FOR SHARE; and the foreign key's key-share), so
+//      this waits for it and the check then sees the new drill; a Promote that
+//      comes later waits here and then finds the row withdrawn. A template issue
+//      reads these rows FOR SHARE (workoutTemplates.ts assertIssueStillCurrent)
+//      and waits the same way.
+//   2a. AGAIN, until no new version appears. A version written while step 2
+//      waited (an edit or an import revision of the head) is not in that
+//      statement's snapshot, and a first-time Promote of it may already have
+//      committed. Each pass is a new statement, so it sees and locks such a
+//      version, and the gym rows pinning it (reviewer finding on #2696).
+//   3. The check asks the whole lineage afresh, and the update is its own
+//      statement too, so nothing written meanwhile is missed by either.
 
 export interface WithdrawLibraryDrillResult {
   drill_id: string;
@@ -109,32 +119,41 @@ export async function withdrawLibraryDrill(input: {
       throw new NotFoundError('No such drill in this gym\'s library.', 'DRILL_NOT_FOUND');
     }
 
-    // 1. The catalog rows.
-    const versions = await tx.query<{ drill_id: string; version: number; name: string; active: boolean }>(
-      `select drill_id, version, name, active from pilot.drill_library
-        where organization_id = $1 and lineage_id = $2
-        order by drill_id
-          for update`,
-      [organizationId, lineageId],
-    );
-    const versionIds = versions.rows.map((row) => row.drill_id);
-
-    // 2. The gym's drills that pin any of them.
-    await tx.query(
+    const lockGymDrills = (ids: string[]) => tx.query(
       `select 1 from pilot.drills
         where organization_id = $1 and reference_drill_id = any($2::text[])
         order by drill_id
           for update`,
-      [organizationId, versionIds],
+      [organizationId, ids],
     );
+    const lineageIds = async (lock: boolean) => (await tx.query<{ drill_id: string }>(
+      `select drill_id from pilot.drill_library
+        where organization_id = $1 and lineage_id = $2
+        order by drill_id${lock ? `
+          for update` : ''}`,
+      [organizationId, lineageId],
+    )).rows.map((row) => row.drill_id);
 
-    // The check, read after both locks.
+    // 1. The gym's drills that pin any version.
+    const locked = new Set(await lineageIds(false));
+    await lockGymDrills([...locked]);
+    // 2 and 2a. The catalog rows, until the set stops growing.
+    for (;;) {
+      const fresh = (await lineageIds(true)).filter((id) => !locked.has(id));
+      if (fresh.length === 0) break;
+      fresh.forEach((id) => locked.add(id));
+      await lockGymDrills(fresh);
+    }
+
+    // The check, read after every lock, over the whole lineage as it is now.
     const running = await tx.query<{ name: string }>(
-      `select name from pilot.drills
-        where organization_id = $1 and reference_drill_id = any($2::text[]) and active
-        order by name
+      `select g.name from pilot.drills g
+         join pilot.drill_library r
+           on r.organization_id = g.organization_id and r.drill_id = g.reference_drill_id
+        where g.organization_id = $1 and r.lineage_id = $2 and g.active
+        order by g.name
         limit 1`,
-      [organizationId, versionIds],
+      [organizationId, lineageId],
     );
     if (running.rows[0]) {
       throw new ConflictError(

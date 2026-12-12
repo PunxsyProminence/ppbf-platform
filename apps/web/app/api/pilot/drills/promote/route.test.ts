@@ -9,6 +9,7 @@ import {
 import {
   DrillNameTakenError,
   ReferenceDrillAlreadyPromotedError,
+  ReferenceDrillWithdrawnError,
   promoteReferenceDrill,
 } from '@/src/server/pilot/drills';
 import { requirePrincipal } from '@/src/server/pilot/http';
@@ -366,6 +367,18 @@ describe('what promotion refuses', () => {
 
     expect(response.status).toBe(409);
     expect(String((await response.json()).error)).toMatch(/already has a drill named/i);
+  });
+
+  // Lane DRILLOUT-1: withdrawn after the read above but before the insert. The
+  // insert's own guard refuses it, in the words the read's refusal uses.
+  it('refuses a reference withdrawn between the read and the insert, as retracted, with no audit', async () => {
+    mockPromote.mockRejectedValue(new ReferenceDrillWithdrawnError(REFERENCE_ID));
+
+    const response = await POST(promoteRequest({ reference_drill_id: REFERENCE_ID }));
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: RETRACTED_MESSAGE });
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 
   it('does not write audit evidence when the promotion failed', async () => {

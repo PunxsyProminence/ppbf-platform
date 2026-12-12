@@ -277,6 +277,22 @@ export async function createDrill(params: {
 }
 
 /**
+ * The reference drill was withdrawn (inactive) when the insert ran: nothing was
+ * written. The promote route answers it in the words it uses for a withdrawn
+ * reference it reads before the insert (lane DRILLOUT-1, App Overwatch answer A
+ * on #2696).
+ */
+export class ReferenceDrillWithdrawnError extends Error {
+  readonly referenceDrillId: string;
+
+  constructor(referenceDrillId: string) {
+    super('This reference drill is retracted and cannot be promoted.');
+    this.name = 'ReferenceDrillWithdrawnError';
+    this.referenceDrillId = referenceDrillId;
+  }
+}
+
+/**
  * Promotes a reference drill into this gym's operational library --
  * OD-2026-09-16-001.
  *
@@ -316,10 +332,22 @@ export async function promoteReferenceDrill(params: {
     : (text: string, values: unknown[]) => query<PilotDrill>(text, values);
 
   try {
+    // THE REFERENCE MUST STILL BE ACTIVE, asked in the insert itself (lane
+    // DRILLOUT-1; App Overwatch answer A on #2696). A caller's earlier read --
+    // the promote route's -- can be stale by the time this runs, and the foreign
+    // key asks only that the row exists. FOR SHARE makes a statement that meets
+    // a withdrawal still holding the row (drillLibraryWithdraw.ts, FOR UPDATE)
+    // wait, then re-read the row once it commits, so it sees it inactive and
+    // inserts nothing.
     const rows = await run(
       `insert into pilot.drills
          (organization_id, drill_id, name, category, focus, cues, difficulty, reference_drill_id)
-       values ($1, $2, $3, $4, $5, $6::text[], $7, $8)
+       select $1, $2, $3, $4, $5, $6::text[], $7, $8
+        where exists (
+          select 1 from pilot.drill_library r
+           where r.organization_id = $1 and r.drill_id = $8 and r.active
+             for share
+        )
        returning ${DRILL_FIELDS}`,
       [
         params.organizationId,
@@ -333,6 +361,9 @@ export async function promoteReferenceDrill(params: {
       ],
     );
 
+    if (!rows[0]) {
+      throw new ReferenceDrillWithdrawnError(params.referenceDrillId);
+    }
     return rows[0];
   } catch (error) {
     if (isReferencePromotionCollision(error)) {

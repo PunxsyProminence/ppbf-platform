@@ -24,6 +24,18 @@ import { Client } from 'pg';
 
 let activeClient: Client | null = null;
 let activeConnectionString: string | null = null;
+// One shared client answers query/queryOne, so the reads a caller runs at once
+// (Promise.all) are queued here rather than sent to the client together, which
+// pg deprecates.
+let mockQueue: Promise<unknown> = Promise.resolve();
+function mockSerialized(text: string, params: unknown[]) {
+  const run = mockQueue.then(() => {
+    if (!activeClient) throw new Error('test bug: no active embedded client');
+    return activeClient.query(text, params);
+  });
+  mockQueue = run.catch(() => undefined);
+  return run;
+}
 
 // withTransaction opens its own connection, as db.ts's pool does, so a refused
 // withdrawal's ROLLBACK is a real one, and a race is two real connections.
@@ -46,20 +58,14 @@ jest.mock('./db', () => ({
       await own.end();
     }
   }),
-  query: jest.fn(async (text: string, params: unknown[] = []) => {
-    if (!activeClient) throw new Error('test bug: no active embedded client');
-    return (await activeClient.query(text, params)).rows;
-  }),
-  queryOne: jest.fn(async (text: string, params: unknown[] = []) => {
-    if (!activeClient) throw new Error('test bug: no active embedded client');
-    return (await activeClient.query(text, params)).rows[0] ?? null;
-  }),
+  query: jest.fn(async (text: string, params: unknown[] = []) => (await mockSerialized(text, params)).rows),
+  queryOne: jest.fn(async (text: string, params: unknown[] = []) => (await mockSerialized(text, params)).rows[0] ?? null),
 }));
 
 import { editLibraryDrill, parseDrillLibraryEdit } from './drillLibraryEdit';
 import { listDrillLibrary, listReferenceLifecycles } from './drillLibraryV3';
 import { DRILL_ALREADY_WITHDRAWN_CODE, DRILL_IN_USE_CODE, withdrawLibraryDrill } from './drillLibraryWithdraw';
-import { updateDrill } from './drills';
+import { promoteReferenceDrill, ReferenceDrillWithdrawnError, updateDrill } from './drills';
 import { resolveAssignmentDrillInstruction } from './assignmentDrillInstruction';
 import { getDrillAssignmentById } from './progression';
 
@@ -516,5 +522,130 @@ describe('a withdrawal racing the gym bringing the drill into use (App Overwatch
       await holder.end();
       await issuer.end();
     }
+  });
+
+  it('Update to newer version holding the gym drill when the withdrawal starts: no deadlock, the withdrawal is refused', async () => {
+    const gym = await newGym();
+    const { v1, v2 } = await seedDrill(gym.org);
+    const op = await adopt(gym.org, v1, true);
+    const updater = await session();
+    try {
+      // drillVersioning.ts updateDrillToReferenceVersion's shape: lock the gym lineage, retire it, insert v2's
+      // successor (whose foreign key key-share-locks the catalog row it pins).
+      await updater.query('begin');
+      await updater.query('select 1 from pilot.drills where organization_id = $1 and lineage_id = $2 for update', [gym.org, op]);
+      const pending = rejection(withdraw(gym, v1));
+      await waitForLockWaiters(1);
+      await updater.query('update pilot.drills set active = false where organization_id = $1 and lineage_id = $2', [gym.org, op]);
+      await updater.query(
+        `insert into pilot.drills (organization_id, drill_id, name, category, focus, active, lineage_id, reference_drill_id, version, supersedes_drill_id)
+         values ($1, $2, 'Gym v2', 'bagwork', 'Focus.', true, $3, $4, 2, $3)`,
+        [gym.org, `${op}-2`, op, v2],
+      );
+      await updater.query('commit');
+      expect(await pending).toMatchObject({ status: 409, code: DRILL_IN_USE_CODE });
+    } finally {
+      await updater.end();
+    }
+    expect(await activeOf(gym.org, v1)).toEqual({ [v1]: true, [v2]: true });
+  });
+
+  it('a version written while the withdrawal waits, and already adopted when it resumes, still refuses it', async () => {
+    const gym = await newGym();
+    const { v1, v2 } = await seedDrill(gym.org);
+    const v3 = `${v1}_v3`;
+    const writer = await session();
+    try {
+      // An edit holds the head, writes v3, and a first-time Promote of v3 commits before the withdrawal resumes
+      // (here in the same transaction, so the order is the test's).
+      await writer.query('begin');
+      await writer.query('select 1 from pilot.drill_library where organization_id = $1 and drill_id = $2 for update', [gym.org, v2]);
+      const pending = rejection(withdraw(gym, v1));
+      await waitForLockWaiters(1);
+      await writer.query('update pilot.drill_library set superseded_at = now() where organization_id = $1 and drill_id = $2', [gym.org, v2]);
+      await writer.query(
+        // A copy of the head with the new identity laid over it, as drillLibraryEdit.ts writes a version.
+        `insert into pilot.drill_library
+         select (jsonb_populate_record(null::pilot.drill_library, to_jsonb(d)
+                  || jsonb_build_object('drill_id', $3::text, 'version', 3, 'supersedes_drill_id', $2::text, 'superseded_at', null))).*
+           from pilot.drill_library d where d.organization_id = $1 and d.drill_id = $2`,
+        [gym.org, v2, v3],
+      );
+      await writer.query(
+        `insert into pilot.drills (organization_id, drill_id, name, category, focus, lineage_id, reference_drill_id, version)
+         values ($1, 'op-v3', 'Gym v3', 'bagwork', 'Focus.', 'op-v3', $2, 1)`,
+        [gym.org, v3],
+      );
+      await writer.query('commit');
+      expect(await pending).toMatchObject({ status: 409, code: DRILL_IN_USE_CODE });
+    } finally {
+      await writer.end();
+    }
+    expect(await activeOf(gym.org, v1)).toEqual({ [v1]: true, [v2]: true, [v3]: true });
+    expect(await withdrawAudits(gym.org)).toEqual([]);
+  });
+});
+
+// App Overwatch answer A on #2696: promoteReferenceDrill asks, in its insert, that the reference is still active.
+describe('Promote after a withdrawal (drills.ts promoteReferenceDrill)', () => {
+  const content = { name: 'Adopted', category: 'bagwork', focus: 'Focus.', cues: [] as string[] };
+
+  it('still promotes an active reference, pooled or on a caller\'s client, as before', async () => {
+    const gym = await newGym();
+    const a = await seedDrill(gym.org);
+    const b = await seedDrill(gym.org);
+    const pooled = await promoteReferenceDrill({ organizationId: gym.org, referenceDrillId: a.v2, ...content, name: 'Adopted A' });
+    expect(pooled).toMatchObject({ reference_drill_id: a.v2, active: true });
+    const caller = await session();
+    try {
+      await caller.query('begin');
+      const onClient = await promoteReferenceDrill(
+        { organizationId: gym.org, referenceDrillId: b.v2, ...content, name: 'Adopted B' },
+        caller as unknown as Parameters<typeof promoteReferenceDrill>[1],
+      );
+      expect(onClient).toMatchObject({ reference_drill_id: b.v2, active: true });
+      await caller.query('commit');
+    } finally {
+      await caller.end();
+    }
+  });
+
+  it('refuses a reference withdrawn before the insert, and writes nothing', async () => {
+    const gym = await newGym();
+    const { v1, v2 } = await seedDrill(gym.org);
+    await withdraw(gym, v1);
+    await expect(promoteReferenceDrill({ organizationId: gym.org, referenceDrillId: v2, ...content }))
+      .rejects.toBeInstanceOf(ReferenceDrillWithdrawnError);
+    const { rows } = await client.query('select count(*)::int as n from pilot.drills where organization_id = $1', [gym.org]);
+    expect(rows[0].n).toBe(0);
+  });
+
+  it('a Promote insert that starts while the withdrawal holds its locks waits, then is refused', async () => {
+    const gym = await newGym();
+    const { v1, v2 } = await seedDrill(gym.org);
+    const holder = await session();
+    const promoter = await session();
+    try {
+      await holder.query('begin');
+      await holder.query('lock table pilot.audit_events in share row exclusive mode');
+      const withdrawing = withdraw(gym, v1);
+      await waitForLockWaiters(1);
+      await promoter.query('begin');
+      const promoting = rejection(promoteReferenceDrill(
+        { organizationId: gym.org, referenceDrillId: v2, ...content },
+        promoter as unknown as Parameters<typeof promoteReferenceDrill>[1],
+      ));
+      await waitForLockWaiters(2);
+      await holder.query('commit');
+      await withdrawing;
+      expect((await promoting).message).toBe('This reference drill is retracted and cannot be promoted.');
+      await promoter.query('rollback');
+    } finally {
+      await holder.end();
+      await promoter.end();
+    }
+    expect(await activeOf(gym.org, v1)).toEqual({ [v1]: false, [v2]: false });
+    const { rows } = await client.query('select count(*)::int as n from pilot.drills where organization_id = $1', [gym.org]);
+    expect(rows[0].n).toBe(0);
   });
 });
