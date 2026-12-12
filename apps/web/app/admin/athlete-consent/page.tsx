@@ -95,14 +95,16 @@ function recordedDay(value: string | null): string | null {
 /* WHAT IS ON FILE FOR ONE GUARDIAN (GUARDREC-1, 8C-F6), so the desk can see
    what was granted before recording over it. The status is the stored word,
    DISPLAYED, never compared; whether it counts is the server's `consented`.
-   The scope is shown for a consent that counts, since that is what it limits.
+   The scope is shown for a consent that counts, since that is what it limits;
+   on an adult's row (`guardianCounts` false) no guardian's consent counts
+   (OD-2026-10-08-015), so only the status and day are shown there.
    The date is the day the row was RECORDED (the route's signed_at is the
    waiver row's created_at), not the date printed on the paper. */
-function onFileDetail(guardian: GuardianConsentRow): string | null {
+function onFileDetail(guardian: GuardianConsentRow, guardianCounts: boolean): string | null {
   if (guardian.status === null) return null;
   const day = recordedDay(guardian.signed_at);
   const parts = [`${guardian.status}${day ? `, recorded ${day}` : ''}`];
-  if (guardian.consented) {
+  if (guardianCounts && guardian.consented) {
     parts.push(`video: ${yesNo(guardian.covers_video)}`, `public use: ${yesNo(guardian.public_use_allowed)}`);
   }
   return parts.join(' · ');
@@ -536,7 +538,10 @@ export default function AthleteConsentAuditPage() {
                                 return (
                                   <li key={guardian.parent_id} className="flex flex-wrap items-center gap-[var(--s2)]">
                                     <span>{guardianLabel(guardian)}</span>
-                                    <span>{onFileDetail(guardian) === null ? 'Nothing on file' : `On file: ${onFileDetail(guardian)}`}</span>
+                                    <span>{(() => {
+                                      const detail = onFileDetail(guardian, item.consent_basis !== 'own');
+                                      return detail === null ? 'Nothing on file' : `On file: ${detail}`;
+                                    })()}</span>
                                     {/* Only a guardian with no login is removed
                                         here; one with a login is unlinked from
                                         their account on People, where the rule
@@ -773,7 +778,7 @@ export default function AthleteConsentAuditPage() {
                                 const selected = item.per_guardian.find((g) => g.parent_id === selectedParentId);
                                 return selected ? (
                                   <p className="t-body">
-                                    {`On file for ${guardianLabel(selected)}: ${onFileDetail(selected) ?? 'nothing'}`}
+                                    {`On file for ${guardianLabel(selected)}: ${onFileDetail(selected, item.consent_basis !== 'own') ?? 'nothing'}`}
                                   </p>
                                 ) : null;
                               })()}

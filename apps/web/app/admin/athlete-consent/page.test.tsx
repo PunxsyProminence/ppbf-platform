@@ -664,6 +664,13 @@ describe('GUARDREC-1 what is on file is shown', () => {
     },
   ];
 
+  /* The day as the reader's own calendar names it, as the page does, so the
+     expectations hold in every timezone the suite runs in. */
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  const AUG1 = day('2026-08-01T12:00:00.000Z');
+  const SEP2 = day('2026-09-02T12:00:00.000Z');
+  const AUG3 = day('2026-08-03T12:00:00.000Z');
+
   function rowOf(name: string): HTMLElement {
     return screen.getByText(name).closest('tr') as HTMLElement;
   }
@@ -673,9 +680,9 @@ describe('GUARDREC-1 what is on file is shown', () => {
     render(<AthleteConsentAuditPage />);
     await screen.findByText('Scope Athlete');
     const row = rowOf('Scope Athlete');
-    expect(within(row).getByText('On file: signed, recorded Aug 1, 2026 · video: no · public use: yes')).toBeInTheDocument();
+    expect(within(row).getByText(`On file: signed, recorded ${AUG1} · video: no · public use: yes`)).toBeInTheDocument();
     // A withdrawal limits nothing, so no scope is shown under it.
-    expect(within(row).getByText('On file: withdrawn, recorded Sep 2, 2026')).toBeInTheDocument();
+    expect(within(row).getByText(`On file: withdrawn, recorded ${SEP2}`)).toBeInTheDocument();
     expect(within(row).getByText('Nothing on file')).toBeInTheDocument();
   });
 
@@ -686,7 +693,7 @@ describe('GUARDREC-1 what is on file is shown', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All athletes' }));
     await screen.findByText('Empty Scope Athlete');
     const row = rowOf('Empty Scope Athlete');
-    expect(within(row).getByText('On file: signed, recorded Aug 3, 2026 · video: not recorded · public use: not recorded')).toBeInTheDocument();
+    expect(within(row).getByText(`On file: signed, recorded ${AUG3} · video: not recorded · public use: not recorded`)).toBeInTheDocument();
   });
 
   test('the recorder shows what is on file for the guardian it names, and still sends its own defaults', async () => {
@@ -697,9 +704,9 @@ describe('GUARDREC-1 what is on file is shown', () => {
     fireEvent.click(within(rowOf('Scope Athlete')).getByRole('button', { name: 'Record' }));
 
     // Opens on the first guardian still missing consent.
-    expect(await screen.findByText('On file for Wren Withdrawn: withdrawn, recorded Sep 2, 2026')).toBeInTheDocument();
+    expect(await screen.findByText(`On file for Wren Withdrawn: withdrawn, recorded ${SEP2}`)).toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: /Guardian/ }), { target: { value: 'p-yes' } });
-    expect(screen.getByText('On file for Pat Video: signed, recorded Aug 1, 2026 · video: no · public use: yes')).toBeInTheDocument();
+    expect(screen.getByText(`On file for Pat Video: signed, recorded ${AUG1} · video: no · public use: yes`)).toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: /Guardian/ }), { target: { value: 'p-none' } });
     expect(screen.getByText('On file for Nell Nothing: nothing')).toBeInTheDocument();
 
@@ -709,6 +716,19 @@ describe('GUARDREC-1 what is on file is shown', () => {
     expect(JSON.parse(String((post![1] as RequestInit).body))).toEqual({
       athlete_id: 'ath-s', parent_id: 'p-none', decision: 'grant', covers_video: true, public_use_allowed: false,
     });
+  });
+
+  test("on an adult's row a guardian's form shows its status and day only: no scope, since it counts for nothing", async () => {
+    const items = [{
+      athlete_id: 'ath-ad', athlete_name: 'Adult Linked', consent_ok: false, consent_basis: 'own', own_state: 'none', guardian_count: 1, missing_guardian_count: 0,
+      per_guardian: [guardian('p-ad', 'Gil Former', { status: 'signed', consented: true, covers_video: true, public_use_allowed: true, signed_at: '2026-08-01T12:00:00.000Z' })],
+    }];
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse({ ok: true, items })) as unknown as typeof fetch;
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Adult Linked');
+    const row = rowOf('Adult Linked');
+    expect(within(row).getByText(`On file: signed, recorded ${AUG1}`)).toBeInTheDocument();
+    expect(within(row).queryByText(/video:/)).not.toBeInTheDocument();
   });
 
   test('a retained refusal reads as such, with its reason; a plain Missing row does not', async () => {
