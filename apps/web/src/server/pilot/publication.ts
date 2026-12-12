@@ -586,10 +586,11 @@ export async function getResearchLibrary(
  *              reaches nobody, and that has to read as "nothing", never as
  *              "unfiltered".
  *
- * The one caller (publications/create GET) passes a coach every live athlete
- * of their own organization (organizationActionableRoster in
- * coachAthleteRoster.ts): a coach's reach is the whole gym
- * (OD-2026-10-11-007, issue #1480; COACHREACH-1 PR b).
+ * The one caller that passes athleteIds (publications/create GET) passes a
+ * coach every live athlete of their own organization
+ * (organizationActionableRoster in coachAthleteRoster.ts): a coach's reach is
+ * the whole gym (OD-2026-10-11-007, issue #1480; COACHREACH-1 PR b). The
+ * admin compliance console (admin/video-compliance) passes none.
  */
 export async function getOrganizationPublications(
   organizationId: string,
@@ -629,9 +630,9 @@ export async function getOrganizationPublications(
 
   // Tested for `undefined`, never for truthiness or length -- unlike the two
   // filters above, where an absent value legitimately means "no filter". An
-  // empty reachable set is a scope, and `[]` is falsy: a truthiness check here
-  // would widen the read to the whole organization at the exact moment a
-  // coach's access ended.
+  // empty scope is still a scope, and `[]` is falsy: a truthiness check here
+  // would widen a coach's read to the whole organization, deleted athletes'
+  // rows aside, exactly when the gym has no live athlete to scope to.
   if (filters?.athleteIds !== undefined) {
     if (filters.orSubmittedBy) {
       sql += ` and (athlete_id = any($${params.length + 1}::text[]) or submitted_by_account_id = $${params.length + 2})`;

@@ -319,6 +319,8 @@ describe('GET /api/pilot/publications/create -- a coach reads every live athlete
 
     expect(res.status).toBe(200);
     expect(idsFrom(await res.json())).toEqual([]);
+    // The empty scope came from the gym's live roster, not a "my athletes" read.
+    expect(rosterCalls().map(([, params]) => params)).toEqual([['org-1']]);
     const { sql, params } = publicationsCall();
     expect(sql).toMatch(ATHLETE_SCOPE_PREDICATE);
     expect(params).toContainEqual([]);
