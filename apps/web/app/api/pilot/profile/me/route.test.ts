@@ -113,3 +113,37 @@ describe('GET /api/pilot/profile/me: the member\'s own account id (F-119)', () =
     expect(card.accountId).toBe(COACH);
   });
 });
+
+// HALFSAVE-1, 14C-F9: the member's own settings name the photo a Remove removes.
+describe('GET /api/pilot/profile/me: the photo a Remove names', () => {
+  const read = async () => {
+    mockPrincipal.mockResolvedValue({ accountId: ATHLETE, role: 'athlete', organizationId: ORG, athleteId: 'ath-1' } as never);
+    const response = await GET(new NextRequest('https://ppbf.example/api/pilot/profile/me'));
+    return ((await response.json()) as { settings: Record<string, unknown> }).settings;
+  };
+  const own = (overrides: Record<string, unknown>) => mockProfile.mockImplementation(async (_org, accountId) => ({
+    organizationId: ORG, accountId, nickname: null, nicknameClearedAt: null, corner: 'none', program: 'unstated',
+    photoBlobPath: null, photoContentType: null, photoReviewState: 'pending_review',
+    photoUploadedAt: '2026-08-10 09:00:00.123456+00', photoSha256: null, removedPhotoBlobPath: null,
+    ...overrides,
+  }) as never);
+
+  test('a photo on file: its version, nothing unfinished', async () => {
+    own({ photoBlobPath: 'portrait/org-a/acct-athlete/portrait' });
+    expect(await read()).toMatchObject({
+      has_photo: true, photo_version: '2026-08-10 09:00:00.123456+00', photo_removal_unfinished: false,
+    });
+  });
+
+  test('a removal whose file deletion did not finish: no photo shown, but Remove still names it', async () => {
+    own({ photoReviewState: 'removed', removedPhotoBlobPath: 'portrait/org-a/acct-athlete/portrait' });
+    expect(await read()).toMatchObject({
+      has_photo: false, photo_version: '2026-08-10 09:00:00.123456+00', photo_removal_unfinished: true,
+    });
+  });
+
+  test('no photo: nothing to name', async () => {
+    own({ photoReviewState: 'removed' });
+    expect(await read()).toMatchObject({ has_photo: false, photo_version: null, photo_removal_unfinished: false });
+  });
+});

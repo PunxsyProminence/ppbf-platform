@@ -5,9 +5,11 @@ import Link from 'next/link';
 
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { apiBase } from '@/lib/apiBase';
+import { formatGymDay } from '@/src/lib/gymTime';
 import type {
   AthleteCohortReport,
   CohortDefinitionRow,
+  CohortFit,
   CompetenceLevelRow,
 } from '@/src/server/pilot/competenceCohorts';
 import BackHome from '@/components/BackHome';
@@ -53,6 +55,21 @@ function levelRange(cohort: Cohort): string {
   return `Levels ${min}-${max}`;
 }
 
+/**
+ * The standing sign-off, in words (lane COHORT-1, 25F-F2). A signer nobody can
+ * name reads without a name rather than an invented one; a sign-off never
+ * makes a room fit, so one on a room whose rules no longer pass says so.
+ */
+function signoffLine(fit: CohortFit): string {
+  if (!fit.signoff) return '';
+  const day = formatGymDay(fit.signoff.signed_off_at);
+  const who = fit.signoff.signed_off_by_name ? ` by ${fit.signoff.signed_off_by_name}` : '';
+  const said = `Signed off${who}${day ? ` on ${day}` : ''}`;
+  if (!fit.eligible) return `${said}, but the rules above no longer pass.`;
+  if (!fit.requires_coach_approval) return `${said}. This room no longer needs a sign-off.`;
+  return `${said}.`;
+}
+
 function CoachCohorts() {
   const [levels, setLevels] = useState<Level[]>([]);
   const [cohorts, setCohorts] = useState<Cohort[]>([]);
@@ -74,6 +91,14 @@ function CoachCohorts() {
   const [saveError, setSaveError] = useState('');
   const [saveMessage, setSaveMessage] = useState('');
 
+  // Signing an athlete off into a room, or withdrawing it (lane COHORT-1,
+  // 25F-F2). One room at a time; the route decides who may.
+  const [signoffBusy, setSignoffBusy] = useState<string | null>(null);
+  const [signoffError, setSignoffError] = useState<{ cohortId: string; message: string } | null>(null);
+  // Announced to screen readers: the button the coach pressed is disabled
+  // while it saves, so the change itself must be said.
+  const [signoffNotice, setSignoffNotice] = useState<{ cohortId: string; message: string } | null>(null);
+
   // Everything the form holds belongs to one athlete. Cleared whenever the
   // athlete changes, so a note typed about one child (left behind by a failed
   // save) can never be saved against the next.
@@ -83,6 +108,8 @@ function CoachCohorts() {
     setLevelNote('');
     setSaveError('');
     setSaveMessage('');
+    setSignoffError(null);
+    setSignoffNotice(null);
   }, []);
 
   const load = useCallback(async () => {
@@ -156,6 +183,10 @@ function CoachCohorts() {
   const saveLevel = useCallback(async () => {
     if (!report || levelKey === '') return;
     setSaving(true);
+    // A new level redraws the rooms; an earlier sign-off message would now
+    // describe a room that has changed.
+    setSignoffError(null);
+    setSignoffNotice(null);
     setSaveError('');
     setSaveMessage('');
     try {
@@ -189,6 +220,76 @@ function CoachCohorts() {
     }
   }, [report, levelDomain, levelKey, levelNote]);
 
+  const changeSignoff = useCallback(async (cohortId: string, method: 'POST' | 'PATCH') => {
+    if (!report) return;
+    const athlete = report.athlete_id;
+    setSignoffBusy(cohortId);
+    setSignoffError(null);
+    setSignoffNotice(null);
+    const recording = method === 'POST';
+    const fail = (message: string) => setSignoffError({ cohortId, message });
+    // The rooms as they now stand. Run after any failure: the write may have
+    // landed even when its answer did not, and the reason belongs on screen.
+    const reread = async () => {
+      try {
+        const again = await fetch(
+          `${apiBase()}/api/pilot/competence-cohorts?athlete_id=${encodeURIComponent(athlete)}`,
+          { method: 'GET', credentials: 'include' },
+        );
+        if (!again.ok) return;
+        const fresh = (await again.json()) as { report?: Report };
+        if (fresh.report) setReport(fresh.report);
+      } catch {
+        // The message already shown stands; the old rooms stay.
+      }
+    };
+    try {
+      let response: Response;
+      try {
+        response = await fetch(`${apiBase()}/api/pilot/competence-cohorts/signoffs`, {
+          method,
+          credentials: 'include',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ athlete_id: athlete, cohort_id: cohortId }),
+        });
+      } catch {
+        fail(recording ? 'That sign-off could not be saved.' : 'That sign-off could not be withdrawn.');
+        await reread();
+        return;
+      }
+      if (!response.ok) {
+        if (response.status === 403) {
+          fail(recording ? 'You can only sign off athletes in your gym.' : 'You can only withdraw sign-offs for athletes in your gym.');
+        } else if (response.status === 409) {
+          fail('The rules for this room no longer pass, so it was not signed off.');
+        } else if (response.status === 404) {
+          fail('This room is no longer offered, so it was not signed off.');
+        } else if (response.status === 400) {
+          fail('This room no longer needs a sign-off, so nothing was recorded.');
+        } else {
+          fail(recording ? 'That sign-off could not be saved.' : 'That sign-off could not be withdrawn.');
+        }
+        await reread();
+        return;
+      }
+      const payload = (await response.json().catch(() => null)) as { result?: { changed?: boolean }; report?: Report } | null;
+      if (payload?.report) setReport(payload.report);
+      else await reread();
+      const changed = payload?.result?.changed !== false;
+      setSignoffNotice({
+        cohortId,
+        message: recording
+          ? (changed ? 'Signed off.' : 'Already signed off.')
+          : (changed ? 'Sign-off withdrawn.' : 'There was no sign-off to withdraw.'),
+      });
+    } finally {
+      setSignoffBusy(null);
+    }
+  }, [report]);
+
+  // Nothing that loads or saves for this athlete may overlap another.
+  const busy = reportLoading || saving || signoffBusy !== null;
+
   return (
     <main className="room room--office min-h-screen bg-[var(--hide-950)] px-[var(--s5)] py-[var(--s6)] text-[color:var(--bone-200)]">
       <div className="mx-auto max-w-5xl">
@@ -221,9 +322,10 @@ function CoachCohorts() {
                   setReportError('');
                   resetLevelForm();
                 }}
-                // Also locked while saving: a save that lands after the id
-                // changed would put the previous athlete's rooms back on screen.
-                disabled={reportLoading || saving}
+                // Also locked while saving a level or a sign-off: a save that
+                // lands after the id changed would put the previous athlete's
+                // rooms back on screen.
+                disabled={busy}
                 className="input"
                 placeholder="ath_..."
               />
@@ -236,7 +338,7 @@ function CoachCohorts() {
             <button
               type="button"
               onClick={() => void lookUp(athleteId)}
-              disabled={reportLoading || saving || athleteId.trim() === ''}
+              disabled={busy || athleteId.trim() === ''}
               className="btn disabled:cursor-not-allowed disabled:opacity-60"
             >
               {reportLoading ? 'Looking up...' : 'Look up'}
@@ -328,7 +430,7 @@ function CoachCohorts() {
                     </div>
                     <button
                       type="submit"
-                      disabled={saving || levelKey === ''}
+                      disabled={busy || levelKey === ''}
                       className="btn disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {saving ? 'Saving…' : 'Save level'}
@@ -363,7 +465,7 @@ function CoachCohorts() {
                       </span>
                     </div>
 
-                    {fit.eligible && fit.requires_coach_approval && (
+                    {fit.eligible && fit.requires_coach_approval && !fit.signoff && (
                       <p className="t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-300)]">
                         Still needs a coach to sign off before this room.
                       </p>
@@ -377,6 +479,37 @@ function CoachCohorts() {
                           </li>
                         ))}
                       </ul>
+                    )}
+
+                    {fit.signoff && (
+                      <p className="t-body mt-[var(--s2)] text-[length:var(--t-xs)] text-[color:var(--bone-200)]">
+                        {signoffLine(fit)}
+                      </p>
+                    )}
+
+                    {(fit.signoff || (fit.eligible && fit.requires_coach_approval)) && (
+                      <button
+                        type="button"
+                        onClick={() => void changeSignoff(fit.cohort_id, fit.signoff ? 'PATCH' : 'POST')}
+                        disabled={busy}
+                        className={`btn mt-[var(--s3)] disabled:cursor-not-allowed disabled:opacity-60 ${fit.signoff ? 'btn--ghost' : ''}`}
+                      >
+                        {fit.signoff
+                          ? (signoffBusy === fit.cohort_id ? 'Withdrawing…' : 'Withdraw sign-off')
+                          : (signoffBusy === fit.cohort_id ? 'Signing off…' : 'Sign off for this room')}
+                      </button>
+                    )}
+
+                    {signoffNotice?.cohortId === fit.cohort_id && (
+                      <p role="status" className="t-body mt-[var(--s2)] text-[length:var(--t-sm)] text-[color:var(--bone-300)]">
+                        {signoffNotice.message}
+                      </p>
+                    )}
+
+                    {signoffError?.cohortId === fit.cohort_id && (
+                      <p role="alert" className="mt-[var(--s2)] text-[length:var(--t-sm)] font-semibold text-[var(--restricted-ink)]">
+                        {signoffError.message}
+                      </p>
                     )}
                   </li>
                 ))}

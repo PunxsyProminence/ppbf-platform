@@ -135,6 +135,15 @@ describe('RECOVER-1 attemptRecovery', () => {
     expect(after.madeAgain).toMatchObject({ attemptsLater: 5, daysLater: 1 });
   });
 
+  test('4b. ATTREAD-1: a coach correction replaces the partly-done mark', () => {
+    const partial = { partial_held: 'a', partial_did_not_hold: 'b' };
+    expect(classifyAttempt({ ...row({ achieved: '12' }), ...partial, review_state: 'corrected' }).outcome).toBe('made');
+    expect(classifyAttempt({ ...row({ achieved: '5' }), ...partial, review_state: 'corrected' }).outcome).toBe('missed');
+    expect(classifyAttempt({ ...row({ target: null, achieved: '7' }), ...partial, review_state: 'corrected' }).outcome).toBe('measurement');
+    // Confirmed is not a correction: still partly done.
+    expect(classifyAttempt({ ...row({ achieved: '12' }), ...partial, review_state: 'confirmed' }).outcome).toBe('partly_done');
+  });
+
   test('5. a different context type, context id, metric or athlete is not the same thing', () => {
     const miss = row({ ...at('2026-12-01T17:00:00Z'), context_type: 'session', context_id: 'ses-1' });
     const otherId = row({ ...at('2026-12-01T17:01:00Z'), context_type: 'session', context_id: 'ses-2', achieved: '12' });

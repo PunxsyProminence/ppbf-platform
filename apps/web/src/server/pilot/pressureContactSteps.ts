@@ -225,7 +225,9 @@ export async function getPressureContactSteps(
        v.effective_achieved_value::text as effective_achieved_value,
        v.effective_made,
        exists (select 1 from pilot.training_attempt_partials p
-                where p.organization_id = v.organization_id and p.attempt_id = v.attempt_id) as partly_done
+                where p.organization_id = v.organization_id and p.attempt_id = v.attempt_id)
+              -- A coach's correction replaces the partly-done mark (ATTREAD-1).
+              and v.review_state is distinct from 'corrected' as partly_done
      from pilot.v_training_attempts_effective v
      where v.organization_id = $1 and v.athlete_id = $2
        and v.metric_kind = $4

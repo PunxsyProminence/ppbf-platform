@@ -48,6 +48,10 @@ export interface ProfileSettingsPayload {
   program: ProgramChoice;
   photo_review_state: 'pending_review' | 'released' | 'blocked' | 'removed';
   has_photo: boolean;
+  /** The photo a Remove names (its upload time); null with nothing to remove (HALFSAVE-1, 14C-F9). */
+  photo_version: string | null;
+  /** A removal whose file deletion did not finish: hidden from everyone, and Remove tries again. */
+  photo_removal_unfinished: boolean;
 }
 
 /** Kept in step with profileIdentity.ts. The server is the enforcer. */
