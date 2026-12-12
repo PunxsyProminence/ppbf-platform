@@ -380,7 +380,12 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ ok: true, session: null });
       }
       const mineTake = await getOpenTake(mine.recordingSessionId);
-      return NextResponse.json({ ok: true, session: await sessionPayload(mine, mineTake) });
+      // joined: another coach started it and this one joined by code, so the
+      // page does not call it theirs or suggest Finish (OVERWATCH A on #2676).
+      return NextResponse.json({
+        ok: true,
+        session: { ...(await sessionPayload(mine, mineTake)), joined: mine.createdByAccountId !== principal.accountId },
+      });
     }
 
     const recordingSessionId = request.nextUrl.searchParams.get('recording_session_id')?.trim() ?? '';

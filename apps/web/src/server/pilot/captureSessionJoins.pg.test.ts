@@ -155,12 +155,16 @@ function post(as: PilotPrincipal, body: Record<string, unknown>) {
   }));
 }
 
-async function mine(as: PilotPrincipal): Promise<string | null> {
+async function mineBody(as: PilotPrincipal): Promise<{ recording_session_id: string; joined: boolean } | null> {
   mockRequirePrincipal.mockResolvedValueOnce(as);
   const response = await capGET(new NextRequest('https://ppbf.example/api/pilot/video/capture-session?mine=1'));
   expect(response.status).toBe(200);
-  const body = (await response.json()) as { session: { recording_session_id: string } | null };
-  return body.session?.recording_session_id ?? null;
+  const body = (await response.json()) as { session: { recording_session_id: string; joined: boolean } | null };
+  return body.session;
+}
+
+async function mine(as: PilotPrincipal): Promise<string | null> {
+  return (await mineBody(as))?.recording_session_id ?? null;
 }
 
 async function joinRows(client: Client): Promise<Array<{ recording_session_id: string; account_id: string }>> {
@@ -270,9 +274,9 @@ describe('with the capture-session-joins migration', () => {
       const joined = await post(JOINER, { action: 'join', join_code: CODE_A });
       expect(joined.status).toBe(200);
       expect(await joinRows(client)).toEqual([{ recording_session_id: 'rs-joins-a', account_id: JOINER.accountId }]);
-      expect(await mine(JOINER)).toBe('rs-joins-a');
-      // The starter is still put back as before.
-      expect(await mine(STARTER)).toBe('rs-joins-a');
+      expect(await mineBody(JOINER)).toMatchObject({ recording_session_id: 'rs-joins-a', joined: true });
+      // The starter is still put back as before, as their own session.
+      expect(await mineBody(STARTER)).toMatchObject({ recording_session_id: 'rs-joins-a', joined: false });
     } finally {
       await client.end();
     }

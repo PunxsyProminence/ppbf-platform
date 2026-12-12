@@ -376,6 +376,24 @@ describe('a reload asks for the caller own open session (TEACH-04)', () => {
     expect(mockGetSession).not.toHaveBeenCalled();
   });
 
+  test('says joined: false for a session the caller started, joined: true for one another coach started (VIDSTATE-1)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-coach' }));
+    mockFindMine.mockResolvedValueOnce(SESSION);
+    const own = (await (await GET(getRequest('?mine=1'))).json()) as { session: { joined: boolean } };
+    expect(own.session.joined).toBe(false);
+
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner' }));
+    mockFindMine.mockResolvedValueOnce(SESSION);
+    const joined = (await (await GET(getRequest('?mine=1'))).json()) as { session: { joined: boolean } };
+    expect(joined.session.joined).toBe(true);
+  });
+
+  test('the other reads carry no joined field (only the reload lookup asks whose it is)', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('coach', { accountId: 'acct-joiner' }));
+    const byId = (await (await GET(getRequest('?recording_session_id=rs-1'))).json()) as { session: Record<string, unknown> };
+    expect(byId.session).not.toHaveProperty('joined');
+  });
+
   test('nothing open is a 200 with no session, not a 404', async () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal('coach'));
     mockFindMine.mockResolvedValueOnce(null);

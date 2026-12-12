@@ -88,6 +88,9 @@ interface SessionState {
   state: string;
   created_at?: string;
   marks_available?: boolean;
+  // Only on the reload lookup (?mine=1): true when another coach started the
+  // session and this coach joined it by code (VIDSTATE-1).
+  joined?: boolean;
   current_take: CurrentTake | null;
 }
 
@@ -237,6 +240,9 @@ export default function TeachShadowCapturePage() {
      than started or joined here. An abandoned session stays open, so the one
      found may not be the one the coach meant; the notice says which it is. */
   const [resumedFrom, setResumedFrom] = useState<string | null>(null);
+  // The picked-up session was one this coach joined, not started: Finish then
+  // ends another coach's filming, so the notice does not suggest it.
+  const [resumedJoined, setResumedJoined] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   /* The take "Add an angle from a file" was pressed on. The file goes to it,
@@ -259,6 +265,7 @@ export default function TeachShadowCapturePage() {
     setSession(next);
     // Nothing said about the session before belongs to this one.
     setResumedFrom(null);
+    setResumedJoined(false);
     setAnglesUnreadable(false);
   }, []);
 
@@ -378,6 +385,7 @@ export default function TeachShadowCapturePage() {
         if (payload.session) {
           showSession(payload.session);
           setResumedFrom(payload.session.created_at ?? 'earlier');
+          setResumedJoined(payload.session.joined === true);
         }
         setResuming(false);
       } catch {
@@ -690,7 +698,11 @@ export default function TeachShadowCapturePage() {
           ) : (
             <section className="mt-[var(--s5)] flex flex-col gap-[var(--s5)]">
               <div className="mat-leather rounded-[var(--r-lg)] border border-[color:rgb(var(--brass-400-rgb)_/_.14)] p-[var(--s5)]">
-                {resumedFrom ? (
+                {resumedFrom && resumedJoined ? (
+                  <p role="status" className="t-body mb-[var(--s3)]" data-testid="session-resumed">
+                    Picked up the session you joined. Finish session ends it for every phone.
+                  </p>
+                ) : resumedFrom ? (
                   <p role="status" className="t-body mb-[var(--s3)]" data-testid="session-resumed">
                     Picked up your open session
                     {formatGymDateTime(resumedFrom) ? `, started ${formatGymDateTime(resumedFrom)}` : ''}
