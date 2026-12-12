@@ -415,6 +415,31 @@ test('a start refused as already live shows the running session, restored, never
   expect(posts).toHaveLength(1);
 });
 
+// FLOOR-1 (27D-F4): the start's answer was lost and the re-read found the session live. This press
+// may be what started it, so it is not called restored.
+test('a start whose answer was lost, found live on the re-read, opens it as live, not "restored"', async () => {
+  let liveReads = 0;
+  const { posts } = serve({
+    classes: [],
+    live: () => {
+      liveReads += 1;
+      return jsonResponse({ run: liveReads === 1 ? null : plainRun({ elapsed_seconds: 5 }) });
+    },
+    start: () => jsonResponse(null, false, 502),
+  });
+  await open();
+  const start = await screen.findByRole('button', { name: 'Start' });
+  await waitFor(() => expect(start).not.toBeDisabled());
+  await act(async () => {
+    fireEvent.click(start);
+  });
+
+  expect(await screen.findByRole('heading', { name: 'Plain session' })).toBeInTheDocument();
+  expect(screen.getByText('Your session is live.').closest('[role="status"]')).not.toBeNull();
+  expect(screen.queryByText(/restored, not restarted/)).toBeNull();
+  expect(posts).toHaveLength(1);
+});
+
 test('a refused start shows the route\'s words beside Start, and nothing goes live', async () => {
   serve({
     classes: [YOUTH],
