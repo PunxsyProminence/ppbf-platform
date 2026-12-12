@@ -322,4 +322,47 @@ describe('AdultPathwayPanel', () => {
     expect(stageSelect().value).toBe('Y2');
     expect(laneSelect().value).toBe('non_contact');
   });
+
+  describe('gates of the current stage (28A-F4; read only)', () => {
+    const GATES = [
+      {
+        gate_id: 'pgt_a', stage_key: 'T1', gate_kind: 'contact_readiness',
+        criteria: [
+          { criterion_id: 'pgc_1', ordinal: 1, kind: 'text', criterion_text: 'Holds a guard under pressure', polarity: 'should_have', scorecard_item_names: [], min_score: null, contexts: null, combine: null, ref_stage_key: null, ref_gate_kind: null, bout_min: null, bout_max: null, bout_scope: null },
+          { criterion_id: 'pgc_2', ordinal: 2, kind: 'scorecard_min', criterion_text: null, polarity: null, scorecard_item_names: ['Footwork'], min_score: 3, contexts: ['constrained_live'], combine: null, ref_stage_key: null, ref_gate_kind: null, bout_min: null, bout_max: null, bout_scope: null },
+          { criterion_id: 'pgc_3', ordinal: 3, kind: 'stage_completed', criterion_text: null, polarity: null, scorecard_item_names: [], min_score: null, contexts: null, combine: null, ref_stage_key: 'Y2', ref_gate_kind: null, bout_min: null, bout_max: null, bout_scope: null },
+          { criterion_id: 'pgc_4', ordinal: 4, kind: 'bout_count', criterion_text: null, polarity: null, scorecard_item_names: [], min_score: null, contexts: null, combine: null, ref_stage_key: null, ref_gate_kind: null, bout_min: 2, bout_max: null, bout_scope: null },
+          { criterion_id: 'pgc_5', ordinal: 5, kind: 'text', criterion_text: null, polarity: null, scorecard_item_names: [], min_score: null, contexts: null, combine: null, ref_stage_key: null, ref_gate_kind: null, bout_min: null, bout_max: null, bout_scope: null },
+        ],
+      },
+    ];
+
+    it('shows each gate under its own kind name and each criterion as a plain line, with nothing to tick or save', async () => {
+      serve({ ...ADULT, gates: GATES });
+      await openPanel();
+      const section = screen.getByRole('region', { name: 'Gates for this stage' });
+      expect(within(section).getByText('Contact readiness gate')).toBeInTheDocument();
+      expect(within(section).getByText('Should have: Holds a guard under pressure')).toBeInTheDocument();
+      expect(within(section).getByText('Scorecard: Footwork, at least 3 in constrained live')).toBeInTheDocument();
+      expect(within(section).getByText('Stage completed: ORIENS — Foundations')).toBeInTheDocument();
+      expect(within(section).getByText('At least 2 bouts')).toBeInTheDocument();
+      expect(within(section).getByText('Criterion could not be shown.')).toBeInTheDocument();
+      expect(within(section).queryAllByRole('button')).toHaveLength(0);
+      // The wording never says the athlete is cleared, met or not met.
+      expect(section.textContent).not.toMatch(/cleared|not met|\bmet\b/i);
+      expect(posts).toHaveLength(0);
+    });
+
+    it('says in words when the stage has no gates loaded', async () => {
+      serve({ ...ADULT, gates: [] });
+      await openPanel();
+      expect(within(screen.getByRole('region', { name: 'Gates for this stage' })).getByText('No gates are loaded for this stage.')).toBeInTheDocument();
+    });
+
+    it('shows no gate section for an athlete with no placement', async () => {
+      serve({ ...MINOR, gates: [] });
+      await openPanel();
+      expect(screen.queryByRole('region', { name: 'Gates for this stage' })).toBeNull();
+    });
+  });
 });

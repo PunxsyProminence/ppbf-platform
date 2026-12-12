@@ -21,6 +21,9 @@ const memberships = new Map<string, string>(); // accountId -> membership role h
 const dobs = new Map<string, string | null>(); // athleteId -> dob text
 const catalog = new Set<string>(); // active stage keys of the organization
 const placements = new Map<string, { placement_id: string; stage_key: string; lane: string; coach_note?: string }>();
+const gateRows: Row[] = []; // pathway_gates rows, any organization
+const criterionRows: Row[] = []; // pathway_gate_criteria rows, any organization
+const scorecardNames = new Map<string, string>(); // scorecard_item_id -> name
 const executed: string[] = [];
 const insertParams: unknown[][] = [];
 
@@ -46,6 +49,17 @@ jest.mock('./db', () => ({
     executed.push(text);
     if (text.includes('from pilot.pathway_stages')) {
       return [...catalog].map((stage_key, i) => ({ stage_key, segment: 'trunk', ordinal: i + 1, name: stage_key, ppbf_name: null }));
+    }
+    if (text.includes('from pilot.pathway_gates')) {
+      return gateRows.filter((g) => g.organization_id === params[0] && g.stage_key === params[1] && g.active_flag);
+    }
+    if (text.includes('from pilot.pathway_gate_criteria')) {
+      return criterionRows.filter(
+        (c) => c.organization_id === params[0] && (params[1] as string[]).includes(c.gate_id as string) && c.active_flag,
+      );
+    }
+    if (text.includes('from pilot.scorecard_items')) {
+      return (params[1] as string[]).filter((id) => scorecardNames.has(id)).map((id) => ({ scorecard_item_id: id, name: scorecardNames.get(id) }));
     }
     if (text.includes('from pilot.athlete_pathway_stages')) {
       const p = placements.get(params[1] as string);
@@ -111,6 +125,9 @@ beforeEach(() => {
   dobs.clear();
   catalog.clear();
   placements.clear();
+  gateRows.length = 0;
+  criterionRows.length = 0;
+  scorecardNames.clear();
   executed.length = 0;
   insertParams.length = 0;
   for (const key of CATALOG) catalog.add(key);
@@ -340,5 +357,64 @@ describe('who may write (OD-2026-10-04-019)', () => {
   it("a coach may not write for an athlete who is not theirs", async () => {
     await expect(place(coach, 'ath-not-theirs')).rejects.toMatchObject({ code: 'PATHWAY_NOT_PERMITTED' });
     expect(inserts()).toHaveLength(0);
+  });
+});
+
+describe('the current stage\'s gates and criteria (28A-F4; read only)', () => {
+  const gate = (org: string, id: string, stage: string, kind: string, active = true) =>
+    gateRows.push({ organization_id: org, gate_id: id, stage_key: stage, gate_kind: kind, active_flag: active });
+  const criterion = (org: string, gateId: string, id: string, extra: Row = {}) =>
+    criterionRows.push({ organization_id: org, gate_id: gateId, criterion_id: id, ordinal: 1, kind: 'text', active_flag: true, ...extra });
+
+  beforeEach(() => {
+    placements.set('ath-adult', { placement_id: 'pl-1', stage_key: 'T1', lane: 'standard' });
+    gate(ORG, 'pgt_a', 'T1', 'exit');
+    gate(ORG, 'pgt_b', 'T2', 'entry');
+    gate('org-2', 'pgt_c', 'T1', 'exit');
+    gate(ORG, 'pgt_d', 'T1', 'entry', false);
+    criterion(ORG, 'pgt_a', 'pgc_1', { criterion_text: 'Keeps a guard' });
+    criterion('org-2', 'pgt_c', 'pgc_2', { criterion_text: 'Another gym only' });
+    criterion(ORG, 'pgt_a', 'pgc_3', { ordinal: 2, kind: 'scorecard_min', scorecard_item_ids: ['sci_1', 'sci_gone'], min_score: 3, contexts: ['drill'] });
+    scorecardNames.set('sci_1', 'Footwork');
+  });
+
+  it('returns only this organization\'s active gates of the current stage, with their criteria', async () => {
+    const reading = await getAthletePathway(coach, 'ath-adult', NOW);
+    expect(reading.gates.map((g) => g.gate_id)).toEqual(['pgt_a']);
+    expect(reading.gates[0].criteria.map((c) => c.criterion_id)).toEqual(['pgc_1', 'pgc_3']);
+    expect(reading.gates[0].criteria[0].criterion_text).toBe('Keeps a guard');
+  });
+
+  it('names scorecard items from the catalog and skips one that is missing instead of inventing it', async () => {
+    const reading = await getAthletePathway(coach, 'ath-adult', NOW);
+    expect(reading.gates[0].criteria[1].scorecard_item_names).toEqual(['Footwork']);
+  });
+
+  it('an old adult key reads through D2 (foundation is T1)', async () => {
+    placements.set('ath-adult', { placement_id: 'pl-1', stage_key: 'foundation', lane: 'standard' });
+    const reading = await getAthletePathway(coach, 'ath-adult', NOW);
+    expect(reading.gates.map((g) => g.gate_id)).toEqual(['pgt_a']);
+  });
+
+  it('no placement gives no gates, and no gate query runs', async () => {
+    placements.clear();
+    executed.length = 0;
+    const reading = await getAthletePathway(coach, 'ath-adult', NOW);
+    expect(reading.gates).toEqual([]);
+    expect(executed.some((t) => t.includes('pathway_gates'))).toBe(false);
+  });
+
+  it('a stage with no gate rows gives an empty list', async () => {
+    placements.set('ath-adult', { placement_id: 'pl-1', stage_key: 'AM3', lane: 'standard' });
+    expect((await getAthletePathway(coach, 'ath-adult', NOW)).gates).toEqual([]);
+  });
+
+  it('reads only: no insert, update or delete runs, and access is still refused first', async () => {
+    executed.length = 0;
+    await getAthletePathway(coach, 'ath-adult', NOW);
+    expect(executed.filter((t) => /^\s*(insert|update|delete)/i.test(t))).toEqual([]);
+    executed.length = 0;
+    await expect(getAthletePathway(coach, 'ath-not-theirs', NOW)).rejects.toThrow();
+    expect(executed.some((t) => t.includes('pathway_gates'))).toBe(false);
   });
 });

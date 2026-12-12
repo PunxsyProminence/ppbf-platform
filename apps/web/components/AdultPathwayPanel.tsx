@@ -51,11 +51,34 @@ interface Checkpoint {
   confirmed_by_name: string | null;
   confirmed_at: string;
 }
+interface GateCriterion {
+  criterion_id: string;
+  ordinal: number;
+  kind: string;
+  criterion_text: string | null;
+  polarity: string | null;
+  scorecard_item_names: string[];
+  min_score: number | null;
+  contexts: string[] | null;
+  combine: string | null;
+  ref_stage_key: string | null;
+  ref_gate_kind: string | null;
+  bout_min: number | null;
+  bout_max: number | null;
+  bout_scope: string | null;
+}
+interface Gate {
+  gate_id: string;
+  gate_kind: string;
+  criteria: GateCriterion[];
+}
 interface PathwayReading {
   age_basis: PathwayAgeBasis;
   stages: PathwayStageOption[];
   current: Placement | null;
   checkpoints: Checkpoint[];
+  /** The current stage's gates, read only. Absent from an older server answer: then no section shows. */
+  gates?: Gate[];
 }
 
 type Reading =
@@ -85,6 +108,53 @@ export function groupStagesBySegment(
     else groups.push({ segment: stage.segment, stages: [stage] });
   }
   return groups;
+}
+
+/**
+ * A gate is named for what the catalog file says and nothing more:
+ * contact_readiness shows under its own kind name, never as the athlete being
+ * cleared (Overwatch, PR #2683). Gates inform; they move and restrict no one.
+ */
+export const GATE_KIND_LABELS: Readonly<Record<string, string>> = {
+  entry: 'Entry gate',
+  exit: 'Exit gate',
+  contact_readiness: 'Contact readiness gate',
+  checkpoint_90_days: '90-day checkpoint gate',
+};
+export const NO_GATES_LINE = 'No gates are loaded for this stage.';
+export const GATE_UNREADABLE_LINE = 'Criterion could not be shown.';
+
+const words = (value: string) => value.replace(/_/g, ' ');
+
+/** One criterion as a plain line from its stored fields; a shape it cannot read says so, never skipped. */
+export function gateCriterionLine(c: GateCriterion, stageLabel: (key: string) => string = (k) => k): string {
+  switch (c.kind) {
+    case 'text': {
+      if (!c.criterion_text) return GATE_UNREADABLE_LINE;
+      const lead = c.polarity === 'should_not_have' ? 'Should not have: ' : c.polarity === 'should_have' ? 'Should have: ' : '';
+      return `${lead}${c.criterion_text}`;
+    }
+    case 'scorecard_min': {
+      if (c.min_score === null || c.scorecard_item_names.length === 0 || !c.contexts?.length) return GATE_UNREADABLE_LINE;
+      const how = c.scorecard_item_names.length > 1 && c.combine ? ` (${c.combine === 'any' ? 'any one' : 'every one'})` : '';
+      return `Scorecard: ${c.scorecard_item_names.join(', ')}${how}, at least ${c.min_score} in ${c.contexts.map(words).join(', ')}`;
+    }
+    case 'stage_completed':
+      return c.ref_stage_key ? `Stage completed: ${stageLabel(c.ref_stage_key)}` : GATE_UNREADABLE_LINE;
+    case 'gate_met': {
+      const kind = c.ref_gate_kind ? GATE_KIND_LABELS[c.ref_gate_kind] : undefined;
+      return c.ref_stage_key && kind ? `${kind} of ${stageLabel(c.ref_stage_key)}` : GATE_UNREADABLE_LINE;
+    }
+    case 'bout_count': {
+      const scope = c.bout_scope ? ` (${words(c.bout_scope)})` : '';
+      if (c.bout_min !== null && c.bout_max !== null) return `${c.bout_min} to ${c.bout_max} bouts${scope}`;
+      if (c.bout_min !== null) return `At least ${c.bout_min} bouts${scope}`;
+      if (c.bout_max !== null) return `At most ${c.bout_max} bouts${scope}`;
+      return GATE_UNREADABLE_LINE;
+    }
+    default:
+      return GATE_UNREADABLE_LINE;
+  }
 }
 
 export const NO_STAGES_LINE = "This gym's stage list is not loaded yet, so no stage can be set.";
@@ -262,6 +332,10 @@ function PathwayBody(props: {
     && placementReasonNeeded(data.age_basis, props.stage);
   // Each goal set is headed by the spine stage it sits under (D2): its label
   // from this gym's list, or its key while that stage is not in the list.
+  const stageName = (key: string) => {
+    const found = byKey.get(key);
+    return found ? pathwayStageLabel(found) : key;
+  };
   const goalHeading = (s: AdultPathwayStage) => {
     const spine = byKey.get(SPINE_STAGE_FOR_GOAL_SET[s.key]);
     return spine ? pathwayStageLabel(spine) : SPINE_STAGE_FOR_GOAL_SET[s.key];
@@ -276,6 +350,30 @@ function PathwayBody(props: {
           : 'Not placed on a stage yet.'}
       </p>
       {currentNote ? <p className="t-body mt-[var(--s1)]" data-pathway-reason="">Reason: {currentNote}</p> : null}
+
+      {current && data.gates ? (
+        <section className="mt-[var(--s3)]" aria-label="Gates for this stage" data-pathway-gates="">
+          <h3 className="t-label">Gates for this stage</h3>
+          {data.gates.length === 0 ? (
+            <p className="t-body mt-[var(--s1)]">{NO_GATES_LINE}</p>
+          ) : (
+            data.gates.map((gate) => (
+              <div key={gate.gate_id} className="mt-[var(--s2)]">
+                <h4 className="t-body font-semibold">{GATE_KIND_LABELS[gate.gate_kind] ?? gate.gate_kind}</h4>
+                {gate.criteria.length === 0 ? (
+                  <p className="t-body mt-[var(--s1)]">No criteria are loaded for this gate.</p>
+                ) : (
+                  <ul className="mt-[var(--s1)] list-disc space-y-[var(--s1)] pl-[var(--s5)]">
+                    {gate.criteria.map((c) => (
+                      <li key={c.criterion_id} className="t-body">{gateCriterionLine(c, stageName)}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))
+          )}
+        </section>
+      ) : null}
 
       {data.stages.length === 0 ? (
         <p className="t-body mt-[var(--s3)]" data-pathway-flag="no-stages">{NO_STAGES_LINE}</p>

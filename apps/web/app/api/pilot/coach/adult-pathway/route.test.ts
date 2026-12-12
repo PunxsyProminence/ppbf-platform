@@ -179,12 +179,14 @@ describe('the read', () => {
       current: { placement_id: 'pl-1', stage_key: 'T1', lane: 'standard', set_by_account_id: 'acct-a', ended_by_account_id: null },
       history: [{ placement_id: 'pl-1', stage_key: 'T1', lane: 'standard', set_by_account_id: 'acct-a', ended_by_account_id: null }],
       checkpoints: [{ goal_key: 'footwork', confirmed_by_account_id: 'acct-b' }],
+      gates: [{ gate_id: 'pgt_a', stage_key: 'T1', gate_kind: 'exit', criteria: [] }],
     });
     const res = await get('?athlete_id=ath-1');
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = await res.json();
     expect(body.age_basis).toBe('no_date_of_birth');
     expect(body.stages).toEqual(STAGES);
+    expect(body.gates).toEqual([{ gate_id: 'pgt_a', stage_key: 'T1', gate_kind: 'exit', criteria: [] }]);
     expect(body).not.toHaveProperty('allowance');
     expect(body).not.toHaveProperty('eligibility');
     expect(body.current).toMatchObject({ lane: 'standard', set_by_name: 'Coach acct-a', ended_by_name: null });

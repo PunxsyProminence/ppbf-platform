@@ -110,12 +110,45 @@ export interface PathwayStageOption {
   ppbf_name: string | null;
 }
 
+/**
+ * One criterion of a gate, as the catalog stores it (pilot.pathway_gate_criteria).
+ * Read only: nothing here is scored, ticked or compared with the athlete.
+ */
+export interface PathwayGateCriterion {
+  criterion_id: string;
+  gate_id: string;
+  ordinal: number;
+  kind: 'text' | 'scorecard_min' | 'stage_completed' | 'gate_met' | 'bout_count';
+  criterion_text: string | null;
+  polarity: 'should_have' | 'should_not_have' | null;
+  /** Names of the scorecard items the criterion points at (a missing item is skipped, not invented). */
+  scorecard_item_names: string[];
+  min_score: number | null;
+  contexts: string[] | null;
+  combine: 'all' | 'any' | null;
+  ref_stage_key: string | null;
+  ref_gate_kind: string | null;
+  bout_min: number | null;
+  bout_max: number | null;
+  bout_scope: string | null;
+}
+
+/** A gate of one stage and its active criteria. It informs; it never clears, places or restricts anyone. */
+export interface PathwayGate {
+  gate_id: string;
+  stage_key: string;
+  gate_kind: 'entry' | 'exit' | 'contact_readiness' | 'checkpoint_90_days';
+  criteria: PathwayGateCriterion[];
+}
+
 export interface AthletePathway {
   readonly ageBasis: PathwayAgeBasis;
   readonly current: PathwayPlacementRow | null;
   readonly history: readonly PathwayPlacementRow[];
   readonly checkpoints: readonly PathwayCheckpointRow[];
   readonly stages: readonly PathwayStageOption[];
+  /** The active gates of the current placement's stage (spine key); empty with no placement or none loaded. */
+  readonly gates: readonly PathwayGate[];
 }
 
 const PLACEMENT_FIELDS = `organization_id, placement_id, athlete_id, stage_key, lane, coach_note,
@@ -212,6 +245,49 @@ export async function listPathwayStages(actor: ActorIdentity): Promise<PathwaySt
   return readStages(actor.organizationId);
 }
 
+/**
+ * The gates and criteria of one stage of this organization's catalog, active
+ * rows only, gate kinds in the order entry, exit, contact_readiness,
+ * checkpoint_90_days and criteria by their ordinal. Read only.
+ */
+async function readStageGates(organizationId: string, stageKey: string): Promise<PathwayGate[]> {
+  const gates = await query<Omit<PathwayGate, 'criteria'>>(
+    `select gate_id, stage_key, gate_kind from pilot.pathway_gates
+      where organization_id = $1 and stage_key = $2 and active_flag = true
+      order by array_position(array['entry','exit','contact_readiness','checkpoint_90_days']::text[], gate_kind), gate_id`,
+    [organizationId, stageKey],
+  );
+  if (gates.length === 0) return [];
+  const criteria = await query<Omit<PathwayGateCriterion, 'scorecard_item_names'> & { scorecard_item_ids: string[] | null }>(
+    `select criterion_id, gate_id, ordinal, kind, criterion_text, polarity, scorecard_item_ids,
+            min_score::float8 as min_score, contexts, combine, ref_stage_key, ref_gate_kind,
+            bout_min, bout_max, bout_scope
+       from pilot.pathway_gate_criteria
+      where organization_id = $1 and gate_id = any($2::text[]) and active_flag = true
+      order by gate_id, ordinal`,
+    [organizationId, gates.map((g) => g.gate_id)],
+  );
+  const itemIds = [...new Set(criteria.flatMap((c) => c.scorecard_item_ids ?? []))];
+  const names = new Map<string, string>();
+  if (itemIds.length > 0) {
+    const items = await query<{ scorecard_item_id: string; name: string }>(
+      `select scorecard_item_id, name from pilot.scorecard_items
+        where organization_id = $1 and scorecard_item_id = any($2::text[])`,
+      [organizationId, itemIds],
+    );
+    for (const item of items) names.set(item.scorecard_item_id, item.name);
+  }
+  return gates.map((gate) => ({
+    ...gate,
+    criteria: criteria
+      .filter((c) => c.gate_id === gate.gate_id)
+      .map(({ scorecard_item_ids, ...rest }) => ({
+        ...rest,
+        scorecard_item_names: (scorecard_item_ids ?? []).flatMap((id) => (names.has(id) ? [names.get(id) as string] : [])),
+      })),
+  }));
+}
+
 type Tx = { query: (text: string, values?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> };
 
 /** Locks the live athlete row and returns its dob as text (null when unset). */
@@ -237,7 +313,7 @@ function cleanText(value: string | undefined, field: string): string {
   return text;
 }
 
-/** Staff read: age basis, current placement, recent history, live checkpoints and the stage list. */
+/** Staff read: age basis, current placement, recent history, live checkpoints, the stage list and the current stage's gates. */
 export async function getAthletePathway(
   actor: ActorIdentity,
   athleteId: string,
@@ -276,6 +352,7 @@ export async function getAthletePathway(
     history,
     checkpoints,
     stages: await readStages(org),
+    gates: current ? await readStageGates(org, spineStageKey(current.stage_key)) : [],
   };
 }
 
