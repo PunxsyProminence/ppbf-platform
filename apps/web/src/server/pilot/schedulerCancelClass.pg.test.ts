@@ -1436,17 +1436,24 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
         asAdmin();
         const classId = (await approve()).body.class_id as string;
         // Today, beside the ordinary class, so the wall would list it if it listed private sessions.
+        // The two start a minute apart, so the session's own time is not also the ordinary class's.
         await client.query(
           `update pilot.scheduler_classes set start_at = now(), end_at = now() + interval '1 hour'
-            where organization_id = $1 and class_id = any($2::text[])`,
-          [ORG_ID, [classId, CLASS_ID]],
+            where organization_id = $1 and class_id = $2`,
+          [ORG_ID, CLASS_ID],
         );
-        const stored = (await client.query(
-          `select title, start_at from pilot.scheduler_classes where organization_id = $1 and class_id = $2`,
+        await client.query(
+          `update pilot.scheduler_classes set start_at = now() - interval '1 minute', end_at = now() + interval '59 minutes'
+            where organization_id = $1 and class_id = $2`,
           [ORG_ID, classId],
-        )).rows[0] as { title: string; start_at: Date };
+        );
+        // The time in the form the route and the wall send it (start_at::text, schedulerDb.ts and wallDisplayDb.ts).
+        const stored = (await client.query(
+          `select title, start_at::text as start_text from pilot.scheduler_classes where organization_id = $1 and class_id = $2`,
+          [ORG_ID, classId],
+        )).rows[0] as { title: string; start_text: string };
         expect(stored.title).toBe('Private session');
-        const startIso = stored.start_at.toISOString();
+        const startText = stored.start_text;
 
         const callAs = (accountId: string, role: string, athleteId: string | null = null) =>
           (requirePrincipal as jest.Mock).mockResolvedValue({
@@ -1456,8 +1463,11 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
 
         // Staff: the same stored title, and no athlete name added to the class.
         callAs(COACH_ID, 'coach');
-        const staff = JSON.parse(await readBody()) as { classes: Array<{ class_id: string; title: string }> };
+        const staffBody = await readBody();
+        const staff = JSON.parse(staffBody) as { classes: Array<{ class_id: string; title: string }> };
         expect(staff.classes.find((row) => row.class_id === classId)?.title).toBe('Private session');
+        // The control for the time check below: staff do receive it, in this form.
+        expect(staffBody).toContain(startText);
 
         // Another family: a guardian linked only to the other athlete, and that athlete.
         await client.query(
@@ -1475,7 +1485,7 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
           expect(body).not.toContain(classId);
           expect(body).not.toContain('Private session');
           expect(body).not.toContain('Cancel Class Athlete');
-          expect(body).not.toContain(startIso);
+          expect(body).not.toContain(startText);
           expect(body).not.toContain(REQUEST_ID);
         }
 
@@ -1485,6 +1495,8 @@ describe('approving a coaching request books its session (SCHED-1 22B-F1)', () =
         expect(wall).not.toContain(classId);
         expect(wall).not.toContain('Private session');
         expect(wall).not.toContain('Cancel Class Athlete');
+        expect(wall).not.toContain(REQUEST_ID);
+        expect(wall).not.toContain(startText);
       } finally {
         await client.end();
       }
