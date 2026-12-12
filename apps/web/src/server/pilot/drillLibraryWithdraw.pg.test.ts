@@ -643,6 +643,29 @@ describe('a withdrawal racing the gym bringing the drill into use (App Overwatch
     expect(await activeOf(gym.org, v1)).toEqual({ [v1]: true, [v2]: true });
     expect(await withdrawAudits(gym.org)).toEqual([]);
   });
+
+  it('a deadlock answer is tried again from the start (one withdrawal, one audit row); any other error is not', async () => {
+    // Reviewer round 3 on #2696: the update and the audit insert can still meet a table lock from an
+    // operator script; Postgres then answers 40P01 for the whole attempt.
+    const gym = await newGym();
+    const { v1, v2 } = await seedDrill(gym.org);
+    const real = (withTransaction as jest.Mock).getMockImplementation()!;
+    (withTransaction as jest.Mock).mockImplementationOnce(async () => {
+      throw Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    });
+    await withdraw(gym, v1);
+    expect(await activeOf(gym.org, v1)).toEqual({ [v1]: false, [v2]: false });
+    expect(await withdrawAudits(gym.org)).toHaveLength(1);
+
+    const other = await seedDrill(gym.org);
+    const unique = Object.assign(new Error('duplicate key'), { code: '23505' });
+    (withTransaction as jest.Mock).mockImplementationOnce(async () => {
+      throw unique;
+    });
+    await expect(withdraw(gym, other.v1)).rejects.toBe(unique);
+    expect(await activeOf(gym.org, other.v1)).toEqual({ [other.v1]: true, [other.v2]: true });
+    expect((withTransaction as jest.Mock).getMockImplementation()).toBe(real);
+  });
 });
 
 // App Overwatch answer A on #2696: promoteReferenceDrill asks, in its insert, that the reference is still active.

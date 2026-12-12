@@ -41,7 +41,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 // pilot.drills row pinning any version of the lineage refuses the withdrawal;
 // the admin retires the gym's drill first. A retired adoption does not refuse.
 //
-// LOCKS: IT NEVER WAITS WHILE HOLDING ONE. The other writers already lock in
+// LOCKS: IT NEVER WAITS FOR A DRILL ROW WHILE HOLDING ONE. The other writers already lock in
 // opposite orders -- a template issue takes the catalog rows FOR SHARE and then
 // the gym's drill lineage (workoutTemplates.ts assertIssueStillCurrent, then
 // updateDrillToReferenceVersion); Update to newer version, Reinstate and Adopt a
@@ -64,7 +64,10 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 // the drill withdrawn: Promote's insert and Restore's guard re-read the row, a
 // template issue's FOR SHARE read returns it inactive. After WITHDRAW_ATTEMPTS
 // busy attempts (about two seconds) the answer is a 409 to try again, and
-// nothing is written.
+// nothing is written. The update and the audit insert after step 2 can still
+// wait on a table lock (no app writer takes one; the operator script
+// pilot-duplicate-reference-drills.mjs does), so a deadlock answer (40P01) is
+// treated like a busy row: the attempt was rolled back whole, and it tries again.
 
 export interface WithdrawLibraryDrillResult {
   drill_id: string;
@@ -78,6 +81,7 @@ export const DRILL_IN_USE_CODE = 'DRILL_RUN_BY_THIS_GYM';
 export const DRILL_BUSY_CODE = 'DRILL_BUSY';
 /** PostgreSQL's answer to a NOWAIT lock on a busy row. */
 const LOCK_NOT_AVAILABLE = '55P03';
+const DEADLOCK_DETECTED = '40P01';
 export const WITHDRAW_ATTEMPTS = 40;
 const WITHDRAW_RETRY_MS = 50;
 
@@ -112,7 +116,8 @@ export async function withdrawLibraryDrill(input: {
     try {
       return await withdrawOnce(input);
     } catch (error) {
-      if ((error as { code?: unknown })?.code !== LOCK_NOT_AVAILABLE) throw error;
+      const code = (error as { code?: unknown })?.code;
+      if (code !== LOCK_NOT_AVAILABLE && code !== DEADLOCK_DETECTED) throw error;
       if (attempt >= WITHDRAW_ATTEMPTS) {
         throw new ConflictError('This drill is being changed right now. Nothing was withdrawn; try again in a moment.', DRILL_BUSY_CODE);
       }
