@@ -38,6 +38,10 @@ interface OrganizationConsentRow {
      states, in the same order, as the athlete's own panel. Never "nothing on
      file" for a row that is on file. */
   own_state?: 'none' | 'said_no' | 'photos_only' | 'not_by_them' | 'other';
+  /* true when this minor's guardians all consented and a former guardian's
+     retained "no" is what still blocks (GUARDREC-1, 8C-F7). Only the flag:
+     nothing about that former guardian reaches this screen. */
+  retained_refusal?: true;
   guardian_count: number;
   missing_guardian_count: number;
   per_guardian: GuardianConsentRow[];
@@ -72,6 +76,36 @@ const GUARDIAN_RELATIONSHIPS = [
 /** A guardian's name as the picker and the cell show it. */
 function guardianLabel(guardian: GuardianConsentRow): string {
   return guardian.has_login ? guardian.parent_name : `${guardian.parent_name} (paper only)`;
+}
+
+/** A stored yes/no as words. An empty value is "not recorded", never "no". */
+function yesNo(value: boolean | null): string {
+  return value === null ? 'not recorded' : value ? 'yes' : 'no';
+}
+
+/** The day a stored instant names, in the reader's own calendar; null if unreadable. */
+function recordedDay(value: string | null): string | null {
+  if (!value) return null;
+  const day = new Date(value);
+  return Number.isFinite(day.getTime())
+    ? day.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+    : null;
+}
+
+/* WHAT IS ON FILE FOR ONE GUARDIAN (GUARDREC-1, 8C-F6), so the desk can see
+   what was granted before recording over it. The status is the stored word,
+   DISPLAYED, never compared; whether it counts is the server's `consented`.
+   The scope is shown for a consent that counts, since that is what it limits.
+   The date is the day the row was RECORDED (the route's signed_at is the
+   waiver row's created_at), not the date printed on the paper. */
+function onFileDetail(guardian: GuardianConsentRow): string | null {
+  if (guardian.status === null) return null;
+  const day = recordedDay(guardian.signed_at);
+  const parts = [`${guardian.status}${day ? `, recorded ${day}` : ''}`];
+  if (guardian.consented) {
+    parts.push(`video: ${yesNo(guardian.covers_video)}`, `public use: ${yesNo(guardian.public_use_allowed)}`);
+  }
+  return parts.join(' · ');
 }
 
 export default function AthleteConsentAuditPage() {
@@ -502,6 +536,7 @@ export default function AthleteConsentAuditPage() {
                                 return (
                                   <li key={guardian.parent_id} className="flex flex-wrap items-center gap-[var(--s2)]">
                                     <span>{guardianLabel(guardian)}</span>
+                                    <span>{onFileDetail(guardian) === null ? 'Nothing on file' : `On file: ${onFileDetail(guardian)}`}</span>
                                     {/* Only a guardian with no login is removed
                                         here; one with a login is unlinked from
                                         their account on People, where the rule
@@ -566,8 +601,19 @@ export default function AthleteConsentAuditPage() {
                                 : ADULT_NOT_COUNTED[item.own_state ?? 'other'] ?? ADULT_NOT_COUNTED.other
                               : item.consent_ok
                                 ? 'Consent on file'
-                                : 'Missing'}
+                                : item.retained_refusal
+                                  ? 'Missing: a former guardian\u2019s no stands'
+                                  : 'Missing'}
                           </span>
+                          {/* Why, in the same facts the publish gate's refusal
+                              states (GuardianConsentMissingError) and what lifts
+                              it (readRetainedRestrictions). */}
+                          {item.consent_basis !== 'own' && !item.consent_ok && item.retained_refusal ? (
+                            <p className="t-body mt-[var(--s2)] text-[length:var(--t-xs)]">
+                              A former guardian, whose account was deleted, did not consent. That stands until a current
+                              guardian records a new signed consent that covers video.
+                            </p>
+                          ) : null}
                         </td>
                         <td className="px-[var(--s4)] py-[var(--s3)]">
                           <div className="flex flex-wrap gap-[var(--s2)]">
@@ -719,6 +765,18 @@ export default function AthleteConsentAuditPage() {
                                   ))}
                                 </select>
                               </label>
+
+                              {/* What the new record will replace (GUARDREC-1,
+                                  8C-F6). The form below still opens at its
+                                  defaults; this shows what is stored. */}
+                              {(() => {
+                                const selected = item.per_guardian.find((g) => g.parent_id === selectedParentId);
+                                return selected ? (
+                                  <p className="t-body">
+                                    {`On file for ${guardianLabel(selected)}: ${onFileDetail(selected) ?? 'nothing'}`}
+                                  </p>
+                                ) : null;
+                              })()}
 
                               <label className="t-eyebrow flex flex-col gap-[var(--s2)]">
                                 Decision

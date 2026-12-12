@@ -285,6 +285,21 @@ export async function GET(request: NextRequest) {
           // Present on an adult's row only, so a minor's row is unchanged.
           ...(adult ? { consent_basis: 'own' as const } : {}),
           ...(ownState === null ? {} : { own_state: ownState }),
+          /* WHY A MINOR WHOSE GUARDIANS ALL CONSENTED STILL READS MISSING
+             (GUARDREC-1, 8C-F7): a former guardian, whose account was purged,
+             did not consent, and that choice still stands
+             (guardianConsent.ts readRetainedRestrictions; Jason 2026-10-05,
+             "Keep the 'no'"). Read from the server's own answer, not a second
+             copy of the rule: ok is "nobody linked is missing AND no retained
+             refusal", so ok false with guardians linked and none missing can
+             only be the retained refusal. Only the flag goes out: no former
+             guardian's key, name or record. Never on an adult's row. */
+          ...(!adult
+            && !row.consent.ok
+            && row.consent.guardianIds.length > 0
+            && row.consent.missingParentIds.length === 0
+            ? { retained_refusal: true as const }
+            : {}),
           guardian_count: row.consent.guardianIds.length,
           missing_guardian_count: row.consent.missingParentIds.length,
           per_guardian: row.consent.perGuardian.map((g) => ({

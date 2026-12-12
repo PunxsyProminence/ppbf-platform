@@ -645,3 +645,91 @@ describe('the open recorder after a re-read or a late save (CONSENTFIX-1)', () =
     expect((screen.getByRole('combobox', { name: /Guardian/ }) as HTMLSelectElement).value).toBe('p-2');
   });
 });
+
+/* GUARDREC-1, 8C-F6 and 8C-F7: the screen says what is stored. */
+describe('GUARDREC-1 what is on file is shown', () => {
+  const SCOPE_ITEMS = [
+    {
+      athlete_id: 'ath-s', athlete_name: 'Scope Athlete', consent_ok: false, guardian_count: 3, missing_guardian_count: 2,
+      per_guardian: [
+        guardian('p-yes', 'Pat Video', { status: 'signed', consented: true, covers_video: false, public_use_allowed: true, signed_at: '2026-08-01T12:00:00.000Z' }),
+        guardian('p-wd', 'Wren Withdrawn', { status: 'withdrawn', covers_video: true, public_use_allowed: false, signed_at: '2026-09-02T12:00:00.000Z' }),
+        guardian('p-none', 'Nell Nothing'),
+      ],
+    },
+    {
+      // Older rows can hold a signed consent with no scope stored.
+      athlete_id: 'ath-e', athlete_name: 'Empty Scope Athlete', consent_ok: true, guardian_count: 1, missing_guardian_count: 0,
+      per_guardian: [guardian('p-e', 'Eli Empty', { status: 'signed', consented: true, covers_video: null, public_use_allowed: null, signed_at: '2026-08-03T12:00:00.000Z' })],
+    },
+  ];
+
+  function rowOf(name: string): HTMLElement {
+    return screen.getByText(name).closest('tr') as HTMLElement;
+  }
+
+  test('each guardian shows the stored status, the day recorded, and video and public use as stored', async () => {
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse({ ok: true, items: SCOPE_ITEMS })) as unknown as typeof fetch;
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Scope Athlete');
+    const row = rowOf('Scope Athlete');
+    expect(within(row).getByText('On file: signed, recorded Aug 1, 2026 · video: no · public use: yes')).toBeInTheDocument();
+    // A withdrawal limits nothing, so no scope is shown under it.
+    expect(within(row).getByText('On file: withdrawn, recorded Sep 2, 2026')).toBeInTheDocument();
+    expect(within(row).getByText('Nothing on file')).toBeInTheDocument();
+  });
+
+  test('an empty stored value reads "not recorded", never "no"', async () => {
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse({ ok: true, items: SCOPE_ITEMS })) as unknown as typeof fetch;
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Scope Athlete');
+    fireEvent.click(screen.getByRole('button', { name: 'All athletes' }));
+    await screen.findByText('Empty Scope Athlete');
+    const row = rowOf('Empty Scope Athlete');
+    expect(within(row).getByText('On file: signed, recorded Aug 3, 2026 · video: not recorded · public use: not recorded')).toBeInTheDocument();
+  });
+
+  test('the recorder shows what is on file for the guardian it names, and still sends its own defaults', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(jsonResponse({ ok: true, items: SCOPE_ITEMS }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Scope Athlete');
+    fireEvent.click(within(rowOf('Scope Athlete')).getByRole('button', { name: 'Record' }));
+
+    // Opens on the first guardian still missing consent.
+    expect(await screen.findByText('On file for Wren Withdrawn: withdrawn, recorded Sep 2, 2026')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: /Guardian/ }), { target: { value: 'p-yes' } });
+    expect(screen.getByText('On file for Pat Video: signed, recorded Aug 1, 2026 · video: no · public use: yes')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: /Guardian/ }), { target: { value: 'p-none' } });
+    expect(screen.getByText('On file for Nell Nothing: nothing')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST')).toBe(true));
+    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
+    expect(JSON.parse(String((post![1] as RequestInit).body))).toEqual({
+      athlete_id: 'ath-s', parent_id: 'p-none', decision: 'grant', covers_video: true, public_use_allowed: false,
+    });
+  });
+
+  test('a retained refusal reads as such, with its reason; a plain Missing row does not', async () => {
+    const items = [
+      {
+        athlete_id: 'ath-r', athlete_name: 'Retained Athlete', consent_ok: false, retained_refusal: true, guardian_count: 1, missing_guardian_count: 0,
+        per_guardian: [guardian('p-r', 'Ray Current', { status: 'signed', consented: true, covers_video: true, public_use_allowed: false })],
+      },
+      ITEMS[2],
+    ];
+    global.fetch = jest.fn().mockResolvedValue(jsonResponse({ ok: true, items })) as unknown as typeof fetch;
+    render(<AthleteConsentAuditPage />);
+    await screen.findByText('Retained Athlete');
+
+    const retained = rowOf('Retained Athlete');
+    expect(within(retained).getByText('1/1 consented')).toBeInTheDocument();
+    expect(within(retained).getByText('Missing: a former guardian’s no stands').closest('.badge')?.className).toContain('badge--restricted');
+    expect(within(retained).getByText(/A former guardian, whose account was deleted, did not consent\./)).toBeInTheDocument();
+
+    const plain = rowOf('Partial Athlete');
+    expect(within(plain).getByText('Missing')).toBeInTheDocument();
+    expect(within(plain).queryByText(/former guardian/)).not.toBeInTheDocument();
+  });
+});
