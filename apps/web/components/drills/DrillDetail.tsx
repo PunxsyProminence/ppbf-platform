@@ -266,9 +266,9 @@ export default function DrillDetail({ view, audience, actions, looksRight, focus
         <section className={SECTION}>
           <Heading mark={field('cues')}>Coaching cues</Heading>
           <ul className="flex flex-wrap gap-[var(--s2)]">
-            {view.cues.map((cue) => (
+            {view.cues.map((cue, index) => (
               <li
-                key={`${view.id}-cue-${cue}`}
+                key={`${view.id}-cue-${index}-${cue}`}
                 className={`rounded-[var(--r-sm)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] px-[var(--s3)] py-[var(--s2)] text-[length:var(--t-xs)] ${KIOSK_TEXT} text-[color:var(--bone-300)] ${CARD_INK}`}
               >
                 {cue}

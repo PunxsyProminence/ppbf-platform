@@ -46,6 +46,16 @@ export default function CoachInstructionPanel({
             gym&apos;s own wording.
           </p>
         )}
+        {opened?.state === 'gym_written' && opened.gymCues && (
+          <div>
+            <p className="t-label">Cues</p>
+            <ul className="t-body list-disc space-y-[var(--s1)] pl-[var(--s5)] text-[color:var(--bone-300)]">
+              {opened.gymCues.map((cue, index) => (
+                <li key={`${index}-${cue}`}>{cue}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {opened?.state === 'no_drill' && (
           <p className="t-body text-[color:var(--bone-300)]">
             This work was issued before drills were linked to assignments, so no drill is linked to it.
