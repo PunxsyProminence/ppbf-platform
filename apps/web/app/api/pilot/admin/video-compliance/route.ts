@@ -8,6 +8,7 @@ import { getPilotVideoSasUrl } from '@/src/server/pilot/blob';
 import { assertGuardianMediaConsent, assertGuardianMediaConsentWithClient, assertNewPublicationConsentPath, GuardianConsentMissingError } from '@/src/server/pilot/guardianConsent';
 import { hiddenNotFound, jsonError, requirePrincipal, requireRole } from '@/src/server/pilot/http';
 import {
+  assertVideoStillPublishable,
   decidePublicationCompliance,
   getLatestPublicationCheck,
   getOrganizationPublications,
@@ -435,8 +436,11 @@ export async function POST(request: NextRequest) {
     // it cannot clear footage attributed to nobody (audit CL-B4) -- nor footage
     // whose attribution cannot be read at all. Reject and request_changes
     // publish nothing and stay open, so the item can still leave the queue.
+    // Read once for approve; its release state is checked after consent below.
+    let approveVideoStatus: string | null = null;
     if (decision === 'approve') {
       const videoSession = await getVideoSessionById(principal.organizationId, publication.video_session_id);
+      approveVideoStatus = videoSession?.status ?? null;
       if (!videoSession?.athlete_id) {
         throw new ConflictError("This video isn't linked to an athlete, so it can't be published. Link it to an athlete in Video Analysis first.", 'VIDEO_NOT_ATTRIBUTED');
       }
@@ -476,6 +480,17 @@ export async function POST(request: NextRequest) {
           await assertGuardianMediaConsent(principal.organizationId, publication.athlete_id);
           await assertConsentCoversVideo(principal.organizationId, publication.athlete_id);
         }
+        // VIDPRIV-1 10B-F8: approval clears footage for publication, so it
+        // has to be released ('ready') Film Study media, the predicate publish
+        // holds; unscanned or quarantined footage is never approved. After the
+        // consent checks, so a consent refusal is still audited as one. The
+        // full check (teaching footage too) runs again inside the transaction.
+        if (approveVideoStatus !== 'ready') {
+          throw new ConflictError(
+            "This video is no longer released for viewing, so it can't be published. Check its status in Video Analysis.",
+            'VIDEO_NOT_PUBLISHABLE',
+          );
+        }
       }
 
       // CAS-guarded status transition AND its compliance-check record, as one
@@ -508,6 +523,8 @@ export async function POST(request: NextRequest) {
               await assertGuardianMediaConsentWithClient(client, principal.organizationId, publication.athlete_id);
               await assertConsentCoversVideo(principal.organizationId, publication.athlete_id, client);
             }
+            // After the guardian reads, the lock order publish keeps.
+            await assertVideoStillPublishable(client, principal.organizationId, publication.video_session_id);
           }
           : undefined,
       });
