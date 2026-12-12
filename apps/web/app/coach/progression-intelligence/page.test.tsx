@@ -2239,6 +2239,30 @@ describe('A-FIN-06: a coach cancels open assigned work', () => {
     expect(writes(sent)).toHaveLength(0);
   });
 
+  test('WATCHED-1: a save whose first answer was lost closes the form, re-reads the list and says the later changes were not saved', async () => {
+    const sent: Sent[] = [];
+    const { fetchMock } = gymServer(sent, { assignments: [ASSIGNED] });
+    const reused = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/api/pilot/progression/completions') && init?.method === 'POST'
+        ? failed(409, { error: 'That save was already made.', code: 'COMPLETION_KEY_REUSED' })
+        : fetchMock(input, init),
+    );
+    await renderWithAthlete(reused);
+    await screen.findByRole('heading', { name: 'Assigned Drills (1)' });
+    await click(screen.getByRole('button', { name: 'Log what I watched: Jab return' }));
+    fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: 'later note' } });
+    const readsBefore = listReads(sent).length;
+    await click(screen.getByRole('button', { name: 'Save as verified' }));
+    expect(screen.queryByTestId('watched-form')).toBeNull();
+    expect((await screen.findByTestId('watched-saved-earlier')).textContent).toBe(
+      'This was already saved the first time. Changes you made after that were not saved.',
+    );
+    expect(listReads(sent).length).toBeGreaterThan(readsBefore);
+    // Opening the form again clears the line.
+    await click(screen.getByRole('button', { name: 'Log what I watched: Jab return' }));
+    expect(screen.queryByTestId('watched-saved-earlier')).toBeNull();
+  });
+
   test('WATCHED-1: a refused save says why and leaves the form open', async () => {
     const sent: Sent[] = [];
     const { fetchMock } = gymServer(sent, { assignments: [ASSIGNED] });

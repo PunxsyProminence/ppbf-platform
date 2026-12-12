@@ -394,6 +394,7 @@ export default function CoachProgressionIntelligencePage() {
   // made when the form opens so a double tap or retry is the same save.
   const [ownAthleteId, setOwnAthleteId] = useState<string | null>(null);
   const [watched, setWatched] = useState<{ assignmentId: string; reps: string; notes: string; key: string } | null>(null);
+  const [watchedSavedEarlier, setWatchedSavedEarlier] = useState<string | null>(null);
   const [watchedFailure, setWatchedFailure] = useState<{ assignmentId: string; message: string } | null>(null);
   // One drill's instruction open at a time, from the assign form or from an
   // assigned drill. Reading only: every read behind it is a GET (W-D4B).
@@ -445,6 +446,7 @@ export default function CoachProgressionIntelligencePage() {
     setCancelNotice('');
     setWatched(null);
     setWatchedFailure(null);
+    setWatchedSavedEarlier(null);
     // 21C-F1: text typed for one athlete is never left to be saved on the next. Both forms close
     // and empty. A save already in flight lands on the athlete it started for (handleCreateGap).
     setShowGapForm(false);
@@ -887,6 +889,7 @@ export default function CoachProgressionIntelligencePage() {
     }
     setBusy(true);
     setWatchedFailure(null);
+    setWatchedSavedEarlier(null);
     try {
       const res = await fetch(`${apiBase()}/api/pilot/progression/completions`, {
         credentials: 'include',
@@ -905,9 +908,13 @@ export default function CoachProgressionIntelligencePage() {
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
         // The first save may have landed with its answer lost: show what is stored.
-        if (err.code === 'COMPLETION_KEY_REUSED' && selectedAthleteRef.current === athleteId) {
+        if (err.code === 'COMPLETION_KEY_REUSED') {
+          if (selectedAthleteRef.current !== athleteId) return;
+          // The form closes, so the line is drawn on the card, outside it.
           setWatched(null);
+          setWatchedSavedEarlier(assignmentId);
           await reloadAthleteData(athleteId);
+          return;
         }
         throw new Error(err.error || 'Not saved. Try again.');
       }
@@ -1827,6 +1834,12 @@ export default function CoachProgressionIntelligencePage() {
                                 </div>
                               </div>
                             ) : (
+                              <>
+                              {watchedSavedEarlier === assignment.assignment_id && (
+                                <p role="status" className="t-body" data-testid="watched-saved-earlier">
+                                  This was already saved the first time. Changes you made after that were not saved.
+                                </p>
+                              )}
                               <button
                                 type="button"
                                 className="btn btn--ghost"
@@ -1834,11 +1847,13 @@ export default function CoachProgressionIntelligencePage() {
                                 aria-label={`Log what I watched: ${assignmentName}`}
                                 onClick={() => {
                                   setWatchedFailure(null);
+                                  setWatchedSavedEarlier(null);
                                   setWatched({ assignmentId: assignment.assignment_id, reps: '', notes: '', key: typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : '' });
                                 }}
                               >
                                 Log what I watched
                               </button>
+                              </>
                             )}
                           </div>
                         )}
