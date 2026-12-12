@@ -1149,6 +1149,7 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
     const starts: Array<Record<string, unknown>> = [];
     const patches: Array<Record<string, unknown>> = [];
     let started = false;
+    let failedOnce = false;
     let closed = false;
     const responses = [...(opts.startResponses ?? [{ ok: true, body: { item: EXECUTION } }])];
     const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1166,7 +1167,11 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
         return { ok: reply.ok, status: reply.status, json: async () => reply.body } as Response;
       }
       if (url.includes('/intervention-executions')) {
-        if ((started && opts.rowsAfterStart === 'fail') || (closed && opts.rereadFails)) {
+        if (started && opts.rowsAfterStart === 'fail' && !failedOnce) {
+          failedOnce = true;
+          return { ok: false, status: 500, json: async () => ({}) } as Response;
+        }
+        if (closed && opts.rereadFails) {
           return { ok: false, status: 500, json: async () => ({}) } as Response;
         }
         const items = [closed ? { ...EXECUTION, status: 'completed' } : EXECUTION];
@@ -1291,7 +1296,8 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
     await clickButton('Close out');
     await change('Notes', 'my notes');
     await press('Record close-out');
-    expect(screen.getByRole('alert').textContent).toContain('Your close-out was not saved.');
+    expect(screen.getByRole('alert').textContent).toContain('Your close-out was not saved: the run changed after you opened this form.');
+    expect(screen.getByRole('alert').textContent).toContain('open Close out again');
     expect(valueOf('Notes')).toBe('my notes');
     expect(screen.getByRole('button', { name: 'Record close-out' })).toBeTruthy();
   });
@@ -1303,6 +1309,18 @@ describe('INTERV-1 PR a: picker, start key, saved close-out', () => {
     await pick('ath-1', 'p-mine');
     await clickButton('Start execution');
     expect(document.body.textContent).toContain('This start was already recorded by your earlier try, so no new run was made.');
+  });
+
+  test('a replayed start whose re-read fails keeps its notice through Retry', async () => {
+    const s = server({ rowsAfterStart: 'fail', startResponses: [{ ok: true, body: { item: EXECUTION, replayed: true } }] });
+    global.fetch = s.fetchMock;
+    await openPage();
+    await pick('ath-1', 'p-mine');
+    await clickButton('Start execution');
+    expect(screen.getByRole('alert').textContent).toContain('Saved');
+    await clickButton('Retry');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.body.textContent).toContain('no new run was made');
   });
 
   test('a first start is not called a replay', async () => {

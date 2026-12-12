@@ -378,7 +378,6 @@ export default function InterventionExecutionsPage() {
   };
 
   const retryRead = () => {
-    setNotice(null);
     void reload()
       .then(() => setErrorMessage(null))
       // A close that was refused stays "not saved" through a failed Retry:
@@ -429,7 +428,10 @@ export default function InterventionExecutionsPage() {
             setErrorMessage(null);
             setNotice(ALREADY_CLOSED);
           } else {
-            setErrorMessage(`Your close-out was not saved. ${err.error || `Close failed (${response.status})`}`);
+            // The form keeps the version it opened on, on purpose: saving it
+            // again would overwrite what changed. So say what to do.
+            setErrorMessage('Your close-out was not saved: the run changed after you opened this form. '
+              + 'What you typed is still below. Copy it, press Cancel, then open Close out again to see the run as it stands.');
           }
           return;
         }
