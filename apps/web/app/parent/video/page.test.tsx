@@ -268,3 +268,188 @@ test('picking a child never draws "No film yet" before that child\'s film is rea
   // "No film yet" was drawn once, after the answer, and never taken back.
   expect(takenOff.some((text) => text.includes('No film yet'))).toBe(false);
 });
+
+// VIDPRIV-1. A test that awaits only sees the settled page; the bug in 10E-F9
+// lives in one commit. React's Profiler calls onRender during each commit,
+// with the DOM of that commit in place, so every commit is checked.
+describe('one child\'s round is never drawn under another child\'s name, nor a stale round over the chosen one', () => {
+  const PLAYBACK_B = {
+    stream_url: 'https://example.invalid/stream-b',
+    title: 'Pad work round 1',
+    coach_notes: [{ text: 'Feet set before the jab.', coach_name: 'Coach Jane', noted_at: '2026-07-31T14:00:00.000Z' }],
+  };
+  const VIDEO_B = { ...VIDEO, video_session_id: 'vid-2', title: 'Pad work round 1', file_name: 'pads1.mp4' };
+  const JORDAN_NOTE = 'Guard dropped in round 2. Keep the right hand home.';
+
+  function deferred() {
+    let resolve: (response: Response) => void = () => {};
+    const promise = new Promise<Response>((r) => { resolve = r; });
+    return { promise, resolve };
+  }
+
+  test("switching child never draws the first child's player for even one commit (10E-F9)", async () => {
+    const { Profiler } = await import('react');
+    global.fetch = mockFetch({
+      '/athletes/list': () => jsonOk({ items: [CHILD, SECOND_CHILD] }),
+      'athlete_id=athlete-002': () => jsonOk({ items: [] }),
+    }) as unknown as typeof fetch;
+    const commits: string[] = [];
+    render(
+      <Profiler id="parent-video" onRender={() => { commits.push(document.body.textContent ?? ''); }}>
+        <ParentVideoPage />
+      </Profiler>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan Doe' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    await screen.findByText(JORDAN_NOTE);
+
+    commits.length = 0;
+    fireEvent.click(screen.getByRole('button', { name: 'Riley Doe' }));
+    await screen.findByText("Riley Doe's Film");
+
+    const underRiley = commits.filter((text) => text.includes("Riley Doe's Film"));
+    expect(underRiley.length).toBeGreaterThan(0);
+    for (const text of underRiley) {
+      expect(text).not.toContain(JORDAN_NOTE);
+      expect(text).not.toContain('Coach notes');
+    }
+  });
+
+  test('of two rounds opened in turn, a late answer for the first never replaces the second (10E-F5)', async () => {
+    const first = deferred();
+    const second = deferred();
+    global.fetch = mockFetch({
+      'athlete_id=athlete-001': () => jsonOk({ items: [VIDEO, VIDEO_B] }),
+      '/api/pilot/video/vid-1': () => first.promise,
+      '/api/pilot/video/vid-2': () => second.promise,
+    }) as unknown as typeof fetch;
+
+    render(<ParentVideoPage />);
+    const [playA, playB] = await screen.findAllByRole('button', { name: 'Play' });
+    fireEvent.click(playA);
+    fireEvent.click(playB);
+
+    await act(async () => { second.resolve(jsonOk(PLAYBACK_B)); });
+    await screen.findByText('Feet set before the jab.');
+    await act(async () => { first.resolve(jsonOk(PLAYBACK)); });
+
+    expect(screen.getByText('Feet set before the jab.')).toBeTruthy();
+    expect(screen.queryByText(JORDAN_NOTE)).toBeNull();
+    expect(document.querySelector('video')?.getAttribute('src')).toBe(PLAYBACK_B.stream_url);
+  });
+
+  test('a round that answers late after switching away and back (A, B, A) is never drawn', async () => {
+    const late = deferred();
+    global.fetch = mockFetch({
+      '/athletes/list': () => jsonOk({ items: [CHILD, SECOND_CHILD] }),
+      'athlete_id=athlete-002': () => jsonOk({ items: [] }),
+      '/api/pilot/video/vid-1': () => late.promise,
+    }) as unknown as typeof fetch;
+
+    render(<ParentVideoPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan Doe' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Riley Doe' }));
+    await screen.findByText("Riley Doe's Film");
+    fireEvent.click(screen.getByRole('button', { name: 'Jordan Doe' }));
+    await screen.findByText("Jordan Doe's Film");
+    await screen.findByRole('button', { name: 'Play' });
+
+    await act(async () => { late.resolve(jsonOk(PLAYBACK)); });
+
+    // The guardian left that tap behind; the player opens only when asked again.
+    expect(screen.queryByText('Coach notes')).toBeNull();
+    expect(screen.queryByText(JORDAN_NOTE)).toBeNull();
+    expect((screen.getByRole('button', { name: 'Play' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test('a round closed before its answer lands stays closed', async () => {
+    const first = deferred();
+    let calls = 0;
+    global.fetch = mockFetch({
+      '/api/pilot/video/vid-1': () => { calls += 1; return calls === 1 ? jsonOk(PLAYBACK) : first.promise; },
+    }) as unknown as typeof fetch;
+
+    render(<ParentVideoPage />);
+    // Open once so there is a Close button, then tap Play again and Close
+    // before that second answer lands.
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    await screen.findByText(JORDAN_NOTE);
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText('Coach notes')).toBeNull();
+
+    await act(async () => { first.resolve(jsonOk(PLAYBACK)); });
+
+    expect(screen.queryByText('Coach notes')).toBeNull();
+  });
+
+  const REFUSAL = 'A guardian has withdrawn consent for this video.';
+  const refused = () => ({ ok: false, status: 409, json: async () => ({ error: REFUSAL }) } as Response);
+
+  test("one child's refusal is never drawn under the other child's name, in any commit", async () => {
+    const { Profiler } = await import('react');
+    global.fetch = mockFetch({
+      '/athletes/list': () => jsonOk({ items: [CHILD, SECOND_CHILD] }),
+      'athlete_id=athlete-002': () => jsonOk({ items: [] }),
+      '/api/pilot/video/vid-1': () => refused(),
+    }) as unknown as typeof fetch;
+    const commits: string[] = [];
+    render(
+      <Profiler id="parent-video" onRender={() => { commits.push(document.body.textContent ?? ''); }}>
+        <ParentVideoPage />
+      </Profiler>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan Doe' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    await screen.findByText(REFUSAL);
+
+    commits.length = 0;
+    fireEvent.click(screen.getByRole('button', { name: 'Riley Doe' }));
+    await screen.findByText("Riley Doe's Film");
+
+    const underRiley = commits.filter((text) => text.includes("Riley Doe's Film"));
+    expect(underRiley.length).toBeGreaterThan(0);
+    for (const text of underRiley) expect(text).not.toContain(REFUSAL);
+  });
+
+  test("a newer tap clears an older tap's refusal", async () => {
+    const second = deferred();
+    global.fetch = mockFetch({
+      'athlete_id=athlete-001': () => jsonOk({ items: [VIDEO, VIDEO_B] }),
+      '/api/pilot/video/vid-1': () => refused(),
+      '/api/pilot/video/vid-2': () => second.promise,
+    }) as unknown as typeof fetch;
+
+    render(<ParentVideoPage />);
+    const [playA, playB] = await screen.findAllByRole('button', { name: 'Play' });
+    fireEvent.click(playA);
+    await screen.findByText(REFUSAL);
+    fireEvent.click(playB);
+    await act(async () => { second.resolve(jsonOk(PLAYBACK_B)); });
+
+    await screen.findByText('Feet set before the jab.');
+    expect(screen.queryByText(REFUSAL)).toBeNull();
+  });
+
+  test('Close does not hide a consent refusal for the latest tap', async () => {
+    const second = deferred();
+    global.fetch = mockFetch({
+      'athlete_id=athlete-001': () => jsonOk({ items: [VIDEO, VIDEO_B] }),
+      '/api/pilot/video/vid-2': () => second.promise,
+    }) as unknown as typeof fetch;
+
+    render(<ParentVideoPage />);
+    const [playA, playB] = await screen.findAllByRole('button', { name: 'Play' });
+    fireEvent.click(playA);
+    await screen.findByText(JORDAN_NOTE);
+    fireEvent.click(playB);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await act(async () => { second.resolve(refused()); });
+
+    expect(screen.getByText(REFUSAL)).toBeTruthy();
+    expect(screen.queryByText('Coach notes')).toBeNull();
+  });
+});
