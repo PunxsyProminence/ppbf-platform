@@ -3,10 +3,10 @@ import { assertVideoIsFilmStudyMedia } from '@/src/server/pilot/videoDestination
 
 import {
   assertActorCanAccessAthlete,
-  athleteIdsForCoach,
   isOrganizationAdminRole,
 } from '@/src/server/pilot/access';
 import type { PilotPrincipal } from '@/src/server/pilot/auth';
+import { organizationActionableRoster } from '@/src/server/pilot/coachAthleteRoster';
 import {
   createPublication,
   getOrganizationPublications,
@@ -35,14 +35,14 @@ export const runtime = 'nodejs';
  *                               deliberate reach into a departed coach's
  *                               drafts (owner decision, 2026-08-14).
  *
- *   coach                       Scoped to athleteIdsForCoach: coach of record
- *                               plus coverage grants that have started and not
- *                               expired. Evaluated per request against
- *                               coach_coverage's own now() predicates, so a
- *                               lapsed grant -- or one ended early by
- *                               revokeCoachCoverage -- stops admitting on the
- *                               very next call, with nothing cached in
- *                               between.
+ *   coach                       Every live athlete of the coach's own
+ *                               organization (organizationActionableRoster,
+ *                               the readiness board's list): a coach's reach
+ *                               is the whole gym (OD-2026-10-11-007, issue
+ *                               #1480; COACHREACH-1). Still a LIST, read per
+ *                               request, not "no filter": an empty gym binds
+ *                               `[]` and reads nothing, and the admin arm
+ *                               above stays the one unscoped arm.
  *
  *   anything else               Empty scope. Nothing else is admitted by the
  *                               requireRole gate below today; if a role is
@@ -56,7 +56,7 @@ async function readableAthleteScope(principal: PilotPrincipal): Promise<readonly
   }
 
   if (principal.role === 'coach') {
-    return athleteIdsForCoach(principal.organizationId, principal.accountId);
+    return (await organizationActionableRoster(principal.organizationId)).map((athlete) => athlete.athlete_id);
   }
 
   return [];
@@ -77,20 +77,21 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid limit parameter' }, { status: 400 });
     }
 
-    // THIS LIST IS THE SAME FOOTAGE THE VIDEO LIST SCOPES, SO IT SCOPES TOO.
+    // THIS LIST IS THE SAME FOOTAGE THE VIDEO LIST SHOWS, SO IT HAS THE SAME
+    // READERS.
     //
-    // This read was `where organization_id = $1` and nothing else, for every
-    // allowed role. Its sibling GET /api/pilot/video/list narrows a coach's
-    // view of the SAME video sessions in SQL to the athletes on that coach's
-    // roster -- so a coach who is refused a minor's video row could still read
-    // that video's publication here: publication_id, video_session_id,
+    // A publication carries a video's publication_id, video_session_id,
     // athlete_id, title, description, and the status and
     // compliance_check_status that say where a child's footage stands in the
-    // consent and compliance workflow.
+    // consent and compliance workflow. Its sibling GET /api/pilot/video/list
+    // shows a coach the videos of every live athlete of their gym
+    // (COACHREACH-1 PR a), and the publish picker on the same page draws from
+    // it, so this list reaches the same athletes: a coach sees every draft
+    // made from those videos, not only their own athletes'.
     //
-    // The scope is applied as a predicate on the statement rather than to the
-    // rows it returns: an unreachable child's record is never fetched, so
-    // there is nothing here for a later refactor to forget to drop.
+    // The scope is still applied as a predicate on the statement rather than
+    // to the rows it returns: a row outside it is never fetched, so there is
+    // nothing here for a later refactor to forget to drop.
     const athleteIds = await readableAthleteScope(principal);
 
     const publications = await getOrganizationPublications(principal.organizationId, {
@@ -99,8 +100,10 @@ export async function GET(request: NextRequest) {
       limit,
       athleteIds,
       // A coach's own submissions stay on their list whatever the athlete
-      // (issue #1480 PR B): they may draft for any athlete of the gym, and
-      // "my athletes" alone would hide those drafts from their author.
+      // (issue #1480 PR B). With a whole-gym scope this adds no row for a live
+      // athlete, and a deleted athlete's row is dropped by the read's own
+      // deleted-athlete filter; kept so an author never loses their own draft
+      // (COACHREACH-1 PR b, Q1 = A).
       orSubmittedBy: principal.role === 'coach' ? principal.accountId : undefined,
     });
 
@@ -109,10 +112,10 @@ export async function GET(request: NextRequest) {
     // (publish/route.ts, assertConsentCoversVideo); the takedown retracts only
     // what is published, so the row would still read "ready". Asked only for
     // those rows, and only for athletes in this caller's own scope
-    // (athleteIds: every athlete for an org admin, a coach's reachable ones).
-    // Those are athletes whose playback refusal already tells the caller the
-    // same thing (videoPlaybackConsent.ts), so nothing new is learned. A
-    // coach's own draft for an athlete outside their reach (orSubmittedBy)
+    // (athleteIds: every athlete for an org admin, every live athlete of the
+    // gym for a coach). Those are athletes whose playback refusal already
+    // tells the caller the same thing (videoPlaybackConsent.ts), so nothing
+    // new is learned. A coach's own draft outside that scope (orSubmittedBy)
     // gets no mark: playback answers not-found there, and for an adult the
     // publish refusal names no withdrawal (review finding on #2539). A consent
     // fault fails the read, as a consent read must, rather than answering

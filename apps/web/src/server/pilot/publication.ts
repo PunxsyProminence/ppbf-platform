@@ -582,13 +582,14 @@ export async function getResearchLibrary(
  *              already is that role's per-athlete gate, and the console must
  *              reach a departed coach's drafts (owner decision, 2026-08-14).
  *
- *   []         a real scope that matches nothing. A coach whose last coverage
- *              grant lapsed reaches nobody, and that has to read as "nothing",
- *              never as "unfiltered".
+ *   []         a real scope that matches nothing. A gym with no live athlete
+ *              reaches nobody, and that has to read as "nothing", never as
+ *              "unfiltered".
  *
- * Callers derive the set from the codebase's own reachability contract
- * (athleteIdsForCoach / accessibleAthleteIds in access.ts) so coverage expiry
- * and revocation are honoured live, per request, from one definition.
+ * The one caller (publications/create GET) passes a coach every live athlete
+ * of their own organization (organizationActionableRoster in
+ * coachAthleteRoster.ts): a coach's reach is the whole gym
+ * (OD-2026-10-11-007, issue #1480; COACHREACH-1 PR b).
  */
 export async function getOrganizationPublications(
   organizationId: string,
@@ -598,11 +599,10 @@ export async function getOrganizationPublications(
     limit?: number;
     athleteIds?: readonly string[];
     /* With athleteIds: ALSO the rows this account submitted, whatever the
-       athlete. A coach's list is "my athletes" (OD-2026-10-11-007: "my
-       athletes" lists keep working), but since issue #1480 a coach may draft a
-       publication for any athlete of the gym, and their own draft must not
-       vanish from their own list (Overwatch, #1480 PR B; the same reasoning
-       as the coach-cards list). Still inside the organization and the
+       athlete, so an author never loses their own draft (Overwatch, #1480 PR
+       B). Since a coach's scope became every live athlete of the gym
+       (COACHREACH-1 PR b) it adds no row for a live athlete; kept by
+       Overwatch's ruling (Q1 = A). Still inside the organization and the
        deleted-athlete rule above. Ignored without athleteIds. */
     orSubmittedBy?: string;
   },
