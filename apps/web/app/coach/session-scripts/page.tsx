@@ -382,12 +382,21 @@ function CoachSessionScripts() {
     })();
   }, [openScript]);
 
+  // A save, review or bring-back answer takes over the panel (RUNS-1 PR b, fix 0; Codex on #2647).
+  // Any open still in flight is dropped, the panel is not a past version, and the history is read
+  // again for the plan now shown, under the new sequence: dropping the old read without starting a
+  // new one left "Past deliveries" loading for good.
+  const takeOverPanel = useCallback((scriptId: string | null) => {
+    openSeq.current += 1;
+    const seq = openSeq.current;
+    setPastVersion(false);
+    if (scriptId !== null) void loadDeliveries(scriptId, () => openSeq.current === seq);
+  }, [loadDeliveries]);
+
   const planSaved = useCallback((outcome: SessionScriptEditOutcome | null, saved: ScriptDetail | null, because?: SessionScriptEditBecause) => {
     setEditing(false);
-    // What a save shows is the current plan: any open still in flight is dropped, and the panel is
-    // never left marked as a past version.
-    openSeq.current += 1;
-    setPastVersion(false);
+    // What a save shows is the current plan (takeOverPanel), its history read again.
+    takeOverPanel(outcome === null || saved === null ? null : saved.script_id);
     if (outcome === null || saved === null) {
       // Saved, but what was saved did not arrive. The plan on screen is the one
       // from before the save, so it is closed rather than shown as current.
@@ -416,8 +425,7 @@ function CoachSessionScripts() {
         : 'Saved.',
     );
     void load();
-    if (outcome === 'new_version') void loadDeliveries(saved.script_id);
-  }, [load, loadDeliveries]);
+  }, [load, takeOverPanel]);
 
   // Retire the open plan, or bring a retired one back. The plan is kept either
   // way: retired only leaves it out of the list. Sent in the state this screen
@@ -446,8 +454,7 @@ function CoachSessionScripts() {
       if (response.ok) {
         void load();
         if (!retired && payload?.script) {
-          openSeq.current += 1;
-          setPastVersion(false);
+          takeOverPanel(payload.script.script_id);
           setDetail(payload.script);
           setLiveNotice('');
           setEditNotice('This plan is back in the list.');
@@ -472,7 +479,7 @@ function CoachSessionScripts() {
       retireInFlight.current = false;
       setSaving(false);
     }
-  }, [load]);
+  }, [load, takeOverPanel]);
 
   // Mark the open draft reviewed. Shares the retire guard: both change where
   // the plan stands, and one press at a time.
@@ -499,8 +506,7 @@ function CoachSessionScripts() {
       if (response.ok) {
         void load();
         if (payload?.script) {
-          openSeq.current += 1;
-          setPastVersion(false);
+          takeOverPanel(payload.script.script_id);
           setDetail(payload.script);
           setLiveNotice('');
           setEditNotice(`${plan.name} is marked coach reviewed.`);
@@ -521,7 +527,7 @@ function CoachSessionScripts() {
       retireInFlight.current = false;
       setSaving(false);
     }
-  }, [load]);
+  }, [load, takeOverPanel]);
 
   return (
     /* data-surface="kiosk" -- Law 5, the app's one-attribute device for a

@@ -22,7 +22,7 @@ import { formatGymDay, gymDayIso } from '@/src/lib/gymTime';
  * while a save is in flight, so a double tap writes one entry. A failed read says so and is never
  * "no entries". A save whose answer is lost may have been written, so it never says "nothing was
  * saved": it reads the list again. Older pages follow the server's own cursor, never a row this panel
- * added, and never a hidden one: after Remove the last entry still shown takes its place.
+ * added; the route pages from that row's own time and id even after it was removed.
  * ResetEntries.tsx's pattern (RESET-1c), copied, but for that.
  */
 
@@ -39,9 +39,11 @@ type Entry = {
   author_name: string;
   own: boolean;
 };
+// The route's own place in the list (`next`) and the day of the last entry it sent.
+type Cursor = { token: string; observed_on: string };
 type Read =
   | { state: 'loading' }
-  | { state: 'loaded'; words: Words; textMax: number; entries: Entry[]; more: boolean; cursor: Entry | null }
+  | { state: 'loaded'; words: Words; textMax: number; entries: Entry[]; more: boolean; cursor: Cursor | null }
   | { state: 'not_shown' }
   | { state: 'unavailable' };
 
@@ -69,6 +71,11 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
   const [removing, setRemoving] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
 
+  const cursorOf = (next: unknown, listed: Entry[]): Cursor | null => {
+    const last = listed[listed.length - 1];
+    return typeof next === 'string' && last ? { token: next, observed_on: last.observed_on } : null;
+  };
+
   async function page(before?: string): Promise<Read> {
     const response = await fetch(`${base}?athleteId=${encodeURIComponent(athleteId)}${before ? `&before=${encodeURIComponent(before)}` : ''}`, { credentials: 'include' });
     // The route answers an athlete the caller may not reach exactly as one that does not exist.
@@ -83,7 +90,7 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
     if (!entries.every((entry) => isEntry(entry, athleteId))) return { state: 'unavailable' };
     const textMax = typeof payload.text_max === 'number' ? payload.text_max : 500;
     const listed = entries as Entry[];
-    return { state: 'loaded', words: { moment, looked }, textMax, entries: listed, more: payload.more === true, cursor: listed[listed.length - 1] ?? null };
+    return { state: 'loaded', words: { moment, looked }, textMax, entries: listed, more: payload.more === true, cursor: cursorOf(payload.next, listed) };
   }
 
   useEffect(() => {
@@ -157,23 +164,11 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
       if (next.state === 'loaded') setHeld((now) => (now && now.athleteId === athleteId ? { athleteId, read: next } : now));
       return;
     }
-    // A hidden entry is not a cursor the route will page from (it answers as an unknown id), so
-    // the last entry still shown takes its place. With none left and older entries unread, the
-    // first page is read again: the server now lists only entries that are still there.
-    if (read.state === 'loaded' && read.more && read.entries.every((e) => e.entry_id === entryId)) {
-      const next = await page().catch((): Read => ({ state: 'unavailable' }));
-      if (next.state === 'loaded') {
-        setHeld((now) => (now && now.athleteId === athleteId ? { athleteId, read: next } : now));
-        return;
-      }
-      setRefusal('Removed. Older entries could not be read just now; open this athlete’s book again to see them.');
-    }
-    setHeld((now) => {
-      if (!now || now.athleteId !== athleteId || now.read.state !== 'loaded') return now;
-      const entries = now.read.entries.filter((e) => e.entry_id !== entryId);
-      const cursor = now.read.cursor?.entry_id === entryId ? entries[entries.length - 1] ?? null : now.read.cursor;
-      return { athleteId, read: { ...now.read, entries, cursor } };
-    });
+    // The route pages from an entry's own time and id whether or not it was removed since, so the
+    // cursor stays as the server sent it. With none left and older entries unread, "Show older" is next.
+    setHeld((now) => (now && now.athleteId === athleteId && now.read.state === 'loaded'
+      ? { athleteId, read: { ...now.read, entries: now.read.entries.filter((e) => e.entry_id !== entryId) } }
+      : now));
   });
 
   const older = (cursor: string) => hold('older', async () => {
@@ -281,7 +276,7 @@ export default function ConfidenceEntries({ athleteId }: { athleteId: string }) 
           </ul>
         )}
         {more && cursor !== null ? (
-          <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={busy !== null} onClick={() => void older(cursor.entry_id)}>
+          <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={busy !== null} onClick={() => void older(cursor.token)}>
             {busy === 'older' ? 'Loading…' : 'Show older confidence entries'}
           </button>
         ) : null}

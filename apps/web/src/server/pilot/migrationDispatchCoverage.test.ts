@@ -550,5 +550,10 @@ describe('every migration is dispatchable and in the rebuild path', () => {
     // uq_pilot_coach_observations_org_note_athlete, which family-message-reads
     // creates; its SQL refuses to run without it.
     expect(at('barrier-report-handled-marks')).toBeGreaterThan(at('family-message-reads'));
+    // session-run-blocks-done keys its rows into pilot.session_script_runs and
+    // pilot.session_script_blocks (session-scripts) and settles with the run
+    // states run-state adds; its SQL refuses to run without the tables.
+    expect(at('session-run-blocks-done')).toBeGreaterThan(at('session-scripts'));
+    expect(at('session-run-blocks-done')).toBeGreaterThan(at('session-run-state'));
   });
 });

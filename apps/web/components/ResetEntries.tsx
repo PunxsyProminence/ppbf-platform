@@ -144,9 +144,18 @@ export default function ResetEntries({ athleteId }: { athleteId: string }) {
   });
 
   const remove = (entryId: string) => hold('remove', async () => {
-    const response = await fetch(`${base}?entryId=${encodeURIComponent(entryId)}`, { method: 'DELETE', credentials: 'include' });
-    if (!response.ok) return refusedWith(response);
+    const response = await fetch(`${base}?entryId=${encodeURIComponent(entryId)}`, { method: 'DELETE', credentials: 'include' })
+      .catch(() => null);
+    // A refusal (400, 403, 404) is answered before anything is changed; a lost answer or a 5xx may
+    // come after the entry was hidden, so it never says "nothing was changed": it reads the list again.
+    if (response && !response.ok && response.status < 500) return refusedWith(response);
     setRemoving(null);
+    if (!response || !response.ok) {
+      setRefusal('It is not known whether that was removed. Check the list before removing again.');
+      const next = await page().catch((): Read => ({ state: 'unavailable' }));
+      if (next.state === 'loaded') setHeld((now) => (now && now.athleteId === athleteId ? { athleteId, read: next } : now));
+      return;
+    }
     setHeld((now) => (now && now.athleteId === athleteId && now.read.state === 'loaded'
       ? { athleteId, read: { ...now.read, entries: now.read.entries.filter((e) => e.entry_id !== entryId) } }
       : now));
@@ -220,7 +229,8 @@ export default function ResetEntries({ athleteId }: { athleteId: string }) {
 
         {refusal ? <p role="alert" className="t-body font-semibold text-[color:var(--restricted-ink)]"><span aria-hidden="true">▲ </span>{refusal}</p> : null}
 
-        {entries.length === 0 ? <p className="t-body">No reset entries recorded yet.</p> : (
+        {/* Empty with older entries unread is never "none": "Show older" below reaches them. */}
+        {entries.length === 0 ? (more ? null : <p className="t-body">No reset entries recorded yet.</p>) : (
           <ul className="space-y-[var(--s3)]" aria-label="Reset entries, newest day first">
             {entries.map((entry) => (
               <li key={entry.entry_id} className="space-y-[var(--s1)]">

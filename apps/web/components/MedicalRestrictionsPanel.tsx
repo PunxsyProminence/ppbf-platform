@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { apiBase } from '@/lib/apiBase';
+import { gymDayIso } from '@/src/lib/gymTime';
 import { MEDICAL_RESTRICTION_SOURCE_WORDS } from '@/src/lib/medicalRestrictionWords';
 import { refusalWords } from '@/src/lib/serverRefusalWords';
 import { RestrictedMark } from '@/components/MedicalRestrictionNotice';
@@ -215,24 +216,32 @@ export default function MedicalRestrictionsPanel({
     sent: SentRecord[];
   } | null>(null);
 
-  const read = useCallback(async (forAthlete: string): Promise<StaffRestriction[] | null> => {
+  // The gym day the server worked the shown states out on (the route sends it as `today`).
+  const readOnDay = useRef<string | null>(null);
+  /** `quiet`: a re-read of the athlete already shown, which keeps the list on screen until it answers. */
+  const read = useCallback(async (forAthlete: string, quiet = false): Promise<StaffRestriction[] | null> => {
     shownFor.current = forAthlete;
-    setRows(null);
-    setHiddenCount(0);
-    setReadError(null);
+    if (!quiet) {
+      setRows(null);
+      setHiddenCount(0);
+      setReadError(null);
+      readOnDay.current = null;
+    }
     if (!forAthlete) return null;
     try {
       const response = await fetch(
         `${apiBase()}/api/pilot/coach/medical-restrictions?athlete_id=${encodeURIComponent(forAthlete)}`,
         { method: 'GET', credentials: 'include' },
       );
-      const payload = (await response.json().catch(() => ({}))) as { error?: string; restrictions?: unknown };
+      const payload = (await response.json().catch(() => ({}))) as { error?: string; restrictions?: unknown; today?: unknown };
       if (shownFor.current !== forAthlete) return null;
       if (!response.ok || !Array.isArray(payload.restrictions)) {
         setReadError(refusalWords({ error: payload.error, status: response.status }));
         return null;
       }
       const shown = payload.restrictions.filter(isStaffRestriction);
+      readOnDay.current = typeof payload.today === 'string' ? payload.today : null;
+      setReadError(null);
       setHiddenCount(payload.restrictions.length - shown.length);
       setRows(shown);
       // Said only when no row failed the shape check: a row hidden from this
@@ -264,6 +273,34 @@ export default function MedicalRestrictionsPanel({
     onBusy?.(busy);
   }, [busy, onBusy]);
   useEffect(() => () => onBusy?.(false), [onBusy]);
+
+  /* THE STATE ON TODAY'S GYM DAY (RESTRICT-1, 4D-F6). The route works each
+     row's state out on the gym day it reads, so a panel left open across a
+     start date or a minimum end date kept "Starts later" or "In force" after
+     the day had moved on. The panel reads the list again, quietly, once the
+     gym day is past the day the server read it on (looked at every minute),
+     and whenever the window comes back into focus. The server's day stays the
+     authority: a device clock that is wrong only makes the re-read early or
+     late, never draws a state the server did not send; while the two days
+     differ it reads at most once every ten minutes. Not while a save is out:
+     its own re-read answers for it. */
+  useEffect(() => {
+    if (!athleteId || busy) return;
+    let lastTry = 0;
+    const again = () => {
+      lastTry = Date.now();
+      void read(athleteId, true);
+    };
+    const tick = window.setInterval(() => {
+      const day = gymDayIso();
+      if (day && readOnDay.current && day > readOnDay.current && Date.now() - lastTry >= 10 * 60_000) again();
+    }, 60_000);
+    window.addEventListener('focus', again);
+    return () => {
+      window.clearInterval(tick);
+      window.removeEventListener('focus', again);
+    };
+  }, [athleteId, busy, read]);
 
   const chooseAthlete = (next: string) => {
     setPickedAthlete(next);

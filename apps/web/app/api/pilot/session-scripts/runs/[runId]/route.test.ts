@@ -312,6 +312,41 @@ describe('finish', () => {
     );
   });
 
+  // RUNS-1 (26C-F2): the blocks the coach left ticked reach the finish; the count is theirs.
+  it('passes the ticked blocks through, an empty list included', async () => {
+    await patch({ action: 'finish', blocks_done: ['blk-1', 'blk-3'] });
+    expect(mockFinish).toHaveBeenCalledWith('org-1', 'acct-coach', RUN_ID, expect.objectContaining({
+      blocksDone: ['blk-1', 'blk-3'],
+      blocksCompleted: null,
+    }));
+    mockFinish.mockClear();
+    await patch({ action: 'finish', blocks_done: [] });
+    expect(mockFinish).toHaveBeenCalledWith('org-1', 'acct-coach', RUN_ID, expect.objectContaining({ blocksDone: [] }));
+  });
+
+  it('a finish without ticks sends no blocksDone at all (the typed count stands)', async () => {
+    await patch({ action: 'finish', blocks_completed: 2 });
+    expect(mockFinish.mock.calls[0][3]).not.toHaveProperty('blocksDone');
+  });
+
+  it.each([
+    ['not a list', 'blk-1'],
+    ['an empty id', ['blk-1', ' ']],
+    ['a non-string id', ['blk-1', 7]],
+    ['a repeated id', ['blk-1', 'blk-1']],
+    ['too many ids', Array.from({ length: 201 }, (_, i) => `blk-${i}`)],
+  ])('refuses blocks_done that is %s', async (_label, value) => {
+    const response = await patch({ action: 'finish', blocks_done: value });
+    expect(response.status).toBe(400);
+    expect(mockFinish).not.toHaveBeenCalled();
+  });
+
+  it('refuses ticked blocks and a typed count together', async () => {
+    const response = await patch({ action: 'finish', blocks_done: ['blk-1'], blocks_completed: 1 });
+    expect(response.status).toBe(400);
+    expect(mockFinish).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['blocks_completed', -1],
     ['blocks_completed', 1.5],
