@@ -102,6 +102,29 @@ export interface StartAthleteOnTrackInput {
   startsOn: string;
   /** The coach's per-athlete tick; only read for a flagged track and an athlete under 18 or with no date of birth. */
   loadTickAcknowledged?: boolean;
+  /**
+   * Weeks the coach typed, by track block id, for blocks whose plan has no week
+   * count. Saved only as that athlete's block dates; the plan is never changed.
+   */
+  blockWeeks?: Readonly<Record<string, number>>;
+}
+
+export const MAX_TYPED_BLOCK_WEEKS = 52;
+
+export interface BlockNeedingWeeks {
+  track_block_id: string;
+  block_order: number;
+  title: string;
+}
+
+/** A refusal for blocks with no week count; carries those blocks so the screen can ask for them. */
+export class TrackBlockWeeksNeededError extends ValidationError {
+  constructor(
+    message: string,
+    readonly blocks: BlockNeedingWeeks[],
+  ) {
+    super(message, 'TRACK_BLOCK_WITHOUT_WEEKS');
+  }
 }
 
 export interface StartedTrackBlock {
@@ -126,6 +149,8 @@ export interface StartAthleteOnTrackResult {
 export interface TrackBlockForDates {
   block_order: number;
   weeks: number | null;
+  /** Weeks the coach typed for this block; read only when weeks is null. */
+  typed_weeks?: number | null;
 }
 
 export interface PlannedBlockDates {
@@ -150,14 +175,15 @@ export function planBlockDates(startsOn: string, blocks: readonly TrackBlockForD
   const ordered = [...blocks].sort((a, b) => a.block_order - b.block_order);
   let cursor = Date.parse(`${startsOn}T00:00:00Z`);
   return ordered.map((block) => {
-    if (block.weeks === null || !Number.isInteger(block.weeks) || block.weeks <= 0) {
+    const weeks = block.weeks ?? block.typed_weeks ?? null;
+    if (weeks === null || !Number.isInteger(weeks) || weeks <= 0) {
       throw new ValidationError(
         `Block ${block.block_order} of this plan has no week count yet, so it cannot be dated. Add its weeks first.`,
         'TRACK_BLOCK_WITHOUT_WEEKS',
       );
     }
     const start = cursor;
-    const end = start + (block.weeks * 7 - 1) * DAY_MS;
+    const end = start + (weeks * 7 - 1) * DAY_MS;
     cursor = end + DAY_MS;
     return { block_order: block.block_order, starts_on: dayString(start), ends_on: dayString(end) };
   });
@@ -257,7 +283,36 @@ export async function startAthleteOnTrack(
     if (blockResult.rows.length === 0) {
       throw new ValidationError('This class plan has no blocks to start.', 'TRACK_HAS_NO_BLOCKS');
     }
-    const dates = planBlockDates(input.startsOn, blockResult.rows);
+    // Typed weeks: only for a block the plan left uncounted, whole weeks in range.
+    const typed = input.blockWeeks ?? {};
+    const planIds = new Set(blockResult.rows.map((row) => row.track_block_id));
+    for (const [id, value] of Object.entries(typed)) {
+      const row = blockResult.rows.find((candidate) => candidate.track_block_id === id);
+      if (!planIds.has(id) || !row || row.weeks !== null || !Number.isInteger(value) || value < 1 || value > MAX_TYPED_BLOCK_WEEKS) {
+        throw new ValidationError(
+          `Typed weeks are for blocks with no week count, as whole weeks from 1 to ${MAX_TYPED_BLOCK_WEEKS}.`,
+          'TRACK_WEEKS_NOT_ALLOWED',
+        );
+      }
+    }
+    const needing = blockResult.rows.filter(
+      (row) => (row.weeks === null || !Number.isInteger(row.weeks) || row.weeks <= 0) && typed[row.track_block_id] === undefined,
+    );
+    if (needing.length > 0) {
+      throw new TrackBlockWeeksNeededError(
+        'This plan has blocks with no week count. Type the weeks for each; they are saved on this athlete only.',
+        needing.map((row) => ({
+          track_block_id: row.track_block_id,
+          block_order: row.block_order,
+          title: row.title?.trim() || `Block ${row.block_order}`,
+        })),
+      );
+    }
+    const dates = planBlockDates(
+      input.startsOn,
+      blockResult.rows.map((row) => ({ ...row, typed_weeks: row.weeks === null ? typed[row.track_block_id] ?? null : null })),
+    );
+    const weeksTypedBlocks = blockResult.rows.filter((row) => row.weeks === null).length;
 
     // The same athlete started twice on the same plan on the same day at once
     // must not write twice: serialize on that triple, then look.
@@ -414,6 +469,7 @@ export async function startAthleteOnTrack(
             action: 'start_on_track',
             track_id: track.track_id,
             blocks_written: wrote,
+            weeks_typed_blocks: weeksTypedBlocks,
             fields: ['title', 'training_emphasis', 'starts_on', 'ends_on', 'status', 'source_track_block_id', 'start_id', 'start_day'],
           },
           shadow_mirror: false,

@@ -35,6 +35,12 @@ interface StartedBlock {
   ends_on: string;
 }
 
+interface BlockNeedingWeeks {
+  track_block_id: string;
+  block_order: number;
+  title: string;
+}
+
 interface StartResult {
   created: boolean;
   athleteName: string;
@@ -69,6 +75,8 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
   const [startsOn, setStartsOn] = useState(todayLocal);
   const [tickNeeded, setTickNeeded] = useState(false);
   const [ticked, setTicked] = useState(false);
+  const [needingWeeks, setNeedingWeeks] = useState<BlockNeedingWeeks[]>([]);
+  const [weeksText, setWeeksText] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<StartResult | null>(null);
@@ -111,6 +119,9 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
           track_id: trackId,
           starts_on: startsOn,
           load_tick: tickNeeded && ticked,
+          ...(needingWeeks.length > 0
+            ? { block_weeks: Object.fromEntries(needingWeeks.map((block) => [block.track_block_id, Number(weeksText[block.track_block_id])])) }
+            : {}),
         }),
       });
       const payload = (await response.json().catch(() => ({}))) as {
@@ -118,9 +129,13 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
         code?: string;
         created?: boolean;
         blocks?: StartedBlock[];
+        blocks_needing_weeks?: BlockNeedingWeeks[];
       };
       if (!response.ok) {
         if (payload.code === 'TRACK_NEEDS_LOAD_TICK') setTickNeeded(true);
+        if (payload.code === 'TRACK_BLOCK_WITHOUT_WEEKS' && Array.isArray(payload.blocks_needing_weeks)) {
+          setNeedingWeeks(payload.blocks_needing_weeks);
+        }
         setError(payload.error ?? 'The athlete could not be started on this plan. Nothing was written.');
         return;
       }
@@ -143,7 +158,8 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
     );
   }
 
-  const canStart = athleteId !== '' && startsOn !== '' && !busy && (!tickNeeded || ticked);
+  const weeksReady = needingWeeks.every((block) => /^\d{1,2}$/.test(weeksText[block.track_block_id] ?? '') && Number(weeksText[block.track_block_id]) >= 1);
+  const canStart = athleteId !== '' && startsOn !== '' && !busy && (!tickNeeded || ticked) && weeksReady;
 
   return (
     <section className="mt-[var(--s4)] rounded-[var(--r-md)] border border-[color:rgb(var(--brass-400-rgb)_/_.22)] bg-[rgba(0,0,0,.28)] p-[var(--s4)]">
@@ -161,6 +177,8 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
           value={athleteId}
           onChange={(event) => {
             setAthleteId(event.target.value);
+            setNeedingWeeks([]);
+            setWeeksText({});
             setTickNeeded(false);
             setTicked(false);
             setError('');
@@ -193,6 +211,30 @@ export default function StartOnPlan({ trackId }: { readonly trackId: string }) {
           className="input"
         />
       </div>
+
+      {needingWeeks.length > 0 && (
+        <div className="mt-[var(--s3)]">
+          <p className="t-body text-[color:var(--bone-300)]">
+            Saved on this athlete&apos;s blocks only. The plan is not changed.
+          </p>
+          {needingWeeks.map((block) => (
+            <div key={block.track_block_id} className="field mt-[var(--s2)]">
+              <label htmlFor={`weeks-${block.track_block_id}`} className="t-label">Weeks for {block.title}</label>
+              <input
+                id={`weeks-${block.track_block_id}`}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={52}
+                step={1}
+                value={weeksText[block.track_block_id] ?? ''}
+                onChange={(event) => setWeeksText({ ...weeksText, [block.track_block_id]: event.target.value })}
+                className="input"
+              />
+            </div>
+          ))}
+        </div>
+      )}
 
       {tickNeeded && (
         <label className="mt-[var(--s3)] flex items-center gap-[var(--s2)] t-body text-[color:var(--bone-300)]">

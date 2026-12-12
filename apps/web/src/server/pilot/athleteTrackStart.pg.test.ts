@@ -640,6 +640,62 @@ describe('starting an athlete on a track', () => {
     }
   });
 
+  test('STARTWEEKS-1: typed weeks date the athlete\'s blocks; the shared plan is unchanged; the refusal lists the uncounted block', async () => {
+    const client = await database('ts_typed');
+    try {
+      const base = { actor: COACH, athleteId: ADULT_ID, trackId: NO_WEEKS_TRACK_ID, startsOn: '2026-12-01' };
+      const planBefore = (await client.query(`select track_block_id, weeks from pilot.track_blocks where track_id = $1 order by block_order`, [NO_WEEKS_TRACK_ID])).rows;
+      const uncounted = planBefore.find((row) => row.weeks === null).track_block_id;
+
+      // No typed weeks: refused, the uncounted block named, nothing written.
+      await expect(startAthleteOnTrack(base)).rejects.toMatchObject({
+        code: 'TRACK_BLOCK_WITHOUT_WEEKS',
+        blocks: [{ track_block_id: uncounted, block_order: 2, title: 'Block two' }],
+      });
+      // Bad typed values, a counted block and a foreign id: refused, nothing written.
+      const counted = planBefore.find((row) => row.weeks !== null).track_block_id;
+      for (const blockWeeks of <Record<string, number>[]>[{ [uncounted]: 0 }, { [uncounted]: 2.5 }, { [uncounted]: 53 }, { [uncounted]: 3, [counted]: 5 }, { [uncounted]: 3, nope: 1 }]) {
+        await expect(startAthleteOnTrack({ ...base, blockWeeks })).rejects.toMatchObject({ code: 'TRACK_WEEKS_NOT_ALLOWED' });
+      }
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(0);
+
+      const result = await startAthleteOnTrack({ ...base, blockWeeks: { [uncounted]: 3 } });
+      expect(result?.created).toBe(true);
+      // Block one: 2 stored weeks (14 days); block two: 3 typed weeks (21 days), back to back.
+      expect(result?.blocks.map((b) => [b.starts_on, b.ends_on])).toEqual([
+        ['2026-12-01', '2026-12-14'],
+        ['2026-12-15', '2027-01-04'],
+      ]);
+      // The shared plan is not changed.
+      const planAfter = (await client.query(`select track_block_id, weeks from pilot.track_blocks where track_id = $1 order by block_order`, [NO_WEEKS_TRACK_ID])).rows;
+      expect(planAfter).toEqual(planBefore);
+      // A repeat with the same typed weeks writes nothing.
+      const again = await startAthleteOnTrack({ ...base, blockWeeks: { [uncounted]: 3 } });
+      expect(again?.created).toBe(false);
+      expect(await developmentBlocks(client, ADULT_ID)).toHaveLength(2);
+      const audit = await client.query(`select details::text as details from pilot.audit_events where entity_type = 'athlete_development_block'`);
+      expect(audit.rows).toHaveLength(1);
+      expect(JSON.parse(audit.rows[0].details)).toMatchObject({ blocks_written: 2, weeks_typed_blocks: 1 });
+      expect(audit.rows[0].details).not.toMatch(/Block two/);
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('STARTWEEKS-1: the under-18 tick is still asked for on the uncounted plan, typed weeks or not', async () => {
+    const client = await database('ts_typed_tick');
+    try {
+      const plan = (await client.query(`select track_block_id from pilot.track_blocks where track_id = $1 and weeks is null`, [NO_WEEKS_TRACK_ID])).rows;
+      const blockWeeks = { [plan[0].track_block_id]: 3 };
+      const base = { actor: COACH, athleteId: MINOR_ID, trackId: NO_WEEKS_TRACK_ID, startsOn: '2026-12-01', blockWeeks };
+      await expect(startAthleteOnTrack(base)).rejects.toMatchObject({ code: 'TRACK_NEEDS_LOAD_TICK' });
+      expect(await developmentBlocks(client, MINOR_ID)).toHaveLength(0);
+      expect((await startAthleteOnTrack({ ...base, loadTickAcknowledged: true }))?.created).toBe(true);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('refuses an unlisted plan, a missing plan, a superseded version and a bad date', async () => {
     const client = await database('ts_listed');
     try {

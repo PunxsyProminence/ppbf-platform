@@ -154,4 +154,27 @@ describe('W6-FIX #2272:82', () => {
     expect(screen.queryByText(/failure to load, not an empty roster/)).toBeNull();
     expect(calls().filter(([url]) => url.endsWith('/coach/athletes'))).toHaveLength(2);
   });
+  it('STARTWEEKS-1: asks for the weeks of an uncounted block, then sends them with the start', async () => {
+    let starts = 0;
+    global.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/coach/athletes')) return json(ROSTER);
+      starts += 1;
+      const sent = JSON.parse(String(init?.body));
+      if (!sent.block_weeks) {
+        return json({ error: 'Type the weeks.', code: 'TRACK_BLOCK_WITHOUT_WEEKS', blocks_needing_weeks: [{ track_block_id: 'trb_9', block_order: 2, title: 'Buffering block' }] }, false);
+      }
+      return json(STARTED, true);
+    }) as unknown as typeof fetch;
+    render(<StartOnPlan trackId="trk_1" />);
+    await openAndChoose();
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    const field = await screen.findByLabelText('Weeks for Buffering block');
+    expect(screen.getByText(/Saved on this athlete's blocks only\. The plan is not changed\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start on this plan' })).toBeDisabled();
+    fireEvent.change(field, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start on this plan' }));
+    await screen.findByRole('status');
+    expect(starts).toBe(2);
+    expect(JSON.parse(String(startCalls()[1][1]?.body)).block_weeks).toEqual({ trb_9: 3 });
+  });
 });
