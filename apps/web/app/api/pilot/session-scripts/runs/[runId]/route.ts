@@ -97,7 +97,12 @@ const FINISH_OPTIONAL_FIELDS = [
   'athlete_contact_levels',
   // FLOOR-1 (27D-F3): the members the levels list showed (sessionRunAthletes.ts refusePresentNotShown).
   'levels_shown',
+  // RUNS-1 (26C-F2): the blocks of the run's plan the coach left ticked; the count is their number.
+  'blocks_done',
 ] as const;
+
+// At most this many block ids in one finish: far above any plan, low enough to bound the read.
+const BLOCKS_DONE_MAX = 200;
 
 function badRequest(code: string) {
   return NextResponse.json({ error: code }, { status: 400 });
@@ -322,6 +327,23 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
 
         const blocksCompleted = optionalNonNegativeInt(record.blocks_completed);
         if (blocksCompleted === 'INVALID') return badRequest('blocks_completed');
+        // Ticked blocks or a typed count, never both: with ticks the count is theirs.
+        let blocksDone: string[] | undefined;
+        if (record.blocks_done !== undefined) {
+          const raw = record.blocks_done;
+          if (
+            !Array.isArray(raw)
+            || raw.length > BLOCKS_DONE_MAX
+            || !raw.every((id) => typeof id === 'string' && id.trim() !== '')
+            || new Set(raw).size !== raw.length
+          ) {
+            return badRequest(`blocks_done:expected at most ${BLOCKS_DONE_MAX} distinct block ids`);
+          }
+          if (blocksCompleted !== null && blocksCompleted !== undefined) {
+            return badRequest('blocks_done:send the ticked blocks or a count, not both');
+          }
+          blocksDone = raw as string[];
+        }
         const athletesPresent = optionalNonNegativeInt(record.athletes_present);
         if (athletesPresent === 'INVALID') return badRequest('athletes_present');
 
@@ -364,6 +386,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         const input = {
           runState,
           blocksCompleted,
+          ...(blocksDone !== undefined ? { blocksDone } : {}),
           athletesPresent,
           resetProtocolUsed: (record.reset_protocol_used as boolean | undefined) ?? undefined,
           deviationNote: deviationNote ?? undefined,
