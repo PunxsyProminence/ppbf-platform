@@ -34,6 +34,9 @@ jest.mock('@/src/server/pilot/db', () => {
 });
 
 jest.mock('@/src/server/pilot/publication', () => ({
+  // The real video-row check (moved here from the publish route, VIDPRIV-1);
+  // it reads only through the client it is handed.
+  assertVideoStillPublishable: jest.requireActual('@/src/server/pilot/publication').assertVideoStillPublishable,
   getPublicationForPublish: jest.fn(),
   publishToResearchLibrary: jest.fn(),
 }));
