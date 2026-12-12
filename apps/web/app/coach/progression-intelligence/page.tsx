@@ -390,6 +390,12 @@ export default function CoachProgressionIntelligencePage() {
   // be said once the read has actually succeeded.
   const [drillsLoaded, setDrillsLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
+  // WATCHED-1: "Log what I watched". One card's form open at a time; the key is
+  // made when the form opens so a double tap or retry is the same save.
+  const [ownAthleteId, setOwnAthleteId] = useState<string | null>(null);
+  const [watched, setWatched] = useState<{ assignmentId: string; reps: string; notes: string; key: string } | null>(null);
+  const [watchedSavedEarlier, setWatchedSavedEarlier] = useState<string | null>(null);
+  const [watchedFailure, setWatchedFailure] = useState<{ assignmentId: string; message: string } | null>(null);
   // One drill's instruction open at a time, from the assign form or from an
   // assigned drill. Reading only: every read behind it is a GET (W-D4B).
   const instruction = useDrillOpener();
@@ -438,6 +444,9 @@ export default function CoachProgressionIntelligencePage() {
     setCancelFailure(null);
     setGapMoveFailure(null);
     setCancelNotice('');
+    setWatched(null);
+    setWatchedFailure(null);
+    setWatchedSavedEarlier(null);
     // 21C-F1: text typed for one athlete is never left to be saved on the next. Both forms close
     // and empty. A save already in flight lands on the athlete it started for (handleCreateGap).
     setShowGapForm(false);
@@ -463,6 +472,22 @@ export default function CoachProgressionIntelligencePage() {
       chooseAthlete(arriving);
     }
   });
+
+  // Whose own athlete record this coach holds, if any, so the watched-log button
+  // is not drawn on it. Unreadable means unknown: the button shows and the server
+  // refuses a self-verify anyway.
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await fetch(`${apiBase()}/api/pilot/auth/session`, { method: 'POST', credentials: 'include' });
+        if (!res.ok) return;
+        const data = (await res.json()) as { athlete_id?: unknown };
+        if (typeof data?.athlete_id === 'string') setOwnAthleteId(data.athlete_id);
+      } catch {
+        /* unknown */
+      }
+    })();
+  }, []);
 
   // Load roster + drill library once.
   useEffect(() => {
@@ -846,6 +871,58 @@ export default function CoachProgressionIntelligencePage() {
       await reloadAthleteData(athleteId);
     } catch (error) {
       setErrorMessage(failureFor(athleteId, error instanceof Error ? error.message : 'Failed to assign drill'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // One request saves the log and verifies it (route: record, then verify).
+  // verified:true is sent on purpose: verify alone is stored as disputed.
+  const handleLogWatched = async (assignmentId: string) => {
+    if (!selectedAthlete || !watched || watched.assignmentId !== assignmentId) return;
+    const athleteId = selectedAthlete;
+    const { reps, notes, key } = watched;
+    const repsNumber = reps.trim() === '' ? undefined : Number(reps);
+    if (repsNumber !== undefined && (!Number.isInteger(repsNumber) || repsNumber < 0 || repsNumber > 100000)) {
+      setWatchedFailure({ assignmentId, message: 'Reps must be a whole number, or left empty.' });
+      return;
+    }
+    setBusy(true);
+    setWatchedFailure(null);
+    setWatchedSavedEarlier(null);
+    try {
+      const res = await fetch(`${apiBase()}/api/pilot/progression/completions`, {
+        credentials: 'include',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assignment_id: assignmentId,
+          athlete_id: athleteId,
+          reps_completed: repsNumber,
+          notes: notes.trim() || undefined,
+          completion_key: key || undefined,
+          verify: true,
+          verified: true,
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+        // The first save may have landed with its answer lost: show what is stored.
+        if (err.code === 'COMPLETION_KEY_REUSED') {
+          if (selectedAthleteRef.current !== athleteId) return;
+          // The form closes, so the line is drawn on the card, outside it.
+          setWatched(null);
+          setWatchedSavedEarlier(assignmentId);
+          await reloadAthleteData(athleteId);
+          return;
+        }
+        throw new Error(err.error || 'Not saved. Try again.');
+      }
+      if (selectedAthleteRef.current !== athleteId) return;
+      setWatched(null);
+      await reloadAthleteData(athleteId);
+    } catch (error) {
+      setWatchedFailure({ assignmentId, message: error instanceof Error ? error.message : 'Not saved. Try again.' });
     } finally {
       setBusy(false);
     }
@@ -1725,6 +1802,61 @@ export default function CoachProgressionIntelligencePage() {
                             )}
                           </div>
                         </div>
+                        {isOpenWork(assignment.status) && selectedAthlete !== ownAthleteId && (
+                          <div className="mt-[var(--s3)] space-y-[var(--s2)]">
+                            {watched?.assignmentId === assignment.assignment_id ? (
+                              <div className="space-y-[var(--s2)]" data-testid="watched-form">
+                                <label className="t-label block" htmlFor={`watched-reps-${assignment.assignment_id}`}>Reps (optional)</label>
+                                <input
+                                  id={`watched-reps-${assignment.assignment_id}`}
+                                  className="input"
+                                  inputMode="numeric"
+                                  value={watched.reps}
+                                  onChange={(e) => setWatched({ ...watched, reps: e.target.value })}
+                                />
+                                <label className="t-label block" htmlFor={`watched-notes-${assignment.assignment_id}`}>Note (optional)</label>
+                                <input
+                                  id={`watched-notes-${assignment.assignment_id}`}
+                                  className="input"
+                                  value={watched.notes}
+                                  onChange={(e) => setWatched({ ...watched, notes: e.target.value })}
+                                />
+                                {watchedFailure?.assignmentId === assignment.assignment_id && (
+                                  <p role="alert" className="t-body text-[var(--restricted-ink)]">{watchedFailure.message}</p>
+                                )}
+                                <div className="flex flex-wrap gap-[var(--s2)]">
+                                  <button type="button" className="btn" disabled={busy} onClick={() => void handleLogWatched(assignment.assignment_id)}>
+                                    Save as verified
+                                  </button>
+                                  <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { setWatched(null); setWatchedFailure(null); }}>
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                              {watchedSavedEarlier === assignment.assignment_id && (
+                                <p role="status" className="t-body" data-testid="watched-saved-earlier">
+                                  This was already saved the first time. Changes you made after that were not saved.
+                                </p>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn--ghost"
+                                disabled={busy}
+                                aria-label={`Log what I watched: ${assignmentName}`}
+                                onClick={() => {
+                                  setWatchedFailure(null);
+                                  setWatchedSavedEarlier(null);
+                                  setWatched({ assignmentId: assignment.assignment_id, reps: '', notes: '', key: typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : '' });
+                                }}
+                              >
+                                Log what I watched
+                              </button>
+                              </>
+                            )}
+                          </div>
+                        )}
                         {completionsUnread[assignment.assignment_id] && (
                           <p className="t-body mt-[var(--s3)] text-[color:var(--bone-300)]" data-testid="completions-unreadable">
                             This drill&rsquo;s completions could not be read, so this cannot say whether any are waiting
