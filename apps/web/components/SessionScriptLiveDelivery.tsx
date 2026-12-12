@@ -1178,10 +1178,14 @@ export default function SessionScriptLiveDelivery({
   // blocks done instead of typing a count: every block starts ticked, and the blocks unticked are
   // kept per run (a run swapped in by a resync starts all ticked). Without the plan (a plain session,
   // or a plan that could not be read here) the typed box stays, so nothing is made up.
-  const [untickedFor, setUntickedFor] = useState<{ runId: string; ids: readonly string[] }>(
-    { runId: initialRun.run_id, ids: [] },
+  // touched: the coach changed a tick on this run. An ABANDONED finish records the ticks only then
+  // (Overwatch on #2661, option A): a session ended early is not claimed as the whole plan taught
+  // unless the coach said so. A completed finish keeps "every block ticked" as its default.
+  const [untickedFor, setUntickedFor] = useState<{ runId: string; ids: readonly string[]; touched: boolean }>(
+    { runId: initialRun.run_id, ids: [], touched: false },
   );
   const unticked = untickedFor.runId === run.run_id ? untickedFor.ids : [];
+  const ticksTouched = untickedFor.runId === run.run_id && untickedFor.touched;
   // A count typed while the plan was still loading is kept as typed (the ticks would replace it
   // with "all"), and a plan longer than the route takes in one finish keeps the typed box too.
   const tickBlocks = !isPlain && detailState === 'loaded' && detail !== null
@@ -1191,6 +1195,7 @@ export default function SessionScriptLiveDelivery({
   const toggleBlockDone = (blockId: string) => setUntickedFor({
     runId: run.run_id,
     ids: unticked.includes(blockId) ? unticked.filter((id) => id !== blockId) : [...unticked, blockId],
+    touched: true,
   });
   // A count the coach stated when starting is theirs: it is kept, and the marks do not replace it.
   const startCount = typeof initialRun.athletes_present === 'number' ? String(initialRun.athletes_present) : '';
@@ -1248,7 +1253,8 @@ export default function SessionScriptLiveDelivery({
     // Optional numbers: empty means "not stated" and is simply not sent --
     // never coerced to 0, which would record an empty room nobody counted.
     // Ticked blocks when the plan is on screen; the count is then theirs, so no typed count is sent.
-    if (tickBlocks) body.blocks_done = blocksDone;
+    // Abandoned with the ticks untouched sends neither: the blocks stay unstated, as before ticks.
+    if (tickBlocks && (runState === 'completed' || ticksTouched)) body.blocks_done = blocksDone;
     for (const [field, raw] of [
       ['blocks_completed', tickBlocks ? '' : blocksCompleted],
       ['athletes_present', athletesPresent],
@@ -1832,6 +1838,11 @@ export default function SessionScriptLiveDelivery({
               >
                 Record as abandoned
               </button>
+              {tickBlocks && !ticksTouched && (
+                <p className="t-body w-full text-[color:var(--bone-300)]">
+                  Abandoned: the blocks are recorded only if you change a tick.
+                </p>
+              )}
               <button
                 type="button"
                 onClick={() => { setSettleOpen(false); setSettleFieldError(''); setNotShown(null); }}

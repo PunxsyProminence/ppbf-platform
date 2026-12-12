@@ -783,8 +783,35 @@ describe('finishing a session', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Record as abandoned' }));
     });
 
-    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'abandoned', blocks_done: ALL_BLOCKS, levels_shown: [] }]);
+    // Overwatch on #2661, A: the ticks were not touched, so an abandoned finish states no blocks.
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'abandoned', levels_shown: [] }]);
     expect(onSettled).toHaveBeenCalledWith(settledRow, true);
+  });
+
+  // RUNS-1, Overwatch on #2661 option A: an abandoned finish records the ticks only if the coach
+  // changed one; a completed finish keeps "every block ticked".
+  it('abandoned with the ticks untouched says so beside the button and sends no blocks; after a change it sends the ticks', async () => {
+    const settledRow = { ...liveRun(), run_state: 'abandoned', ended_at: '2026-08-14T22:30:00.000Z' };
+    const { fetchMock } = await renderLive(liveRun(), { patch: () => jsonResponse({ run: settledRow }) });
+    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    expect(screen.getByText('Abandoned: the blocks are recorded only if you change a tick.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Add slip and visual response/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Conditioning finish/ }));
+    expect(screen.queryByText('Abandoned: the blocks are recorded only if you change a tick.')).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record as abandoned' }));
+    });
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'abandoned', blocks_done: ['blk-1'], levels_shown: [] }]);
+  });
+
+  it('completed with the ticks untouched still sends every block ticked', async () => {
+    const settledRow = { ...liveRun(), run_state: 'completed', ended_at: '2026-08-14T23:00:00.000Z' };
+    const { fetchMock } = await renderLive(liveRun(), { patch: () => jsonResponse({ run: settledRow }) });
+    fireEvent.click(screen.getByRole('button', { name: 'End session...' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record as completed' }));
+    });
+    expect(patchCalls(fetchMock)).toEqual([{ action: 'finish', run_state: 'completed', blocks_done: ALL_BLOCKS, levels_shown: [] }]);
   });
 
   it('empty optional fields are omitted, never sent as zeroes', async () => {
