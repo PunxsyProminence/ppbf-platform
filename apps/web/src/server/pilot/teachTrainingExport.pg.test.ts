@@ -1034,3 +1034,14 @@ describe('the export list', () => {
     }
   });
 });
+
+describe('the wall-clock check', () => {
+  test('ten digits inside a random id do not trip it, but a real time beside the id still does', () => {
+    const randomId = '702529ba-99da-4d93-b9bc-ec9197735412'; // holds ten digits in a row: 9197735412
+    expect(randomId).toMatch(WALL_CLOCK);
+    expect(withoutUuids(`{"export_id":"${randomId}"}`)).not.toMatch(WALL_CLOCK);
+    for (const time of ['"t":1764966660', '"t":1764966660000', '"at":"2026-12-05T20:31:00Z"']) {
+      expect(withoutUuids(`{"export_id":"${randomId}",${time}}`)).toMatch(WALL_CLOCK);
+    }
+  });
+});
