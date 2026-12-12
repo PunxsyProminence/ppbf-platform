@@ -6,6 +6,7 @@ import {
   assertCoachReachesAthlete,
 } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
+import { queryOne } from '@/src/server/pilot/db';
 import { guardianAthleteIds } from '@/src/server/pilot/guardianAccess';
 import { requirePrincipal } from '@/src/server/pilot/http';
 import { familyHoldPlacerName } from '@/src/server/pilot/videoFamilyView';
@@ -21,6 +22,12 @@ jest.mock('@/src/server/pilot/access', () => ({
   ...jest.requireActual('@/src/server/pilot/access'),
   assertAthleteBelongsToOrganization: jest.fn(),
   assertCoachReachesAthlete: jest.fn(),
+}));
+
+// The adult check's date-of-birth read (RETURN-1 PR b); the rest of db is real.
+jest.mock('@/src/server/pilot/db', () => ({
+  ...jest.requireActual('@/src/server/pilot/db'),
+  queryOne: jest.fn(),
 }));
 
 jest.mock('@/src/server/pilot/audit', () => ({
@@ -64,6 +71,7 @@ const mockList = listTrainingHolds as jest.Mock;
 const mockPlace = placeTrainingHold as jest.Mock;
 const mockAudit = writePilotAuditEvent as jest.Mock;
 const mockFamilyHoldPlacerName = familyHoldPlacerName as jest.Mock;
+const mockQueryOne = queryOne as jest.Mock;
 
 const FULL_HOLD = {
   hold_id: 'hold-1',
@@ -530,5 +538,105 @@ describe('POST envelope', () => {
     mockRequirePrincipal.mockResolvedValueOnce(principal('admin'));
     const unknown = await POST(postRequest({ action: 'pause' }));
     expect(unknown.status).toBe(400);
+  });
+});
+
+// RETURN-1 PR b (25E-F5; Overwatch ruling in the lane brief, Q2 A on #2664):
+// an adult athlete reads their own past holds with ?past=1, by allowlist, naming
+// nobody. Everyone else -- a minor, an athlete with no date of birth on file, a
+// parent, and an adult who did not ask -- gets exactly today's answer.
+describe('GET past holds for an adult athlete (?past=1)', () => {
+  const ADULT_DOB = '1990-04-02';
+  const LIFTED = {
+    ...FULL_HOLD, hold_id: 'hold-old', scope: 'contact_only', status: 'lifted',
+    reason_text: 'Staff only: shoulder flagged by physio.', reason_category: 'medical',
+    athlete_explanation: 'Your shoulder needs a rest from contact.', lift_condition_text: 'Two pain-free weeks.',
+    placed_at: '2026-06-01 16:00:00+00', lifted_at: '2026-06-20 15:00:00+00', lifted_by_account_id: 'acct-lifter-9',
+    lift_note: 'Staff only: cleared after review.',
+  };
+  const EXPIRED = {
+    ...FULL_HOLD, hold_id: 'hold-older', scope: 'all_training', status: 'expired',
+    reason_text: 'Staff only: missed paperwork.', reason_category: 'administrative',
+    athlete_explanation: 'Training pauses until your form is in.', lift_condition_text: '',
+    placed_at: '2026-03-01 16:00:00+00', expires_at: '2026-03-15 16:00:00+00',
+  };
+  const TODAY = { ok: true, hold: null };
+
+  beforeEach(() => {
+    mockQueryOne.mockReset();
+    mockList.mockReset();
+    mockGetActive.mockReset();
+    mockGetActive.mockResolvedValue(null);
+    mockList.mockResolvedValue([FULL_HOLD, LIFTED, EXPIRED]);
+  });
+
+  test('an adult gets lifted and expired holds by allowlist, newest first, naming nobody; the active one stays the hold', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('athlete', { athleteId: 'ATH-1' }));
+    mockQueryOne.mockResolvedValueOnce({ dob: ADULT_DOB });
+    mockGetActive.mockResolvedValueOnce(FULL_HOLD);
+
+    const response = await GET(getRequest('?past=1'));
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(mockQueryOne.mock.calls[0][1]).toEqual(['org-a', 'ATH-1']);
+    expect(mockList).toHaveBeenCalledWith('org-a', { athleteId: 'ATH-1' });
+    expect(payload.hold).toMatchObject({ athlete_explanation: 'We are giving your head time to heal.' });
+    expect(payload.past_holds).toEqual([
+      {
+        scope: 'contact_only', athlete_explanation: 'Your shoulder needs a rest from contact.',
+        lift_condition_text: 'Two pain-free weeks.', placed_at: '2026-06-01 16:00:00+00',
+        status: 'lifted', ended_at: '2026-06-20 15:00:00+00',
+      },
+      {
+        scope: 'all_training', athlete_explanation: 'Training pauses until your form is in.',
+        lift_condition_text: '', placed_at: '2026-03-01 16:00:00+00',
+        status: 'expired', ended_at: '2026-03-15 16:00:00+00',
+      },
+    ]);
+    const serialized = JSON.stringify(payload.past_holds);
+    for (const staffOnly of ['Staff only', 'medical', 'administrative', 'acct-', 'hold-', 'lift_note', 'reason', 'placed_by', 'lifted_by']) {
+      expect(serialized).not.toContain(staffOnly);
+    }
+  });
+
+  test('an adult with no past holds gets an empty list, not a missing one', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('athlete', { athleteId: 'ATH-1' }));
+    mockQueryOne.mockResolvedValueOnce({ dob: ADULT_DOB });
+    mockList.mockResolvedValueOnce([FULL_HOLD]);
+    await expect((await GET(getRequest('?past=1'))).json()).resolves.toEqual({ ok: true, hold: null, past_holds: [] });
+  });
+
+  // Overwatch's check (1) on #2664: exactly today's answer for each of these, ?past=1 or not.
+  test.each([
+    ['a minor (17)', { dob: '2009-06-01' }],
+    ['a child', { dob: '2016-03-04' }],
+    ['an athlete with no date of birth on file', { dob: null }],
+    ['an unreadable date of birth', { dob: 'not-a-date' }],
+    ['no live athlete row', null],
+  ])('%s gets exactly today\'s answer with ?past=1, and no past hold is read', async (_name, row) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('athlete', { athleteId: 'ATH-1' }));
+    mockQueryOne.mockResolvedValueOnce(row);
+    await expect((await GET(getRequest('?past=1'))).json()).resolves.toEqual(TODAY);
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  test('an adult who does not send ?past=1 gets today\'s answer, and no age is read', async () => {
+    for (const params of ['', '?past=0', '?past=true']) {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('athlete', { athleteId: 'ATH-1' }));
+      await expect((await GET(getRequest(params))).json()).resolves.toEqual(TODAY);
+    }
+    expect(mockQueryOne).not.toHaveBeenCalled();
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  test('a parent with ?past=1 gets today\'s answer for an adult child and a minor alike; no age is read', async () => {
+    for (const child of ['ATH-ADULT', 'ATH-MINOR']) {
+      mockRequirePrincipal.mockResolvedValueOnce(principal('parent'));
+      mockGuardianIds.mockResolvedValueOnce(['ATH-ADULT', 'ATH-MINOR']);
+      await expect((await GET(getRequest(`?athlete_id=${child}&past=1`))).json()).resolves.toEqual(TODAY);
+    }
+    expect(mockQueryOne).not.toHaveBeenCalled();
+    expect(mockList).not.toHaveBeenCalled();
   });
 });

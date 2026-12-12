@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
+import { isMinor } from '@/src/lib/minorAge';
 import {
   assertAthleteBelongsToOrganization,
   assertCoachReachesAthlete,
   isOrganizationAdminRole,
 } from '@/src/server/pilot/access';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
-import { sanitizedSqlState } from '@/src/server/pilot/db';
+import { queryOne, sanitizedSqlState } from '@/src/server/pilot/db';
 import { ValidationError } from '@/src/server/pilot/errors';
 import { guardianAthleteIds } from '@/src/server/pilot/guardianAccess';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
@@ -79,6 +80,46 @@ async function athleteFacing(organizationId: string, hold: TrainingHoldRow): Pro
   };
 }
 
+/**
+ * A past hold as the adult athlete may read it (RETURN-1, 25E-F5; Overwatch
+ * ruling in the lane brief, Q2 A on #2664): what stopped, the sentence written
+ * for the athlete, the path back, when it began, and how and when it ended --
+ * the same athlete-safe set the coach's past-holds list renders
+ * (PastTrainingHolds.tsx). Never reason_text, reason_category, lift_note, who
+ * placed or lifted it, or any id. An allowlist, never a spread of the row.
+ */
+interface OwnPastHold {
+  scope: TrainingHoldScope;
+  athlete_explanation: string;
+  lift_condition_text: string;
+  placed_at: string;
+  status: 'lifted' | 'expired';
+  ended_at: string | null;
+}
+
+function ownPastHold(hold: TrainingHoldRow): OwnPastHold {
+  const status = hold.status === 'lifted' ? 'lifted' : 'expired';
+  return {
+    scope: hold.scope,
+    athlete_explanation: hold.athlete_explanation,
+    lift_condition_text: hold.lift_condition_text,
+    placed_at: hold.placed_at,
+    status,
+    ended_at: status === 'lifted' ? hold.lifted_at : hold.expires_at,
+  };
+}
+
+/** True only for a live athlete row in this gym whose stored date of birth says 18 or over today (isMinor; unknown is a minor). */
+async function isAdultHere(organizationId: string, athleteId: string): Promise<boolean> {
+  const row = await queryOne<{ dob: string | null }>(
+    `select to_char(dob, 'YYYY-MM-DD') as dob
+       from pilot.athletes
+      where organization_id = $1 and athlete_id = $2 and deleted_at is null`,
+    [organizationId, athleteId],
+  );
+  return row !== null && row !== undefined && !isMinor(row.dob, new Date());
+}
+
 function isStaff(role: string): boolean {
   return role === 'coach' || isOrganizationAdminRole(role as never);
 }
@@ -137,7 +178,19 @@ export async function GET(request: NextRequest) {
       // carries the same id (OD-2026-09-29-002 item 10).
       await assertAthleteBelongsToOrganization(principal.organizationId, principal.athleteId);
       const hold = await getActiveTrainingHold(principal.organizationId, principal.athleteId);
-      return NextResponse.json({ ok: true, hold: hold ? await athleteFacing(principal.organizationId, hold) : null });
+      const current = hold ? await athleteFacing(principal.organizationId, hold) : null;
+      // Past holds: asked for with ?past=1, and only an adult receives them. A
+      // minor, an athlete with no date of birth on file, or no ?past=1 gets
+      // exactly the answer above.
+      if (
+        request.nextUrl.searchParams.get('past') === '1'
+        && (await isAdultHere(principal.organizationId, principal.athleteId))
+      ) {
+        const all = await listTrainingHolds(principal.organizationId, { athleteId: principal.athleteId });
+        const pastHolds = all.filter((row) => row.status === 'lifted' || row.status === 'expired').map(ownPastHold);
+        return NextResponse.json({ ok: true, hold: current, past_holds: pastHolds });
+      }
+      return NextResponse.json({ ok: true, hold: current });
     }
 
     if (role === 'parent') {
