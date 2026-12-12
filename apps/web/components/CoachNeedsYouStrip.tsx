@@ -295,7 +295,7 @@ export default function CoachNeedsYouStrip({ counts, items, feeds, painWindowDay
             {/* "Waiting for review" (RESTRICT-1, 20B-F3; Overwatch Q4 A on #2671): a reviewed pain report leaves
                 the pager, so the line no longer says none was reported. */}
             No pain report waiting for review{painWindowDays ? ` in the last ${painWindowDays} days` : ''}, open
-            escalation, family barrier report or session note shared today for your athletes. That means nothing
+            escalation, open family barrier report or session note shared today for your athletes. That means nothing
             is waiting for you, not that everyone is fine.
           </p>
         </div>
