@@ -181,14 +181,20 @@ export async function GET(request: NextRequest) {
       const current = hold ? await athleteFacing(principal.organizationId, hold) : null;
       // Past holds: asked for with ?past=1, and only an adult receives them. A
       // minor, an athlete with no date of birth on file, or no ?past=1 gets
-      // exactly the answer above.
-      if (
-        request.nextUrl.searchParams.get('past') === '1'
-        && (await isAdultHere(principal.organizationId, principal.athleteId))
-      ) {
-        const all = await listTrainingHolds(principal.organizationId, { athleteId: principal.athleteId });
-        const pastHolds = all.filter((row) => row.status === 'lifted' || row.status === 'expired').map(ownPastHold);
-        return NextResponse.json({ ok: true, hold: current, past_holds: pastHolds });
+      // exactly the answer above -- and so does anyone whose age or past holds
+      // could not be read: the current hold is never lost to this read, and a
+      // failure sends nothing that would tell a minor's screen anything. The
+      // adult's screen reads a missing past_holds as "could not be read".
+      if (request.nextUrl.searchParams.get('past') === '1') {
+        try {
+          if (await isAdultHere(principal.organizationId, principal.athleteId)) {
+            const all = await listTrainingHolds(principal.organizationId, { athleteId: principal.athleteId });
+            const pastHolds = all.filter((row) => row.status === 'lifted' || row.status === 'expired').map(ownPastHold);
+            return NextResponse.json({ ok: true, hold: current, past_holds: pastHolds });
+          }
+        } catch (error) {
+          console.error('training holds: past holds read failed', error instanceof Error ? error.name : 'unknown');
+        }
       }
       return NextResponse.json({ ok: true, hold: current });
     }

@@ -262,7 +262,8 @@ describe('an adult athlete\'s own return-to-training plans', () => {
     expect(mockPlans).not.toHaveBeenCalled();
   });
 
-  // Overwatch's check (1) on #2664: exactly today's answer, with ?past=1 or without.
+  // Overwatch's check (1) on #2664: exactly today's answer, with ?past=1 or without
+  // (this route reads no past parameter; the loop proves sending it changes nothing).
   test.each([
     ['a minor (17)', { dob: '2009-06-01' }],
     ['a child', { dob: '2016-03-04' }],

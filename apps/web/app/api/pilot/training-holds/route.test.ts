@@ -621,6 +621,37 @@ describe('GET past holds for an adult athlete (?past=1)', () => {
     expect(mockList).not.toHaveBeenCalled();
   });
 
+  test('a minor WITH an active hold sends ?past=1 and gets exactly today\'s answer, the hold included', async () => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('athlete', { athleteId: 'ATH-1' }));
+    mockGetActive.mockResolvedValueOnce(FULL_HOLD);
+    const today = await (await GET(getRequest())).json();
+    mockRequirePrincipal.mockResolvedValueOnce(principal('athlete', { athleteId: 'ATH-1' }));
+    mockGetActive.mockResolvedValueOnce(FULL_HOLD);
+    mockQueryOne.mockResolvedValueOnce({ dob: '2009-06-01' });
+    const withPast = await GET(getRequest('?past=1'));
+    expect(withPast.status).toBe(200);
+    expect(await withPast.json()).toEqual(today);
+    expect(today.hold).toMatchObject({ athlete_explanation: 'We are giving your head time to heal.' });
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['the age read throws', () => mockQueryOne.mockRejectedValueOnce(new Error('connection reset'))],
+    ['the past-hold read throws for an adult', () => {
+      mockQueryOne.mockResolvedValueOnce({ dob: ADULT_DOB });
+      mockList.mockRejectedValueOnce(new Error('connection reset'));
+    }],
+  ])('when %s, ?past=1 still gets exactly today\'s answer with the current hold, and no past_holds key', async (_name, arrange) => {
+    mockRequirePrincipal.mockResolvedValueOnce(principal('athlete', { athleteId: 'ATH-1' }));
+    mockGetActive.mockResolvedValueOnce(FULL_HOLD);
+    arrange();
+    const response = await GET(getRequest('?past=1'));
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(Object.keys(payload).sort()).toEqual(['hold', 'ok']);
+    expect(payload.hold).toMatchObject({ athlete_explanation: 'We are giving your head time to heal.' });
+  });
+
   test('an adult who does not send ?past=1 gets today\'s answer, and no age is read', async () => {
     for (const params of ['', '?past=0', '?past=true']) {
       mockRequirePrincipal.mockResolvedValueOnce(principal('athlete', { athleteId: 'ATH-1' }));
