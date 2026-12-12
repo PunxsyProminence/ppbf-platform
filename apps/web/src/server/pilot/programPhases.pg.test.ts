@@ -219,6 +219,19 @@ function insertPhase(client: Client, phaseId: string, overrides: Record<string, 
   );
 }
 
+// startPhase now names only programs in the gym's list (26D-F7), so the
+// lifecycle tests apply the programs migration and seed the names they use.
+async function seedPrograms(client: Client) {
+  await client.query(await fs.readFile(path.join(INFRA_DIR, 'pilot_slice_postgres_programs_migration.sql'), 'utf8'));
+  for (const [id, name] of [['pr-1', 'Youth Boxing'], ['pr-2', 'Wrestling']]) {
+    await client.query(
+      `insert into pilot.programs (organization_id, program_id, program_name, created_by_account_id)
+       values ($1, $2, $3, $4)`,
+      [ORG_ID, id, name, ADMIN_ID],
+    );
+  }
+}
+
 describe('program phases migration', () => {
   test('creates from nothing, re-applies as a no-op, and allows exactly one open phase per program', async () => {
     const client = await freshDatabase('phases_fresh');
@@ -269,11 +282,51 @@ describe('program phases migration', () => {
 // -- none of which a raw-SQL insert can exercise, because none of it is a
 // database constraint.
 describe('the real program-phase lifecycle against real rows', () => {
+  test('an open phase stored under a variant spelling is closed by a new phase for the catalog name', async () => {
+    const client = await freshDatabase('phases_legacy_spelling');
+    activeClient = client;
+    try {
+      await client.query(migrationSql);
+      await seedPrograms(client);
+      await insertPhase(client, 'ph-legacy', { program_name: 'youth boxing', started_on: '2026-01-01' });
+      const next = await startPhase({
+        organizationId: ORG_ID, programName: 'Youth Boxing', phaseName: 'Prep', startedOn: '2026-03-01', createdByAccountId: ADMIN_ID,
+      });
+      expect(next).toMatchObject({ program_name: 'Youth Boxing', ended_on: null });
+      await expect(getPhase(ORG_ID, 'ph-legacy')).resolves.toMatchObject({ ended_on: '2026-02-28' });
+    } finally {
+      await client.end();
+    }
+  });
+
+  test('a name outside the gym list is refused with nothing written; a case variant is stored as the catalog spelling', async () => {
+    const client = await freshDatabase('phases_names');
+    activeClient = client;
+    try {
+      await client.query(migrationSql);
+      await seedPrograms(client);
+      const base = { organizationId: ORG_ID, phaseName: 'Foundation', startedOn: '2026-01-01', createdByAccountId: ADMIN_ID };
+
+      await expect(startPhase({ ...base, programName: 'Jr Boxing' })).rejects.toThrow(/not in this gym's program list/);
+      const made = await startPhase({ ...base, programName: ' youth boxing ' });
+      expect(made).toMatchObject({ program_name: 'Youth Boxing' });
+      // The variant resolved to the same program, so it replaces the open phase rather than starting a second.
+      const next = await startPhase({ ...base, programName: 'YOUTH BOXING', phaseName: 'Prep', startedOn: '2026-03-01' });
+      expect(next).toMatchObject({ program_name: 'Youth Boxing' });
+      await expect(getPhase(ORG_ID, made!.phase_id)).resolves.toMatchObject({ ended_on: '2026-02-28' });
+      const all = await client.query('select count(*)::int as n from pilot.program_phases');
+      expect(all.rows[0].n).toBe(2);
+    } finally {
+      await client.end();
+    }
+  });
+
   test('startPhase opens the first phase, then closes it the day before the next one begins', async () => {
     const client = await freshDatabase('phases_start_lifecycle');
     activeClient = client;
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
 
       const first = await startPhase({
         organizationId: ORG_ID,
@@ -306,6 +359,7 @@ describe('the real program-phase lifecycle against real rows', () => {
     activeClient = client;
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
       const open = await startPhase({
         organizationId: ORG_ID,
         programName: 'Youth Boxing',
@@ -343,6 +397,7 @@ describe('the real program-phase lifecycle against real rows', () => {
     activeClient = client;
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
       const open = await startPhase({
         organizationId: ORG_ID,
         programName: 'Youth Boxing',
@@ -377,6 +432,7 @@ describe('the real program-phase lifecycle against real rows', () => {
     activeClient = client;
     try {
       await client.query(migrationSql);
+      await seedPrograms(client);
       const boxingClosed = await startPhase({
         organizationId: ORG_ID,
         programName: 'Youth Boxing',

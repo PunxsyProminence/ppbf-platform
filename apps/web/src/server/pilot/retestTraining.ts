@@ -118,8 +118,9 @@ function dayCount(first: string, last: string): number {
 
 function difference(earlier: RetestInput, later: RetestInput): RetestDifference {
   if (later.kind === 'shuttle') return { kind: 'not_computed' };
-  // As ATHL-1b's timedTestChanges: a strict comparison, so a missing method is not compared either.
-  if ((later.kind === 'timed' || later.kind === 'mobility') && earlier.method !== later.method) return { kind: 'not_compared' };
+  // As ATHL-1b's timedTestChanges: a result with no method is shown, never compared (two missing methods included).
+  if ((later.kind === 'timed' || later.kind === 'mobility')
+    && (!earlier.method?.trim() || !later.method?.trim() || earlier.method !== later.method)) return { kind: 'not_compared' };
   const amount = Math.round(Math.abs(later.value - earlier.value) * 100) / 100;
   if (amount === 0) return { kind: 'same' };
   return { kind: later.value > earlier.value ? 'more' : 'less', amount };

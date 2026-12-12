@@ -105,6 +105,7 @@ describe('roles refused before the module runs', () => {
     expect(mockAdd).not.toHaveBeenCalled();
     expect(mockClear).not.toHaveBeenCalled();
     expect(mockList).not.toHaveBeenCalled();
+    expect(mockRoster).not.toHaveBeenCalled();
   });
 });
 
@@ -164,12 +165,16 @@ describe('DELETE: undo takes its two ids and nothing else', () => {
 });
 
 describe('GET: the analytics roster, the 5 load weeks, no marker ids', () => {
-  test("a coach reads marks for athleteIdsForCoach's athletes from Rule 6's oldest day to 34 days ahead", async () => {
-    mockCoachIds.mockResolvedValue(['ath-1', 'ath-2']);
+  // COACHREACH-1 (OD-2026-10-11-007): the strip follows the analytics card,
+  // which is the coach's whole gym; a coach assigned nothing still sees it all.
+  test("COACHREACH-1: a coach assigned no athlete reads marks for their gym's live roster from Rule 6's oldest day to 34 days ahead", async () => {
+    mockCoachIds.mockResolvedValue([]);
+    mockRoster.mockResolvedValue([{ athlete_id: 'ath-1' }, { athlete_id: 'ath-2' }]);
     mockList.mockResolvedValue([{ ...MARK, marked_by_account_id: 'acct-coach' }]);
     const response = await get();
     expect(response.status).toBe(200);
-    expect(mockCoachIds).toHaveBeenCalledWith('org-1', 'acct-coach');
+    expect(mockRoster).toHaveBeenCalledWith('org-1');
+    expect(mockCoachIds).not.toHaveBeenCalled();
     expect(mockList).toHaveBeenCalledWith(ACTOR, ['ath-1', 'ath-2'], '2026-10-16', '2026-12-23');
     const body = await response.json();
     expect(body.weeks).toHaveLength(5);
@@ -180,6 +185,16 @@ describe('GET: the analytics roster, the 5 load weeks, no marker ids', () => {
     ]);
     expect(JSON.stringify(body)).not.toMatch(/acct-/);
     expect(response.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  test("COACHREACH-1: a coach's roster is read for the principal's own organization only", async () => {
+    mockPrincipal.mockResolvedValue({ ...COACH, organizationId: 'org-2' });
+    mockRoster.mockResolvedValue([{ athlete_id: 'ath-7' }]);
+    mockList.mockResolvedValue([]);
+    expect((await get()).status).toBe(200);
+    expect(mockRoster).toHaveBeenCalledTimes(1);
+    expect(mockRoster).toHaveBeenCalledWith('org-2');
+    expect(mockList).toHaveBeenCalledWith({ ...ACTOR, organizationId: 'org-2' }, ['ath-7'], '2026-10-16', '2026-12-23');
   });
 
   test("an organization admin reads the gym's live roster", async () => {
@@ -203,7 +218,7 @@ describe('GET: the analytics roster, the 5 load weeks, no marker ids', () => {
 
 describe("GET: each week's status and rated share (lane R6-b2)", () => {
   test('coverage for every roster athlete and all 5 weeks, from the same instant; counts and a status, no load', async () => {
-    mockCoachIds.mockResolvedValue(['ath-1', 'ath-2']);
+    mockRoster.mockResolvedValue([{ athlete_id: 'ath-1' }, { athlete_id: 'ath-2' }]);
     mockList.mockResolvedValue([]);
     mockCoverage.mockResolvedValue([
       { athlete_id: 'ath-1', week_index: 0, attended: 4, rated: 3, marked_days: 0 },
@@ -226,14 +241,14 @@ describe("GET: each week's status and rated share (lane R6-b2)", () => {
   });
 
   test('a caller the marks read refuses gets no coverage read at all', async () => {
-    mockCoachIds.mockResolvedValue(['ath-1']);
+    mockRoster.mockResolvedValue([{ athlete_id: 'ath-1' }]);
     mockList.mockRejectedValue(new ForbiddenError('This account may not record or read rest marks for this athlete.'));
     expect((await get()).status).toBe(403);
     expect(mockCoverage).not.toHaveBeenCalled();
   });
 
   test('a failed coverage read keeps the marks: coverage is null, and only a SQLSTATE is logged', async () => {
-    mockCoachIds.mockResolvedValue(['ath-1']);
+    mockRoster.mockResolvedValue([{ athlete_id: 'ath-1' }]);
     mockList.mockResolvedValue([MARK]);
     mockCoverage.mockRejectedValue(Object.assign(new Error('connect to db-host.example as admin_user failed'), { code: '08006' }));
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});

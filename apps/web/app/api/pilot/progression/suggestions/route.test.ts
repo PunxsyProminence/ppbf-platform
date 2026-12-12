@@ -68,8 +68,7 @@ const SUGGESTION = {
 
 // A suggestion is a machine's unconfirmed observation. Confirmed gaps are
 // readable by the athlete and their guardian; suggestions must be readable by
-// staff only, and a coach only for the athletes the roster projection already
-// grants them.
+// staff only: a coach and an admin, each for their own gym's live athletes.
 describe('suggestions stay staff-side', () => {
   test.each(['athlete', 'parent', 'board', 'volunteer'] as const)('%s is forbidden', async (role) => {
     mockRequirePrincipal.mockResolvedValue(principal({ role: role as PilotPrincipal['role'] }));
@@ -77,46 +76,44 @@ describe('suggestions stay staff-side', () => {
     const response = await GET(request());
 
     expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(mockForOrg).not.toHaveBeenCalled();
     expect(mockSuggestions).not.toHaveBeenCalled();
   });
 
-  test('a coach is scoped through athleteIdsForCoach', async () => {
+  // COACHREACH-1 (OD-2026-10-11-007): "Suggested Gaps" is not a labelled
+  // "my athletes" list, so a coach reads their whole gym, as an admin does.
+  test('COACHREACH-1: a coach assigned no athlete gets suggestions for every live athlete of their own gym', async () => {
     mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach', accountId: 'coach-9' }));
-    // The roster read deliberately returns the whole organization (names for
-    // rendering); the access contract is what bounds the computation.
-    mockForCoach.mockResolvedValue([
+    mockCoachIds.mockResolvedValue([]);
+    mockForOrg.mockResolvedValue([
       { athlete_id: 'ath-1', full_name: 'Jordan Doe' },
       { athlete_id: 'ath-2', full_name: 'Riley Doe' },
     ]);
-    mockCoachIds.mockResolvedValue(['ath-1']);
-    mockSuggestions.mockResolvedValue([SUGGESTION]);
-
-    const payload = await (await GET(request())).json();
-
-    expect(mockCoachIds).toHaveBeenCalledWith('org-1', 'coach-9');
-    expect(mockForOrg).not.toHaveBeenCalled();
-    expect(mockSuggestions).toHaveBeenCalledWith('org-1', ['ath-1']);
-    expect(payload.items[0].full_name).toBe('Jordan Doe');
-    expect(payload.items[0].rule).toBe('readiness_falling');
-  });
-
-  test("an athlete outside the coach's access set never reaches the suggester or the response", async () => {
-    mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach', accountId: 'coach-9' }));
-    mockForCoach.mockResolvedValue([
-      { athlete_id: 'ath-1', full_name: 'Jordan Doe' },
-      { athlete_id: 'ath-2', full_name: 'Riley Doe' },
-    ]);
-    mockCoachIds.mockResolvedValue(['ath-1']);
     mockSuggestions.mockImplementation(async (_organizationId: string, athleteIds: string[]) =>
       athleteIds.map((athleteId) => ({ ...SUGGESTION, athlete_id: athleteId })),
     );
 
     const payload = await (await GET(request())).json();
 
-    expect(mockSuggestions).toHaveBeenCalledWith('org-1', ['ath-1']);
-    expect(payload.items.map((item: { athlete_id: string }) => item.athlete_id)).toEqual(['ath-1']);
-    expect(JSON.stringify(payload)).not.toContain('ath-2');
-    expect(JSON.stringify(payload)).not.toContain('Riley Doe');
+    expect(mockForOrg).toHaveBeenCalledWith('org-1');
+    expect(mockSuggestions).toHaveBeenCalledWith('org-1', ['ath-1', 'ath-2']);
+    expect(payload.items.map((item: { full_name: string }) => item.full_name)).toEqual(['Jordan Doe', 'Riley Doe']);
+    expect(payload.items[0].rule).toBe('readiness_falling');
+    // Neither the "my athletes" list nor the unfiltered display read decides it.
+    expect(mockCoachIds).not.toHaveBeenCalled();
+    expect(mockForCoach).not.toHaveBeenCalled();
+  });
+
+  test("COACHREACH-1: a coach's roster is read for the principal's own organization only", async () => {
+    mockRequirePrincipal.mockResolvedValue(principal({ role: 'coach', accountId: 'coach-9', organizationId: 'org-2' }));
+    mockForOrg.mockResolvedValue([{ athlete_id: 'ath-7', full_name: 'Sam Roe' }]);
+    mockSuggestions.mockResolvedValue([]);
+
+    await GET(request());
+
+    expect(mockForOrg).toHaveBeenCalledTimes(1);
+    expect(mockForOrg).toHaveBeenCalledWith('org-2');
+    expect(mockSuggestions).toHaveBeenCalledWith('org-2', ['ath-7']);
   });
 
   test('an organization admin reads the whole roster', async () => {
