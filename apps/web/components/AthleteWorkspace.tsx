@@ -1619,7 +1619,9 @@ export default function AthleteWorkspace() {
     if (newest.notes.trim() === '' || isSystemCheckInNote(newest.notes)) return null;
     return newest;
   })();
-  const endedSharedNote = endedNoteSession ? endedNoteSession.notes : '';
+  // Compared trimmed: older rows may carry spaces at the ends (the validator
+  // trims new writes), and an untouched box must not read as an edit.
+  const endedSharedNote = endedNoteSession ? endedNoteSession.notes.trim() : '';
   const endedDraft = endedNoteSession
     ? (endedNoteDraft && endedNoteDraft.sessionId === endedNoteSession.sessionId ? endedNoteDraft.text : endedSharedNote)
     : '';

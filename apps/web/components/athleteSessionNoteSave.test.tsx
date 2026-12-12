@@ -299,6 +299,15 @@ describe("today's ended session's note stays the adult's to change or withdraw (
     expect(screen.queryByRole('button', { name: /Update coach|Withdraw from coach/ })).toBeNull();
   });
 
+  test('an older note stored with spaces at its ends is not offered as a change', async () => {
+    listRows = [endedRow({ notes: `  ${NOTE}  ` })];
+    await openDashboard();
+
+    expect(((await screen.findByLabelText(ENDED_LABEL)) as HTMLTextAreaElement).value).toBe(NOTE);
+    expect(screen.getByText('Your coach can read this.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Update coach|Withdraw from coach/ })).toBeNull();
+  });
+
   test('while a session is open, the open box is the only note box', async () => {
     listRows = [endedRow(), { ...openSession(), session_id: 'session_open_2', created_at: new Date().toISOString() }];
     render(<AthleteWorkspace />);
