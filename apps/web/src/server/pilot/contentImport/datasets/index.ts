@@ -63,6 +63,18 @@ export interface UnitPlan {
    * a template that is held and was never loaded).
    */
   heldBy?: 'in_app_edit' | 'held_dependency';
+  /**
+   * A unit that writes versioned rows (templates, scripts, tracks): sha256 of
+   * the version id and every child id it writes, each with its row (27A-F2).
+   * In the plan hash, so a child id changed after approval is a changed plan.
+   */
+  writeIdsSha256?: string;
+  /**
+   * 'lineage=drill_id' for each step drill this import does not write, pinned
+   * to the head read at plan (27A-F3). In the plan hash, and apply writes the
+   * pinned id or refuses: a drill revised since the check is a changed plan.
+   */
+  drillPins?: string[];
 }
 
 export interface EngineContext {
@@ -105,13 +117,15 @@ export interface DatasetEngine {
    * `files`: this dataset's; `all`: every file of the package (a catalog may
    * check a reference against another dataset's file); `held`: the keys the
    * datasets planned before this one hold, by dataset (a template step that
-   * links a held drill is checked against the drill's kept version).
+   * links a held drill is checked against the drill's kept version);
+   * `written`: the keys those datasets will write (new or new_version).
    */
   plan(ctx: EngineContext, input: {
     files: readonly ParsedFile[];
     validation: ValidationResult;
     all?: readonly ParsedFile[];
     held?: ReadonlyMap<DatasetName, ReadonlySet<string>>;
+    written?: ReadonlyMap<DatasetName, ReadonlySet<string>>;
   }): Promise<DatasetPlan>;
   /** Writes exactly what `plan` decided. Called only with a plan made inside the same transaction. */
   apply(ctx: EngineContext, plan: DatasetPlan, write: { importId: string }): Promise<DatasetWriteResult>;

@@ -6,7 +6,7 @@ import { DATASET_ENGINES, datasetEngine, type DatasetWriteResult } from './datas
 import { type ImportPlan, type ImportRequest, packageInputs, planWithState } from './plan';
 import { ContentImportRefusal } from './refusal';
 import type { DatasetName } from './types';
-import { parsePackage } from './validate';
+import { type MintedIds, parsePackage } from './validate';
 
 // STAGE 4 OF THE CONTENT-IMPORT CORE: APPLY, INSIDE THE CALLER'S TRANSACTION.
 //
@@ -57,6 +57,8 @@ export interface ApplyResult {
   audit: ContentImportAuditRecord | null;
   written: Partial<Record<DatasetName, DatasetWriteResult>>;
   ledgerRows: number;
+  /** new:<short-name> -> the id it minted, by kind; the browser route hands back the files rewritten with them (27A-F6). */
+  minted: MintedIds;
 }
 
 async function openSavepoint(request: ApplyRequest): Promise<void> {
@@ -98,7 +100,7 @@ export async function applyImport(request: ApplyRequest): Promise<ApplyResult> {
     if (keys.length > 0) await engine.lockKeys(context, keys);
   }
 
-  const { plan, datasetPlans } = await planWithState(request, actor);
+  const { plan, datasetPlans, minted } = await planWithState(request, actor);
   if (plan.blocking.length > 0) {
     throw new ContentImportRefusal(
       'PLAN_BLOCKED',
@@ -115,7 +117,7 @@ export async function applyImport(request: ApplyRequest): Promise<ApplyResult> {
   const written: Partial<Record<DatasetName, DatasetWriteResult>> = {};
   if (plan.changes === 0) {
     await client.query(`release savepoint ${SAVEPOINT}`);
-    return { plan, importId: null, auditId: null, audit: null, written, ledgerRows: 0 };
+    return { plan, importId: null, auditId: null, audit: null, written, ledgerRows: 0, minted };
   }
 
   const importId = `imp_${randomUUID()}`;
@@ -151,5 +153,5 @@ export async function applyImport(request: ApplyRequest): Promise<ApplyResult> {
   const auditId = await insertContentImportAuditRow(client, audit);
 
   await client.query(`release savepoint ${SAVEPOINT}`);
-  return { plan, importId, auditId, audit, written, ledgerRows };
+  return { plan, importId, auditId, audit, written, ledgerRows, minted };
 }

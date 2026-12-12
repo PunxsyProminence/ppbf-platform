@@ -84,6 +84,23 @@ type Result =
     readonly auditMirror: string;
   };
 
+/** A file name as the route keys it (upload.ts: trimmed, backslashes as /), so a rewrite finds its chosen file. */
+function routeName(name: string): string {
+  return name.trim().replace(/\\/g, '/');
+}
+
+/** Each new:<short-name> an import wrote and the id it now has, and the chosen files rewritten with them (27A-F6). */
+interface HandBack {
+  readonly minted: readonly MintedId[];
+  readonly rewrittenFiles: readonly { readonly name: string; readonly text: string }[];
+}
+
+interface MintedId {
+  readonly kind: string;
+  readonly from: string;
+  readonly to: string;
+}
+
 type PromptState =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading' }
@@ -214,6 +231,59 @@ function UnitList({ units, title, note }: { readonly units: PlanUnitView[]; read
   );
 }
 
+/**
+ * After an import that added new items (27A-F6): the id each new:<short-name>
+ * now has, and the chosen files with those ids written in, to keep and to
+ * check again -- the same files with new: would be refused, because the gym
+ * now holds those items (validate.ts minted_id_exists).
+ */
+function NewIds({ minted, rewrittenFiles, inUse, onUse }: {
+  readonly minted: readonly MintedId[];
+  readonly rewrittenFiles: readonly { readonly name: string; readonly text: string }[];
+  readonly inUse: boolean;
+  readonly onUse: () => void;
+}) {
+  return (
+    <section className="space-y-[var(--s2)]" aria-label="New ids">
+      <p className="t-body">New ids: each new item now has its own id. Use it in place of the new: name from now on.</p>
+      <ul className="t-body space-y-[var(--s1)]">
+        {minted.map((entry) => (
+          <li key={`${entry.kind}-${entry.from}`}>
+            <span className="t-data">{entry.from}</span> → <span className="t-data">{entry.to}</span>
+          </li>
+        ))}
+      </ul>
+      {rewrittenFiles.length > 0 ? (
+        <>
+          <p className="t-body">
+            Your files with these ids written in. Keep these: the same files with new: would be refused if checked again, because the gym now holds those items.
+          </p>
+          <ul className="t-body space-y-[var(--s1)]">
+            {rewrittenFiles.map((rewrite) => (
+              <li key={rewrite.name}>
+                <a
+                  className="t-data underline"
+                  download={rewrite.name.split('/').pop()}
+                  href={`data:text/csv;charset=utf-8,${encodeURIComponent(rewrite.text)}`}
+                >
+                  Download {rewrite.name}
+                </a>
+              </li>
+            ))}
+          </ul>
+          {inUse ? (
+            <p className="t-muted">The files above in &ldquo;Chosen files&rdquo; now carry these ids; Check them again to see every item unchanged.</p>
+          ) : (
+            <button type="button" onClick={onUse} className="btn btn--kiosk">
+              Use these files here
+            </button>
+          )}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
 function ContentImportScreen() {
   const [files, setFiles] = useState<ChosenFile[]>([]);
   const [reading, setReading] = useState(false);
@@ -221,6 +291,10 @@ function ContentImportScreen() {
   const [plan, setPlan] = useState<PlanView | null>(null);
   const [applied, setApplied] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  // Kept apart from `result`, which a Check clears: a Check pressed after an
+  // Apply (to see it went through) must not lose the new ids and files. Only
+  // choosing new files, or another import, replaces it.
+  const [handBack, setHandBack] = useState<HandBack | null>(null);
   const [prompt, setPrompt] = useState<PromptState>({ kind: 'idle' });
   /** Bumped when an apply may have changed the catalog; a prompt fetched before that is stale. */
   const promptEpoch = useRef(0);
@@ -231,6 +305,7 @@ function ContentImportScreen() {
     setPlan(null);
     setApplied(false);
     setResult(null);
+    setHandBack(null);
     setReading(true);
     try {
       const read = await Promise.all(chosen.map(async (file) => ({
@@ -276,6 +351,8 @@ function ContentImportScreen() {
         audit_id?: string | null;
         written?: Record<string, WrittenDataset>;
         audit_mirror?: string;
+        minted?: MintedId[];
+        rewritten_files?: { name: string; text: string }[];
       };
       setPlan(payload.plan ?? null);
       // The plan on screen is what THIS answer describes: loaded after an
@@ -293,6 +370,7 @@ function ContentImportScreen() {
           written: payload.written ?? {},
           auditMirror: payload.audit_mirror ?? 'not reported',
         });
+        setHandBack(payload.minted?.length ? { minted: payload.minted, rewrittenFiles: payload.rewritten_files ?? [] } : null);
       }
     } catch {
       // The request may or may not have reached the server. Say so; never
@@ -503,6 +581,21 @@ function ContentImportScreen() {
             >
               {busy === 'check' ? 'Checking...' : 'Check these files'}
             </button>
+
+            {handBack ? (
+              <NewIds
+                minted={handBack.minted}
+                rewrittenFiles={handBack.rewrittenFiles}
+                inUse={handBack.rewrittenFiles.every((rewrite) => files.some((file) => routeName(file.name) === rewrite.name && file.text === rewrite.text))}
+                onUse={() => {
+                  // Same names, the new ids in place of new:. Check reads the files shown.
+                  setFiles((current) => current.map((file) => {
+                    const rewrite = handBack.rewrittenFiles.find((candidate) => candidate.name === routeName(file.name));
+                    return rewrite ? { ...file, text: rewrite.text, bytes: new Blob([rewrite.text]).size } : file;
+                  }));
+                }}
+              />
+            ) : null}
 
             {result?.kind === 'refused' && result.httpStatus < 500 ? (
               <div>
