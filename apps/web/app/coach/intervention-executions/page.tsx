@@ -82,7 +82,9 @@ const CONTEXT_OPTIONS = ['unknown', 'controlled', 'constrained_live', 'live'];
 // work is saved, and saying "Failed" would invite doing it twice.
 const NOT_REFRESHED = 'The list could not be refreshed. Use Retry to read it again.';
 // A repeat close of a run that is already closed: said as what it is.
-const ALREADY_CLOSED = 'This run is already closed.';
+const ALREADY_CLOSED = 'This run is already closed, so this close-out was not saved again. What you typed is still below.';
+// A start the server answered as one it already had (its first answer was lost).
+const START_REPLAYED = 'This start was already recorded by your earlier try, so no new run was made. The run below is that one.';
 // A close refused as out of date whose re-read also failed: NOT saved.
 const CLOSE_NOT_SAVED = 'This close was not saved: the run changed, and the screen could not refresh. Use Retry, then check the run.';
 
@@ -246,10 +248,12 @@ export default function InterventionExecutionsPage() {
       }
       // The start is confirmed: the key is spent.
       startKeysRef.current.delete(pair);
+      const started = (await response.json().catch(() => ({}))) as { replayed?: boolean };
       // Work started for someone other than the athlete the list is narrowed
       // to would not be in that list: the coach would see nothing new and
       // might start it twice. So that start reads every athlete's list.
       setErrorMessage(null);
+      if (started.replayed === true) setNotice(START_REPLAYED);
       await reload(undefined, listAthleteRef.current === athleteId ? athleteId : '')
         .catch(() => setErrorMessage(NOT_REFRESHED));
     } catch (error) {
@@ -261,6 +265,7 @@ export default function InterventionExecutionsPage() {
 
   // Closing the form needs no reset: every way of opening it loads the record.
   const closeFactsForm = () => {
+    setNotice(null);
     setClosing(null);
     setCorrecting(null);
   };
@@ -373,10 +378,11 @@ export default function InterventionExecutionsPage() {
   };
 
   const retryRead = () => {
-    setNotice(null);
     void reload()
       .then(() => setErrorMessage(null))
-      .catch(() => setErrorMessage(NOT_REFRESHED));
+      // A close that was refused stays "not saved" through a failed Retry:
+      // only a write that went through may be called Saved.
+      .catch(() => setErrorMessage((current) => (current === CLOSE_NOT_SAVED ? current : NOT_REFRESHED)));
   };
 
   const handleClose = async (executionId: string) => {
@@ -415,13 +421,17 @@ export default function InterventionExecutionsPage() {
             setErrorMessage(CLOSE_NOT_SAVED);
             return;
           }
-          closeFactsForm();
+          // The form and what the coach typed stay: a refused close-out is
+          // never silently thrown away.
           const now = lastRowsRef.current.find((r) => r.execution_id === executionId);
           if (now && now.status !== 'in_progress') {
             setErrorMessage(null);
             setNotice(ALREADY_CLOSED);
           } else {
-            setErrorMessage(err.error || `Close failed (${response.status})`);
+            // The form keeps the version it opened on, on purpose: saving it
+            // again would overwrite what changed. So say what to do.
+            setErrorMessage('Your close-out was not saved: the run changed after you opened this form. '
+              + 'What you typed is still below. Copy it, press Cancel, then open Close out again to see the run as it stands.');
           }
           return;
         }

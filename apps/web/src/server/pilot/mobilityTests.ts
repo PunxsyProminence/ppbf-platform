@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { PPBF_ASSESSMENT_PROTOCOLS } from './assessmentResults';
+import { PPBF_ASSESSMENT_PROTOCOLS, readStoredNumber } from './assessmentResults';
 import { query, queryOne } from './db';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
 
@@ -362,7 +362,7 @@ function toReading(row: ReadingRow): MobilityReading {
     test_active: row.test_active,
     administered_on: row.administered_on,
     side: (SIDES.find((s) => s === result.side) ?? 'none'),
-    value: Number(result.value),
+    value: readStoredNumber(result.value),
     unit: String(result.unit ?? ''),
     method: String(result.method ?? ''),
     assessor_role: row.assessor_role,
@@ -392,5 +392,7 @@ export async function listMobilityReadings(
      limit $4`,
     [organizationId, athleteId, MOBILITY_PREFIX, MOBILITY_HISTORY_LIMIT + 1],
   );
-  return { readings: rows.slice(0, MOBILITY_HISTORY_LIMIT).map(toReading), truncated: rows.length > MOBILITY_HISTORY_LIMIT };
+  // A reading with no stored number is left out, never shown as 0 (25D-F7).
+  const readings = rows.slice(0, MOBILITY_HISTORY_LIMIT).map(toReading).filter((reading) => Number.isFinite(reading.value));
+  return { readings, truncated: rows.length > MOBILITY_HISTORY_LIMIT };
 }

@@ -4,7 +4,7 @@ import { heldReason, type InAppEditedHead, inAppEditedHeads } from '../inAppEdit
 import { datasetSpec, rootFileSpec } from '../specs';
 import type { FileSpec, Finding, ParsedFile, ParsedRow } from '../types';
 import type { ValidationResult } from '../validate';
-import { isTableContent, overlayStoredLabels, withStoredLabels, writeItemLabels } from './contentLabels';
+import { countKind, isTableContent, overlayStoredLabels, withStoredLabels, writeItemLabels } from './contentLabels';
 import type { DatasetEngine, DatasetPlan, DatasetWriteResult, EngineContext, UnitPlan } from './index';
 import {
   assertColumns,
@@ -638,6 +638,8 @@ export const DRILL_LIBRARY_ENGINE: DatasetEngine = {
     });
     await insertRows(ctx.client, 'drill_library', rootColumns, rootRows);
     result.inserted.push(...writes.map((item) => item.drillId as string));
+    countKind(result, 'drills_added', writes.filter((item) => item.unit.outcome === 'new').length);
+    countKind(result, 'drills_revised', writes.filter((item) => item.unit.outcome === 'new_version').length);
 
     for (const child of CHILD_TABLES) {
       const content = contentColumns(child.spec, notStored(child.spec));

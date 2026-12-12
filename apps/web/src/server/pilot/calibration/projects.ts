@@ -1,3 +1,5 @@
+import type { PoolClient, QueryResultRow } from 'pg';
+
 import { query, queryOne } from '../db';
 import { athleteNotDeletedSql } from '../deletedAthletes';
 import { getVideoSessionById } from '../videoSessions';
@@ -152,13 +154,28 @@ export interface CreateCalibrationProjectInput {
  * no honest account of when its clips were chosen, and the status column is
  * the only record of that sequence.
  */
+/**
+ * One row from an INSERT: on the caller's transaction when it hands one in (the
+ * bootstrap, HALFSAVE-1 19I-F5), otherwise on the pool as before.
+ */
+async function insertReturningOne<T extends QueryResultRow>(
+  client: PoolClient | undefined,
+  text: string,
+  params: unknown[],
+): Promise<T | null> {
+  if (!client) return queryOne<T>(text, params);
+  return (await client.query<T>(text, params)).rows[0] ?? null;
+}
+
 export async function createCalibrationProject(
   input: CreateCalibrationProjectInput,
+  /** The caller's transaction, if any; omitted, the insert runs on the pool as before. */
+  client?: PoolClient,
 ): Promise<CalibrationProjectRow> {
   const name = requireNonEmpty(input.name, 'name');
   const ontologyVersion = requireSupportedOntologyVersion(input.ontologyVersion);
 
-  const row = await queryOne<CalibrationProjectRow>(
+  const row = await insertReturningOne<CalibrationProjectRow>(client,
     `insert into pilot.calibration_projects
        (organization_id, calibration_project_id, name, ontology_version, status, created_by_account_id)
      values ($1, $2, $3, $4, 'draft', $5)
@@ -377,6 +394,8 @@ export interface CreateCalibrationClipInput {
  */
 export async function createCalibrationClip(
   input: CreateCalibrationClipInput,
+  /** The caller's transaction, if any; omitted, the insert runs on the pool as before. */
+  client?: PoolClient,
 ): Promise<CalibrationClipRow> {
   const startMs = requireOffsetMs(input.startMs, 'start_ms');
   const endMs = requireOffsetMs(input.endMs, 'end_ms');
@@ -394,7 +413,7 @@ export async function createCalibrationClip(
     requireNonEmpty(input.videoSessionId, 'video_session_id'),
   );
 
-  const row = await queryOne<CalibrationClipRow>(
+  const row = await insertReturningOne<CalibrationClipRow>(client,
     `insert into pilot.calibration_clips
        (organization_id, calibration_clip_id, calibration_project_id, video_session_id,
         athlete_id, clip_code, start_ms, end_ms, primary_sampling_reason, created_by_account_id)

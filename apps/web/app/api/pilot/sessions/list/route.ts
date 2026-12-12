@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
+import { queryOne } from '@/src/server/pilot/db';
 import { getSessionsByAthlete } from '@/src/server/pilot/entities';
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { isFamilyRecordCaller, toFamilySession } from '@/src/server/pilot/familyRecordView';
@@ -32,10 +33,31 @@ export async function GET(request: NextRequest) {
     // never throws; a failed sweep is logged and the list still answers.
     await sweepInactiveSessionsOnRead(principal.organizationId);
     const sessions = await getSessionsByAthlete(principal.organizationId, athleteId, { limit });
+    const items = isFamilyRecordCaller(principal.role) ? sessions.map(toFamilySession) : sessions;
+    // CAPS-1 (19E-F1): the training card counts every session, not the newest
+    // rows it is handed. Opt in with summary=1; every other caller's body is
+    // exactly `{ items }`. Two counts and the earliest date, from the same
+    // organization and athlete the access check above passed.
+    if (request.nextUrl.searchParams.get('summary') === '1') {
+      const totals = await queryOne<{ completed_count: string; total_count: string; first_session_date: string | null }>(
+        `select count(*) filter (where completed_flag) as completed_count,
+                count(*) as total_count,
+                min(date) as first_session_date
+           from pilot.sessions
+          where organization_id = $1 and athlete_id = $2`,
+        [principal.organizationId, athleteId],
+      );
+      return NextResponse.json({
+        items,
+        summary: {
+          completed_count: Number(totals?.completed_count ?? 0),
+          total_count: Number(totals?.total_count ?? 0),
+          first_session_date: totals?.first_session_date ?? null,
+        },
+      });
+    }
     // The athlete gets named fields (#1558 item three); staff keep the row.
-    return NextResponse.json({
-      items: isFamilyRecordCaller(principal.role) ? sessions.map(toFamilySession) : sessions,
-    });
+    return NextResponse.json({ items });
   } catch (error) {
     return jsonError(error);
   }

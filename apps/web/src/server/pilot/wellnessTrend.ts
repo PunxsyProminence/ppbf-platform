@@ -29,8 +29,10 @@ import { LOAD_JUMP_PRIOR_WEEKS } from './weeklySessionLoad';
 //
 // ACCESS. Same shape as every other suggestion input: organization-scoped,
 // and only for the athlete ids the caller passes, which the suggestions route
-// has already narrowed to the coach's authorised roster (coachAuthorizedRoster)
-// or the organization's live roster for an admin. Nothing here widens that.
+// has already narrowed to the organization's live roster
+// (organizationActionableRoster) for a coach and an admin alike: a coach's
+// reach is the whole gym (OD-2026-10-11-007; COACHREACH-1). Nothing here
+// widens that.
 
 /** Jason 2026-10-04: energy or soreness are the "down" signal. */
 export const WELLNESS_TREND_ITEMS = ['energy', 'soreness'] as const;
