@@ -829,6 +829,29 @@ describe('a revised drill becomes a new version', () => {
     );
   });
 
+  // 27A-F2 in the drill engine: a first version keeps the child ids its files give, and the plan hash binds them.
+  it("a new drill's cue id changed after the plan was approved is a changed plan: refused STALE_PLAN, nothing written", async () => {
+    const gym = 'gym_drill_child_id_swap';
+    const admin = await prepareGym(gym);
+    const files = drillFiles();
+    const shown = await plan(gym, admin, files);
+    expect(shown.blocking).toEqual([]);
+    expect(unitOf(shown, FIRST)).toMatchObject({ outcome: 'new' });
+    expect(unitOf(shown, FIRST)?.writeIdsSha256).toMatch(/^[0-9a-f]{64}$/);
+
+    const cue = rowsOf(files, CUES_CSV).find((row) => row.drill_id === FIRST && row.cue_id) as Row;
+    expect(cue).toBeDefined();
+    const crafted = withEdit(files, CUES_CSV, (row) => (row.cue_id === cue.cue_id ? { ...row, cue_id: 'cue_0f107ec4af7ed0' } : row));
+    const error = await applyCommitted(gym, admin, crafted, shown.planHash).then(() => null, (caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ContentImportRefusal);
+    expect((error as ContentImportRefusal).code).toBe('STALE_PLAN');
+    expect(await versionsOf(gym, FIRST)).toEqual([]);
+
+    // The files that were shown apply with the shown hash and write the shown id.
+    await applyCommitted(gym, admin, files, shown.planHash);
+    expect((await childrenOf(gym, FIRST)).cues.map((row) => row.id)).toContain(cue.cue_id);
+  });
+
   it('a drill plan made before another import revised the drill is refused as stale', async () => {
     const admin = await prepareGym('gym_stale_drill');
     await applyCommitted('gym_stale_drill', admin, drillFiles());

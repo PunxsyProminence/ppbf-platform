@@ -61,6 +61,10 @@ export async function GET(request: NextRequest) {
         program: profile.program,
         photo_review_state: profile.photoReviewState,
         has_photo: profile.photoBlobPath !== null,
+        // The photo a Remove names, and whether a removal is still to finish
+        // deleting its file (HALFSAVE-1, 14C-F9). The caller's own row only.
+        photo_version: profile.photoBlobPath || profile.removedPhotoBlobPath ? profile.photoUploadedAt : null,
+        photo_removal_unfinished: Boolean(profile.removedPhotoBlobPath),
       },
       card: identity
         ? buildFightCard(

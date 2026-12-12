@@ -8,6 +8,8 @@ import {
   LOOKED_WORDS,
   MOMENT_WORDS,
   type ListedConfidenceEntry,
+  decodeConfidenceCursor,
+  looksLikeConfidenceCursor,
   hideConfidenceEntry,
   listConfidenceEntries,
   recordConfidenceEntry,
@@ -20,7 +22,7 @@ export const dynamic = 'force-dynamic';
 /**
  * A coach's dated entries on how sure of themselves one athlete looked at one moment (CAP-J-003;
  * CONF-1). Stability is for the coach to read from the entries over time; nothing is computed.
- *   GET    ?athleteId=[&before=<entryId>]  live entries, newest day first, 100 a page (`more`)
+ *   GET    ?athleteId=[&before=<entryId or the `next` of the last page>]  live entries, newest day first, 100 a page (`more`, `next`)
  *   POST   { athleteId, observedOn?, moment, looked, whatShowedIt?, contextNote? }
  *   DELETE ?entryId=                       hides one of the caller's OWN entries
  * STAFF ONLY. requireRole is the cheap first refusal; the module decides the rest (active
@@ -77,10 +79,15 @@ export async function GET(request: NextRequest) {
     requireRole(principal, [...CONFIDENCE_ENTRY_ROLES]);
     const params = request.nextUrl.searchParams;
     const athleteId = athleteIdFrom(params.get('athleteId'));
-    const before = params.get('before') ? entryIdFrom(params.get('before'), 'before') : null;
+    const beforeText = params.get('before')?.trim() ?? '';
+    // A cursor (the `next` of a page) is a place in the list, so it pages whether or not the entry it
+    // came from was removed since; a malformed one answers as an unknown id does (an empty page).
+    const before = beforeText === '' ? null
+      : looksLikeConfidenceCursor(beforeText) ? (decodeConfidenceCursor(beforeText) ?? '00000000-0000-4000-8000-000000000000')
+        : entryIdFrom(beforeText, 'before');
     const page = await listConfidenceEntries(actorOf(principal), athleteId, before);
     return NextResponse.json(
-      { ok: true, words: { moment: MOMENT_WORDS, looked: LOOKED_WORDS }, text_max: CONFIDENCE_TEXT_MAX, entries: page.entries.map(present), more: page.more },
+      { ok: true, words: { moment: MOMENT_WORDS, looked: LOOKED_WORDS }, text_max: CONFIDENCE_TEXT_MAX, entries: page.entries.map(present), more: page.more, next: page.next },
       { headers: { 'Cache-Control': 'no-store' } },
     );
   } catch (error) {

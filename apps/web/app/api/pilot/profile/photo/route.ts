@@ -5,7 +5,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { writePilotAuditEvent } from '@/src/server/pilot/audit';
 import { deletePilotProfilePhoto, uploadPilotProfilePhoto } from '@/src/server/pilot/blob';
 import { jsonError, requirePrincipal } from '@/src/server/pilot/http';
-import { clearPhoto, getAccountProfile, setPhoto } from '@/src/server/pilot/profileDb';
+import { clearPhoto, getAccountProfile, markPhotoRemovedBySelf, setPhoto } from '@/src/server/pilot/profileDb';
 import {
   describeProfilePhotoUpload,
   stripPhotoMetadata,
@@ -92,7 +92,10 @@ export async function POST(request: NextRequest) {
     // container with nothing naming it. Only a path inside this account's own
     // folder is ever deleted here. Two uploads racing each other both write
     // the same name, so neither can delete the file the other just recorded.
-    const previousBlobPath = (await getAccountProfile(principal.organizationId, principal.accountId)).photoBlobPath;
+    // A removal whose file deletion failed still names its file (14C-F9): a
+    // replacement deletes it too.
+    const previous = await getAccountProfile(principal.organizationId, principal.accountId);
+    const previousBlobPath = previous.photoBlobPath ?? previous.removedPhotoBlobPath;
 
     await uploadPilotProfilePhoto(blobPath, storedBytes, descriptor.contentType);
     await setPhoto(principal.organizationId, principal.accountId, {
@@ -156,15 +159,67 @@ export async function POST(request: NextRequest) {
   }
 }
 
-/** Remove your own portrait. The bytes go, not a flag. */
+/**
+ * Remove your own portrait. The bytes go, not a flag.
+ *
+ * THE REMOVAL NAMES THE PHOTO IT REMOVES (HALFSAVE-1, 14C-F9): photo_version,
+ * the upload time profile/me gave the screen. The blob path is account-stable,
+ * so removing "whatever is there" could delete a replacement uploaded at the
+ * same moment. A photo that is no longer the one named (replaced, or none on
+ * file) is 409, and nothing is deleted or recorded.
+ *
+ * In order: the named photo becomes 'removed' (no reader names or serves it
+ * from then on), then the file is deleted, then the row lets go of the path.
+ * A deletion that fails leaves the row 'removed' and still naming the file,
+ * so the deleted-data purge finds it and the member's next Remove retries
+ * it; the audit row says so (photo_bytes_deleted: false), as an upload's
+ * failed clean-up does (previous_photo_deleted, above).
+ */
 export async function DELETE(request: NextRequest) {
   try {
     const principal = await requirePrincipal(request);
-    const profile = await getAccountProfile(principal.organizationId, principal.accountId);
-    if (profile.photoBlobPath) {
-      await deletePilotProfilePhoto(profile.photoBlobPath);
+    const body = (await request.json().catch(() => null)) as { photo_version?: unknown } | null;
+    const version = body?.photo_version;
+    if (typeof version !== 'string' || version.length === 0) {
+      return NextResponse.json({ ok: false, error: 'Missing photo_version: say which photo to remove.' }, { status: 400 });
     }
-    await clearPhoto(principal.organizationId, principal.accountId, 'removed', principal.accountId);
+    const replaced = NextResponse.json(
+      { ok: false, error: 'That photo is no longer the one on file. Look again before removing.' },
+      { status: 409 },
+    );
+    const profile = await getAccountProfile(principal.organizationId, principal.accountId);
+    const blobPath = profile.photoBlobPath ?? profile.removedPhotoBlobPath;
+    if (!blobPath || profile.photoUploadedAt !== version) return replaced;
+    if (!(await markPhotoRemovedBySelf(principal.organizationId, principal.accountId, version, profile.photoSha256))) {
+      return replaced;
+    }
+
+    // Read again just before the file goes: the path is account-stable, so an
+    // upload that landed since the mark has put the NEW photo's bytes there.
+    // That upload replaced the named photo (bytes and row), so nothing is
+    // deleted. An upload still between its file write and its row write is
+    // not visible here; that narrow window stays (the plan says so).
+    const current = await getAccountProfile(principal.organizationId, principal.accountId);
+    if (current.photoReviewState !== 'removed' || current.photoUploadedAt !== version || !current.removedPhotoBlobPath) {
+      return replaced;
+    }
+
+    const deleted = await deletePilotProfilePhoto(blobPath).then(() => true, () => false);
+    if (deleted) {
+      // Guarded on the same photo: a replacement since is left as it is.
+      const cleared = await clearPhoto(
+        principal.organizationId, principal.accountId, 'removed', principal.accountId,
+        'removed', version, profile.photoSha256 ?? undefined,
+      );
+      if (!cleared) {
+        const after = await getAccountProfile(principal.organizationId, principal.accountId);
+        // Another Remove of the same photo finished it first and wrote its audit row.
+        if (after.photoReviewState === 'removed' && !after.removedPhotoBlobPath && after.photoUploadedAt === version) {
+          return NextResponse.json({ ok: true });
+        }
+        console.error({ event: 'pilot-profile-photo-removal-overlapped-upload' });
+      }
+    }
 
     await writePilotAuditEvent({
       event_type: 'update',
@@ -173,7 +228,7 @@ export async function DELETE(request: NextRequest) {
       organization_id: principal.organizationId,
       entity_type: 'account_profile_photo',
       entity_id: principal.accountId,
-      details: { action: 'photo_removed_by_self' },
+      details: { action: 'photo_removed_by_self', ...(deleted ? {} : { photo_bytes_deleted: false }) },
       shadow_mirror: false,
     });
 

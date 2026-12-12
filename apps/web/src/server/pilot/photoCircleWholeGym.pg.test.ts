@@ -51,8 +51,30 @@ jest.mock('./db', () => ({
   }),
 }));
 
+// HALFSAVE-1, 14C-F9: the removal route runs for real against this database;
+// only the file store and the sign-in are doubled.
+jest.mock('./blob', () => ({
+  deletePilotProfilePhoto: jest.fn(),
+  uploadPilotProfilePhoto: jest.fn(),
+}));
+jest.mock('./http', () => ({ ...jest.requireActual('./http'), requirePrincipal: jest.fn() }));
+
+import { NextRequest } from 'next/server';
+
+import { DELETE as removeOwnPhoto } from '@/app/api/pilot/profile/photo/route';
+
 import type { ActorIdentity } from './access';
-import { getSubjectIdentity, resolveRelationship } from './profileDb';
+import { deletePilotProfilePhoto } from './blob';
+import { requirePrincipal } from './http';
+import {
+  getAccountProfile,
+  getAccountProfiles,
+  getSubjectIdentity,
+  listPendingReviewPortraits,
+  releasePhoto,
+  resolveRelationship,
+  setPhoto,
+} from './profileDb';
 import { decidePortrait, decideRingName, type ProfileRelationship } from './profileVisibility';
 
 jest.setTimeout(180_000);
@@ -350,6 +372,98 @@ describe("a minor's photo circle under the whole-gym coach rule (real database)"
     try {
       await expect(getSubjectIdentity(ORG, GONE_ACCOUNT)).resolves.toBeNull();
     } finally {
+      await client.end();
+    }
+  });
+});
+
+/*
+ * HALFSAVE-1, 14C-F9 (OVERWATCH GO on #2659): a self-removal whose file
+ * deletion fails. The child's photo must then be named or served to nobody,
+ * AND stay findable: the deleted-data purge finds a portrait only by
+ * photo_blob_path (scripts/pilot-cleanup-deleted-data.mjs, the select quoted
+ * below), and the member's next Remove tries the deletion again.
+ */
+describe("a minor's photo whose removal could not delete the file (real database)", () => {
+  const mockDeleteFile = deletePilotProfilePhoto as jest.Mock;
+  const mockPrincipal = requirePrincipal as jest.Mock;
+  const PATH = `portrait/${ORG}/${CHILD_ACCOUNT}/portrait`;
+
+  const remove = (photoVersion: string | null) => removeOwnPhoto(new NextRequest('http://localhost/api/pilot/profile/photo', {
+    method: 'DELETE',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ photo_version: photoVersion }),
+  }));
+
+  /** The purge's own selection, as written at scripts/pilot-cleanup-deleted-data.mjs:1994-1996. */
+  const purgeFinds = async (client: Client) => (await client.query(
+    `select photo_blob_path from pilot.account_profiles
+      where organization_id = $1 and account_id = $2 and photo_blob_path is not null`,
+    [ORG, CHILD_ACCOUNT],
+  )).rows.map((row) => row.photo_blob_path);
+
+  test('the file deletion fails: no reader is given the photo, the purge still finds it, and a second Remove finishes it', async () => {
+    const client = await freshDatabase('pc_removal_unfinished');
+    activeClient = client;
+    mockPrincipal.mockResolvedValue({
+      accountId: CHILD_ACCOUNT, role: 'athlete', organizationId: ORG, athleteId: CHILD,
+      sessionToken: 'token', authProvider: 'ppbf_local',
+    });
+    try {
+      await client.query(
+        `insert into pilot.account_profiles (organization_id, account_id) values ($1, $2) on conflict do nothing`,
+        [ORG, CHILD_ACCOUNT],
+      );
+      await setPhoto(ORG, CHILD_ACCOUNT, {
+        blobPath: PATH, contentType: 'image/jpeg', bytes: 64, width: 400, height: 400, sha256: 'a'.repeat(64),
+      });
+      const version = (await getAccountProfile(ORG, CHILD_ACCOUNT)).photoUploadedAt;
+      expect(version).not.toBeNull();
+
+      // A removal naming an older photo changes nothing.
+      expect((await remove('2001-01-01 00:00:00+00')).status).toBe(409);
+      expect((await getAccountProfile(ORG, CHILD_ACCOUNT)).photoBlobPath).toBe(PATH);
+
+      mockDeleteFile.mockRejectedValueOnce(new Error('storage down'));
+      expect((await remove(version)).status).toBe(200);
+
+      // (a) No reader is given the photo: every read of the row says there is none to serve.
+      const read = await getAccountProfile(ORG, CHILD_ACCOUNT);
+      expect(read).toMatchObject({ photoBlobPath: null, photoContentType: null, photoReviewState: 'removed' });
+      expect((await getAccountProfiles(ORG, [CHILD_ACCOUNT])).get(CHILD_ACCOUNT)?.photoBlobPath).toBeNull();
+      expect(await listPendingReviewPortraits(ORG)).toEqual([]);
+      // and no review path can bring it back
+      expect(await releasePhoto(ORG, CHILD_ACCOUNT, RECORD_COACH, 'pending_review', version ?? undefined)).toBe(false);
+      // nor a release that names no expected state
+      expect(await releasePhoto(ORG, CHILD_ACCOUNT, RECORD_COACH)).toBe(false);
+      expect((await getAccountProfile(ORG, CHILD_ACCOUNT)).photoReviewState).toBe('removed');
+
+      // (b) The purge's selection still finds the file.
+      expect(await purgeFinds(client)).toEqual([PATH]);
+      const audit = await client.query(
+        `select details from pilot.audit_events where entity_type = 'account_profile_photo' order by created_at`,
+      );
+      expect(audit.rows.map((row) => row.details)).toEqual([
+        { action: 'photo_removed_by_self', photo_bytes_deleted: false },
+      ]);
+
+      // (c) A second Remove retries the deletion, and only then lets go of the path.
+      mockDeleteFile.mockClear();
+      mockDeleteFile.mockResolvedValueOnce(undefined);
+      expect((await remove(version)).status).toBe(200);
+      expect(mockDeleteFile).toHaveBeenCalledWith(PATH);
+      expect(await purgeFinds(client)).toEqual([]);
+      expect(await getAccountProfile(ORG, CHILD_ACCOUNT)).toMatchObject({
+        photoBlobPath: null, removedPhotoBlobPath: null, photoReviewState: 'removed',
+      });
+      // Nothing left to remove: 409, and no further audit row.
+      expect((await remove(version)).status).toBe(409);
+      const after = await client.query(
+        `select count(*)::int as n from pilot.audit_events where entity_type = 'account_profile_photo'`,
+      );
+      expect(after.rows[0].n).toBe(2);
+    } finally {
+      activeClient = null;
       await client.end();
     }
   });

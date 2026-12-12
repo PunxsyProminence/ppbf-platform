@@ -187,7 +187,8 @@ const StatusBadge = ({ status, type }: { status: string; type: 'gap' | 'assignme
   };
 
   const rung = statusRungs[type]?.[status];
-  const label = status.replaceAll('_', ' ');
+  // TRAIN-3 PR c (30C-F3): a deferred gap reads as the plain words the coach page uses.
+  const label = type === 'gap' && status === 'deferred' ? 'Put off for now' : status.replaceAll('_', ' ');
   if (!rung) {
     return <span className="badge badge--filed"><i>◌</i>{label}</span>;
   }

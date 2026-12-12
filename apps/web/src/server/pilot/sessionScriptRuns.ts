@@ -719,11 +719,17 @@ async function settleRun(
   runId: string,
   input: FinishSessionScriptRunInput,
 ): Promise<SessionScriptRunRow> {
+  // WHICH BLOCKS WERE DONE (RUNS-1, 26C-F2). When the coach ticked them, the count is theirs: it is
+  // how many are ticked, never a typed number beside the ticks (the route refuses both together).
+  const blocksDone = input.blocksDone;
+  if (blocksDone !== undefined && input.blocksCompleted !== undefined && input.blocksCompleted !== null) {
+    throw new SessionScriptRunError('SESSION_RUN_BLOCKS_DONE_AND_COUNT', 400);
+  }
   const { rows } = await client.query<SessionScriptRunRow>(FINISH_SQL, [
     organizationId,
     runId,
     input.runState,
-    input.blocksCompleted ?? null,
+    blocksDone !== undefined ? blocksDone.length : input.blocksCompleted ?? null,
     input.athletesPresent ?? null,
     input.resetProtocolUsed ?? null,
     input.deviationNote ?? null,
@@ -733,8 +739,39 @@ async function settleRun(
   if (rows.length === 0) {
     throw new SessionScriptRunError('SESSION_RUN_NOT_LIVE', 409);
   }
+  if (blocksDone !== undefined) await recordBlocksDone(client, organizationId, rows[0], blocksDone);
   await closeRunWindows(client, organizationId, [runId]);
   return rows[0];
+}
+
+/**
+ * The blocks the coach left ticked at finish, one row each (pilot.session_run_blocks_done), in the
+ * transaction that settles the run and only there: nothing else writes the table, and nothing
+ * updates or deletes a row, so a settled run stays as it was recorded. Every id must be a block of
+ * the run's own script in this organization; one that is not refuses the whole finish (the caller's
+ * transaction rolls back and the run stays live). A plain session has no blocks to tick.
+ */
+async function recordBlocksDone(
+  client: PoolClient,
+  organizationId: string,
+  run: SessionScriptRunRow,
+  blocksDone: readonly string[],
+): Promise<void> {
+  if (!run.script_id) throw new SessionScriptRunError('SESSION_RUN_HAS_NO_SCRIPT', 409);
+  if (new Set(blocksDone).size !== blocksDone.length) {
+    throw new SessionScriptRunError('SESSION_RUN_BLOCKS_DONE_REPEATED', 400);
+  }
+  if (blocksDone.length === 0) return;
+  const { rowCount } = await client.query(
+    `insert into pilot.session_run_blocks_done (organization_id, run_id, block_id)
+     select $1, $2, b.block_id
+       from pilot.session_script_blocks b
+      where b.organization_id = $1 and b.script_id = $3 and b.block_id = any($4::text[])`,
+    [organizationId, run.run_id, run.script_id, blocksDone],
+  );
+  if (rowCount !== blocksDone.length) {
+    throw new SessionScriptRunError('SESSION_RUN_BLOCK_NOT_IN_SCRIPT', 422);
+  }
 }
 
 // Moving the cursor. Deliberately takes a target block rather than "next": a coach who skips a
@@ -827,6 +864,9 @@ export async function setSessionScriptRunShowOnWall(
 export interface FinishSessionScriptRunInput {
   runState: 'completed' | 'abandoned';
   blocksCompleted?: number | null;
+  // The blocks of the run's script the coach left ticked at finish (RUNS-1, 26C-F2). Given, the
+  // count is their number and blocksCompleted must not be; absent, the typed count stands as before.
+  blocksDone?: readonly string[];
   athletesPresent?: number | null;
   resetProtocolUsed?: boolean;
   deviationNote?: string;
@@ -943,6 +983,8 @@ function recordedAsk(asked: RunActionAsked): Record<string, unknown> {
     case 'show_on_wall':
       return { run_action: 'show_on_wall', show: asked.show };
     case 'finish':
+      // Deliberately the outcome only: the ticked blocks (RUNS-1), like the typed counts and the
+      // notes, are not part of a finish's ask, so a key kept from an older page still matches.
       return { run_action: 'finish', run_state: asked.input.runState };
     default:
       return { run_action: asked.action };
