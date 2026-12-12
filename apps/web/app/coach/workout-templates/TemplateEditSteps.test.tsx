@@ -38,14 +38,14 @@ const items = [
 const names = ['1. Rope intervals', '2. Jab return', '3. Cool down'];
 
 const json = (body: unknown, status = 200) => ({ ok: status < 300, status, json: async () => body }) as Response;
-const DRILLS = { ok: true, items: [
+const DRILLS = { drills: [
   { drill_id: 'drl-1', name: 'Jab return', active: true },
   { drill_id: 'drl-2', name: 'Slip and counter', active: true },
   { drill_id: 'drl-3', name: 'Retired drill', active: false },
 ] };
 
 function setup(drillsAnswer: () => Promise<Response> = async () => json(DRILLS)) {
-  const fetchMock = jest.fn(async (url: string, _init?: RequestInit) => (url.includes('/drills') ? drillsAnswer() : json({ ok: true, changed: true, template_id: 'wt-1-v2', version: 2 })));
+  const fetchMock = jest.fn(async (url: string, _init?: RequestInit) => (url.includes('/api/pilot/drill-library') ? drillsAnswer() : json({ ok: true, changed: true, template_id: 'wt-1-v2', version: 2 })));
   global.fetch = fetchMock as unknown as typeof fetch;
   render(<TemplateEditForm template={template} items={items} itemNames={names} onSaved={jest.fn()} onCancel={jest.fn()} onSaving={jest.fn()} onFailed={jest.fn()} busy={false} />);
   return fetchMock;
@@ -106,6 +106,9 @@ describe('TPLSTEPS-1: steps built on screen', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Choose from the gym’s drills' })[0]);
     await waitFor(() => expect(screen.getAllByRole('option', { name: 'Slip and counter' }).length).toBeGreaterThan(0));
     expect(screen.queryByRole('option', { name: 'Retired drill' })).not.toBeInTheDocument();
+    // The library the save checks (pilot.drill_library), not the operational list whose ids the save refuses.
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/drill-library')).map(([url]) => url)).toEqual(['/api/pilot/drill-library']);
+    expect(fetchMock.mock.calls.some(([url]) => url === '/api/pilot/drills')).toBe(false);
     fireEvent.change(screen.getByLabelText('3. Cool down Library drill'), { target: { value: 'drl-2' } });
     await save();
     expect(patchBody(fetchMock).items).toEqual([{ item_id: 'wti-1' }, { item_id: 'wti-2' }, { item_id: 'wti-3', drill_id: 'drl-2' }]);
@@ -124,10 +127,19 @@ describe('TPLSTEPS-1: steps built on screen', () => {
 
   it('choosing no library drill clears it (null), and a server refusal is named by the step\'s place now', async () => {
     const fetchMock = setup();
-    fetchMock.mockImplementation(async (url: string, _init?: RequestInit) => (url.includes('/drills') ? json(DRILLS) : json({ error: 'Missing items[0].block: it cannot be blank' }, 400)));
+    fetchMock.mockImplementation(async (url: string, _init?: RequestInit) => (url.includes('/api/pilot/drill-library') ? json(DRILLS) : json({ error: 'Missing items[0].block: it cannot be blank' }, 400)));
     fireEvent.change(screen.getByLabelText('2. Jab return Library drill'), { target: { value: '' } });
     await save();
     expect(patchBody(fetchMock).items).toEqual([{ item_id: 'wti-1' }, { item_id: 'wti-2', drill_id: null }, { item_id: 'wti-3' }]);
     expect(await screen.findByRole('alert')).toHaveTextContent('Missing 1. Rope intervals Block: it cannot be blank');
+  });
+
+  it('a refused drill is named in the form\'s words, by the step\'s place now', async () => {
+    const fetchMock = setup();
+    fetchMock.mockImplementation(async (url: string, _init?: RequestInit) => (url.includes('/api/pilot/drill-library') ? json(DRILLS) : json({ error: 'Unsupported items[2].drill_id: this gym has withdrawn that drill' }, 400)));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Move up' })[2]);
+    fireEvent.change(screen.getByLabelText('2. Cool down Library drill'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unsupported 3. Jab return Library drill: this gym has withdrawn that drill');
   });
 });

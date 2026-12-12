@@ -17,7 +17,7 @@ In TemplateEditForm.tsx only (same save route, same PATCH, same coach gate):
 1. Add step: a button appends a blank step (block required, then a drill or words).
 2. Remove step: per-step button; the last remaining step cannot be removed (server refuses empty anyway).
 3. Reorder: per-step Move up / Move down buttons (no drag), 55px floor, focus stays on the moved step.
-4. Pick a drill: a select per step listing the gym's active drills (read from the existing GET /api/pilot/drills, readable by the same roles), "No library drill (words)" as the empty option; shown current drill kept if now withdrawn.
+4. Pick a drill: a select per step listing the gym's active drills (read from GET /api/pilot/drill-library (`drills`; pilot.drill_library, the table the save checks; NOT /api/pilot/drills), same reader roles), "No library drill (words)" as the empty option; shown current drill kept if now withdrawn.
 5. changedParts: send the whole ordered list when steps were added, removed, moved or re-picked; unchanged existing steps send item_id only; new steps send no item_id.
 Server refusals are shown in the form's words as today. Every save is a new version as today; issued workouts are untouched (workoutTemplateEdit.ts:31-50). No new warning, no AI, no permission/role/gate/route/migration change.
 

@@ -146,7 +146,7 @@ function inFormWords(message: string, itemNames: readonly string[]): string {
   const match = /^(Missing|Unsupported) ([a-z_]+(?:\[\d+\]\.[a-z_]+)?): /.exec(message);
   if (!match) return message;
   const item = /^items\[(\d+)\]\.([a-z_]+)$/.exec(match[2]);
-  const field = item ? ITEM_FIELDS.find(({ key }) => key === item[2]) : undefined;
+  const field = item ? [...ITEM_FIELDS, { key: 'drill_id', label: 'Library drill' }].find(({ key }) => key === item[2]) : undefined;
   const label = item
     ? (field && itemNames[Number(item[1])] !== undefined ? `${itemNames[Number(item[1])]} ${field.label}` : null)
     : TOP_LABELS[match[2]] ?? null;
@@ -276,7 +276,7 @@ export default function TemplateEditForm({
   const removeStep = (index: number) => {
     const neighbour = values.items[index + 1] ?? values.items[index - 1];
     setValues((prev) => ({ ...prev, items: prev.items.filter((_, at) => at !== index) }));
-    setFocusAt(neighbour ? { key: neighbour.key, target: 'add' } : null);
+    setFocusAt(neighbour ? { key: neighbour.key, target: 'up' } : null);
   };
   const moveStep = (index: number, by: -1 | 1) => {
     const key = values.items[index].key;
@@ -287,16 +287,18 @@ export default function TemplateEditForm({
     });
     setFocusAt({ key, target: by === -1 ? 'up' : 'down' });
   };
-  /** The gym's drills, read once from the existing list route when the coach asks to choose one. A failure is said, never read as "no drill". */
+  /** The gym's library drills (pilot.drill_library, the table a step's drill_id names and the save checks; NOT /api/pilot/drills, whose
+   * ids are another table's, as session-scripts/BlockDrillPicker.tsx explains), read once when the coach asks to choose one. For a coach or
+   * admin the route answers the current, active versions as `drills`. A failure is said, never read as "no drill". */
   async function loadDrills() {
     if (drills.status === 'loading' || drills.status === 'ready') return;
     setDrills({ status: 'loading', list: [] });
     try {
-      const response = await fetch(`${apiBase()}/api/pilot/drills`, { credentials: 'include' });
+      const response = await fetch(`${apiBase()}/api/pilot/drill-library`, { credentials: 'include' });
       if (!response.ok) throw new Error('drills');
-      const payload = (await response.json()) as { items?: { drill_id?: unknown; name?: unknown; active?: unknown }[] };
-      if (!Array.isArray(payload.items)) throw new Error('drills');
-      const list = payload.items
+      const payload = (await response.json()) as { drills?: { drill_id?: unknown; name?: unknown; active?: unknown }[] };
+      if (!Array.isArray(payload.drills)) throw new Error('drills');
+      const list = payload.drills
         .filter((drill) => drill.active !== false && typeof drill.drill_id === 'string' && typeof drill.name === 'string')
         .map((drill) => ({ id: drill.drill_id as string, name: drill.name as string }));
       setDrills({ status: 'ready', list });
