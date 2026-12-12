@@ -83,7 +83,7 @@ beforeEach(() => {
   mockAccessibleIds.mockResolvedValue(new Set<string>());
   mockSessionsForBlock.mockResolvedValue([]);
   mockBlocksForRun.mockResolvedValue([]);
-  mockSelectableRuns.mockResolvedValue([]);
+  mockSelectableRuns.mockResolvedValue({ runs: [], has_more: false });
   mockLinkedAthleteIds.mockResolvedValue([]);
 });
 
@@ -269,21 +269,63 @@ describe('session -> blocks: filtered, because a session names no athlete', () =
 describe('the picker', () => {
   test('lists settled runs for the session\'s organization, with no athlete read', async () => {
     mockRequirePrincipal.mockResolvedValue(principal());
-    mockSelectableRuns.mockResolvedValue([
-      { run_id: 'run-1', script_id: 'scr-1', script_name: 'Tuesday Technical', delivered_on: '2026-08-10', run_state: 'completed' },
-    ]);
+    mockSelectableRuns.mockResolvedValue({
+      runs: [
+        { run_id: 'run-1', script_id: 'scr-1', script_name: 'Tuesday Technical', delivered_on: '2026-08-10', run_state: 'completed', started_at: null, class_title: null, delivered_by_account_id: 'acct-coach-a' },
+      ],
+      has_more: false,
+    });
 
     const response = await GET(getRequest('?runs=options&organization_id=org-2'));
     const payload = await response.json();
 
     expect(response.status).toBe(200);
-    expect(mockSelectableRuns).toHaveBeenCalledWith('org-1');
+    expect(mockSelectableRuns).toHaveBeenCalledWith('org-1', { before: undefined, onOrBefore: undefined });
     expect(payload.runs).toHaveLength(1);
     // A delivered session carries no athlete id, so this branch asks no
     // athlete question -- and asserting that keeps it from quietly growing
     // one later.
     expect(mockAccessibleIds).not.toHaveBeenCalled();
     expect(mockGetBlock).not.toHaveBeenCalled();
+  });
+
+  // RUNS-1 (26C-F5): what tells two runs of one plan on one day apart, by name, never by id.
+  test('each run carries its start, class and who ran it by name; no account id is sent', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+    mockCoachNames.mockResolvedValue(new Map([['acct-coach-b', 'Coach B']]));
+    mockSelectableRuns.mockResolvedValue({
+      runs: [
+        { run_id: 'run-2', script_id: 'scr-1', script_name: 'Tuesday Technical', delivered_on: '2026-08-20', run_state: 'completed', started_at: '2026-08-20T22:00:00.000Z', class_title: 'Evening class', delivered_by_account_id: 'acct-coach-b' },
+        { run_id: 'run-1', script_id: 'scr-1', script_name: 'Tuesday Technical', delivered_on: '2026-08-20', run_state: 'completed', started_at: '2026-08-20T16:00:00.000Z', class_title: null, delivered_by_account_id: 'acct-coach-a' },
+      ],
+      has_more: true,
+    });
+
+    const response = await GET(getRequest('?runs=options'));
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.has_more).toBe(true);
+    expect(payload.runs[0]).toMatchObject({ started_at: '2026-08-20T22:00:00.000Z', class_title: 'Evening class', delivered_by_name: 'Coach B', delivered_by_me: false });
+    expect(payload.runs[1]).toMatchObject({ class_title: null, delivered_by_me: true });
+    expect(JSON.stringify(payload)).not.toContain('acct-coach');
+    expect(mockCoachNames).toHaveBeenCalledWith('org-1', ['acct-coach-b', 'acct-coach-a']);
+  });
+
+  // RUNS-1 (26C-F6): "Show older" and the day filter reach the read; a bad day is refused.
+  test('before and on_or_before reach the read; a malformed or impossible day is a 400', async () => {
+    mockRequirePrincipal.mockResolvedValue(principal());
+
+    const paged = await GET(getRequest('?runs=options&before=run-9&on_or_before=2026-08-17'));
+    expect(paged.status).toBe(200);
+    expect(mockSelectableRuns).toHaveBeenCalledWith('org-1', { before: 'run-9', onOrBefore: '2026-08-17' });
+
+    mockSelectableRuns.mockClear();
+    for (const bad of ['2026-8-17', '2026-02-30', 'yesterday', '0000-01-01']) {
+      const refused = await GET(getRequest(`?runs=options&on_or_before=${bad}`));
+      expect(refused.status).toBe(400);
+    }
+    expect(mockSelectableRuns).not.toHaveBeenCalled();
   });
 
   test('a GET naming nothing at all is refused rather than answered broadly', async () => {
