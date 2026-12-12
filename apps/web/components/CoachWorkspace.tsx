@@ -1580,14 +1580,20 @@ export default function CoachWorkspace() {
      or the other way round, must not let the older answer land last and show a report as open
      again. Only the newest read sets state. */
   const barrierReportsReadSeq = useRef(0);
-  const loadBarrierReports = useCallback(async () => {
+  /* COACHHOME-1 (31B-F8): read again on return and every COACH_TILES_REFRESH_MS, as the lists beside
+     it are, so a report another coach handled leaves this coach's needs-you count without Refresh.
+     A background read (it carries a signal) does not flash "checking" and does not clear a row's
+     failure line: a refusal or a "not known" the coach has not read yet stays until the coach acts
+     on that row or presses Refresh. */
+  const loadBarrierReports = useCallback(async (signal?: AbortSignal) => {
     const mine = ++barrierReportsReadSeq.current;
-    const superseded = () => mine !== barrierReportsReadSeq.current;
-    setBarrierReportsLoading(true);
+    const superseded = () => signal?.aborted === true || mine !== barrierReportsReadSeq.current;
+    if (!signal) setBarrierReportsLoading(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/barrier-reports`, {
         method: 'GET',
         credentials: 'include',
+        signal,
       });
       if (!response.ok) {
         throw new Error('Unable to load family barrier reports');
@@ -1602,7 +1608,7 @@ export default function CoachWorkspace() {
       setBarrierReportsTruncated(payload.truncated === true);
       setBarrierReportsError('');
       // A write's failure line belongs to the state it failed against; a fresh read replaces it.
-      setBarrierHandledErrors({});
+      if (!signal) setBarrierHandledErrors({});
     } catch (error) {
       if (superseded()) return;
       // Never fall through to the "no reports" line: a coach reading that
@@ -1614,6 +1620,8 @@ export default function CoachWorkspace() {
       if (!superseded()) setBarrierReportsLoading(false);
     }
   }, []);
+
+  useRereadOnReturn(loadBarrierReports, { everyMs: COACH_TILES_REFRESH_MS });
 
   /* Read again on return to the screen and every COACH_TILES_REFRESH_MS, as
      the escalations are (REREAD-1): a note shared, or withdrawn, while the home
@@ -1893,13 +1901,12 @@ export default function CoachWorkspace() {
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadBarrierReports();
     void loadCardsToVerify();
     void loadLiveRun();
     void loadTodayClasses();
     void loadCredentials();
     void loadDevelopment();
-  }, [loadBarrierReports, loadCardsToVerify, loadLiveRun, loadTodayClasses, loadCredentials, loadDevelopment]);
+  }, [loadCardsToVerify, loadLiveRun, loadTodayClasses, loadCredentials, loadDevelopment]);
 
   useEffect(() => {
     void (async () => {
@@ -2285,6 +2292,9 @@ export default function CoachWorkspace() {
     setBarrierHandledBusyId(noteId);
     setBarrierHandledErrors((prev) => ({ ...prev, [noteId]: '' }));
     const failed = handled ? 'It was not marked handled. Try again.' : 'The mark was not taken back. Try again.';
+    const unknown = handled
+      ? 'Not known whether it was marked handled. The list was read again; check it below.'
+      : 'Not known whether the mark was taken back. The list was read again; check it below.';
     try {
       const response = await fetch(`${apiBase()}/api/pilot/coach/barrier-reports`, {
         method: 'POST',
@@ -2292,14 +2302,19 @@ export default function CoachWorkspace() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ note_id: noteId, handled }),
       });
-      const payload = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!response.ok || !payload.ok) {
-        setBarrierHandledErrors((prev) => ({ ...prev, [noteId]: refusalWords({ error: payload.error, status: response.status }, {}, failed) }));
+      const payload = (await response.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (response.ok && payload === null) throw new Error('reply unreadable');
+      if (!response.ok || !payload?.ok) {
+        setBarrierHandledErrors((prev) => ({ ...prev, [noteId]: refusalWords({ error: payload?.error, status: response.status }, {}, failed) }));
         return;
       }
       await loadBarrierReports();
     } catch {
-      setBarrierHandledErrors((prev) => ({ ...prev, [noteId]: `Network error -- ${failed}` }));
+      // COACHHOME-1 (31B-F6): a lost reply does not say the write failed; it may have been stored.
+      // Say it is not known, then read the list again. The read is a background one (it carries a
+      // signal), so it keeps this line; the row shows what the server stored beside it.
+      setBarrierHandledErrors((prev) => ({ ...prev, [noteId]: unknown }));
+      await loadBarrierReports(new AbortController().signal);
     } finally {
       setBarrierHandledBusyId(null);
     }
