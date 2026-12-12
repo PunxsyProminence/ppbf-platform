@@ -102,6 +102,9 @@ export default function AthleteVideoAnalysisPage() {
      the player, but a refusal for the latest tap still shows. */
   const openTicketRef = useRef(0);
   const closedThroughRef = useRef(0);
+  // Whether the error on screen is a Play refusal, which a newer tap replaces
+  // (a list-read error stays: notes' Watch links can be tapped without it).
+  const errorFromTapRef = useRef(false);
   const closeVideo = () => {
     closedThroughRef.current = openTicketRef.current;
     setActiveVideo(null);
@@ -131,6 +134,7 @@ export default function AthleteVideoAnalysisPage() {
         const data = (await res.json()) as { items: VideoSession[] };
         setVideos(data.items ?? []);
       } catch (err) {
+        errorFromTapRef.current = false;
         setVideoError(err instanceof Error ? err.message : 'Your film did not load. Try again in a minute.');
       }
     })();
@@ -155,6 +159,10 @@ export default function AthleteVideoAnalysisPage() {
     openTicketRef.current += 1;
     const ticket = openTicketRef.current;
     setLoadingVideoId(videoId);
+    if (errorFromTapRef.current) {
+      errorFromTapRef.current = false;
+      setVideoError('');
+    }
     try {
       const res = await fetch(`${apiBase()}/api/pilot/video/${videoId}`, { credentials: 'include' });
       if (!res.ok) throw new Error(await openVideoRefusal(res));
@@ -163,6 +171,7 @@ export default function AthleteVideoAnalysisPage() {
       setActiveVideo({ url: data.stream_url, title: data.title, coachNotes: data.coach_notes ?? [] });
     } catch (err) {
       if (ticket !== openTicketRef.current) return;
+      errorFromTapRef.current = true;
       setVideoError(err instanceof Error ? err.message : 'That round would not open. Try it again.');
     } finally {
       // The latest tap owns the loading state.

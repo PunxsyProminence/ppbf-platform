@@ -86,6 +86,9 @@ export default function ParentVideoPage() {
   // the section says Loading, never "No film yet" for a child nobody read.
   const [videosFor, setVideosFor] = useState<string | null>(null);
   const [videoError, setVideoError] = useState('');
+  // The child the error was for: it is shown only under that child's name,
+  // as the player is (VIDPRIV-1 review on 10E-F9).
+  const [videoErrorFor, setVideoErrorFor] = useState<string | null>(null);
   const [activeVideo, setActiveVideo] = useState<ActiveVideo | null>(null);
   const [loadingVideoId, setLoadingVideoId] = useState<string | null>(null);
   // Read by openVideo after its await, so a late response is dropped when
@@ -159,6 +162,7 @@ export default function ParentVideoPage() {
       } catch (error) {
         if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) return;
         setVideos([]);
+        setVideoErrorFor(activeChildId);
         setVideoError(error instanceof Error ? error.message : 'The film did not load. Try again in a minute.');
       } finally {
         if (!controller.signal.aborted) {
@@ -177,6 +181,9 @@ export default function ParentVideoPage() {
     openTicketRef.current += 1;
     const ticket = openTicketRef.current;
     setLoadingVideoId(videoId);
+    // A new tap replaces an older tap's refusal. Play is offered only once the
+    // list read, so this is never a list-read error.
+    setVideoError('');
     try {
       const res = await fetch(`${apiBase()}/api/pilot/video/${videoId}`, { credentials: 'include' });
       if (!res.ok) throw new Error(await openVideoRefusal(res));
@@ -185,6 +192,7 @@ export default function ParentVideoPage() {
       setActiveVideo({ url: data.stream_url, title: data.title, coachNotes: data.coach_notes ?? [], childId: forChildId });
     } catch (err) {
       if (ticket !== openTicketRef.current || activeChildRef.current !== forChildId) return;
+      setVideoErrorFor(forChildId);
       setVideoError(err instanceof Error ? err.message : 'That round would not open. Try it again.');
     } finally {
       // The latest tap owns the loading state.
@@ -197,6 +205,7 @@ export default function ParentVideoPage() {
   // switch shows B's name before the child effect clears the player
   // (VIDPRIV-1 10E-F9).
   const shownVideo = activeVideo && activeVideo.childId === activeChildId ? activeVideo : null;
+  const shownError = videoErrorFor === activeChildId ? videoError : '';
 
   return (
     <RoleStandaloneView roleLabel="Parent Hub" routeLabel="/parent/video" allowedRoles={['parent']} showShellHeader={false}>
@@ -284,18 +293,18 @@ export default function ParentVideoPage() {
                 <h2 className="t-command m-0" style={{ fontSize: 'var(--t-md)' }}>
                   {activeChild ? `${activeChild.full_name || 'Your athlete'}'s rounds` : 'Rounds'}
                 </h2>
-                {videoError ? (
+                {shownError ? (
                   <div className="alert alert--warning mt-[var(--s4)]" role="alert">
                     <span className="alert-icon" aria-hidden="true">▲</span>
                     <div className="alert-body">
                       <p className="alert-title">Failed</p>
-                      <p className="alert-msg">{videoError}</p>
+                      <p className="alert-msg">{shownError}</p>
                     </div>
                   </div>
                 ) : null}
                 {videosLoading || videosFor !== activeChildId ? (
                   <p className="t-muted mt-[var(--s4)]">Loading film...</p>
-                ) : !videoError && videos.length === 0 ? (
+                ) : !shownError && videos.length === 0 ? (
                   <p className="t-body mt-[var(--s4)]">No film yet. It shows up here when a coach puts some up.</p>
                 ) : (
                   <div className="mt-[var(--s4)] space-y-[var(--s3)]">
