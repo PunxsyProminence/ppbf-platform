@@ -777,8 +777,9 @@ describe('6. through the route (CONF-1b), on the full production schema', () => 
 
     const listed = await list();
     expect(listed.status).toBe(200);
-    // Nothing computed rides along: no score, count, trend, streak or summary field.
-    expect(Object.keys(listed.body).sort()).toEqual(['entries', 'more', 'ok', 'text_max', 'words']);
+    // Nothing computed rides along: no score, count, trend, streak or summary field. `next` is only the
+    // place in the list to page from (28D-F1).
+    expect(Object.keys(listed.body).sort()).toEqual(['entries', 'more', 'next', 'ok', 'text_max', 'words']);
     expect((listed.body.entries as Array<{ entry_id: string }>).map((e) => e.entry_id)).toContain(entryId);
     for (const response of [recorded, listed]) {
       for (const id of ACCOUNT_IDS) expect(response.raw).not.toContain(id);
