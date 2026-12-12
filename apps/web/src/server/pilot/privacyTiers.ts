@@ -235,6 +235,8 @@ export const FIELD_TIERS: Readonly<Record<string, FieldTierEntry>> = {
     enforcedBy: [
       '../../../app/api/pilot/coach/athlete-session-note/route.ts#GET',
       'sessionNotes.ts#getTodaySessionNote',
+      '../../../app/api/pilot/coach/shared-session-notes/route.ts#GET',
+      'sessionNotes.ts#listTodaySharedSessionNotes',
       'passbook.ts#mapSession',
       'access.ts#assertActorCanAccessAthlete',
       'sessionNotes.ts#isSessionNoteWriter',

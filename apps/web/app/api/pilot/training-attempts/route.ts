@@ -2,12 +2,15 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { assertActorCanAccessAthlete, requireRole } from '@/src/server/pilot/access';
 import { ValidationError } from '@/src/server/pilot/errors';
-import { hiddenNotFound, jsonError, requirePrincipal } from '@/src/server/pilot/http';
+import { hiddenNotFound, jsonError, parseSafeLimit, requirePrincipal } from '@/src/server/pilot/http';
 import { medicalRestrictionNote } from '@/src/server/pilot/medicalRestrictions';
 import {
+  ATTEMPT_PAGE_DEFAULT,
+  ATTEMPT_PAGE_MAX,
+  CONTEXT_ID_REFUSAL,
   isAttemptContextType,
   isAttemptMetricKind,
-  listAttempts,
+  listAttemptsPage,
   MAX_PARTIAL_TEXT_LENGTH,
   recordAttempt,
 } from '@/src/server/pilot/trainingAttempts';
@@ -42,8 +45,30 @@ export async function GET(request: NextRequest) {
       throw new ValidationError('Unknown metric_kind.');
     }
 
-    const items = await listAttempts(principal.organizationId, athleteId, { metricKind });
-    return NextResponse.json({ items });
+    // CAPS-1: "Show older". The cursor is the last row the reader holds; both
+    // halves or neither. The access check above has already passed.
+    const beforeAt = request.nextUrl.searchParams.get('before_at');
+    const beforeId = request.nextUrl.searchParams.get('before_id');
+    if ((beforeAt === null) !== (beforeId === null)) {
+      throw new ValidationError('before_at and before_id go together.');
+    }
+    let before: { attemptedAt: string; attemptId: string } | undefined;
+    if (beforeAt !== null && beforeId !== null) {
+      const when = new Date(beforeAt);
+      if (beforeAt.trim() === '' || beforeId.trim() === '' || Number.isNaN(when.getTime())) {
+        throw new ValidationError('before_at must be a date and before_id an attempt id.');
+      }
+      before = { attemptedAt: when.toISOString(), attemptId: beforeId };
+    }
+    const limit = parseSafeLimit(request.nextUrl.searchParams.get('limit'), ATTEMPT_PAGE_DEFAULT, ATTEMPT_PAGE_MAX);
+    if (limit === null) throw new ValidationError('Invalid limit parameter.');
+
+    const { items, hasMore } = await listAttemptsPage(principal.organizationId, athleteId, {
+      metricKind,
+      limit,
+      before,
+    });
+    return NextResponse.json({ items, has_more: hasMore });
   } catch (error) {
     return jsonError(error);
   }
@@ -90,6 +115,11 @@ export async function POST(request: NextRequest) {
     }
     if (body.context_type !== undefined && !isAttemptContextType(body.context_type)) {
       throw new ValidationError('Unknown context_type.');
+    }
+    // ATTEMPTS-1 (26E-F2): an id is text or absent; recordAttempt checks it
+    // names a record of this athlete in this organization.
+    if (body.context_id !== undefined && body.context_id !== null && typeof body.context_id !== 'string') {
+      throw new ValidationError(CONTEXT_ID_REFUSAL);
     }
     const achieved = body.achieved_value;
     if (typeof achieved !== 'number' || !Number.isFinite(achieved) || achieved < 0) {

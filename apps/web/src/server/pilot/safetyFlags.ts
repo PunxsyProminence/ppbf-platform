@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { query, queryOne } from './db';
+import { query, queryOne, withTransaction } from './db';
 import { ConflictError, NotFoundError, ValidationError } from './errors';
 import { hasUnsafeBehaviorPrefix, isUnsafeBehaviorFlagCode } from './unsafeBehaviorFlags';
 
@@ -426,16 +426,27 @@ export interface AddReturnToTrainingStepInput {
   plannedNote?: string;
 }
 
+/**
+ * A step is added only to an active plan. The insert itself checks that,
+ * holding the plan row `for share`, so it cannot land on a plan that
+ * completeReturnToTrainingPlan is finishing at the same moment: whichever
+ * locks the plan row first wins, and the other is refused.
+ */
 export async function addReturnToTrainingStep(
   input: AddReturnToTrainingStepInput,
 ): Promise<ReturnToTrainingStepRow> {
   const stepId = randomUUID();
+  let row: ReturnToTrainingStepRow | null;
   try {
-    const row = await queryOne<ReturnToTrainingStepRow>(
+    row = await queryOne<ReturnToTrainingStepRow>(
       `insert into pilot.return_to_training_steps
          (organization_id, step_id, plan_id, week_number, intensity_label, permitted_contact,
           permitted_scale_level, planned_note)
-       values ($1,$2,$3,$4,$5,$6,$7,$8)
+       select $1::text, $2::text, $3::text, $4::integer, $5::text, $6::text, $7::text, $8::text
+        where exists (
+          select 1 from pilot.return_to_training_plans
+           where organization_id = $1 and plan_id = $3 and status = 'active'
+           for share)
        returning ${STEP_FIELDS}`,
       [
         input.organizationId,
@@ -448,10 +459,6 @@ export async function addReturnToTrainingStep(
         input.plannedNote ?? '',
       ],
     );
-    if (!row) {
-      throw new Error('Unable to add return-to-training step.');
-    }
-    return row;
   } catch (error) {
     const { code, constraint } = (error ?? {}) as { code?: unknown; constraint?: unknown };
     if (code === '23505' && constraint === 'pilot_rtt_steps_week_uq') {
@@ -462,6 +469,13 @@ export async function addReturnToTrainingStep(
     }
     throw error;
   }
+  if (!row) {
+    throw new ConflictError(
+      'That return-to-training plan is not active, or does not exist; steps are added to an active plan.',
+      'RTT_PLAN_NOT_ACTIVE',
+    );
+  }
+  return row;
 }
 
 export async function listReturnToTrainingSteps(
@@ -512,4 +526,67 @@ export async function advanceReturnToTrainingStep(
     );
   }
   return row;
+}
+
+export interface CompleteReturnToTrainingPlanInput {
+  organizationId: string;
+  planId: string;
+}
+
+/**
+ * Finishes a plan: the coach's decision, never automatic (an automatic close
+ * after the last listed week would shut out a week the coach still means to
+ * add). Only an active plan with at least one step, every step advanced, is
+ * finished. One transaction: the plan row is locked `for update` first, so a
+ * step being added at the same moment (addReturnToTrainingStep holds the
+ * same row `for share`) either lands before the steps are read here -- and
+ * the finish is refused -- or is refused itself. Who finished it and when
+ * are the caller's audit row; the plan has no column for them.
+ */
+export async function completeReturnToTrainingPlan(
+  input: CompleteReturnToTrainingPlanInput,
+): Promise<ReturnToTrainingPlanRow> {
+  return withTransaction(async (client) => {
+    const locked = await client.query<Pick<ReturnToTrainingPlanRow, 'status'>>(
+      `select status from pilot.return_to_training_plans
+        where organization_id = $1 and plan_id = $2
+        for update`,
+      [input.organizationId, input.planId],
+    );
+    const plan = locked.rows[0];
+    if (!plan) {
+      throw new NotFoundError('Return-to-training plan not found.', 'RTT_PLAN_NOT_FOUND');
+    }
+    if (plan.status !== 'active') {
+      throw new ConflictError(`This plan is ${plan.status}; only an active plan is finished.`, 'RTT_PLAN_NOT_ACTIVE');
+    }
+    const counted = await client.query<{ total: number; waiting: number }>(
+      `select count(*)::int as total, count(*) filter (where advanced_at is null)::int as waiting
+         from pilot.return_to_training_steps
+        where organization_id = $1 and plan_id = $2`,
+      [input.organizationId, input.planId],
+    );
+    const { total, waiting } = counted.rows[0] ?? { total: 0, waiting: 0 };
+    if (total === 0) {
+      throw new ConflictError('This plan has no steps; a plan is finished after its steps are advanced.', 'RTT_PLAN_NO_STEPS');
+    }
+    if (waiting > 0) {
+      throw new ConflictError(
+        'This plan has a step not yet advanced; advance every step before finishing the plan.',
+        'RTT_PLAN_STEPS_REMAIN',
+      );
+    }
+    const updated = await client.query<ReturnToTrainingPlanRow>(
+      `update pilot.return_to_training_plans
+          set status = 'completed'
+        where organization_id = $1 and plan_id = $2 and status = 'active'
+        returning ${PLAN_FIELDS}`,
+      [input.organizationId, input.planId],
+    );
+    const row = updated.rows[0];
+    if (!row) {
+      throw new Error('Unable to finish return-to-training plan.');
+    }
+    return row;
+  });
 }

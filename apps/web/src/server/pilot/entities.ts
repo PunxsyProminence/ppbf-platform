@@ -1,4 +1,4 @@
-import type { PoolClient } from 'pg';
+import type { PoolClient, QueryResultRow } from 'pg';
 
 import type {
   CoachRosterAthlete,
@@ -9,7 +9,7 @@ import type {
   PilotSessionRecord,
   SessionCloseMethod,
 } from './contracts';
-import { query, queryOne } from './db';
+import { query, queryOne, withTransaction } from './db';
 import { ConflictError, ForbiddenError } from './errors';
 import { assertSessionClearOfMedicalRestriction } from './medicalRestrictions';
 
@@ -214,6 +214,23 @@ export type SessionCloser = 'athlete' | 'staff';
 
 export interface SessionWriteOptions {
   readonly closedBy?: SessionCloser;
+  /**
+   * The store's one explicit way to reopen a closed session. A write that
+   * sends completed_flag false to a closed row -- a note share, edit or
+   * withdrawal from a page that still shows the session open, or a check-in
+   * retry -- keeps it closed with its close record unless this is true
+   * (SESSNOTE-1, 28B-F4; Overwatch ruling A on #2656: no route passes it
+   * for now, because no screen offers a reopen).
+   */
+  readonly reopen?: boolean;
+  /**
+   * Runs in the SAME transaction as the session write, after it (the route's
+   * audit row), so both commit or neither does (28C-F8). The medical gate
+   * reads first, on its own pooled connection, before the transaction takes
+   * one: a gate read inside it would hold two connections per write and could
+   * starve the pool. Omitted, the write autocommits as before.
+   */
+  readonly afterWrite?: (client: PoolClient) => Promise<void>;
 }
 
 /**
@@ -243,6 +260,28 @@ export async function upsertSession(
     sessionType: payload.session_type,
     update: guard.mode === 'update',
   });
+  const { afterWrite } = options;
+  if (!afterWrite) {
+    await writeSessionRow(organizationId, payload, guard, options);
+    return;
+  }
+  await withTransaction(async (client) => {
+    await writeSessionRow(organizationId, payload, guard, options, client);
+    await afterWrite(client);
+  });
+}
+
+/** upsertSession's write, after the medical gate; on `client` when given. */
+async function writeSessionRow(
+  organizationId: string,
+  payload: PilotSession,
+  guard: SessionWriteGuard,
+  options: SessionWriteOptions,
+  client?: PoolClient,
+): Promise<void> {
+  const run = async <T extends QueryResultRow>(text: string, params: unknown[]): Promise<T[]> => (
+    client ? (await client.query<T>(text, params)).rows : query<T>(text, params)
+  );
   const closeMethod: SessionCloseMethod | null = options.closedBy === 'athlete'
     ? 'athlete_check_out'
     : options.closedBy === 'staff'
@@ -261,14 +300,24 @@ export async function upsertSession(
     // statement itself cannot change the words for anyone else, whatever
     // happened between the route's lookup and this write. Staff writes that
     // leave the text alone still update the other columns.
-    const updated = await query<{ session_id: string }>(
+    const updated = await run<{ session_id: string }>(
       `update pilot.sessions
        set athlete_id = $3,
            date = $4,
-           rpe = $5,
-           rpe_method = $6,
+           -- A write that leaves a closed row closed without closing it
+           -- itself (a note share from a page that still shows it open)
+           -- replays the page's stale effort; the check-out's answer stays
+           -- (SESSNOTE-1: a note never changes the session). A write that
+           -- sends completed_flag true (check-out, a staff correction) sets
+           -- them as before.
+           rpe = case when not $8::boolean and completed_flag and not $19::boolean then rpe else $5 end,
+           rpe_method = case when not $8::boolean and completed_flag and not $19::boolean then rpe_method else $6 end,
            notes = case when $13::boolean then $7 else notes end,
-           completed_flag = $8,
+           -- A closed row stays closed unless the caller asked to reopen it
+           -- ($19, SessionWriteOptions.reopen): a note write sends false
+           -- because the page thinks the session is open, and must not
+           -- change whether it is (SESSNOTE-1, 28B-F4).
+           completed_flag = ($8::boolean or (completed_flag and not $19::boolean)),
            updated_at = $9,
            -- $11 says whether the caller sent duration_minutes at all. A
            -- writer that omits it (note publication, older client) keeps the
@@ -286,16 +335,18 @@ export async function upsertSession(
            -- leaves both alone, so the check-out time cannot drift; a write
            -- that reopens it clears all four, because the row describes its
            -- current state. Nothing here reads the client's updated_at.
+           -- "Stays closed" below is the new completed_flag above: a closed
+           -- row that is not reopened keeps all four untouched.
            checked_out_at = case
              when $8::boolean and not completed_flag then now()
-             when not $8::boolean then null
+             when not ($8::boolean or (completed_flag and not $19::boolean)) then null
              else checked_out_at end,
            close_method = case
              when $8::boolean and not completed_flag then $14::text
-             when not $8::boolean then null
+             when not ($8::boolean or (completed_flag and not $19::boolean)) then null
              else close_method end,
-           last_activity_at = case when $8::boolean then last_activity_at else null end,
-           inactivity_minutes = case when $8::boolean then inactivity_minutes else null end
+           last_activity_at = case when ($8::boolean or (completed_flag and not $19::boolean)) then last_activity_at else null end,
+           inactivity_minutes = case when ($8::boolean or (completed_flag and not $19::boolean)) then inactivity_minutes else null end
        where organization_id = $1 and session_id = $2 and athlete_id = $10
          and ($13::boolean or (btrim(notes, ' ' || chr(9) || chr(13) || chr(10)) = $7 and $3 = $10))
        returning session_id`,
@@ -318,6 +369,7 @@ export async function upsertSession(
         payload.session_type ?? null,
         payload.enjoyment !== undefined,
         payload.enjoyment ?? null,
+        options.reopen === true,
       ],
     );
     if (updated.length === 0) {
@@ -326,10 +378,11 @@ export async function upsertSession(
       // or move a note that is not theirs (403). The follow-up read only
       // picks the message; the refusal itself already happened in the UPDATE.
       if (!guard.noteWriter) {
-        const stored = await queryOne<{ notes: string }>(
-          'select notes from pilot.sessions where organization_id = $1 and session_id = $2 and athlete_id = $3',
-          [organizationId, payload.session_id, guard.expectedAthleteId],
-        );
+        const storedSql = 'select notes from pilot.sessions where organization_id = $1 and session_id = $2 and athlete_id = $3';
+        const storedParams = [organizationId, payload.session_id, guard.expectedAthleteId];
+        const stored = client
+          ? (await client.query<{ notes: string }>(storedSql, storedParams)).rows[0] ?? null
+          : await queryOne<{ notes: string }>(storedSql, storedParams);
         if (stored && (stored.notes.trim() !== payload.notes || payload.athlete_id !== guard.expectedAthleteId)) {
           throw new ForbiddenError(SESSION_NOTE_NOT_WRITER_MESSAGE, 'SESSION_NOTE_WRITER_ONLY');
         }
@@ -343,7 +396,7 @@ export async function upsertSession(
   // seeder) gets no close record: the write happening now is not when that
   // session ended, and its created_at is the caller's stamp too. NULL is the
   // honest value, exactly as for every pre-migration row.
-  const inserted = await query<{ session_id: string }>(
+  const inserted = await run<{ session_id: string }>(
     `insert into pilot.sessions (organization_id, session_id, athlete_id, date, rpe, rpe_method, notes, completed_flag, created_at, updated_at, duration_minutes, session_type, enjoyment)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
      on conflict (organization_id, session_id) do nothing

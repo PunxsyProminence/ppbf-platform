@@ -75,6 +75,26 @@ export const MIN_REVIEW_REASON_LENGTH = 10;
 // The longest "held" / "did not hold" text (mirrors the partials table's checks).
 export const MAX_PARTIAL_TEXT_LENGTH = 500;
 
+// ATTEMPTS-1 (26E-F2): a context id must name a record of THIS athlete in THIS
+// organization. Three contexts have such a record; the rest have none, so a
+// non-blank id with them is refused (OVERWATCH on #2645, Q1 A). One refusal for
+// every case, so it never says whether an id exists for another athlete or gym.
+// Nothing about the record's status is checked: a finished assignment still
+// names (Q3 A).
+const CONTEXT_RECORDS: Partial<Record<AttemptContextType, string>> = {
+  session: `select 1 from pilot.sessions
+     where organization_id = $1 and athlete_id = $2 and session_id = $3`,
+  drill_assignment: `select 1 from pilot.drill_assignments
+     where organization_id = $1 and athlete_id = $2 and assignment_id = $3`,
+  assessment: `select 1 from pilot.assessments
+     where organization_id = $1 and athlete_id = $2 and assessment_id::text = lower($3)`,
+};
+
+export const MAX_CONTEXT_ID_LENGTH = 200;
+
+export const CONTEXT_ID_REFUSAL =
+  'That context id is not a session, drill assignment or assessment of this athlete.';
+
 /** Times are better lower; everything else is better higher. The default
  * direction per metric -- callers may override for unusual protocols (e.g.
  * a pacing drill where slower is the target). */
@@ -219,10 +239,24 @@ export async function recordAttempt(input: {
   );
   if (!athlete) return null;
 
+  const contextType = input.contextType ?? 'open_floor';
+
   // P22b: refused on today's gym day (an attempt is stamped when recorded).
   // The route has already checked role and standing on the athlete.
-  if (MEDICAL_RESTRICTION_GATED_CONTEXTS.has(input.contextType ?? 'open_floor')) {
+  if (MEDICAL_RESTRICTION_GATED_CONTEXTS.has(contextType)) {
     await assertNoMedicalRestriction({ organizationId: input.organizationId, athleteId: input.athleteId });
+  }
+
+  // ATTEMPTS-1: checked after the medical check (whose refusal keeps coming
+  // first) and before anything is written. A blank id is no id.
+  const contextId = input.contextId?.trim() ? input.contextId.trim() : null;
+  if (contextId !== null) {
+    const recordSql = CONTEXT_RECORDS[contextType];
+    if (!recordSql || contextId.length > MAX_CONTEXT_ID_LENGTH) {
+      throw new ValidationError(CONTEXT_ID_REFUSAL);
+    }
+    const record = await queryOne(recordSql, [input.organizationId, input.athleteId, contextId]);
+    if (!record) throw new ValidationError(CONTEXT_ID_REFUSAL);
   }
 
   const direction = input.direction ?? DEFAULT_DIRECTION[input.metricKind];
@@ -238,8 +272,8 @@ export async function recordAttempt(input: {
     input.organizationId,
     attemptId,
     input.athleteId,
-    input.contextType ?? 'open_floor',
-    input.contextId ?? null,
+    contextType,
+    contextId,
     input.metricKind,
     direction,
     input.targetValue,
@@ -287,6 +321,51 @@ export async function listAttempts(
      limit ${limit}`,
     [organizationId, athleteId, filter.metricKind ?? null],
   );
+}
+
+export interface AttemptCursor {
+  /** `attempted_at` of the last row the reader already has (ISO, millisecond precision). */
+  attemptedAt: string;
+  attemptId: string;
+}
+
+/** The newest-first page size the logs ask for, and the most one read may return. */
+export const ATTEMPT_PAGE_DEFAULT = 50;
+export const ATTEMPT_PAGE_MAX = 200;
+
+/**
+ * One page of an athlete's attempts, newest first, for the logs' "Show older"
+ * (CAPS-1). A keyset cursor, not an offset, so an attempt saved while the
+ * reader pages never shifts a row onto the wrong page. The order and the cursor
+ * compare `attempted_at` cut to milliseconds, the precision a JSON date can
+ * carry back, with `attempt_id` breaking ties; an exact-microsecond compare
+ * would skip or repeat rows that share a millisecond. Reads one extra row to
+ * say whether older attempts remain. `listAttempts` is unchanged for its other
+ * callers.
+ */
+export async function listAttemptsPage(
+  organizationId: string,
+  athleteId: string,
+  filter: { metricKind?: AttemptMetricKind; limit?: number; before?: AttemptCursor } = {},
+): Promise<{ items: TrainingAttemptRow[]; hasMore: boolean }> {
+  const limit = Math.min(Math.max(filter.limit ?? ATTEMPT_PAGE_DEFAULT, 1), ATTEMPT_PAGE_MAX);
+  const rows = await query<TrainingAttemptRow>(
+    `select ${FIELDS} ${FROM}
+     where v.organization_id = $1 and v.athlete_id = $2
+       and ($3::text is null or v.metric_kind = $3)
+       and ($4::timestamptz is null
+            or (date_trunc('milliseconds', v.attempted_at), v.attempt_id) < ($4::timestamptz, $5::text))
+     order by date_trunc('milliseconds', v.attempted_at) desc, v.attempt_id desc
+     limit ${limit + 1}`,
+    [
+      organizationId,
+      athleteId,
+      filter.metricKind ?? null,
+      filter.before?.attemptedAt ?? null,
+      filter.before?.attemptId ?? null,
+    ],
+  );
+  return { items: rows.slice(0, limit), hasMore: rows.length > limit };
 }
 
 /** The source attempt's own facts a review needs: which athlete it belongs to

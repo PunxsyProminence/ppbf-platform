@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import RoleSessionGate from '@/components/RoleSessionGate';
 import { getRoleSessionSnapshot, subscribeRoleSession } from '@/components/roleSession';
 import { apiBase } from '@/lib/apiBase';
@@ -10,6 +10,7 @@ import BackHome from '@/components/BackHome';
 import CoachAttemptRecovery from '@/components/CoachAttemptRecovery';
 import CoachBeyondBest from '@/components/CoachBeyondBest';
 import CoachMissToMake from '@/components/CoachMissToMake';
+import { useRereadOnReturn } from '@/components/useRereadOnReturn';
 
 // The attempt log (owner decision 2026-08-16): quick entry for every
 // attempt -- made OR failed -- because the failed ones are the point. "One
@@ -34,6 +35,8 @@ interface AttemptRow {
   attempt_id: string;
   athlete_name: string;
   context_type: string;
+  // ATTEMPTS-1: the record the attempt was for (a drill assignment's id), or null.
+  context_id?: string | null;
   metric_kind: string;
   direction: string;
   target_value: string | null;
@@ -66,6 +69,22 @@ interface AthleteOption {
   athlete_id: string;
   full_name: string;
 }
+
+// ATTEMPTS-1 (26E-F3): one of the athlete's drill assignments, as the
+// progression assignments read gives it to staff.
+interface AssignmentOption {
+  assignment_id: string;
+  drill_name: string;
+  drill_display_name?: string;
+  status: string;
+  due_date: string | null;
+}
+
+// "Open" is what the picker lists; the server takes any of the athlete's own
+// assignments (OVERWATCH on #2645, Q3 A), so a finished one still names below.
+const OPEN_ASSIGNMENT_STATUSES: ReadonlySet<string> = new Set(['assigned', 'in_progress']);
+
+const assignmentName = (a: AssignmentOption) => a.drill_display_name || a.drill_name;
 
 const METRICS: Array<{ kind: string; label: string; unit: string }> = [
   { kind: 'reps', label: 'Reps', unit: 'reps' },
@@ -123,7 +142,7 @@ function recorderLabel(role: string | null): string {
 // One attempt: its athlete-source facts, the coach's current review beside
 // them (never over them), the confirm/correct/dispute controls, and the
 // review history so disagreement stays visible.
-function AttemptCard({ attempt, canReview, onReviewed }: { attempt: AttemptRow; canReview: boolean; onReviewed: () => Promise<void> }) {
+function AttemptCard({ attempt, contextLabel, canReview, onReviewed }: { attempt: AttemptRow; contextLabel: string; canReview: boolean; onReviewed: () => Promise<void> }) {
   const [mode, setMode] = useState<'idle' | 'correct' | 'dispute'>('idle');
   const [reason, setReason] = useState('');
   const [correctedAchieved, setCorrectedAchieved] = useState('');
@@ -233,7 +252,7 @@ function AttemptCard({ attempt, canReview, onReviewed }: { attempt: AttemptRow; 
           {attempt.target_value ? ` / target ${attempt.target_value}${spokenUnit(unit)}` : ''}
         </span>
         <span className="t-data" style={{ fontSize: 'var(--t-xs)' }}>
-          {attempt.metric_kind === unit ? '' : `${attempt.metric_kind.replaceAll('_', ' ')} · `}{attempt.context_type.replaceAll('_', ' ')} · {formatGymDateTimeShort(attempt.attempted_at) ?? attempt.attempted_at}
+          {attempt.metric_kind === unit ? '' : `${attempt.metric_kind.replaceAll('_', ' ')} · `}{contextLabel} · {formatGymDateTimeShort(attempt.attempted_at) ?? attempt.attempted_at}
         </span>
         <span className="t-muted" style={{ fontSize: 'var(--t-xs)' }}>{recorderLabel(attempt.recorded_by_role)}</span>
       </div>
@@ -347,6 +366,12 @@ export default function AttemptLogPage() {
   const [athletes, setAthletes] = useState<AthleteOption[]>([]);
   const [athleteId, setAthleteId] = useState('');
   const [attempts, setAttempts] = useState<AttemptRow[]>([]);
+  // CAPS-1: the rows held (a ref beside the state, so a read can see them
+  // without being rebuilt by them), and whether older attempts remain.
+  const attemptsRef = useRef<AttemptRow[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -355,6 +380,9 @@ export default function AttemptLogPage() {
   const [partly, setPartly] = useState(false);
   const [held, setHeld] = useState('');
   const [didNotHold, setDidNotHold] = useState('');
+  // ATTEMPTS-1 (26E-F3): which assignment a "Drill assignment" attempt was for.
+  // Required on this form (OVERWATCH on #2645, Q2 A); cleared on an athlete switch.
+  const [assignmentId, setAssignmentId] = useState('');
 
   // The authoritative normalized role for the signed-in actor, from the same
   // session store the admin pages read. BASE-06 authorizes the review mutation
@@ -364,24 +392,26 @@ export default function AttemptLogPage() {
   const canReview = session?.role === 'coach';
   const canMarkPartial = PARTIAL_MARK_ROLES.has(session?.role ?? '');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, {
-          credentials: 'include',
-          signal: controller.signal,
-        });
-        if (!response.ok) return;
-        const payload = (await response.json()) as { items?: AthleteOption[] };
-        if (controller.signal.aborted) return;
-        setAthletes(payload.items ?? []);
-      } catch {
-        // Silent: the picker degrades to empty.
-      }
-    })();
-    return () => controller.abort();
+  // R2 B-F6: a roster that could not be read is said, with a retry, never an
+  // empty picker. Read again on return, like the list below.
+  const [rosterError, setRosterError] = useState(false);
+  const readRoster = useCallback(async (signal: AbortSignal) => {
+    try {
+      const response = await fetch(`${apiBase()}/api/pilot/athletes/list`, {
+        credentials: 'include',
+        signal,
+      });
+      if (!response.ok) throw new Error('roster');
+      const payload = (await response.json()) as { items?: AthleteOption[] };
+      if (signal.aborted) return;
+      setAthletes(payload.items ?? []);
+      setRosterError(false);
+    } catch {
+      if (signal.aborted) return;
+      setRosterError(true);
+    }
   }, []);
+  const reloadRoster = useRereadOnReturn(readRoster);
 
   // The athlete whose attempts are on screen. Rows belong to the athlete they
   // were loaded for: picking another athlete clears them, and an answer for
@@ -390,6 +420,47 @@ export default function AttemptLogPage() {
   // never render under another athlete's name. That includes an athlete the
   // server refuses: the picker lists the whole gym, attempts are per athlete.
   const currentAthlete = useRef('');
+
+  // ATTEMPTS-1: the athlete's assignments, read only when the form is on "Drill
+  // assignment" or a listed attempt names one. Kept with the athlete it was read
+  // for, so another athlete's list is never shown or used. A failed read is
+  // said, with a retry, never shown as "no assignments".
+  const [assignmentRead, setAssignmentRead] = useState<{ athleteId: string; items: AssignmentOption[] | null; failed: boolean } | null>(null);
+  const needAssignments = form.context_type === 'drill_assignment'
+    || attempts.some((a) => a.context_type === 'drill_assignment' && !!a.context_id);
+  const readAssignments = useCallback(async (signal: AbortSignal) => {
+    if (!athleteId || !needAssignments) return;
+    try {
+      const response = await fetch(
+        `${apiBase()}/api/pilot/progression/assignments?athlete_id=${encodeURIComponent(athleteId)}`,
+        { credentials: 'include', signal },
+      );
+      if (!response.ok) throw new Error('assignments');
+      const payload = (await response.json()) as { items?: AssignmentOption[] };
+      if (signal.aborted) return;
+      setAssignmentRead({ athleteId, items: payload.items ?? [], failed: false });
+    } catch {
+      if (signal.aborted) return;
+      // A failed re-read keeps the list already read for this athlete, and says
+      // the read failed, so an out-of-date list is never shown as current.
+      setAssignmentRead((prev) => ({
+        athleteId,
+        items: prev && prev.athleteId === athleteId ? prev.items : null,
+        failed: true,
+      }));
+    }
+  }, [athleteId, needAssignments]);
+  const reloadAssignments = useRereadOnReturn(readAssignments);
+  const assignments = assignmentRead && assignmentRead.athleteId === athleteId ? assignmentRead : null;
+  const openAssignments = (assignments?.items ?? []).filter((a) => OPEN_ASSIGNMENT_STATUSES.has(a.status));
+
+  const contextLabelFor = (attempt: AttemptRow) => {
+    const base = attempt.context_type.replaceAll('_', ' ');
+    if (attempt.context_type !== 'drill_assignment' || !attempt.context_id) return base;
+    if (!assignments?.items) return assignments?.failed ? `${base} (name could not be read)` : base;
+    const found = assignments.items.find((a) => a.assignment_id === attempt.context_id);
+    return found ? `${base}: ${assignmentName(found)}` : `${base} (assignment not found)`;
+  };
 
   const selectAthlete = (id: string) => {
     // WRONGREC-1 (14E-F1): the values typed for the athlete before (target,
@@ -402,43 +473,95 @@ export default function AttemptLogPage() {
       setHeld('');
       setDidNotHold('');
     }
+    setAssignmentId('');
     currentAthlete.current = id;
     setAttempts([]);
+    attemptsRef.current = [];
+    setHasMore(false);
+    setOlderError(null);
     setErrorMessage(null);
     setListLoading(id !== '');
     setAthleteId(id);
   };
 
-  const reloadAttempts = useCallback(async (id: string, signal?: AbortSignal) => {
-    const response = await fetch(`${apiBase()}/api/pilot/training-attempts?athlete_id=${encodeURIComponent(id)}`, {
-      credentials: 'include',
-      signal,
-    });
+  const pageUrl = (id: string, before?: AttemptRow, limit?: number) =>
+    `${apiBase()}/api/pilot/training-attempts?athlete_id=${encodeURIComponent(id)}`
+    + (limit ? `&limit=${limit}` : '')
+    + (before ? `&before_at=${encodeURIComponent(before.attempted_at)}&before_id=${encodeURIComponent(before.attempt_id)}` : '');
+
+  const fetchPage = useCallback(async (id: string, signal?: AbortSignal, before?: AttemptRow, limit?: number) => {
+    const response = await fetch(pageUrl(id, before, limit), { credentials: 'include', signal });
     if (!response.ok) throw new Error('Unable to load attempts.');
-    const payload = (await response.json()) as { items?: AttemptRow[] };
-    if (currentAthlete.current !== id) return;
-    setAttempts(payload.items ?? []);
+    const payload = (await response.json()) as { items?: AttemptRow[]; has_more?: boolean };
+    return { items: payload.items ?? [], more: payload.has_more === true };
   }, []);
 
+  // Reads the newest attempts again down to the oldest row already held, so a
+  // return (or a review) never drops the older rows the coach scrolled to and
+  // shows a change to any of them (CAPS-1, 20D-F4).
+  const reloadAttempts = useCallback(async (id: string, signal?: AbortSignal) => {
+    const target = attemptsRef.current[attemptsRef.current.length - 1];
+    let rows: AttemptRow[] = [];
+    let more = false;
+    for (let i = 0; i < 10; i += 1) {
+      const page = await fetchPage(id, signal, rows[rows.length - 1], target ? 200 : undefined);
+      rows = [...rows, ...page.items];
+      more = page.more;
+      const last = rows[rows.length - 1];
+      const covered = !target || !last
+        || last.attempted_at < target.attempted_at
+        || (last.attempted_at === target.attempted_at && last.attempt_id <= target.attempt_id);
+      if (!more || covered) break;
+    }
+    if (currentAthlete.current !== id || signal?.aborted) return;
+    attemptsRef.current = rows;
+    setAttempts(rows);
+    setHasMore(more);
+  }, [fetchPage]);
+
+  const showOlder = async () => {
+    const id = athleteId;
+    const oldest = attemptsRef.current[attemptsRef.current.length - 1];
+    if (!id || !oldest || olderLoading) return;
+    setOlderLoading(true);
+    setOlderError(null);
+    try {
+      const page = await fetchPage(id, undefined, oldest);
+      if (currentAthlete.current !== id) return;
+      // A re-read (or another athlete's list) that landed while this was in
+      // flight has replaced the rows: drop the stale page, never append twice.
+      const held = attemptsRef.current;
+      if (held[held.length - 1]?.attempt_id !== oldest.attempt_id) return;
+      const next = [...held, ...page.items];
+      attemptsRef.current = next;
+      setAttempts(next);
+      setHasMore(page.more);
+    } catch {
+      setOlderError('Could not load older attempts.');
+    } finally {
+      setOlderLoading(false);
+    }
+  };
+
   // The loading flag is raised in selectAthlete, not here
-  // (react-hooks/set-state-in-effect); the effect only loads and lowers it.
-  useEffect(() => {
+  // (react-hooks/set-state-in-effect); the read only loads and lowers it. It
+  // runs when the athlete changes and when the screen is returned to. A failed
+  // re-read keeps the rows on screen.
+  const readList = useCallback(async (signal: AbortSignal) => {
     if (!athleteId) return;
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        await reloadAttempts(athleteId, controller.signal);
-        if (controller.signal.aborted) return;
-        setErrorMessage(null);
-        setListLoading(false);
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        setErrorMessage(error instanceof Error ? error.message : 'Unable to load attempts.');
-        setListLoading(false);
-      }
-    })();
-    return () => controller.abort();
+    const first = attemptsRef.current.length === 0;
+    try {
+      await reloadAttempts(athleteId, signal);
+      if (signal.aborted) return;
+      if (first) setErrorMessage(null);
+      setListLoading(false);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (first) setErrorMessage(error instanceof Error ? error.message : 'Unable to load attempts.');
+      setListLoading(false);
+    }
   }, [athleteId, reloadAttempts]);
+  useRereadOnReturn(readList);
 
   const handleRecord = async () => {
     if (!athleteId) {
@@ -476,6 +599,14 @@ export default function AttemptLogPage() {
       }
       partial = { held: heldText, did_not_hold: didNotHoldText };
     }
+    let contextId: string | null = null;
+    if (form.context_type === 'drill_assignment') {
+      if (!assignmentId || !openAssignments.some((a) => a.assignment_id === assignmentId)) {
+        setErrorMessage('Pick which drill assignment this attempt was for.');
+        return;
+      }
+      contextId = assignmentId;
+    }
     setBusy(true);
     try {
       const response = await fetch(`${apiBase()}/api/pilot/training-attempts`, {
@@ -486,6 +617,7 @@ export default function AttemptLogPage() {
           athlete_id: athleteId,
           metric_kind: form.metric_kind,
           context_type: form.context_type,
+          ...(contextId ? { context_id: contextId } : {}),
           target_value: target,
           achieved_value: achieved,
           note: form.note,
@@ -551,6 +683,14 @@ export default function AttemptLogPage() {
                     <option key={athlete.athlete_id} value={athlete.athlete_id}>{athlete.full_name}</option>
                   ))}
                 </select>
+                {rosterError && (
+                  <div className="mt-[var(--s2)]">
+                    <p className="alert-msg" role="alert">Could not read the athlete list.</p>
+                    <button type="button" className="btn btn--ghost min-h-[var(--tap)]" onClick={() => reloadRoster()}>
+                      Try again
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="field">
                 <label className="t-label" htmlFor="attempt-metric">Metric</label>
@@ -570,6 +710,42 @@ export default function AttemptLogPage() {
                   ))}
                 </select>
               </div>
+              {form.context_type === 'drill_assignment' && athleteId && (
+                <div className="field md:col-span-2">
+                  {assignments?.failed && (
+                    <div className="mb-[var(--s2)]">
+                      <p className="alert-msg" role="alert">
+                        {assignments.items
+                          ? 'Could not read this athlete\'s drill assignments again; the list below may be out of date.'
+                          : 'Could not read this athlete\'s drill assignments.'}
+                      </p>
+                      <button type="button" className="btn btn--ghost min-h-[var(--tap)]" onClick={() => reloadAssignments()}>
+                        Try again
+                      </button>
+                    </div>
+                  )}
+                  {!assignments?.items ? (
+                    assignments?.failed ? null : <span className="working">Reading drill assignments…</span>
+                  ) : openAssignments.length === 0 ? (
+                    <p className="t-body" role="status">
+                      This athlete has no open drill assignments. Pick another context.
+                    </p>
+                  ) : (
+                    <>
+                      <label className="t-label" htmlFor="attempt-assignment">Which assignment</label>
+                      <select id="attempt-assignment" className="select" value={assignmentId} disabled={busy}
+                        onChange={(e) => setAssignmentId(e.target.value)}>
+                        <option value="">Choose an assignment</option>
+                        {openAssignments.map((a) => (
+                          <option key={a.assignment_id} value={a.assignment_id}>
+                            {assignmentName(a)}{a.due_date ? ` · due ${a.due_date.slice(0, 10)}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  )}
+                </div>
+              )}
               <div className="field">
                 <label className="t-label" htmlFor="attempt-target">Target (optional — no target means a measurement)</label>
                 <input id="attempt-target" className="input" inputMode="decimal" value={form.target_value}
@@ -636,12 +812,21 @@ export default function AttemptLogPage() {
                   <AttemptCard
                     key={attempt.attempt_id}
                     attempt={attempt}
+                    contextLabel={contextLabelFor(attempt)}
                     canReview={canReview}
                     onReviewed={() => reloadAttempts(athleteId)}
                   />
                 ))}
               </ul>
             )
+          )}
+          {athleteId && !listLoading && !errorMessage && hasMore && (
+            <div className="mt-[var(--s3)]">
+              {olderError && <p className="alert-msg" role="alert">{olderError}</p>}
+              <button type="button" className="btn btn--ghost min-h-[var(--tap)]" disabled={olderLoading} onClick={() => void showOlder()}>
+                {olderLoading ? 'Loading…' : olderError ? 'Try again' : 'Show older'}
+              </button>
+            </div>
           )}
           {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachAttemptRecovery attempts={attempts} />}
           {athleteId && !listLoading && !errorMessage && attempts.length > 0 && <CoachMissToMake key={athleteId} athleteId={athleteId} attempts={attempts} />}
