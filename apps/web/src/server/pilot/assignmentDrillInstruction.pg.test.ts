@@ -252,7 +252,7 @@ const ATHLETE_INSTRUCTION_KEYS = [
 ];
 
 /** The coach envelope for an available instruction, exactly. */
-const COACH_ENVELOPE_KEYS = ['athlete_access', 'audience', 'drill', 'operational_lifecycle', 'state'];
+const COACH_ENVELOPE_KEYS = ['athlete_access', 'audience', 'drill', 'gym_cues', 'operational_lifecycle', 'state'];
 
 /**
  * Nothing that says where content came from, how it is versioned, or which
@@ -887,7 +887,7 @@ describe('assignments that link to no reference instruction (real database)', ()
 
     // "Your gym wrote this drill" is provenance; the athlete is not told it.
     await expect(openAssignment(ORG_A, ASG_GYM, 'athlete')).resolves.toEqual({ state: 'unavailable' });
-    await expect(openAssignment(ORG_A, ASG_GYM, 'coach')).resolves.toEqual({ state: 'gym_written', gym_cues: expect.anything() });
+    await expect(openAssignment(ORG_A, ASG_GYM, 'coach')).resolves.toEqual({ state: 'gym_written', gym_cues: null });
   });
 
   test('every reason there is nothing to open reaches the athlete as the same bytes, while staff keep the reasons', async () => {
