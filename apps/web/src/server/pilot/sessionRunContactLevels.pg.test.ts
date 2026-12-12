@@ -85,6 +85,7 @@ import {
   type AskedContactLevels,
   type ContactLevelsAnswer,
   contactLevelsOnFinish,
+  latestFinishAnswer,
   PresentNotShownError,
   presentShownOnFinish,
   setRunAthletePresent,
@@ -951,6 +952,115 @@ describe('who the levels list showed', () => {
     const settled = await keyedShown(plain, plainRun, 'shown-2', [plain.ada]);
     expect(settled.replayed).toBe(false);
     expect((await keyedFinish(plain, plainRun, 'shown-2')).replayed).toBe(true);
+  });
+});
+
+// FLOOR-1 (27D-F5): the finish answer read back after a reload, for the caller's own last session only.
+describe('the finish answer after a reload', () => {
+  async function appNoteEvents(gym: Gym) {
+    const { rows } = await client.query<{ n: number }>(`select count(*)::int as n from pilot.app_note_events where organization_id = $1`, [gym.organizationId]);
+    return rows[0].n;
+  }
+
+  test('the caller\'s last settled session with levels: what was stored, without P22\'s words read again, nothing written', async () => {
+    const gym = await newGym('latest');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
+    await restrict(gym, gym.ada);
+    const finished = await finishWith(gym, runId, { session: 'controlled_sparring', members: members([gym.ada, 'controlled_sparring'], [gym.ben, 'conditioned']) });
+    const before = { audits: await auditCount(gym), notes: await appNoteEvents(gym), stored: await stored(gym, runId) };
+
+    const latest = await latestFinishAnswer(gym.coach);
+    expect(latest).toEqual({
+      run_id: runId,
+      run_state: 'completed',
+      started_at: expect.anything(),
+      ended_at: expect.anything(),
+      answer: {
+        contact_levels: {
+          state: 'saved',
+          saved: members([gym.ben, 'conditioned']),
+          not_saved: [{ athlete_id: gym.ada, reason: 'MEDICAL_RESTRICTION' }],
+        },
+        medical_restriction_notes: [],
+      },
+    });
+    // The finish said more (P22's words, read when it ran); the reload says only what was stored.
+    expect((finished.extra as ContactLevelsAnswer).contact_levels.not_saved[0]).toEqual(expect.objectContaining({ message: expect.stringMatching(P22_WORDS) }));
+    expect({ audits: await auditCount(gym), notes: await appNoteEvents(gym), stored: await stored(gym, runId) }).toEqual(before);
+  });
+
+  test('a restriction recorded after the finish adds no words and no note the finish did not show', async () => {
+    const gym = await newGym('latest-after');
+    const runId = await liveRunWith(gym, [gym.ada]);
+    await finishWith(gym, runId, { session: null, members: members([gym.ada, 'conditioned']) });
+    await restrict(gym, gym.ada, gymDayBefore(1));
+    expect((await latestFinishAnswer(gym.coach))?.answer).toEqual({
+      contact_levels: { state: 'saved', saved: members([gym.ada, 'conditioned']), not_saved: [] },
+      medical_restriction_notes: [],
+    });
+  });
+
+  test('levels saved, then another session abandoned without levels: nothing (the latest is that one)', async () => {
+    const gym = await newGym('latest-abandoned');
+    const first = await liveRunWith(gym, [gym.ada]);
+    await finishWith(gym, first, { session: null, members: members([gym.ada, 'none']) });
+    const second = await liveRunWith(gym, []);
+    await finishSessionScriptRun(gym.organizationId, gym.coach.accountId, second, { runState: 'abandoned' });
+    expect(await latestFinishAnswer(gym.coach)).toBeNull();
+  });
+
+  test('a newer session started: nothing of the last one', async () => {
+    const gym = await newGym('latest-newer');
+    const runId = await liveRunWith(gym, [gym.ada]);
+    await finishWith(gym, runId, { session: null, members: members([gym.ada, 'none']) });
+    await liveRunWith(gym, []);
+    expect(await latestFinishAnswer(gym.coach)).toBeNull();
+  });
+
+  test('a finish that sent no level (or no session at all): nothing', async () => {
+    const gym = await newGym('latest-plain');
+    expect(await latestFinishAnswer(gym.coach)).toBeNull();
+    const runId = await liveRunWith(gym, [gym.ada]);
+    await finishSessionScriptRun(gym.organizationId, gym.coach.accountId, runId, FINISH);
+    expect(await latestFinishAnswer(gym.coach)).toBeNull();
+  });
+
+  test('another coach of the gym reads nothing of it, and their own last session is theirs', async () => {
+    const gym = await newGym('latest-other');
+    const runId = await liveRunWith(gym, [gym.ada]);
+    await finishWith(gym, runId, { session: null, members: members([gym.ada, 'none']) });
+    expect(await latestFinishAnswer(gym.otherCoach)).toBeNull();
+    expect((await latestFinishAnswer(gym.coach))?.run_id).toBe(runId);
+  });
+
+  test('another gym\'s sessions are never read, whatever their ids', async () => {
+    const gym = await newGym('latest-org');
+    const other = await newGym('latest-org-other');
+    const otherRun = await liveRunWith(other, [other.ada]);
+    await finishWith(other, otherRun, { session: null, members: members([other.ada, 'open_sparring']) });
+    expect(await latestFinishAnswer(gym.coach)).toBeNull();
+    // The same account id acting in this gym reads this gym only.
+    expect(await latestFinishAnswer({ ...other.coach, organizationId: gym.organizationId })).toBeNull();
+  });
+
+  test('an actor no longer staff here reads nothing', async () => {
+    const gym = await newGym('latest-staff');
+    const runId = await liveRunWith(gym, [gym.ada]);
+    await finishWith(gym, runId, { session: null, members: members([gym.ada, 'none']) });
+    await client.query(
+      `update pilot.organization_memberships set active_flag = false where organization_id = $1 and account_id = $2`,
+      [gym.organizationId, gym.coach.accountId],
+    );
+    expect(await latestFinishAnswer(gym.coach)).toBeNull();
+  });
+
+  test('a member deleted since is left out, their level and P22\'s words with them', async () => {
+    const gym = await newGym('latest-deleted');
+    const runId = await liveRunWith(gym, [gym.ada, gym.ben]);
+    await restrict(gym, gym.ada);
+    await finishWith(gym, runId, { session: null, members: members([gym.ada, 'open_sparring'], [gym.ben, 'none']) });
+    await client.query(`update pilot.athletes set deleted_at = now() where organization_id = $1 and athlete_id = $2`, [gym.organizationId, gym.ada]);
+    expect((await latestFinishAnswer(gym.coach))?.answer.contact_levels).toEqual({ state: 'saved', saved: members([gym.ben, 'none']), not_saved: [] });
   });
 });
 
