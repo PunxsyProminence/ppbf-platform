@@ -503,8 +503,10 @@ interface StoredSession {
   notes: string;
   completed: boolean;
   createdAt: string;
-  /** Last write's stamp; on a completed session that is the check-out. '' when absent. */
+  /** Last write's stamp. An auto-close sets it to the sweep time, so it is NOT the check-out. '' when absent. */
   updatedAt: string;
+  /** The check-out time (a manual check-out's, or an auto-close's last activity plus the window). '' when absent. */
+  checkedOutAt: string;
 }
 
 type StoredSessionLoadState = 'loading' | 'loaded' | 'unavailable';
@@ -902,6 +904,7 @@ function normalizeStoredSession(row: unknown): StoredSession | null {
     completed: record.completed_flag === true,
     createdAt,
     updatedAt: typeof record.updated_at === 'string' ? record.updated_at : '',
+    checkedOutAt: typeof record.checked_out_at === 'string' ? record.checked_out_at : '',
   };
 }
 
@@ -3150,12 +3153,13 @@ export default function AthleteWorkspace() {
      false after a check-out. */
   const gymToday = gymDayIso(new Date());
   const checkedOutToday = storedSessions.some((session) => session.completed && gymDayIso(session.createdAt) === gymToday);
-  /* When the latest of today's check-outs happened. Check-out writes
-     updated_at and nothing on the athlete side writes a completed session
-     again, so that stamp is the check-out time. */
+  /* When the latest of today's check-outs happened: checked_out_at, the same
+     stamp the session details show. updated_at is not it -- an auto-close
+     writes updated_at at the sweep time. A session with no checked_out_at
+     contributes no time (never a guess from updated_at). */
   const checkedOutStamps = storedSessions
     .filter((session) => session.completed && gymDayIso(session.createdAt) === gymToday)
-    .map((session) => Date.parse(session.updatedAt))
+    .map((session) => Date.parse(session.checkedOutAt))
     .filter((ms) => Number.isFinite(ms));
   const checkedOutAt = checkedOutStamps.length > 0
     ? formatGymStamp(new Date(Math.max(...checkedOutStamps)).toISOString())
