@@ -35,8 +35,9 @@
 // it. It is set only by the `supersede` mode below, on a push to main, when
 // main's head had already moved on at the start of this run; the heavy jobs
 // are then skipped. Such a run is RED, never green: the head's own run
-// carries the test. The output is empty on every other run, and missing
-// wiring (no `superseded_by` key at all) is red too. `carried` lists the
+// carries the test. The output is 'none' on every other run (ci.yml writes
+// the sentinel because the runner drops an EMPTY job output from `needs`), and
+// missing wiring (no `superseded_by` key at all) is red too. `carried` lists the
 // commits the newest run tests that may not have been tested on their own,
 // so a red newest run points back to them.
 //
@@ -93,17 +94,18 @@ export function judge(needs) {
     fail('classify: no *_e2e outputs');
   }
   if (!('superseded_by' in outputs)) fail('classify: output superseded_by missing');
-  const supersededBy = outputs.superseded_by ?? '';
+  const supersededBy = outputs.superseded_by;
+  // carried is optional: empty on most runs, so the runner leaves it out.
   const carried = typeof outputs.carried === 'string' ? outputs.carried.trim() : '';
-  if (supersededBy !== '' && !SHA.test(supersededBy)) {
-    fail(`classify: output superseded_by=${JSON.stringify(supersededBy)}, expected '' or a full commit sha`);
+  if ('superseded_by' in outputs && supersededBy !== 'none' && !SHA.test(supersededBy)) {
+    fail(`classify: output superseded_by=${JSON.stringify(supersededBy)}, expected 'none' or a full commit sha`);
   }
   if (carried !== '' && !carried.split(/\s+/).every((sha) => SHA.test(sha))) {
     fail(`classify: output carried=${JSON.stringify(carried)}, expected full commit shas`);
   }
   if (lines.length > 0) return { ok: false, lines };
 
-  if (supersededBy !== '') {
+  if (supersededBy !== 'none') {
     // Whatever the parts did: a replaced commit is not tested here.
     lines.push(`${SUPERSEDED_PREFIX}; main head ${supersededBy} carries the test for this commit`);
     fail('this commit was replaced on main before its run started; its heavy jobs were skipped on purpose');
@@ -149,20 +151,29 @@ export function judge(needs) {
 //   carried        the commits between range_base and this one.
 //
 // Every uncertain case widens the diff, never narrows it: an unreadable head,
-// a head that does not contain this commit, an API error, or no ancestor
-// within MAX_WALK whose own run ran -- all diff from the root commit, which
-// turns on every suite.
+// a head that does not contain this commit, a head with no ci.yml push run of
+// its own (a [skip ci] push would otherwise leave the commits before it
+// untested), an API error, or no ancestor within MAX_WALK whose own run ran
+// -- all diff from the root commit, which turns on every suite.
+//
+// A re-run (runAttempt > 1) is never marked superseded: a person asked for
+// this commit to be tested, and "re-run all jobs" would otherwise turn a red
+// newest run into a skipped one. It walks like the newest commit does.
 
 export const MAX_WALK = 100;
 const RUNNING = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
+
+const ciPushRuns = async (api, repo, sha) =>
+  ((await api(`/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&per_page=20`))
+    .workflow_runs ?? []).filter((run) => run.event === 'push' && run.head_branch === 'main' && run.head_sha === sha);
 
 /**
  * @param {{ sha: string, repo: string,
  *   git: (args: string[]) => string,
  *   api: (path: string) => Promise<any>,
- *   maxWalk?: number }} input
+ *   maxWalk?: number, runAttempt?: number }} input
  */
-export async function decideSupersede({ sha, repo, git, api, maxWalk = MAX_WALK }) {
+export async function decideSupersede({ sha, repo, git, api, maxWalk = MAX_WALK, runAttempt = 1 }) {
   const tryGit = (args) => {
     try {
       return { ok: true, out: git(args).trim() };
@@ -185,7 +196,7 @@ export async function decideSupersede({ sha, repo, git, api, maxWalk = MAX_WALK 
   }
   if (!head) return everything("main's head could not be read: running everything");
 
-  if (head !== sha) {
+  if (head !== sha && runAttempt <= 1) {
     if (!tryGit(['cat-file', '-e', `${head}^{commit}`]).ok) {
       tryGit(['fetch', '--no-tags', '--quiet', 'origin', head]);
     }
@@ -193,31 +204,38 @@ export async function decideSupersede({ sha, repo, git, api, maxWalk = MAX_WALK 
       return everything(`main's head ${head} could not be fetched: running everything`);
     }
     if (tryGit(['merge-base', '--is-ancestor', sha, head]).ok) {
+      let headRuns;
+      try {
+        headRuns = await ciPushRuns(api, repo, head);
+      } catch (error) {
+        return everything(`reading the head's run failed (${error.message}): running everything`);
+      }
+      if (headRuns.length === 0) {
+        return everything(`main's head ${head} has no ci run of its own: running everything`);
+      }
       return { supersededBy: head, rangeBase: '', carried: [], reason: `main's head ${head} contains this commit` };
     }
     return everything(`main's head ${head} does not contain this commit: running everything`);
   }
 
-  // The newest commit: walk back to the first ancestor whose own push run
-  // of ci.yml ran its heavy jobs (static queued, running, passed or failed).
+  // The newest commit (or a re-run): walk back to the first ancestor whose
+  // own push run of ci.yml runs or passed its heavy jobs (static queued,
+  // running or passed). A failed, cancelled or skipped static is walked past,
+  // so this run carries that commit's diff too.
   const listed = tryGit(['rev-list', '--first-parent', `--max-count=${maxWalk + 1}`, sha]);
   if (!listed.ok) return everything('the ancestors could not be listed: running everything');
   const ancestors = listed.out.split('\n').filter(Boolean).slice(1);
   try {
     for (let i = 0; i < ancestors.length; i += 1) {
       const parent = ancestors[i];
-      const runs = await api(
-        `/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${parent}&event=push&per_page=20`,
-      );
       let ran = false;
-      for (const run of runs.workflow_runs ?? []) {
-        if (run.event !== 'push' || run.head_branch !== 'main' || run.head_sha !== parent) continue;
+      for (const run of await ciPushRuns(api, repo, parent)) {
         const { jobs = [] } = await api(`/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
         const staticJob = jobs.find((job) => job.name === 'static');
         if (
           staticJob &&
           (RUNNING.has(staticJob.status) ||
-            (staticJob.status === 'completed' && ['success', 'failure'].includes(staticJob.conclusion)))
+            (staticJob.status === 'completed' && staticJob.conclusion === 'success'))
         ) {
           ran = true;
           break;
@@ -261,7 +279,8 @@ async function supersedeCli() {
     return response.json();
   };
 
-  const decision = await decideSupersede({ sha, repo, git, api });
+  const runAttempt = Number.parseInt(process.env.RUN_ATTEMPT ?? '1', 10) || 1;
+  const decision = await decideSupersede({ sha, repo, git, api, runAttempt });
   const outputs = [
     `superseded_by=${decision.supersededBy}`,
     `range_base=${decision.rangeBase}`,

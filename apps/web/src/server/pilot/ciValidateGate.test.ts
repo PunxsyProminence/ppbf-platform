@@ -34,14 +34,17 @@ const E2E_FLAGS = [
   'admin_narrow_e2e',
 ];
 
-/** classify's outputs, as GitHub passes them: strings. */
+/**
+ * classify's outputs, as GitHub passes them: strings. The runner leaves an
+ * EMPTY job output out of `needs` altogether, so an unset `carried` is absent,
+ * not '' -- and `superseded_by` is the sentinel 'none', never empty.
+ */
 function flags(set: Record<string, boolean> = {}): Record<string, string> {
   const out: Record<string, string> = {
     docs_only: 'false',
     migrations: 'false',
     unknown_code: 'false',
-    superseded_by: '',
-    carried: '',
+    superseded_by: 'none',
   };
   for (const name of E2E_FLAGS) out[name] = 'false';
   for (const [name, value] of Object.entries(set)) out[name] = String(value);
@@ -278,17 +281,22 @@ describe('the gate on a main commit already replaced', () => {
     expect(gone.output).toContain('FAIL classify: output superseded_by missing');
     expect(gone.status).toBe(1);
 
-    for (const bad of ['abc123', 'true', `${SHA_A} `, SHA_A.toUpperCase()]) {
+    for (const bad of ['', 'abc123', 'true', `${SHA_A} `, SHA_A.toUpperCase()]) {
       const result = runGate(needs(flags({ superseded_by: bad as unknown as boolean }), { pg: 'skipped', e2e: 'skipped' }));
       expect(result.output).toContain('FAIL classify: output superseded_by=');
       expect(result.status).toBe(1);
     }
   });
 
-  it('judges an empty superseded_by exactly as before, and names the carried commits', () => {
-    const plain = runGate(needs(flags(), { pg: 'skipped', e2e: 'skipped' }));
+  it("judges superseded_by 'none' exactly as before, and names the carried commits", () => {
+    // Exactly what a pull request's needs look like on GitHub: superseded_by
+    // is the sentinel, and carried (empty) has been dropped by the runner.
+    const pr = flags();
+    expect('carried' in pr).toBe(false);
+    const plain = runGate(needs(pr, { pg: 'skipped', e2e: 'skipped' }));
     expect(plain.status).toBe(0);
     expect(plain.output).not.toContain('CARRIED');
+    expect(plain.output.trim().split('\n').pop()).toBe('validate: GREEN');
 
     const carried = runGate(needs(flags({ carried: `${SHA_A} ${SHA_B}` as unknown as boolean }), { pg: 'skipped', e2e: 'skipped' }));
     expect(carried.output).toContain(`CARRIED (not tested on their own): ${SHA_A} ${SHA_B}`);
@@ -340,7 +348,7 @@ describe('supersede: the decision at the start of a main run', () => {
     jobsByRun[String(id)] = staticJob ? [{ name: 'classify', status: 'completed', conclusion: 'success' }, { name: 'static', ...staticJob }] : [{ name: 'classify', status: 'in_progress', conclusion: null }];
   };
 
-  function runSupersede(cwd: string, sha: string): Promise<{ status: number; stdout: string; outputs: Record<string, string>; summary: string }> {
+  function runSupersede(cwd: string, sha: string, extraEnv: Record<string, string> = {}): Promise<{ status: number; stdout: string; outputs: Record<string, string>; summary: string }> {
     const outFile = path.join(tmp, `out-${Math.random().toString(36).slice(2)}`);
     const summaryFile = `${outFile}-summary`;
     return new Promise((resolve) => {
@@ -350,7 +358,7 @@ describe('supersede: the decision at the start of a main run', () => {
         {
           cwd,
           encoding: 'utf8',
-          env: { ...process.env, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'o/r', GITHUB_API_URL: apiUrl, GITHUB_TOKEN: '', GITHUB_OUTPUT: outFile, GITHUB_STEP_SUMMARY: summaryFile },
+          env: { ...process.env, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'o/r', GITHUB_API_URL: apiUrl, GITHUB_TOKEN: '', GITHUB_OUTPUT: outFile, GITHUB_STEP_SUMMARY: summaryFile, RUN_ATTEMPT: '1', ...extraEnv },
         },
         (error, stdout) => {
           const read = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
@@ -406,12 +414,26 @@ describe('supersede: the decision at the start of a main run', () => {
     const newer = commitIn(writer, 'c4');
     git(writer, 'push', '-q', 'origin', 'main');
     try {
+      // The head has no ci run of its own (a [skip ci] push): nothing would
+      // carry this commit, so it runs everything instead of skipping.
+      const orphan = await runSupersede(lagging, commits[3]);
+      expect(orphan.outputs.superseded_by).toBe('');
+      expect(orphan.outputs.range_base).toBe(commits[0]);
+      expect(orphan.stdout).toContain('has no ci run of its own');
+
+      pushRun(newer, 40, null); // the head's own run exists (still classifying)
       const { status, outputs, summary } = await runSupersede(lagging, commits[3]);
       expect(status).toBe(0);
       expect(outputs.superseded_by).toBe(newer);
       expect(outputs.range_base).toBe('');
       expect(summary).toContain('### Superseded check\n\nNOT VALIDATED: superseded: ');
       expect(summary).toContain(newer);
+
+      // A re-run is never marked superseded: it walks and runs in full.
+      pushRun(commits[2], 32, { status: 'completed', conclusion: 'success' });
+      const rerun = await runSupersede(lagging, commits[3], { RUN_ATTEMPT: '2' });
+      expect(rerun.outputs.superseded_by).toBe('');
+      expect(rerun.outputs.range_base).toBe(commits[2]);
     } finally {
       git(writer, 'reset', '-q', '--hard', commits[3]);
       git(writer, 'push', '-q', '-f', 'origin', 'main');
@@ -431,9 +453,10 @@ describe('supersede: the decision at the start of a main run', () => {
     expect(summary).toContain(`- \`${commits[2]}\``);
   });
 
-  it('a pull-request run, a run not yet classified or a cancelled run does not stop the walk', async () => {
+  it('a pull-request run, a failed or cancelled run, or a run not yet classified does not stop the walk', async () => {
     const checkout = clone('walk');
     pushRun(commits[2], 22, { status: 'completed', conclusion: 'success' }, 'pull_request');
+    pushRun(commits[2], 23, { status: 'completed', conclusion: 'failure' }); // a red run: carried again
     pushRun(commits[1], 21, null); // classify still running: no static job yet
     pushRun(commits[0], 20, { status: 'completed', conclusion: 'cancelled' });
     const root = git(checkout, 'rev-list', '--max-parents=0', 'HEAD');
@@ -500,7 +523,8 @@ describe('ci.yml is wired to the supersede check', () => {
     expect(steps[at]).toContain("\n        id: supersede\n");
     expect(steps[at]).toContain("\n        if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n");
     expect(classify.body).toContain('BASE_SHA: ${{ steps.supersede.outputs.range_base || github.event.pull_request.base.sha || github.event.before }}');
-    expect(classify.header).toContain('      superseded_by: ${{ steps.supersede.outputs.superseded_by }}\n');
+    expect(classify.header).toContain("      superseded_by: ${{ steps.supersede.outputs.superseded_by || 'none' }}\n");
+    expect(steps[at]).toContain('RUN_ATTEMPT: ${{ github.run_attempt }}');
     expect(classify.header).toContain('      carried: ${{ steps.supersede.outputs.carried }}\n');
   });
 
@@ -515,7 +539,7 @@ describe('ci.yml is wired to the supersede check', () => {
 
   it('skips each heavy job on a replaced commit, and keeps one run per main commit', () => {
     for (const name of ['static', 'unit', 'pg', 'e2e']) {
-      expect(jobs.get(name)!.header).toMatch(/\n {4}if: needs\.classify\.outputs\.superseded_by == '' && /);
+      expect(jobs.get(name)!.header).toMatch(/\n {4}if: needs\.classify\.outputs\.superseded_by == 'none' && /);
     }
     expect(jobs.get('validate')!.header).toMatch(/\n {4}if: always\(\)\n/);
     expect(workflow).toContain('  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}\n');

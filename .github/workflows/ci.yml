@@ -92,8 +92,10 @@ jobs:
       activation_e2e: ${{ steps.changes.outputs.activation_e2e }}
       admin_narrow_e2e: ${{ steps.changes.outputs.admin_narrow_e2e }}
       unknown_code: ${{ steps.changes.outputs.unknown_code }}
-      # Empty except on a push to main: see the supersede step.
-      superseded_by: ${{ steps.supersede.outputs.superseded_by }}
+      # 'none' unless main had moved past this commit (see the supersede step).
+      # Never empty: the runner drops an empty job output from `needs`, and the
+      # gate treats a missing superseded_by as broken wiring (red).
+      superseded_by: ${{ steps.supersede.outputs.superseded_by || 'none' }}
       carried: ${{ steps.supersede.outputs.carried }}
 
     steps:
@@ -109,13 +111,15 @@ jobs:
           cache: npm
 
       # Pushes to main only, once, at the start; it never cancels anything.
-      # Writes superseded_by, range_base and carried (empty when skipped, as on
-      # every pull request). range_base widens the classify diff below.
+      # Writes superseded_by, range_base and carried (unset when skipped, as on
+      # every pull request). range_base widens the classify diff below. A
+      # re-run (attempt 2+) is never marked superseded: someone asked for it.
       - name: Check whether main has already moved past this commit
         id: supersede
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: node scripts/ci-validate-gate.mjs supersede
 
       - name: Verify critical entrypoint contracts
@@ -608,7 +612,7 @@ jobs:
   # is gone with them.
   static:
     needs: classify
-    if: needs.classify.outputs.superseded_by == '' && needs.classify.outputs.docs_only != 'true'
+    if: needs.classify.outputs.superseded_by == 'none' && needs.classify.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -650,7 +654,7 @@ jobs:
   # suites passed, so validate went red.
   unit:
     needs: classify
-    if: needs.classify.outputs.superseded_by == '' && needs.classify.outputs.docs_only != 'true'
+    if: needs.classify.outputs.superseded_by == 'none' && needs.classify.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -704,7 +708,7 @@ jobs:
   # a suite unrun.
   pg:
     needs: classify
-    if: needs.classify.outputs.superseded_by == '' && needs.classify.outputs.docs_only != 'true' && needs.classify.outputs.migrations == 'true'
+    if: needs.classify.outputs.superseded_by == 'none' && needs.classify.outputs.docs_only != 'true' && needs.classify.outputs.migrations == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -740,7 +744,7 @@ jobs:
   # Every browser suite the diff calls for, one runner, one Chromium install.
   e2e:
     needs: classify
-    if: needs.classify.outputs.superseded_by == '' && needs.classify.outputs.docs_only != 'true' && (needs.classify.outputs.board_e2e == 'true' || needs.classify.outputs.homepage_e2e == 'true' || needs.classify.outputs.coach_e2e == 'true' || needs.classify.outputs.athlete_e2e == 'true' || needs.classify.outputs.guardian_e2e == 'true' || needs.classify.outputs.activation_e2e == 'true' || needs.classify.outputs.admin_narrow_e2e == 'true')
+    if: needs.classify.outputs.superseded_by == 'none' && needs.classify.outputs.docs_only != 'true' && (needs.classify.outputs.board_e2e == 'true' || needs.classify.outputs.homepage_e2e == 'true' || needs.classify.outputs.coach_e2e == 'true' || needs.classify.outputs.athlete_e2e == 'true' || needs.classify.outputs.guardian_e2e == 'true' || needs.classify.outputs.activation_e2e == 'true' || needs.classify.outputs.admin_narrow_e2e == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
