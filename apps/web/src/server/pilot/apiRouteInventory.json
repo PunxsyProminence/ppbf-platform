@@ -2962,7 +2962,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Family-facing injury list in an enumerated projection. Athlete self or parent for a linked child via assertActorCanAccessAthlete. Coach not admitted.",
+    "notes": "Family-facing injury list in an enumerated projection. Athlete self or parent for a linked child via assertActorCanAccessAthlete. Coach not admitted. An adult athlete (isMinor on the stored date of birth; unknown is a minor) also gets their own return_plans by allowlist (ownReturnPlan: event, date, state, weeks, ceiling words, contact, scale, done day, this week; no coach notes, authority, rest days, clearance or ids), or return_plans_unavailable; parents and minors get neither key (RETURN-1, 25E-F1).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
@@ -17326,7 +17326,7 @@
     "missingGate": false,
     "looksWrong": "",
     "confidence": "high",
-    "notes": "Reads training holds (route.ts:100-155). Athlete gets own athlete-safe projection; parent only linked child; coach must pass assertCoachAssignedToAthlete and must name athlete_id; org admin may list org-wide. platform_owner/board/staff/volunteer get Forbidden (isStaff). Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes. Item three (#1558): the placer is named for a family reader by the family name reader (videoFamilyView.ts familyCoachName): digits dropped, \"Your coach\" when nothing is left or the account is gone; never the account id.",
+    "notes": "Reads training holds (route.ts:100-155). Athlete gets own athlete-safe projection; parent only linked child; coach must pass assertCoachAssignedToAthlete and must name athlete_id; org admin may list org-wide. platform_owner/board/staff/volunteer get Forbidden (isStaff). Coach reach is the whole gym since issue #1480 (Jason, 2026-10-12): the gate admits any live athlete of the coach's organization, not only assigned or covered athletes. Item three (#1558): the placer is named for a family reader by the family name reader (videoFamilyView.ts familyCoachName): digits dropped, \"Your coach\" when nothing is left or the account is gone; never the account id. With ?past=1 an adult athlete (isMinor on the stored date of birth; unknown is a minor) also gets past_holds, lifted and expired, by allowlist (ownPastHold: scope, athlete explanation, lift condition, placed, how and when it ended; no reason, category, lift note, names or ids); anyone else gets the unchanged answer (RETURN-1, 25E-F5).",
     "mechanical": {
       "sessionGates": [
         "requirePrincipal"
