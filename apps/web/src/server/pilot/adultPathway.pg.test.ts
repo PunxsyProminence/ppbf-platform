@@ -474,4 +474,76 @@ describe('adultPathway.ts against real rows', () => {
       await other.end().catch(() => {});
     }
   });
+
+  test("the current stage's gates and criteria come back in order; another stage's, another gym's and retired rows do not (28A-F4)", async () => {
+    const client = await freshDatabase('path_gates');
+    // The other gym has the same stage key and its own gate, so a missing organization filter would show.
+    await client.query(
+      `insert into pilot.pathway_stages (organization_id, stage_key, segment, ordinal, name, contact_default)
+       values ($1, 'T1', 'trunk', 6, 'Other T1', 'none')`,
+      [OTHER_ORG_ID],
+    );
+    const gate = (org: string, id: string, stage: string, kind: string, active = true) =>
+      client.query(
+        `insert into pilot.pathway_gates (organization_id, gate_id, stage_key, gate_kind, status, active_flag)
+         values ($1, $2, $3, $4, 'OBSERVED', $5)`,
+        [org, id, stage, kind, active],
+      );
+    const criterion = (org: string, gateId: string, id: string, ordinal: number, extra: { text?: string; active?: boolean } = {}) =>
+      client.query(
+        `insert into pilot.pathway_gate_criteria (organization_id, criterion_id, gate_id, ordinal, kind, criterion_text, active_flag)
+         values ($1, $2, $3, $4, 'text', $5, $6)`,
+        [org, id, gateId, ordinal, extra.text ?? `criterion ${id}`, extra.active ?? true],
+      );
+    // Inserted out of order on purpose: exit before entry, ordinal 2 before 1.
+    await gate(ORG_ID, 'pgt_00000000000001', 'T1', 'exit');
+    await gate(ORG_ID, 'pgt_00000000000002', 'T1', 'entry');
+    await gate(ORG_ID, 'pgt_00000000000003', 'T1', 'contact_readiness', false); // retired
+    await gate(ORG_ID, 'pgt_00000000000004', 'T2', 'entry'); // another stage
+    await gate(OTHER_ORG_ID, 'pgt_00000000000005', 'T1', 'exit'); // another gym
+    await criterion(ORG_ID, 'pgt_00000000000001', 'pgc_00000000000002', 2, { text: 'second' });
+    await criterion(ORG_ID, 'pgt_00000000000001', 'pgc_00000000000001', 1, { text: 'first' });
+    await criterion(ORG_ID, 'pgt_00000000000001', 'pgc_00000000000003', 3, { text: 'retired', active: false });
+    await criterion(ORG_ID, 'pgt_00000000000002', 'pgc_00000000000004', 1, { text: 'entry one' });
+    await criterion(ORG_ID, 'pgt_00000000000004', 'pgc_00000000000005', 1, { text: 'T2 only' });
+    await criterion(OTHER_ORG_ID, 'pgt_00000000000005', 'pgc_00000000000006', 1, { text: 'other gym' });
+
+    // A scorecard minimum names one real item and one that does not exist: the
+    // real one is named, the other is counted as unnamed, and 2.5 stays a number.
+    await client.query(
+      `insert into pilot.scorecard_items (organization_id, scorecard_item_id, name, definition, scale, status)
+       values ($1, 'sci_00000000000001', 'Footwork', 'd', 's', 'OBSERVED')`,
+      [ORG_ID],
+    );
+    await client.query(
+      `insert into pilot.pathway_gate_criteria
+         (organization_id, criterion_id, gate_id, ordinal, kind, scorecard_item_ids, min_score, contexts, combine, active_flag)
+       values ($1, 'pgc_00000000000007', 'pgt_00000000000002', 2, 'scorecard_min',
+               array['sci_00000000000001', 'sci_0000000000000f'], 2.5, array['drill', 'live'], 'all', true)`,
+      [ORG_ID],
+    );
+
+    // An adult with no placement: an empty list, not an error.
+    expect((await getAthletePathway(COACH, ADULT_ID)).gates).toEqual([]);
+
+    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T1' });
+    const { gates } = await getAthletePathway(COACH, ADULT_ID);
+    expect(gates.map((g) => [g.gate_kind, g.criteria.map((c) => c.criterion_text)])).toEqual([
+      ['entry', ['entry one', null]],
+      ['exit', ['first', 'second']],
+    ]);
+
+    expect(gates[0].criteria[1]).toMatchObject({
+      kind: 'scorecard_min', scorecard_item_names: ['Footwork'], scorecard_items_unnamed: 1,
+      min_score: 2.5, contexts: ['drill', 'live'], combine: 'all',
+    });
+
+    // The other gym's admin has no placement here and sees none of this gym's rows.
+    await expect(getAthletePathway(OTHER_ADMIN, ADULT_ID)).rejects.toMatchObject({ code: 'PATHWAY_NOT_PERMITTED' });
+
+    // A stage with no gate rows (T2 is another stage; move there and retire its gate).
+    await client.query(`update pilot.pathway_gates set active_flag = false where gate_id = 'pgt_00000000000004'`);
+    await placeAthleteOnStage({ actor: COACH, athleteId: ADULT_ID, stageKey: 'T2' });
+    expect((await getAthletePathway(COACH, ADULT_ID)).gates).toEqual([]);
+  });
 });
