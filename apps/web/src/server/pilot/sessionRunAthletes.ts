@@ -658,6 +658,54 @@ async function saveContactLevels(
   return answer;
 }
 
+// THE FINISH ANSWER AFTER A RELOAD (lane FLOOR-1, 27D-F5; Q2 A on #2644). The class screen showed what
+// End session answered only from the page's memory, so a reload or a return lost the members held back
+// and P22's words. This reads it back from what is stored, as a resend of the finish's key does
+// (storedContactLevels), for the caller's OWN most recent run only, and only when that run is settled:
+// once a newer session has started, the answer is gone, as it goes from the screen at the next start.
+// Who reads: the coach who delivered the run, while staff here now (the gym list's own test); nobody
+// else, whatever their role. Writes nothing.
+
+export interface LatestFinishAnswer {
+  run_id: string;
+  run_state: 'completed' | 'abandoned';
+  started_at: string | null;
+  ended_at: string | null;
+  answer: ContactLevelsAnswer;
+}
+
+export async function latestFinishAnswer(actor: ActorIdentity): Promise<LatestFinishAnswer | null> {
+  if (!(await staffNoteRoleInOrganization(actor))) return null;
+  return withTransaction(async (client) => {
+    const { rows } = await client.query<SessionScriptRunRow>(
+      `select run_id, run_state, started_at, ended_at
+         from pilot.session_script_runs
+        where organization_id = $1 and delivered_by_account_id = $2
+        order by created_at desc, run_id desc
+        limit 1`,
+      [actor.organizationId, actor.accountId],
+    );
+    const run = rows[0];
+    if (!run || (run.run_state !== 'completed' && run.run_state !== 'abandoned')) return null;
+    // No record: the finish sent no level (or the session was closed for being idle). Nothing to show.
+    const { rows: recorded } = await client.query(
+      `select 1 from pilot.audit_events
+        where organization_id = $1 and entity_type = 'session_script_run' and entity_id = $2
+          and details->>'action' = 'contact_levels'
+        limit 1`,
+      [actor.organizationId, run.run_id],
+    );
+    if (recorded.length === 0) return null;
+    return {
+      run_id: run.run_id,
+      run_state: run.run_state,
+      started_at: run.started_at,
+      ended_at: run.ended_at,
+      answer: await storedContactLevels(client, actor, run, []),
+    };
+  });
+}
+
 /**
  * A resend of a finish whose key already landed: what that finish saved, writing nothing. It answers
  * from saveContactLevels' record of the save, in the same transaction as the finish, and the levels
